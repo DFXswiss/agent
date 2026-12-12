@@ -6,7 +6,7 @@
 // `other`.
 
 export const VIEW_PATTERNS = {
-  home: ['/o/:org', '/o/:org/situation'],
+  home: ['/o/:org', '/o/:org/situation', '/o/:org/people'],
   tasks: ['/o/:org/w/:wg', '/o/:org/w/:wg/all'],
   'tasks.overview': ['/o/:org/tasks', '/o/:org/tasks/all'],
   'task.details': ['/o/:org/t/:task#details'],

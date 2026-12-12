@@ -129,6 +129,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/recover` | recovery (§3.5) | anon |
 | `/o/:org` | home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796) | org:member |
 | `/o/:org/situation` | its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796) | org:member |
+| `/o/:org/people` | the full list of its view "By person": every person with open main agents, with search and order (§4.0a, ADR-796) | org:member |
 | `/o/:org/tasks` | the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796) | org:member |
 | `/o/:org/tasks/all` | its full list: every task with list, table and board, the saved views, every filter and "Capture task" (§5.1a, ADR-108, ADR-796) | org:member |
 | `/o/:org/w/:wg` | the tasks of a workgroup: the summary, "New task" (composer and "Capture task") and the ten newest tasks (§5.1, ADR-796) | wg:read |
@@ -419,7 +420,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   else "Details"): the other columns of a task row (the agent's handle – its name only when a person gave it one, the
   automatic name is the title again –, the working modes, the ticket fields, workgroup, owner, last activity), the
   exact time, the pull requests with "Fix conflicts", the next step and the agent tree. `?by=person` stays a view of
-  the same page; an agent of a person is the same kind of line.
+  the same page: the first ten people, and "Show all {n}" to the sub-page `/o/:org/people` (§4.0a); an agent of a
+  person is the same kind of line.
 
 - **One overview of all tasks** first, at the very top (`core/attention/tiles.ts`; the counting of
   contracts/changes/HOME-COUNTS.md): one set of tiles with one way of counting, over every organization of the user
@@ -820,9 +822,15 @@ overview with the link to the subscriptions in its head, "New task" (the compose
 - **By person.** The one overview of §4.0 has the switch "By situation | By person" (`?by=person`; one control, no
   new navigation entry; a tile returns to "By situation"). By person: the tiles stay; below them, instead of the list
   of a tile, one row per person (`GET /v1/orgs/{org}/people/agents`,
-  paged by 50, windowed): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
+  paged by 50): the person's name (the signed directory; unknown → "Unknown person"), main agents, waiting
   for a decision, stuck, running, active subagents – the user's own row first ("You"), the others of the loaded pages
-  sorted by name. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
+  sorted by name. The start page shows the first ten rows (ADR-796 C3) and "Show all {n}" to the sub-page
+  `/o/:org/people`; the link names the number of people only once the hub delivered them all (the plain number of its
+  rows, rule E-58) and reads "Show all people" while it has a further page. The sub-page lists every person in the
+  sub-page shell (`FullListPage`, C4): the way back to the start page by person, a search over the names (sealed, so
+  the browser searches the loaded rows; `#q=`), the order (the user first and the others by name, or the people with
+  the most open main agents first, `?sort=agents`) and the shared windowed list (`home.people`, §12.4), whose "Load
+  more" reads the hub's next page on request. Opening a row lists the person's open main agents (`GET /v1/orgs/{org}/main-agents?owner=`, paged by
   50, at most 50 in the DOM): name and handle, title, workgroup, the card's one state (§4.0), the GitHub identity
   (`IdentityName`: the account, a company account, "another person's account" or "Automatic"), the role (the task's
   rights profile, KOR-51), active/total subagents, "Rename" for writers, "Open task" and the agent tree on demand. Works on a phone (single column,

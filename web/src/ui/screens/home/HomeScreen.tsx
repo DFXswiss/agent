@@ -12,7 +12,8 @@
 //   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
 //   a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
-//   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
+//   `?by=person`) shows the first ten people with their main agents instead of the list (`people/PeopleView.tsx`),
+//   with "Show all {n}" to the sub-page of every person (`/o/:org/people`, `people/PeopleScreen.tsx`).
 // - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
 //   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
 //   they are no task); they stay until the hub no longer names the need.
@@ -216,7 +217,15 @@ export function HomeScreen() {
         {compose}
       </Disclosure>
       {by === 'person' ? (
-        <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
+        // the first ten people; all of them on their sub-page (C3, C4)
+        <PeopleView
+          org={org}
+          state={state}
+          userId={userId}
+          directory={directory}
+          now={now}
+          allTo={`/o/${encodeURIComponent(org)}/people`}
+        />
       ) : (
         <AttentionGroup
           key={show}

@@ -350,6 +350,11 @@ const SUB_PAGES: Readonly<
     // every task of one situation of the start page: the attention list with its window, searched and ordered
     module: 'src/ui/screens/home/HomeScreen.tsx',
   },
+  '/o/:org/people': {
+    landing: '/o/:org',
+    // every person with open main agents: the rows of the start page's view "By person", searched and ordered
+    module: 'src/ui/screens/home/people/PeopleScreen.tsx',
+  },
   '/o/:org/tasks/all': {
     landing: '/o/:org/tasks',
     // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)

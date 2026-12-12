@@ -423,8 +423,8 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 2,
     reason:
-      'the person rows render their own window of at most WINDOW rows, paged by the hub (ADR-095 section 5, like ' +
-      'AttentionGroup), and the five counters of one person row (closed list)',
+      'the first ten person rows of the start page (ADR-796 C3, never more than OVERVIEW_LIMIT; the full list of the ' +
+      'sub-page is the shared WindowedList) and the five counters of one person row (closed list)',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,
