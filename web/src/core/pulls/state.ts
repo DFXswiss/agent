@@ -9,6 +9,7 @@ import {
   type PullLink,
   type PullsState,
   type PullStatus,
+  laterWatch,
   supersede,
 } from '../store/slices/pulls';
 import type { Store } from '../store/store';
@@ -50,8 +51,9 @@ export function listFailed(store: Store, key: string, code: string): void {
   }));
 }
 
-/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. A link whose
- *  kept state changed supersedes the device answer of its pull request (`supersede`). */
+/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. A held link keeps
+ *  a kept state read later than the page's (`laterWatch`: a list answer that arrives late never overwrites a newer
+ *  one), and a kept state read later supersedes the device answer of its pull request (`supersede`). */
 export function listPage(
   store: Store,
   key: string,
@@ -63,8 +65,10 @@ export function listPage(
     const links = { ...state.links };
     let status = state.status;
     for (const item of items) {
-      status = supersede(status, links[idOf(item)], item);
-      links[idOf(item)] = item;
+      const held = links[idOf(item)];
+      const next = laterWatch(held, item);
+      status = supersede(status, held, next);
+      links[idOf(item)] = next;
     }
     const before = first ? [] : linkList(state, key).ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];

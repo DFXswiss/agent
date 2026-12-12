@@ -21,7 +21,7 @@ import {
   readsByItself,
   stateOf,
 } from '../../../src/core/pulls/view';
-import type { PullWatch } from '../../../src/core/store/slices/pulls';
+import { type PullWatch, supersede } from '../../../src/core/store/slices/pulls';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -87,12 +87,16 @@ describe('displayOf', () => {
       at,
       url,
       failed: null,
+      reading: false,
     });
+    // a read that runs (in the background or "Check again") is said, over the kept state it does not hide
     expect(displayOf(REF, { status: 'checking' }, null, kept('conflict', false))).toMatchObject({
       kind: 'kept',
       conflict: 'conflict',
       current: false,
+      reading: true,
     });
+    expect(displayOf(REF, { status: 'checking' }, null, kept('clean'))).toMatchObject({ current: true, reading: true });
     expect(displayOf(REF, null, null, kept('checking'))).toMatchObject({ state: 'open', conflict: 'checking' });
     for (const value of ['merged', 'closed'] as const)
       expect(displayOf(REF, null, null, kept(value))).toMatchObject({ kind: 'kept', state: value, conflict: null });
@@ -103,8 +107,19 @@ describe('displayOf', () => {
       kind: 'kept',
       conflict: 'clean',
       failed: 'timeout',
+      reading: false,
     });
     expect(displayOf(REF, null, { outcome: 'merged', at }, kept('clean'))).toMatchObject({ kind: 'ended' });
+    // a link the hub knows as ended never shows its last kept state: a running read shows as such ("Check again")
+    expect(displayOf(REF, { status: 'checking' }, { outcome: 'merged', at }, kept('clean'))).toEqual({
+      kind: 'checking',
+    });
+    expect(displayOf(REF, { status: 'failed', code: 'timeout' }, { outcome: 'closed', at }, kept('clean'))).toEqual({
+      kind: 'ended',
+      state: 'closed',
+      at,
+      url: 'https://github.com/Org/Repo/pull/4',
+    });
   });
 
   it('reads through a device by itself only what the hub does not keep as current, and a kept conflict', () => {
@@ -525,6 +540,60 @@ describe('slice pulls', () => {
     // no report any more: the row has no kept state
     applyFrame(store, 'pr_watch', { ...frame, watch: null }, 0);
     expect('watch' in store.getState().pulls.links[id]!).toBe(false);
+  });
+
+  it('never lets a kept state that arrives late overwrite one read later (PR-LIST-OPEN)', () => {
+    const key = listKey(WGID, null);
+    const id = `${WGID} 1 a`;
+    const kept = (state: PullWatch['state'], checkedAt: string, current = true): PullWatch => ({
+      state,
+      checkedAt,
+      current,
+    });
+    const at = (store: ReturnType<typeof createStore>) => store.getState().pulls.links[id]!.watch;
+    const older = kept('clean', '2026-12-12T10:00:00.000Z');
+    const newer = kept('merged', '2026-12-12T10:05:00.000Z');
+    // overlapping first-page reads: the newer page lands first, the older one after it
+    const pages = createStore();
+    listPage(pages, key, [{ ...link('a'), watch: newer }], null, true);
+    listPage(pages, key, [{ ...link('a'), watch: older, outcome: 'merged', outcomeAt: 'y' }], null, true);
+    expect(at(pages)).toEqual(newer);
+    expect(pages.getState().pulls.links[id]!.outcome).toBe('merged'); // the rest of the row is taken as it came
+    // a page that names no kept state keeps the held one; the same read again is taken (the hub's `current`)
+    listPage(pages, key, [link('a')], null, true);
+    expect(at(pages)).toEqual(newer);
+    listPage(pages, key, [{ ...link('a'), watch: { ...newer, current: false } }], null, true);
+    expect(at(pages)).toEqual({ ...newer, current: false });
+    // a list read before a frame that answers after it: the frame's state stays
+    const frames = createStore();
+    listPage(frames, key, [{ ...link('a'), watch: older }], null, true);
+    const frame = (watch: PullWatch) => ({
+      wg_id: WGID,
+      epoch: 1,
+      tag: 'a',
+      watch: { state: watch.state, checked_at: watch.checkedAt, conflict_since: null, told_at: null, current: true },
+    });
+    applyFrame(frames, 'pr_watch', frame(newer), 0);
+    expect(at(frames)).toEqual(newer);
+    listPage(frames, key, [{ ...link('a'), watch: older }], null, true);
+    expect(at(frames)).toEqual(newer);
+    // an older frame after a newer page changes nothing either
+    applyFrame(frames, 'pr_watch', frame(older), 0);
+    expect(at(frames)).toEqual(newer);
+    // and an older kept state never supersedes a device answer: only one read later does
+    setStatuses(frames, WGID, [['org/repo#4', ready()]]);
+    listPage(frames, key, [{ ...link('a'), watch: older }], null, true);
+    expect(pullStatus(frames.getState().pulls, WGID, 'org/repo#4')).not.toHaveProperty('superseded');
+    applyFrame(frames, 'pr_watch', frame(kept('clean', '2026-12-12T10:10:00.000Z')), 0);
+    expect(pullStatus(frames.getState().pulls, WGID, 'org/repo#4')).toMatchObject({ superseded: true });
+    // `supersede` alone: only a kept state read later than the held one marks the answer, never an older one
+    const answer = { [`${WGID} org/repo#4`]: ready() };
+    const holding = { ...link('a'), watch: newer };
+    expect(supersede(answer, holding, { ...link('a'), watch: older })).toBe(answer);
+    expect(supersede(answer, holding, { ...link('a'), watch: newer })).toBe(answer);
+    expect(supersede(answer, holding, { ...link('a'), watch: kept('clean', '2026-12-12T10:06:00.000Z') })).toEqual({
+      [`${WGID} org/repo#4`]: { ...ready(), superseded: true },
+    });
   });
 });
 

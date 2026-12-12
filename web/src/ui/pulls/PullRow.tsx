@@ -238,7 +238,7 @@ export function PullRow({
               ? t('pulls.state.failed', { reason: reason(display.code) })
               : t(`pulls.state.${state}`)}
           </span>
-          {display.kind === 'kept' && !display.current && display.failed === null && (
+          {display.kind === 'kept' && (!display.current || display.reading) && display.failed === null && (
             <span className="text-gray-700" data-testid="pulls.kept-updating" data-at={display.at}>
               {t('pulls.kept.updating')}
             </span>
@@ -315,7 +315,7 @@ export function PullRow({
             {t('pulls.fix')}
           </button>
         )}
-        {pull !== null && display.kind !== 'checking' && (
+        {pull !== null && display.kind !== 'checking' && !(display.kind === 'kept' && display.reading) && (
           <button type="button" className={SECONDARY} onClick={recheck} data-testid="pulls.recheck">
             {t('pulls.recheck')}
           </button>

@@ -19,7 +19,7 @@ import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
-import { type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
+import { linkList, listKey, type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -461,8 +461,11 @@ describe('row variants', () => {
     // the same kept state again changes nothing: the device's answer is newer
     frame(kept);
     expect(item(A)).toHaveAttribute('data-source', 'device');
-    // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
-    frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
+    // an older kept state that arrives late changes nothing either
+    frame({ ...kept, state: 'conflict', checked_at: '2026-12-05T08:00:00.000Z' });
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    // the conflict was solved and the platform's read after ENDED_AT says clean: the row shows it, no device read
+    frame({ ...kept, checked_at: '2026-12-05T09:00:00.000Z' });
     await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
     expect(item(A)).toHaveAttribute('data-conflict', 'clean');
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
@@ -470,9 +473,31 @@ describe('row variants', () => {
     const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
     expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
     // a newer kept state the hub does not call current is read again in the background, as an unread row is
-    frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
+    frame({ ...kept, state: 'merged', checked_at: '2026-12-05T10:00:00.000Z', current: false });
     await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
     expect(item(A)).toHaveAttribute('data-state', 'merged');
+  });
+
+  it('says that a row with a current kept state is being read on "Check again" until the read ends', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    // a current kept state is not read by itself: nothing says it is being read
+    expect(within(item(A)).queryByTestId('pulls.kept-updating')).toBeNull();
+    fireEvent.click(within(item(A)).getByTestId('pulls.recheck'));
+    // the read runs: the row says so and offers no second "Check again" meanwhile; the kept state stays shown
+    expect(pullStatus(t.store.getState().pulls, t.wg, pullKey(A))).toMatchObject({ status: 'checking' });
+    expect(within(item(A)).getByTestId('pulls.kept-updating')).toHaveTextContent('Updating');
+    expect(within(item(A)).queryByTestId('pulls.recheck')).toBeNull();
+    expect(item(A)).toHaveAttribute('data-conflict', 'clean');
+    // the read ends (no device here): the failure is said and "Check again" is offered again
+    await waitFor(() => expect(within(item(A)).queryByTestId('pulls.kept-failed')).not.toBeNull());
+    expect(within(item(A)).queryByTestId('pulls.kept-updating')).toBeNull();
+    expect(within(item(A)).getByTestId('pulls.recheck')).toBeInTheDocument();
   });
 
   it('lets a newer kept state from a reloaded list win over an older device answer', async () => {
@@ -481,20 +506,30 @@ describe('row variants', () => {
     const row = await sealedRow(t, { task: TASK, ref: A });
     const kept = { state: 'conflict', checked_at: ENDED_AT, conflict_since: ENDED_AT, told_at: null, current: true };
     let watch: Record<string, unknown> = kept;
-    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch }], next_cursor: null }));
+    const route = `GET /v1/workgroups/${t.wg}/pr-links`;
+    t.client.on(route, () => ({ items: [{ ...row, watch }], next_cursor: null }));
+    /** Opens the page again and waits until its own list read was asked for and has landed in the store. */
+    const reopen = async () => {
+      const asked = t.client.of(route).length;
+      cleanup();
+      mount(t, SCREEN, `/o/${t.org}/pulls`);
+      await waitFor(() => expect(t.client.of(route).length).toBeGreaterThan(asked));
+      await waitFor(() => expect(linkList(t.store.getState().pulls, listKey(t.wg, null)).status).toBe('ready'));
+    };
     // the device answered for the kept conflict before the page was opened again
     statuses(t, [[A, ready(A, { mergeable: false })]]);
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
-    // the list again with the same kept state: the device's answer stays
-    cleanup();
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
-    // the list again with a newer kept state: merged in the meantime
-    watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
-    cleanup();
-    mount(t, SCREEN, `/o/${t.org}/pulls`);
-    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    await reopen();
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    // the list again with the same kept state, and with an older one: the device's answer stays
+    await reopen();
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    watch = { ...kept, state: 'clean', checked_at: '2026-12-05T08:00:00.000Z' };
+    await reopen();
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    // the list again with a kept state read after ENDED_AT: merged in the meantime
+    watch = { ...kept, state: 'merged', checked_at: '2026-12-05T09:00:00.000Z' };
+    await reopen();
+    expect(item(A)).toHaveAttribute('data-source', 'platform');
     expect(item(A)).toHaveAttribute('data-state', 'merged');
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });

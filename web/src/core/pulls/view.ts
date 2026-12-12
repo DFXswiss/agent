@@ -53,6 +53,8 @@ export type PullDisplay =
       readonly url: string;
       /** The code of a device read that failed; the kept state stays shown. */
       readonly failed: string | null;
+      /** A device read runs (in the background, or "Check again"): the row says it is being read. */
+      readonly reading: boolean;
     }
   | { readonly kind: 'checking' }
   | { readonly kind: 'failed'; readonly code: string }
@@ -76,7 +78,7 @@ const readsEnd = (status: PullStatus | null): boolean =>
 
 /** The display of the state the platform keeps (`watch`): `merged`/`closed` as such, any other state as an open pull
  *  request with that conflict state. */
-function keptOf(ref: PullRef, watch: PullWatch, failed: string | null): PullDisplay {
+function keptOf(ref: PullRef, watch: PullWatch, status: PullStatus | null): PullDisplay {
   const ended = watch.state === 'merged' || watch.state === 'closed';
   return {
     kind: 'kept',
@@ -85,7 +87,8 @@ function keptOf(ref: PullRef, watch: PullWatch, failed: string | null): PullDisp
     current: watch.current,
     at: watch.checkedAt,
     url: pullUrl(ref),
-    failed,
+    failed: status?.status === 'failed' ? status.code : null,
+    reading: status?.status === 'checking',
   };
 }
 
@@ -99,9 +102,10 @@ export function displayOf(
   if (ended !== null && !readsEnd(status))
     return { kind: 'ended', state: ended.outcome, at: ended.at, url: pullUrl(ref) };
   // the kept state shows until a device read answered, stays when the read failed, and shows again when it changed
-  // after the answer (`superseded`): the list never waits for a device, and a newer kept state wins (PR-LIST-OPEN)
-  if (kept !== null && (status?.status !== 'ready' || status.superseded === true))
-    return keptOf(ref, kept, status?.status === 'failed' ? status.code : null);
+  // after the answer (`superseded`): the list never waits for a device, and a newer kept state wins (PR-LIST-OPEN); a
+  // link the hub knows as ended shows a running read as such ("Check again"), never its last kept state
+  if (ended === null && kept !== null && (status?.status !== 'ready' || status.superseded === true))
+    return keptOf(ref, kept, status);
   if (status === null) return { kind: 'unchecked' };
   if (status.status === 'checking') return { kind: 'checking' };
   if (status.status === 'failed') return { kind: 'failed', code: status.code };

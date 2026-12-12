@@ -63,7 +63,8 @@ Owner addition of 2026-12-12: enter a pull request, get the responsible task (nu
 - `GET /v1/me/pr-involvement` (ADR-930; `api/me-pr-involvement.response.json`): every task row adds `assignee_id`
   (uuid or null) and `opened` (at most 3 stored `task.meta` events, oldest first), both optional for an older hub.
   Fixtures: `valid/responsible.json`, `invalid/opened-too-many.json`, `invalid/assignee-not-uuid.json`. The hub reads
-  them with one extra indexed query (`agent_hub.contexts.who._OPENED`, the index `event (task_id, scope_seq)`).
+  them in the task query of the one read itself (`agent_hub.contexts.who._TASKS`, a lateral join over the index
+  `event (task_id, scope_seq)`): no extra query, one round trip as before.
 - The rule, the same in `agent-platform pr responsible` (`prwho.pr_responsible`, `involvement.responsible`) and the web
   client (`core/pulls/responsible.ts`, shown first by "Who worked on a pull request?" from the same one read): the
   responsible task is the one whose session created or adopted the pull request first, else the task of a device's
@@ -74,8 +75,8 @@ Owner addition of 2026-12-12: enter a pull request, get the responsible task (nu
   the answer names why (`older_hub`, `assignee_unresolved`, `opener_unresolved`, `task_unread`) and asks to report it;
   it never shows an unknown person. No linked task is said explicitly. Only workgroups the user reads are named; the
   hub answers no other. No device and no GitHub request.
-- `tests/platform/hub/contexts/test_pr_who.py` (timing) holds the route to 100 ms at the 95th percentile with 6000
-  links and 6000 involvement rows of other pull requests over 1000 other tasks.
+- `tests/platform/hub/contexts/test_pr_who_timing.py` (timing) holds the route to 100 ms at the 95th percentile with
+  6000 links and 6000 involvement rows of other pull requests over 1000 other tasks.
 
 ## Rollout
 The hub is released before the clients that send `state=open` (the web client comes with the hub). An older hub

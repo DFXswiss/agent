@@ -154,16 +154,32 @@ function applyWatch(store: Store, data: unknown): void {
     const link = state.links[id];
     if (link === undefined) return state;
     const { watch: _old, ...rest } = link;
-    const changed: PullLink = watch === null ? rest : { ...rest, watch };
+    const changed: PullLink = watch === null ? rest : laterWatch(link, { ...rest, watch });
     return { ...state, links: { ...state.links, [id]: changed }, status: supersede(state.status, link, changed) };
   });
 }
 
+/** Whether kept state `a` was read later than `b` (the hub's `checked_at`). */
+const readLater = (a: PullWatch, b: PullWatch): boolean => Date.parse(a.checkedAt) > Date.parse(b.checkedAt);
+
+/**
+ * The link as it is held next (PR-LIST-OPEN): `after` as it arrived (a list page or `pr_watch`), but with the kept
+ * state the browser holds (`before`) when that one was read later - a list answer or a frame that arrives late never
+ * overwrites a newer kept state (overlapping list reads, a list read before a frame that answers after it). The same
+ * read again is taken as it arrives: the hub's `current` of it changes with the hub's clock.
+ */
+export function laterWatch(before: PullLink | undefined, after: PullLink): PullLink {
+  const held = before?.watch;
+  if (held === undefined || (after.watch !== undefined && !readLater(held, after.watch))) return after;
+  return { ...after, watch: held };
+}
+
 /**
  * A newer kept state wins over an older device answer (PR-LIST-OPEN, 06-web.md section 12.3b): when a link the
- * browser holds (`before`) gets a kept state of another `checked_at` (`after`, from `pr_watch` or a list page), the
- * device answer of its pull request in its workgroup is marked `superseded` - the row shows the kept state and reads
- * again only as an unread row would (`readsByItself`). The key is `statusKey` of `core/pulls/state.ts`.
+ * browser holds (`before`) gets a kept state read later than its own (`after`, from `pr_watch` or a list page, as
+ * `laterWatch` keeps it), the device answer of its pull request in its workgroup is marked `superseded` - the row shows
+ * the kept state and reads again only as an unread row would (`readsByItself`). The key is `statusKey` of
+ * `core/pulls/state.ts`.
  */
 export function supersede(
   status: PullsState['status'],
@@ -171,7 +187,7 @@ export function supersede(
   after: PullLink,
 ): PullsState['status'] {
   if (before === undefined || after.pull === null || after.watch === undefined) return status;
-  if (before.watch?.checkedAt === after.watch.checkedAt) return status;
+  if (before.watch !== undefined && !readLater(after.watch, before.watch)) return status;
   const id = `${after.wg} ${pullKey(after.pull)}`;
   const read = status[id];
   if (read?.status !== 'ready' || read.superseded === true) return status;
