@@ -263,10 +263,11 @@ def test_the_rates_in_their_order(costs: Costs) -> None:
     bases = ["subscription_equivalent", "provider", "list_price"]
     for session, basis in zip(sessions, bases, strict=True):
         assert costs.bill.usage(session, tokens=_delta(5), cost_basis=basis) == ("ok", None)
-    for version in (3, 1, 2):
+    versions = [7, 3, 11, 1, 9, 5, 12, 2, 8, 4, 10, 6]
+    for version in versions:
         costs.charge_tokens(first, 7, version=version)
     costs.hub.clock.advance(1)
     rates: dict[str, Any] = costs.overview(period="range", **{"from": format_time(start)})["rates"]
     assert [entry["price_id"] for entry in rates["market_prices"]] == [memory, egress, vcpu]
     assert rates["token_bases"] == sorted(bases)
-    assert rates["price_list_versions"] == [1, 2, 3]
+    assert rates["price_list_versions"] == sorted(versions)
