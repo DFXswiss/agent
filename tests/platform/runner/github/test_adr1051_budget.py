@@ -17,7 +17,7 @@ from typing import Any
 import pytest
 
 from agent_runner.github import quota
-from agent_runner.github.client import GitHubError, RateGate
+from agent_runner.github.client import RATE_WAIT_MAX_S, GitHubError, RateGate
 
 from .conftest import REPO, GitHub
 from .test_client import make
@@ -91,6 +91,7 @@ def test_without_the_hub_the_daemon_goes_by_its_own_word() -> None:
     nameless = quota.Budget(limit=LIMIT, remaining=10)
     assert nameless.current(now) == (LIMIT, 10, None)
     assert quota.Budget(limit=0, remaining=0, reset=3600.0).current(now) is None
+    assert quota.Budget(limit=1, remaining=0, reset=3600.0).current(now) == (1, 0, 3600.0)  # the smallest budget
 
 
 def test_the_lower_remaining_and_the_earlier_reset_win() -> None:
@@ -140,6 +141,9 @@ def test_a_view_that_ran_out_or_whose_window_ended_is_not_used() -> None:
     budget.shared = quota.Shared(LIMIT, 100, 3600.0, 0, {}, False, 500.0)
     budget.shared.limit = 0
     assert budget.current(100.0) == (LIMIT, 4000, 3600.0)  # a view without a limit names nothing
+    smallest = quota.Budget()
+    smallest.shared = quota.Shared(1, 0, 3600.0, 0, {}, False, 500.0)
+    assert smallest.current(100.0) == (1, 0, 3600.0)
 
 
 # -- floors ----------------------------------------------------------------------------------------------------------
@@ -275,6 +279,24 @@ def test_a_read_at_a_closed_gate_is_held_and_counted(github: GitHub) -> None:
         assert gate.budget("core").held == {"read": 1}
         assert gate.budget("core").longest["read"] == pytest.approx(165, abs=1)
         assert github.journal() == []
+
+    run(body)
+
+
+def test_a_read_waits_out_a_gate_closed_for_at_most_the_longest_wait(github: GitHub) -> None:
+    async def body() -> None:
+        gate = RateGate()
+        gate.blocked_until = github.clock() + RATE_WAIT_MAX_S
+        client, sleeps = make(github, gate=gate)
+        token = quota.CALLER.set(("github.get_pull_request", "s"))
+        try:
+            async with client:
+                answer = await client.request("GET", f"/repos/{REPO}")
+        finally:
+            quota.CALLER.reset(token)
+        assert answer.status == 200
+        assert sleeps.calls == [pytest.approx(RATE_WAIT_MAX_S)]
+        assert gate.budget("core").held == {}
 
     run(body)
 

@@ -147,6 +147,18 @@ def test_nothing_to_report_sends_nothing() -> None:
     assert link.calls == []
 
 
+def test_only_open_pull_requests_are_reported_and_an_app_without_known_events_is_left_out() -> None:
+    app = _app(_github())
+    app.slug, app.events = "dfx-agent", None  # GitHub named no events yet
+    app.open_by_repo["dfxswiss/agent"] = 2
+    link = Link(ANSWER)
+    lines: list[str] = []
+    found = ci_budgets.Budgets(app, link, lines.append)
+    found.events_at = app.wall()
+    asyncio.run(found.report())
+    assert link.calls == [("budgets", {"budgets": [], "apps": [], "owners": [{"owner": "dfxswiss", "open": 2}]})]
+
+
 def test_the_events_of_the_app_are_read_at_the_start_and_hourly() -> None:
     clock = [1000.0]
     double = _github()

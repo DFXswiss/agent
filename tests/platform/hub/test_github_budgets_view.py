@@ -6,6 +6,8 @@ write reserve sized from the writes' rate, and no alarm before GitHub's 0.
 
 from __future__ import annotations
 
+import dataclasses
+
 import pytest
 
 from agent_hub.github_budgets import view
@@ -29,6 +31,8 @@ def test_the_write_reserve_is_what_writes_need_until_the_reset_and_a_margin() ->
     assert view.floors(LIMIT, 3600.0, rates, 4000.0) == {"read": 338, "background": 2700}  # a reset passed: none left
     assert view.floors(LIMIT, 9000.0, rates, 0.0) == {"read": 1013 + 2400, "background": 1013 + 2400 + 3600}
     assert view.floors(LIMIT, 3600.0, {}, 0.0) == {"read": 1013, "background": 2700}
+    # no rate of the reads measured: background starts at the read floor
+    assert view.floors(LIMIT, 3600.0, {"write": 3000.0}, 0.0) == {"read": 4013, "background": 4013}
 
 
 def test_the_low_alarm_fires_below_30_percent_more_than_15_minutes_before_the_reset() -> None:
@@ -97,6 +101,19 @@ def test_holds_of_a_read_or_a_write_in_the_last_15_minutes_are_the_hard_alarm() 
     found = view.merge("i", "core", [word("a", 3000)], counts, sessions=0, now=NOW)
     assert found is not None
     assert found.person_held
+    sparse = dataclasses.replace(found, held={"background": 1})  # a lane without holds named is no hold
+    assert not sparse.person_held
+    counts = [view.Count(NOW, {}, {"read": 1}, {})]  # this very second, a hold without its seconds
+    found = view.merge("i", "core", [word("a", 3000)], counts, sessions=0, now=NOW)
+    assert found is not None
+    assert found.held["read"] == 1
+    assert found.longest == {"write": 0.0, "read": 0.0, "background": 0.0}
+
+
+def test_a_budget_of_one_request_is_a_budget() -> None:
+    found = view.merge("i", "core", [word("a", 0, limit=1)], [], sessions=0, now=NOW)
+    assert found is not None
+    assert (found.limit, found.remaining) == (1, 0)
 
 
 def test_the_view_raises_the_low_alarm() -> None:

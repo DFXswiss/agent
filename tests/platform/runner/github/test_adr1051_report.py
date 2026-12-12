@@ -201,6 +201,7 @@ def test_an_item_of_the_answer_that_breaks_the_form_is_left_out(entry: dict[str,
         {"budgets": {}, "valid_for": 60},
         {"budgets": ["x"], "valid_for": 60, "next": 0},
         {"budgets": [], "valid_for": 60, "next": 900},
+        {"budgets": answer()["budgets"], "next": 7},  # a view without how long it holds is no view
     ],
 )
 def test_an_answer_without_its_form_keeps_nothing_and_bounds_the_period(found: dict[str, Any]) -> None:
@@ -236,6 +237,36 @@ def test_a_hub_out_of_reach_or_refusing_loses_no_count_and_blocks_nothing(failur
     assert budget.drained() == ({"write": 1}, {"write": 3}, {"write": 3.0})  # given back, the next report carries them
     assert budget.shared is None
     assert budget.hold("read", SESSION, NOW) is None  # the daemon's own word: 4 000 of 6 750
+
+
+def test_a_hold_shorter_than_a_second_is_given_back_as_it_was() -> None:
+    hub = Hub()
+    hub.answer = HubTransportError("hub_unreachable")
+    ctx = context(hub)
+    budget = seen(gate(ctx).budget("core"))
+    budget.waited("read", 0.4)
+    asyncio.run(budgets.report(ctx))
+    assert budget.drained() == ({}, {"read": 1}, {"read": 0.4})
+
+
+def test_the_alarms_raised_are_named_and_a_new_hour_raises_the_app_s_again() -> None:
+    hub = Hub()
+    ctx = context(hub)
+    sync = SimpleNamespace(client=hub, enqueue=hub.enqueue)
+    held = {"identity": "installation:31", "resource": "core", "reset": 3600, "held": {"read": 1}, "longest": {}}
+    body = {"budgets": [held]}  # a hold without its seconds alarms with 0
+    found = webhooks(
+        budgets=answer(remaining=0, limit=0, low=True)["budgets"],  # a budget without a limit is 0 % left
+        apps=[{"slug": "dfx-agent", "missing": ["push"]}],
+    )
+    raised = asyncio.run(budgets.alarm(ctx, sync, body, found, 7199.0))
+    assert raised == [
+        "github_person_held installation:31.core",
+        "github_budget_low installation:31.core",
+        "github_app_events dfx-agent",
+    ]
+    assert [audit["detail"]["value"] for audit in hub.audits] == [0, 0, 1]
+    assert asyncio.run(budgets.alarm(ctx, sync, {"budgets": []}, found, 7200.0)) == ["github_app_events dfx-agent"]
 
 
 def test_nothing_to_report_and_no_hub_send_nothing() -> None:
@@ -467,3 +498,24 @@ def test_the_apps_the_daemon_acted_through_are_read_at_its_start_and_hourly(monk
     assert asked == []  # within the hour
     asyncio.run(budgets.read_apps(ctx, NOW + 10 + budgets.APPS_S))
     assert asked == [1, 2, 3]
+
+
+@pytest.mark.parametrize("failure", [RuntimeError("no key"), {"slug": "Bad"}])
+def test_a_single_app_whose_read_fails_is_asked_again(monkeypatch: pytest.MonkeyPatch, failure: Any) -> None:
+    from agent_runner.github import ops  # noqa: PLC0415
+
+    class Client:
+        async def request(self, _method: str, _path: str) -> Answer:
+            if isinstance(failure, Exception):
+                raise failure
+            return Answer(failure)
+
+    @asynccontextmanager
+    async def jwt_client(_ctx: Any, _found: Any) -> Any:
+        yield Client()
+
+    monkeypatch.setattr(ops, "jwt_client", jwt_client)
+    ctx = context(Hub())
+    ctx.github_settings.apps[1] = SimpleNamespace(app_id=1)
+    asyncio.run(budgets.read_apps(ctx, NOW))
+    assert budgets.reporter_for(ctx).apps_read == float("-inf")
