@@ -103,8 +103,6 @@
   "retire.reason.invalid": "Gib einen Grund in einer Zeile mit 1 bis 200 Zeichen an, nicht nur Leerzeichen.",
   "retire.understood": "Ich verstehe, dass sich das nicht rückgängig machen lässt",
   "retire.confirm": "Endgültig stilllegen",
-  "retire.cancel": "Abbrechen",
-  "retire.busy": "Wird stillgelegt…",
   "retire.error.forbidden": "Nur ein Plattform-Operator kann ein Gerät stilllegen.",
   "retire.error.not_found": "Der Hub kennt dieses Gerät nicht (mehr).",
   "retire.error.device_online": "Das Gerät ist wieder online. Nur ein Gerät, das offline ist, kann stillgelegt werden.",

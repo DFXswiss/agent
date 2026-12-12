@@ -103,8 +103,6 @@
   "retire.reason.invalid": "Give a reason of one line with 1 to 200 characters, not only spaces.",
   "retire.understood": "I understand that this cannot be undone",
   "retire.confirm": "Retire for good",
-  "retire.cancel": "Cancel",
-  "retire.busy": "Retiring…",
   "retire.error.forbidden": "Only a platform operator can retire a device.",
   "retire.error.not_found": "The hub does not know this device (any more).",
   "retire.error.device_online": "The device is online again. Only an offline device can be retired.",

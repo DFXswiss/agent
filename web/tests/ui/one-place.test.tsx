@@ -72,6 +72,7 @@ const VIEWS: Readonly<Record<string, string>> = {
   // its confirmation; the landing page of the overview shows what the retirement left owed, once, after it
   RetireSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetireError: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',

@@ -867,7 +867,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     setConfig(w.store, { features: { device_retirement: on } } as unknown as PlatformConfig);
   const reason = () => screen.getByTestId('platform-fleet.retire.reason');
   const understood = () => screen.getByTestId('platform-fleet.retire.understood');
-  const confirm = () => screen.getByTestId('platform-fleet.retire.confirm');
+  const confirm = () => screen.getByTestId('platform-fleet.retire.dialog.confirm');
 
   /** An operator on the page of the offline org device, the dialog open, reason and box filled. */
   async function readyToRetire(answer: () => unknown) {
@@ -953,6 +953,9 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
       'an admin of its organization must still remove it',
     );
     expect(confirm()).toBeDisabled();
+    // the destructive confirmation, in the danger tone (§12.3c C13)
+    expect(confirm()).toHaveTextContent('Retire for good');
+    expect(confirm()).toHaveClass('bg-red-800');
     // the box alone is not enough
     fireEvent.click(understood());
     expect(confirm()).toBeDisabled();
@@ -971,7 +974,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     fireEvent.click(understood());
     expect(confirm()).toBeEnabled();
     // cancel closes the dialog and sends nothing
-    fireEvent.click(screen.getByTestId('platform-fleet.retire.cancel'));
+    fireEvent.click(screen.getByTestId('platform-fleet.retire.dialog.cancel'));
     expect(screen.queryByTestId('platform-fleet.retire.dialog')).toBeNull();
     expect(w.client.of(RETIRE)).toHaveLength(0);
   });
@@ -1069,7 +1072,7 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
         throw failure;
       });
       fireEvent.click(confirm());
-      const alert = await screen.findByTestId('platform-fleet.retire.error');
+      const alert = await screen.findByTestId('platform-fleet.retire.dialog.error');
       expect(alert).toHaveAttribute('data-code', code);
       expect(alert).toHaveTextContent(sentence);
       // the code is a detail on request
@@ -1083,35 +1086,65 @@ describe('platform overview: retiring a device (ADR-1006)', () => {
     }
   });
 
-  it('shows "Retiring…" while the hub answers and locks the dialog', async () => {
+  it('says that it saves while the hub answers and locks the dialog (the shared confirmation dialog)', async () => {
     let finish: (value: unknown) => void = () => undefined;
     await readyToRetire(() => new Promise((resolve) => (finish = resolve)));
     fireEvent.click(confirm());
-    expect(await screen.findByTestId('platform-fleet.retire.busy')).toHaveTextContent('Retiring…');
+    expect(await screen.findByTestId('platform-fleet.retire.dialog.progress')).toBeVisible();
     expect(confirm()).toBeDisabled();
-    expect(reason()).toBeDisabled();
-    expect(understood()).toBeDisabled();
-    expect(screen.getByTestId('platform-fleet.retire.cancel')).toBeDisabled();
+    expect(screen.getByTestId('platform-fleet.retire.dialog.cancel')).toBeDisabled();
     await act(async () => finish(retiredJson({ device_id: OTHER_DEVICE })));
     expect(await screen.findByTestId('platform-fleet.retired')).toBeVisible();
   });
 
-  it('shows no notice for a history entry that holds none or a malformed one', async () => {
+  it('keeps no copy of the answer in the history: a reload, Back or Forward shows no notice', async () => {
+    const { router } = await readyToRetire(() => retiredJson({ device_id: OTHER_DEVICE }));
+    fireEvent.click(confirm());
+    expect(await screen.findByTestId('platform-fleet.retired')).toBeVisible();
+    // the landing page took the answer into its own state and dropped it from its history entry at once
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    expect(router.state.location.pathname).toBe('/platform/fleet');
+    // Back to the device page and Forward again: the entry holds nothing, the notice is gone
+    await act(async () => router.navigate(-1));
+    expect(router.state.location.pathname).toBe(`/platform/fleet/${OTHER_DEVICE}`);
+    await act(async () => router.navigate(1));
+    expect(router.state.location.pathname).toBe('/platform/fleet');
+    expect(router.state.location.state).toBeNull();
+    expect(await screen.findByTestId('platform-fleet.screen')).toBeVisible();
+    expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
+    // a reload opens the same entry anew: nothing either
+    const entry = router.state.location;
+    cleanup();
+    const again = await adminWorld();
+    const reloaded = mount(again, at, entry.pathname);
+    await screen.findByTestId('platform-fleet.overview');
+    expect(reloaded.router.state.location.state).toBeNull();
+    expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
+  });
+
+  it('shows no notice for a navigation that hands over none or a malformed one, and drops it from the history', async () => {
     const w = await adminWorld();
     const { router } = mount(w, at, '/platform/fleet');
     await screen.findByTestId('platform-fleet.overview');
     const good = { name: 'Old Mac', result: retiredJson() };
     for (const state of [
-      null,
+      'not a notice',
       { retired: null },
       { retired: { ...good, name: 7 } },
       { retired: { ...good, result: { ...retiredJson(), owed: null } } },
     ]) {
       await act(async () => router.navigate('/platform/fleet', { state }));
+      await waitFor(() => expect(router.state.location.state).toBeNull());
       expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
     }
     await act(async () => router.navigate('/platform/fleet', { state: { retired: good } }));
-    expect(screen.getByTestId('platform-fleet.retired')).toHaveTextContent('Old Mac is retired.');
+    expect(await screen.findByTestId('platform-fleet.retired')).toHaveTextContent('Old Mac is retired.');
+    await waitFor(() => expect(router.state.location.state).toBeNull());
+    // a later navigation without a notice keeps the one that is shown until it is closed
+    await act(async () => router.navigate('/platform/fleet'));
+    expect(screen.getByTestId('platform-fleet.retired')).toBeVisible();
+    fireEvent.click(screen.getByTestId('platform-fleet.retired.close'));
+    expect(screen.queryByTestId('platform-fleet.retired')).toBeNull();
   });
 });
 
