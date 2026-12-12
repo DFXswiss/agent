@@ -2674,6 +2674,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "locale": [{"type": "string", "enum": ["de", "en"]}],
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],
+            "theme": [{"type": "string", "enum": ["system", "light", "dark"]}],
         },
         "required": ["model_access", "model_id", "locale"],
     },

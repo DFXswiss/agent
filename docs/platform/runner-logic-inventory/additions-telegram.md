@@ -9,6 +9,7 @@ After the inventory was read, `develop` added the Telegram channel of the hosted
 `src/agent_runner/telegram/bridge.py` | TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10
 `src/agent_runner/telegram/client.py` | TG-06, TG-10
 `src/agent_runner/telegram/forms.py` | TG-04, TG-11
+`src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (ADR-911; its gap and wait are the hub's)
 `src/agent_runner/telegram/inbound.py` | TG-06, TG-07, TG-08, TG-09
 `src/agent_runner/telegram/linking.py` | TG-11, TG-12
 `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts (ADR-706 §11)

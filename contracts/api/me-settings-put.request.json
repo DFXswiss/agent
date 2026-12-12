@@ -24,6 +24,10 @@
     "fallback": {
       "$ref": "objects.json#/$defs/fallback_settings",
       "description": "KOR-50: optional; without it the stored fallback settings stay"
+    },
+    "theme": {
+      "$ref": "objects.json#/$defs/theme",
+      "description": "WM-04 (ADR-906 section 10): optional; without it the stored theme stays; refused with 400 request_invalid and the pointer /theme while the feature work_management is off"
     }
   },
   "required": [
