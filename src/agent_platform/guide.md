@@ -1063,6 +1063,44 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
+**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+
+```sh
+agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
+agent-platform host on                          # switch it on and serve (a LaunchAgent keeps it running, below)
+agent-platform host status                      # the hub's view (on, last seen, releases) and this computer's gate
+agent-platform host off                         # stop at once: a running command or question is stopped too
+agent-platform host confirm on                  # ask before every operation (the default); `off` stops asking
+agent-platform host allow --task <task_id> --category shell --minutes 30   # no question for this task's commands
+agent-platform host revoke --task <task_id>     # end its standing permissions (no --task: all of them)
+```
+
+With the bridge on, a session of one of your own tasks can act on this computer: `host.exec` runs a command in your
+account (`request_operation {type: "host.exec", params: {command, cwd?, timeout_seconds?, stdin?, wait_seconds?}}`)
+and `host.file` reads or writes one file (`{action: "read"|"write", path, content?, encoding?}`, at most 128 KiB).
+The hub serves only your own tasks, in a workgroup you released the bridge to, of your private organization in which
+you are the only writer (decision 13), and - until the platform seals session content (ADR-538 package P7) - only
+tasks that run on an own device of that organization (decision 5): a platform device would see every command and
+output. The hub never sees them; it audits type, time, outcome and duration only.
+
+Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
+3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
+on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
+and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
+category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
+`security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
+shell can always find another way to a credential your account holds. Sessions use GitHub, model access and SSH only
+through the platform's operations, never through the bridge.
+
+When the computer is off, asleep or logged out, or the bridge is off, an operation answers `host_offline` at once with
+the time the bridge was last seen; with `wait_seconds` (at most 300) it waits that long for the computer. A command is
+never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
+files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
+`agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. `host off`
+stops it and it stays off (with `--respect-off` it ends at once while you switched it off) until you run `host on`
+yourself.
+
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
 device reads the mailbox (inbox and spam, read only, nothing is marked read) and answers the newest matching mails

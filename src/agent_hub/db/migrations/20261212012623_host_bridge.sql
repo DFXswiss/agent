@@ -17,7 +17,7 @@
 --
 -- `host_request` is one row per attempt of a host operation the hub admitted: who and where (task, session, device,
 -- owner), the state (`waiting` for the bridge, `taken` by it, `answered`, `failed`), the outcome (an operation error
--- code or `ok`), the times and the sealed answer. A request is never queued for later: one the bridge does not take by
+-- code or `ok`), the times and the sealed answer (`sealed`). A request is never queued for later: one the bridge does not take by
 -- `take_by` (a few seconds, or the session's `wait_seconds` of at most 300) fails `host_offline`, one it does not
 -- answer in time `timeout` (ADR-904 section 4).
 --
@@ -55,7 +55,7 @@ CREATE TABLE hub.host_request (
   agent_id     uuid        NULL,
   state        text        NOT NULL CHECK (state IN ('waiting', 'taken', 'answered', 'failed')),
   outcome      text        NULL CHECK (outcome ~ '^[a-z_]+$' AND char_length(outcome) <= 40),
-  answer       jsonb       NULL CHECK (answer IS NULL OR jsonb_typeof(answer) = 'object'),
+  sealed       jsonb       NULL CHECK (sealed IS NULL OR jsonb_typeof(sealed) = 'object'),
   created_at   timestamptz NOT NULL,
   take_by      timestamptz NOT NULL CHECK (take_by > created_at),
   taken_at     timestamptz NULL,
@@ -63,10 +63,17 @@ CREATE TABLE hub.host_request (
   PRIMARY KEY (operation_id, attempt),
   CHECK ((outcome IS NULL) = (finished_at IS NULL)),
   CHECK ((state IN ('answered', 'failed')) = (finished_at IS NOT NULL)),
-  CHECK (answer IS NULL OR outcome = 'ok')
+  CHECK (sealed IS NULL OR outcome = 'ok')
 );
 CREATE INDEX host_request_owner_open ON hub.host_request (owner_id, created_at) WHERE finished_at IS NULL;
 CREATE INDEX host_request_task ON hub.host_request (task_id, created_at DESC);
+
+-- rule E-66: a switch and a release overwrite their row; `hub.keep_row()` keeps what they overwrote (the bridge's
+-- last poll, `seen_at`, is no change worth a row). A request moves forward once per state and keeps its row.
+CREATE TRIGGER host_bridge_history AFTER UPDATE OR DELETE ON hub.host_bridge
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'user_id', 'user_id', '', 'agent_id,enabled,switched_at', '');
+CREATE TRIGGER host_release_history AFTER UPDATE OR DELETE ON hub.host_release
+  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg', 'wg_id', 'user_id,wg_id', '', '', '');
 
 REVOKE ALL ON hub.host_bridge, hub.host_release, hub.host_request FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.host_bridge TO {writer};

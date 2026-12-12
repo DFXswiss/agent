@@ -184,7 +184,7 @@ def test_the_bridge_runs_the_owners_command_and_only_the_session_device_opens_th
         False,
     )
     # the hub holds only the sealed answer and content-free audit rows
-    stored = bench.real.fleet.rows("SELECT answer::text FROM hub.host_request")
+    stored = bench.real.fleet.rows("SELECT sealed::text FROM hub.host_request")
     assert "hello laptop" not in str(stored)
     assert "printf" not in str(stored)
     audit = bench.real.fleet.rows("SELECT detail::text FROM hub.audit WHERE action = 'host.use'")

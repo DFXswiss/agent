@@ -3688,6 +3688,32 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   device of an organization (ADR-538 section 6) that device holds the key in its runner process while the job runs -
   the residual of ADR-101 section S1d.
 
+### 12.3e `host.exec` and `host.file`: the owner's laptop bridge (ADR-904 section 4, stage S4a)
+
+`agent_runner.hostbridge`, class `run`. The owner's laptop bridge - a part of the task owner's agent tool on the
+owner's own computer (`agent-platform host on`, 11-agent-access.md section 8.4) - carries the operation out, never this
+device and never a VM. The device decides nothing (rule E-76); the hub decides every use.
+- **Checks**: the formal checks of `operations.checks` (step 1; `host.file` writes with `content` and reads without).
+  No pre-check: whether the task may use the bridge is the hub's decision at the execution.
+- **Execution** (`hostbridge.executors`): `POST /v1/device/host/request` `{operation_id, session_id, attempt,
+  wait_seconds}` - never the parameters, which the bridge reads from the sealed `operation.params` event of the
+  session and verifies as this device's. While the hub answers `pending` (it holds each request up to 20 s) the device
+  asks again with the same body; how long the request lives is the hub's (30 s for the bridge to take it, or the
+  session's `wait_seconds`; 780 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
+  `ok` carries the bridge's sealed answer.
+- **The answer** (`hostbridge.answer`): an envelope in the event format of `04-crypto.md` section 4.3, kind
+  `host.answer`, workgroup scope, the operation's organization, workgroup, task, session and the operation as `ref`.
+  It is used only when its `lh` lies within the verified log, its author is - at `lh` and now - the task owner or an
+  agent of the task owner (`OrgState.acting`), the signature verifies under that key, the ciphertext opens with the
+  workgroup key of its epoch and the body is the result of the type's contract; anything else is `upstream_error`.
+- **Nothing is retried**: a host operation runs at most once (a command run twice may do harm), so a hub that cannot be
+  reached or refuses fails it (`hub_unreachable`, `upstream_error`) without `retryable`; the hub refuses a second
+  attempt of an operation that has a request.
+- **Content**: until package P7 of ADR-538 this runner process sees the parameters and the result in plaintext, as it
+  sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
+  owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
+  here; the hub audits `host.use` without content.
+
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
 `agent_runner.cfpages`, executed by the device; the token never reaches a session or a VM:

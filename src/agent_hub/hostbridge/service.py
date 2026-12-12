@@ -216,7 +216,7 @@ OPERATION = (
 )
 COLUMNS = (
     "operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id, owner_id, agent_id, state, outcome,"
-    " answer, created_at, take_by, taken_at"
+    " sealed, created_at, take_by, taken_at"
 )
 STORE = (
     "INSERT INTO hub.host_request (operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id,"
@@ -414,7 +414,7 @@ def finish(
     """End a request with `outcome` (`ok` with the sealed answer, or a key of `REASONS`) and audit it with its
     duration."""
     connection.execute(
-        "UPDATE hub.host_request SET state = %s, outcome = %s, answer = %s, finished_at = %s"
+        "UPDATE hub.host_request SET state = %s, outcome = %s, sealed = %s, finished_at = %s"
         " WHERE operation_id = %s AND attempt = %s",
         (
             "answered" if outcome == "ok" else "failed",

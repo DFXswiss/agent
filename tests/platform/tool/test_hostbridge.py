@@ -397,7 +397,15 @@ def test_the_bridge_serves_until_it_is_switched_off(
         {"enabled": False, "request": None},
     ]
     account = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
-    hostgate.off_marker(home).touch()  # an earlier `host off`: `host on` starts afresh
+    hostgate.off_marker(home).touch()  # an earlier `host off`
+    # the LaunchAgent's start (`--respect-off`) leaves the bridge off and switches nothing on
+    assert hostbridge.serve(account, {}, respect_off=True, user_home=user_home) == {
+        "enabled": False,
+        "stopped": "off",
+        "handled": {},
+    }
+    assert account.calls == []
+    # a person's `host on` starts afresh
     slept: list[float] = []
     found = hostbridge.serve(account, {}, user_home=user_home, sleep=slept.append)
     assert found == {"enabled": False, "stopped": "switched_off", "handled": {"ok": 1, "error": 1}}
@@ -475,6 +483,10 @@ def test_the_commands(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(PlatformError):
         hostbridge._revoke(account, _args(task="nope"), context)
     seen: list[Any] = []
-    monkeypatch.setattr(hostbridge, "serve", lambda account, environ, once: seen.append(once) or {"stopped": "once"})
-    assert hostbridge._on(account, _args(once=True), context) == {"stopped": "once"}
-    assert seen == [True]
+    monkeypatch.setattr(
+        hostbridge,
+        "serve",
+        lambda account, environ, once, respect_off: seen.append((once, respect_off)) or {"stopped": "once"},
+    )
+    assert hostbridge._on(account, _args(once=True, respect_off=False), context) == {"stopped": "once"}
+    assert seen == [(True, False)]

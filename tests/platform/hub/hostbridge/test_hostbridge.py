@@ -123,7 +123,7 @@ class Scene:
 
     def requests(self) -> list[tuple[Any, ...]]:
         return self.desk.world.rows(
-            "SELECT operation_id::text, attempt, state, outcome, answer IS NOT NULL FROM hub.host_request"
+            "SELECT operation_id::text, attempt, state, outcome, sealed IS NOT NULL FROM hub.host_request"
             " ORDER BY created_at, operation_id"
         )
 

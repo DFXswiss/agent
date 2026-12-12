@@ -76,14 +76,18 @@ async def list_operations(call: QueryCall) -> QueryOutcome:
             rows = await cur.fetchall()
             forks = await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS)
             moves = await guest_features.current_guest(conn, call.session.vm_id, guest_features.MOVES)
-        # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short` (`code_for`)
+            hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
+        # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
+        # HOST-BRIDGE no `host_offline` (`code_for`)
         found: list[dict[str, Any]] = [
             {
                 "operation_id": op_id,
                 "type": op_type,
                 "state": state,
                 "error_code": (
-                    guest_features.code_for(code, forks=forks, moves=moves) if code in ERROR_CODES else None
+                    guest_features.code_for(code, forks=forks, moves=moves, hosts=hosts)
+                    if code in ERROR_CODES
+                    else None
                 ),
                 "created_at": time_text(created.timestamp()),
             }

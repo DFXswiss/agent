@@ -895,7 +895,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   **Geändert durch [E-74](#e-74)** (2026-12-10): Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung,
   Telegram und Browserwerkzeugen ziehen auf die Plattform, und die Laptop-Brücke von
   [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
-  der sie einrichtet.
+  der sie einrichtet. Stand 2026-12-12 (Stufe S4a): Die Brücke ist ein Teil des Agentenwerkzeugs (`agent-platform host
+  on|off`), nur auf Wunsch des Nutzers eingeschaltet; sie beantwortet `host.exec` und `host.file` seiner eigenen
+  Aufgaben und ist kein Ausführungsgerät.
 
 <a id="e-33"></a>
 
@@ -1309,7 +1311,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   **Geändert durch [E-74](#e-74)** (2026-12-10): Die Laptop-Brücke von
   [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 erreicht, was nur auf dem Laptop des
-  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet.
+  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet. Stand 2026-12-12 (Stufe
+  S4a): Auf dem Laptop liegen nur die Bestätigung je Operation (zuerst an) und die befristeten Erlaubnisse je Aufgabe
+  und Kategorie (`host.json`); die Liste der abgewiesenen Zugangswerkzeuge ist nach bestem Bemühen, der Rest des
+  Kontos bleibt erreichbar (ADR-904 Entscheidung 5).
 
 <a id="e-51"></a>
 

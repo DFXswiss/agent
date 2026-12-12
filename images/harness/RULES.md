@@ -414,6 +414,18 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `host.exec` and `host.file` – act on the task owner's own laptop through its laptop bridge, only where the owner
+  switched it on and released it to this workgroup (the owner's private organization, the owner the only writer, a
+  task running on an own device of it). `host.exec` runs one command in the owner's account (`command`, `cwd` absolute
+  or `~/...`, `timeout_seconds` up to 600, `stdin`); `host.file` reads or writes one file (`action` `read`/`write`,
+  `path`, `content`, `encoding` `utf8`/`base64`, at most 128 KiB). The owner usually confirms each operation on the
+  laptop and may deny it (`rights_denied`). A laptop that is off, asleep or whose bridge is off answers `host_offline`
+  at once: carry on with other work, or pass `wait_seconds` (up to 300) to wait for it; nothing is queued, and a host
+  operation runs at most once - after `timeout` or `hub_unreachable` check its effect before asking again. Never use
+  the bridge for GitHub, model access or SSH to company hosts (those use the operations above); the bridge refuses the
+  known credential tools:
+  `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`
+  `{"type": "host.file", "params": {"action": "read", "path": "~/notes/todo.txt"}}`
 
 If the task needs GitHub, request the operation – even when GitHub is not connected; the platform asks the user to
 connect and continues your operation afterwards. Do not explain what is missing and do not offer workarounds. If no
@@ -734,7 +746,8 @@ capture tasks and manage other sessions, and you may look things up read only (p
    A lookup never replaces a task: real work - a change, a review, a test, an investigation of more than a few reads
    - is a task you capture and instruct.
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
-   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, subagents, questions as
+   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
+   `host.file`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser, members, workgroups,
    devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

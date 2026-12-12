@@ -1,5 +1,5 @@
 """`agent-platform host ...`: the laptop bridge of the owner's agent tool (ADR-904 section 4, stage S4a; 11-agent-access
-section 8.6).
+section 8.4).
 
 The bridge answers the operations `host.exec` and `host.file` of the owner's own tasks while the owner lets it. It is
 no execution device: it holds no platform key, runs no VM and decides nothing the hub decides - the hub admits every
@@ -340,12 +340,17 @@ def serve(
     environ: Mapping[str, str],
     *,
     once: bool = False,
+    respect_off: bool = False,
     user_home: Path | None = None,
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """`host on` (module docstring): until the bridge is switched off; with `once` one poll."""
+    """`host on` (module docstring): until the bridge is switched off; with `once` one poll. A person's `host on`
+    ends an earlier `host off`; with `respect_off` (the LaunchAgent, which starts it again by itself) the bridge stays
+    off while the owner switched it off and nothing is switched on."""
     home = account.home
     home.ensure_dir()
+    if respect_off and hostgate.is_off(home):
+        return {"enabled": False, "stopped": "off", "handled": {}}
     with contextlib.suppress(FileNotFoundError):
         hostgate.off_marker(home).unlink()
     switch(account, True)
@@ -388,7 +393,7 @@ def _request_ok(request: Mapping[str, Any]) -> bool:
 
 
 def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return serve(account, context.environ, once=args.once)
+    return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
 
 
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -444,6 +449,9 @@ def register(tree: Tree) -> None:
         then="agent-platform host status",
     )
     sub.add_argument("--once", action="store_true", help="serve one poll of the hub and return")
+    sub.add_argument(
+        "--respect-off", action="store_true", help="stay off while `host off` stopped the bridge (for a LaunchAgent)"
+    )
     tree.command(
         group,
         "off",

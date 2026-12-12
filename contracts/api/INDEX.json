@@ -4977,7 +4977,7 @@
       "response": "api/device-host-request.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     },
     {
       "method": "GET",
@@ -4994,7 +4994,7 @@
       "response": "api/me-host.response.json",
       "read_resource": "me.host",
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     },
     {
       "method": "PUT",
@@ -5011,7 +5011,7 @@
       "response": "api/me-host-put.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     },
     {
       "method": "POST",
@@ -5028,7 +5028,7 @@
       "response": "api/me-host-poll.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     },
     {
       "method": "POST",
@@ -5045,7 +5045,7 @@
       "response": "api/me-host-answer.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     },
     {
       "method": "PUT",
@@ -5064,7 +5064,7 @@
       "response": "api/workgroup-host-put.response.json",
       "read_resource": null,
       "streaming": false,
-      "owner": "ADR-904-S4A"
+      "owner": "ADR-904"
     }
   ]
 }

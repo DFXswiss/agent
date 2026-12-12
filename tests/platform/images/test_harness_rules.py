@@ -95,6 +95,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
         {"item", "url"},
         {"method", "place", "headers", "body", "timeout_seconds"},
     ),
+    # ADR-904 stage S4a: the owner's laptop bridge
+    "host.exec": ({"command"}, {"cwd", "timeout_seconds", "stdin", "wait_seconds"}),
+    "host.file": ({"action", "path"}, {"content", "encoding", "wait_seconds"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",
