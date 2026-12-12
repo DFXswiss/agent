@@ -223,7 +223,7 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
             # that session (`failovers` of its device, `resume_from`, its cut), not the ended start
             carried=failover.marks(connection, session_id),
         )
-        if found is None:  # a person stopped the session meanwhile: nothing follows
+        if found is None:  # an interrupted start that takes no prompt: nothing follows until the next prompt
             refresh_task(connection, task, now, HUB, effects)
 
 
