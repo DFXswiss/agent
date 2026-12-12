@@ -90,8 +90,8 @@ the database.**
 ### 2. No terminal recording is kept (part 2, rule E-46)
 The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.* The
 `session.terminal` events are the screen bytes of a session. What the session did is kept already, in a form a person
-reads: the conversation (`session.output`), every tool call with its result (`session.tool`) and the file changes
-(`session.file`). The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
+reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text) and the file
+changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12. The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
 table, against 10 MB for all conversations. Rule E-46 (merged with #349): no terminal recording is kept, and the stored
 ones are deleted completely (on 1 December the production hub held about 4.35 million of them, about 8 GB with their
 indexes). Since E-46 (#357) the guest records nothing, the runner forwards nothing and the hub refuses the kind
