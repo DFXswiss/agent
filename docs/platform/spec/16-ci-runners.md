@@ -1416,7 +1416,9 @@ of `agent-runner` behind the local socket. No GitHub Actions, no GitHub runner, 
 `.github/workflows/` is read or written.
 
 1. **Trigger** (`src/agent_runner/ci/controller.py`, `poll`). Every `poll_seconds` (15–3600, default 60) the controller
-   lists the open pull requests of each configured repository through the app (`GET /repos/{repo}/pulls`). A pull
+   lists the open pull requests of each configured repository through the app: one GraphQL query per hundred
+   (`query CiOpenPulls`, on the `graphql` budget, ADR-1052 section 5), with REST's pages (`GET /repos/{repo}/pulls`)
+   as the fallback when the query cannot answer or the `graphql` budget is used up (ADR-1052 section 6). A pull
    request that is no longer open ends the checks of its head (`closed`); a new head SHA ends the checks of the old
    head (`superseded`, their statuses become `error` "superseded by a newer head").
 2. **Attribution** (`attribution.py`, D-12): a new head counts only when a session of the platform created its pull

@@ -179,6 +179,29 @@ def test_a_refused_token_drops_the_read_token_too(start_github: Any) -> None:
     run(main)
 
 
+def test_a_refused_token_without_a_read_token_drops_its_own(start_github: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    github = start_github(world=app_world())
+    context, found = context_of(github), the_app()
+    scope = app.Scope("github.get_checks", REPO)
+
+    async def no_reader(*_args: Any) -> None:
+        return None
+
+    monkeypatch.setattr(app.AppTokens, "reader", no_reader)
+
+    async def main() -> None:
+        async with ops.app_client(context, found, scope) as client:
+            first = client._token
+            assert client._read_token is None
+        with pytest.raises(GitHubError):
+            async with ops.app_client(context, found, scope):
+                raise GitHubError("unauthorized")
+        async with ops.app_client(context, found, scope) as client:
+            assert client._token != first
+
+    run(main)
+
+
 def test_the_repository_answer_of_an_app_is_fresh_whatever_its_push_says() -> None:
     raw = b'{"permissions": {"push": false}}'
     assert not quota.keeps(f"/repos/{REPO}", raw)
@@ -499,6 +522,133 @@ def test_the_query_of_a_token_without_checks_leaves_them_to_rest(start_github: A
         assert answer["brief"] is True
         assert "POST /graphql" in github.paths()
         assert any(path.endswith("/check-runs") for path in github.paths())
+
+    run(main)
+
+
+# -- 6. a query with a REST fallback never waits for the `graphql` budget ----------------------------------------------
+
+
+@contextlib.contextmanager
+def noting(note: quota.Note) -> Iterator[quota.Note]:
+    token = quota.NOTE.set(note)
+    try:
+        yield note
+    finally:
+        quota.NOTE.reset(token)
+
+
+@pytest.mark.parametrize("blocked", [2400.0, 30.0])  # beyond and within `RATE_WAIT_MAX_S`
+def test_a_used_up_graphql_budget_leaves_the_brief_read_to_rest_at_once_and_no_wait_for_it(blocked: float) -> None:
+    """Review 2 of #1052: the `graphql` gate blocked, the brief read goes to REST at once (no query, no sleep), and when
+    REST then fails with a `502` the step's note holds no wait for the `graphql` reset: the pipeline retries after its
+    delays instead of holding the operation as `github_quota` until that reset."""
+    seen: list[str] = []
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        seen.append(request.url.path)
+        return httpx.Response(502, json={"message": "Server Error"})
+
+    client, slept = mock(handle), []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    client.sleep = sleep
+    client.gate.budget("graphql").blocked_until = blocked
+
+    async def main() -> None:
+        async with client:
+            with noting(quota.Note()) as note, pytest.raises(GitHubError) as failed:
+                await brief_of(client, 1)
+        assert failed.value.kind == "server_error"
+        assert (note.seconds, note.transient) == (None, True)  # REST's own failure, not the query's wait
+
+    run(main)
+    assert seen == [f"/repos/{REPO}/pulls/1"]
+    assert slept == []
+
+
+def test_github_s_refusal_of_the_query_for_its_budget_is_not_waited_for() -> None:
+    """GitHub answers the query that the `graphql` budget is used up for 30 s: no wait, no second query, REST reads."""
+    exhausted = httpx.Response(
+        403,
+        json={"message": "API rate limit exceeded"},
+        headers={
+            "x-ratelimit-resource": "graphql",
+            "x-ratelimit-limit": "5000",
+            "x-ratelimit-remaining": "0",
+            "x-ratelimit-reset": "30",
+        },
+    )
+    client, slept = answering(exhausted, data(pull_node()))
+
+    async def main() -> None:
+        async with client:
+            with noting(quota.Note()) as note:
+                assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
+        assert note.seconds is None
+
+    run(main)
+    assert slept == []
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        httpx.Response(429, json={"message": "slow down"}, headers={"retry-after": "50"}),
+        httpx.Response(502, json={"message": "Server Error"}),
+    ],
+)
+def test_a_failed_query_leaves_the_step_s_note_as_it_was(answer: httpx.Response) -> None:
+    client, _slept = answering(answer)
+
+    async def main() -> None:
+        async with client:
+            with noting(quota.Note(seconds=5.0)) as note:
+                assert await pullquery.brief(client, REPO, 1, pulls.REREAD_DELAYS) is None
+        assert (note.seconds, note.transient) == (5.0, False)
+
+    run(main)
+
+
+def test_a_query_without_a_fallback_still_waits_for_its_budget() -> None:
+    client, slept = answering({"data": {"x": 1}})
+    client.gate.budget("graphql").blocked_until = 30.0
+
+    async def main() -> None:
+        async with client:
+            with pytest.raises(GitHubError, match="rate_limited"):
+                await client.graphql_try("query Q { x }", {})
+            assert await client.graphql_read("query Q { x }", {}) == ({"x": 1}, [])
+
+    run(main)
+    assert slept == [30.0]
+
+
+@pytest.mark.parametrize("settle", [False, True])
+def test_a_used_up_graphql_budget_leaves_the_round_s_reads_to_rest_without_its_wait(
+    start_github: Any, settle: bool
+) -> None:
+    """The background round's query and its ask again (`Batch.settle`): the `graphql` gate blocked, REST reads at once
+    and the note holds no wait for the `graphql` reset."""
+    github = start_github(world=app_world(tasks=1))
+    settings = context_of(github).github_settings
+
+    async def main() -> None:
+        with pullbatch.running(batch(2)) as round_:
+            async with settings.client(TOKEN, "account:101") as client:
+                if settle:
+                    facts = await round_.facts(client, REPO)
+                    assert facts is not None
+                    facts.settled[2] = False
+                client.gate.budget("graphql").blocked_until = client.wall() + 2400
+                with noting(quota.Note()) as note:
+                    pull = await pulls.read_pull(client, REPO, 2)
+        assert pull["number"] == 2
+        assert note.seconds is None
+        assert github.paths()[-1] == f"GET /repos/{REPO}/pulls/2"
+        assert github.paths().count("POST /graphql") == (1 if settle else 0)
 
     run(main)
 

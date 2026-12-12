@@ -380,13 +380,14 @@ async def open_pulls_query(client: GitHubClient, repo: str) -> list[dict[str, An
     """The open pull requests of `repo`, newest first (REST's order of `GET /pulls`), with one GraphQL query per
     hundred on GitHub's `graphql` budget instead of REST's pages on `core` (ADR-1052 section 5): in the form `_pull`
     reads. None when the query cannot answer - any failure or error, an answer outside the form, a pull request with
-    more than one page of labels, more than `PULL_PAGES` pages: the caller reads REST's pages, as before."""
+    more than one page of labels, more than `PULL_PAGES` pages: the caller reads REST's pages, as before. A used-up
+    `graphql` budget fails the query at once (`GitHubClient.graphql_try`, ADR-1052 section 6): no wait in the poll."""
     owner, name = repo.split("/", 1)
     found: list[dict[str, Any]] = []
     after: str | None = None
     for _ in range(PULL_PAGES):
         try:
-            data, errors = await client.graphql_read(OPEN_PULLS_QUERY, {"owner": owner, "name": name, "after": after})
+            data, errors = await client.graphql_try(OPEN_PULLS_QUERY, {"owner": owner, "name": name, "after": after})
         except GitHubError:
             return None
         repository = data.get("repository") if isinstance(data, dict) else None

@@ -205,6 +205,39 @@ def test_a_query_that_fails_leaves_the_list_to_rest() -> None:
     assert ("GET", f"/repos/{REPO}/pulls") in double.journal
 
 
+@pytest.mark.parametrize("blocked", [30.0, 2400.0])  # within and beyond `RATE_WAIT_MAX_S`
+def test_a_used_up_graphql_budget_leaves_the_list_to_rest_at_once(blocked: float) -> None:
+    """Review 2 of #1052: while the `graphql` budget is used up the poll reads REST's pages at once - no query and no
+    sleep of up to a minute in the poll."""
+    double, slept = _github(), []
+
+    async def sleep(seconds: float) -> None:
+        slept.append(seconds)
+
+    app = _app(double)
+    app.sleep = sleep
+    app.gate.budget("graphql").blocked_until = NOW + blocked
+    found = asyncio.run(app.open_pulls(config().repositories[0]))
+    assert [pull.number for pull in found] == [7, 8]
+    assert ("POST", "/graphql") not in double.journal
+    assert ("GET", f"/repos/{REPO}/pulls") in double.journal
+    assert slept == []
+
+
+def test_the_double_answers_a_body_that_is_no_json_with_400() -> None:
+    status, _headers, body = _github().handle("POST", "/graphql", {}, "", b"{not json")
+    assert (status, json.loads(body)) == (400, {"message": "Problems parsing JSON"})
+
+
+def test_the_double_refuses_a_check_run_without_its_head() -> None:
+    double = _github(**PERMISSIONS, checks="write")
+    double.tokens["double-token"] = 11  # not a secret: the double only compares it
+    headers = {"Authorization": "Bearer double-token"}
+    status, _headers, _body = double.handle("POST", f"/repos/{REPO}/check-runs", headers, "", b'{"name": "unit"}')
+    assert status == 422
+    assert double.check_runs == {}
+
+
 def test_a_renewed_installation_token_finds_what_the_one_before_kept() -> None:
     """The answers of an installation's tokens are kept under one key of the installation (ADR-809 section 1): an
     object named by its SHA, read with the token before the renewal, needs no request with the new token."""

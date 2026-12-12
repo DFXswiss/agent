@@ -21,9 +21,10 @@ of the same key gets them, as for the response cache (ADR-370 section 2). A writ
 after the query (`quota.ResponseCache.generation`) ends them: every later read of the round asks with REST again.
 
 **REST stays the fallback.** Nothing is given from the batch - the caller reads with REST as before - when: no round
-is running; the query failed (any GitHub failure, a refusal of the budget scheduler included, or an answer outside the
-form); GitHub answered the repository or a pull request with an error or `null` (not found, not accessible to the
-token); or a branch is not the base or head branch of a wanted pull request of the repository.
+is running; the query failed (any GitHub failure, a refusal of the budget scheduler or a used-up `graphql` budget
+included - `GitHubClient.graphql_try` waits for none and leaves no wait in the step's note, ADR-1052 section 6 - or an
+answer outside the form); GitHub answered the repository or a pull request with an error or `null` (not found, not
+accessible to the token); or a branch is not the base or head branch of a wanted pull request of the repository.
 
 **`mergeable` while GitHub computes it** (ADR-1052 section 3). After a move of the base GitHub has not computed
 `mergeable` of the open pull requests yet (`UNKNOWN`); the query has started it. A caller that reads `mergeable`
@@ -194,7 +195,7 @@ class Batch:
             variables |= {f"n{index}": number for index, number in enumerate(part)}
             self.queries += 1
             try:
-                data, _errors = await client.graphql_read(query(len(part)), variables)
+                data, _errors = await client.graphql_try(query(len(part)), variables)
             except GitHubError:
                 return False  # any failure, the scheduler's refusal included: REST for the whole repository
             repository = data.get("repository") if isinstance(data, dict) else None

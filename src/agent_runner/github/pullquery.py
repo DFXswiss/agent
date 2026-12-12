@@ -17,7 +17,9 @@ after the same delays while `mergeable` is unknown. The answer is the same as be
 
 **REST stays the fallback**, so nothing a person reads changes: any failure of the query (a refusal, GitHub's
 scheduler, an answer outside the form, a pull request GitHub answers with an error or `null`) leaves the whole read
-to REST (`brief` answers None). The checks alone are left to REST (`checks_state` answers None, `merge.checks_of`
+to REST (`brief` answers None). The query is a `GitHubClient.graphql_try`: a used-up `graphql` budget leaves the read
+to REST at once, and a refused query leaves no wait for the `graphql` reset in the step's note (ADR-1052 section 6).
+The checks alone are left to REST (`checks_state` answers None, `merge.checks_of`
 reads them as before, with its own handling of a refusal) when the query cannot name their state exactly as REST
 does: an error at a part of the answer (a token without `checks` or `statuses` read), a head commit other than the
 pull request's head, more check suites or check runs than one page, more status contexts than REST's one page
@@ -165,7 +167,7 @@ async def _ask(client: GitHubClient, repo: str, number: int) -> tuple[dict[str, 
     """One query: the pull request's node and the errors of the answer, None when it cannot be used."""
     owner, name = repo.split("/", 1)
     try:
-        data, errors = await client.graphql_read(QUERY, {"owner": owner, "name": name, "number": number})
+        data, errors = await client.graphql_try(QUERY, {"owner": owner, "name": name, "number": number})
     except GitHubError:
         return None
     found = data.get("repository") if data is not None else None

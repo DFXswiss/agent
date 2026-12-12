@@ -92,6 +92,16 @@ installation's tokens are kept under one key of the installation (`quota.install
 their SHA and the guard's reads of section 4 outlive the hourly token. The comments of `orders` stay REST: GraphQL has
 no list of a repository's newest issue comments.
 
+### 6. A query with a REST fallback never waits for the `graphql` budget
+
+The queries of sections 2, 3 and 5 go through `GitHubClient.graphql_try`. While the account's `graphql` budget is used
+up - its gate blocked, or GitHub answers that it is - the query fails `rate_limited` at once, without the wait of up to
+`RATE_WAIT_MAX_S` (60 s) a request otherwise sleeps before it is sent, and the caller reads with REST now. A failed
+query leaves the running step's note (`quota.Note`: `seconds`, `transient`) as it was before the query: the wait for
+the `graphql` reset belongs to a request the REST fallback replaces, so when that fallback then fails with a retryable
+error of its own (a `502`) the pipeline retries after its delays (2, 8, 30 s) instead of holding the operation as
+`github_quota` until the `graphql` reset. A refusal of REST itself still notes its own wait.
+
 ## Load figure
 
 `test_quota_app_reads.py::test_the_requests_of_each_operation_type_before_and_after` against the GitHub double: ten

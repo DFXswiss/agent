@@ -44,7 +44,8 @@ checks again without asking while it is fresh (`quota.fresh_for`; every write to
 
 ADR-1052: a client of a GitHub App reads (`GET`, `graphql_read`, `download`) with the read token of its installation and
 repository (`read_with`) and keeps its answers under that token's key; writes, GraphQL mutations and Git fetches go
-with its own token.
+with its own token. A query with REST as its fallback (`graphql_try`) never waits for the `graphql` budget and leaves
+the running step's note as it was when it fails.
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -60,6 +61,7 @@ import json
 import re
 import time
 from collections.abc import Awaitable, Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass, field, replace
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit
@@ -220,6 +222,10 @@ class _Ask:
     touched: tuple[int, int] = (0, 0)
     """What of the repository the read is (`quota.scope_of`) and its event generation at the start (ADR-798 A1): an
     event of GitHub's webhooks in between makes the stored answer stale as a write does."""
+
+
+_NO_WAIT: ContextVar[bool] = ContextVar("github_no_wait", default=False)
+"""A query with a REST fallback runs (`GitHubClient.graphql_try`): no request of it waits for a used-up budget."""
 
 
 @dataclass
@@ -501,7 +507,7 @@ class GitHubClient:
         wait = self.gate.budget(resource).blocked_until - self.wall()
         if wait <= 0:
             return
-        if wait > RATE_WAIT_MAX_S:
+        if wait > RATE_WAIT_MAX_S or _NO_WAIT.get():  # a query with a REST fallback goes to REST at once
             raise self._limited(wait)
         await self.sleep(wait)
 
@@ -734,6 +740,7 @@ class GitHubClient:
                 if key is not None and (fixed or etag):
                     self.cache.put(key, entry)
                 return GitHubResponse(status, data, answer_headers), entry
+            # once more after the gate's wait (`_gate_wait`, which a query with a REST fallback does not wait)
             if status in (403, 429) and exhausted is not None and exhausted <= RATE_WAIT_MAX_S and not waited:
                 waited = True
                 continue
@@ -780,6 +787,28 @@ class GitHubClient:
         if data is None and not listed:
             raise GitHubError("invalid_response", status=answer.status)
         return data, listed
+
+    async def graphql_try(
+        self, query: str, variables: Mapping[str, object]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        """`graphql_read` of a caller that reads with REST when the query fails (ADR-1052 section 6: `pullquery`,
+        `pullbatch`, the CI controller's open pull requests). It never waits for the `graphql` budget: while the budget
+        is used up, or when GitHub answers that it is, it fails `rate_limited` at once instead of sleeping up to
+        `RATE_WAIT_MAX_S`, so the caller reads with REST now. Its failure leaves the running step's note (`quota.Note`)
+        as it was: the wait for the `graphql` reset, or GitHub's failure of the query, belongs to a request the REST
+        fallback replaces, so it never makes the step wait for that reset or count as transient - the fallback's own
+        failure notes its own."""
+        note = quota.NOTE.get()
+        kept = None if note is None else (note.seconds, note.transient)
+        token = _NO_WAIT.set(True)
+        try:
+            return await self.graphql_read(query, variables)
+        except GitHubError:
+            if note is not None and kept is not None:
+                note.seconds, note.transient = kept
+            raise
+        finally:
+            _NO_WAIT.reset(token)
 
     async def items(
         self, path: str, *, key: str | None = None, max_pages: int = 100, query: Mapping[str, str] | None = None
