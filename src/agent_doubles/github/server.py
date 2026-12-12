@@ -1948,15 +1948,15 @@ class _Handler(DoubleHandler):
         ``GET …/pulls/{n}``: the first read after a move starts it), the refs' ``target`` null for a deleted branch. A
         number without a pull request is ``null`` with a ``NOT_FOUND`` error at its alias, the others are answered; the
         repository is checked as that REST read: ``null`` with ``NOT_FOUND`` where the token does not reach it,
-        ``FORBIDDEN`` where it may not read it (an App's installation token without ``pull_requests`` or ``contents``
-        read). A query of another form is a failure."""
+        ``FORBIDDEN`` where it may not read it (an App's installation token without ``pull_requests`` read). A query
+        of another form is a failure."""
         owner, name = variables.get("owner"), variables.get("name")
         aliases = BACKGROUND_ALIAS_RE.findall(query)
         if not isinstance(owner, str) or not isinstance(name, str) or not aliases or BACKGROUND_FIELDS not in query:
             self.double.fail(f"{call.route.key}: malformed background query")
             return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
         # checked as the REST read of a pull request of the repository (`GET …/pulls/{n}`): `404` where the token does
-        # not reach it, `403` for an App's installation token without `pull_requests` or `contents` read
+        # not reach it, `403` for an App's installation token without `pull_requests` read
         reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
         try:
             self._check_repo_access(reading)

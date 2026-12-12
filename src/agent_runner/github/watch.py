@@ -30,7 +30,8 @@ differently on the same tip was never told.
    task or of its owner, ADR-628), acting for the task owner while the owner still writes in the workgroup
    (`acting.writing_owner`, KONZEPT E-72, ADR-636: the person of the last turn plays no part; else `owner_gone`, or
    `no_owner` while the owner is not known, and no connection is used), scoped to the
-   repository with `contents: read` (`ops.on_repo`, a company App's token, ADR-681): one read of the pull request
+   repository with `contents: read` and `pull_requests: read` (`ops.on_repo`, a company App's token, ADR-681): one
+   read of the pull request
    (`GET /pulls/{n}`, answered `304` while unchanged) and, for a conflict, of its base tip: `merged` or `closed` when
    it ended,
    `conflict` when GitHub reports that it no longer merges (`mergeable` false), `checking` while GitHub has not
