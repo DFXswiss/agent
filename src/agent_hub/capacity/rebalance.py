@@ -33,9 +33,11 @@
   watchdog) and at the next follow-up (`agent_hub.sessions.prompts.move_plan`, `task_move_plan`) - compute the
   candidates and their room without a lock (`room.plan`); under the audit lock only the bookings are read again
   (`room.pick`).
-- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off nothing is asked or refused, an open mark holds nothing back, and
-  the after-turn path writes nothing; the job still clears the marks nobody answered, so switching the gate off strands
-  no mark, and a session `stopping` for a move still holds its prompts for the next session (`marks.held`).
+- **The gate**: with `AGENT_HUB_CAPACITY_MOVE` off the job and the prompt path ask nothing, no operation is refused,
+  an open mark holds nothing back, and the after-turn path writes nothing for a flag of ADR-631; the job still clears
+  the marks nobody answered, so switching the gate off strands no mark, and a session `stopping` for a move still holds
+  its prompts for the next session (`marks.held`). The queue rule of ADR-953 (`agent_hub.capacity.stuck`) asks whatever
+  the gate says, and the end of a turn it flagged asks for the release as well (`marks.QUEUE_FLAG_SQL`).
 """
 
 from __future__ import annotations

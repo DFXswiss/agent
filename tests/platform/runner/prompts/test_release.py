@@ -214,8 +214,8 @@ def test_requests_are_read_only_from_a_hub_that_sends_capacity_move() -> None:
         Request(sid, "device_short", 60, False, None, ASKED),
         Request(prompt, "device_short", 60, True, prompt, ASKED),
     ]
-    # ADR-953: a hub that sends only `queue_move` (the move of a task whose work VM start waited out the queue
-    # time-out) is read the same way
+    # ADR-953: a hub that sends only `queue_move` (the move of a task whose work VM start had waited longer than 600 s
+    # in the queue) is read the same way
     assert parse_requests({"queue_move": {"api": 1}, "sessions": sessions}) == parse_requests(
         {"capacity_move": {"api": 1}, "sessions": sessions}
     )

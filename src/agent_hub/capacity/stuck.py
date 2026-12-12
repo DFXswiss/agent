@@ -134,7 +134,8 @@ def _flagged(connection: Connection, task_id: UUID) -> bool:
 
 def consider(connection: Connection, item: Stuck, now: datetime, *, online: int, effects: Effects) -> str | None:
     """The rule for one stuck start (module docstring); the outcome recorded, None when the task is not the device's
-    to move (closed, its newest main session elsewhere, ended or starting, or a mark open already)."""
+    to move (closed, its newest main session elsewhere, ended or starting, or a mark open already - also one another
+    hub process asked for after the first read, seen under the audit lock when the request here was not asked)."""
     row = _main(connection, item.task_id, now)
     if row is None or row[4] == "closed" or str(row[7]) != item.device.device_id or row[8] not in WAITING or row[9]:
         return None
@@ -157,6 +158,10 @@ def consider(connection: Connection, item: Stuck, now: datetime, *, online: int,
             connection, item.device, (task.id, session_id), now, online=online, effects=effects, chosen=chosen
         ):
             outcome = MOVING
+        elif marks.mark_of(connection, session_id).open:
+            # another hub process asked for the release between the read above and the audit lock
+            # (`rebalance._locked` read the open mark under it): not held, and not this round's to record
+            return None
         else:
             outcome = HELD
             # a turn it could not cut: the flag `move_after_turn` it set now moves the task right after the turn

@@ -22,9 +22,11 @@ for every ending session. Behind the gate, a new operation of the task's session
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
 
-**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks requested (`agent_hub.capacity.rebalance`), listed
-to the device (`listing`, called by `agent_hub.sessions.device_state` behind the gate), prompts held back for an open
-mark (`held`, `held_sql`) and operations refused (`refuse_operation`). With it off an open mark holds nothing back and
+**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks of ADR-631 requested
+(`agent_hub.capacity.rebalance`) and listed to the device (`listing`, called by `agent_hub.sessions.device_state`),
+prompts held back for an open mark (`held`, `held_sql`) and operations refused (`refuse_operation`). The queue rule of
+ADR-953 (`agent_hub.capacity.stuck`) requests its marks whatever the gate says, and `listing` lists them also with the
+gate off (`QUEUE_MARK_SQL`). With it off an open mark holds nothing back and
 is still settled by the device's answer, cleared by `expire` and by the end of the session; a session `stopping` with
 `device_short` that no person asked to stop still holds its prompts back whatever the gate says, so its end - whose
 carry-over completes the move and repeats a cut turn - creates the next session with them. Switching the gate off

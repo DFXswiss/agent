@@ -353,8 +353,9 @@ GRANTED_KEY = "workvm_granted"
 
 
 async def granted(db: Any, at: datetime) -> None:
-    """A request of the queue got its VM at `at` - a new VM, a pool entry or a stopped VM started again: the doctor's
-    `workvm_queue` tells a queue that moves from a stuck one by it (`GRANTED_KEY`)."""
+    """A request of the queue got its VM at `at` - a new VM, a pool entry or a stopped VM started again: a measurement
+    (`GRANTED_KEY`) the doctor's `workvm_queue` reports as `granted_s`; the runner release's preflight, not the device,
+    judges by it whether a failed queue moves (`scripts/release/runner_update.py` `queue_moves`)."""
     async with db.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.sync_state (key, value) VALUES (%s, %s)"

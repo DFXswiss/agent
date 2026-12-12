@@ -451,6 +451,34 @@ def test_a_busy_to_a_cut_of_adr_631_is_no_flag_of_the_rule(moves: Moves) -> None
     assert moves.mark(session).open is False
 
 
+def test_a_round_that_overlaps_another_hub_process_writes_no_held_row(
+    moves: Moves, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of b77478a3, D3: two hub processes judge the same stuck start in overlapping rounds. The second round
+    read the session without a mark; the first asks for the release and commits before the second takes the audit
+    lock. The second then finds the mark open under the lock: it asks nothing and writes no `held` row (the task is
+    moving, not held)."""
+    task, session = moves.task()
+    moves.queue(moves.short, task, waited=STUCK)
+    plan = room.plan
+    other: list[int] = []
+
+    def overlapping(*args: Any, **kwargs: Any) -> room.Plan:
+        # the second round has read the session (`stuck._main`) and computes the room without a lock: the other hub
+        # process's round runs now and commits its request
+        if not other:
+            other.append(-1)
+            other[0] = stuck.run(moves.context)
+        return plan(*args, **kwargs)
+
+    monkeypatch.setattr(room, "plan", overlapping)
+    assert moves.run() == 0
+    assert other == [1]
+    found = moves.mark(session)
+    assert (found.open, found.target) == (True, moves.room.id)
+    assert [detail["outcome"] for detail in waits(moves, task)] == ["moving"]
+
+
 def test_a_working_turn_that_waits_for_the_start_is_cut_and_moves(moves: Moves) -> None:
     """A turn that waits for its stuck start with no effect yet: the release is a cut (ADR-631 section 6)."""
     task, session = moves.task(state="working")
