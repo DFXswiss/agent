@@ -1263,7 +1263,7 @@ describe('task page', () => {
       ],
       [
         'workspace_from_git',
-        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; Git hielt die ganze Arbeit – die Sitzung checkt ihre Branches wieder aus, falls sie welche hatte.',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; Git hielt die ganze Arbeit – die Session checkt ihre Branches wieder aus, falls sie welche hatte.',
       ],
       [
         'workspace_unsaved',

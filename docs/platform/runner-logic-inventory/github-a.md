@@ -169,7 +169,7 @@
 - risk: high
 
 ### GA-11  Checkout facts read from the device's own operation table
-- where: `src/agent_runner/github/checkout.py` `modes_kept` (94), `base_sha` (110), `keeps_modes` (88), `checkout` (205-211), `import_tar` (158), `CHANGES_REFUSALS` (155)
+- where: `src/agent_runner/github/checkout.py` `modes_kept` (95), `base_sha` (111), `keeps_modes` (89), `checkout` (205-211), `import_tar` (159), `CHANGES_REFUSALS` (156)
 - names: `agent_runner.github.checkout:modes_kept`, `agent_runner.github.checkout:base_sha`, `agent_runner.github.checkout:keeps_modes`, `agent_runner.github.checkout:CHANGES_REFUSALS`, `agent_runner.github.checkout:import_tar`
 - kind: local-state, fallback
 - decides: the parent of a commit on a new branch (the session's latest checkout on this device), whether the workspace directory "holds git's modes", and the fallback from an import of changes to a whole-tree import when the guest refuses.

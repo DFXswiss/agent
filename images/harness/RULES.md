@@ -119,10 +119,12 @@ starting services and containers are allowed there without asking.
    explicitly with `mcp__platform__request_operation` type `workvm.request` only with `scope` `session` when you are
    a subagent that needs its own VM, or with `command` for the script it is for.
 5. The work VM is temporary: it is torn down after `workvm.release`, after 30 minutes without use and when the
-   session ends, and never resumed. Request a new one any time (the next `workvm_exec` does it for you). Files that
-   must survive belong in your workspace: bring them back with `mcp__platform__workvm_sync` direction `from_vm` and
-   a `path` (a directory of the workspace); then view them with `Read`. Changes leave the platform only through the
-   GitHub operations (`github.commit` and the others below).
+   session ends, and never resumed. Request a new one any time (the next `workvm_exec` does it for you). Files you
+   need from it you bring into your workspace with `mcp__platform__workvm_sync` direction `from_vm` and a `path` (a
+   directory of the workspace); then view them with `Read`. Your workspace does not survive either: what must
+   survive belongs in a repository (committed and pushed), in your answer or in the task (its whiteboard, a pull
+   request text) - files outside repositories last only while your session's VM lives, and a restore names them as
+   lost. Changes leave the platform only through the GitHub operations (`github.commit` and the others below).
 6. Release it with type `workvm.release` when you no longer need it.
 
 The work VM holds no platform credentials. Credentials you choose to use there are your own responsibility. The only
@@ -561,9 +563,10 @@ the first file is written in `repos/<owner>/<name>`, are:
 4. `github.create_pull_request` with `draft: true`.
 
 Only then write the code, and commit and push it to that branch as you go; the draft stays open until the
-repository's own rules make it ready. A task that only reads or researches opens no pull request; bring build
-output, logs or reports of such a task back outside `repos/`, because every `workvm_sync` from the work VM into a
-checkout counts as a change, also one that brought nothing back. Ten minutes after the first change of a checkout (a
+repository's own rules make it ready. A task that only reads or researches opens no pull request and gives its
+results in its answer (or on the task's whiteboard), never as files only: build output, logs or reports it brings
+back from the work VM go outside `repos/`, because every `workvm_sync` from the work VM into a checkout counts as a
+change, also one that brought nothing back, and they last only while the session's VM lives. Ten minutes after the first change of a checkout (a
 file written there, also with `workvm_sync` from the work VM, or a `github.commit` that changes files and is not
 refused; the empty initial commit of step 2 is no change) the open task is marked "no PR" in the task list for the
 people of the workgroup, while it has no linked pull request of its own that is open or merged (a pull request linked

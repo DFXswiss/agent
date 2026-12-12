@@ -97,7 +97,9 @@ by a new golden (bounded wait; a due checkpoint stays due until the VM runs agai
 session runs at a time; a due checkpoint during a running one is coalesced. Export and upload are separate steps:
 exports of several sessions run in parallel (bounded), uploads in the background; hashing, compression, encryption
 and file writes run outside the event loop. A checkpoint whose transcript and workspace members are identical
-(digest over those members only, not over `context.json`) to the session's previous one is not uploaded again. The
+(digest over those members only, not over `context.json`; since the addendum of 2026-12-12 also over the `unsaved` of
+`context.json` and the `git.json` of an older guest, and an identical export is skipped only when the state of the
+checkpoint it equals is known, `archive_state`) to the session's previous one is not uploaded again. The
 runner keeps the newest encrypted checkpoint of each task in its home (`contexts/`, sealed chunks and manifest as
 uploaded; at most `context_cache_bytes`, default 20 GiB, for all objects, the newest of each task kept) so that a
 restore on the same device needs no download and a checkpoint not yet uploaded (hub unreachable, quota) is not lost;
@@ -242,7 +244,9 @@ reflected above:
 8. Hashing, compression, encryption and file writes run outside the event loop; buffers are bounded (§4).
 9. The heavy restore work happens at the stage with its own timeouts; the create only moves the tree (§7).
 10. Checkpoints are ordered by (creation of their session at the hub, object ID) everywhere (§5).
-11. Unchanged checkpoints are detected by a digest over the transcript and workspace members only (§4).
+11. Unchanged checkpoints are detected by a digest over the transcript and workspace members only (§4); since the
+    addendum of 2026-12-12 also over `unsaved` and an older guest's `git.json`, and skipped only when the state of the
+    checkpoint they equal is known.
 12. The local cache limit covers all objects and keeps the newest of each open task (a closed task's leave with its
     wipe, amended by ADR-776); an old hub gets no uploads (§4).
 13. Transcript lines are not parsed at export; only an incomplete last line is cut (§2).
