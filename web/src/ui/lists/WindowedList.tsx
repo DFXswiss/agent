@@ -310,7 +310,9 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     if (pending.current === null || props.loading === true) return;
     const known = pending.current;
     pending.current = null;
-    if (keys.some((key) => !known.has(key))) move(showOlder(keys, settled, config), known);
+    // a page that arrives into the empty list is the list's first window: the window does not move, and focus goes to
+    // its first row; below rows the window moves on to the older end
+    if (keys.some((key) => !known.has(key))) move(known.size === 0 ? settled : showOlder(keys, settled, config), known);
     // `move` and `settled` belong to this render; the effect runs when the loaded items arrive
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, props.loading, hasMore]);

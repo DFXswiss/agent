@@ -169,6 +169,65 @@ describe('a newest-first list', () => {
     expect(screen.queryByTestId('list.load-more')).toBeNull();
     expect(screen.getByTestId('list.empty')).toBeInTheDocument();
   });
+
+  it('shows the first window of a page that arrives into the empty list and focuses its first row', () => {
+    for (const newest of ['start', 'end'] as const) {
+      const loadMore = vi.fn();
+      const view = mount({ items: [], newest, hasMore: true, onLoadMore: loadMore });
+      fireEvent.click(screen.getByTestId('list.load-more'));
+      // more rows than the window: the window stays the list's first one (it does not move on by a page)
+      const items = newest === 'start' ? newestFirst(10) : make(0, 10);
+      view.update({ items, newest, hasMore: true, onLoadMore: loadMore });
+      expect(texts()).toEqual(newest === 'start' ? ['t9', 't8', 't7', 't6'] : ['t6', 't7', 't8', 't9']);
+      expect(screen.getByTestId('list')).toHaveAttribute('data-shown', '4');
+      expect(document.activeElement).toBe(rows()[0]);
+      expect(screen.getByTestId('list.status')).toHaveTextContent(
+        newest === 'start' ? 'Showing entries 1–4 of 10 loaded' : 'Showing entries 7–10 of 10 loaded',
+      );
+      // the rest of the page is behind the list's own control; "Load more" comes back at the loaded end
+      expect(screen.getByTestId('list.older')).toBeInTheDocument();
+      expect(screen.queryByTestId('list.load-more')).toBeNull();
+      view.unmount();
+    }
+  });
+
+  it('keeps "Load more" usable when the page it loaded holds no row, and takes no focus for rows that come later', () => {
+    const loadMore = vi.fn();
+    const empty = <p data-testid="list.empty">none loaded</p>;
+    const view = mount({ items: [], empty, hasMore: true, onLoadMore: loadMore });
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    view.update({ items: [], empty, hasMore: true, loading: true, onLoadMore: loadMore });
+    // a click while the page loads does nothing
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    // the page held no row and the server has more: the control is usable again
+    view.update({ items: [], empty, hasMore: true, loading: false, onLoadMore: loadMore });
+    expect(screen.getByTestId('list.empty')).toBeInTheDocument();
+    expect(screen.getByTestId('list.load-more')).toBeEnabled();
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    // the last page held no row either: the empty content alone
+    view.update({ items: [], empty, hasMore: false, loading: false, onLoadMore: loadMore });
+    expect(screen.getByTestId('list.empty')).toBeInTheDocument();
+    expect(screen.queryByTestId('list.load-more')).toBeNull();
+    // rows that come in later are live inflow, not the answer to "Load more": no focus, no announcement
+    view.update({ items: newestFirst(2), empty, hasMore: false, loading: false, onLoadMore: loadMore });
+    expect(texts()).toEqual(['t1', 't0']);
+    expect(document.activeElement).toBe(document.body);
+    expect(screen.getByTestId('list.status')).toBeEmptyDOMElement();
+  });
+
+  it('shows the arrived page after a second click of a caller that names no loading state', () => {
+    const loadMore = vi.fn();
+    const view = mount({ items: [], hasMore: true, onLoadMore: loadMore });
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    fireEvent.click(screen.getByTestId('list.load-more'));
+    expect(loadMore).toHaveBeenCalledTimes(2);
+    view.update({ items: newestFirst(3), hasMore: false, onLoadMore: loadMore });
+    expect(texts()).toEqual(['t2', 't1', 't0']);
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(screen.getByTestId('list.status')).toHaveTextContent('Showing entries 1–3 of 3');
+  });
 });
 
 describe('an ascending list', () => {
