@@ -3340,6 +3340,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["notice_id", "event", "delivery_id", "superseded"],
     },
+    "monitor.turn": {
+        "properties": {
+            "kind": [{"type": "string", "enum": ["wake", "asked"]}],
+            "ref": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "notice_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["kind", "ref", "notice_id"],
+    },
     "read.device.monitor.check": {"properties": {}, "required": []},
     "read.device.monitor.run": {"properties": {}, "required": []},
 }

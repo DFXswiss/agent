@@ -54,6 +54,14 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/turns/{ref}",
+      "rights": [
+        "device:wg"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/device/tasks/{task}/monitor/check",
       "rights": [
         "device:wg"

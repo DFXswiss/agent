@@ -15,6 +15,11 @@
   undelivered notice of each of the owner's tasks, oldest first: `{notice_id, task_id, task_number, event,
   session_id}` (`agent_hub.monitorops.notices`). The device hands a session its notices as one platform prompt
   naming each task's number and event and reports them with one report (`PUT /v1/device/monitor/notices/{notice}`).
+- `turns` (P3): the turns whose end the device is to report, of tasks whose newest live main session is on this
+  device, oldest first: `{task_id, kind, ref}` - a delivered wake (`kind` `wake`, `ref` the wake) or the newest prompt
+  of the owner's hosted orchestrator (`asked`, `ref` the prompt) whose turn end is not reported yet. The device
+  reports the end of exactly the turn that prompt started (`PUT /v1/device/tasks/{task}/monitor/turns/{ref}`,
+  `agent_hub.monitorops.notices.watched`).
 
 Runs and wakes are listed only for tasks of workgroups the device is assigned to, whose mode is on and that are not
 closed. The section's presence tells a runner that this hub knows monitors.
@@ -82,6 +87,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
                 for task, wake, run, kind, new, changed, cleared in wakes
             ],
             "notices": notices.listed(request.connection, request.device_id),
+            "turns": notices.watched(request.connection, request.device_id, wgs, list(LIVE_SESSION)),
         }
     }
 

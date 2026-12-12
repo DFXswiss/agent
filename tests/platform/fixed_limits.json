@@ -2122,7 +2122,8 @@
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
    "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer",
-   "/oneOf/1/properties/monitor/properties/notices/maxItems": "page"
+   "/oneOf/1/properties/monitor/properties/notices/maxItems": "page",
+   "/oneOf/1/properties/monitor/properties/turns/maxItems": "page"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"

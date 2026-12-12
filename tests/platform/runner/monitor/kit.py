@@ -46,6 +46,7 @@ ROUTES = [
     (re.compile(r"PUT /v1/device/tasks/[^/]+/monitor/interval"), "device-monitor-interval-put"),
     (re.compile(r"PUT /v1/device/tasks/[^/]+/monitor/runs/[^/]+"), "device-monitor-run-put"),
     (re.compile(r"PUT /v1/device/tasks/[^/]+/monitor/wakes/[^/]+"), "device-monitor-wake-put"),
+    (re.compile(r"PUT /v1/device/tasks/[^/]+/monitor/turns/[^/]+"), "device-monitor-turn-put"),
     (re.compile(r"PUT /v1/device/monitor/notices/[^/]+"), "device-monitor-notice-put"),
 ]
 

@@ -618,12 +618,12 @@ def _start_progress(
     return reopen
 
 
-def _lock_prompted(connection: Connection, task_id: UUID, now: datetime) -> TaskRow:
-    """The task of a stored prompt, locked; a prompt of the owner's hosted orchestrator to a monitor is noted, so the
-    end of the turn it starts is told back to the orchestrator (`agent_hub.monitorops.notices.asked`, ADR-940 section
-    7)."""
+def _lock_prompted(connection: Connection, task_id: UUID, prompt_id: UUID, now: datetime) -> TaskRow:
+    """The task of a stored prompt (`prompt_id` its event), locked; a prompt of the owner's hosted orchestrator to a
+    monitor is noted, so the end of the turn it starts is told back to the orchestrator
+    (`agent_hub.monitorops.notices.asked`, ADR-940 section 7)."""
     task = cast(TaskRow, lock_task(connection, task_id))
-    monitor_notices.asked(connection, task_id, now)
+    monitor_notices.asked(connection, task_id, prompt_id, now)
     return task
 
 
@@ -665,7 +665,7 @@ def add_prompt(
             session_id = prompts.session_of(connection, task_id, received)
             unchanged()
             return Outcome(body={"scope_seq": item.scope_seq, "session_id": session_id, "replayed": True})
-        task = _lock_prompted(connection, task_id, now)
+        task = _lock_prompted(connection, task_id, UUID(str(item.id)), now)
         outcome = Outcome(body={}, stored=stored)
         main = _main(connection, task_id)
         window = context.config.device_online_seconds

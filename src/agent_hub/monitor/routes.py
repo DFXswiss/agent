@@ -11,8 +11,7 @@
 A person's read writes nothing: a task whose mode is on and that has no row yet is shown with the defaults
 (`store.virtual`). A person's write takes the row (`store.ensure`). Every change is audited (`monitor.update`,
 `monitor.state`, `monitor.wake`) and the notices it wrote go to the owner's browsers and installed apps after the
-commit; a write that ordered something tells the devices concerned (`reconcile {}`). A wake's delivery reported after
-the turn it started ended orders that turn's notice `turn_end` now (`notices.wake_delivered`).
+commit; a write that ordered something tells the devices concerned (`reconcile {}`).
 """
 
 from __future__ import annotations
@@ -35,7 +34,6 @@ from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.modes import store as modes
 from agent_hub.monitor import rules, store
-from agent_hub.monitorops import notices
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
 from agent_hub.sessions.effects import Effects
@@ -249,13 +247,9 @@ async def device_monitor_wake(
 ) -> dict[str, Any]:
     device, task_id, wake_id, now = device_id(principal), path_id(task), path_id(wake), context.clock()
 
-    def work(connection: Any) -> Effects:
+    def work(connection: Any) -> None:
         row = _device_task(connection, context, device, task_id)
-        effects = Effects()
-        ordered = store.delivered(connection, row, wake_id, device, now)
-        for serving in [] if ordered is None else notices.devices_of(connection, ordered):
-            effects.hint(serving, "reconcile", {})
-        return effects
+        store.delivered(connection, row, wake_id, device, now)
 
-    await _announce(context, [], await _in_transaction(context, work))
+    await _in_transaction(context, work)
     return {}

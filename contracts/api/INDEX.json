@@ -4382,6 +4382,26 @@
     },
     {
       "method": "PUT",
+      "path": "/v1/device/tasks/{task}/monitor/turns/{ref}",
+      "name": "device-monitor-turn-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device:wg"
+      ],
+      "path_params": {
+        "task": "uuid",
+        "ref": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-monitor-turn-put.request.json",
+      "response": "api/device-monitor-turn-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-940"
+    },
+    {
+      "method": "PUT",
       "path": "/v1/device/tasks/{task}/monitor/check",
       "name": "device-monitor-check-put",
       "section": "6.1",

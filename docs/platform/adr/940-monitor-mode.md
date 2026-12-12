@@ -236,12 +236,17 @@ run:
     push only: the hub orders no notice for it, so nothing piles up for an orchestrator that may never come. While the
     owner has one whose session does not run, the notice waits as every platform prompt waits for its session.
     Built (P3): the hub writes a `hub.monitor_notice` where it writes `monitor.alert` while the owner has a hosted
-    orchestrator, and on the signal of an ended turn (`task.state` `idle`) one `turn_end` per start - the newest
-    delivered wake of the task, or the newest prompt the agent of the task owner's own hosted orchestrator session
-    wrote to the task (`hub.monitor.asked_at`; another member's orchestrator never counts), whichever is later, told
-    once. A wake's delivery is reported after its prompt; when the turn it started ended before that report reached the
-    hub (the task went idle after the wake was ordered and is idle at the report), the report orders that `turn_end`
-    through the same check, so it is never lost. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
+    orchestrator, and one `turn_end` at the end of exactly the turn a delivered wake's prompt started and of exactly
+    the turn the newest prompt of the agent of the task owner's own hosted orchestrator session started
+    (`hub.monitor.asked_event`; another member's orchestrator never counts). The hub never sees which prompt a turn of
+    the guest started - a wake's prompt or the orchestrator's can wait behind another prompt (an instruction of a
+    person is handed over first), whose turn ends first - so the device that serves the task's main session tells it:
+    the section `monitor` lists these watched turns (`turns: [{task_id, kind wake|asked, ref}]`), the device marks
+    every accepted prompt ended at the `idle` that ends its own turn (runner migration
+    `20261212065927_monitor_turn_end`) and reports that end (`PUT /v1/device/tasks/{task}/monitor/turns/{ref}`); the
+    first report sets `hub.monitor_wake.turn_ended_at` or `hub.monitor.asked_ended_at` under the monitor's row lock and
+    orders the notice, a repeat changes nothing, and until then the turn stays listed, so its notice is never lost
+    and never comes from the end of another turn. The section `monitor` of the device state takes the owners from the hosted orchestrator sessions live on the
     requesting device and lists, per owner, the newest undelivered notice of each task: a newer event of a task
     supersedes its older pending ones. The device hands an owner's listed notices to the session as **one** platform
     prompt (one turn of the orchestrator, not one per notice; each task's number with its latest event) through the
@@ -279,7 +284,8 @@ run:
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/mutes/{digest}` | `device:wg` | the outcome of an executing `monitor.mute` (the device turned the key into its digest); audited `monitor.mute` |
 | device route (P2) | `PUT /v1/device/tasks/{task}/monitor/interval` | `device:wg` | the outcome of an executing `monitor.configure`; audited `monitor.update` |
 | device route (P3) | `PUT /v1/device/monitor/notices/{notice}` | `device:any` | body `{notices}`: the listed notices of one owner were delivered as one prompt to the owner's hosted orchestrator by the device of its live session, `{notice}` the newest; each with the older ones of its task it superseded; audited `monitor.notice` |
-| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver, the newest per task `{notice_id, task_id, task_number, event, session_id}` (P3) |
+| device route (P3) | `PUT /v1/device/tasks/{task}/monitor/turns/{ref}` | `device:wg` | the turn a delivered wake's prompt or the orchestrator's newest prompt `ref` started ended (§7): `turn_end` once; `404` from a device that does not serve the task's main session |
+| device state | section `monitor` | – | runs to execute and wake orders (P1); orchestrator notices to deliver, the newest per task `{notice_id, task_id, task_number, event, session_id}`, and the watched turns whose end the device reports `{task_id, kind, ref}` (P3) |
 
 The agent tool adds `task create --monitor [INTERVAL]`, `task pause|resume --task ID` and `monitor list|show --task ID`,
 with rows in `agent-parity.md`. The web shows the monitor's state, last run, last hit and open hits on the task page. The page "Monitors" is the full list on request ([ADR-796](796-calm-pages.md)).
@@ -305,7 +311,10 @@ with rows in `agent-parity.md`. The web shows the monitor's state, last run, las
   degraded|stale|wake_cap|cost_cap|recovered|turn_end, ordered_at, delivered_at, delivered_by)` and
   `hub.monitor.asked_at` (hub migration `20261211195311_monitor_notice`, which requires `20261211161207_monitor`;
   `asked_at` is a watched column of the row history), and the runner's platform prompts take the cause `monitor`
-  (runner migration `20261211195312_monitor_cause`).
+  (runner migration `20261211195312_monitor_cause`). The turn reports add `hub.monitor_wake.turn_ended_at`,
+  `hub.monitor.asked_event` and `hub.monitor.asked_ended_at` (hub migration `20261212065926_monitor_turn_end`, both
+  watched columns of the row history) and `ended_at` of the runner's `prompt_delivery` and `platform_prompt` (runner
+  migration `20261212065927_monitor_turn_end`).
 - Audit: `monitor.update`, `monitor.state` (each change of the state with its reason and the state it replaced),
   `monitor.wake`, `monitor.run` and `monitor.delivered`; P2 adds `monitor.check_set` and `monitor.mute` (the
   session's interval is a `monitor.update` by the device); P3 adds `monitor.notice` (a notice delivered). P2 needs no migration: a mute until the clear is the

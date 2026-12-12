@@ -700,19 +700,18 @@ def _mutes(connection: Connection, task_id: UUID, digests: list[str]) -> dict[st
     return {row[0]: row[1] for row in rows}
 
 
-def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID, now: datetime) -> UUID | None:
+def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID, now: datetime) -> None:
     """The device that serves the task's main session delivered the wake (`404 not_found` for a wake of another task,
-    a cancelled one or another device); a repeat changes nothing. When the turn the wake started ended before this
-    report, the notice `turn_end` the end could not order is ordered now (`notices.wake_delivered`); its ID."""
+    a cancelled one or another device); a repeat changes nothing. The end of the turn the wake's prompt starts is
+    reported apart (`agent_hub.monitorops.notices.turn_reported`)."""
     found = connection.execute(
-        "SELECT task_id, delivered_at, cancelled_at, ordered_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE",
-        (wake_id,),
+        "SELECT task_id, delivered_at, cancelled_at FROM hub.monitor_wake WHERE id = %s FOR UPDATE", (wake_id,)
     ).fetchone()
     if found is None or found[0] != task.id or found[2] is not None or wake_device(connection, task.id) != device:
         raise HubError("not_found")
     if found[1] is not None:
         unchanged()
-        return None
+        return
     connection.execute(
         "UPDATE hub.monitor_wake SET delivered_at = %s, delivered_by = %s WHERE id = %s", (now, device, wake_id)
     )
@@ -725,7 +724,6 @@ def delivered(connection: Connection, task: TaskRow, wake_id: UUID, device: UUID
         detail={"wake_id": str(wake_id)},
         device_id=device,
     )
-    return notices.wake_delivered(connection, task.id, found[3], now)
 
 
 def _cost(connection: Connection, task: TaskRow, monitor: Monitor, now: datetime) -> list[Notification]:

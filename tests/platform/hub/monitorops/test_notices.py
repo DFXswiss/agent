@@ -5,16 +5,12 @@ from __future__ import annotations
 
 import secrets
 import uuid
-from collections.abc import Iterator
 from datetime import timedelta
 from typing import Any
 
-import pytest
-
 from agent_hub.audit.chain import ACTING_AGENT
 from agent_hub.crypto.ids import uuid7
-from agent_hub.device import signals as device_signals
-from agent_hub.monitorops import notices, signals
+from agent_hub.monitorops import notices
 from tests.platform.hub.monitor.test_monitor import _alerts, _checked, _now, _on, _report, _run, _section
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
@@ -132,93 +128,76 @@ def test_an_owner_s_notices_are_listed_newest_per_task_and_delivered_by_one_repo
     assert _put(ops, foreign).status_code == 404  # its owner has no hosted orchestrator
 
 
-def _deliver_wake(ops: Ops, task: str, now: Any) -> None:
-    run = _run(ops, task, now)
-    hit = {"digest": "A" * 42 + "A", "fingerprint": "B" * 42 + "A", "severity": "warn"}
-    wake = _report(ops, task, run, hits=[hit]).json()["wake_id"]
-    assert ops.fleet.client(ops.device).put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code == 200
-
-
-def _ended(ops: Ops, task: str, at: Any) -> uuid.UUID | None:
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        return notices.turn_ended(connection, uuid.UUID(task), at)
-
-
-def test_the_end_of_a_turn_after_a_wake_is_told_once(ops: Ops) -> None:
-    now = _now(ops)
-    task, _session = _on(ops)
-    _checked(ops, task)
-    _orchestrator(ops)
-    assert _ended(ops, task, now) is None  # no wake, no prompt of the orchestrator
-    _deliver_wake(ops, task, now)
-    later = _now(ops) + timedelta(seconds=1)
-    assert _ended(ops, task, later) is not None
-    assert _ended(ops, task, later + timedelta(seconds=1)) is None  # told already
-    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
-    assert _ended(ops, new_id(), later) is None  # no monitor
-
-
-def _wake(ops: Ops, task: str, now: Any, key: str = "A") -> tuple[str, Any]:
-    """A wake ordered by a run's new hit `key`, not delivered yet; its ID and its order time."""
+def _wake(ops: Ops, task: str, now: Any, key: str = "A") -> str:
+    """A wake ordered by a run's new hit `key`, not delivered yet; its ID."""
     hit = {"digest": key * 42 + "A", "fingerprint": "B" * 42 + "A", "severity": "warn"}
-    wake = _report(ops, task, _run(ops, task, now), hits=[hit]).json()["wake_id"]
-    [row] = ops.desk.rows("SELECT ordered_at FROM hub.monitor_wake WHERE id = %s", wake)
-    return wake, row[0]
-
-
-def _state(ops: Ops, task: str, state: str, at: Any) -> None:
-    """The task's state `state` since `at`, with its transition (as `taskstate._write_state` writes it)."""
-    ops.desk.execute("UPDATE hub.task SET state = %s, state_reason = NULL WHERE id = %s", state, task)
-    ops.desk.execute(
-        "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s,"
-        " (SELECT COALESCE(MAX(seq), 0) + 1 FROM hub.task_transition WHERE task_id = %s), %s, NULL, %s, NULL)",
-        task,
-        task,
-        state,
-        at,
-    )
+    return str(_report(ops, task, _run(ops, task, now), hits=[hit]).json()["wake_id"])
 
 
 def _delivered(ops: Ops, task: str, wake: str) -> int:
     return int(ops.fleet.client(ops.device).put(f"/v1/device/tasks/{task}/monitor/wakes/{wake}", json={}).status_code)
 
 
-def test_a_turn_that_ends_before_the_wake_s_report_is_told_once(ops: Ops) -> None:
-    """The device reports a wake after its prompt; the turn it started ends first (a short turn, a late report): the
-    end finds no start, the report orders the notice - exactly one."""
+def _turn(ops: Ops, task: str, ref: str, device: Any = None) -> int:
+    """The device's report that the turn the wake or the orchestrator's prompt `ref` started ended."""
+    client = ops.fleet.client(device or ops.device)
+    return int(client.put(f"/v1/device/tasks/{task}/monitor/turns/{ref}", json={}).status_code)
+
+
+def _turns(ops: Ops, device: Any = None) -> list[tuple[str, str, str]]:
+    return [(item["task_id"], item["kind"], item["ref"]) for item in _section(ops, device)["turns"]]
+
+
+def _events(ops: Ops, task: str) -> list[str]:
+    return [event for event, _at in _notices(ops, task)]
+
+
+def test_a_wake_s_turn_is_told_at_its_own_end_once(ops: Ops) -> None:
+    """A wake's prompt waits behind a person's prompt: the end of the person's turn tells nothing (no report of the
+    wake's turn), the device's report of the wake's own turn orders exactly one notice."""
     now = _now(ops)
     task, _session = _on(ops)
     _checked(ops, task)
     _orchestrator(ops)
-    _state(ops, task, "idle", now - timedelta(seconds=30))  # idle since before the wake
-    wake, ordered_at = _wake(ops, task, now)
-    _state(ops, task, "working", ordered_at + timedelta(milliseconds=10))  # the wake's prompt starts a turn
-    _state(ops, task, "idle", ordered_at + timedelta(milliseconds=20))  # and it ends before the report
-    assert _ended(ops, task, ordered_at + timedelta(milliseconds=20)) is None  # the end finds no start yet
+    wake = _wake(ops, task, now)
+    assert _turns(ops) == []  # not delivered yet: no turn of it
+    assert _turn(ops, task, wake) == 404
     assert _delivered(ops, task, wake) == 200
-    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
+    assert _turns(ops) == [(task, "wake", wake)]
+    assert _turns(ops, ops.scene.other_device) == []  # not the device of the task's main session
+    assert _turn(ops, task, wake, ops.scene.other_device) == 404
+    assert _turn(ops, task, new_id()) == 404  # neither a wake of the task nor its asked prompt
+    assert _events(ops, task) == []  # the person's turn the wake waited behind ended: nothing is told
+    assert _turn(ops, task, wake) == 200  # the wake's own turn ended
+    assert _events(ops, task) == ["turn_end"]
     [listed] = _section(ops)["notices"]
     assert (listed["task_id"], listed["event"]) == (task, "turn_end")
-    assert _delivered(ops, task, wake) == 200  # a repeat of the report changes nothing
-    assert _ended(ops, task, _now(ops) + timedelta(seconds=5)) is None  # a later look at that end: told already
-    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
+    [row] = audit_rows(ops.desk, "monitor.turn")
+    assert (row[0], row[3]) == ("device", {"kind": "wake", "ref": wake, "notice_id": listed["notice_id"]})
+    assert _turns(ops) == []
+    assert _turn(ops, task, wake) == 200  # a repeat changes nothing
+    assert _events(ops, task) == ["turn_end"]
+    [row] = ops.desk.rows("SELECT turn_ended_at FROM hub.monitor_wake WHERE id = %s", wake)
+    assert row[0] is not None
+    assert _turn(ops, new_id(), wake) == 404  # no such task
 
 
-def test_a_wake_reported_while_its_turn_runs_or_before_it_starts_orders_no_notice(ops: Ops) -> None:
+def test_a_turn_that_ends_before_the_wake_s_report_is_told_once(ops: Ops) -> None:
+    """The wake's turn ends before the device's report of the wake's delivery reaches the hub (a short turn, a late
+    report): the turn is listed once the delivery is reported, and its report orders exactly one notice."""
     now = _now(ops)
     task, _session = _on(ops)
     _checked(ops, task)
     _orchestrator(ops)
-    _state(ops, task, "idle", now - timedelta(seconds=30))
-    wake, ordered_at = _wake(ops, task, now)
-    assert _delivered(ops, task, wake) == 200  # idle since before the wake: its turn has not ended
-    assert _notices(ops, task) == []
-    later, ordered_later = _wake(ops, task, now + timedelta(seconds=200), key="C")
-    _state(ops, task, "idle", ordered_later + timedelta(milliseconds=10))
-    _state(ops, task, "working", ordered_later + timedelta(milliseconds=20))
-    assert _delivered(ops, task, later) == 200  # its turn runs: the end will tell it
-    assert _notices(ops, task) == []
-    assert ordered_at < ordered_later
+    wake = _wake(ops, task, now)
+    assert _turn(ops, task, wake) == 404  # the delivery is not reported yet: the device tries again
+    assert _events(ops, task) == []
+    assert _delivered(ops, task, wake) == 200
+    assert _turns(ops) == [(task, "wake", wake)]
+    assert _turn(ops, task, wake) == 200
+    assert _events(ops, task) == ["turn_end"]
+    assert _delivered(ops, task, wake) == 200  # a repeat of the delivery changes nothing
+    assert _events(ops, task) == ["turn_end"]
 
 
 def _agent(ops: Ops, user: str, session: str | None) -> str:
@@ -242,18 +221,19 @@ def _agent(ops: Ops, user: str, session: str | None) -> str:
     return created
 
 
-@pytest.fixture
-def bound(ops: Ops) -> Iterator[None]:
-    previous = device_signals.bound()
-    device_signals.bind(ops.hub.app.state.hub)
-    yield
-    signals.wait()
-    device_signals._context.pop("hub", None)
-    if previous is not None:
-        device_signals.bind(previous)
+def _asked(ops: Ops, task: str, acting: str | None, prompt: str | None = None) -> tuple[bool, str]:
+    """A prompt (`prompt`, else a new ID) stored for the task with `acting` as the request's acting agent."""
+    prompt = prompt or new_id()
+    token = None if acting is None else ACTING_AGENT.set(uuid.UUID(acting))
+    try:
+        with ops.hub.pool.connection() as connection, connection.transaction():
+            return notices.asked(connection, uuid.UUID(task), uuid.UUID(prompt), _now(ops)), prompt
+    finally:
+        if token is not None:
+            ACTING_AGENT.reset(token)
 
 
-def test_the_orchestrator_s_prompt_and_the_signal_of_an_ended_turn(ops: Ops, bound: None) -> None:
+def test_the_orchestrator_s_prompt_is_told_at_the_end_of_its_own_turn(ops: Ops) -> None:
     task, _session = _on(ops)
     _checked(ops, task)
     orchestrator = _orchestrator(ops)
@@ -267,52 +247,55 @@ def test_the_orchestrator_s_prompt_and_the_signal_of_an_ended_turn(ops: Ops, bou
         ops.scene.reader.id,
     )
     foreign = _agent(ops, ops.scene.reader.id, foreign_session)
+    assert _asked(ops, task, None)[0] is False  # no acting agent
+    for acting in (other, foreign, new_id()):
+        assert _asked(ops, task, acting)[0] is False
+    assert _turns(ops) == []
+    assert _asked(ops, new_id(), agent)[0] is False  # no monitor
+    asked, first = _asked(ops, task, agent)
+    assert asked
+    assert _turns(ops) == [(task, "asked", first)]
+    _asked_again, newest = _asked(ops, task, agent)  # a newer prompt of the orchestrator replaces the first
+    assert _turns(ops) == [(task, "asked", newest)]
+    assert _turn(ops, task, first) == 404
+    assert _events(ops, task) == []  # another turn's end tells nothing
+    assert _turn(ops, task, newest) == 200  # the end of the turn the newest prompt started
+    assert _events(ops, task) == ["turn_end"]
+    assert _turns(ops) == []
+    assert _turn(ops, task, newest) == 200  # a repeat changes nothing
+    assert _events(ops, task) == ["turn_end"]
+
+
+def test_a_wake_queued_behind_the_orchestrator_s_prompt_is_told_at_its_own_end(ops: Ops) -> None:
+    """The orchestrator asks, a wake's prompt waits behind that prompt: the end of the orchestrator's turn is told for
+    it, the wake's own end once more - one notice per turn, each at the end of its own turn."""
     now = _now(ops)
-    with ops.hub.pool.connection() as connection, connection.transaction():
-        assert not notices.asked(connection, uuid.UUID(task), now)  # no acting agent
-        for acting, expected in ((other, False), (foreign, False), (new_id(), False), (agent, True)):
-            token = ACTING_AGENT.set(uuid.UUID(acting))
-            try:
-                assert notices.asked(connection, uuid.UUID(task), now) is expected
-            finally:
-                ACTING_AGENT.reset(token)
-    signals.on_task_state("task.state", {"task_id": uuid.UUID(task), "state": "working"})  # no end of a turn
-    signals.wait()
-    assert _notices(ops, task) == []
-    signals.on_task_state("task.state", {"task_id": uuid.UUID(task), "state": "idle"})
-    signals.wait()
-    assert [event for event, _at in _notices(ops, task)] == ["turn_end"]
-    [listed] = _section(ops)["notices"]
-    assert listed["event"] == "turn_end"
-    signals.on_task_state("task.state", {"task_id": uuid.UUID(task), "state": "idle"})
-    signals.wait()
-    assert len(_notices(ops, task)) == 1  # told once per start
+    task, _session = _on(ops)
+    _checked(ops, task)
+    agent = _agent(ops, ops.scene.writer.id, _orchestrator(ops))
+    _asked_now, prompt = _asked(ops, task, agent)
+    wake = _wake(ops, task, now)
+    assert _delivered(ops, task, wake) == 200
+    assert sorted(_turns(ops)) == sorted([(task, "asked", prompt), (task, "wake", wake)])
+    assert _turn(ops, task, prompt) == 200  # the orchestrator's turn ended; the wake's runs
+    assert _events(ops, task) == ["turn_end"]
+    assert _turns(ops) == [(task, "wake", wake)]
+    assert _turn(ops, task, wake) == 200
+    assert _events(ops, task) == ["turn_end", "turn_end"]
+    assert _turns(ops) == []
 
 
-def test_the_signal_does_nothing_without_a_bound_context_or_a_monitor(ops: Ops, bound: None) -> None:
-    signals.on_task_state("task.state", {"task_id": uuid.UUID(new_id()), "state": "idle"})  # no monitor
-    signals.wait()
-    device_signals._context.pop("hub", None)
-    signals.on_task_state("task.state", {"task_id": uuid.UUID(new_id()), "state": "idle"})
-    assert signals._pending == []
-
-
-def test_a_failure_of_the_look_is_logged(ops: Ops, caplog: pytest.LogCaptureFixture) -> None:
-    class Broken:
-        pool = ops.hub.pool
-
-        @staticmethod
-        def clock() -> Any:
-            raise RuntimeError("no clock")
-
-    signals.run(Broken(), uuid.UUID(new_id()))
-    assert "could not be ordered" in caplog.text
-
-    class Closed:
-        class pool:
-            closed = True
-
-    signals.run(Closed(), uuid.UUID(new_id()))
+def test_a_turn_without_an_orchestrator_ends_without_a_notice(ops: Ops) -> None:
+    now = _now(ops)
+    task, _session = _on(ops)
+    _checked(ops, task)
+    wake = _wake(ops, task, now)
+    assert _delivered(ops, task, wake) == 200
+    assert _turn(ops, task, wake) == 200
+    assert _events(ops, task) == []
+    assert _turns(ops) == []
+    plain, _plain_session = ops.session()  # a task served by the device that is no monitor
+    assert _turn(ops, plain, wake) == 404
 
 
 def test_devices_of_a_notice(ops: Ops) -> None:

@@ -148,7 +148,7 @@ TABLES = {
         "turn_typed",
     ],
     # 0003 (RUN-05) adds task_id, scope_seq, channel and attempts
-    # 0026 (KOR-46, ADR-083) adds via_agent
+    # 0026 (KOR-46, ADR-083) adds via_agent; 20261212065927_monitor_turn_end adds ended_at
     "prompt_delivery": [
         "event_id",
         "session_id",
@@ -159,6 +159,7 @@ TABLES = {
         "channel",
         "attempts",
         "via_agent",
+        "ended_at",
     ],
     "operation": [
         "id",
@@ -336,7 +337,16 @@ TABLES = {
     ],
     # 0040 (HOT-28): the continuation prompts the platform wrote, with the person of the turn they continue;
     # 20261210131328_continuation_actor_typed (ADR-636): whether that turn was typed
-    "platform_prompt": ["prompt_id", "session_id", "actor_id", "cause", "created_at", "accepted_at", "actor_typed"],
+    "platform_prompt": [
+        "prompt_id",
+        "session_id",
+        "actor_id",
+        "cause",
+        "created_at",
+        "accepted_at",
+        "actor_typed",
+        "ended_at",  # 20261212065927_monitor_turn_end
+    ],
     # 0041 (FIX-02): turns a retryable model error ended and that the platform continues
     "turn_retry": [
         "session_id",

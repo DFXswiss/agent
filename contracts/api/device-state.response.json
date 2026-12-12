@@ -1211,6 +1211,35 @@
                 ],
                 "additionalProperties": false
               }
+            },
+            "turns": {
+              "type": "array",
+              "maxItems": 100,
+              "description": "P3: the turns whose end the device is to report, of tasks whose newest live main session is on this device, oldest first: a delivered wake (kind wake, ref the wake) or the newest prompt of the owner's hosted orchestrator (kind asked, ref the prompt's event) whose turn end is not reported; the device reports the end of exactly the turn that prompt started (PUT /v1/device/tasks/{task}/monitor/turns/{ref}, ADR-940 section 7); optional for older hubs",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "wake",
+                      "asked"
+                    ]
+                  },
+                  "ref": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "kind",
+                  "ref"
+                ],
+                "additionalProperties": false
+              }
             }
           },
           "required": [

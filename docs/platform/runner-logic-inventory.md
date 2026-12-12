@@ -1284,6 +1284,8 @@ covers that.
 | `src/agent_runner/monitor/reconcile.py` | none - starts what the hub ordered |
 | `src/agent_runner/monitor/runs.py` | none - carries out the hub's runs and reports them |
 | `src/agent_runner/monitor/seal.py` | none - sealing and digests |
+| `src/agent_runner/monitor/session_state.py` | none - marks the end of the turn each accepted prompt started |
+| `src/agent_runner/monitor/turns.py` | none - reports the end of the turns the hub watches |
 | `src/agent_runner/monitor/wakes.py` | none - delivers the hub's wakes |
 | `src/agent_runner/operations/__init__.py` | none - empty |
 | `src/agent_runner/operations/checks.py` | SE-40 |
