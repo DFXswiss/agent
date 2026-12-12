@@ -406,8 +406,8 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
 ) -> None:
     """`github.merge` of an App where the workgroup requires green checks, or agent CI gates the merge: its token holds
     `checks` and `statuses` read, so the gate reads the head's check runs and status (GitHub refused them before:
-    `upstream_error`), and `contents: write` for the merge itself - no `pull_requests: write`, which the merge does not
-    need."""
+    `upstream_error`), `contents: write` for the merge itself and `pull_requests` read for the pull request - no
+    `pull_requests: write`, which the merge does not need."""
     data = with_checks(with_app(run10_world()))
     github = start_github(world=with_base_checks(data) if gate == "agent_ci" else data)
     head = repo(github).refs["refs/heads/feature"]
@@ -429,7 +429,7 @@ def test_an_apps_merge_reads_the_checks_its_gate_needs(
         assert repo(github).pulls[1].state == "closed"
 
     run10(store_dsn, github, tmp_path, body)
-    merging = {**app.CHECKS, "contents": "write"}  # the merge, and its gate's check runs and status
+    merging = {**app.CHECKS, **app.ON_BRANCH}  # the pull request, the merge, and its gate's check runs and status
     assert {"repositories": ["hello"], "permissions": merging} in minted(github)
     assert all(body["permissions"].get("pull_requests") != "write" for body in minted(github))
 
@@ -481,4 +481,5 @@ def test_the_keepers_watch_of_a_pull_request_from_a_fork_reads_with_a_read_only_
     run10(store_dsn, github, tmp_path, body, guest=files)
     assert f"GET /repos/{REPO}/pulls/1" in github.paths()
     assert minted(github)
-    assert all(body["permissions"] == dict(app.CONTENTS) for body in minted(github))  # the pull and the base's ref
+    # the pull request (`pull_requests` read) and the base's ref (`contents` read), nothing to write
+    assert all(body["permissions"] == {**app.CONTENTS, "pull_requests": "read"} for body in minted(github))
