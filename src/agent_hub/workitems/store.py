@@ -30,7 +30,8 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
@@ -57,6 +58,9 @@ CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its configuration is counted (`agent_hub.workflows.store`)."""
 KEY_LOCK = 906002
 """The advisory lock per organization of its keys, taken by every start and by the trigger `task_key_assign`."""
+TREE_LOCK = 906003
+"""The advisory lock per workgroup of its trees, taken by the trigger `task_tree` for every change of a parent, a level
+or a topic, and by the fields route before the task's row (`lock_tree`)."""
 _TYPE = "id, level, icon, color, created_by, created_at, archived_at"
 
 
@@ -279,8 +283,8 @@ def level_of(connection: Connection, org: UUID, issue_type: str, type_id: UUID |
 def _topic_rows(connection: Connection, topic: UUID, lock: str = "") -> list[tuple[Any, ...]]:
     return connection.execute(
         f"SELECT id, issue_type, type_id, position, hidden_at FROM hub.topic_type WHERE topic_id = %s"
-        f" ORDER BY position, id{lock}",
-        (topic,),
+        f" ORDER BY position, id LIMIT %s{lock}",
+        (topic, TOPIC_TYPES_MAX),
     ).fetchall()
 
 
@@ -403,6 +407,38 @@ def put_topic_types(
 
 
 # --- keys ---
+
+
+@contextmanager
+def concurrent() -> Iterator[None]:
+    """The answer of a write of a task's fields that a concurrent writer made impossible, never a failure: a
+    deadlock or a serialization failure the database chose this transaction for (possible only beside a writer that
+    takes the locks in another order, such as the previous hub code), and the refusal of the trigger `task_tree`
+    (the guard of last resort), are `409 conflict` with `detail.reason` `hierarchy` - the transaction is rolled back,
+    and the request may be sent again."""
+    try:
+        yield
+    except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
+        raise HubError("conflict", detail={"reason": "hierarchy"}) from None
+    except psycopg.errors.CheckViolation as error:
+        if (error.diag.constraint_name or "").startswith("task_tree"):
+            raise HubError("conflict", detail={"reason": "hierarchy"}) from None
+        raise
+
+
+def lock_tree(connection: Connection, task: UUID, *, keys: bool) -> None:
+    """The locks a write of a task's fields takes before the task's row, in the order every other writer takes them
+    (ADR-906 section 2, "Concurrent writes"): the workgroup's lock of its trees (`TREE_LOCK`, which the trigger
+    `task_tree` takes for every change of a parent, a level or a topic), then - for a request that can move the task to
+    another topic (`keys`) - the organization's lock of its keys (`KEY_LOCK`, which the trigger `task_key_assign` and a
+    start of keys take). Under them the checks of the request read what every earlier change committed. An unknown task
+    takes none."""
+    found = connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
+    if found is None:
+        return
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TREE_LOCK, str(found[0])))
+    if keys:
+        lock_keys(connection, found[1])
 
 
 def lock_keys(connection: Connection, org: UUID) -> None:

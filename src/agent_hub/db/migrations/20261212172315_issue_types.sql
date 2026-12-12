@@ -19,7 +19,9 @@
 -- a rollback, and whatever the feature switch says (ADR-906 section 12, invariants 6 and 10):
 -- - `task_tree` (BEFORE) guards the hierarchy - a parent of the same workgroup exactly one level above, a sub-task
 --   always under a parent, no level change that its children or its parent would not fit - and repairs what follows
---   from it: a sub-task has the topic of its parent, a colour stays only on an epic;
+--   from it: a sub-task has the topic of its parent, a colour stays only on an epic; a change of a parent, a level or
+--   a topic first takes the workgroup's advisory lock of its trees (a tree lives in one workgroup), so concurrent
+--   changes are judged one after the other against what the earlier one committed;
 -- - `task_subtask_topic` (AFTER UPDATE OF topic_id) gives the sub-tasks of a moved task its topic;
 -- - `task_key_assign` (AFTER INSERT OR UPDATE OF topic_id) ends the open key of a task that leaves its topic and gives
 --   it the next number of a topic with keys, under the organization's lock of its keys, which every start of keys
@@ -102,7 +104,21 @@ CREATE FUNCTION hub.task_tree() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   own text;
   above record;
+  judged boolean;
 BEGIN
+  IF TG_OP = 'INSERT' THEN
+    judged := NEW.parent_id IS NOT NULL;
+  ELSE
+    judged := NEW.parent_id IS DISTINCT FROM OLD.parent_id OR NEW.issue_type IS DISTINCT FROM OLD.issue_type
+      OR NEW.type_id IS DISTINCT FROM OLD.type_id OR NEW.topic_id IS DISTINCT FROM OLD.topic_id;
+  END IF;
+  IF judged THEN
+    -- the workgroup's lock of its trees (`agent_hub.workitems.store.TREE_LOCK`): every change of a parent, a level
+    -- or a topic of a workgroup runs wholly before or after every other one, and each statement below reads the rows
+    -- as the change before it left them (READ COMMITTED), so no two changes can together build a cycle, a fourth
+    -- level, a story under a story, a parent with children of the wrong level or a sub-task on another topic
+    PERFORM pg_advisory_xact_lock(906003, hashtext(NEW.wg_id::text));
+  END IF;
   own := hub.task_level(NEW.issue_type, NEW.type_id);
   IF own IS DISTINCT FROM 'epic' THEN
     NEW.color := NULL;

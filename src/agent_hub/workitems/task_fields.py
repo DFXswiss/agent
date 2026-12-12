@@ -98,10 +98,17 @@ def settle(
     connection: Connection, task: TaskRow, current: Mapping[str, Any], changes: Mapping[str, Any], on: bool
 ) -> dict[str, Any]:
     """The request as it is applied (module docstring), or its refusal. While the feature is off none of the four
-    fields reaches here, and a topic is written as before the feature: the row's trigger keeps a sub-task under its
-    parent's topic."""
+    fields reaches here and a topic is written as before the feature, but for a sub-task (made while it was on), whose
+    move to another topic is refused (`409 conflict`, `hierarchy`) because its row keeps its parent's topic."""
     result = dict(changes)
     if not on:
+        # integrity stays on (invariant 10): a sub-task made while the feature was on keeps its parent's topic, and
+        # the route refuses to move it as it does while on, instead of answering and auditing a move the trigger
+        # `task_tree` would not store (invariant 5); every other request is taken as before the feature
+        if TOPIC in result and result[TOPIC] != current[TOPIC] and current[PARENT_ID] is not None:
+            level = store.level_of(connection, task.org_id, current[ISSUE_TYPE], current[TYPE_ID])
+            if level == SUBTASK:
+                raise _hierarchy()
         return result
     kind, own, level = _type(connection, task, current, result)
     topic = _tree(connection, task, current, result, level)
