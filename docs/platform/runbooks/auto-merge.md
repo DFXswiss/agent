@@ -57,7 +57,9 @@ below fails closed: until all of them are done, nothing merges and the pull requ
 
 ADR-695 §10 point 8: no notice "merged automatically" to the task's session and none to the task owner after three
 refusals (read the state on the task's pull request: `merged`, `stopped`); the release pull request does not yet list
-the auto-merged pull requests (read the pull requests merged by the merge account on GitHub).
+the auto-merged pull requests (read the pull requests merged by the merge account on GitHub). Why a pull request waits
+is recorded on its task: every new head or new first missing condition of a candidate is an audit row `pr.auto_merge`
+with the event `waiting`, the condition as `reason` and the facts (the task's audit, also for its sessions).
 
 ## What a person still merges
 
@@ -74,6 +76,7 @@ every pull request without auto-merge.
 | `no_merge_account` | the switch names no merge account | steps 1, 2 and 5 |
 | `unread` | the device could not read the pull request with the merge account | install the merge account on the repository (step 1); check that a device serves the workgroup |
 | `release_base`, `protected_path`, `fork` | never automatic | a person merges |
+| `guard` on every pull request of a repository in `a38.guard_removed` (audit `pr.auto_merge` `waiting` with `guard` `missing`) | no check run `agent/approval` of the App `check_app_id` on the head: the approval gate does not judge the repository yet (ADR-871 section 8 steps 2 and 3, `environments.<env>`), so nothing judges A38 and nothing merges (#1028) | an operator lets the gate run (ADR-871 section 8); until then a person merges after checking the review comments and light checks of the head |
 | `guard`, `review2`, `checks`, `migrations`, `draft_hold`, … | a condition of §3 is missing on the head | the task's session goes on as usual; nothing to do |
 | `refused` | GitHub refused the merge (`405`: rules; `409`: the head moved) | check the rulesets (step 3) |
 | `stopped` | three refusals of one head | fix the cause, then a person sets the pull request's auto-merge again (`agent-platform pr auto-merge ... on`, or `off`/`inherit` and then `on`, or the pull request on the task's page); a new head does not start it again |

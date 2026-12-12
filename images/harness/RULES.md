@@ -729,8 +729,11 @@ defect, every required check green, no conflict, no protected path changed. Neve
 ask a person to merge it, and never switch auto-merge on for another task or pull request. A release pull request, a
 pull request from a fork and a change of the merge rules themselves (workflows, `.github/pr-guard.json`,
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person. The task's pull request page shows why a pull
-request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
-give. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
+request still waits ("Auto-merge: waiting - <reason>"), and the platform records each new reason on the task: read it
+with `list_audit` (`task_id` of the task, `action` `pr.auto_merge`, the rows with the event `waiting`, their `reason`
+and facts). When your pull request is ready and still waits, read it and tell the person in one sentence what it waits
+for, above all when only a person or an operator can give it (for example `guard` with the fact `guard` `missing` in a
+repository whose approval gate does not judge yet). You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
 
 ## Working mode: monitor
 

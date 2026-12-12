@@ -448,11 +448,13 @@ def test_a_merge_is_ordered_once_every_condition_holds(
     found = decided(checkpoints, item("merged", auto_merge={"facts": None, "attempt": outcome(attempt, "merged")}))
     assert found == [{"state": "merged", "reason": None, "attempt": None}]
     assert (shown(checkpoints)["state"], shown(checkpoints)["effective"]) == ("merged", False)
-    assert events(checkpoints) == [("ordered", None, None), ("merged", None, None)]
+    # the task was told why it waited (`waiting`), never for the unread report
+    assert events(checkpoints) == [("waiting", "guard", None), ("ordered", None, None), ("merged", None, None)]
     rows = audit_rows(desk, store.AUDIT)
     plain = {"epoch": 1, "attempt": attempt["id"], "reason": None, "code": None}
-    assert rows[0][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
-    assert rows[1][3] == {**plain, "event": "merged"}
+    assert rows[0][3] == {**plain, "attempt": None, "event": "waiting", "reason": "guard", **FLAGS, "guard": "pending"}
+    assert rows[1][3] == {**plain, "event": "ordered", **FLAGS}  # the facts it decided on, never a key
+    assert rows[2][3] == {**plain, "event": "merged"}
     assert all(row[0] == "device" and row[2] == TAG for row in rows)
     assert metrics.COUNTS["merged"] == before.get("merged", 0) + 1
     # the hub's decision keeps its history (E-66): the values each change replaced
@@ -500,7 +502,67 @@ def test_every_missing_condition_holds_the_merge(
     ]
     assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", reason)
     assert assignment(checkpoints)["attempt"] is None
-    assert events(checkpoints) == []
+    assert events(checkpoints) == [("waiting", reason, None)]  # reported to the task, never merged
+
+
+def test_the_1028_case_tells_the_task_and_merges_once_the_verdict_is_there(checkpoints: Checkpoints) -> None:
+    """#1028: a ready pull request into `develop` of a repository whose guard is removed, light checks green, Review 2
+    waived for its opener, no conflict - but no check run `agent/approval`, because no approval gate judged it (`guard`
+    `missing`). The hub waited with `guard` and told nobody; now the task's audit records why it waits, once per head
+    and condition. Once the gate's verdict is on the same head, the merge is ordered on the next report."""
+    desk = checkpoints.outbox.desk
+    task, session, _identity = ready(checkpoints)
+    case = {"guard": "missing", "review2": "waived", "base_default": True}
+    for _report in range(3):  # the device reports every round: the reason is recorded once, not per round
+        assert decided(checkpoints, merge_item(facts(**case))) == [
+            {"state": "waiting", "reason": "guard", "attempt": None}
+        ]
+    assert (shown(checkpoints)["state"], shown(checkpoints)["reason"]) == ("waiting", "guard")
+    assert assignment(checkpoints)["attempt"] is None  # nothing is merged
+    rows = audit_rows(desk, store.AUDIT)
+    assert [(row[0], row[2]) for row in rows] == [("device", TAG)]
+    assert rows[0][3] == {
+        "epoch": 1,
+        "event": "waiting",
+        "attempt": None,
+        "reason": "guard",
+        "code": None,
+        **FLAGS,
+        **case,
+    }
+    assert desk.rows("SELECT task_id::text, session_id::text FROM hub.audit WHERE action = %s", store.AUDIT) == [
+        (task, session)
+    ]
+    # the gate's verdict on the same head: every condition holds, the merge is ordered and carried out
+    attempt = ordered(checkpoints, OTHER_FACTS)
+    found = decided(checkpoints, item("merged", auto_merge={"facts": None, "attempt": outcome(attempt, "merged")}))
+    assert found == [{"state": "merged", "reason": None, "attempt": None}]
+    assert events(checkpoints) == [("waiting", "guard", None), ("ordered", None, None), ("merged", None, None)]
+
+
+def test_the_task_is_told_again_for_a_new_head_or_another_condition(checkpoints: Checkpoints) -> None:
+    """A `waiting` event for each new head or new first missing condition; a report that could not be read tells
+    nothing (it says nothing new of the head), and the condition after it is told again."""
+    ready(checkpoints)
+    reports = [
+        (facts(guard="missing"), "guard"),
+        (facts(guard="missing"), "guard"),
+        (facts(review2="missing"), "review2"),
+        (facts(review2="missing", head_key=NEW_HEAD), "review2"),
+        (None, "unread"),
+        (facts(review2="missing", head_key=NEW_HEAD), "review2"),
+    ]
+    for found, reason in reports:
+        assert decided(checkpoints, merge_item(found)) == [{"state": "waiting", "reason": reason, "attempt": None}]
+    assert events(checkpoints) == [("waiting", "guard", None)] + [("waiting", "review2", None)] * 3
+
+
+def test_a_waiting_event_is_no_order_and_counted_as_waiting(checkpoints: Checkpoints) -> None:
+    ready(checkpoints)
+    before = dict(metrics.COUNTS)
+    decided(checkpoints, merge_item(facts(checks="pending")))
+    assert metrics.COUNTS["waiting"] == before.get("waiting", 0) + 1
+    assert metrics.COUNTS["ordered"] == before.get("ordered", 0)
 
 
 def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) -> None:
@@ -754,7 +816,7 @@ def test_an_outdated_attempt_is_decided_again_on_the_same_report(checkpoints: Ch
     # outdated on facts that no longer pass waits with the missing condition
     late = decided(checkpoints, merge_item(facts(checks="pending"), outcome(again["attempt"], "outdated")))
     assert late == [{"state": "waiting", "reason": "checks", "attempt": None}]
-    assert [event[0] for event in events(checkpoints)] == ["ordered", "outdated"] * 3
+    assert [event[0] for event in events(checkpoints)] == ["ordered", "outdated"] * 3 + ["waiting"]
 
 
 def test_an_outcome_is_kept_when_the_link_is_no_candidate_any_more(checkpoints: Checkpoints) -> None:
@@ -1295,7 +1357,7 @@ def test_the_metric_counts_each_event() -> None:
     before = metrics.COUNTS["stopped"]
     metrics.count("stopped")
     assert metrics.COUNTS["stopped"] == before + 1
-    assert set(metrics.RESULTS) == {"ordered", "merged", "refused", "outdated", "stopped"}
+    assert set(metrics.RESULTS) == {"ordered", "merged", "refused", "outdated", "stopped", "waiting"}
 
 
 def test_a_state_row_names_its_attempt(checkpoints: Checkpoints) -> None:

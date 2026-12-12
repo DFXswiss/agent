@@ -50,7 +50,9 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
   hub decides again on the facts of the same report. Then, for a candidate without an open attempt: no facts ->
-  `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it; none missing and
+  `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it, audited as the
+  event `waiting` whenever the head or that condition is new (the task learns why the merge waits; a report in between
+  that could not be read can repeat it); none missing and
   the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which the answer hands to the
   device at once. A new head resets the refusals. While an attempt is open, a report without its outcome changes
   nothing: the assignment carries the attempt (while the link may carry it out, else its ID only) until the device
@@ -63,8 +65,9 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `merging` of a link whose outcome is pending stay shown; a pending outcome is also shown `merging` instead of the
   workgroup's `waiting`.
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
-  again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
-  (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
+  again change nothing and audit nothing); `pr.auto_merge` for every order, outcome and new waiting reason with the
+  flags the hub decided on (never a key). The caller counts the events after the commit (`metrics.count`,
+  `agent_auto_merge_total{result}`).
 - **Locks.** `set_link` takes a key share of the link row, then the audit lock, then its rows - the order of the
   report (`agent_hub.contexts.watch._lock`), which takes the audit lock before any row of this module whenever an item
   carries `auto_merge`.
@@ -399,8 +402,10 @@ def settled(connection: Connection, ids: Iterable[UUID]) -> list[str]:
 # ---------------------------------------------------------------------------------------------- the decision
 
 
-Event = tuple[str, UUID, str | None, str | None]
-"""An event of a decision: its name, the attempt, the reason and the refusal code."""
+Event = tuple[str, UUID | None, str | None, str | None]
+"""An event of a decision: its name, the attempt (None for `waiting`), the reason and the refusal code."""
+WAITING_EVENT = "waiting"
+"""The event of a candidate whose first missing condition is new (`_facts`): the task learns why the merge waits."""
 
 
 @dataclass(frozen=True)
@@ -486,11 +491,16 @@ def _facts(decision: Decision, link: Link, facts: Facts | None, now: datetime) -
     if facts is None:
         decision.state = replace(state, state=WAITING, reason="unread")
         return
+    told = (state.head_key, state.reason)
     if facts.head_key != state.head_key:
         state = replace(state, head_key=facts.head_key, refusals=0)
     missing = first_missing(facts, link.conditions, now, enabled=link.enabled, account=link.account)
     if missing is not None:
         decision.state = replace(state, state=WAITING, reason=missing)
+        if (facts.head_key, missing) != told:
+            # a condition the head misses that the task was not told of yet (a new head, or another first condition):
+            # audited on the task with the facts, so nobody waits for the merge without knowing why (#1028)
+            decision.events.append((WAITING_EVENT, None, missing, None))
         return
     if state.facts_key == facts.facts_key:
         # refused on these facts: wait for new ones, and say so - also after a report in between that was unread or
@@ -520,7 +530,12 @@ def _audit(
     connection: Connection, link: Link, scope: Scope, event: Event, *, facts: Facts | None, now: datetime
 ) -> None:
     name, attempt, reason, code = event
-    detail: dict[str, Any] = {"epoch": link.epoch, "event": name, "attempt": str(attempt), "reason": reason}
+    detail: dict[str, Any] = {
+        "epoch": link.epoch,
+        "event": name,
+        "attempt": None if attempt is None else str(attempt),
+        "reason": reason,
+    }
     detail["code"] = code
     if facts is not None:
         detail.update({flag: getattr(facts, flag) for flag in FACT_FLAGS})

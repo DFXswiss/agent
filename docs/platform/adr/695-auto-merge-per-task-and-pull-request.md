@@ -252,7 +252,10 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
    again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
    owner sees it on the task. Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
-   counted in `agent_auto_merge_total{result}`.
+   counted in `agent_auto_merge_total{result}`. So is every new head or new first missing condition of a waiting
+   candidate (event `waiting`, the condition as `reason`, attempt null): the task records why its pull request waits,
+   and its sessions read it from the task's audit - a pull request never waits without a record of why (#1028, which
+   waited an hour on `guard` `missing` while no approval gate judged its repository).
 7. **Shown.** `GET /v1/workgroups/{wg}/pr-links`, the single link and `pr show` carry `auto_merge` (setting,
    whether it is in effect, state, reason, refusals, time); the web shows "Auto-merge: waiting - <reason>" on the
    task's pull request and the workgroup's switch on its settings page. The reasons are fixed words (`release_base`,
