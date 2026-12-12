@@ -26,14 +26,16 @@ lives with the hub stack in the operator's infrastructure repository and fetches
 `scripts/release/runner_update.py`, from the release commit itself. It ships only the commit the environment's hub
 runs, to the devices of that environment.
 
-## 0. The hub's automatic release, step by step
+## 0. The hub's release, step by step
 
 In DEV and STG the host's timer runs these steps in this order for the head commit of the environment's branch. In
 production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
 two SSH approvals of that commit from two different approver devices (open: no tool for these approvals yet). The
-running hub serves until step 4. A step that turns red ends the release (step 5 first decides its way back, below). A commit that is at fault is marked on the host and not
+running hub serves until step 4. A step that turns red ends the release (step 5 first decides its way back, below).
+In DEV and STG a commit that is at fault is marked on the host and not
 tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
-and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
+and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run. In
+production the operator decides the next attempt, and every attempt needs the two device approvals of its commit.
 
 | # | Step | Red means |
 |---|---|---|
@@ -60,10 +62,11 @@ curl -fsS https://dev-agent.dfx.swiss/v1/health
 
 `commit` is the full SHA of the commit the running hub image was built from: the image carries it as
 `AGENT_HUB_COMMIT`, set from the build argument of step 1 (the hub's `RELEASE_COMMIT`, §1.1), so the way back of
-steps 5 and 6, which starts the previous image, also reports the previous commit. After a release, `commit` equals the
-head of the environment's branch (`git rev-parse origin/develop` for DEV, `origin/staging` for STG, `origin/main` for
-production) once the timer has released it; another commit means the release is still running or turned red and the
-hub runs the commit before (§0). `"unknown"` means the image was built without the commit: a fault of the image
+steps 5 and 6, which starts the previous image, also reports the previous commit. In DEV and STG, `commit` equals the
+head of the environment's branch (`git rev-parse origin/develop` for DEV, `origin/staging` for STG) once the timer has
+released it; another commit means the release is still running or turned red and the hub runs the commit before
+(§0). In production, `commit` equals the commit of `main` an operator released after its two device approvals; it may
+be behind `origin/main`. `"unknown"` means the image was built without the commit: a fault of the image
 build, not of the hub - the hub serves normally, and the image build of the stack must pass the commit. `version` is
 the same on every environment and release and says nothing about the commit; the `commit` of `/build-manifest.json`
 describes the web files, not the running hub process.
