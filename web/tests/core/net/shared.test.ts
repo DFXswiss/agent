@@ -262,13 +262,10 @@ describe('shared stream', () => {
     a.shared.report(state({ status: 'connecting' }));
     const again = await b.open();
     expect([again.error, again.text, again.done]).toEqual([undefined, '', false]);
-    // a stop without an error relays nothing, a fatal one ends the followers too
+    // a stop without an error relays nothing
     a.shared.report(state({ status: 'stopped', error: null }));
     await settle();
     expect(again.error).toBeUndefined();
-    a.shared.report(state({ status: 'stopped', error: 'session_expired' }));
-    await settle();
-    expect(again.error).toMatchObject({ code: 'session_expired', retryAfter: null });
     // a follower reports nothing
     const posted = w.bus.posted.length;
     b.shared.report(state({ error: 'unavailable' }));
@@ -280,6 +277,39 @@ describe('shared stream', () => {
     w.bus.channel(NAME).postMessage({ kind: 'down', code: 'unavailable', retryAt: NOW - 5000 });
     await settle();
     expect(late.error).toMatchObject({ code: 'unavailable', retryAfter: 0 });
+  });
+
+  it('a leader stopped for good gives the stream up and never relays its fatal code', async () => {
+    const w = world();
+    const a = w.tab('a');
+    const b = w.tab('b');
+    const c = w.tab('c');
+    const own = await a.open();
+    const second = await b.open();
+    const third = await c.open();
+    a.shared.report(state({ status: 'stopped', error: 'session_expired' }));
+    await settle();
+    // no follower gets the code: the next tab in the queue leads (with its own key), the others wait for its hello
+    expect(w.bus.posted.some(([, message]) => (message as { kind: string }).kind === 'down')).toBe(false);
+    expect(own.error).toBeInstanceOf(Handover);
+    expect(second.error).toBeInstanceOf(Handover);
+    expect(third.error).toBeUndefined();
+    expect([a.shared.leading, b.shared.leading, c.shared.leading]).toEqual([false, true, false]);
+    expect(w.locks.waiting(NAME)).toBe(1);
+    await b.open();
+    expect(b.client.connections).toHaveLength(1);
+    // a follower stopped for good (its own key refused on a pull) leaves the queue: it never gets a lock it cannot use
+    c.shared.report(state({ status: 'stopped', error: 'key_revoked' }));
+    await settle();
+    expect(third.error).toBeInstanceOf(Handover);
+    expect(w.locks.waiting(NAME)).toBe(0);
+    b.shared.close();
+    await settle();
+    expect([c.shared.leading, w.locks.holds(NAME)]).toEqual([false, false]);
+    // the stopped tab streams again when its channel starts again (after a new sign-in): it joins anew
+    await a.open();
+    expect(a.shared.leading).toBe(true);
+    expect(a.client.connections).toHaveLength(2);
   });
 
   it('a follower reads only what is for it and leaves a message without a code as unavailable', async () => {

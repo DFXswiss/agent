@@ -14,6 +14,7 @@ import on from '../../../../contracts/fixtures/api/config.response/valid/feature
 import kinds from '../../../../contracts/vectors/features/kinds.json';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { banner } from '../../../src/core/store/slices/connection';
+import { shareName } from '../../../src/core/net/shared';
 import { FakeBus, FakeLocks } from './share';
 import { FakeLiveClient, ManualTimers, settle, stored } from './stream';
 
@@ -251,6 +252,69 @@ describe('live wiring', () => {
     await settle();
     expect(b.client.connections).toHaveLength(1);
     follower.stop();
+  });
+
+  it('a leader whose key expired hands the stream to a tab with a valid key, which goes live with one stream', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const follower = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    // A's session key expires (tabs can hold different keys): its stream ends, the next request is refused
+    a.client.refuse = new HubError('session_expired', 401);
+    a.client.last.end();
+    await settle();
+    a.timers.advance(1000);
+    await settle();
+    expect(a.store.getState().connection).toMatchObject({ status: 'stopped', error: 'session_expired' });
+    // B never sees A's code: it leads at once with its own key and is live; one stream in the browser
+    expect(b.store.getState().connection.error).not.toBe('session_expired');
+    expect(b.client.connections).toHaveLength(1);
+    b.client.last.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    await settle();
+    expect(b.store.getState().connection.status).toBe('live');
+    expect(banner(b.store.getState().connection, b.timers.now).kind).toBe('live');
+    // A opened nothing after its ended stream (the refused request makes no connection); B holds the one stream
+    expect([a.client.connections.length, b.client.connections.length]).toEqual([1, 1]);
+    expect(locks.holds(shareName('u', b.client.last.target))).toBe(true);
+    follower.stop();
+  });
+
+  it('a tab whose own key is invalid too meets its own refusal and frees the lock for the next tab', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    const c = setup({ [SCOPE]: 1 });
+    await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    const third = await connectLive({ ...c.wiring, share, user: 'u' });
+    await settle();
+    // A and B hold expired keys; C holds a valid one
+    a.client.refuse = new HubError('session_expired', 401);
+    b.client.refuse = new HubError('session_expired', 401);
+    a.client.last.end();
+    await settle();
+    a.timers.advance(1000);
+    await settle();
+    // B leads with its own key and gets its own 401: its client's notice drives its renewal prompt (`SignedClient`)
+    expect(b.store.getState().connection).toMatchObject({ status: 'stopped', error: 'session_expired' });
+    expect(b.client.connections).toHaveLength(0);
+    // and gives the lock up in turn: C leads and is live
+    expect(c.client.connections).toHaveLength(1);
+    c.client.last.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    await settle();
+    expect(c.store.getState().connection.status).toBe('live');
+    third.stop();
+    await settle();
+    expect(locks.holds(shareName('u', c.client.last.target))).toBe(false);
   });
 
   it('a tab waiting to reconnect leads at once when the leader closes', async () => {

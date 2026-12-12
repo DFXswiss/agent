@@ -3089,8 +3089,11 @@ that came from a pull to the hub head (seqs never sent as frames, frames dropped
 pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and
 loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
 reconnect with its time and its kind: a refused stream request, or any other failure), so all tabs show the same
-banner. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or is frozen,
-the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
+banner. A channel that stops for good (an expired or revoked session key, a forbidden or unknown org) gives the
+stream up instead of passing its error on: a leader releases the lock, a follower leaves its queue, and the next tab
+streams with its own session key - tabs can hold different keys - and meets its own refusal and renewal prompt if its
+key is no better. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or
+is frozen, the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
 wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over. A frozen tab asks
 for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
 next one. Without Web Locks or BroadcastChannel each tab opens its own stream.

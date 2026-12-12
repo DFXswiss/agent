@@ -18,13 +18,13 @@
 //   while the leader waits to reconnect, every follower's stream ends with the same code and the time of the leader's
 //   next attempt (`down`), so all tabs show the same state: "too many open windows or devices" only for a refused
 //   stream request (`STREAM_LIMITED`), an ordinary "Reconnecting" for every other failure, a pull's `429` included.
-// - Hand-over: the lock is released when the leader's channel stops (sign-out, org switch, another query), when its
-//   page unloads or crashes, and when its page is frozen (`freeze`: a frozen tab would hold the lock without reading;
-//   until `resume` it asks for no lock and opens no stream). The next tab in the queue gets it: its relayed stream ends
-//   with `Handover` and its channel reconnects at once as the leader; a channel that waits to reconnect ends its wait
-//   (`onLead`, `LiveChannel.retryNow`) – except the wait of a stream request the hub refused (`STREAM_LIMITED`): its
-//   `Retry-After` holds
-//   for the new leader too, which then asks the hub when that time is over.
+// - Hand-over: the lock is released when the leader's channel stops (sign-out, org switch, another query) or stops for
+//   good (a fatal code such as an expired key: never relayed, `report`), when its page unloads or crashes, and when its
+//   page is frozen (`freeze`: a frozen tab would hold the lock without reading; until `resume` it asks for no lock and
+//   opens no stream). A follower whose channel stops for good leaves the lock's queue as well. The next tab in the
+//   queue gets the lock: its relayed stream ends with `Handover` and its channel reconnects at once as the leader, with
+//   its own key; a channel that waits to reconnect ends its wait (`onLead`, `LiveChannel.retryNow`) – except the wait
+//   of a stream request the hub refused (`STREAM_LIMITED`): its `Retry-After` holds for the new leader too.
 // - The key is the user and the stream query without `cursors` (org, watched browsers with their bandwidth, the
 //   monitoring flag, the account flag): a tab that needs other frames holds a stream of its own, never one that carries
 //   frames it would have to filter. Lock and channel names carry a protocol version, so tabs of two builds never relay
@@ -193,7 +193,7 @@ interface Member {
    * since; a tab that joins gets its replay (`replayHello`).
    */
   hello: KeptHello | null;
-  /** Leader: its channel waits to reconnect (or stopped for good). */
+  /** Leader: its channel waits to reconnect (a channel that stopped for good leaves the share instead). */
   down: Down | null;
 }
 
@@ -275,11 +275,21 @@ export class SharedStream {
     return member.leader ? this.#lead(member, target, signal) : this.#follow(member, signal);
   }
 
-  /** The state of this tab's channel: while it leads, a failure reaches every follower with its next attempt. */
+  /**
+   * The state of this tab's channel. A channel that stopped for good (a fatal code: an expired or revoked key, a
+   * forbidden or unknown org) leaves the share – leader or follower – and never relays the code: the lock goes to the
+   * next tab, which streams with its own key and meets its own refusal (and renewal notice) if that key is no better;
+   * a stopped tab never keeps the lock or a place in its queue. While it leads, a wait to reconnect reaches every
+   * follower with its next attempt.
+   */
   report(state: LiveState): void {
+    if (state.status === 'stopped' && state.error !== null) {
+      this.#leave();
+      return;
+    }
     const member = this.#member;
     if (member === null || !member.leader) return;
-    if (state.status !== 'reconnecting' && (state.status !== 'stopped' || state.error === null)) {
+    if (state.status !== 'reconnecting') {
       member.down = null;
       return;
     }
