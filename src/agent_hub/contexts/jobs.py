@@ -5,7 +5,11 @@ restore never sees such an object (only complete checkpoints are read), so remov
 `contexts.pr_watch_untold` (ADR-608, "Bound") audits, every `UNTOLD_INTERVAL_SECONDS`, each link of an open task whose
 current conflict no session of the task was told of, or that no report read, for longer than `watch.BOUND_S`, with
 its reason, once per reason (`watch.untold_pass`): also when no device reports any more, which no report could show;
-and it derives the attention record of those tasks again (`blocked/conflict_untold`, which notifies the owner)."""
+and it derives the attention record of those tasks again (`blocked/conflict_untold`, which notifies the owner).
+
+`contexts.pr_watch_outcomes` (ADR-608, "Outcomes the watch settles"), every `UNTOLD_INTERVAL_SECONDS`, books the outcome
+of a link a device's `github.merge_base` made from the watch's kept state, which no device reports to
+`POST /v1/device/pr-outcomes`, and books its task completed by that route's rule (`completion.settle_watched`)."""
 
 from __future__ import annotations
 
@@ -18,6 +22,7 @@ from agent_hub.contexts.store import expire as expire_uploads
 from agent_hub.db.pool import transaction
 from agent_hub.jobs import Job
 from agent_hub.sessions.effects import Effects
+from agent_hub.tasks import completion
 
 LOG = logging.getLogger("agent_hub.contexts")
 EXPIRE_INTERVAL_SECONDS = 600.0
@@ -52,7 +57,26 @@ def pr_watch_untold(context: Any) -> int:
     return audited
 
 
+def pr_watch_outcomes(context: Any) -> int:
+    """One pass of the outcomes the watch settles (`completion.watched_outcomes`): each link in its own transaction
+    (`completion.settle_watched`, which locks the task first like `POST /v1/device/pr-outcomes`); the number booked
+    (logged when there were some)."""
+    now = context.clock()
+    with transaction(context.pool) as connection:
+        links = completion.watched_outcomes(connection)
+    booked = 0
+    for link in links:
+        effects = Effects()
+        with transaction(context.pool) as connection:
+            booked += completion.settle_watched(connection, link, now, effects) is not None
+        effects.flush()
+    if booked:
+        LOG.info("contexts.pr_watch_outcomes booked=%d", booked)
+    return booked
+
+
 JOBS = (
     Job("contexts.expire", EXPIRE_INTERVAL_SECONDS, expire),
     Job("contexts.pr_watch_untold", UNTOLD_INTERVAL_SECONDS, pr_watch_untold),
+    Job("contexts.pr_watch_outcomes", UNTOLD_INTERVAL_SECONDS, pr_watch_outcomes),
 )

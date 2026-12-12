@@ -72,6 +72,12 @@ itself. It decides centrally **who** watches what and keeps the result:
   `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned (unless its auto-merge outcome
   is pending, below); a closed one stays (it may be reopened) and moves to the end of the assignment with every
   report like every other.
+- **Outcomes the watch settles** (ADR-608, amendment of 2026-12-12, point 6): a link a device's `github.merge_base` made
+  (`HUB_OUTCOME`) has no device that reports its outcome, so its task would wait for its merge without end. The job
+  `contexts.pr_watch_outcomes` takes its outcome from the watch's report instead (`agent_hub.tasks.completion.
+  settle_watched`): `merged` or `closed` becomes the link's outcome, a later read `clean` or `conflict` of a link it
+  booked `closed` makes it open again (such a link stays assigned while its task is open), each audited `pr.outcome`
+  with the hub as actor, and the task is booked completed by the rule of `POST /v1/device/pr-outcomes`.
 - **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
   merge account, the protected paths, the release branches, the extra checks and the attempt the hub ordered); the
   device reports the facts of the head and the outcome of an attempt with the item (`Item.auto_merge`), and the hub
@@ -203,18 +209,37 @@ _OPEN = "(t.state <> 'closed' OR i.task_id IS NOT NULL)"
 _TOLD = f"CASE WHEN ts.task_id = {_TASK} THEN w.told_key END"
 """The conflict a session of the watching task was told of: a key a session of another task took (the closed task
 whose link an open task adopted) is none."""
+_CONFLICT_AT = "GREATEST(w.conflict_at, w.conflict_since)"
+"""The time the current conflict key of `hub.pr_link_watch w` counts from: `conflict_at`, the first report of the key
+(`_watch`). A row the previous hub code writes during the deployment keeps `conflict_at` as it was (that code does not
+know the column): a conflict it starts after a settled state has a newer `conflict_since` than the `conflict_at` left
+from an earlier conflict, so the later of both counts (PostgreSQL's `GREATEST` skips a null, so a row without
+`conflict_at` counts from `conflict_since`). A newer key that code reports within a running conflict keeps
+`conflict_since` and counts from the earlier key's `conflict_at`: told and bounded sooner, never later (migration
+`20261212151132_pr_watch_bound`)."""
+HUB_OUTCOME = (
+    "l.session_id IS NOT NULL AND EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id"
+    " AND r.epoch = l.epoch AND r.tag = l.tag AND r.session_id = l.session_id AND r.role = 'resolved_conflicts')"
+    " AND NOT EXISTS (SELECT 1 FROM hub.pr_involvement r WHERE r.wg_id = l.wg_id AND r.epoch = l.epoch"
+    " AND r.tag = l.tag AND r.session_id = l.session_id AND r.role IN ('created', 'adopted'))"
+)
+"""A link of `hub.pr_link l` whose outcome the hub settles from the watch's reports (module docstring, "Outcomes the
+watch settles"):a device's link whose session ran `github.merge_base` on the pull request (`resolved_conflicts`) and
+neither created nor adopted it - the link `involvement.register` made, which no device reports to
+`POST /v1/device/pr-outcomes` (a device reports only the links of its own `github.create_pull_request`)."""
 _ASSIGNED = (
     f"SELECT l.wg_id, l.epoch, l.tag, COALESCE(i.sealed, l.sealed), {_TASK},"
     " CASE WHEN i.task_id IS NULL THEN l.session_id ELSE i.session_id END,"
     " CASE WHEN i.task_id IS NULL THEN l.linked_by ELSE i.user_id END, n.id, n.state,"
-    f" w.state, {_TOLD}, w.checked_at, w.conflict_key, COALESCE(w.conflict_at, w.conflict_since), {_OPEN},"
+    f" w.state, {_TOLD}, w.checked_at, w.conflict_key, {_CONFLICT_AT}, {_OPEN},"
     " EXISTS (SELECT 1 FROM hub.pr_link_notice p WHERE p.wg_id = l.wg_id AND p.epoch = l.epoch AND p.tag = l.tag"
     f" AND p.task_id = {_TASK}) FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id{_WATCHER}"
     f" JOIN LATERAL ({NEWEST_MAIN.format(task=_TASK)}) n ON true"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.session ts ON ts.id = w.told_session_id"
     " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
-    f" AND (({_OPEN} AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
+    f" AND (({_OPEN} AND (l.outcome IS NULL OR (l.outcome = 'closed' AND {HUB_OUTCOME}))"
+    f" AND w.state IS DISTINCT FROM 'merged') OR {_PENDING})"
     " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
     ' l.tag COLLATE "C" DESC LIMIT %s'
 )
@@ -323,11 +348,11 @@ def _watch(connection: Connection, item: Item, task_id: UUID, now: datetime) -> 
     conflict, its start, its notice and the time it was read (`checked_at`) stay. A first report of a link creates its
     row, also a `checking` one (state `checking`, both times that report's: the link enters the assignment order; `pr
     list` reads a kept `checking` fresh). `conflict_at` is the time the current conflict key was first reported (a new
-    key starts it anew; `conflict_since` spans keys). Only a state that settles it (`clean`, `merged`, `closed`) drops
-    the waiting notice."""
+    key starts it anew; `conflict_since` spans keys; a kept one is read as `_CONFLICT_AT`). Only a state that settles
+    it (`clean`, `merged`, `closed`) drops the waiting notice."""
     previous = connection.execute(
         "SELECT w.state, w.conflict_key, w.conflict_since, CASE WHEN s.task_id = %s THEN w.told_key END,"
-        " COALESCE(w.conflict_at, w.conflict_since) FROM hub.pr_link_watch w"
+        f" {_CONFLICT_AT} FROM hub.pr_link_watch w"
         " LEFT JOIN hub.session s ON s.id = w.told_session_id"
         " WHERE w.wg_id = %s AND w.epoch = %s AND w.tag = %s FOR UPDATE OF w",
         (task_id, item.wg_id, item.epoch, item.tag),
@@ -773,7 +798,7 @@ def watches(
 
 
 _UNTOLD = (
-    f"SELECT l.wg_id, l.epoch, l.tag, w.state, COALESCE(w.conflict_at, w.conflict_since), w.checked_at, w.reason,"
+    f"SELECT l.wg_id, l.epoch, l.tag, w.state, {_CONFLICT_AT}, w.checked_at, w.reason,"
     f" {_TOLD} IS NOT DISTINCT FROM w.conflict_key, l.created_at, l.sealed IS NOT NULL, n.id, n.state, n.device_id,"
     " EXISTS (SELECT 1 FROM hub.device_presence p WHERE p.device_id = n.device_id AND p.disconnected_at IS NULL"
     f" AND p.last_heartbeat_at > %(online)s), {_TASK}, t.org_id"
@@ -855,10 +880,15 @@ def untold(
 
 
 def task_untold(connection: Connection, task_id: UUID | str, *, now: datetime) -> bool:
-    """Whether a link the task watches (its own or one it adopted) is past the bound (`_untold`): the input of its
-    attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6). Whether a device is online
-    decides only the reason, not this."""
-    scope = f"l.wg_id = (SELECT wg_id FROM hub.task WHERE id = %(task)s) AND {_TASK} = %(task)s"
+    """Whether a link the task watches (its own or one it adopted) is in a stored `conflict` past the bound
+    (`_untold`): the input of its attention record `blocked/conflict_untold` (`agent_hub.attention.derive`, rule 6),
+    which names a merge conflict. A link no report read past the bound - never reported, `checking`, or a `clean` read
+    that is old - claims no conflict: it is `untold` with its reason on the link (`untold`) and audited
+    (`untold_pass`), and leaves the task's record as it is. Whether a device is online decides only the reason, not
+    this; the scope reads only the task's links in a conflict, never every link of its workgroup."""
+    scope = (
+        f"l.wg_id = (SELECT wg_id FROM hub.task WHERE id = %(task)s) AND {_TASK} = %(task)s AND w.state = 'conflict'"
+    )
     rows = connection.execute(_UNTOLD.format(scope=scope), {"task": task_id, "online": now}).fetchall()
     return any(_untold(row, now) is not None for row in rows)
 

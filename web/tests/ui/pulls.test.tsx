@@ -816,7 +816,7 @@ describe('task tab', () => {
 });
 
 describe('situation view line', () => {
-  function line(t: TaskWorld, writer: boolean) {
+  function line(t: TaskWorld, writer: boolean, locale: 'en' | 'de' = 'en') {
     const router = createMemoryRouter(
       [{ path: '*', element: <PullLine org={t.org} task={t.store.getState().tasks.tasks[TASK]!} writer={writer} /> }],
       { initialEntries: ['/'] },
@@ -825,7 +825,7 @@ describe('situation view line', () => {
       <AppEnvProvider
         value={{ app: { store: t.store, tasks: t.context } as never, credentials: {} as never, origin: 'x' }}
       >
-        <I18nProvider value={createI18n('en')}>
+        <I18nProvider value={createI18n(locale)}>
           <RouterProvider router={router} />
         </I18nProvider>
       </AppEnvProvider>,
@@ -868,6 +868,48 @@ describe('situation view line', () => {
     expect(await within(a!).findByTestId('attention.fix-conflicts.sent')).toBeInTheDocument();
     expect(within(a!).queryByTestId('attention.fix-conflicts')).toBeNull();
     expect(await prompts(t)).toEqual([fixConflictsInstruction(A), fixConflictsInstruction(A)]);
+  });
+
+  it('shows why a link is past the bound of ADR-608, in the catalog’s words and since when', async () => {
+    // Review 1 of the bound, defect 2: the attention text `blocked/conflict_untold` points to the pull request's
+    // reason, which the line dropped; it shows the hub's `untold` now - a conflict, a read, a link never read
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-12T12:00:00.000Z'));
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK, pr_links: 3, pr_open: 3 }) as TaskRow]);
+    const refs = [1, 2, 3].map((number): PullRef => ({ repo: 'Org/App', number }));
+    const [conflict, clean, never] = await Promise.all(refs.map((ref) => sealedRow(t, { task: TASK, ref })));
+    const since = '2026-12-12T11:40:00.000Z';
+    const kept = (state: string) => ({ state, checked_at: since, conflict_since: null, told_at: null, current: true });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({
+      items: [
+        { ...conflict, watch: kept('conflict'), untold: { since, reason: 'device_away' } },
+        { ...clean, watch: kept('clean'), untold: { since, reason: 'unread' } },
+        { ...never, watch: null, untold: { since, reason: 'unreported' } },
+      ],
+      next_cursor: null,
+    }));
+    line(t, false);
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull')).toHaveLength(LINE_MAX));
+    const shown = screen.getAllByTestId('attention.pull.untold');
+    expect(shown.map((node) => [node.dataset.kind, node.dataset.reason])).toEqual([
+      ['conflict', 'device_away'],
+      ['unread', 'unread'],
+      ['unread', 'unreported'],
+    ]);
+    expect(shown[0]).toHaveTextContent(
+      "Conflict not told to the agent: the device of the task's session is offline · conflict reported 20 min. ago",
+    );
+    expect(shown[1]).toHaveTextContent('State not read: no device could read the pull request · last read');
+    expect(shown[2]).toHaveTextContent('State not read: no device has reported on this pull request yet · linked');
+    expect(within(shown[0]!).getByTestId('attention.pull.untold.since.toggle')).toBeInTheDocument();
+    cleanup();
+    // German, in step with the English catalog
+    line(t, false, 'de');
+    await waitFor(() => expect(screen.getAllByTestId('attention.pull.untold')).toHaveLength(3));
+    expect(screen.getAllByTestId('attention.pull.untold')[0]).toHaveTextContent(
+      'Konflikt dem Agenten nicht gemeldet: das Gerät der Session der Aufgabe ist offline · Konflikt gemeldet',
+    );
   });
 
   it('names at most LINE_MAX links and counts the rest of the hub’s number with a link to the task tab', async () => {

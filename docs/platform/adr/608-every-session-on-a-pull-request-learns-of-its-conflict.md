@@ -325,8 +325,11 @@ The decision is now:
    This also holds where no device reports any more. The involvement read of ADR-650, which `pr show` reads,
    carries `untold` in its `link` as well.
 5. **The task and its owner see it.** After its audits, the job derives the attention record of each task it names
-   again (ADR-076). An idle task with a link past the bound is `blocked/conflict_untold` (ref: its main session), before
-   `needs_decision/merge`. A working task keeps its record, because its session takes the notice at its next step. The
+   again (ADR-076). An idle task with a link in a stored `conflict` past the bound is `blocked/conflict_untold` (ref:
+   its main session), before `needs_decision/merge`. That record names a merge conflict, so a link no report read past
+   the bound (never reported, `checking`, an old `clean` read) does not make it: such a link shows `untold` with its
+   reason (`unreported`, `unread`, a device's reason) on the pull-request line, is audited like any, and leaves the
+   task's record as it is. A working task keeps its record, because its session takes the notice at its next step. The
    record's existing signal `task.attention` notifies the task's owner once per occasion. The reasons themselves are
    audited once each (point 4), and the record leaves `conflict_untold` with the job's next pass once the link is
    told or settled.
@@ -334,6 +337,14 @@ The decision is now:
    `github.create_pull_request` (`created`, `adopted`) or `github.merge_base` (`resolved_conflicts`) for a tag that no
    link names links the tag to the row's task with the row's sealed body, as the device's link would
    (`session.pr_linked`). The watch then assigns it like any link. A tag already linked to any task stays as it is.
+   No device reports the outcome of a link made from a `github.merge_base` row to `POST /v1/device/pr-outcomes` (a
+   device reports only the links of its own `github.create_pull_request`), so its task would wait for its merge
+   without end. The hub settles it from the watch instead: the job `contexts.pr_watch_outcomes` (every 60 seconds)
+   books a link whose session ran `github.merge_base` and neither created nor adopted the pull request `merged` or
+   `closed` once the watch reported it so (at the hub's time of that read), and `open` again when the watch reads a
+   link it booked `closed` as `clean` or `conflict` (such a link stays assigned while its task is open). Each change is
+   audited `pr.outcome {epoch, outcome}` with the hub as actor, and the task is booked completed by the rule of
+   HOT-53. An outcome recorded at or after the watch's read wins over that read.
 
 The bound replaces the open end of "Worst-case delay". A conflict of a live session on an online device is told within
 about four minutes by the keeper, or within five to seven minutes by the watch on the hub's order. It is told in any

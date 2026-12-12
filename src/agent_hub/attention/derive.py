@@ -35,9 +35,9 @@
 6. task `idle` → a main session reason of `IDLE_REASONS` → its record (ref: the session); a task without a main session
    that waits as `todo` for another person than its owner (`Inputs.assigned_to`, ADR-351) → `needs_decision/assigned`
    (ref: the user it is assigned to); a task with a linked pull request past the bound of the conflict watch
-   (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: its conflict was not told, or nobody read it, for 15
-   minutes) → `blocked/conflict_untold` (ref: the main session, if any); a task with a pull request of its own that is
-   neither merged nor closed
+   (`Inputs.conflict_untold`, ADR-608 amendment of 2026-12-12: a link in a stored conflict that was not told for 15
+   minutes; a link nobody read claims no conflict and stays on the link) → `blocked/conflict_untold` (ref: the main
+   session, if any); a task with a pull request of its own that is neither merged nor closed
    (`Inputs.pulls_open`, HOT-53: `hub.pr_link` with a session and no `outcome`) → `needs_decision/merge` (no ref: the
    entry names its pull requests itself); a task that never had a main session (a captured task nobody started) →
    `done/unstarted` (HOT-53: no agent ever worked on it, so no result is ready); otherwise `done/idle`.

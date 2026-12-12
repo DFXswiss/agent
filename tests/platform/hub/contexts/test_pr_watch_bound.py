@@ -309,6 +309,74 @@ def _untold_task(checkpoints: Checkpoints, context: Any, scene_: tuple[str, str]
     assert error(checkpoints.scene.reader.browser.get(involvement))[1]["link"]["untold"] is None
 
 
+def test_a_link_nobody_read_claims_no_conflict_on_the_task(checkpoints: Checkpoints) -> None:
+    """Review 1, defect 3: `blocked/conflict_untold` names a merge conflict, so only a link in a stored `conflict` past
+    the bound makes it. A link no report read past the bound - never reported, or a `clean` read that is old - shows
+    `untold` with its own reason on the link and is audited, but leaves the task's record "waiting for the merge"."""
+    desk = checkpoints.outbox.desk
+    context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
+    context.config = SimpleNamespace(device_online_seconds=120)
+    online(checkpoints)
+    task, session = scene(checkpoints)
+    desk.execute("UPDATE hub.task SET state = 'idle' WHERE id = %s", task)
+    state(checkpoints, session, "idle")
+
+    def record() -> tuple[Any, ...]:
+        [found] = desk.rows("SELECT category, reason FROM hub.task_attention WHERE task_id = %s", task)
+        return found
+
+    later(checkpoints, hub_watch.BOUND_S)
+    assert untold(checkpoints)["reason"] == "unreported"
+    assert jobs.pr_watch_untold(context) == 1
+    assert record() == ("needs_decision", "merge")
+    assert report(checkpoints, item("clean"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    assert untold(checkpoints)["reason"] == "unread"
+    assert jobs.pr_watch_untold(context) == 1
+    assert record() == ("needs_decision", "merge")
+    # a conflict past the bound does claim one
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    later(checkpoints, hub_watch.BOUND_S)
+    jobs.pr_watch_untold(context)
+    assert record() == ("blocked", "conflict_untold")
+
+
+def test_a_conflict_at_the_previous_hub_code_left_behind_counts_no_more(checkpoints: Checkpoints) -> None:
+    """Review 1, defect 4: the previous hub code writes `hub.pr_link_watch` during the deployment without `conflict_at`
+    (it does not know the column), so a conflict it starts after a settled state kept the `conflict_at` of an earlier
+    conflict, and `COALESCE(conflict_at, conflict_since)` counted the new conflict from that old time: ordered told at
+    once and `untold` at once. The later of both counts (`GREATEST`), also when the new code reports the key again."""
+    desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
+    online(checkpoints)
+    _task, _session = scene(checkpoints)
+    assert report(checkpoints, item(reason="keeper"))[0] == 200
+    later(checkpoints, 2 * hub_watch.BOUND_S)
+    # the previous hub code: the conflict ended, then a new one began - `conflict_at` stays as it was
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET state = 'clean', conflict_key = NULL, conflict_since = NULL, checked_at = %s",
+        hub.clock(),
+    )
+    later(checkpoints, 60)
+    began = hub.clock()
+    desk.execute(
+        "UPDATE hub.pr_link_watch SET state = 'conflict', conflict_key = %s, conflict_since = %s, checked_at = %s",
+        NEWER,
+        began,
+        began,
+    )
+    assert desk.rows("SELECT conflict_at < conflict_since FROM hub.pr_link_watch") == [(True,)]
+    assert tell(checkpoints) is False
+    assert untold(checkpoints) is None
+    assert report(checkpoints, item(key=NEWER, reason="keeper"))[0] == 200  # the new code keeps the key's time
+    online(checkpoints)
+    assert tell(checkpoints) is False
+    assert untold(checkpoints) is None
+    later(checkpoints, hub_watch.TELL_AFTER_S)
+    assert tell(checkpoints) is True
+    later(checkpoints, hub_watch.BOUND_S)
+    assert untold(checkpoints) == {"since": format_time(began), "reason": "keeper"}
+
+
 def involve(checkpoints: Checkpoints, task: str, session: str, role: str) -> str:
     """A row of ADR-650 (`hub.pr_involvement`): the task's session took part in the pull request of `TAG`."""
     body = sealed(task, f"device:{session}")
