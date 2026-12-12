@@ -931,6 +931,24 @@ The hub only compares them (an ordered merge is carried out only when the device
 `facts_key` right before the merge call); like the conflict key they are runner-only and have no reference in
 `agent_hub/crypto`.
 
+### 4.11c Sealed fields of the repository overview **(new, ADR-1035)**
+
+Every key derives from the workgroup key `WK_e` of the watched entry's workgroup; `agent_runner.crypto.repos` and
+`web/src/core/crypto/repos.ts` implement them (the hub never opens them, no reference in `agent_hub/crypto`):
+
+- `k_rw = HKDF(WK_e, info=P‖"repo-watch")`: the name of a watched repository, `canonical({"repo": "<owner>/<name>"})`
+  zero-padded to 160 bytes, `sealed = b64u(nonce(12) ‖ AES-256-GCM(k_rw, padded, AAD))`,
+  `AAD = P‖"repo-watch\0"‖org‖"\0"‖wg‖"\0"‖epoch‖"\0"‖watch_id` (the client makes the entry's ID);
+- `k_rp = HKDF(WK_e, info=P‖"repo-pull")`: the body of a pull request, body JSON (sorted keys, no whitespace, UTF-8) of
+  `{author, base, head, number, repo, title, updated_at}` with the title cut to 300 characters, zero-padded to a multiple
+  of 256 bytes (at most 2048), `AAD = P‖"repo-pull\0"‖watch_id‖"\0"‖epoch‖"\0"‖tag`, sealed under the entry's epoch;
+- `k_rt = HKDF(WK_e, info=P‖"repo-pull-tag")`: `tag = b64u(HMAC-SHA256(k_rt, canonical({"number": n, "repo":
+  "<owner>/<name>"})))` with the repository in lower case; an opened body whose recomputed tag is not the row's is
+  `header_invalid`;
+- `k_rf = HKDF(WK_e, info=P‖"repo-pull-fp")`: `fp = b64u(HMAC-SHA256(k_rf, body))` over the unpadded body.
+
+A text of another form is `header_invalid`, one that does not open `decrypt_failed`.
+
 ### 4.12 Log of a test run or work VM job **(new, KOR-43)**
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
@@ -1846,6 +1864,10 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
   never a SHA), the key, time and session a session was told of (`told_*`), and at most one conflict notice sealed under `k_notice` of fixed length with its task (`hub.pr_link_notice`, §4.11b); in `GET /v1/device/pr-watch` the link's origin and the state of the task's newest main session; the audits `pr.conflict {epoch, event}` and `read.device.pr_watch`;
   never repository, number, branch, path or text
   - Purpose: the order of the assignment, `pr list`/`pr show` without a device read (except `pr show` of a kept conflict), once per conflict, the notice for a session that ended (relayed to the task's next session)
+- Data: Repository overview (ADR-1035): per watched entry its ID, organization, workgroup, epoch, the sealed name (§4.11c), who added and removed it and when, the time, device and error code of the newest report; per repository snapshot whether it is private, the count of open issues and the CI state (`success`, `failure`, `pending`, `none` or absent) of `develop`, `staging` and `main`;
+  per version of a pull request its opaque tag, `state`, `class`, `draft`, `release`, `counted`, `ci`, `mergeable`, `review`, the epoch, the sealed body, the opaque `fp` and the opaque `pr_link` tags of the pull request (which tie it to a task's link, ADR-608); every change (`opened`, `merged`, `closed`, a class change, a branch's CI change) with its time;
+  never a repository, number, title, author or branch name
+  - Purpose: counts, totals, filters and the change feed of the overview without opening anything; the task of a pull request
 - Data: GitHub's webhooks (ADR-798 addendum 1): per hook the GitHub owner's login, the hub's own HMAC secret (made by the hub, answered once to the platform operator, never to a device), who created it and when, when it ends;
   per verified delivery its GitHub delivery ID, hook, event, action, the time the payload names and the receipt time, and the daily counts of received deliveries by event and refused ones by reason.
   The body of a delivery passes through the hub's memory while it verifies it (signature, owner) and is never stored; its repository, head commit, pull request number and state are stored only sealed for the platform key (§4.15)

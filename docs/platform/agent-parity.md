@@ -1057,6 +1057,10 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
     the time of the data and the sessions per model; pin a task to the top, stored on the hub; ADR-715)
   - Command: `session starts --org --task`, `task pin --task`, `task unpin --task`
   - State: done
+- Action: repo-overview
+  - Screen: screens/repos (the central repository overview: per watched repository open pull requests, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the total row; one repository's pull requests with filters; the watched list of an org admin; live; ADR-1035)
+  - Command: `repo overview --org --repo --summary --fields --class --author --no-task --release --since`, `repo watch list --org`, `repo watch add --org --wg`, `repo watch remove --org`
+  - State: done
 - Action: task-watchers
   - Screen: – (agent only until the web package WM-17 builds them on the task page: watch a task and stop watching it, the list of its watchers with the hub's total, add another person as a watcher; the creator, each assignee and each mentioned person watch by themselves; work management, behind its switch; ADR-906 §9, work package WM-16a)
   - Command: `task watch --task`, `task unwatch --task`, `task watchers --task --limit --before --add`
@@ -1272,6 +1276,14 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: session-starts
 - Route: `DELETE /v1/tasks/{task}/pin`
   - Actions: session-starts
+- Route: `GET /v1/orgs/{org}/repo-overview`
+  - Actions: repo-overview
+- Route: `GET /v1/orgs/{org}/repo-watches`
+  - Actions: repo-overview
+- Route: `POST /v1/orgs/{org}/repo-watches`
+  - Actions: repo-overview
+- Route: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
+  - Actions: repo-overview
 - Route: `GET /v1/orgs/{org}/audit`
   - Actions: audit, task-model-switch, audit-agent-actor, task-history
 - Route: `GET /v1/orgs/{org}/audit/verify`

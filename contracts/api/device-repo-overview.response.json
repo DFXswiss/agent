@@ -1,0 +1,98 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-repo-overview.response.json",
+  "title": "GET /v1/device/repo-overview response",
+  "description": "body of GET /v1/device/repo-overview (03-api.md section 6.1, ADR-1035): the watched repositories this platform device reads (ADR-1035 section 2) with their open pull requests and the timing it follows",
+  "type": "object",
+  "properties": {
+    "entries": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "watch_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "org_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "minLength": 251,
+            "maxLength": 251
+          },
+          "added_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "open": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "tag": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]{43}$"
+                },
+                "epoch": {
+                  "type": "integer",
+                  "minimum": 1,
+                  "maximum": 2147483647
+                },
+                "sealed": {
+                  "type": "string",
+                  "pattern": "^[A-Za-z0-9_-]+$",
+                  "minLength": 16,
+                  "maxLength": 2770
+                }
+              },
+              "required": [
+                "epoch",
+                "sealed",
+                "tag"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "required": [
+          "added_by",
+          "epoch",
+          "open",
+          "org_id",
+          "sealed",
+          "watch_id",
+          "wg_id"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "refresh_s": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "live_refresh_s": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "min_interval_s": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "entries",
+    "live_refresh_s",
+    "min_interval_s",
+    "refresh_s"
+  ],
+  "additionalProperties": false
+}

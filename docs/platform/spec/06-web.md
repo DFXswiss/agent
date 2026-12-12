@@ -222,6 +222,9 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 - Route: `/o/:org/pulls` and `/o/:org/w/:wg/pulls`
   - Screen: pull requests of the default / a workgroup, "Fix conflicts" (§5.6, KOR-48)
   - Right: wg:read (link, fix: wg:write)
+- Route: `/o/:org/repos`, `/o/:org/repos/all`, `/o/:org/repos/manage` and `/o/:org/repos/:watch`
+  - Screen: the central repository overview: the watched repositories with the hub's figures, every one, the watched list, one repository's pull requests (§5.5b, ADR-1035; feature `repo_overview`)
+  - Right: org:member (only readable workgroups; the list changes: org:admin)
 - Route: `/o/:org/starts`
   - Screen: who started whom: the start tree of the sessions of the organization, pins (§5.3a, ADR-715)
   - Right: org:member (only readable workgroups)
@@ -2521,6 +2524,28 @@ The Browser tab of the session detail (§5.5) shows:
   Your other orchestrators stay connected." (it names no orchestrator to replace, ADR-432), runs
   the pairing-tagged passkey ceremony and the confirmation of §8.3, sends the signed handover and waits for the
   session's claim (connected / failed).
+
+### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
+
+The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off).
+The
+landing page opens with two summary figures that no column shows - the repositories blocked by a red `develop` or
+`staging` and the superseded pull requests, both the hub's -, the note of every repository whose `develop` or
+`staging` is red (it blocks every merge there), and a table with one row per watched repository - open, drafts,
+conflicts, red CI, ready, open issues, CI of develop / staging / main, the age or the error of the newest read (a
+readable text per error code) - and the total row with the hub's totals, the one place of the column totals (no figure
+repeats them); at most ten rows, "Show all" leads to
+`/o/:org/repos/all`.
+A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
+GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
+filters class, author and "without living task" and the switch to the release pull requests.
+The watched list is
+`/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
+newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes
+one after a confirmation.
+Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you".
+Every frame
+`repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
 
 ### 5.6 Pull requests and "Fix conflicts" (KOR-48, ADR-084)
 

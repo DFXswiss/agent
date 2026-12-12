@@ -90,6 +90,7 @@ FEATURES = (
     "telegram",
     "model.access_order",
     "orchestrator.lookups",
+    "central.repo_overview",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
 `user_certify`/`user_decertify` (the copied verifier of `agent_runner.crypto.log`); `github.ways` - it announces the
@@ -123,7 +124,9 @@ link only to such a device and names an older one (`409 peer_outdated`) instead 
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
 the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
-`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device."""
+`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device;
+`central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
+assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
 DEVICE_FLOW = "github.device_flow"
 OAUTH_APP = "github.oauth_app"
 OPERATOR_GITHUB = "github.operator"

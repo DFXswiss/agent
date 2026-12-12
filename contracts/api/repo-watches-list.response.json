@@ -1,0 +1,82 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/repo-watches-list.response.json",
+  "title": "GET /v1/orgs/{org}/repo-watches response",
+  "description": "body of GET /v1/orgs/{org}/repo-watches (03-api.md section 4.19, ADR-1035): the watched repositories of the workgoups the caller reads, oldest first; the name sealed under the workgroup key",
+  "type": "object",
+  "properties": {
+    "watches": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "wg_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "epoch": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 2147483647
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]+$",
+            "minLength": 251,
+            "maxLength": 251
+          },
+          "added_by": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "added_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "read_at": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/time"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "read_error": {
+            "anyOf": [
+              {
+                "type": "string",
+                "pattern": "^[a-z][a-z0-9_]{0,63}$"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "added_at",
+          "added_by",
+          "epoch",
+          "id",
+          "read_at",
+          "read_error",
+          "sealed",
+          "wg_id"
+        ],
+        "additionalProperties": false
+      },
+      "maxItems": 50
+    },
+    "max": {
+      "type": "integer",
+      "minimum": 1
+    }
+  },
+  "required": [
+    "max",
+    "watches"
+  ],
+  "additionalProperties": false
+}

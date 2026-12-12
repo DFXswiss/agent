@@ -2555,6 +2555,30 @@ The hub makes and keeps each hook's secret; it never reaches a device.
   - Auth, right: browser, `platform:operator`
   - Answer: `{}` → `{id, retired:true}`; an unknown or ended hook `404 not_found`; audit `github_hook.retire {owner}`
 
+The event `issues` is stored as well (ADR-1035: the count of open issues of the repository overview).
+
+### 4.19 Repository overview **(new, ADR-1035; feature `repo_overview`)**
+
+The watched repositories of an organization and the state the central executor keeps of them (`agent_hub.repos`).
+While the feature is off the routes do not exist (`404`).
+Names and pull request bodies are sealed under the workgroup
+key (`04-crypto.md` §4.11c); the hub counts the clear states.
+
+- Method and path: `GET /v1/orgs/{org}/repo-watches`
+  - Auth, right: browser, `org:member`
+  - Answer: `{watches:[{id, wg_id, epoch, sealed, added_by, added_at, read_at, read_error}], max}` the active entries of the workgroups the caller reads, oldest first (read resource `org.repo_watches`)
+- Method and path: `POST /v1/orgs/{org}/repo-watches`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{id, wg_id, epoch, sealed}` (the ID made by the client, the name bound to it) → `{id}`; a workgroup of another organization or an epoch the workgroup does not have `400 params_invalid`, beyond 50 active `quota_exceeded`, an ID that exists `409 id_conflict`; audit `repo_watch.add`; live frame `repo_overview`, hint `repo_overview` to the reader
+- Method and path: `POST /v1/orgs/{org}/repo-watches/{id}/remove`
+  - Auth, right: browser, `org:admin`
+  - Answer: `{}` → `{id, removed:true}` (the row and everything read for it stay, E-66); an unknown or ended entry `404 not_found`; audit `repo_watch.remove`
+- Method and path: `GET /v1/orgs/{org}/repo-overview?watch&pulls&release&since&after`
+  - Auth, right: browser, `org:member`
+  - Answer: `{repos:[{…watch, private, branches:{develop, staging, main}, blocked, counts:{open, draft, conflict, red, ready, superseded, open_issues}, pulls?}], totals, blocked}` of the workgroups the caller reads;
+    `watch` one entry, `pulls=1` its current pull requests `{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, changed_at, task}` (`release=1`: the release pull requests instead); `since=<time>` `{changes:[{id, watch_id, at, kind, from, to, branch | tag, epoch, sealed}], more}` (at most 1000, oldest by time and ID first;
+    `more` true: the next page with `since` and `after` the time and ID of the last change, `after` only with `since`) (read resource `org.repo_overview`)
+
 ## 5. Browser live channel
 
 `GET /v1/stream` (signed, read with `fetch` streaming; `Accept: text/event-stream`).
@@ -2602,6 +2626,8 @@ A refused client waits the
   - Data: latest samples of visible entities, each with the hub's `net_rx_rate`/`net_tx_rate`, shares and `stale_at` (every 15 s, only while `monitoring=1` query flag is set)
 - Frame: `attention`
   - Data: `attention_row` after a change (KOR-39, §4.6.0), only to readers of the task's workgroup
+- Frame: `repo_overview`
+  - Data: `{org_id, wg_id}`: the repository overview of the workgroup changed (ADR-1035, §4.19), only to readers of the workgroup; the page reads the overview again
 - Frame: `pr_watch`
   - Data: `{wg_id, epoch, tag, watch}` after a device's watch report changed what a reader is shown of a link (a first report, another state or conflict, a state no longer current read again; ADR-608, contracts/changes/PR-LIST-OPEN.md), `watch` as `GET /v1/workgroups/{wg}/pr-links` serves it; only to readers of the link's workgroup
 - Frame: `resync`
@@ -2916,6 +2942,14 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Right: device:wg
   - Request → Response: → `{task_id,session_id,linked_by,sealed,created_at,outcome,outcome_at}` as `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`, for a workgroup the device is assigned to; any other workgroup, and an unknown or malformed epoch or tag, `404 not_found`.
     The CI area of a runner opens `sealed` with the workgroup key and takes only a link a session registered: the attribution of a pull request another device's session created (16-ci-runners.md §18.6); read audit `read.device.pr_link`
+- Endpoint: `GET /v1/device/repo-overview` **(ADR-1035)**
+  - Right: device, `device` (platform devices only, else `403 forbidden`)
+  - Request → Response: `{entries:[{watch_id, org_id, wg_id, epoch, sealed, added_by, open:[{tag, epoch, sealed}]}], refresh_s, live_refresh_s, min_interval_s}`:
+    the watched entries of every organization whose reader the device is (the online valid central executor with the smallest ID that announced `central.repo_overview` and is an active member, §4.16a), with the pull requests the hub holds open and the timing the device follows; every other device `entries: []` (read resource `device.repo_overview`)
+- Endpoint: `POST /v1/device/repo-overview/{watch}` **(ADR-1035)**
+  - Right: device, `device` (the entry's reader, else `404 not_found`)
+  - Request → Response: `{read_at, snapshot?:{private, open_issues, branches}, pulls?:[{tag, state, class, draft, release, counted, ci, mergeable, review, epoch, sealed, fp, links}], error?}` → `{changed}` (at most 500 pull requests per report: a larger read is sent as several reports, the snapshot with the first;
+    a body or link tag under an epoch the workgroup does not have `400 params_invalid`): a version only on a change (also of the link tags alone), the older one kept (`superseded_at`), every change appended (`hub.repo_change`); the entry's `read_*` updated; a changed answer sends the frame `repo_overview` (§5)
 - Endpoint: `GET /v1/device/github-events?after=` **(ADR-798 addendum 1)**
   - Right: device, `device` (platform devices only, else `403 forbidden`)
   - Request → Response: `{events:[{seq, event, action?, epoch?, sealed?, received_at}], next, more, epoch?, hooks:[{owner, delivered_at?}]}`: GitHub's webhook deliveries after `after`, their routed fields `{head_sha, number, repo, state}` only sealed for the platform key of `epoch` (`04-crypto.md` §4.15;
@@ -3219,7 +3253,8 @@ Hints from hub to device (JSON frames `{"type":…}`): `hello {hub_time}`, `reco
 scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq}`, `wraps {}`, `credentials {owner_id}`,
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
-ADR-798 addendum 1).
+ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
+a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce).
 Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP.
