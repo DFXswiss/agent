@@ -119,6 +119,7 @@ async def jwt_client(context: Any, found: app.App) -> AsyncIterator[GitHubClient
         jwt = app.jwt_of(found, settings.wall())
     except app.AppKeyInvalid:
         raise NotConnected from None
+    settings.apps[found.app_id] = found  # its webhook events are read and reported (`budgets.read_apps`, ADR-1051)
     async with settings.client(jwt, f"app:{found.app_id}") as client:
         yield client
 

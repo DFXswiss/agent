@@ -12,11 +12,15 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from agent_doubles.github import webhooks as gh
+from agent_doubles.github.repos import CommitStatus
 from agent_hub.github_budgets import store, view
 from agent_hub.storage import textfile
 from agent_hub.storage.sizes import Sizes
+from agent_hub.webhooks.deliveries import EVENTS
 from tests.platform.hub.monitoring.support import Watch
 from tests.platform.hub.monitoring.test_fleet import admin
+from tests.platform.hub.monitoring.test_github_webhooks import create, repo, secret_of, send
 
 PATH = "/v1/device/github-budgets"
 VIEW = "/v1/platform/github-budgets"
@@ -98,8 +102,10 @@ def test_an_organization_s_device_is_refused_and_a_report_is_checked(watch: Watc
     client = watch.fleet.client(watch.shared)
     bad = client.post(PATH, json={"budgets": [{**item(watch, 10), "identity": "Bob"}]}, extensions=NO_CONTRACT)
     assert bad.status_code == 400
-    empty = client.post(PATH, json={"budgets": []}, extensions=NO_CONTRACT)
-    assert empty.status_code == 400
+    upper = client.post(PATH, json={"budgets": [], "owners": [{"owner": "DFX", "open": 1}]}, extensions=NO_CONTRACT)
+    assert upper.status_code == 400
+    many = [{"slug": f"app-{n}", "events": []} for n in range(21)]
+    assert client.post(PATH, json={"budgets": [], "apps": many}, extensions=NO_CONTRACT).status_code == 400
 
 
 def test_a_word_of_an_ended_window_or_a_silent_executor_gives_no_view(watch: Watch) -> None:
@@ -146,3 +152,69 @@ def test_the_platform_view_and_the_textfile_carry_the_alarms(watch: Watch, tmp_p
     with watch.hub.pool.connection() as connection:
         written = textfile.write(connection, tmp_path, watch.now().timestamp())
     assert "agent_hub_github_budget_remaining" in written.read_text(encoding="utf-8")
+
+
+# -- the webhook alarms (2026-12-10: the DFX App's webhook lost its events and nothing noticed) ----------------------
+
+
+def alarms(watch: Watch, apps: list[dict[str, Any]], owners: list[dict[str, Any]]) -> dict[str, Any]:
+    answer = watch.fleet.client(watch.shared).post(PATH, json={"budgets": [], "apps": apps, "owners": owners})
+    assert answer.status_code == 200, answer.text
+    return dict(answer.json())
+
+
+def test_an_app_without_every_routed_event_is_named_with_what_it_lacks(watch: Watch) -> None:
+    found = alarms(watch, [{"slug": "dfx-agent", "events": ["push"]}, {"slug": "full", "events": sorted(EVENTS)}], [])
+    assert found["apps"] == [
+        {"slug": "dfx-agent", "missing": sorted(view.WANTED_EVENTS - {"push"})},
+        {"slug": "full", "missing": []},
+    ]
+    assert alarms(watch, [], [])["apps"] == []  # only the Apps of the report
+    with watch.hub.pool.connection() as connection:
+        assert [slug for slug, _missing in store.apps(connection, watch.now())] == ["dfx-agent", "full"]
+    watch.hub.clock.advance(view.APP_FRESH_S + 1)
+    with watch.hub.pool.connection() as connection:
+        assert store.apps(connection, watch.now()) == []  # an executor that stopped naming it
+
+
+def test_a_hook_silent_for_30_minutes_while_its_owner_has_open_pulls_is_named(watch: Watch, tmp_path: Path) -> None:
+    hook = create(admin(watch), "DFX-Org", watch)
+    owners = [{"owner": "dfx-org", "open": 3}, {"owner": "no-hook", "open": 5}, {"owner": "dfx-org", "open": 1}]
+    assert alarms(watch, [], owners)["owners"] == [{"owner": "dfx-org", "silent_s": 0, "silent": False}]
+    assert watch.desk.rows("SELECT owner, open_pulls FROM hub.github_owner_word") == [("dfx-org", 1)]  # no-hook: none
+    watch.hub.clock.advance(view.HOOK_SILENT_S + 1)
+    silent = alarms(watch, [], [{"owner": "dfx-org", "open": 3}])["owners"]
+    assert silent == [{"owner": "dfx-org", "silent_s": int(view.HOOK_SILENT_S) + 1, "silent": True}]
+    listed = admin(watch).browser.get(VIEW).json()
+    assert listed["owners"] == [{"owner": "dfx-org", "open": 3, "silent_s": 1801, "silent": True}]
+    with watch.hub.pool.connection() as connection:
+        body = textfile.render(
+            Sizes(1, ()),
+            1,
+            0.0,
+            apps=store.apps(connection, watch.now()),
+            owners=store.owners(connection, watch.now()),
+        )
+    assert 'agent_hub_github_hook_silent_seconds{owner="dfx-org"} 1801' in body
+    delivery = gh.deliver(
+        "status", gh.status(repo(), CommitStatus(1, "a" * 40, "ci", "success"), 1000), secret_of(hook)
+    )
+    assert send(watch, delivery).status_code == 200
+    assert alarms(watch, [], [{"owner": "dfx-org", "open": 3}])["owners"] == [
+        {"owner": "dfx-org", "silent_s": 0, "silent": False}
+    ]
+    assert alarms(watch, [], [{"owner": "dfx-org", "open": 0}])["owners"] == []  # no open pull request: no alarm
+    watch.hub.clock.advance(view.FRESH_S + 1)
+    with watch.hub.pool.connection() as connection:
+        assert store.owners(connection, watch.now()) == []  # an executor that stopped counting
+
+
+def test_the_textfile_names_an_app_s_missing_events() -> None:
+    body = textfile.render(Sizes(1, ()), 1, 0.0, apps=[("dfx-agent", ["push", "status"]), ("full", [])])
+    assert 'agent_hub_github_app_events_missing{app="dfx-agent"} 2' in body
+    assert 'agent_hub_github_app_events_missing{app="full"} 0' in body
+    assert "agent_hub_github_hook_silent_seconds" not in body
+    assert view.missing_events(["push"]) == sorted(view.WANTED_EVENTS - {"push"})
+    assert "ping" not in view.WANTED_EVENTS
+    assert view.silent(0.0, view.HOOK_SILENT_S + 0.5)
+    assert not view.silent(0.0, view.HOOK_SILENT_S)

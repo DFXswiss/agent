@@ -18,6 +18,21 @@
       "low": false
     }
   ],
+  "apps": [
+    {
+      "slug": "dfx-agent",
+      "missing": [
+        "pull_request"
+      ]
+    }
+  ],
+  "owners": [
+    {
+      "owner": "dfxswiss",
+      "silent_s": 7200,
+      "silent": true
+    }
+  ],
   "valid_for": 60,
   "next": 10
 }

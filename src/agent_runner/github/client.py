@@ -278,6 +278,9 @@ class GitHubSettings:
     fresh: bool = True
     """Fresh answers for the daemon's clients (`quota.fresh_for`, ADR-798); tests switch them off with
     `GitHubOptions.fresh`."""
+    apps: dict[int, Any] = field(default_factory=dict)
+    """The App records (`app_form.App`) the daemon opened a JWT client for, by App ID (`ops.jwt_client`): whose
+    webhook events it reads and reports (`budgets.read_apps`, ADR-1051 section 5)."""
 
     def gate(self, owner: str) -> RateGate:
         return self.gates.setdefault(owner, RateGate())

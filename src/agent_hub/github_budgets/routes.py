@@ -12,7 +12,10 @@ platform's identities', and a device of an organization schedules on its own wor
 report (`store.record`, its own record, so the request's audit is the generic row) and answers the merged view of each
 budget of the report with the floors of its lanes (`store.views`, `view.View.answer`), how long the device goes by it
 (`valid_for`) and when it reports next (`next`). A budget the hub has no view of (only words of ended windows) is left
-out of the answer.
+out of the answer. The report may name the events of the executor's Apps (`apps`) and the open pull requests per
+GitHub owner (`owners`, the CI controller's); the hub keeps them (`store.record_apps`, `store.record_owners`) and
+answers what each App lacks and how long each hooked owner's hooks have been silent (`view` module docstring, "Webhook
+alarms").
 
 **The platform's view** (`GET /v1/platform/github-budgets`): every budget a central executor reported within
 `view.FRESH_S` - limit, remaining, reset, sessions, devices, the rates and floors of the lanes, the holds of the last
@@ -45,6 +48,9 @@ MAX_BUDGETS = 64
 MAX_SESSIONS = 200
 COUNT_MAX = 1_000_000_000
 SECONDS_MAX = 2**40
+MAX_APPS = 20
+MAX_EVENTS = 100
+MAX_OWNERS = 100
 Identity = Annotated[str, StringConstraints(pattern=r"^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$")]
 Resource = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,32}$")]
 Session = Annotated[
@@ -79,11 +85,32 @@ class BudgetItem(BaseModel):
     sessions: Annotated[list[Session], Field(max_length=MAX_SESSIONS)]
 
 
+Event = Annotated[str, StringConstraints(pattern=r"^[a-z_]{1,64}$")]
+
+
+class AppItem(BaseModel):
+    """The events a GitHub App sends, as `GET /app` named them to the executor."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    slug: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,33}$")]
+    events: Annotated[list[Event], Field(max_length=MAX_EVENTS)]
+
+
+class OwnerItem(BaseModel):
+    """The open pull requests of a GitHub owner the executor follows."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    owner: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,38}$")]
+    open: Count
+
+
 class ReportRequest(BaseModel):
     """Body of `POST /v1/device/github-budgets`."""
 
     model_config = ConfigDict(extra="forbid", strict=True)
-    budgets: Annotated[list[BudgetItem], Field(min_length=1, max_length=MAX_BUDGETS)]
+    budgets: Annotated[list[BudgetItem], Field(max_length=MAX_BUDGETS)]
+    apps: Annotated[list[AppItem], Field(max_length=MAX_APPS)] = []
+    owners: Annotated[list[OwnerItem], Field(max_length=MAX_OWNERS)] = []
 
 
 async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T:
@@ -114,19 +141,29 @@ async def post_report(context: Context, principal: ActiveDevice, body: ReportReq
     device, now = device_id(principal), context.clock()
     items = [_item(found) for found in body.budgets]
     names = {(item.identity, item.resource) for item in items}
+    apps = [(found.slug, tuple(found.events)) for found in body.apps]
+    owners = [(found.owner, found.open) for found in body.owners]
 
-    def work(connection: Any) -> list[view.View]:
+    def work(connection: Any) -> dict[str, Any]:
         if not platform_device(connection, device):
             raise HubError("forbidden")
         store.record(connection, device, items, now)
-        return store.views(connection, now, names)
+        store.record_apps(connection, device, apps, now)
+        store.record_owners(connection, device, owners, now)
+        return {
+            "budgets": [item.answer() for item in store.views(connection, now, names)],
+            "apps": [
+                {"slug": slug, "missing": missing}
+                for slug, missing in store.apps(connection, now, [a[0] for a in apps])
+            ],
+            "owners": [
+                {"owner": owner, "silent_s": seconds, "silent": view.silent(now.timestamp() - seconds, now.timestamp())}
+                for owner, _count, seconds in store.owners(connection, now, [o[0] for o in owners])
+            ],
+        }
 
     found = await _in_transaction(context, work)
-    return {
-        "budgets": [item.answer() for item in found],
-        "valid_for": view.VALID_FOR_S,
-        "next": view.NEXT_S,
-    }
+    return {**found, "valid_for": view.VALID_FOR_S, "next": view.NEXT_S}
 
 
 def shown(found: view.View) -> dict[str, Any]:
@@ -156,6 +193,14 @@ async def get_budgets(context: Context, principal: CurrentPrincipal) -> dict[str
 
     def work(connection: Any) -> dict[str, Any]:
         require_admin(connection, user)
-        return {"budgets": [shown(found) for found in store.views(connection, now)]}
+        wall = now.timestamp()
+        return {
+            "budgets": [shown(found) for found in store.views(connection, now)],
+            "apps": [{"slug": slug, "missing": missing} for slug, missing in store.apps(connection, now)],
+            "owners": [
+                {"owner": owner, "open": count, "silent_s": seconds, "silent": view.silent(wall - seconds, wall)}
+                for owner, count, seconds in store.owners(connection, now)
+            ],
+        }
 
     return await _in_transaction(context, work)

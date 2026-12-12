@@ -5,9 +5,57 @@
   "description": "A central executor's GitHub budgets (03-api.md section 6.1, ADR-1051): per identity (`account:<id>`, `installation:<id>`, `app:<id>`, or `key:` and a digest of any other rate gate's key) and resource GitHub's last word to the executor - limit, remaining, reset and when it was seen, in Unix seconds as GitHub names them - and what it counted, held and held longest (seconds) per lane since its last report, and the sessions that spent a request of their own in the window. Platform devices only.",
   "type": "object",
   "properties": {
+    "apps": {
+      "description": "The events each GitHub App the executor acts through sends, as `GET /app` named them (read at the executor's start and hourly; ADR-1051 section 5).",
+      "type": "array",
+      "maxItems": 20,
+      "items": {
+        "type": "object",
+        "properties": {
+          "slug": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"
+          },
+          "events": {
+            "type": "array",
+            "maxItems": 100,
+            "items": {
+              "type": "string",
+              "pattern": "^[a-z_]{1,64}$"
+            }
+          }
+        },
+        "required": [
+          "slug",
+          "events"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "owners": {
+      "description": "The open pull requests per GitHub owner of the repositories the executor follows (the CI controller); the hub keeps only owners with an active hook.",
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "open": {
+            "$ref": "#/$defs/count"
+          }
+        },
+        "required": [
+          "owner",
+          "open"
+        ],
+        "additionalProperties": false
+      }
+    },
     "budgets": {
       "type": "array",
-      "minItems": 1,
       "maxItems": 64,
       "items": {
         "type": "object",

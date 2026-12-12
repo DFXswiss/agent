@@ -1835,12 +1835,18 @@
    "MAX_WAKES_PER_HOUR": "setting"
   },
   "src/agent_runner/github/budgets.py": {
+   "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
+   "MAX_EVENTS": "answer",
+   "MAX_OWNERS": "answer",
    "MAX_SESSIONS": "answer"
   },
   "src/agent_hub/github_budgets/routes.py": {
    "COUNT_MAX": "integer",
+   "MAX_APPS": "answer",
    "MAX_BUDGETS": "answer",
+   "MAX_EVENTS": "answer",
+   "MAX_OWNERS": "answer",
    "MAX_SESSIONS": "answer",
    "SECONDS_MAX": "integer"
   }
@@ -3343,9 +3349,12 @@
   "contracts/api/device-github-budgets.request.json": {
    "/$defs/count/maximum": "integer",
    "/$defs/seconds/maximum": "integer",
+   "/properties/apps/items/properties/events/maxItems": "answer",
+   "/properties/apps/maxItems": "answer",
    "/properties/budgets/items/properties/limit/maximum": "integer",
    "/properties/budgets/items/properties/sessions/maxItems": "answer",
-   "/properties/budgets/maxItems": "answer"
+   "/properties/budgets/maxItems": "answer",
+   "/properties/owners/maxItems": "answer"
   },
   "contracts/api/device-github-budgets.response.json": {
    "/properties/budgets/maxItems": "answer"

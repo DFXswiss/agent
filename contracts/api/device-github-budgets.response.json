@@ -59,6 +59,39 @@
         "additionalProperties": false
       }
     },
+    "apps": {
+      "description": "Of each App of the report: the wanted webhook events it does not send (empty: none missing).",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/app"
+      }
+    },
+    "owners": {
+      "description": "Of each owner of the report with an active hook and open pull requests: the seconds since its hooks' last delivery and whether that is more than 30 minutes (`silent`).",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "owner": {
+            "type": "string",
+            "pattern": "^[a-z0-9][a-z0-9-]{0,38}$"
+          },
+          "silent_s": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "silent": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "owner",
+          "silent_s",
+          "silent"
+        ],
+        "additionalProperties": false
+      }
+    },
     "valid_for": {
       "type": "integer",
       "minimum": 1
@@ -70,11 +103,34 @@
   },
   "required": [
     "budgets",
+    "apps",
+    "owners",
     "valid_for",
     "next"
   ],
   "additionalProperties": false,
   "$defs": {
+    "app": {
+      "type": "object",
+      "properties": {
+        "slug": {
+          "type": "string",
+          "pattern": "^[a-z0-9][a-z0-9-]{0,33}$"
+        },
+        "missing": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z_]{1,64}$"
+          }
+        }
+      },
+      "required": [
+        "slug",
+        "missing"
+      ],
+      "additionalProperties": false
+    },
     "floors": {
       "type": "object",
       "properties": {

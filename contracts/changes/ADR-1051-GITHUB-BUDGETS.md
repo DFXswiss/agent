@@ -10,8 +10,13 @@ never meet GitHub's own 0 (ADR-1051).
 | `POST /v1/device/github-budgets` (`device-github-budgets`) | `device`, platform devices only | an executor's budgets per identity and resource (GitHub's limit, remaining, reset, when it was seen; counted, held and the longest hold per lane; the window's sessions) → the merged view of each with the floors of its lanes, `valid_for` and `next` |
 | `GET /v1/platform/github-budgets` (`platform-github-budgets`) | `platform:admin` | every budget reported within two minutes: limit, remaining, reset, sessions, executors, rates, floors, holds of the last 15 minutes and the alarms `low` and `person_held` |
 
+The device report also names the events of each App the executor acts through (`apps`) and the open pull requests
+per GitHub owner (`owners`, the CI controller's); the answers name the missing events (`apps[].missing`) and the
+silence of each hooked owner (`owners[].silent_s`, `silent`).
+
 ## Audit
 Action `read.platform.github_budgets`. The report is stored in its own tables (`hub.github_budget_word`,
 `hub.github_budget_count`, `hub.github_budget_window`); its request's audit is the generic row `request.write`. The
 executor's alarms are the outbox audit `runner.alert` with target `github_budget`/`<identity>.<resource>` and the
-alerts `github_person_held` and `github_budget_low`.
+alerts `github_person_held` and `github_budget_low`, and with targets `github_app`/`<slug>` and
+`github_hook`/`<owner>` the alerts `github_app_events` and `github_webhook_silent`.

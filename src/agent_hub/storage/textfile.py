@@ -26,10 +26,14 @@ collector ignores, the complete body in one write, mode 0644, `rename`).
 | `agent_hub_github_budget_rate` | gauge | `identity`, `resource`, `lane` (counted requests per hour) |
 | `agent_hub_github_budget_held` | gauge | `identity`, `resource`, `lane` (holds of the last 15 minutes) |
 | `agent_hub_github_budget_held_longest_seconds` | gauge | `identity`, `resource`, `lane` |
+| `agent_hub_github_app_events_missing` | gauge | `app` (webhook events the App does not send, ADR-1051) |
+| `agent_hub_github_hook_silent_seconds` | gauge | `owner` (an active hook's silence while it has open pulls) |
 
 The alert rule `agent-hub-github-budget-low` fires while less than 30 % of a GitHub budget is left more than 15
 minutes before its reset, `agent-hub-github-budget-person-held` (critical) while a read or a write - a step a person
-waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5).
+waits for - was held for the quota in the last 15 minutes (ADR-1051 section 5); `agent-hub-github-app-events-missing`
+(critical) while a GitHub App does not send an event the hub routes, `agent-hub-github-hook-silent` while an owner's
+active hook has been silent for 30 minutes and the owner has open pull requests.
 
 The alert rule `agent-hub-device-start-failing` fires while a device has `health.FAILING_THRESHOLD` (3) or more start
 failures in the window: it takes no new work then while another device can (rule E-78 point 6), and the operator looks
@@ -201,6 +205,25 @@ def _budgets(found: Sequence[view.View]) -> list[str]:
     return lines
 
 
+def _webhook_alarms(apps: Sequence[tuple[str, list[str]]], owners: Sequence[tuple[str, int, int]]) -> list[str]:
+    """The lines of the webhook alarms (ADR-1051 section 5): per App the wanted events it does not send, per owner with
+    an active hook and open pull requests the seconds since its hooks' last delivery; none without either."""
+    lines: list[str] = []
+    if apps:
+        lines += [
+            "# HELP agent_hub_github_app_events_missing Webhook events a GitHub App does not send that the hub routes.",
+            "# TYPE agent_hub_github_app_events_missing gauge",
+            *(f'agent_hub_github_app_events_missing{{app="{slug}"}} {len(missing)}' for slug, missing in apps),
+        ]
+    if owners:
+        lines += [
+            "# HELP agent_hub_github_hook_silent_seconds Seconds since the last delivery of an owner's active hooks.",
+            "# TYPE agent_hub_github_hook_silent_seconds gauge",
+            *(f'agent_hub_github_hook_silent_seconds{{owner="{owner}"}} {seconds}' for owner, _n, seconds in owners),
+        ]
+    return lines
+
+
 def render(
     sizes: Sizes,
     active: int,
@@ -210,6 +233,8 @@ def render(
     data: Volume | None = None,
     start_failures: Mapping[str, int] | None = None,
     budgets: Sequence[view.View] = (),
+    apps: Sequence[tuple[str, list[str]]] = (),
+    owners: Sequence[tuple[str, int, int]] = (),
 ) -> str:
     """The body of `agent_hub.prom` for the measured sizes, active tasks, webhook deliveries, data volume, start
     failures per device and GitHub budgets at Unix time `wall`."""
@@ -233,6 +258,7 @@ def render(
         *_webhooks(webhooks),
         *_start_failures(start_failures or {}),
         *_budgets(budgets),
+        *_webhook_alarms(apps, owners),
     ]
     return "\n".join(lines) + "\n"
 
@@ -269,5 +295,7 @@ def write(connection: psycopg.Connection[Any], directory: Path, wall: float, dat
             data=volume(data_dir),
             start_failures=health.failures(connection, now),
             budgets=budget_store.views(connection, now),
+            apps=budget_store.apps(connection, now),
+            owners=budget_store.owners(connection, now),
         ),
     )

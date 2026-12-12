@@ -32,13 +32,22 @@ a daemon's next report brings the new window's view.
 **The alarm** (`low`): less than `LOW_SHARE` (30 %) of the limit is left while the reset is more than `LOW_BEFORE_S`
 (15 minutes) away. A hold of a read or a write in the last `HELD_S` (`View.person_held`) is the hard alarm: a person
 waited.
+
+**Webhook alarms** (ADR-1051 section 5): the floors of ADR-798 A1 assume GitHub's webhooks are live; on 2026-12-10 the
+DFX App's webhook lost its events and nothing noticed. An executor reads its Apps' `events` (`GET /app`) at its start
+and hourly and reports them; an App that does not send every event of `WANTED_EVENTS` is alarmed (`missing_events`). An
+executor that follows open pull requests (the CI controller) reports how many each GitHub owner has; an owner with an
+active hook and open pull requests whose hook has had no delivery for `HOOK_SILENT_S` (30 minutes) is alarmed
+(`silent`).
 """
 
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
+
+from agent_hub.webhooks import deliveries
 
 LANES = ("write", "read", "background")
 PERSON_LANES = ("write", "read")
@@ -61,6 +70,22 @@ HELD_S = 900.0
 BUCKET_S = 60.0
 """The counts are added up per minute."""
 HOUR_S = 3600.0
+WANTED_EVENTS = deliveries.EVENTS - {"ping"}
+"""The events a GitHub App's webhook must send (`agent_hub.webhooks.deliveries.EVENTS`, `ping` is GitHub's test)."""
+APP_FRESH_S = 7200.0
+"""How long an executor's word on an App's events counts (it reads them at its start and hourly)."""
+HOOK_SILENT_S = 1800.0
+"""An active hook without a delivery for this long, while its owner has open pull requests, is silent."""
+
+
+def missing_events(events: Iterable[str]) -> list[str]:
+    """The wanted events an App does not send (module docstring, "Webhook alarms")."""
+    return sorted(WANTED_EVENTS - set(events))
+
+
+def silent(last: float, now: float) -> bool:
+    """A hook whose last delivery (or, without one, its creation) is more than `HOOK_SILENT_S` ago."""
+    return now - last > HOOK_SILENT_S
 
 
 @dataclass(frozen=True)

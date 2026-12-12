@@ -4,6 +4,9 @@
   replaced), the counts, holds and longest holds of each lane added to the minute of the receipt together with the
   lowest remaining of the minute (`hub.github_budget_count`, an update only adds), and its sessions added to the
   window's (`hub.github_budget_window`, an update only adds).
+- `record_apps`, `record_owners`, `apps`, `owners`: the webhook alarms (`view` module docstring) - each executor's
+  newest word on its Apps' events and on the open pull requests of the owners with an active hook, and what is missing
+  or silent.
 - `views`: the merged view of each identity and resource (`view.merge`) from what the database holds now: the newest
   words of every device, the counts of the last `max(view.RATE_S, view.HELD_S)` and the sessions of the window.
 """
@@ -90,6 +93,69 @@ def record(connection: Any, device: UUID, items: Sequence[Item], now: datetime) 
                 " FROM unnest(hub.github_budget_window.sessions || EXCLUDED.sessions) AS s ORDER BY s)",
                 (item.identity, item.resource, reset, sorted(set(item.sessions))),
             )
+
+
+def record_apps(connection: Any, device: UUID, apps: Sequence[tuple[str, tuple[str, ...]]], now: datetime) -> None:
+    """The device's newest word on the events of each App (`hub.github_app_word`, the device's row replaced)."""
+    for slug, events in apps:
+        connection.execute(
+            "INSERT INTO hub.github_app_word (device_id, slug, events, received_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (slug, device_id) DO UPDATE SET events = EXCLUDED.events, received_at = EXCLUDED.received_at",
+            (device, slug, sorted(set(events)), now),
+        )
+
+
+ACTIVE_HOOKS = "SELECT owner FROM hub.github_hook WHERE retired_at IS NULL OR retired_at > %s"
+
+
+def record_owners(connection: Any, device: UUID, owners: Sequence[tuple[str, int]], now: datetime) -> None:
+    """The device's newest word on the open pull requests of each owner that has an active hook
+    (`hub.github_owner_word`); an owner without one is not kept - the hub keeps no other owner's name."""
+    hooked = {str(row[0]) for row in connection.execute(ACTIVE_HOOKS, (now,)).fetchall()}
+    for owner, count in owners:
+        if owner not in hooked:
+            continue
+        connection.execute(
+            "INSERT INTO hub.github_owner_word (device_id, owner, open_pulls, received_at) VALUES (%s, %s, %s, %s)"
+            " ON CONFLICT (owner, device_id) DO UPDATE SET open_pulls = EXCLUDED.open_pulls,"
+            " received_at = EXCLUDED.received_at",
+            (device, owner, count, now),
+        )
+
+
+def apps(connection: Any, now: datetime, slugs: Iterable[str] | None = None) -> list[tuple[str, list[str]]]:
+    """`(slug, missing events)` of every App an executor named within `view.APP_FRESH_S` (its newest word;
+    `view.missing_events`), ordered by slug; only `slugs` when named."""
+    rows = connection.execute(
+        "SELECT DISTINCT ON (slug) slug, events FROM hub.github_app_word WHERE received_at >= %s"
+        " ORDER BY slug, received_at DESC",
+        (now - timedelta(seconds=view.APP_FRESH_S),),
+    ).fetchall()
+    wanted = None if slugs is None else set(slugs)
+    return [(str(slug), view.missing_events(events)) for slug, events in rows if wanted is None or str(slug) in wanted]
+
+
+def owners(connection: Any, now: datetime, names: Iterable[str] | None = None) -> list[tuple[str, int, int]]:
+    """`(owner, open pull requests, seconds since its hooks' last delivery)` of every owner with an active hook and open
+    pull requests an executor named within `view.FRESH_S` (the most any executor named), ordered by owner; the seconds
+    count from the newest of each active hook's last delivery (its creation while it has none), read through the index
+    of the deliveries per hook, one row each. Only `names` when named."""
+    rows = connection.execute(
+        "SELECT w.owner, max(w.open_pulls),"
+        " (SELECT max(coalesce(last.received_at, h.created_at)) FROM hub.github_hook h"
+        "  LEFT JOIN LATERAL (SELECT d.received_at FROM hub.github_delivery d WHERE d.hook_id = h.id"
+        "   ORDER BY d.seq DESC LIMIT 1) last ON true"
+        "  WHERE h.owner = w.owner AND (h.retired_at IS NULL OR h.retired_at > %s))"
+        " FROM hub.github_owner_word w WHERE w.received_at >= %s GROUP BY w.owner ORDER BY w.owner",
+        (now, now - timedelta(seconds=view.FRESH_S)),
+    ).fetchall()
+    wanted = None if names is None else set(names)
+    found: list[tuple[str, int, int]] = []
+    for owner, count, last in rows:
+        if last is None or int(count) <= 0 or (wanted is not None and str(owner) not in wanted):
+            continue
+        found.append((str(owner), int(count), max(int((now - last).total_seconds()), 0)))
+    return found
 
 
 def _words(connection: Any, names: Iterable[tuple[str, str]] | None, since: datetime) -> list[tuple[Any, ...]]:

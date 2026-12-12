@@ -956,6 +956,7 @@ covers that.
 | `src/agent_runner/ci/area.py` | EA-03, EE-04, MQ-04, MQ-07, MQ-08, MQ-09, MQ-10, MQ-15, MQ-16, MQ-17 |
 | `src/agent_runner/ci/attribution.py` | MQ-03 |
 | `src/agent_runner/ci/bounds.py` | MQ-05 |
+| `src/agent_runner/ci/budgets.py` | none - reports the controller's GitHub budgets, its App's webhook events and its open pull requests per owner through the runner to the hub and keeps the view the hub answers (ADR-1051; the hub decides) |
 | `src/agent_runner/ci/build.py` | none - the one fixed build command of ADR-865 section 3 (format) |
 | `src/agent_runner/ci/controller.py` | DW-01, EE-01, EE-02, EE-03, EE-04, MQ-01, MQ-03, MQ-05, MQ-06, MQ-07, MQ-08, MQ-09, MQ-11, MQ-12, MQ-13, MQ-18 |
 | `src/agent_runner/ci/definition.py` | EE-02, MQ-06 |

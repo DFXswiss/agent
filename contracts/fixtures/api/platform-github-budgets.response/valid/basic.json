@@ -30,5 +30,19 @@
       "low": true,
       "person_held": true
     }
+  ],
+  "apps": [
+    {
+      "slug": "dfx-agent",
+      "missing": []
+    }
+  ],
+  "owners": [
+    {
+      "owner": "dfxswiss",
+      "open": 12,
+      "silent_s": 60,
+      "silent": false
+    }
   ]
 }

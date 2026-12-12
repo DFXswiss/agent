@@ -106,9 +106,10 @@ DEFAULT_WAIT_S = 60.0
 """The wait when GitHub named no reset or `Retry-After`: of a held request, and of the client's refusals
 (`client.DEFAULT_RETRY_AFTER_S` is this value)."""
 WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
-BACKGROUND_KINDS = frozenset({"keeper", "outcomes"})
+BACKGROUND_KINDS = frozenset({"keeper", "outcomes", "ci"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
-moved-target check, and the reads of the pull requests' outcome."""
+moved-target check, the reads of the pull requests' outcome, and the CI controller's polls (`ci`, ADR-1051; its status
+and check-run writes are writes by their method)."""
 WRITE_KINDS = frozenset(
     {
         "github.comment",

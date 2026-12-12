@@ -938,3 +938,37 @@ tests:
         exp_alerts:
           - exp_labels:
               { severity: critical, component: agent-platform, server: hub-host, identity: "installation:1", resource: core }
+
+  # A GitHub App without all routed webhook events (ADR-1051): dfx-agent lacks two events from minute 2 and fires;
+  # other-app lacks none and never fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_app_events_missing{server="hub-host", app="dfx-agent"}'
+        values: '0x7 2x32'
+      - series: 'agent_hub_github_app_events_missing{server="hub-host", app="other-app"}'
+        values: '0x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-app-events-missing
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-app-events-missing
+        exp_alerts:
+          - exp_labels: { severity: critical, component: agent-platform, server: hub-host, app: dfx-agent }
+
+  # A silent hook (ADR-1051): dfxswiss's hooks pass 30 minutes without a delivery at minute 2; 1 800 s exactly never
+  # fires.
+  - interval: 15s
+    input_series:
+      - series: 'agent_hub_github_hook_silent_seconds{server="hub-host", owner="dfxswiss"}'
+        values: '1700x7 1900x32'
+      - series: 'agent_hub_github_hook_silent_seconds{server="hub-host", owner="quiet-org"}'
+        values: '1800x40'
+    alert_rule_test:
+      - eval_time: 1m
+        alertname: agent-hub-github-hook-silent
+        exp_alerts: []
+      - eval_time: 5m
+        alertname: agent-hub-github-hook-silent
+        exp_alerts:
+          - exp_labels: { severity: warning, component: agent-platform, server: hub-host, owner: dfxswiss }

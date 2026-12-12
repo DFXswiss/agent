@@ -4,7 +4,7 @@ Status: Accepted (2026-12-12)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
-- Summary: On 2026-12-12 the hourly `core` budget of the DFX App installation (6 750) reached GitHub's own 0 35 minutes into its hour; three central executors each scheduled on their own figures, and a Review 1 comment waited 171.7 s. The executors now report their budgets to the hub every ten seconds; the hub merges them into one view per identity and resource and decides the floors of the lanes from the measured rates - reads never use what the writes need until the reset plus a margin, background work only what the steps a person waits for leave over. Every request of an operation type that writes is in the write lane, and a write is sent once even at a closed rate gate. The hub shows every budget to the platform's admins and the operator and alarms below 30 % early in the window and on every hold of a step a person waits for. Amends ADR-798 section 3.
+- Summary: On 2026-12-12 the hourly `core` budget of the DFX App installation (6 750) reached GitHub's own 0 35 minutes into its hour; three central executors each scheduled on their own figures, and a Review 1 comment waited 171.7 s. The executors now report their budgets to the hub every ten seconds; the hub merges them into one view per identity and resource and decides the floors of the lanes from the measured rates - reads never use what the writes need until the reset plus a margin, background work only what the steps a person waits for leave over. Every request of an operation type that writes is in the write lane, and a write is sent once even at a closed rate gate. The hub shows every budget to the platform's admins and the operator and alarms below 30 % early in the window and on every hold of a step a person waits for. The CI controller, a fourth consumer of the same installation, reports its budgets through the runner and polls as background work. Two webhook alarms show an App that does not send every routed event and a hook silent for 30 minutes while its owner has open pull requests. Amends ADR-798 section 3.
 
 (Numbered after its pull request, `adr/README.md`.)
 
@@ -148,6 +148,37 @@ installation - no scheduler makes 7 512 writes an hour fit into 6 750.
   and both alarms; the executor writes the outbox audit `runner.alert` (target `github_budget`, alerts
   `github_person_held` and `github_budget_low`), once per identity, resource and window, where the platform's other
   operator alarms already are.
+
+### 6. The CI controller is the fourth consumer
+
+The CI controller (`agent_runner.ci`, the App `dfx-agent`, formerly `dfx-agent-ci`) acts through the same installation
+and polls every repository every minute (open pull requests up to ten pages, the newest comments, the Review 1
+comments), with rate gates and a cache of its own: none of it reached the executors' figures. Its gates are now keyed
+like the executors' (`installation:<id>`, `app:<client id>` for its JWT), its requests are the type of work `ci` -
+background work, so its polls wait below the hub's floors while its status and check-run writes are writes by their
+method - and every tick (10 s) it reports its budgets through the local socket to the runner's CI area
+(`budgets`), which sends them to the hub like an executor's own report and hands the view back
+(`agent_runner.ci.budgets`). A runner without the operation, or a hub out of reach, leaves the controller on its own
+word, as for every executor.
+
+### 7. Webhook alarms
+
+Measured: the DFX App's public `GET /apps/dfx-agent` answers `events: []` since 2026-12-10 15:45:56Z, and no delivery
+reached the hub after 15:53Z. Every fresh window of ADR-798 A1 and every wait for checks then falls back to polling, and
+nothing alarmed for two days. Same alert path as the budget alarms:
+
+- **Events of an App** - each executor reads the `events` of every App it acted through (`GET /app` with the App's JWT)
+  at its start and hourly, the CI controller its own App's; the hub answers the events the platform routes
+  (`agent_hub.webhooks.deliveries.EVENTS` without `ping`) that an App does not send. Alert `github_app_events` (log
+  line and audit row `runner.alert`, target `github_app`), hub metric `agent_hub_github_app_events_missing`, rule
+  `agent-hub-github-app-events-missing` (critical).
+- **A silent hook** - the CI controller reports the open pull requests per GitHub owner of the repositories it polls;
+  the hub keeps them only for owners with an active hook and answers the seconds since the last delivery of that
+  owner's active hooks (their creation while none came). More than 30 minutes while the owner has open pull requests is
+  the alert `github_webhook_silent` (target `github_hook`), metric `agent_hub_github_hook_silent_seconds`, rule
+  `agent-hub-github-hook-silent` (warning). Owners whose repositories the controller does not poll are not covered.
+- `GET /v1/platform/github-budgets` lists both (`apps`, `owners`). The App's settings are the owner's to fix; this
+  decision only makes the loss visible within the hour.
 
 ## Rejected alternatives
 

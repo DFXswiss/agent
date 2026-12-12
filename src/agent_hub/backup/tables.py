@@ -437,6 +437,8 @@ EXCLUDED: Mapping[str, str] = {
         " has it again within ten seconds"
     ),
     "github_budget_count": "hub-wide counts of the platform's GitHub requests per minute and lane: no org's data",
+    "github_app_word": "the executors' newest word on the webhook events of the platform's GitHub Apps: no org's data",
+    "github_owner_word": "the executors' newest count of open pull requests of the hooked GitHub owners: no org's data",
     "github_budget_window": (
         "the sessions that spent a request of the platform's GitHub budget per window, for the fair share: no org's"
         " export, and a past window counts for nothing"

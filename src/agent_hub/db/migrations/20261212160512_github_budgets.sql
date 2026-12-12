@@ -50,6 +50,29 @@ CREATE TABLE hub.github_budget_window (
   PRIMARY KEY (identity, resource, reset_at)
 );
 
+-- The webhook alarms (ADR-1051 section 5): each executor's newest word on the events of a GitHub App it acts through
+-- (`GET /app`), and on the open pull requests of a GitHub owner whose hook is active (the CI controller follows them),
+-- both replaced by its next report.
+CREATE TABLE hub.github_app_word (
+  device_id    uuid        NOT NULL REFERENCES hub.device (id),
+  slug         text        NOT NULL CHECK (slug ~ '^[a-z0-9][a-z0-9-]{{0,33}}$'),
+  events       text[]      NOT NULL,
+  received_at  timestamptz NOT NULL,
+  PRIMARY KEY (slug, device_id)
+);
+
+CREATE TABLE hub.github_owner_word (
+  device_id    uuid        NOT NULL REFERENCES hub.device (id),
+  owner        text        NOT NULL CHECK (owner ~ '^[a-z0-9][a-z0-9-]{{0,38}}$'),
+  open_pulls   integer     NOT NULL CHECK (open_pulls >= 0),
+  received_at  timestamptz NOT NULL,
+  PRIMARY KEY (owner, device_id)
+);
+
+REVOKE ALL ON hub.github_app_word FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.github_app_word TO {writer};
+REVOKE ALL ON hub.github_owner_word FROM PUBLIC;
+GRANT SELECT, INSERT, UPDATE ON hub.github_owner_word TO {writer};
 REVOKE ALL ON hub.github_budget_word FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.github_budget_word TO {writer};
 REVOKE ALL ON hub.github_budget_count FROM PUBLIC;

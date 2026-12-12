@@ -504,6 +504,16 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212160512_github_budgets)",
         ),
         "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_app_word": (
+            "cursor",
+            "each executor's newest word on a GitHub App's webhook events, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_owner_word": (
+            "cursor",
+            "each executor's newest count of a hooked owner's open pull requests, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
         "child_prompt": (
             "kept",
             "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"

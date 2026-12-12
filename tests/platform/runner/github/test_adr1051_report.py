@@ -125,7 +125,7 @@ def test_a_report_names_every_budget_github_named_and_what_was_counted() -> None
     budget.spend("github.get_checks", "not-a-uuid", "read")
     budget.waited("read", 12.6)
     gate(ctx).budget("graphql")  # GitHub named nothing of it: not reported
-    items, taken = budgets.collect(ctx.github_settings)
+    items, taken = budgets.collect(ctx.github_settings.gates)
     assert items == [
         {
             "identity": "installation:31",
@@ -144,7 +144,7 @@ def test_a_report_names_every_budget_github_named_and_what_was_counted() -> None
     assert budget.drained() == ({}, {}, {})  # taken by the report
     nameless = seen(gate(ctx, "account:8").budget("core"))
     nameless.seen = None
-    assert budgets.collect(ctx.github_settings)[0][0]["seen"] == 3600
+    assert budgets.collect(ctx.github_settings.gates)[0][0]["seen"] == 3600
 
 
 def test_a_report_takes_at_most_64_budgets(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -152,7 +152,7 @@ def test_a_report_takes_at_most_64_budgets(monkeypatch: pytest.MonkeyPatch) -> N
     ctx = context(Hub())
     for number in range(3):
         seen(gate(ctx, f"installation:{number}").budget("core"))
-    assert len(budgets.collect(ctx.github_settings)[0]) == 2
+    assert len(budgets.collect(ctx.github_settings.gates)[0]) == 2
 
 
 def test_the_answer_is_kept_and_the_scheduler_goes_by_it() -> None:
@@ -333,3 +333,137 @@ def test_the_daemon_task_reports_until_it_stops(monkeypatch: pytest.MonkeyPatch)
     assert periods == [0.0, budgets.PERIOD_S, 0.0]
     assert "report_crashed error=RuntimeError" in ctx.log.getvalue()
     assert budgets.reporter_for(ctx) is budgets.reporter_for(ctx)
+
+
+# -- the webhook alarms (2026-12-10: the DFX App's webhook lost its events and nothing noticed) ----------------------
+
+
+def webhooks(**fields: Any) -> dict[str, Any]:
+    return {"budgets": [], "apps": [], "owners": [], "valid_for": 60, "next": 10, **fields}
+
+
+def test_an_app_without_every_routed_event_and_a_silent_hook_are_alarmed_once_an_hour() -> None:
+    hub = Hub()
+    hub.answer = webhooks(
+        apps=[{"slug": "dfx-agent", "missing": ["check_run", "push"]}, {"slug": "fine-app", "missing": []}],
+        owners=[
+            {"owner": "dfxswiss", "silent_s": 7200, "silent": True},
+            {"owner": "quiet-org", "silent_s": 60, "silent": False},
+        ],
+    )
+    ctx = context(hub)
+    reporter = budgets.reporter_for(ctx)
+    reporter.events = {"dfx-agent": ["pull_request"]}
+    reporter.apps_read = NOW  # read at this start already
+    asyncio.run(budgets.report(ctx))
+    assert hub.reports == [{"budgets": [], "apps": [{"slug": "dfx-agent", "events": ["pull_request"]}], "owners": []}]
+    assert [(audit["target_kind"], audit["target_id"], audit["detail"]) for audit in hub.audits] == [
+        ("github_app", "dfx-agent", {"alert": "github_app_events", "value": 2}),
+        ("github_hook", "dfxswiss", {"alert": "github_webhook_silent", "value": 7200}),
+    ]
+    log = ctx.log.getvalue()
+    assert "runner.alert github_app_events app=dfx-agent missing=check_run,push" in log
+    assert "runner.alert github_webhook_silent owner=dfxswiss silent_s=7200" in log
+    asyncio.run(budgets.report(ctx))
+    assert len(hub.audits) == 2  # once an hour
+
+
+@pytest.mark.parametrize(
+    "found",
+    [
+        {"apps": [{"slug": "Bad Slug", "missing": ["push"]}]},
+        {"apps": [{"slug": "dfx-agent", "missing": "push"}]},
+        {"apps": ["dfx-agent"]},
+        {"apps": {}},
+        {"owners": [{"owner": "dfxswiss", "silent_s": 10, "silent": "yes"}]},
+        {"owners": [{"owner": "DFXswiss", "silent_s": 10, "silent": True}]},
+        {"owners": [{"owner": 7, "silent": True}]},
+    ],
+)
+def test_an_alarm_entry_without_its_form_raises_nothing(found: dict[str, Any]) -> None:
+    hub = Hub()
+    hub.answer = webhooks(**found)
+    ctx = context(hub)
+    budgets.reporter_for(ctx).events = {"dfx-agent": []}
+    budgets.reporter_for(ctx).apps_read = NOW
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits == []
+
+
+def test_a_silent_hook_without_its_seconds_alarms_with_0() -> None:
+    hub = Hub()
+    hub.answer = webhooks(owners=[{"owner": "dfxswiss", "silent": True}])
+    ctx = context(hub)
+    budgets.reporter_for(ctx).events = {"dfx-agent": []}
+    budgets.reporter_for(ctx).apps_read = NOW
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits[0]["detail"] == {"alert": "github_webhook_silent", "value": 0}
+
+
+class Answer:
+    def __init__(self, data: Any) -> None:
+        self.data = data
+
+
+@pytest.mark.parametrize(
+    ("data", "found"),
+    [
+        ({"slug": "dfx-agent", "events": ["push", "check_run", "push"]}, ("dfx-agent", ["check_run", "push"])),
+        ({"slug": "dfx-agent", "events": []}, ("dfx-agent", [])),
+        ({"slug": "DFX", "events": []}, None),
+        ({"slug": "dfx-agent", "events": "push"}, None),
+        ({"slug": "dfx-agent", "events": ["Push"]}, None),
+        ({"events": []}, None),
+        ([], None),
+    ],
+)
+def test_the_events_of_an_app_are_read_from_get_app(data: Any, found: Any) -> None:
+    assert budgets.app_events(Answer(data)) == found
+
+
+def test_the_apps_the_daemon_acted_through_are_read_at_its_start_and_hourly(monkeypatch: pytest.MonkeyPatch) -> None:
+    from agent_runner.github import ops  # noqa: PLC0415
+
+    asked: list[int] = []
+    answers: dict[int, Any] = {
+        1: {"slug": "dfx-agent", "events": ["pull_request"]},
+        2: RuntimeError("no key"),
+        3: {"slug": "Bad"},
+    }
+
+    class Client:
+        def __init__(self, app_id: int) -> None:
+            self.app_id = app_id
+
+        async def request(self, method: str, path: str) -> Answer:
+            assert (method, path) == ("GET", "/app")
+            asked.append(self.app_id)
+            found = answers[self.app_id]
+            if isinstance(found, Exception):
+                raise found
+            return Answer(found)
+
+    @asynccontextmanager
+    async def jwt_client(_ctx: Any, found: Any) -> Any:
+        yield Client(found.app_id)
+
+    monkeypatch.setattr(ops, "jwt_client", jwt_client)
+    ctx = context(Hub())
+    settings: GitHubSettings = ctx.github_settings
+    asyncio.run(budgets.read_apps(ctx, NOW))
+    assert asked == []  # the daemon acted through no App yet
+    settings.apps.update({1: SimpleNamespace(app_id=1), 2: SimpleNamespace(app_id=2), 3: SimpleNamespace(app_id=3)})
+    asyncio.run(budgets.read_apps(ctx, NOW))
+    reporter = budgets.reporter_for(ctx)
+    assert reporter.events == {"dfx-agent": ["pull_request"]}
+    assert "app_unread app_id=2 error=RuntimeError" in ctx.log.getvalue()
+    assert "app_invalid app_id=3" in ctx.log.getvalue()
+    assert reporter.apps_read == float("-inf")  # incomplete: asked again at the next report
+    answers.update({2: {"slug": "other", "events": []}, 3: {"slug": "third", "events": []}})
+    asyncio.run(budgets.read_apps(ctx, NOW + 10))
+    assert reporter.apps_read == NOW + 10
+    asked.clear()
+    asyncio.run(budgets.read_apps(ctx, NOW + 10 + budgets.APPS_S - 1))
+    assert asked == []  # within the hour
+    asyncio.run(budgets.read_apps(ctx, NOW + 10 + budgets.APPS_S))
+    assert asked == [1, 2, 3]

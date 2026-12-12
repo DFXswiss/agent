@@ -19,14 +19,29 @@ the floors of its lanes - kept on the budget (`quota.Shared`) for `valid_for` se
 device; the view is the platform's) or answers something else changes nothing: once the last view has run out the
 daemon goes by GitHub's word to it alone, and no request ever waits for the hub.
 
-**Alarms** (`alarm`): the fact line and, once per identity, resource and window, the outbox audit `runner.alert` with
-target `github_budget`/`<identity>.<resource>`:
+**The CI controller** (`agent_runner.ci`): a fourth consumer of the same App installation, with rate gates of its
+own. It collects its budgets the same way (`collect`) and hands its report over the local socket to the CI area of
+this daemon (`ci.area.Area.budgets`), which sends it through `exchange` and answers the hub's view; the controller
+keeps it (`take`).
 
-- `github_person_held` (`value`: the longest hold in seconds): a request of a read or a write - a step a person waits
-  for - was held for the quota. Rule `agent-hub-github-budget-person-held` alarms the operator on the same fact from
-  the hub's figures.
-- `github_budget_low` (`value`: the share left in percent): the hub's view says less than 30 % of the budget is left
-  while the reset is more than 15 minutes away (`view.low` on the hub; rule `agent-hub-github-budget-low`).
+**Webhook alarms** (ADR-1051 section 5; the hub decides, `agent_hub.github_budgets.view`): at its start and every
+`APPS_S` the daemon reads the events of every App it acted through (`GET /app` with the App's JWT, `read_apps`;
+`client.GitHubSettings.apps`) and reports them (`apps`); the CI controller reports its own App's and the open pull
+requests per GitHub owner of the repositories it follows (`owners`). The hub answers the events an App lacks and the
+owners whose active hook has had no delivery for 30 minutes while they have open pull requests.
+
+**Alarms** (`alarm`): the fact line `runner.alert <alert> ...` and the outbox audit `runner.alert`, once per target and
+window:
+
+- `github_person_held` (target `github_budget`/`<identity>.<resource>`, `value`: the longest hold in seconds; per window
+  of the budget): a request of a read or a write - a step a person waits for - was held for the quota. Rule
+  `agent-hub-github-budget-person-held` alarms the operator on the same fact from the hub's figures.
+- `github_budget_low` (same target, `value`: the share left in percent): the hub's view says less than 30 % of the
+  budget is left while the reset is more than 15 minutes away (rule `agent-hub-github-budget-low`).
+- `github_app_events` (target `github_app`/`<slug>`, `value`: the events missing; per hour): the App's webhook does not
+  send every event the platform routes (rule `agent-hub-github-app-events-missing`).
+- `github_webhook_silent` (target `github_hook`/`<owner>`, `value`: seconds since the last delivery; per hour): the
+  owner's hook has been silent for 30 minutes while it has open pull requests (rule `agent-hub-github-hook-silent`).
 """
 
 from __future__ import annotations
@@ -47,22 +62,35 @@ TARGET = "/v1/device/github-budgets"
 ATTRIBUTE = "github_budgets"
 PERIOD_S = 10.0
 """The period of the reports while the hub named none (its answer names `next`)."""
+APPS_S = 3600.0
+"""How often the daemon reads the events of its Apps (`GET /app`) after the first time."""
 MAX_BUDGETS = 64
 MAX_SESSIONS = 200
+MAX_APPS = 20
+MAX_EVENTS = 100
+MAX_OWNERS = 100
 HELD_ALERT = "github_person_held"
 LOW_ALERT = "github_budget_low"
+APP_ALERT = "github_app_events"
+SILENT_ALERT = "github_webhook_silent"
+BUDGET, APP, HOOK = "github_budget", "github_app", "github_hook"
+"""The audit targets of the alarms."""
 _PLAIN_RE = re.compile(r"^(account|installation|app):[0-9]{1,20}$")
 _SESSION_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$")
-_IDENTITY_RE = re.compile(r"^((account|installation|app):[0-9]{1,20}|key:[0-9a-f]{32})$")
+_SLUG_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,33}$")
+_EVENT_RE = re.compile(r"^[a-z_]{1,64}$")
+_OWNER_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,38}$")
 
 
 @dataclass
 class Reporter:
-    """The daemon's state of the reports: the alarms already raised (identity, resource, alarm, window) and the event
-    that ends the pause between two reports when the daemon stops."""
+    """The daemon's state of the reports: the alarms already raised (key, key, alarm, window), the event that ends the
+    pause between two reports when the daemon stops, the events of its Apps by slug and when they were last read."""
 
     alerted: set[tuple[str, str, str, int]] = field(default_factory=set)
     wake: asyncio.Event = field(default_factory=asyncio.Event)
+    events: dict[str, list[str]] = field(default_factory=dict)
+    apps_read: float = float("-inf")
 
 
 @dataclass(frozen=True)
@@ -101,11 +129,12 @@ def _line(context: Any, text: str) -> None:
     context.log.flush()
 
 
-def collect(settings: github_client.GitHubSettings) -> tuple[list[dict[str, object]], list[Taken]]:
-    """The items of a report and what it took of each budget (module docstring), at most `MAX_BUDGETS`."""
-    items: list[dict[str, object]] = []
+def collect(gates: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[Taken]]:
+    """The budget items of a report from rate gates by key (`client.RateGate`) and what it took of each budget (module
+    docstring), at most `MAX_BUDGETS`."""
+    items: list[dict[str, Any]] = []
     taken: list[Taken] = []
-    for key, gate in sorted(settings.gates.items()):
+    for key, gate in sorted(gates.items()):
         for resource, budget in sorted(gate.budgets.items()):
             if budget.limit is None or budget.remaining is None or budget.reset is None or len(items) >= MAX_BUDGETS:
                 continue
@@ -190,14 +219,59 @@ def take(taken: list[Taken], answer: Mapping[str, Any], now: float) -> list[tupl
     return kept
 
 
-async def _audit(context: Any, sync: Any, item: Taken, alert: str, value: int) -> None:
+def period_of(answer: Mapping[str, Any]) -> float:
+    """The seconds to the next report the hub named (`next`, 1 to 300), else `PERIOD_S`."""
+    following = _number(answer.get("next"))
+    return PERIOD_S if following is None else float(min(max(following, 1), 300))
+
+
+def app_events(answer: Any) -> tuple[str, list[str]] | None:
+    """`(slug, events)` of GitHub's answer to `GET /app`, None when it does not have that form."""
+    data = answer.data if isinstance(answer.data, dict) else {}
+    slug, events = data.get("slug"), data.get("events")
+    if not isinstance(slug, str) or _SLUG_RE.fullmatch(slug) is None or not isinstance(events, list):
+        return None
+    if not all(isinstance(event, str) and _EVENT_RE.fullmatch(event) for event in events):
+        return None
+    return slug, sorted(set(events))[:MAX_EVENTS]
+
+
+async def read_apps(context: Any, now: float) -> None:
+    """At the daemon's start and every `APPS_S`: the events of every App the daemon acted through (`GET /app` with the
+    App's JWT, `client.GitHubSettings.apps`; module docstring, "Webhook alarms"). A read that fails is logged and asked
+    again at the next report."""
+    from agent_runner.github import ops  # noqa: PLC0415 - ops imports the identity area, which needs this module late
+
+    reporter = reporter_for(context)
+    settings = github_client.settings_for(context)
+    if not settings.apps or now - reporter.apps_read < APPS_S:
+        return
+    complete = True
+    for found in list(settings.apps.values())[:MAX_APPS]:
+        try:
+            async with ops.jwt_client(context, found) as client:
+                named = app_events(await client.request("GET", "/app"))
+        except Exception as exc:  # a key that does not sign, GitHub out of reach: asked again next time
+            _line(context, f"runner.github_budgets app_unread app_id={found.app_id} error={type(exc).__name__}")
+            complete = False
+            continue
+        if named is None:
+            _line(context, f"runner.github_budgets app_invalid app_id={found.app_id}")
+            complete = False
+            continue
+        reporter.events[named[0]] = named[1]
+    if complete:
+        reporter.apps_read = now
+
+
+async def _audit(context: Any, sync: Any, target: tuple[str, str], alert: str, value: int) -> None:
     """The outbox audit `runner.alert` of an alarm (module docstring); a store that cannot take it leaves the fact
     line `runner.alert <alert>_unrecorded`."""
     body = {
         "action": "runner.alert",
         "result": "failed",
-        "target_kind": "github_budget",
-        "target_id": f"{item.identity}.{item.resource}",
+        "target_kind": target[0],
+        "target_id": target[1],
         "detail": {"alert": alert, "value": value},
     }
     try:
@@ -207,65 +281,99 @@ async def _audit(context: Any, sync: Any, item: Taken, alert: str, value: int) -
         _line(context, f"runner.alert {alert}_unrecorded error={type(exc).__name__}")
 
 
-async def alarm(context: Any, sync: Any, taken: list[Taken], kept: list[tuple[Taken, quota.Shared]]) -> list[str]:
-    """Raise the alarms of a report (module docstring, "Alarms"); the alarms raised, `<alert> <identity>.<resource>`."""
+def _entries(answer: Mapping[str, Any], name: str) -> list[Mapping[str, Any]]:
+    found = answer.get(name)
+    return [entry for entry in found if isinstance(entry, Mapping)] if isinstance(found, list) else []
+
+
+async def alarm(context: Any, sync: Any, body: Mapping[str, Any], answer: Mapping[str, Any], now: float) -> list[str]:
+    """Raise the alarms of a report and the hub's answer (module docstring, "Alarms"), each once per its window; the
+    alarms raised, `<alert> <target>`."""
     reporter = reporter_for(context)
     raised: list[str] = []
-    for item in taken:
-        window = int(item.budget.reset or 0)
-        seconds = max((item.longest.get(lane, 0.0) for lane in ("read", "write") if item.held.get(lane)), default=None)
-        if seconds is None or (item.identity, item.resource, HELD_ALERT, window) in reporter.alerted:
+
+    async def once(key: tuple[str, str, str, int], target: tuple[str, str], value: int, facts: str) -> None:
+        if key in reporter.alerted:
+            return
+        reporter.alerted.add(key)
+        _line(context, f"runner.alert {key[2]} {facts}")
+        await _audit(context, sync, target, key[2], value)
+        raised.append(f"{key[2]} {target[1]}")
+
+    for item in body.get("budgets", []):
+        identity, resource, held, longest = item["identity"], item["resource"], item["held"], item["longest"]
+        lanes = [lane for lane in ("write", "read") if held.get(lane)]
+        if lanes:
+            seconds = max(int(longest.get(lane, 0)) for lane in lanes)
+            facts = f"identity={identity} resource={resource} lanes={','.join(lanes)} seconds={seconds}"
+            await once(
+                (identity, resource, HELD_ALERT, int(item["reset"])), (BUDGET, f"{identity}.{resource}"), seconds, facts
+            )
+    for entry in _entries(answer, "budgets"):
+        limit, remaining, reset = (_number(entry.get(name)) for name in ("limit", "remaining", "reset"))
+        if entry.get("low") is not True or limit is None or remaining is None or reset is None:
             continue
-        reporter.alerted.add((item.identity, item.resource, HELD_ALERT, window))
-        lanes = ",".join(lane for lane in ("write", "read") if item.held.get(lane))
-        _line(
-            context,
-            f"runner.alert {HELD_ALERT} identity={item.identity} resource={item.resource} lanes={lanes} "
-            f"seconds={int(seconds)}",
-        )
-        await _audit(context, sync, item, HELD_ALERT, int(seconds))
-        raised.append(f"{HELD_ALERT} {item.identity}.{item.resource}")
-    for item, shared in kept:
-        name = (item.identity, item.resource, LOW_ALERT, int(shared.reset))
-        if not shared.low or name in reporter.alerted:
+        identity, resource = str(entry.get("identity")), str(entry.get("resource"))
+        percent = int(100 * remaining / limit) if limit > 0 else 0
+        facts = f"identity={identity} resource={resource} remaining={remaining} limit={limit} reset={reset}"
+        await once((identity, resource, LOW_ALERT, reset), (BUDGET, f"{identity}.{resource}"), percent, facts)
+    hour = int(now // 3600)
+    for entry in _entries(answer, "apps"):
+        slug, missing = entry.get("slug"), entry.get("missing")
+        if (
+            not isinstance(slug, str)
+            or _SLUG_RE.fullmatch(slug) is None
+            or not isinstance(missing, list)
+            or not missing
+        ):
             continue
-        reporter.alerted.add(name)
-        percent = int(100 * shared.remaining / shared.limit) if shared.limit > 0 else 0
-        _line(
-            context,
-            f"runner.alert {LOW_ALERT} identity={item.identity} resource={item.resource} remaining={shared.remaining} "
-            f"limit={shared.limit} reset={int(shared.reset)}",
-        )
-        await _audit(context, sync, item, LOW_ALERT, percent)
-        raised.append(f"{LOW_ALERT} {item.identity}.{item.resource}")
+        names = ",".join(str(name) for name in missing)
+        await once((slug, "", APP_ALERT, hour), (APP, slug), len(missing), f"app={slug} missing={names}")
+    for entry in _entries(answer, "owners"):
+        owner, quiet = entry.get("owner"), _number(entry.get("silent_s"))
+        if entry.get("silent") is not True or not isinstance(owner, str) or _OWNER_RE.fullmatch(owner) is None:
+            continue
+        value = quiet or 0
+        await once((owner, "", SILENT_ALERT, hour), (HOOK, owner), value, f"owner={owner} silent_s={value}")
     return raised
 
 
-async def report(context: Any) -> float:
-    """One report and its answer (module docstring); the seconds until the next one."""
-    settings = github_client.settings_for(context)
+async def exchange(context: Any, body: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    """One report to the hub (`POST /v1/device/github-budgets`) and its alarms; the hub's answer, None when it was
+    not taken (no hub runtime, a refusal, the hub out of reach). The daemon's own report and the CI controller's
+    (`agent_runner.ci.area.Area.budgets`) both go through it."""
     sync = runtime(context)
     if sync is None:
-        return PERIOD_S
-    items, taken = collect(settings)
-    if not items:
-        return PERIOD_S
+        return None
     try:
-        answer = await sync.client.request("POST", TARGET, {"budgets": items})
+        answer = await sync.client.request("POST", TARGET, dict(body))
     except HubRefusal as refused:
-        give_back(taken)
         _line(context, f"runner.github_budgets report_refused status={refused.status}")
-        return PERIOD_S
+        return None
     except HubTransportError:
-        give_back(taken)
         _line(context, "runner.github_budgets report_failed")
+        return None
+    await alarm(context, sync, body, answer, github_client.settings_for(context).wall())
+    return answer
+
+
+async def report(context: Any) -> float:
+    """One report of the daemon and its answer (module docstring); the seconds until the next one."""
+    settings = github_client.settings_for(context)
+    reporter = reporter_for(context)
+    await read_apps(context, settings.wall())
+    items, taken = collect(settings.gates)
+    apps = [{"slug": slug, "events": events} for slug, events in sorted(reporter.events.items())]
+    if not items and not apps:
+        return PERIOD_S
+    answer = await exchange(context, {"budgets": items, "apps": apps, "owners": []})
+    if answer is None:
+        give_back(taken)
         return PERIOD_S
     kept = take(taken, answer, settings.wall())
     if len(kept) != len(taken):
         _line(context, f"runner.github_budgets answer_partial taken={len(taken)} kept={len(kept)}")
-    await alarm(context, sync, taken, kept)
-    following = _number(answer.get("next"))
-    return PERIOD_S if following is None else float(min(max(following, 1), 300))
+    return period_of(answer)
 
 
 async def run(context: Any) -> None:

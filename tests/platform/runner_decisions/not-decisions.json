@@ -165,6 +165,7 @@
       "TIMEOUT_S": "transport"
     },
     "agent_runner.github.budgets": {
+      "APPS_S": "transport",
       "PERIOD_S": "transport"
     },
     "agent_runner.github.client": {

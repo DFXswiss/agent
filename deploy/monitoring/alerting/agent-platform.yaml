@@ -90,6 +90,19 @@
 # The executor's log line runner.alert github_person_held and the audit row
 # runner.alert of target github_budget name the identity and the longest hold.
 #
+# agent-hub-github-app-events-missing (critical, 0m). A GitHub App the
+# executors act through does not send every webhook event the hub routes
+# (agent_hub_github_app_events_missing above 0, from the App's own GET /app,
+# read at each executor's start and hourly; ADR-1051). The fresh windows and
+# the waits for checks then fall back to polling and use the budget. The
+# executor's log line runner.alert github_app_events names the missing events;
+# an owner of the App sets them in the App's settings (Permissions & events).
+#
+# agent-hub-github-hook-silent (warning, 0m). An owner's active hook has had no
+# delivery for more than 30 minutes while that owner has open pull requests
+# (agent_hub_github_hook_silent_seconds above 1800; ADR-1051). On 2026-12-10
+# the DFX App's webhook lost its events and nothing noticed for two days.
+#
 # agent-hub-database-per-task (warning, 30m). The hub database is larger than
 # 50 MiB per active task (agent_hub_database_bytes_per_active_task of the hub's
 # own textfile agent_hub.prom, HOT-37). What a task really needs - its
@@ -2325,6 +2338,112 @@ groups:
               expression: B
               conditions:
                 - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+
+      - uid: agent-hub-github-app-events-missing
+        title: A GitHub App does not send the webhook events the platform routes
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: critical
+          component: agent-platform
+        annotations:
+          summary: A GitHub App's webhook lacks events the hub routes
+          description: >-
+            agent_hub_github_app_events_missing of an App is above 0: its
+            GET /app names fewer webhook events than the hub routes (ADR-1051).
+            The waits for checks fall back to polling and use the GitHub budget.
+            The executor's log line runner.alert github_app_events names them;
+            an owner of the App subscribes them in the App's settings.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, app) (agent_hub_github_app_events_missing)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [0] }
+                  operator: { type: and }
+                  query: { params: [C] }
+                  reducer: { type: last, params: [] }
+                  type: query
+      - uid: agent-hub-github-hook-silent
+        title: A GitHub webhook has been silent for 30 minutes
+        condition: C
+        execErrState: OK
+        noDataState: OK
+        for: 0m
+        labels:
+          severity: warning
+          component: agent-platform
+        annotations:
+          summary: An owner's active hook had no delivery for 30 minutes while it has open pull requests
+          description: >-
+            agent_hub_github_hook_silent_seconds of an owner is above 1800: its
+            active hooks got no delivery for more than 30 minutes while the
+            owner has open pull requests (ADR-1051). Look at the hook's or the
+            App's webhook settings at GitHub and its recent deliveries.
+        data:
+          - refId: A
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: prometheus
+            model:
+              refId: A
+              datasource: { type: prometheus, uid: prometheus }
+              expr: >-
+                max by (server, owner) (agent_hub_github_hook_silent_seconds)
+              instant: true
+              range: false
+              intervalMs: 1000
+              maxDataPoints: 43200
+          - refId: B
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: B
+              type: reduce
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: A
+              reducer: last
+          - refId: C
+            relativeTimeRange: { from: 300, to: 0 }
+            datasourceUid: __expr__
+            model:
+              refId: C
+              type: threshold
+              datasource: { type: __expr__, uid: __expr__ }
+              expression: B
+              conditions:
+                - evaluator: { type: gt, params: [1800] }
                   operator: { type: and }
                   query: { params: [C] }
                   reducer: { type: last, params: [] }

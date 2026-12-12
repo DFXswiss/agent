@@ -27,7 +27,7 @@ SPEC = REPO / "docs" / "platform" / "spec" / "08-monitoring.md"
 ALERT_TEXT = assets.ALERT_FILE.read_text(encoding="utf-8")
 LABELS = {
     "server", "vm", "wg", "session", "state", "direction", "window", "subscription", "cause", "blocker", "__name__",
-    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity",
+    "kind", "level", "account", "resource", "type", "endpoint", "outcome", "lane", "device", "identity", "app", "owner",
 }  # fmt: skip
 
 DASHBOARD_SCHEMA: dict[str, Any] = {
@@ -194,6 +194,8 @@ SPEC_RULES = {
     "agent-hub-device-start-failing": "0m",  # E-78 point 6: the hub counts the window itself
     "agent-hub-github-budget-low": "0m",  # ADR-1051: the hub's view across the executors
     "agent-hub-github-budget-person-held": "0m",  # ADR-1051: one hold of a step a person waits for is enough
+    "agent-hub-github-app-events-missing": "0m",  # ADR-1051: the App's own word, read hourly
+    "agent-hub-github-hook-silent": "0m",  # ADR-1051: the hub counts the 30 minutes itself
 }
 
 
@@ -469,6 +471,8 @@ def test_promtool_cases_check_the_end_of_every_for_window() -> None:
         "agent-hub-device-start-failing",
         "agent-hub-github-budget-low",
         "agent-hub-github-budget-person-held",
+        "agent-hub-github-app-events-missing",
+        "agent-hub-github-hook-silent",
     }
     assert pairs == set(assets.RULE_UIDS) - without_for
 
