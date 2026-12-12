@@ -22,9 +22,11 @@ for every ending session. Behind the gate, a new operation of the task's session
 `AUDIT_LOCK` and the task lock): the transaction rolls back, so no `rejected` operation and no params event is stored,
 the bound never counts it, and the runner registers it again later.
 
-**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks requested (`agent_hub.capacity.rebalance`), listed
-to the device (`listing`, called by `agent_hub.sessions.device_state` behind the gate), prompts held back for an open
-mark (`held`, `held_sql`) and operations refused (`refuse_operation`). With it off an open mark holds nothing back and
+**The gate** (`AGENT_HUB_CAPACITY_MOVE`): only with it on are marks of ADR-631 requested
+(`agent_hub.capacity.rebalance`) and listed to the device (`listing`, called by `agent_hub.sessions.device_state`),
+prompts held back for an open mark (`held`, `held_sql`) and operations refused (`refuse_operation`). The queue rule of
+ADR-953 (`agent_hub.capacity.stuck`) requests its marks whatever the gate says, and `listing` lists them also with the
+gate off (`QUEUE_MARK_SQL`). With it off an open mark holds nothing back and
 is still settled by the device's answer, cleared by `expire` and by the end of the session; a session `stopping` with
 `device_short` that no person asked to stop still holds its prompts back whatever the gate says, so its end - whose
 carry-over completes the move and repeats a cut turn - creates the next session with them. Switching the gate off
@@ -42,11 +44,11 @@ accepted again and the task stays; a `busy` to a cut sets `move_after_turn`, so 
 the next request of the session replaces. Every request, answer, cut and clearing is kept for good as a row of
 `hub.session_release` [AO] with the mark as it is after the change (`prompts.release_history`).
 
-**What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (pinned, a
-dedicated Mac, the main orchestrator's session) and `busy` (a subagent's turn runs, a child of the task on another
-device works, has a running job or a routed instruction not yet accepted - `remote_child_busy` -, an operation is
-`accepted` or `executing`, a mark is open). The device checks the rest when it decides (05-runner.md, ADR-631
-section 3 step 2).
+**What keeps a task on its device** (sections 2 and 5, as far as the hub knows it): `bound_to_device` (a
+dedicated Mac, the main orchestrator's session; a device chosen by hand no longer binds, rule E-78) and `busy` (a
+subagent's turn runs, a child of the task on another device works, has a running job or a routed instruction not
+yet accepted - `remote_child_busy` -, an operation is `accepted` or `executing`, a mark is open). The device checks
+the rest when it decides (05-runner.md, ADR-631 section 3 step 2).
 
 **The hub's pre-filter of a cut** (`cut_prompt`, section 6 step 2). It is not the guarantee of the bound: an operation
 is registered by a direct call while the transition to `working` reaches the hub through the device's outbox, so an
@@ -81,7 +83,6 @@ from agent_hub.errors import HubError
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import SessionReleaseBody
 from agent_hub.profiles.model import CLASSES
-from agent_hub.scheduler import load
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import HUB, TaskRow, lock_task, refresh_task
@@ -203,14 +204,52 @@ def close(connection: Connection, session_id: UUID | str, now: datetime) -> bool
     return True
 
 
-def listing(connection: Connection, session_ids: list[str]) -> dict[str, dict[str, Any]]:
+QUEUE_WAIT = "task.queue_wait"
+"""The audit row of a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s) (ADR-953,
+`agent_hub.capacity.stuck`); with `outcome` `moving` it names the release request the hub asked for that reason."""
+QUEUE_MARK_SQL = (
+    "EXISTS (SELECT 1 FROM hub.audit a WHERE a.session_id = s.id AND a.action = 'task.queue_wait'"
+    " AND a.detail->>'outcome' = 'moving' AND a.at >= date_trunc('milliseconds', s.release_requested_at))"
+)
+"""SQL over `hub.session s`: the open mark was requested by the queue rule of ADR-953 (its audit row `task.queue_wait`
+with `outcome` `moving` at the request): listed to the device also with the gate off."""
+QUEUE_FLAG_SQL = (
+    "(t.move_after_turn IS NOT NULL AND EXISTS (SELECT 1 FROM hub.audit a WHERE a.task_id = t.id"
+    " AND a.session_id = s.id AND a.action = 'task.queue_wait' AND a.detail->>'outcome' = 'held'"
+    " AND a.at = date_trunc('milliseconds', t.move_after_turn)))"
+)
+"""SQL over `hub.task t` and its main session `hub.session s`: `move_after_turn` was set by the queue rule of ADR-953
+on this session (a turn it could not cut): its audit row `task.queue_wait` `held` of the session was written in the
+same step at exactly the flag's time (`agent_hub.capacity.stuck.consider`, the same `now` as `rebalance._cut`'s
+`COALESCE`), so no later `held` row of another reason claims a flag of ADR-631. Such a flag never lifts the job's
+cooldown (`rebalance._locked`); the end of the turn it was set in moves the task also with the gate off
+(`QUEUE_FLAG_CURRENT_SQL`, `rebalance.prepare_after_turn`)."""
+QUEUE_FLAG_CURRENT_SQL = (
+    "(t.move_after_turn >= (SELECT max(x.received_at) FROM hub.session_transition x WHERE x.session_id = s.id"
+    " AND x.state = 'working'))"
+)
+"""SQL over `hub.task t` and `hub.session s`: the flag was set during the session's newest turn (at or after the hub
+time of its newest `working`): a flag of the queue rule is honoured only at the end of that turn; one left from an
+earlier turn (the turn ended without the after-turn path, or the race where the end read the task before the rule
+committed the flag) is cleared there and moves nothing."""
+UNANSWERED_QUEUE_SQL = (
+    "(s.release_requested_at > %(since)s AND s.release_closed_at IS NOT NULL AND s.release_outcome IS NULL"
+    f" AND {QUEUE_MARK_SQL})"
+)
+"""SQL over `hub.session s` (parameter `since`): a mark of the queue rule requested after `since` was cleared without
+an answer (`expire`: a runner that does not answer `queue_move`, ADR-953): the rule asks for that session no more
+within `MOVE_COOLDOWN` (`agent_hub.capacity.stuck.consider`, outcome `held`)."""
+
+
+def listing(connection: Connection, session_ids: list[str], *, gate: bool = True) -> dict[str, dict[str, Any]]:
     """The release request of each session among `session_ids` with an open, unanswered mark (`release` of the device
-    state): `requested_at` is the hub time of the request, which tells one request of a session from the next."""
+    state): `requested_at` is the hub time of the request, which tells one request of a session from the next. With
+    the gate off only a mark the queue rule asked for (`QUEUE_MARK_SQL`, ADR-953)."""
     found: dict[str, dict[str, Any]] = {}
     for session_id, cut, prompt, requested in connection.execute(
         "SELECT s.id, s.release_cut, s.release_event_id, s.release_requested_at FROM hub.session s"
         f" WHERE s.id = ANY(%s::uuid[]) AND {OPEN_SQL} AND s.release_outcome IS NULL"
-        " AND s.state NOT IN ('stopping', 'stopped', 'failed')",
+        " AND s.state NOT IN ('stopping', 'stopped', 'failed')" + ("" if gate else f" AND {QUEUE_MARK_SQL}"),
         (session_ids,),
     ).fetchall():
         item: dict[str, Any] = {
@@ -276,6 +315,11 @@ def settle(item: ItemContext, body: SessionReleaseBody) -> None:
         return
     if found.cut:
         item.connection.execute("UPDATE hub.task SET move_after_turn = %s WHERE id = %s", (item.now, task.id))
+        # a cut the queue rule of ADR-953 asked: the flag stays the rule's, so the end of this turn moves the task also
+        # with the gate off (`QUEUE_FLAG_SQL`; Review 1 of 557e54e7)
+        from agent_hub.capacity import stuck  # noqa: PLC0415 - stuck imports this module
+
+        stuck.busy_cut(item.connection, task, UUID(str(session_id)), str(item.device), item.now)
     item.effects.hint(item.device, RECONCILE_HINT, {})
     refresh_task(item.connection, task, item.now, HUB, item.effects)
 
@@ -322,11 +366,10 @@ def overdue(connection: Connection, now: datetime) -> list[UUID]:
 
 
 def bound_to_device(connection: Connection, task_id: UUID | str, session_id: UUID | str) -> str | None:
-    """Why the task stays on its device whatever happens (section 5), None when it may move: `pinned` (ADR-075 section
-    6), `mac` (a dedicated Mac: a succeeded `mac.request` without a later succeeded `mac.release`, ADR-325) or
-    `orchestrator` (the hosted orchestrator's task, or a session with a main orchestrator that is not revoked)."""
-    if load.task_pin(connection, task_id) is not None:
-        return "pinned"
+    """Why the task stays on its device whatever happens (section 5), None when it may move: `mac` (a dedicated Mac: a
+    succeeded `mac.request` without a later succeeded `mac.release`, ADR-325) or `orchestrator` (the hosted
+    orchestrator's task, or a session with a main orchestrator that is not revoked). A device chosen for the task by
+    hand binds nothing (rule E-78 point 6: no work hangs on a device); both bonds left are open deviations of E-78."""
     row = cast(
         tuple[bool, bool],
         connection.execute(

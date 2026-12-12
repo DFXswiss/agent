@@ -30,7 +30,6 @@ vi.mock('../../src/ui/composer/DeviceChoice', () => ({
     placementReads.count += 1;
     return null;
   },
-  PlacementSelect: () => null,
 }));
 vi.mock('../../src/ui/screens/devices/labels', () => ({ useDeviceNames: () => (id: string) => id }));
 

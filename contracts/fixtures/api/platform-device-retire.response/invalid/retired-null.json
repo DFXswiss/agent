@@ -1,0 +1,11 @@
+{
+  "device_id": "01a2104e-0000-7000-8000-000000000000",
+  "changed": false,
+  "retired": null,
+  "kind": "org",
+  "owner_org": "01a20d8c-0000-7000-8000-000000000000",
+  "owed": {
+    "platform_decertify": false,
+    "org_removal": []
+  }
+}

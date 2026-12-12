@@ -48,10 +48,12 @@ PATH = Path(__file__).with_name("features.json")
 LOCAL = "local"
 ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
+DEVICE_RETIREMENT = "device_retirement"
+"""A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
 COST_MONITORING = "cost_monitoring"
 """The cost monitoring of an organization (ADR-1010 section 6): its two routes `GET /v1/orgs/{org}/costs` and
 `GET /v1/orgs/{org}/costs/people/{user}`. The recording of `hub.cost_hour` is not behind it."""
-FEATURES = (WORK_MANAGEMENT, COST_MONITORING)
+FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, COST_MONITORING)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

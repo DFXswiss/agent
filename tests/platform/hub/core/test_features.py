@@ -31,11 +31,13 @@ FILE: dict[str, Any] = {
     "schema": "features/v1",
     "features": {
         "work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "device_retirement": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "cost_monitoring": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
-BOTH = frozenset({"work_management", "cost_monitoring"})
-NONE_ON = {"work_management": False, "cost_monitoring": False}
+EVERY = frozenset({"work_management", "device_retirement", "cost_monitoring"})
+NONE_ON = {"work_management": False, "device_retirement": False, "cost_monitoring": False}
+DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
 
 
 def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) -> dict[str, Any]:
@@ -54,31 +56,37 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 # ------------------------------------------------------------------------------------------------- the feature file
 
 
-@pytest.mark.parametrize("feature", [features.WORK_MANAGEMENT, features.COST_MONITORING])
+@pytest.mark.parametrize("feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.COST_MONITORING])
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
-    """The decisions of ADR-906 section 11 and ADR-1010 section 6: DEV on, STG off, production off; a hub outside the
-    three is on."""
+    """The decisions of ADR-906 section 11, ADR-1006 C1 and ADR-1010 section 6: DEV on, STG off, production off; a hub
+    outside the three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
-    assert found.switches[feature] == {"dev": True, "stg": False, "prd": False, "local": True}
-    assert set(found.switches) == BOTH
-    assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == {
-        "dev": True,
-        "stg": False,
-        "prd": False,
-        "local": True,
-    }
+    assert found.switches[feature] == DEV_AND_LOCAL
+    assert set(found.switches) == EVERY
+    assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == DEV_AND_LOCAL
+
+
+def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_only() -> None:
+    """ADR-1006 C1: the retirement of a device is on in DEV and for a local hub, off in STG and production; it names
+    no sealed event kind."""
+    assert features.DEVICE_RETIREMENT == "device_retirement"
+    assert features.FEATURES == ("work_management", "device_retirement", "cost_monitoring")
+    assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
+    assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
 
 
 def test_switches_of_an_environment() -> None:
     found = features.parse(FILE)
     on, off = found.of("dev"), found.of("prd")
-    assert (on.environment, on.on) == ("dev", BOTH)
+    assert (on.environment, on.on) == ("dev", EVERY)
     assert (off.environment, off.on) == ("prd", frozenset())
-    assert on.published() == {"work_management": True, "cost_monitoring": True}
+    assert on.published() == {"work_management": True, "device_retirement": True, "cost_monitoring": True}
     assert off.published() == NONE_ON
     assert not on.enabled("unknown")
     assert features.OFF.published() == NONE_ON
+    one = features.parse(changed(("features", "device_retirement", "environments", "dev"), False)).of("dev")
+    assert one.published() == {"work_management": True, "device_retirement": False, "cost_monitoring": True}
     with pytest.raises(FeaturesInvalid, match="'qa' is no environment"):
         found.of("qa")
 
@@ -91,7 +99,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("schema",), drop=True), "features file misses keys: schema"),
         (changed(("schema",), "features/v2"), "schema must be features/v1"),
         (changed(("features",), []), "features must be an object"),
-        (changed(("features",), {}), "features misses keys: cost_monitoring, work_management"),
+        (changed(("features",), {}), "features misses keys: cost_monitoring, device_retirement, work_management"),
+        (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
         (changed(("features", "cost_monitoring"), drop=True), "features misses keys: cost_monitoring"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
@@ -138,6 +147,7 @@ def test_load_reads_the_file_and_refuses_what_it_cannot_read(tmp_path: Path) -> 
     assert features.load(path).of("prd").enabled("work_management")
     assert not features.load(path).of("prd").enabled("cost_monitoring")
     assert features.switches("https://agent.example.org", path) == Switches("prd", frozenset({"work_management"}))
+    assert features.switches("https://dev-agent.example.org", path) == Switches("dev", EVERY)
     assert features.switches("https://stg-agent.example.org", path) == Switches("stg")
 
 
@@ -159,9 +169,9 @@ def test_the_vectors_name_every_environment() -> None:
 
 
 def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path) -> None:
-    assert load_config(hub_environ()).features == Switches("local", BOTH)
+    assert load_config(hub_environ()).features == Switches("local", EVERY)
     for url, expected in (
-        ("https://dev-agent.example.org", Switches("dev", BOTH)),
+        ("https://dev-agent.example.org", Switches("dev", EVERY)),
         ("https://stg-agent.example.org", Switches("stg")),
         ("https://agent.example.org", Switches("prd")),
     ):
@@ -169,7 +179,9 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     # the file is the switch: another file, another answer for the same host
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
-    assert load_config(hub_environ(), features_path=path).features == Switches("local", frozenset({"cost_monitoring"}))
+    assert load_config(hub_environ(), features_path=path).features == Switches(
+        "local", frozenset({"device_retirement", "cost_monitoring"})
+    )
 
 
 def test_a_feature_file_out_of_form_stops_the_start(tmp_path: Path) -> None:
@@ -203,7 +215,11 @@ def test_a_configuration_built_without_the_file_has_every_feature_off(hub_config
 
 def test_config_publishes_the_switches(hub: HubHarness) -> None:
     """A client reads the switch from the hub and holds none of its own (ADR-906 section 11)."""
-    assert hub.anon.get("/v1/config").json()["features"] == {"work_management": True, "cost_monitoring": True}
+    assert hub.anon.get("/v1/config").json()["features"] == {
+        "work_management": True,
+        "device_retirement": True,
+        "cost_monitoring": True,
+    }
 
 
 @hub_switched_off

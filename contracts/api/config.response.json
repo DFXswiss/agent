@@ -159,6 +159,10 @@
         "work_management": {
           "type": "boolean"
         },
+        "device_retirement": {
+          "type": "boolean",
+          "description": "ADR-1006 (contracts/changes/DEVICE-RETIRE.md): POST /v1/platform/devices/{device}/retire exists; absent from a hub older than the feature, which a client reads as off"
+        },
         "cost_monitoring": {
           "type": "boolean",
           "description": "the cost monitoring of ADR-1010 (contracts/changes/COST-MON.md); absent from a hub before it, which a client reads as off"

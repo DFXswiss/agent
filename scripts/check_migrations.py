@@ -10,7 +10,8 @@ declared directory must exist, be readable and hold at least one migration.
 
     python scripts/check_migrations.py [--root <repository>]
 
-It prints one line per broken series and exits 1: `<series>: <rule>: <file or stem>` for a rule of the loader,
+It prints one line per broken series and exits 1: `<series>: <rule>: <file or stem> ...` for a rule of the loader
+(every file that breaks it, both of a duplicate, as `MigrationFileError.names` holds them),
 `<series>: unreadable: <dir>`, `<series>: directory <dir> is missing` or `<series>: directory <dir> holds no
 migration`, or one line for a declaration that is missing or does not fit; otherwise one line `migrations: <n> series
 ok` and exit 0.
@@ -64,7 +65,7 @@ def problems(root: Path) -> tuple[int, list[str]]:
         try:
             migrations = load(directory)
         except MigrationFileError as error:
-            found.append(f"{item.name}: {error.rule}: {error.name}")
+            found.append(f"{item.name}: {error.rule}: {' '.join(error.names)}")
             continue
         except OSError:
             found.append(f"{item.name}: unreadable: {item.dir}")

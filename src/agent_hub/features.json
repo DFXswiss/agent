@@ -9,6 +9,14 @@
         "local": true
       }
     },
+    "device_retirement": {
+      "environments": {
+        "dev": true,
+        "stg": false,
+        "prd": false,
+        "local": true
+      }
+    },
     "cost_monitoring": {
       "environments": {
         "dev": true,
