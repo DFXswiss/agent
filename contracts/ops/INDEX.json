@@ -307,6 +307,18 @@
       "params": "ops/host.file.params.json",
       "result": "ops/host.file.result.json",
       "dedupe": false
+    },
+    {
+      "type": "telegram.find",
+      "params": "ops/telegram.find.params.json",
+      "result": "ops/telegram.find.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "telegram.send",
+      "params": "ops/telegram.send.params.json",
+      "result": "ops/telegram.send.result.json",
+      "dedupe": false
     }
   ]
 }

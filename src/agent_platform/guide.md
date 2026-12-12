@@ -1112,6 +1112,23 @@ environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.f
 directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
 them, like any file of your account - allow only what you would type yourself.
 
+**Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
+messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once
+at my.telegram.org (it gives `api_id` and `api_hash`), then sign in once on your computer - the tool asks for `api_id`,
+`api_hash`, your phone number, the code Telegram sends to your other devices and, if your account has one, the two-step
+password, one per line - and release the item to a workgroup of your private organization where you alone write (a
+personal item serves only your own tasks there). With `vault send --confirm` every message waits (at most 15 minutes)
+until you sent it on with `vault decide`; you see chat and text first:
+
+```sh
+agent-platform vault telegram --name telegram                    # sign in once; stores a telegram_account item
+agent-platform vault policy --id <item_id> --wg <wg_id> --tool telegram
+agent-platform vault send --id <item_id> --confirm               # optional: confirm every message
+agent-platform vault held                                        # messages that wait, with chat and text
+agent-platform vault decide --operation <operation_id>           # send it (or --deny)
+agent-platform vault telegram --id <item_id>                     # sign in again (signed out, new phone)
+```
+
 **Read a mailbox** (sessions and agents): the operation `mail.find` (`request_operation {type: "mail.find", params:
 {mailbox, from, subject, since, wait_seconds, body}}`), never a work VM; the password never appears in a session. The
 device reads the mailbox (inbox and spam, read only, nothing is marked read) and answers the newest matching mails

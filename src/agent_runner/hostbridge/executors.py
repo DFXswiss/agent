@@ -1,4 +1,4 @@
-"""Executors of `host.exec` and `host.file` (ADR-904 section 4, stage S4a; 05-runner.md section 12.3e;
+"""Executors of `host.exec` and `host.file` (ADR-904 section 4, stage S4a; 05-runner.md section 12.3f;
 `<area>/executors.py:EXECUTORS`).
 
 The owner's laptop bridge runs the operation, never this device. The executor asks the hub (`POST

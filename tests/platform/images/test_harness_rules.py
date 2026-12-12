@@ -98,6 +98,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     # ADR-904 stage S4a: the owner's laptop bridge
     "host.exec": ({"command"}, {"cwd", "timeout_seconds", "stdin", "wait_seconds"}),
     "host.file": ({"action", "path"}, {"content", "encoding", "wait_seconds"}),
+    # ADR-904 stage S2b
+    "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
+    "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",

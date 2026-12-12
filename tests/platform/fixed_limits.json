@@ -1782,6 +1782,20 @@
   },
   "src/agent_runner/hostbridge/executors.py": {
    "MAX_MESSAGE": "size"
+  },
+  "src/agent_hub/vault/telegram.py": {
+   "MAX_CONFIRMATIONS": "answer",
+   "MAX_SENDS_PER_MINUTE": "rate"
+  },
+  "src/agent_runner/vaultuse/telegram.py": {
+   "MAX_DIALOGS": "page"
+  },
+  "src/agent_runner/vaultuse/telegramform.py": {
+   "DEFAULT_LIMIT": "page",
+   "MAX_ASK_AGAIN": "time",
+   "MAX_LIMIT": "page",
+   "MAX_QUERY": "size",
+   "MAX_TEXT": "external"
   }
  },
  "slices": {
@@ -1915,8 +1929,20 @@
    "str(reason)[:300]": "size",
    "str(error)[:200]": "size"
   },
+  "src/agent_runner/github/a38_report.py": {
+   "str(error)[:200]": "size"
+  },
+  "src/agent_runner/github/a38_models.py": {
+   "text[:1024]": "size",
+   "number[:80]": "size",
+   "str(number)[:80]": "size"
+  },
   "src/agent_guest/journalseal.py": {
    "key[:32]": "size"
+  },
+  "src/agent_runner/vaultuse/telegram.py": {
+   "(name or 'Deleted account')[:256]": "size",
+   "str(getattr(entity, 'title', '') or '')[:256]": "size"
   }
  },
  "sql": {},
@@ -2986,7 +3012,15 @@
    "/$defs/params_host_exec/properties/wait_seconds/maximum": "time",
    "/$defs/params_host_file/properties/wait_seconds/maximum": "time",
    "/$defs/result_host_exec/properties/exit_code/anyOf/0/maximum": "integer",
-   "/$defs/result_host_file/properties/bytes/maximum": "size"
+   "/$defs/result_host_file/properties/bytes/maximum": "size",
+   "/$defs/params_telegram_find/properties/before_id/maximum": "external",
+   "/$defs/params_telegram_find/properties/limit/maximum": "page",
+   "/$defs/params_telegram_send/properties/reply_to/maximum": "external",
+   "/$defs/result_telegram_find/properties/chats/maxItems": "page",
+   "/$defs/result_telegram_find/properties/messages/maxItems": "page",
+   "/$defs/result_telegram_send/properties/message_id/maximum": "external",
+   "/$defs/telegram_message/properties/id/maximum": "external",
+   "/$defs/telegram_message/properties/reply_to/anyOf/0/maximum": "external"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -3023,7 +3057,8 @@
    "/$defs/quota_window/properties/used_percent/maximum": "integer",
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
-   "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer"
+   "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer",
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/count/maximum": "answer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
@@ -3168,7 +3203,8 @@
    "/properties/hosts/maximum": "answer"
   },
   "contracts/api/device-vault-item-use.response.json": {
-   "/properties/valid_seconds/maximum": "time"
+   "/properties/valid_seconds/maximum": "time",
+   "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   },
   "contracts/api/device-loki-claim.request.json": {
    "/properties/position/maximum": "integer"
@@ -3186,6 +3222,15 @@
   "contracts/audit/host.use.json": {
    "/properties/attempt/maximum": "retry",
    "/properties/duration_ms/maximum": "integer"
+  },
+  "contracts/api/vault-confirmations-list.response.json": {
+   "/properties/confirmations/maxItems": "page"
+  },
+  "contracts/audit/vault.telegram.json": {
+   "/properties/count/maximum": "answer"
+  },
+  "contracts/vault/telegram_account.json": {
+   "/properties/tags/maxItems": "answer"
   }
  }
 }

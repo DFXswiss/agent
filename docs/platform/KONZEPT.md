@@ -33,7 +33,8 @@ Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt 
 ## Teil A – Das Konzept
 
 Wortlaut der abgeschlossenen Konzeptfassung des Auftraggebers (47 Ideen, Stand 21. November 2026), unverändert bis
-auf die Anker, die Überschriftenebenen und eine kenntlich gemachte Kürzung (Servernamen, [Teil D](#d-kuerzungen)).
+auf die Anker, die Überschriftenebenen und kenntlich gemachte Kürzungen (Servernamen, ein privates Repository;
+[Teil D](#d-kuerzungen)).
 Die Ideen 26–47 sind im Original nummeriert; Abschnitte 1–14 und 16 tragen ihre Abschnittsnummer.
 
 **Frühere Nummerierung.** Bis zum 23. November 2026 wurde nach einer Kurzfassung (Ideen 1–26) gebaut. Ältere Texte,
@@ -120,7 +121,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 7. Monitoring
 - <a id="k-7-b1"></a>Vollständiges Ressourcenmonitoring auf den Ebenen **physisches Gerät → Lima-VM → KI-Session**.
 - <a id="k-7-b2"></a>CPU, RAM, Speicher, Netzwerk, Laufzeit, Erreichbarkeit, Zustand und freie Kapazität müssen sichtbar und historisiert sein.
-- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus `DFXswiss/server` wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten.
+- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus **[dem privaten Server-Repository von DFX]** wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten. *(Name des Repositorys neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 - <a id="k-7-b4"></a>Monitoring-Systeme dürfen getrennt betrieben werden, sollen aber technologisch konsistent sein.
 - <a id="k-7-b5"></a>Relevante Metriken werden auch in `agent.dfx.swiss` angezeigt.
 - <a id="k-7-b6"></a>Optionale spätere Erweiterungen: Engpasswarnungen und kapazitätsbasierte Task-Verteilung.
@@ -193,7 +194,7 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 ### 14. Repositories
 - <a id="k-14-b1"></a>https://github.com/DFXswiss/agent
 - <a id="k-14-b2"></a>https://github.com/DFXswiss/agent-core
-- <a id="k-14-b3"></a>https://github.com/DFXswiss/server
+- <a id="k-14-b3"></a>**[das private Server-Repository von DFX (Monitoring-Stack)]** *(Link auf das Repository neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 
 ---
 Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen. Technische Empfehlungen und offene Punkte sind als solche gekennzeichnet; es handelt sich noch nicht um eine verifizierte Implementierungsspezifikation.
@@ -2653,6 +2654,60 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
 - **Umsetzung:** offen – was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
+<a id="e-80"></a>
+
+### E-80 – Der DFX Agent setzt auf allen seinen Arbeiten den A38-Qualitätsstandard durch, in jedem Repository
+
+- **Datum:** 2026-12-11
+- **Regel:**
+  1. **Kein Text ausser A38-Form.** Der Hub lässt keinen Kommentar und keinen Pull-Request-Text zu, der nicht dem
+     vorgeschriebenen A38-Format entspricht ([docs/a38.md](../a38.md), [docs/a38-guard.md](../a38-guard.md)). Ein
+     Review-Datensatz (Marker `A38-REVIEW:v1` oder `a38_review: true`) wird nur gepostet, wenn der Parser des Guards
+     ihn zählen würde; ein Text, dessen Zeile mit einem Review-Titel beginnt (`First review with …`, `Second review
+     with …`, `Erster Review mit …`, `Zweiter Review mit …`: die Titel, die der Guard liest), ohne Maschinenblock nie,
+     mit dem Grund des Guards; ein lokaler CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des
+     Guards ihn als Bericht des Autors annähme, auch in seiner Reihenfolge zum mängelfreien Review 1 des Heads; ein
+     Pull-Request-Text und sein Titel tragen keinen A38-Marker und keinen Review-Titel; jeder andere Kommentar auch
+     nicht. Ein Marker zählt in einem Kommentar wie beim Guard auch innerhalb von Code: kein Bericht und kein
+     Review-Datensatz gelangt in einem Code-Block an der Prüfung vorbei. Die Prüfung ist der Code des Guards selbst,
+     keine zweite Fassung der Regeln.
+     **Das echte Modell.** Jeder Review-Datensatz nennt in Titel und Lane-Feldern das Modell, mit dem seine
+     Review-Session tatsächlich lief: `Provider` (zum Beispiel `Anthropic`), `Model` (die Bezeichnung des
+     Modellkatalogs, zum Beispiel `Claude Opus 5.5`) und `Model number` (die Modell-ID, zum Beispiel
+     `claude-opus-5-5`), nie eine Session-ID. Die Plattform prüft das gegen das Modell, das der Hub für eine
+     Subagent-Session der Aufgabe festhält, und lehnt jeden anderen Wert ab. Das ist die einzige Ausnahme von
+     [ADR-657](adr/657-no-vendor-or-model-names-in-github-texts.md): nur diese drei geprüften Texte, nur in Titel,
+     Lane-Zeilen und Maschinenblock des Datensatzes.
+  2. **Unabhängig von der Übernahme.** Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
+     `.github/a38.json`) oder nicht.
+  3. **Der ganze Standard, nicht nur die Texte.** Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
+     A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
+     zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
+  4. **Fail-closed.** Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
+     Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg. Was sich ohne Manifest des
+     Repositorys nicht bestimmen lässt, wird nicht durch eine schwächere Fassung ersetzt.
+- **Wortlaut:** „agent hub darf keine comments oder pr beschreibungstexte zulassen die nicht dem vorgeschriebenen a38
+  format entsprechen“ – „ich erwarte dass der DFX Agent auf alle seine arbeiten A38 Qualitätsstandards durchsetzt. Das
+  ist eine Entscheidung für das gesamte DFX Workspace auf Agent.“ – Zum Modell und zur Lücke in Code-Blöcken, am selben
+  Tag: „Model fields must name the model the review subagent actually ran with, never a session id“, „The hub must
+  refuse a review record whose model is a session id or does not match the model the subagent actually ran with“,
+  „that gap must be closed in this PR, not left open“.
+- **Geltungsbereich:** die Organisation (der Workspace) DFX auf agent.dfx.swiss. Private Organisationen gehören nicht
+  dazu. Die Formprüfung von Punkt 1 gilt für jeden Text, der sich als A38-Review-Datensatz oder A38-Bericht ausgibt,
+  in jeder Organisation: ein Gerät hält keine eigene Liste von Organisationen ([E-76](#e-76)), und ein solcher Text ist
+  überall nur in A38-Form richtig. Punkt 3 braucht eine Einstellung der Organisation, die der Hub entscheidet und
+  mitschickt (offen).
+- **Bezug:** erweitert [ADR-382](adr/382-comment-gate.md) (Kommentar-Gate) und FIX-02 (`a38_review`);
+  [ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) (die Plattform als einzige Freigabe-Instanz) ist der
+  Ort für Punkt 3. Steht in Spannung zu [E-76](#e-76) nur dort, wo eine Organisationsliste auf dem Gerät nötig wäre:
+  deshalb entscheidet der Hub den Geltungsbereich.
+- **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
+  (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).
+  Offen: Punkt 3 (Einstellung „A38-Standard“ der Organisation im Hub, Draft zuerst und nie selbst „Ready“ als Prüfung
+  der Operationen, die Freigabe-Prüfung von ADR-871 für jedes Repository der Organisation); die Jobs eines
+  Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
+  `not_configured`).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -2833,6 +2888,10 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 - [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt. Gemeint ist:
   ein DFX-Server betreibt den Hub (`agent-core`), ein anderer die DFX-Cloud-Sessions (in der Spezifikation „hub
   device“ und „runner device“).
+- [§7 Punkt 3](#k-7-b3) und [§14 Punkt 3](#k-14-b3): Name und Link des privaten Server-Repositorys von DFX sind durch
+  eine neutrale Beschreibung ersetzt (Entscheid des Auftraggebers vom 2026-12-11: „KONZEPT.md lines 123 and 196:
+  reword neutrally (no private repository name, no link to it), adjust the pinning test, new PR with both reviews“).
+  Gemeint ist weiterhin dasselbe Repository mit dem bewährten Monitoring-Stack.
 - In Teil B sind interne Namen in den Zitaten von [E-06](#e-06), [E-10](#e-10) und [E-14](#e-14) gekürzt; im Zitat
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
@@ -2901,6 +2960,6 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 | [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
 | [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
 | [E-77](#e-77) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist |
-| [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster | Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben; scheitert der Start einer Arbeits-VM, versucht es dasselbe Gerät erneut; ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25)); ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); eine Aufgabe, die jemand an ein Gerät geheftet hat, und der gehostete Orchestrator bleiben auf ihrem Gerät, und ist ein von Hand gewähltes Gerät nicht verbunden, wartet die Aufgabe ([ADR-075](adr/075-resource-choice.md) §6); ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts) | CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank, angeheftete Aufgaben: Pakete noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md) |
+| [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster | Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben; scheitert der Start einer Arbeits-VM oder einer Kind-Session, gibt der Hub sie keinem anderen Gerät (der Fehlstart zählt aber für das Gerät); scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann); ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25)); ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); eine Aufgabe, die jemand an ein Gerät geheftet hat, und der gehostete Orchestrator bleiben auf ihrem Gerät, und ist ein von Hand gewähltes Gerät nicht verbunden, wartet die Aufgabe ([ADR-075](adr/075-resource-choice.md) §6); ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts) | CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank, angeheftete Aufgaben: Pakete noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben; Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md) |
 | [E-79](#e-79) CPU-Kerne und RAM | Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`). Die VM einer Session hat eine feste Grösse je Gerät (`VM_CPUS`, `VM_MEMORY_MIB`). Mitglieder einer Workgroup können ein Gerät wählen; kein Gerät wird auf die Mindesthardware geprüft; der Preis hängt nicht von der Chip-Generation ab | Paket noch nicht vergeben |
 | Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |

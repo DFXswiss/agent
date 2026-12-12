@@ -66,6 +66,8 @@ OPERATION_TYPES = frozenset(
         "web.request",
         "host.exec",
         "host.file",
+        "telegram.find",
+        "telegram.send",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

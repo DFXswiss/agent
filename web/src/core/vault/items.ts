@@ -51,9 +51,23 @@ export type VaultScope = (typeof SCOPES)[number];
 export type VaultKind = (typeof KINDS)[number];
 export const CRED: VaultScope = 'cred';
 export const VAULT_KINDS: readonly VaultKind[] = KINDS;
+/** The kinds the add and change form offers: every kind but the owner's Telegram account, whose signed-in session
+ *  only the agent tool's sign-in creates (`agent-platform vault telegram`, ADR-904 stage S2b; ADR-101 "Stage 2 note");
+ *  the view lists and revokes such an item like every other. */
+export const FORM_KINDS: readonly VaultKind[] = KINDS.filter((kind) => kind !== 'telegram_account');
 
 /** The tools of a policy (ADR-101 decision 2; `agent_hub.vault.store.TOOLS`). */
-export const TOOLS = ['browser', 'mail', 'web_request', 'ssh', 'totp', 'test_env', 'work_env', 'vm_file'] as const;
+export const TOOLS = [
+  'browser',
+  'mail',
+  'web_request',
+  'ssh',
+  'totp',
+  'test_env',
+  'work_env',
+  'vm_file',
+  'telegram',
+] as const;
 export type VaultTool = (typeof TOOLS)[number];
 /** The tools that reach a work or test VM only under a release of the item for one task (ADR-904 decision 3). */
 export const VM_TOOLS: readonly VaultTool[] = ['test_env', 'work_env', 'vm_file', 'ssh'];
@@ -87,6 +101,8 @@ export const FIELDS: Readonly<
   totp: { required: ['seed'], optional: ['digits', 'period', 'algorithm'] },
   certificate: { required: ['certificate'], optional: ['private_key', 'chain'] },
   secure_note: { required: ['text'], optional: [] },
+  // ADR-904 stage S2b: the owner's Telegram account; the agent tool's sign-in (`vault telegram`) fills it
+  telegram_account: { required: ['api_id', 'api_hash', 'session'], optional: [] },
 };
 /** The fields that are integers, with their bounds; every other field is a text of 1 to `MAX_FIELD` characters. */
 export const NUMBERS: Readonly<Record<string, readonly [number, number]>> = {
@@ -107,10 +123,20 @@ const length = (text: string): number => [...text].length;
 
 export const isVaultKind = (value: unknown): value is VaultKind => (KINDS as readonly unknown[]).includes(value);
 
+/** The text fields of a fixed form, with the patterns of their contract (`contracts/vault/telegram_account.json`;
+ *  `agent_platform.vault.PATTERNS`). */
+export const PATTERNS: Readonly<Record<string, RegExp>> = {
+  api_id: /^[1-9][0-9]{0,9}$/,
+  api_hash: /^[0-9a-f]{32}$/,
+  session: /^1[A-Za-z0-9_-]{340,380}={0,2}$/,
+};
+
 function validField(name: string, value: unknown): boolean {
   const bounds = NUMBERS[name];
   if (bounds !== undefined)
     return Number.isSafeInteger(value) && (value as number) >= bounds[0] && (value as number) <= bounds[1];
+  const pattern = PATTERNS[name];
+  if (pattern !== undefined) return typeof value === 'string' && pattern.test(value);
   return typeof value === 'string' && length(value) > 0 && length(value) <= MAX_FIELD;
 }
 
