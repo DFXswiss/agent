@@ -26,9 +26,10 @@ A refusal for the primary limit whose reset is at most 60 s away is waited for o
 successful answer with `x-ratelimit-remaining: 0` closes the rate gate of the account for that resource (`core`,
 `graphql`, ...) until the reset: the next request of that resource waits for it when it is at most 60 s away and fails
 `rate_limited` (retryable, `retry_after`) otherwise (05 section 12.1: "wait until reset (<= 60 s else retryable
-failure)"). Every `rate_limited` failure writes the time until which the quota is used up into the running step's note
-(`quota.noted`): the pipeline holds the operation until then instead of failing it (HOT-52). Retries are the pipeline's
-(RUN-07, 03-api.md section 9); the client itself repeats a request only after a primary-limit wait.
+failure)"); a request of the write lane is sent once instead and only GitHub's own refusal holds it (ADR-1051).
+Every `rate_limited` failure writes the time until which the quota is used up into the running step's note
+(`quota.noted`): the pipeline holds the operation until then instead of failing it (HOT-52). Retries are the
+pipeline's (RUN-07, 03-api.md section 9); the client itself repeats a request only after a primary-limit wait.
 
 HOT-52: every answer updates the account's budget of its resource (`quota.Budget`: limit, remaining, reset), every
 request is counted by the daemon's meter (`quota.Meter`), and `GET` answers are kept in the daemon's response cache
@@ -36,11 +37,13 @@ request is counted by the daemon's meter (`quota.Meter`), and `GET` answers are 
 with `If-None-Match`, whose `304` GitHub does not count.
 
 ADR-798: before every request (also a tarball's download) the budget scheduler admits it by its lane
-(`quota.Budget.hold`: writes always, background work above 30 % of the budget, reads above 5 % and, below 50 % while
-the budget is behind its window, within their session's fair part), else it fails `rate_limited` until the reset,
-noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository or of a commit's
-checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
-`GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
+(`quota.Budget.hold`: writes always, background work and reads above their floors - the hub's shared view across the
+daemons of the identity, else 40 % and 15 % of the budget (ADR-1051) - and reads, below 50 % while the budget is
+behind its window, within their session's fair part), else it fails `rate_limited` until the reset, noted for the step
+and counted as a hold of its lane. A daemon's clients (`GitHubSettings.client`) give a kept answer of the repository
+or of a commit's checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends
+that), and a `GET` that is already on its way for the same token and URL is joined instead of sent again
+(`quota.Flights`).
 
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
@@ -481,11 +484,16 @@ class GitHubClient:
         quota.noted(wait)
         return GitHubError("rate_limited", status=status, retryable=True, retry_after=wait)
 
-    async def _gate_wait(self, resource: str = "core") -> None:
-        wait = self.gate.budget(resource).blocked_until - self.wall()
-        if wait <= 0:
+    async def _gate_wait(self, resource: str = "core", lane: str = "read") -> None:
+        """Wait for a closed rate gate of `resource` (at most `RATE_WAIT_MAX_S`, else `rate_limited`). A write is sent
+        at once instead (ADR-1051 section 3): the gate is this daemon's last word, GitHub's 0 may have passed or been
+        seen late, and GitHub itself refuses a write it does not take - so a write is tried once, never held here."""
+        budget = self.gate.budget(resource)
+        wait = budget.blocked_until - self.wall()
+        if wait <= 0 or lane == "write":
             return
         if wait > RATE_WAIT_MAX_S:
+            budget.waited(lane, wait)
             raise self._limited(wait)
         await self.sleep(wait)
 
@@ -502,6 +510,7 @@ class GitHubClient:
         if limit is not None and remaining is not None:
             budget.limit, budget.remaining = limit, remaining
             budget.reset = None if reset is None else float(reset)
+            budget.seen = self.wall()
             budget.opened(budget.reset)
         if remaining != 0:
             return None
@@ -532,14 +541,18 @@ class GitHubClient:
     def _endpoint(self, method: str, target: str) -> str:
         return quota.endpoint_of(method, self._relative(target))
 
-    def _admit(self, resource: str, method: str) -> None:
+    def _admit(self, resource: str, method: str) -> str:
         """The budget scheduler's admission (`quota.Budget.hold`): a request its lane may not send now fails
         `rate_limited` until the reset, noted for the running step (the pipeline holds or waits it; the keeper
-        skips)."""
+        skips) and counted as a hold of its lane (`quota.Budget.waited`). The lane of the admitted request."""
         kind, session = quota.CALLER.get()
-        wait = self.gate.budget(resource).hold(quota.lane_of(method, kind), session, self.wall())
+        lane = quota.lane_of(method, kind)
+        budget = self.gate.budget(resource)
+        wait = budget.hold(lane, session, self.wall())
         if wait is not None:
+            budget.waited(lane, wait)
             raise self._limited(wait)
+        return lane
 
     async def _send(self, request: httpx.Request, limit: int) -> tuple[int, httpx.Headers, bytes]:
         try:
@@ -678,8 +691,8 @@ class GitHubClient:
         resource, endpoint, key, fixed, cached = ask.resource, ask.endpoint, ask.key, ask.fixed, ask.cached
         waited = False
         while True:
-            self._admit(resource, "GET" if ask.reads else method)
-            await self._gate_wait(resource)
+            lane = self._admit(resource, "GET" if ask.reads else method)
+            await self._gate_wait(resource, lane)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
             headers = self._headers()
             if content is not None:
@@ -698,7 +711,7 @@ class GitHubClient:
                 self.cache.put(key, confirmed)
                 return _from_cache(cached), confirmed
             self.meter.count(endpoint, "counted")
-            self.gate.budget(resource).spend(*quota.CALLER.get())
+            self.gate.budget(resource).spend(*quota.CALLER.get(), lane=lane)
             if 200 <= status < 300:
                 data = _parse(raw)
                 etag = answer_headers.get("etag")
@@ -723,7 +736,10 @@ class GitHubClient:
                 data = _parse(raw)
             except GitHubError:
                 data = None
-            raise self._refusal(status, answer_headers, data, exhausted)
+            refused = self._refusal(status, answer_headers, data, exhausted)
+            if refused.kind == "rate_limited":  # GitHub's own refusal holds the lane as the scheduler's would
+                self.gate.budget(resource).waited(lane, refused.retry_after or 0.0)
+            raise refused
 
     async def graphql(self, query: str, variables: Mapping[str, object]) -> dict[str, Any]:
         """One GraphQL request (`graphql_url`, the same headers and refusals as `request`) and its `data`. GitHub
@@ -814,14 +830,14 @@ class GitHubClient:
         writes outside the event loop's thread, HOT-49), following one redirect without the token to a target
         `allowed(web_url, location)` accepts - the codeload host of the web URL (tarballs), `log_allowed` for a job
         log; the number of bytes. More than `max_bytes` is `invalid_response`."""
-        self._admit("core", "GET")
-        await self._gate_wait()
+        lane = self._admit("core", "GET")
+        await self._gate_wait("core", lane)
         request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
         try:
             response = await self._client.send(request, stream=True)
             try:
                 self.meter.count(self._endpoint("GET", self.api_url + path), "counted")
-                self.gate.budget("core").spend(*quota.CALLER.get())
+                self.gate.budget("core").spend(*quota.CALLER.get(), lane=lane)
                 exhausted = self._note_limit(response.headers)
                 if response.status_code in REDIRECTS:
                     location = response.headers.get("location", "")
@@ -833,7 +849,12 @@ class GitHubClient:
                 if not 200 <= response.status_code < 300:
                     raw = await response.aread()
                     # a refusal for the primary limit is `rate_limited`, not `forbidden` (HOT-52)
-                    raise self._refusal(response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted)
+                    refused = self._refusal(
+                        response.status_code, response.headers, _safe(raw[:MAX_BODY_BYTES]), exhausted
+                    )
+                    if refused.kind == "rate_limited":
+                        self.gate.budget("core").waited(lane, refused.retry_after or 0.0)
+                    raise refused
                 total = 0
                 async for chunk in response.aiter_bytes():
                     total += len(chunk)

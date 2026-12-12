@@ -1,0 +1,177 @@
+"""One view of a GitHub budget across the central executors, and the floors of its lanes (ADR-1051 sections 2-4).
+
+Every central executor (a platform device, ADR-538) acts through the same GitHub identities, and GitHub counts the
+requests of an identity against one budget per resource (`core`, `graphql`, ...), whichever daemon sent them. A daemon
+only sees GitHub's answers to its own requests. On 2026-12-12 three daemons each kept their own reserve of the App
+installation's `core` budget (6 750 per hour) on their own figures; the budget reached GitHub's own 0 35 minutes into
+the hour and every step - a Review 1 comment among them - waited for the reset.
+
+**Reports** (`agent_hub.github_budgets.store`): each daemon reports every `NEXT_S` seconds, per identity and resource,
+GitHub's last word to it (`Word`: limit, remaining, reset) and what it counted and held per lane since its last report;
+the hub adds those up per minute (`Count`).
+
+**The view** (`merge`): of each daemon's newest word - younger than `FRESH_S` and of a window that has not ended - the
+earliest reset wins and, of the words of that window, the lowest remaining and the highest limit; the sessions are
+those of every daemon in the window. The rates per lane are the requests counted by all daemons in the last `RATE_S`,
+per hour.
+
+**The floors** (`floors`, decided here, carried out by the daemons): a request of a lane waits while the remaining is
+below the floor of its lane; a write never waits.
+
+- `read`: the write reserve - what the write lane needs until the reset at its measured rate, plus a margin for what
+  the rate does not foresee (a burst of writes, the operations held to a reset): `WRITE_RESERVE_SHARE` (15 %) of the
+  limit at the start of the window, falling with the time left to `WRITE_RESERVE_END_SHARE` (5 %) at the reset. Reads
+  never use it, so writes never meet GitHub's 0.
+- `background`: the read floor plus what the reads need until the reset at their measured rate, at least
+  `BACKGROUND_SHARE` (40 %) of the limit. Background work (the branch keeper, the outcome reads) only uses what the
+  steps a person waits for leave over in the window.
+
+`following` are the floors of the next window from its start: the operations held to the reset go on all at once, before
+a daemon's next report brings the new window's view.
+
+**The alarm** (`low`): less than `LOW_SHARE` (30 %) of the limit is left while the reset is more than `LOW_BEFORE_S`
+(15 minutes) away. A hold of a read or a write in the last `HELD_S` (`View.person_held`) is the hard alarm: a person
+waited.
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass, field
+
+LANES = ("write", "read", "background")
+PERSON_LANES = ("write", "read")
+BACKGROUND_SHARE = 0.4
+WRITE_RESERVE_SHARE = 0.15
+WRITE_RESERVE_END_SHARE = 0.05
+LOW_SHARE = 0.3
+LOW_BEFORE_S = 900.0
+FRESH_S = 120.0
+"""How long a daemon's newest word counts for the view (a daemon that stopped reporting drops out)."""
+VALID_FOR_S = 60
+"""How long a daemon goes by a view of the hub; without a newer one it goes by GitHub's word to it alone."""
+NEXT_S = 10
+"""The period of a daemon's reports."""
+RATE_S = 3600.0
+"""The time over which the rates of the lanes are measured: a whole window, so the operations held to a reset and
+sent all at once count as the demand they are, without making a short burst the rate of the hour."""
+HELD_S = 900.0
+"""The time over which holds are shown and alarmed."""
+BUCKET_S = 60.0
+"""The counts are added up per minute."""
+HOUR_S = 3600.0
+
+
+@dataclass(frozen=True)
+class Word:
+    """A daemon's newest word on one budget: GitHub's limit, remaining and reset as of its last answer, received by
+    the hub at `at` (Unix seconds of the hub's clock)."""
+
+    device: str
+    at: float
+    limit: int
+    remaining: int
+    reset: float
+
+
+@dataclass(frozen=True)
+class Count:
+    """What every daemon counted, held and held longest per lane in the minute that starts at `at`."""
+
+    at: float
+    counted: Mapping[str, int] = field(default_factory=dict)
+    held: Mapping[str, int] = field(default_factory=dict)
+    longest: Mapping[str, float] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class View:
+    """The merged view of one identity and resource (module docstring)."""
+
+    identity: str
+    resource: str
+    limit: int
+    remaining: int
+    reset: float
+    sessions: int
+    devices: int
+    rates: dict[str, float]
+    floors: dict[str, int]
+    following: dict[str, int]
+    low: bool
+    held: dict[str, int]
+    longest: dict[str, float]
+
+    @property
+    def person_held(self) -> bool:
+        """A read or a write was held in the last `HELD_S`: the hard alarm."""
+        return any(self.held.get(lane, 0) > 0 for lane in PERSON_LANES)
+
+    def answer(self) -> dict[str, object]:
+        """The view as the device route answers it (`contracts/api/device-github-budgets.response.json`)."""
+        return {
+            "identity": self.identity,
+            "resource": self.resource,
+            "limit": self.limit,
+            "remaining": self.remaining,
+            "reset": int(self.reset),
+            "sessions": self.sessions,
+            "floors": dict(self.floors),
+            "following": dict(self.following),
+            "low": self.low,
+        }
+
+
+def floors(limit: int, reset: float, rates: Mapping[str, float], now: float) -> dict[str, int]:
+    """The floors of the read and the background lane (module docstring)."""
+    left = min(max(reset - now, 0.0) / HOUR_S, 1.0)
+    margin = WRITE_RESERVE_END_SHARE + (WRITE_RESERVE_SHARE - WRITE_RESERVE_END_SHARE) * left
+    read = math.ceil(limit * margin) + math.ceil(rates.get("write", 0.0) * left)
+    background = max(math.ceil(limit * BACKGROUND_SHARE), read + math.ceil(rates.get("read", 0.0) * left))
+    return {"read": read, "background": background}
+
+
+def low(limit: int, remaining: int, reset: float, now: float) -> bool:
+    """The alarm of a budget that runs low early in its window (module docstring)."""
+    return remaining < limit * LOW_SHARE and reset - now > LOW_BEFORE_S
+
+
+def rates(counts: Sequence[Count], now: float) -> dict[str, float]:
+    """The requests per hour of each lane in the last `RATE_S`, over the time the counts cover (at least a minute)."""
+    recent = [item for item in counts if 0 <= now - item.at < RATE_S]
+    span = min(max(now - min((item.at for item in recent), default=now), BUCKET_S), RATE_S)
+    return {lane: sum(item.counted.get(lane, 0) for item in recent) * HOUR_S / span for lane in LANES}
+
+
+def merge(
+    identity: str, resource: str, words: Sequence[Word], counts: Sequence[Count], *, sessions: int, now: float
+) -> View | None:
+    """The view of one identity and resource (module docstring) from the daemons' newest words and the counts of the
+    last `max(RATE_S, HELD_S)`; None while no daemon named a window that has not ended within `FRESH_S`."""
+    current = [item for item in words if 0 <= now - item.at <= FRESH_S and item.reset > now and item.limit > 0]
+    if not current:
+        return None
+    reset = min(item.reset for item in current)
+    window = [item for item in current if item.reset == reset]
+    limit = max(item.limit for item in window)
+    remaining = min(item.remaining for item in window)
+    measured = rates(counts, now)
+    shown = [item for item in counts if 0 <= now - item.at < HELD_S]
+    held = {lane: sum(item.held.get(lane, 0) for item in shown) for lane in LANES}
+    longest = {lane: max((float(item.longest.get(lane, 0.0)) for item in shown), default=0.0) for lane in LANES}
+    return View(
+        identity=identity,
+        resource=resource,
+        limit=limit,
+        remaining=remaining,
+        reset=reset,
+        sessions=sessions,
+        devices=len({item.device for item in current}),
+        rates=measured,
+        floors=floors(limit, reset, measured, now),
+        following=floors(limit, reset + HOUR_S, measured, reset),
+        low=low(limit, remaining, reset, now),
+        held=held,
+        longest=longest,
+    )

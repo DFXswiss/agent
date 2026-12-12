@@ -7,8 +7,9 @@ is never asked twice, and tells the pipeline how long a step has to wait.
 
 **Budgets** (`Budget`, one per account and resource in `client.RateGate`): limit, remaining and reset as GitHub's last
 answer of that resource named them (`x-ratelimit-limit`, `-remaining`, `-reset`, `-resource`), and `blocked_until` while
-the resource is used up. A budget is `low` below `RESERVE_SHARE` (30 % since ADR-798, 20 % before) of its limit:
-background work (the branch keeper) waits then, so steps a person waits for keep the rest.
+the resource is used up. A budget is `low` below the floor of background work (the hub's, else `RESERVE_SHARE`: 40 %
+since ADR-1051, 30 % since ADR-798, 20 % before): background work (the branch keeper) waits then, so steps a person
+waits for keep the rest.
 
 **Meter** (`Meter`, one per daemon): every request by the type of work that made it (`CALLER`: the operation type,
 `keeper` or `outcomes`, else `other`), its endpoint (`endpoint_of`: the path with names, numbers and SHAs replaced, a
@@ -32,19 +33,30 @@ one before reached. What carries over to the next token is what needs no request
 answers, reads on their way and kept archives; GitHub's `ETag` follows the token, so the first conditional read of a
 new token is counted (`200`) and keeps the new `ETag`.
 
-**Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
-has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a
-GraphQL mutation, not the mint of an App token: a step that began writing finishes), `background` (the types of work
-of `BACKGROUND_KINDS`: nobody waits for them at the moment) or `read` (a step a person waits for). Writes always go.
-Background work never uses the last `RESERVE_SHARE` (30 %) of the budget, reads never the last `FLOOR_READ` (5 %),
-which is left to writes. Below
+**Budget scheduler** (ADR-798 section 3, ADR-1051 section 3, `Budget.hold`, asked by the client before every
+request): every request has a lane - `write` (every write method, every request of an operation type that writes,
+`WRITE_KINDS`, and every further request of a step that sent a write to a repository or a GraphQL mutation, not the
+mint of an App token: a step that began writing finishes), `background` (the types of work of `BACKGROUND_KINDS`:
+nobody waits for them at the moment) or `read` (a step a person waits for). Writes always go, and a write is sent once
+even while this daemon's rate gate is closed (`client.GitHubClient._gate_wait`): GitHub, not a daemon's possibly old
+word, refuses it. Reads and background work wait below their floor (`Budget.floors`): the hub's while its shared view
+holds, else `FLOOR_READ` (15 %, the write reserve) and `RESERVE_SHARE` (40 %) of the limit. Below
 `FAIR_FROM` (50 %), and only while the budget is used faster than its window passes (`Budget.behind`: less of it left
 than of the hour), a session that spent more than its even part of the window (`Budget.fair`: the limit without the
-last 5 %, split between the sessions that spent a request of their own in it - background work done for a session is
-not counted) waits, so one busy session cannot use up what the others need, and nobody waits while the budget lasts to
-the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair share: until the budget is
-on pace again) and writes them into the step's note:
-the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
+write reserve, split between the sessions of every daemon that spent a request of their own in it - background work
+done for a session is not counted) waits, so one busy session cannot use up what the others need, and nobody waits
+while the budget lasts to the reset. A held request fails `rate_limited` with the seconds to the reset (for the fair
+share: until the budget is on pace again), counts as a hold of its lane (`Budget.waited`) and writes them into the
+step's note: the pipeline holds or waits the step and goes on by itself at the reset, the keeper skips its round.
+
+**Shared view** (ADR-1051 section 2, `Shared`, `github.budgets`): every central executor counts against the same
+budget of an identity, but each daemon sees only GitHub's answers to its own requests. Each daemon reports its budgets
+to the hub every few seconds (limit, remaining, reset, the counted requests, holds and sessions); the hub merges the
+reports of all daemons into one view per identity and resource - the lowest remaining and the earliest reset win, the
+sessions of all daemons count for the fair share - and answers it with the floors it decided for each lane. The
+scheduler goes by the lower of GitHub's last word and that view (`Budget.current`). Without a view that holds - the
+hub out of reach, an organization's own device - the daemon goes by its own word and the floors above: nothing waits
+for the hub.
 
 **Fresh answers** (ADR-798 section 4, `fresh_for`): a kept answer of the repository itself (`GET /repos/{r}`, every
 pre-check reads it; GitHub changes it with every push to any branch, so in an active repository its `ETag` hardly ever
@@ -79,10 +91,12 @@ from typing import Any
 
 from agent_runner.github import gitobj
 
-RESERVE_SHARE = 0.3
-"""Below this share of its limit a budget is `low`: background work waits (ADR-798 section 3)."""
-FLOOR_READ = 0.05
-"""Below this share reads a person waits for wait too; the rest belongs to writes (ADR-798 section 3)."""
+RESERVE_SHARE = 0.4
+"""Below this share of its limit a budget is `low`: background work waits (ADR-798 section 3; 40 % since ADR-1051).
+The hub's shared view names its own floors (`Shared.floors`); this share is the floor while the daemon has none."""
+FLOOR_READ = 0.15
+"""Below this share reads a person waits for wait too; the rest belongs to writes (ADR-798 section 3; 15 %, the write
+reserve of ADR-1051, while the daemon has no shared view of the hub)."""
 FAIR_FROM = 0.5
 """Below this share, while the budget is behind its window, a session that spent more than its even part of the window
 waits (`Budget.fair`, `Budget.behind`)."""
@@ -95,6 +109,25 @@ WRITES = frozenset({"POST", "PATCH", "PUT", "DELETE"})
 BACKGROUND_KINDS = frozenset({"keeper", "outcomes"})
 """Types of work nobody waits for at the moment (`CALLER`): the branch keeper with the conflict watch and the
 moved-target check, and the reads of the pull requests' outcome."""
+WRITE_KINDS = frozenset(
+    {
+        "github.comment",
+        "github.commit",
+        "github.create_branch",
+        "github.create_issue",
+        "github.create_pull_request",
+        "github.merge",
+        "github.merge_base",
+        "github.push",
+        "github.rebase",
+        "github.rerun",
+        "github.update_issue",
+        "github.update_pull_request",
+    }
+)
+"""Operation types that write to GitHub (ADR-1051 section 3): every request of theirs is in the write lane from the
+first one, so a comment's guard reads or a push's pre-check reads never hold the write a person waits for."""
+LANES = ("write", "read", "background")
 UNFRESH_KINDS = frozenset({"github.merge"})
 """Types whose reads always ask GitHub (`fresh_for`): the gates of a merge read the checks as they are now."""
 FRESH_REPO_S = 300.0
@@ -187,10 +220,11 @@ def installation_key(app_id: int, installation: int, repository: str | None, per
 def lane_of(method: str, kind: str) -> str:
     """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method and for every
     request of a step that already sent a write to a repository or a GraphQL mutation (`Note.wrote`, set by the client;
-    the verification reads after a push, for example - not after the mint of an App token),
-    `background` for the work of `BACKGROUND_KINDS`, else `read` (a step a person waits for)."""
+    the verification reads after a push, for example - not after the mint of an App token) and for every request of
+    an operation type of `WRITE_KINDS` (ADR-1051), `background` for the work of `BACKGROUND_KINDS`, else `read` (a
+    step a person waits for)."""
     note = NOTE.get()
-    if method.upper() in WRITES or (note is not None and note.wrote):
+    if method.upper() in WRITES or kind in WRITE_KINDS or (note is not None and note.wrote):
         return "write"
     return "background" if kind in BACKGROUND_KINDS else "read"
 
@@ -238,9 +272,33 @@ def keeps(path: str, raw: bytes) -> bool:
 
 
 @dataclass
+class Shared:
+    """The hub's view of one budget across every daemon of its identity (module docstring, "Shared view"; ADR-1051
+    section 2): GitHub's `limit`, the lowest `remaining` and the earliest `reset` any daemon reported for the current
+    window, the `sessions` of all daemons that spent a request of their own in it, the remaining below which each lane
+    waits (`floors`, `read` and `background`; a write never waits) and the floors of the window that follows the reset
+    (`following`: held operations go on at the reset, all at once, before the next view arrives), whether the hub
+    raised the low alarm (`low`), and the wall-clock time until which the view holds (`until`: the hub's `valid_for`
+    after the answer arrived). `spent` is what this daemon counted since the view arrived: it is taken from
+    `remaining`."""
+
+    limit: int
+    remaining: int
+    reset: float
+    sessions: int
+    floors: dict[str, int]
+    low: bool
+    until: float
+    following: dict[str, int] = field(default_factory=dict)
+    spent: int = 0
+
+
+@dataclass
 class Budget:
-    """GitHub's last word on one resource of one account (module docstring), and the counted requests of each session
-    in the window that ends at `window` (`spent`, for the fair share)."""
+    """GitHub's last word on one resource of one account (module docstring), the counted requests of each session
+    in the window that ends at `window` (`spent`, for the fair share) and the hub's view of the budget across every
+    daemon (`shared`). `seen` is the wall-clock time of GitHub's last word; `counted`, `held` and `longest` are the
+    counted requests, the holds and the longest hold per lane since the last report to the hub (`drained`)."""
 
     limit: int | None = None
     remaining: int | None = None
@@ -248,22 +306,59 @@ class Budget:
     blocked_until: float = 0.0
     window: float | None = None
     spent: dict[str, int] = field(default_factory=dict)
+    shared: Shared | None = None
+    seen: float | None = None
+    counted: dict[str, int] = field(default_factory=dict)
+    held: dict[str, int] = field(default_factory=dict)
+    longest: dict[str, float] = field(default_factory=dict)
+
+    def view(self, now: float) -> Shared | None:
+        """The hub's view while it holds (`Shared.until`) and its window has not ended; None otherwise - the daemon
+        then goes by GitHub's last word alone (ADR-1051: a hub out of reach never blocks a request)."""
+        found = self.shared
+        return found if found is not None and found.until > now and found.reset > now else None
+
+    def current(self, now: float) -> tuple[int, int, float | None] | None:
+        """`(limit, remaining, reset)` the scheduler goes by: GitHub's last word to this daemon while its window has
+        not ended, and the hub's view while it holds - the lower remaining and the earlier reset of the two win, the
+        hub's remaining less what this daemon counted since. None while neither names a budget (the quota is full)."""
+        local: tuple[int, int, float | None] | None = None
+        limit, remaining, reset = self.limit, self.remaining, self.reset
+        if limit is not None and remaining is not None and limit > 0 and (reset is None or reset > now):
+            local = (limit, remaining, reset)
+        found = self.view(now)
+        if found is None or found.limit <= 0:
+            return local
+        remaining = max(found.remaining - found.spent, 0)
+        if local is None:
+            return (found.limit, remaining, found.reset)
+        reset = found.reset if local[2] is None else min(local[2], found.reset)
+        return (local[0], min(local[1], remaining), reset)
 
     def share(self, now: float) -> float | None:
-        """The share of the limit that is left, None while GitHub named none or once the window it named has ended
-        (the quota is full again then)."""
-        if self.limit is None or self.remaining is None or self.limit <= 0:
-            return None
-        if self.reset is not None and self.reset <= now:
-            return None
-        return self.remaining / self.limit
+        """The share of the limit that is left (`current`), None while GitHub named none or once the window it named
+        has ended (the quota is full again then)."""
+        found = self.current(now)
+        return None if found is None else found[1] / found[0]
+
+    def floors(self, limit: int, now: float) -> dict[str, float]:
+        """The remaining below which a read and background work wait: the hub's (`Shared.floors`) while its view
+        holds, the hub's floors of the following window (`Shared.following`) once its reset passed while the view
+        still holds, else `FLOOR_READ` and `RESERVE_SHARE` of the limit."""
+        found = self.shared
+        named: dict[str, int] | None = None
+        if found is not None and found.until > now:
+            named = found.floors if found.reset > now else (found.following or None)
+        if named is not None:
+            return {"read": float(named.get("read", 0)), "background": float(named.get("background", 0))}
+        return {"read": limit * FLOOR_READ, "background": limit * RESERVE_SHARE}
 
     def low(self, now: float) -> bool:
-        """Below the reserve, or used up until a time that has not passed."""
+        """Below the floor of background work, or used up until a time that has not passed."""
         if self.blocked_until > now:
             return True
-        share = self.share(now)
-        return share is not None and share < RESERVE_SHARE
+        found = self.current(now)
+        return found is not None and found[1] < self.floors(found[0], now)["background"]
 
     def opened(self, reset: float | None) -> None:
         """GitHub named the window that ends at `reset`: a new window starts with nothing spent."""
@@ -271,44 +366,66 @@ class Budget:
             self.window = reset
             self.spent.clear()
 
-    def spend(self, kind: str, session: str | None) -> None:
-        """One counted request of `session` in the current window; background work done for a session (`keeper`,
-        `outcomes`) is not the session's own and is not counted for its fair share."""
+    def spend(self, kind: str, session: str | None, lane: str = "read") -> None:
+        """One counted request of `lane` and `session` in the current window: counted for the next report and taken
+        from the hub's view; background work done for a session (`keeper`, `outcomes`) is not the session's own and
+        is not counted for its fair share."""
+        self.counted[lane] = self.counted.get(lane, 0) + 1
+        if self.shared is not None:
+            self.shared.spent += 1
         if session is not None and kind not in BACKGROUND_KINDS:
             self.spent[session] = self.spent.get(session, 0) + 1
 
+    def waited(self, lane: str, seconds: float) -> None:
+        """A request of `lane` was held for `seconds` (by the scheduler or GitHub's own 0), for the next report."""
+        self.held[lane] = self.held.get(lane, 0) + 1
+        self.longest[lane] = max(self.longest.get(lane, 0.0), seconds)
+
+    def drained(self) -> tuple[dict[str, int], dict[str, int], dict[str, float]]:
+        """The counted requests, holds and longest holds per lane since the last report; they start again at 0."""
+        found = (self.counted, self.held, self.longest)
+        self.counted, self.held, self.longest = {}, {}, {}
+        return found
+
     def left(self, now: float) -> float:
-        """The share of the window that is left (`WINDOW_S`; the whole window while GitHub named no reset)."""
-        return 1.0 if self.reset is None else (self.reset - now) / WINDOW_S
+        """The share of the window that is left (`WINDOW_S`; the whole window while no reset is named)."""
+        found = self.current(now)
+        reset = self.reset if found is None else found[2]
+        return 1.0 if reset is None else (reset - now) / WINDOW_S
 
     def behind(self, share: float, now: float) -> bool:
         """The budget is used faster than its window passes: less of it is left than of the window (`left`), so at
         this pace it ends before the reset."""
         return share < self.left(now)
 
-    def fair(self) -> float:
-        """A session's even part of the window: the limit without the last `FLOOR_READ`, split between the sessions
-        that spent a request in it."""
-        return (self.limit or 0) * (1 - FLOOR_READ) / max(len(self.spent), 1)
+    def fair(self, now: float | None = None) -> float:
+        """A session's even part of the window: the limit without the write reserve `FLOOR_READ`, split between the
+        sessions that spent a request in it - on every daemon while the hub's view holds (`Shared.sessions`)."""
+        found = None if now is None else self.view(now)
+        sessions = max(len(self.spent), 0 if found is None else found.sessions)
+        return (self.limit or (0 if found is None else found.limit)) * (1 - FLOOR_READ) / max(sessions, 1)
 
     def hold(self, lane: str, session: str | None, now: float) -> float | None:
         """How many seconds a request of `lane` and `session` waits (None: it goes now; module docstring, "Budget
-        scheduler"): a write never; background work below `RESERVE_SHARE`; a read below `FLOOR_READ`, and below
+        scheduler"): a write never; background work below its floor; a read below its floor (`floors`), and below
         `FAIR_FROM` while the budget is `behind` its window and its session spent more than its even part (`fair`).
-        The wait ends at the reset GitHub named; the fair share's wait ends earlier, once the window has passed as far
-        as the budget (it is no longer `behind` then, whatever the session spent). A budget that is used up is the
-        rate gate's (`blocked_until`: it waits a reset up to a minute away)."""
+        The wait ends at the reset; the fair share's wait ends earlier, once the window has passed as far as the
+        budget (it is no longer `behind` then, whatever the session spent). A budget that is used up is the rate
+        gate's (`blocked_until`: it waits a reset up to a minute away)."""
         if lane == "write" or self.blocked_until > now:
             return None
-        share = self.share(now)
-        if share is None:
+        found = self.current(now)
+        if found is None:
             return None
-        wait = DEFAULT_WAIT_S if self.reset is None else self.reset - now
+        limit, remaining, reset = found
+        wait = DEFAULT_WAIT_S if reset is None else reset - now
+        floors = self.floors(limit, now)
         if lane == "background":
-            return wait if share < RESERVE_SHARE else None
-        if share < FLOOR_READ:
+            return wait if remaining < floors["background"] else None
+        if remaining < floors["read"]:
             return wait
-        over = session is not None and self.spent.get(session, 0) > self.fair()
+        share = remaining / limit
+        over = session is not None and self.spent.get(session, 0) > self.fair(now)
         if share < FAIR_FROM and over and self.behind(share, now):
             return min(wait, (self.left(now) - share) * WINDOW_S)  # Review 2: on pace again, the session goes on
         return None
