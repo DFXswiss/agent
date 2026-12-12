@@ -2600,8 +2600,9 @@ and no valid certificate names this installation, the `quota` task does not writ
 (at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`. The hub's
 answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
 stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
-… reason=handed_over_<outcome>`); the hub says so only once a copy ended the renewal or every copy was refused, never
-while one copy is refused and another still open. No confirmed executor, a refusal or a transport error: the row stays, the log says
+… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
+executor's newer certification - is still open it is `confirmed: false` and the row stays. No confirmed executor, a refusal or a transport error: the row stays, the log says
 so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again. The device never writes a
 renewal the hub did not hand back to it.
 

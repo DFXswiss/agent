@@ -503,6 +503,44 @@ def test_a_taken_hand_over_keeps_its_outcome_until_it_is_confirmed(store_dsn: st
     run(store_dsn, body)
 
 
+def test_a_taken_hand_over_another_executor_closed_is_forgotten(store_dsn: str) -> None:
+    """Review 1 of PR 1028 at de5239d: a hand-over this executor took is closed by another executor (`written` closes
+    every copy) and leaves `central.renewals` before this one confirmed it. It is forgotten, so a later hand-over of the
+    same record is taken and confirmed - it does not wait for the closed one until the daemon restarts."""
+
+    async def body(rig: Rig) -> None:
+        record = rig.records.add(login(), owner=ALICE)
+        first = entry(rig, record, renewed(rig, record), handover="01930000-0000-7000-8000-0000000002e1")
+        polls = rig.poller()
+        await polls.tick(central(rig.env, DEVICE, renewals=[first]), NOW)  # taken and written (version 2)
+        memory = handed.memory_for(rig.env.context)
+        assert memory.taken == {first["handover_id"]: record}
+        # another executor closed it meanwhile: the hub lists only a later hand-over of the same record
+        later = entry(
+            rig,
+            record,
+            renewed(rig, record, base_version=2),
+            handover="01930000-0000-7000-8000-0000000002e2",
+            base_version=2,
+        )
+        desired = central(rig.env, DEVICE, renewals=[later])
+        await polls.tick(desired, NOW + 30)
+        assert memory.taken == {}
+        assert renewal.watched(rig.env.context) == {}
+        assert f"runner.central take_closed handover={first['handover_id']} id={record}" in rig.lines()
+        await polls.tick(desired, NOW + 60)  # taken and written (version 3)
+        await polls.tick(desired, NOW + 90)  # confirmed
+        assert rig.hub.confirms == [{"handover_id": later["handover_id"], "outcome": "written"}]
+        assert rig.records.served[record].record["header"]["version"] == 3
+        assert (memory.taken, renewal.watched(rig.env.context)) == ({}, {})
+        # a list out of form forgets nothing
+        memory.taken["01930000-0000-7000-8000-0000000002e3"] = record
+        await handed.take(rig.env.context, central(rig.env, DEVICE, renewals="x"))
+        assert memory.taken == {"01930000-0000-7000-8000-0000000002e3": record}
+
+    run(store_dsn, body)
+
+
 def test_a_record_this_executor_is_writing_is_taken_after_that_write(store_dsn: str) -> None:
     async def body(rig: Rig) -> None:
         record = await rig.pending()  # this executor's own renewal of the record, not yet written

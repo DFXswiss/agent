@@ -578,8 +578,9 @@ path is removed only after every running session moved over by itself.
    `20261211140635_renewal_handover`), the executor takes it as its own pending renewal, writes it and confirms how it
    ended (`written`, `gone`, `superseded`, `refused`), and the runner device deletes its row only then; `refused`
    closes only that executor's copy and is given only once the executor's verified platform log reached the hub's
-   head (a sender certified again with new keys, ADR-471, waits instead), and the runner device keeps its row while
-   another copy is open. **Not yet,
+   head (a sender certified again with new keys, ADR-471, waits instead); the runner device is told `refused` once the
+   newest copy of every executor is `refused`, and keeps its row while one copy is refused and another - of another
+   executor or of the same executor's newer certification - is still open. **Not yet,
    and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
    the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
    check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices

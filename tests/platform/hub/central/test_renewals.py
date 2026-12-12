@@ -382,7 +382,8 @@ def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all
 def test_a_refusal_closes_only_the_refusing_executors_copy(desk: Desk, pair: tuple[Actor, Actor]) -> None:
     """Review 1 of PR 1028: one executor whose copy does not open (its platform log behind, a broken seal) must not
     close the copy another executor can still write, and the sender keeps its row - the only copy of the provider's new
-    refresh token - while one is open. Only when every copy is refused is the sender told `refused`."""
+    refresh token - while one is open. Only once the newest copy of every executor is refused is the sender told
+    `refused`."""
     runner, executor = pair
     writer = desk.scene.writer
     record = further(desk, writer)

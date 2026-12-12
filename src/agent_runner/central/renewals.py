@@ -13,9 +13,10 @@ with `POST /v1/device/renewal-handovers`. The hub answers what happens to it:
 - `handed: false` - the owner is not measured centrally (or the record is gone): this device writes the renewal itself,
   as before (`hand` answers False);
 - `handed: true` - a central executor writes it; this device keeps its row and asks again with the next tick;
-- `confirmed: true` - a central executor confirmed it with `outcome` (`written`, `gone`, `superseded`), or every
-  executor it was sealed to refused its copy (`refused`): this device deletes its row. While one copy is refused and
-  another is still open, the hub answers `confirmed: false` and the row stays (`agent_hub.central.renewals`).
+- `confirmed: true` - an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is
+  `refused` (that `outcome`): this device deletes its row. While one copy is refused and another - of another executor
+  or of the same executor's newer certification - is still open, the hub answers `confirmed: false` and the row stays
+  (`agent_hub.central.renewals`).
 
 A refusal, a transport error or no confirmed central executor leaves the row as it is, says so in the log
 (`runner.central`) and is tried again with the next tick: this device never writes a renewal the hub did not hand
@@ -33,7 +34,9 @@ not know its sender yet (`sender_unknown`), and while that log is behind the hub
 `behind`) when the sender's certification it knows is decertified or does not verify the signature (`log_behind`): the
 sender may be certified again with new keys in the entries it does not have yet (ADR-471). Only at the hub's head is
 such a hand-over refused. A record this device is itself writing a renewal for, or of which it took another
-hand-over that is not confirmed yet, is taken after that one ended.
+hand-over that is not confirmed yet, is taken after that one ended. A taken hand-over the hub no longer lists (another
+executor closed every copy with its outcome) is forgotten (`take_closed`), so the next hand-over of its record does
+not wait for it.
 
 The tokens stay inside the sealed records, which only open under the owner's `CK`; nothing of a hand-over is logged
 but IDs and codes.
@@ -313,3 +316,14 @@ async def take(context: Any, desired: Mapping[str, Any] | None) -> None:
         seen.add(found.handover)
         await _take_one(context, memory, found, late)
     memory.done &= seen  # the hub lists a confirmed hand-over no more: nothing to remember
+    if isinstance(listed, list):
+        # a taken hand-over the hub lists no more was closed by another executor (`written`, `gone`
+        # and `superseded` close every copy): nothing is left to confirm here, and a later hand-over
+        # of its record must not wait for it; a pending row of the record that is still being
+        # written here holds the next one back by itself (`waiting`)
+        ended = renewal.watched(context)
+        for handover, subscription in list(memory.taken.items()):
+            if handover not in seen:
+                del memory.taken[handover]
+                ended.pop(subscription, None)
+                _line(context, f"take_closed handover={handover} id={subscription}")

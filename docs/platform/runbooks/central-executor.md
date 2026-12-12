@@ -111,7 +111,8 @@ device yet; `reason=log_behind`: its platform log is behind the hub's head and d
 signature yet (for example a sender certified again with new keys, ADR-471) - both resolve with its next reconcile.
 `outcome=refused`: at the hub's platform-log head the hand-over did not verify or open on that executor (a
 decertified sender, a broken seal). The hub closes only that executor's copy; the sender keeps its row while another
-executor's copy is open. Only when every executor refused it does the sender drop its row
+copy - of another executor or of the same executor's newer certification - is still open. Only once the newest copy
+of every executor is refused does the sender drop its row
 (`reason=handed_over_refused`), and that subscription needs a new login
 ([subscription-relogin.md](subscription-relogin.md)) - report such a case, it is not expected.
 
