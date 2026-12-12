@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-monitor-wake-put.request.json",
+  "title": "PUT /v1/device/tasks/{task}/monitor/wakes/{wake} request",
+  "description": "The device delivered the wake to the task's session (ADR-940 section 4); a repeat changes nothing.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

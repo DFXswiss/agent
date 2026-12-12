@@ -59,10 +59,11 @@ their vectors: [key model](../key-model.md)** (§11).
 | Per-event key `k_event` | 32 B | HKDF per event | transient | never |
 | Dedupe key `dk_e` | 32 B | HKDF from `WK_e` | runner | never; tags only |
 | Runner storage key | 32 B | HKDF from device seed | runner memory | never |
+| Guest boot key **(new, ADR-538 §3, step P3)** | X25519 | the guest's control process, at each of its starts | the memory of that process only (§4.15b); its public key with the runner (`runner.session.boot_key`) | never |
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §3 and §4a (rule [E-62](../KONZEPT.md#e-62)): two keys
-> are added - the guest's **boot key** (X25519, created in the guest's memory per boot, its public half reported to the
-> runner; step P3) and a **session key** per session (created by the central executor, sealed to the boot key; step
+> are added - the guest's **boot key** (built with step P3, §4.15b; nothing is sealed to it yet) and a **session key**
+> per session (created by the central executor, sealed to the boot key; step
 > P7). Where `dk_e` is derived after P7, and who seals and signs the session's events for the readers, is open
 > decision D-538-3 (recommendation: the central executor). The table describes the state built today.
 
@@ -704,6 +705,32 @@ do not stop at an unknown entry type (`agent_hub.crypto.central`):
   A runner device is never named in one; the operator signs it with `agent-hub platform central --device ID` at the
   head of the platform log it verified itself.
 
+### 4.15b Guest boot key **(new, ADR-538 §3, step P3, rule E-62)**
+
+A key pair of the guest of a session VM, so that a central party can seal an item to the guest and the runner, which
+carries it, cannot open it (`agent_guest.bootkey`):
+
+- **Key.** One X25519 key pair, drawn by the guest's control process when it starts and held in the memory of that
+  process only: it is never written to a file, the journal, a log or a socket. A restart of the control process or
+  of the VM draws a new one; an item sealed to the former key cannot be opened any more.
+- **Public key.** The guest names it in every answer of `POST /v1/sessions` as `boot_key`, the 32 bytes as b64u
+  (03-api.md §7.1). The runner keeps what the newest start or resume of a session reported
+  (`runner.session.boot_key`) and opens nothing with it. A guest of a golden before the guest change
+  `ADR-538-P3-boot-key` names none; its sessions keep the former path (ADR-538 §4).
+- **Sealing.** An item for the guest is the single-shot HPKE seal of §1 to that public key, `enc(32) ‖ ct`, with an
+  empty AAD and an `info` that starts with `P` and is named by the format of the item (the session grant of the
+  central model relay and the workspace transfers of ADR-538 §3 and §4 each define theirs with their step). The
+  guest answers a failed open with `hpke_short` (shorter than `enc` and the tag) or `decrypt_failed` (§8).
+- **Library.** The guest's control process loads pyca `cryptography` for it - the wheel pinned in
+  `images/versions.json`, unpacked into `/opt/agent-guest/crypto`, owned by root with no access for group or others
+  ([key model](../key-model.md) KM-37); no other part of the guest loads it, and a control process that cannot load
+  it from that directory - a missing directory, or another copy the interpreter finds first or instead - does not
+  start.
+- **Not authenticated.** HPKE base mode lets anyone seal to the key, and the public key reaches the sender through
+  the runner: a runner whose host is compromised can name a key of its own instead (the residual of ADR-538 §8).
+  What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact
+  that it opens.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client
@@ -1237,6 +1264,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | The Telegram bot of a user's hosted orchestrator (ADR-706): the record's metadata as for every credential, the columns of `hub.telegram_bot_use` beside its row ID `id`, `credential_id` and `owner_id`: `bot_id` (the bot's numeric ID, the token's public prefix), `state` (`unchecked`, `ok`, `token_revoked`, `conflict`, `unreachable`, `mismatch`), `state_at` (when the state was last set), the counters `refused` and `blocked`, `device_id` (the reporting device), `removed_at` (when the record was deleted or replaced by another bot: the row stays, unclaimed, E-66) and `claimed` (the reporting device's `getMe` named the bot with the owner's token: the claim that keeps the bot from other users; the device of an ended newest main session takes no new claim, a held claim stays; a stored mismatch keeps the counters and the `device_id` of the device that counted them; a bot ID alone claims nothing, so naming another person's bot without its token blocks nobody - the remaining window is the time until a device confirmed a claim, and a device that reports `ok` without a check, ADR-706 "Security"); the record ID and version every report of a device names; the `telegram.status` audit detail (the state, the counters, the claim; when a report replaces the counters or the reporting device, the former device and the counters it replaced; for a stored mismatch, the counters it reported (`reported_*`)); the device request kind `telegram.link` (which user asked which device, when). Never the token, the bot's name, a linked account or chat, the link code or its hash (HPKE inside the request) or a text: Telegram texts are sealed `prompt` and session events like every other | one bot per user, the status in the settings |
 | Rights profiles (ADR-094): names of the own profiles of an organization or workgroup, the operation types they allow, their read reach, who changed them and when; the profile snapshot of a task or a child session (name, types, reach); the profile name a subagent request names (`child_profile`) | checks H2b of the hub, the device state, the session tree |
 | Working modes (ADR-098, KOR-75; `hub.task_mode`): the names and catalogue versions of the modes of a task, on or off, who chose them (`chosen_by`), how (`web`, `tool`, `sentence`, `inherited`), the `task.mode` operation and the originating task, who changed them when and why (`person`, `session`, `chooser_left`); the driver state as metadata (step name, counters, times). The quote of a sentence never reaches the hub (sealed in `operation.params`); settings only sealed under the workgroup key (`settings_sealed`) | the device state `task_modes`, the task row, audit `task.mode_on`/`task.mode_off`, revocation when the chooser loses write access |
+| Monitors (ADR-940; `hub.monitor`, `hub.monitor_run`, `hub.monitor_hit`, `hub.monitor_wake`, `hub.monitor_tell`): a monitor's state and reason, interval and the bounds of its brakes, the version of its check, the times of its runs, successes, hits and wakes, the error codes and the number of hits and operations of each run, the hits by their digests and fingerprints (HMAC-SHA-256 under a salt that exists only inside the sealed check, so a guessed key cannot be tested) with their severity, acknowledgement and mute, the cost figures of the UTC day. The check script with its salt (`hub.monitor_check`, with the SHA-256 of the sealed bytes and the size of the script), the result of a run (hits with key, text and data, the note) and the state the check keeps (`hub.monitor_run`) are sealed under the workgroup key on the device; the hub stores the sealed bytes and never opens them | the schedule of the runs, which hits are new, changed or cleared, the wakes, the brakes (degraded, wake cap, cost cap, pause), the monitor of the monitors and their notices (`monitor.alert`) |
 | Support (ADR-096): which users hold the role `support` and the display names the operator set for them, which workgroups are released to support with which access since when and by whom, the first access of a person per release, every read and write of a support person as audit metadata | rights, notifications, the organization's audit |
 | Platform key (ADR-470): the certificates of its epochs (X25519 public key, platform-log `seq`, root signature), which platform device holds a wrap of which epoch and who wrapped it, which user's `CK` epoch is sealed for which platform epoch and by whom; the wraps themselves are HPKE ciphertext | delivery to the platform devices, change notices |
 | Captured tasks as tickets (ADR-107, ADR-455): a task's status, urgency, person (user ID) and topic ID; links between two tasks of one organization (`hub.task_link`: link ID, the two task IDs, the kind `relates`/`blocks`/`duplicates`, who created it and when) and their audit rows on both tasks; which person pinned which task of an organization to the top of the view "Who started whom", when, and when the pin ended (`hub.task_pin`, ADR-715, kept after an unpin by E-66, with the audit rows `task.pin`/`task.unpin`); that a task came from a bulk import (`imported` in its `task.create` row). Titles, descriptions, repositories, topic and label names, custom field definitions and values, labels of a task and saved views stay sealed (`task.meta`, `topic.profile`, `topic.fields`, `task.fields`, `label.profile`, `view.profile`). The query language (ADR-906 §6): with a request of the task list or the counters the hub part of a query – a tree of field names, operators, IDs, codes, numbers, days and function names – and the reader's time zone (`UTC` or the name of a zone of a region of the zone database); the hub keeps of them what it keeps of the other filters of a request. The text of a query, every name in it, the part over sealed values and a saved filter with its name and text stay sealed (`filter.profile`) | filters, counters and order of the dashboard at the hub; links shown on both tasks without a scan; the task history; the order of "Who started whom" in every browser of the person |

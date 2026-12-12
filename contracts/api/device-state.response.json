@@ -1036,6 +1036,119 @@
           ],
           "additionalProperties": false
         },
+        "monitor": {
+          "type": "object",
+          "description": "monitors (ADR-940 sections 3 and 4): the runs the hub ordered for this device and that it has not reported, and the wakes not yet delivered of tasks whose newest live main session is on this device, each oldest first; always sent by a hub of this release, optional in the schema for older hubs",
+          "properties": {
+            "api": {
+              "type": "integer",
+              "minimum": 1,
+              "description": "monitor interface version"
+            },
+            "runs": {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "run_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "session_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "check_version": {
+                    "type": "integer",
+                    "minimum": 1
+                  },
+                  "timeout_s": {
+                    "type": "integer",
+                    "minimum": 30,
+                    "maximum": 120
+                  },
+                  "ordered_at": {
+                    "$ref": "../common.json#/$defs/time"
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "run_id",
+                  "session_id",
+                  "check_version",
+                  "timeout_s",
+                  "ordered_at"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "wakes": {
+              "type": "array",
+              "maxItems": 1000,
+              "items": {
+                "type": "object",
+                "properties": {
+                  "task_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "wake_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "run_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "kind": {
+                    "type": "string",
+                    "enum": [
+                      "hits",
+                      "degraded"
+                    ]
+                  },
+                  "new": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 50
+                  },
+                  "changed": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 50
+                  },
+                  "cleared": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 50
+                  }
+                },
+                "required": [
+                  "task_id",
+                  "wake_id",
+                  "run_id",
+                  "kind",
+                  "new",
+                  "changed",
+                  "cleared"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "required": [
+            "api",
+            "runs",
+            "wakes"
+          ],
+          "additionalProperties": false
+        },
         "platform_join": {
           "type": "array",
           "description": "ADR-471 (E-50): the organizations with platform access a certified platform device may still join by itself (POST /v1/device/platform-join), oldest first, each with the head its entry must extend and the platform_seq of the device's valid certification; left out while there is none",

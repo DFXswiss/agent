@@ -731,6 +731,21 @@ pull request from a fork and a change of the merge rules themselves (workflows, 
 request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
 give. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
 
+## Working mode: monitor
+
+Your task is a monitor (ADR-940): a check runs on the platform's schedule without you, and you are woken only when it
+finds something new.
+
+1. Write the check once, for example `monitor/check.py`, and publish it with the operation `monitor.set_check`. It
+   reads its input as JSON on stdin, queries only through `dfx.debug` and `loki.query` on its socket, keeps what it
+   must remember in `state` and prints one JSON object with its `hits` (key, severity, text, data). Never loop, sleep
+   or wait in your session for the next run: the platform runs it.
+2. When the platform wakes you, the prompt names the run and its new, changed and cleared hits. Read the data with
+   `monitor.result` and analyse with `dfx.debug` and `loki.query` as needed. Report each new or changed hit once: end
+   with `result: ❗ …` when the user must act or know at once. Report each cleared hit once without ❗.
+3. A false alarm or a failed check: fix the check and publish the next version. A hit the user wants silenced:
+   `monitor.mute`. Then end your turn; the platform wakes you again.
+
 ## Process analysis
 
 When the context of this session says that it is the process analysis of its task, you analyse how this workgroup
