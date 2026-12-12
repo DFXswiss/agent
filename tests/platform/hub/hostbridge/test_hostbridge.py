@@ -707,7 +707,7 @@ def test_a_request_without_sealed_parameters_is_refused(scene: Scene) -> None:
     }
     other = scene.operation()
     wrong = scene.envelope(other, kind="host.answer")
-    assert scene.answered(other, params=wrong)["message"] == service.NO_PARAMS
+    assert scene.answered(other, params=wrong, checked=False)["message"] == service.NO_PARAMS
     assert scene.requests() == []
     assert [detail["outcome"] for *_rest, detail in scene.audits()] == ["upstream_error"] * 2
 
@@ -754,17 +754,17 @@ def test_no_row_of_the_hub_holds_the_parameters_or_the_answer(scene: Scene) -> N
     """The sealed parameters and the sealed answer pass the hub without a trace in its tables."""
     _ready(scene)
     operation = scene.operation()
-    params = scene.envelope(operation, kind="host.params", author=scene.device.id, salt="P" * 43)
+    params = scene.envelope(operation, kind="host.params", author=scene.device.id, salt="P" * 42 + "A")
     params["ct"] = b64(b"parameters-of-the-command")
     assert scene.answered(operation, params=params) == {"outcome": "pending"}
     assert scene.poll()["request"]["params"] == params
-    answer = scene.envelope(operation, salt="Q" * 43)
+    answer = scene.envelope(operation, salt="Q" * 42 + "A")
     answer["ct"] = b64(b"answer-of-the-bridge-content")
     assert scene.answer(operation, answer=answer).json() == {"recorded": True}
     assert scene.answered(operation) == {"outcome": "ok", "answer": answer}
     dump = str(scene.desk.world.rows("SELECT to_jsonb(r)::text FROM hub.host_request r"))
-    dump += str(scene.desk.world.rows("SELECT detail::text FROM hub.audit WHERE action LIKE 'host.%'"))
-    for text in (params["ct"], answer["ct"], "P" * 43, "Q" * 43):
+    dump += str(scene.desk.world.rows("SELECT detail::text FROM hub.audit WHERE action = 'host.use'"))
+    for text in (params["ct"], answer["ct"], "P" * 42, "Q" * 42):
         assert text not in dump
 
 

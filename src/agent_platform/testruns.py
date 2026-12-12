@@ -200,7 +200,8 @@ def run_show(account: Account, run: str, session: str | None, task: str | None) 
     if pair is None:
         raise PlatformError("not_found", run_id=run)
     event, body = pair
-    row = _row(event, body, tuple(body) if jobs else tuple(RUN_SHAPE))
+    # every field the verified body holds: a run's `tail` only in an event written before 2026-12-12
+    row = _row(event, body, tuple(body))
     memory = run_memory(account, run) if row["state"] != "running" else None
     return {"task_id": found.task, "job" if jobs else "run": row, "memory": memory, **_counts(found)}
 

@@ -377,7 +377,14 @@ def test_the_result_must_fit_the_contract(op_type: str, result: Any, fits: bool)
 def test_the_executors_and_their_types() -> None:
     assert {"host.exec": request, "host.file": request} == executors.EXECUTORS
     source = inspect.getsource(executors)
-    assert 'params"' not in source  # the parameters never go to the hub
+    # the parameters go to the hub only sealed by the device (owner decision of 2026-12-12), never in plaintext
+    sent = [line.strip() for line in source.splitlines() if 'params"' in line]
+    assert sent == [
+        'PARAMS_KIND = "host.params"',
+        'body={"operation_id": op.id, "type": op.type, "params": dict(op.params)},',
+        '"params": await sealed_params(ctx, sync),',
+        'body.pop("params", None)  # the hub holds them from the first ask on',
+    ]
     assert "retryable=True" not in source
 
 

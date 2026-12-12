@@ -766,6 +766,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "too_large",
                         "failed",
                         "hub_error",
+                        "upstream_error",
+                        "outdated",
+                        "params_lost",
                     ],
                 }
             ],
