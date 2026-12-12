@@ -11,10 +11,11 @@
 # lands on exactly that commit, where auto-merge and branch protection find it. Every push to develop, staging and
 # main runs it. The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its
 # head is the tip of develop or staging, whose push run checks exactly that commit, so the required check `check` of
-# that push run is the release pull request's (auto-merge reads the runs of the head's commit, whatever their event,
-# and a check run belongs to the commit). A pull request into staging or main that is no release pull request gets no
-# run of its own (never a skipped `check`): `release source branch` fails it and blocks it. A newer commit on a branch
-# cancels a dispatched run at once (the job `platform-pr-check` of ci-cancel.yml, the same group). No label starts it.
+# that push run is the release pull request's (branch protection and the approval gate read the check runs of the
+# head's commit, whatever their event, and a check run belongs to the commit). A pull request into staging or main
+# that is no release pull request gets no run of its own (never a skipped `check`): `release source branch` fails it
+# and blocks it. A newer commit on a branch cancels a dispatched run at once (the job `platform-pr-check` of
+# ci-cancel.yml, the same group). No label starts it.
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
 # or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
