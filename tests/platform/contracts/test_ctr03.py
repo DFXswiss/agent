@@ -55,6 +55,7 @@ SPEC_CREDENTIAL_KINDS = (
 SPEC_REQUEST_KINDS = (
     "github.connect claude.login credential.check mailbox.check github.pull_status vnc.open mac.restore process.profile"
     " terminal.attach telegram.link"
+    " model.check model.login"  # ADR-1027: offered only to a central executor
 )
 # 03-api.md section 6.1: the device endpoints (CTR-03 rows of INDEX.json) and the two live channels.
 SPEC_CHANNELS = {
@@ -138,10 +139,14 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-01",  # ADR-775: the hub runs a session's log query
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
-        "ADR-538",  # step P2: a device hands a pending renewal to a central executor, which confirms it
+        # step P2: a device hands a pending renewal to a central executor, which confirms it; sections 3a and 5: a
+        # central executor's grants of the model relay and its central secrets
+        "ADR-538",
+        "ADR-1027",  # a central executor reads and writes the model-access records sealed only to it
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
         "ADR-1035",  # the reader of the repository overview: its entries and its reports
         "ADR-940",  # the report of a monitor's run and of a delivered wake
+        "ADR-1051",  # a central executor's GitHub budgets and the hub's shared view
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

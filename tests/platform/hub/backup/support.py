@@ -685,6 +685,22 @@ class Estate:
                 "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
                 (device.id, secrets.token_bytes(64), now),
             ),
+            # a secret of the operator sealed to a central executor (ADR-538 section 5): hub-wide ciphertext
+            (
+                "INSERT INTO hub.central_secret (id, version, device_id, kind, name, created_at, sealed, sig,"
+                " stored_at) VALUES (%s, 1, %s, 'operator_subscription', 'pool-a', %s, %s, %s, %s)",
+                (new_id(), device.id, now, secrets.token_bytes(96), secrets.token_bytes(64), now),
+            ),
+            # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
+            (
+                "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)",
+                (self.session, device.id, bytes(range(32)), now),
+            ),
+            (
+                "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
+            ),
             # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
             (
                 "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
@@ -887,6 +903,12 @@ class Estate:
                 " state_at, device_id, claimed) VALUES (%s, %s, %s, 123456789, 'ok', 2, 1, %s, %s, true)",
                 (new_id(), self.bot, writer.id, now, device.id),
             ),
+            # the writer's model-access record sealed only to the central executor (ADR-1027): ciphertext only
+            (
+                "INSERT INTO hub.central_credential (id, owner_id, kind, version, header_text, ct, sig, recipients,"
+                " created_at, updated_at) VALUES (%s, %s, 'openai_api_key', 1, '{}', %s, %s, %s, %s, %s)",
+                (new_id(), writer.id, secrets.token_bytes(40), secrets.token_bytes(64), [device.id], now, now),
+            ),
             # a browser of the writer that gets push notifications (ADR-456)
             (
                 "INSERT INTO hub.push_subscription (id, user_id, endpoint, service, p256dh, auth, lang, created_at,"
@@ -1059,6 +1081,19 @@ class Estate:
             (
                 "INSERT INTO hub.wg_vm_policy (wg_id, vm_per_task, set_by, set_at) VALUES (%s, true, %s, %s)",
                 (wg, writer.id, now),
+            ),
+            (
+                # the workgroup's default combination and the task's own (ADR-1027); the task may hold its row
+                # already when it was created while the feature was on
+                "INSERT INTO hub.wg_agent_default (wg_id, org_id, agent_program, provider_family, access_kind,"
+                " model_id, set_by, set_at) VALUES (%s, %s, 'codex-app-server', 'openai', 'api_key', NULL, %s, %s)"
+                " ON CONFLICT (wg_id) DO NOTHING",
+                (wg, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+                " VALUES (%s, 'claude-code', 'claude', 'subscription', %s) ON CONFLICT (task_id) DO NOTHING",
+                (self.task, now),
             ),
             (
                 "UPDATE hub.task SET placement_device_id = %s, placement_vm_id = 'vm-0000000a' WHERE id = %s",

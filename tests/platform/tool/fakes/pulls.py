@@ -4,8 +4,9 @@
 - `GET /v1/workgroups/{wg}/pr-links?task&cursor&limit&state` (`wg:read`; `limit` 1-200, default 100, else `400`;
   `state=open` only the rows without an outcome and without a kept `merged` or `closed`, PR-LIST-OPEN, refused like an
   older hub with `Index.older_list`): the rows
-  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch}` newest first
-  (`watch`: the merge state the platform keeps, ADR-608, set by a test on the row), `next_cursor` an opaque position;
+  `{epoch, tag, sealed, task_id, session_id, linked_by, created_at, outcome, outcome_at, watch, untold?}` newest
+  first (`watch`: the merge state the platform keeps, ADR-608, set by a test on the row; `untold`: why no session was
+  told past the bound, set by a test), `next_cursor` an opaque position;
 - `POST /v1/workgroups/{wg}/pr-links {epoch, tag, sealed, task_id}` (`wg:write`, `403 forbidden` otherwise; the task
   in that workgroup, `404`; the current epoch only, `400 epoch_stale`): `201 {created: true, link}`, a tag linked
   under that epoch already `200 {created: false, link}`;
@@ -180,10 +181,12 @@ def public(row: Json) -> Json:
 
 def listed(row: Json) -> Json:
     """A row of the list and of the single read: with `watch`, the merge state the platform keeps (ADR-608; null
-    before a device reported one), and `auto_merge` once a test or the route below set one (ADR-695; absent like
-    from a hub before it)."""
+    before a device reported one), `untold` once a test set it (ADR-608 amendment of 2026-12-12: past the bound, with
+    the hub's reason; absent like from a hub before it), and `auto_merge` once a test or the route below set one
+    (ADR-695; absent like from a hub before it)."""
     merge = {"auto_merge": row["auto_merge"]} if "auto_merge" in row else {}
-    return {**public(row), "watch": row.get("watch"), **merge}
+    untold = {"untold": row["untold"]} if "untold" in row else {}
+    return {**public(row), "watch": row.get("watch"), **untold, **merge}
 
 
 def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple[int, Json]:

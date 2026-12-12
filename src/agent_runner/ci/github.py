@@ -90,7 +90,7 @@ from agent_cli.a38_errors import GuardError
 from agent_cli.a38_review import ReviewError, check_comment, parse_review_block
 from agent_runner.ci.definition import PATH, STAMP, version_in
 from agent_runner.ci.repos import DEFAULT_API, CiConfig, Repository
-from agent_runner.github import gitobj, merge_base, migration_numbers, quota
+from agent_runner.github import budgets, gitobj, merge_base, migration_numbers, quota
 from agent_runner.github.a38 import GuardApi, Transient
 from agent_runner.github.app import JWT_AHEAD_S, JWT_BACK_S, TOKEN_MARGIN_S, app_jwt, mint
 from agent_runner.github.client import GitHubClient, GitHubError, RateGate, TextRefused
@@ -106,6 +106,11 @@ __all__ = [
     "app_jwt",
 ]
 
+CI_KIND = "ci"
+"""The type of work of the controller's requests (`quota.CALLER`): background work (`quota.BACKGROUND_KINDS`), its
+status and check-run writes in the write lane by their method (ADR-1051)."""
+APP_PENDING = "app:pending"
+"""The gate of the App's JWT while its numeric ID is not known yet (`AppGitHub.gates`)."""
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 ARCHIVE_MAX = 2 * 1024**3
@@ -437,17 +442,31 @@ class AppGitHub:
     wall: Callable[[], float] = time.time
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     tokens: dict[int, tuple[str, float]] = field(default_factory=dict)
-    gate: RateGate = field(default_factory=RateGate)
+    gates: dict[str, RateGate] = field(default_factory=dict)
+    """The rate gates by the quota they count against (ADR-1051): `installation:<id>` for an installation token, the
+    App's own (`app:<numeric App ID>`) for its JWT - the keys the central executors use for the same installation and
+    App (`github.ops.app_client`, `github.ops.jwt_client`), so the hub's view adds the controller's requests to theirs
+    (`budgets.collect`). The App ID comes from the configuration (`app.app_id`) or, in an older one, from the first
+    `GET /app` (`app_id`); until then the JWT's gate is `APP_PENDING` and moves to its numeric key then."""
+    app_id: int | None = None
+    """The App's numeric ID as `GET /app` named it (`app_slug`); the configuration's `app.app_id` comes first."""
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
+    events: list[str] | None = None
+    """The webhook events of the App as `GET /app` named them last (`app_slug`), None before the first read."""
+    slug: str | None = None
+    """The App's slug as `GET /app` named it last (`app_slug`)."""
+    open_by_repo: dict[str, int] = field(default_factory=dict)
+    """The open pull requests per repository (lower case) as `open_pulls` read them last."""
     check_runs: dict[tuple[str, str, str], tuple[int, bool, bool]] = field(default_factory=dict)
     """(repository, head, name) -> the check run's ID, whether it started and whether it completed; at most
     `CHECK_RUNS_KEPT`, oldest out first. A run this map lost (a restart), or one that completed, is followed by a new
     run of that name on the next report; GitHub shows the newest."""
 
-    def _client(self, token: str, installation_id: int | None = None) -> GitHubClient:
-        """A client of `token`; of an installation's token (`installation_id`) its kept answers are the
-        installation's, so the token renewed every hour finds them (ADR-809 section 1): the controller mints every
-        token of an installation alike, without narrowing (`token`), so each reaches exactly what the one before did."""
+    def _client(self, token: str, owner: str, installation_id: int | None = None) -> GitHubClient:
+        """A client of `token` counting against the gate `owner` (`gates`: `installation:<id>` or the App's own); of an
+        installation's token (`installation_id`) its kept answers are the installation's, so the token renewed every
+        hour finds them (ADR-809 section 1): the controller mints every token of an installation alike, without
+        narrowing (`token`), so each reaches exactly what the one before did."""
         key = None if installation_id is None else quota.installation_key(0, installation_id, None, {})
         return GitHubClient(
             api_url=self.config.api_url,
@@ -455,7 +474,7 @@ class AppGitHub:
             token=token,
             wall=self.wall,
             sleep=self.sleep,
-            gate=self.gate,
+            gate=self.gates.setdefault(owner, RateGate()),
             transport=self.transport,
             cache=self.cache,
             cache_key=key,
@@ -473,15 +492,39 @@ class AppGitHub:
         from agent_runner.ci.setup import SLUG  # noqa: PLC0415 - setup imports this module
 
         jwt = self._jwt()
+        caller = quota.CALLER.set((CI_KIND, None))
         try:
-            async with self._client(jwt) as client:
+            async with self._client(jwt, self._app_gate()) as client:
                 answer = await client.request("GET", "/app")
         except GitHubError as error:
             raise GitHubUnavailable(error.kind) from None
+        finally:
+            quota.CALLER.reset(caller)
         slug = answer.data.get("slug") if isinstance(answer.data, dict) else None
         if not isinstance(slug, str) or SLUG.fullmatch(slug) is None:
             raise GitHubUnavailable("invalid_response")
+        named = budgets.app_events(answer)
+        self.events = None if named is None else named[1]  # ADR-1051 section 5: the webhook's events, for the hub
+        self.slug = slug
+        self._learn_app_id(answer.data.get("id"))
         return slug
+
+    def _learn_app_id(self, value: object) -> None:
+        """The App's numeric ID of `GET /app` (`app_id`), kept once; the JWT's gate so far moves to its key."""
+        if self.config.app_id is not None or self.app_id is not None:
+            return
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            return
+        self.app_id = value
+        pending = self.gates.pop(APP_PENDING, None)
+        if pending is not None:
+            self.gates.setdefault(self._app_gate(), pending)
+
+    def _app_gate(self) -> str:
+        """The gate of the App's own JWT requests (`gates`): `app:<numeric App ID>`, the key of the central executors
+        (`github.ops.jwt_client`); `APP_PENDING` while the ID is not known yet."""
+        known = self.config.app_id if self.config.app_id is not None else self.app_id
+        return APP_PENDING if known is None else quota.app_gate(known)
 
     async def token(self, installation_id: int) -> str:
         """An installation token (module docstring)."""
@@ -489,7 +532,7 @@ class AppGitHub:
         if cached is not None and cached[1] - TOKEN_MARGIN_S > self.wall():
             return cached[0]
         jwt = self._jwt()
-        async with self._client(jwt) as client:
+        async with self._client(jwt, self._app_gate()) as client:
             token, until = await mint(client, installation_id)
         self.tokens[installation_id] = (token, until)
         return token
@@ -497,9 +540,11 @@ class AppGitHub:
     async def _call(self, repository: Repository, act: Callable[[GitHubClient], Awaitable[Any]]) -> Any:
         if repository.installation_id is None:
             raise GitHubUnavailable("not_installed")
+        caller = quota.CALLER.set((CI_KIND, None))  # background work, its writes in the write lane (ADR-1051)
         try:
             token = await self.token(repository.installation_id)
-            async with self._client(token, repository.installation_id) as client:
+            gate = quota.installation_gate(repository.installation_id)
+            async with self._client(token, gate, repository.installation_id) as client:
                 return await act(client)
         except TextRefused:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the
@@ -509,10 +554,13 @@ class AppGitHub:
             if error.kind == "unauthorized":
                 self.tokens.pop(repository.installation_id, None)
             raise GitHubUnavailable(error.kind) from None
+        finally:
+            quota.CALLER.reset(caller)
 
     async def open_pulls(self, repository: Repository) -> list[Pull]:
         """The open pull requests, newest first (module docstring, `open_pulls`): one GraphQL query per hundred
-        (`open_pulls_query`), REST's pages when the query cannot answer."""
+        (`open_pulls_query`), REST's pages when the query cannot answer. Their number per repository is kept for the
+        hub's webhook alarms (`owners`, ADR-1051 section 5)."""
 
         async def read(client: GitHubClient) -> list[Any]:
             found = await open_pulls_query(client, repository.repo)
@@ -521,7 +569,18 @@ class AppGitHub:
             return await client.items(f"/repos/{repository.repo}/pulls?state=open", max_pages=PULL_PAGES)
 
         items = await self._call(repository, read)
-        return [pull for pull in (_pull(item) for item in items) if pull is not None]
+        found = [pull for pull in (_pull(item) for item in items) if pull is not None]
+        self.open_by_repo[repository.repo.lower()] = len(found)
+        return found
+
+    def owners(self) -> list[dict[str, Any]]:
+        """The open pull requests per GitHub owner of the repositories `open_pulls` read last (ADR-1051 section 5: the
+        hub alarms an active hook that stays silent while its owner has some)."""
+        counts: dict[str, int] = {}
+        for repo, count in self.open_by_repo.items():
+            owner = repo.split("/", 1)[0]
+            counts[owner] = counts.get(owner, 0) + count
+        return [{"owner": owner, "open": count} for owner, count in sorted(counts.items())][: budgets.MAX_OWNERS]
 
     async def definition(self, repository: Repository, ref: str) -> bytes | None:
         found: bytes | None = await self._call(repository, lambda client: read_definition(client, repository.repo, ref))

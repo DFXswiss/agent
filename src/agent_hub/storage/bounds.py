@@ -224,6 +224,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
         "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
+        "task_combination": ("entity", "at most one per task: the combination it was created with (ADR-1027)"),
+        "wg_agent_default": ("latest", "one row per workgroup: its default combination (ADR-1027)"),
         "workflow": ("entity", "one per workflow of an organization, archived ones kept (ADR-906 section 1)"),
         "workflow_status": ("entity", "one per status of a workflow, at most 100 per workflow (ADR-906 section 1)"),
         "workflow_transition": (
@@ -247,6 +249,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "operation": ("entity", "one per operation of a session"),
         "whiteboard_entry": ("entity", "one per whiteboard entry"),
         "credential": ("entity", "one per sealed credential record"),
+        "central_credential": (
+            "entity",
+            "one per model-access record of a user sealed only to the central executor (at most one live per kind);"
+            " a removed one stays, marked removed_at (ADR-1027, E-66)",
+        ),
         "github_default": ("entity", "one per default GitHub identity of a scope"),
         "github_enablement": ("entity", "one per company GitHub account and enabled workgroup"),
         "logs_release": ("entity", "one per workgroup released for production logs (ADR-775)"),
@@ -298,6 +305,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
         ),
+        "central_secret": (
+            "entity",
+            "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
+        ),
+        "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
+        "relay_grant": (
+            "record",
+            "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
+        ),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
@@ -326,6 +342,18 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery_count": ("record", "GitHub's deliveries per UTC day: received by event, refused by reason"),
         "github_hook": ("entity", "one per GitHub webhook a platform operator created, an ended one kept (E-66)"),
+        "github_budget_word": ("latest", "one row per central executor, GitHub identity and resource (ADR-1051)"),
+        "github_app_word": ("latest", "one row per executor and GitHub App it acts through (ADR-1051)"),
+        "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
+        "github_budget_count": (
+            "record",
+            "the executors' GitHub requests: one row per identity, resource and minute a report arrived - 60 rows an"
+            " hour per reported budget, 1 440 a day, kept (ADR-1051, E-66)",
+        ),
+        "github_budget_window": (
+            "record",
+            "the sessions of each window of a GitHub budget: one row per identity, resource and hour (ADR-1051, E-66)",
+        ),
         "job_memory": (
             "record",
             "the memory and CPU timeline of one ended job of a work VM, one row per job, kept (E-66, JOB-TIMELINE)",

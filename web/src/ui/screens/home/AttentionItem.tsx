@@ -109,7 +109,7 @@ function Item({ org, id, state, userId, directory, now, plain = false }: Attenti
       <p className="px-2 text-sm text-gray-700" data-testid="attention.item.since.exact">
         {t('attention.item.since', { time: exactTime(since, zone) })}
       </p>
-      <PullLine org={org} task={task} writer={writer} />
+      <PullLine org={org} task={task} writer={writer} untold={row.reason === 'conflict_untold'} />
       {next && (
         <Actions
           key={row.seq}

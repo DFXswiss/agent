@@ -2,6 +2,8 @@
 
 * ``POST /model/v1/messages`` (Claude Code adds ``?beta=true``) - forwarded, ``usage`` journaled
 * ``POST /model/v1/messages/count_tokens`` - forwarded, no ``usage``
+* ``POST /model/openai/v1/responses``, ``POST /model/google/v1beta/models/<model>:<method>`` - the relay-only
+  families of the further agent programs (``relay_gateway.py``, ADR-1027): upstream only the central model relay
 * ``HEAD|GET /model/api/hello`` - ``200 {}`` locally, no token (connectivity probe of Claude Code)
 * every other method and path under ``/model`` - ``404 not_found_error`` and ``guest.error gateway_route``
 * control process unreachable - ``503 api_error``
@@ -17,9 +19,11 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
+from agent_guest import relay_gateway
 from agent_guest.apisock import ApiSockError
 from agent_guest.fault import guard_suppressed
 from agent_guest.gateway import Gateway, anthropic_error, gateway_for
+from agent_guest.relay_gateway import relay_error
 from agent_guest.routing import Request, Response, Route, json_response
 from agent_guest.server import ApiContext
 
@@ -60,7 +64,28 @@ def unknown(context: ApiContext, request: Request) -> Response:
     return _guarded(lambda: gateway.unknown(request))
 
 
+def _relayed(work: Callable[[], Response]) -> Response:
+    """The control process unreachable on a relay route: ``503`` in the relay routes' error shape."""
+    try:
+        return work()
+    except ApiSockError:
+        return relay_error(503, "unavailable", "The gateway is not available right now.")
+
+
+def openai_responses(context: ApiContext, request: Request) -> Response:
+    table = context.config.peer_table
+    return _relayed(lambda: relay_gateway.forward(context.control, table, request, "openai", "/v1/responses"))
+
+
+def google_models(context: ApiContext, request: Request) -> Response:
+    table, path = context.config.peer_table, "/" + request.params["rest"]
+    return _relayed(lambda: relay_gateway.forward(context.control, table, request, "google", path))
+
+
 ROUTES = [
+    # The relay-only families of the further agent programs (``relay_gateway.py``, ADR-1027, ADR-538 section 3).
+    Route("POST", "/model/openai/v1/responses", openai_responses, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
+    Route("POST", "/model/google/*", google_models, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("POST", "/model/v1/messages", messages, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("POST", "/model/v1/messages/count_tokens", count_tokens, body="raw", max_body=MAX_BODY, timeout=TIMEOUT),
     Route("GET", "/model/api/hello", hello, body="none"),

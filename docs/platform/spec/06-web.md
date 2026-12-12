@@ -918,7 +918,10 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
-  §8.2. Then every model in the hub's order with its label, its retirement day ("retires 2027-02-15") and, when no
+  §8.2. Then every model in the hub's order that belongs to the family of the chosen agent combination (ADR-1027 §4; when
+  no family is known - the workgroup default "your current access", an agent setup not read yet, the feature
+  `multi_agent` off - only the first program's families `claude` and `openrouter`; the model picker of the task details
+  filters the same way by the task's pinned family) with its label, its retirement day ("retires 2027-02-15") and, when no
   access offers it now, its reason as the hub names it (`state`, `until` and `selectable` of the model; KONZEPT E-58): "quota used up until 14:05" (every access that serves it has used up a window that
   counts for it) stays selectable and a line below the select says that the task waits until then; "not with your setting
   “Model access”" (only an access the person's access preference does not use would offer it), "not with
@@ -2099,7 +2102,12 @@ Names and bodies are opened with the workgroup key; a row without its key reads 
   for the entries on screen). Whether a task has links, and how many, the hub says on the task row (`pr_links`,
   `pr_open`): the entry loads only its task's own links (`?task=`, again when either number changes, so a link that
   ended shows its outcome at once) and never reads the
-  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
+  links of the whole workgroup to filter them (`ui/screens/home/PullLine.tsx`). A link past the bound of ADR-608
+  shows the hub's `untold` on its line: why its conflict was not told to the agent, or why nobody read it, in the
+  catalog's words, and since when (the first report of the conflict, the last read, or the link's creation, as the
+  hub's `basis` says) - the reason the attention text of `blocked/conflict_untold` points to; the frame `pr_watch`
+  sets or clears it live. An entry whose record is `blocked/conflict_untold` loads its task's list also without a
+  link of its own: the list then holds the closed task's link the task works on (`watching_task_id`). "Paste a pull-request address" (`https://github.com/<owner>/<repo>/pull/<n>` or
   `<owner>/<repo>#<n>`, writers) looks the pull request up under every epoch the browser holds first: a linked one
   is shown with its task and nothing changes; else `POST /v1/workgroups/{wg}/pr-links` under the current epoch. A
   person's link can be removed ("Unlink"); a device's link stays.
