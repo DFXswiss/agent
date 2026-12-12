@@ -147,10 +147,9 @@ def write_codex_receipt(root: Path, version: str, lima_name: str, *, attestation
     records = root / "golden"
     records.mkdir(parents=True, exist_ok=True)
     path = records / f"{version}.json"
-    path.write_text(
-        json.dumps({"version": version, "lima_name": lima_name, "build": {"codex_app_server": capability}}),
-        encoding="utf-8",
-    )
+    # the build's record that the program's attack-suite gate passed for exactly this attestation (ADR-021)
+    build = {"codex_app_server": capability, golden.ATK_PASSED: {"codex_app_server": capability}}
+    path.write_text(json.dumps({"version": version, "lima_name": lima_name, "build": build}), encoding="utf-8")
     return path
 
 
@@ -738,8 +737,46 @@ def test_default_heartbeat_frame(harness: Harness) -> None:
     run(body)
 
 
-def _receipt(build: object, *, version: str = "v1", lima_name: str = "golden-v1") -> dict[str, object]:
+def _receipt(
+    build: object, *, version: str = "v1", lima_name: str = "golden-v1", gate: object = "same"
+) -> dict[str, object]:
+    """A receipt whose gate record (`atk_passed`) is by default the attested programs themselves (all passed)."""
+    if isinstance(build, dict) and gate == "same":
+        build = {**build, golden.ATK_PASSED: dict(build)}
+    elif isinstance(build, dict):
+        build = {**build, golden.ATK_PASSED: gate}
     return {"version": version, "lima_name": lima_name, "build": build}
+
+
+def test_a_program_is_announced_only_when_the_receipt_says_its_gate_passed_for_exactly_its_pins() -> None:
+    """ADR-021, E-76: the passed attack-suite gate is a fact of the release (the build's `atk_passed`), not a choice."""
+    source = golden.load_source()
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    both = {runtime.attestation: golden.attestation(runtime, source.versions) for runtime in golden.RUNTIMES}
+    assert ws_module.attested_runtimes(_receipt(both, gate={}), ready, source) == ()
+    assert ws_module.attested_runtimes({"version": "v1", "lima_name": "golden-v1", "build": both}, ready, source) == ()
+    for gate in ("passed", ["codex_app_server"], {"codex_app_server": True}, None):
+        assert ws_module.attested_runtimes(_receipt(both, gate=gate), ready, source) == ()
+    stale = {"codex_app_server": {**both["codex_app_server"], "capability": "codex-app-server-0.0.1"}}  # type: ignore[dict-item]
+    assert ws_module.attested_runtimes(_receipt(both, gate=stale), ready, source) == ()
+    only_codex = {"codex_app_server": both["codex_app_server"]}
+    assert ws_module.attested_runtimes(_receipt(both, gate=only_codex), ready, source) == (ws_module.CODEX_APP_SERVER,)
+    # the gate alone announces nothing: the program must be attested by the build as well
+    assert ws_module.attested_runtimes(_receipt({}, gate=both), ready, source) == ()
+
+
+def test_the_receipt_of_a_build_with_the_releases_record_announces_no_program() -> None:
+    """Today's record (`images/atk-gate.json`): not passed for both programs - this release's build announces none."""
+    source = golden.load_source()
+    ready = records.GoldenRef(version="v1", lima_name="golden-v1")
+    build: dict[str, Any] = {}
+    gate: dict[str, Any] = {}
+    for runtime in golden.RUNTIMES:
+        build[runtime.attestation] = golden.attestation(runtime, source.versions)
+        passed = golden.gate_passed(runtime, source)
+        if passed is not None:
+            gate[runtime.attestation] = passed
+    assert ws_module.attested_runtimes(_receipt(build, gate=gate), ready, source) == ()
 
 
 def test_both_further_programs_are_announced_only_from_their_exact_attestation() -> None:
@@ -754,7 +791,7 @@ def test_both_further_programs_are_announced_only_from_their_exact_attestation()
     )
     only_third = {"antigravity_cli": both["antigravity_cli"]}
     assert ws_module.attested_runtimes(_receipt(only_third), ready, source) == (ws_module.ANTIGRAVITY_CLI,)
-    stale = {"antigravity_cli": {**both["antigravity_cli"], "capability": "antigravity-cli-0.0.1"}}
+    stale = {"antigravity_cli": {**both["antigravity_cli"], "capability": "antigravity-cli-0.0.1"}}  # type: ignore[dict-item]
     assert ws_module.attested_runtimes(_receipt(stale), ready, source) == ()
     assert ws_module.attested_runtimes(_receipt(both, version="v2"), ready, source) == ()
     assert ws_module.attested_runtimes(_receipt(both, lima_name="other"), ready, source) == ()

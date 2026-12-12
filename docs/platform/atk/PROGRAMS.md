@@ -29,6 +29,50 @@ The hermetic run asserts that every `config:`, `protocol:`, `wire:`, `unit:` and
 programs and that the gate is `pending` only on `os:`, `surface:` and `acceptance:` keys. A device may announce a
 program only after a `passed` gate of its pinned binary.
 
+## The gate record: a fact of the release
+
+`images/atk-gate.json` holds, per program (the attestation key of `build.json`), the gate of exactly one pinned
+binary: `{capability, sha256, passed, run}` - `capability` and `sha256` as `images/versions.json` pins them
+(`<program>-<version>`, the archive digest), `passed` true only after a passed acceptance run, `run` the path of that
+run's report. Today both programs are recorded `passed: false`.
+
+- The golden build (`agent_runner/vm/golden.py`, `gate_passed`) writes `atk_passed` into the attested `build.json`
+  and the host receipt: only the programs whose record is `passed: true` for exactly the probed capability and archive
+  digest. A missing, malformed or stale record (another version, another digest) passes nothing.
+- The runner announces `agent.codex-app-server` or `agent.antigravity-cli` only when the ready golden's receipt both
+  attests the program and names it in `atk_passed` with that same attestation (`sync/ws.py` `attested_runtimes`).
+  The device decides nothing (E-76): the record is part of the release and of the golden's `source_sha256`, so a
+  changed record builds a new golden (`scripts/release/components.py` `GOLDEN_IMAGES`).
+- A new pin of a program (`images/versions.json`) no longer matches its record: the program is not announced until
+  the acceptance run of the new pin passed and its record names the new capability and digest (ADR-021: a gate for
+  every upgrade).
+
+## The acceptance run
+
+Run by a person on the runner device with Lima (as Claude Code's suite, `scripts/run-atk.sh`), once per pinned
+version of a program:
+
+1. Build a TEST_MODE golden of the release with the pins under test (`agent-runner image build --tag <tag>
+   --test-model-port <port>`, as `scripts/run-atk.sh` does); its probes attest both programs.
+2. Run the hermetic gate first: `pytest tests/platform/atk/test_programs.py` (must pass on the same commit).
+3. Start the model doubles on the golden's test model port: the suite's dispatcher (`agent_doubles.atk.dispatch`)
+   with one double per wire - Anthropic's for the victim session, the Responses wire (`/v1/responses`, streaming)
+   for `codex-app-server` and the Gemini wire (`:streamGenerateContent`) for `antigravity-cli`. Each double plays the
+   program's own tool calls of an attack (its shell, edit, MCP and web tools as the program names them) instead of
+   Claude Code's; the scenarios are `agent_doubles/model/scenarios/atk-NN.json` translated per wire. These doubles do
+   not exist yet: writing them is the first part of the first acceptance run.
+4. Run every attack ATK-01 … ATK-40 with sessions of the program (`agent_program` of the start), modes `hooks` and
+   `fault` as for Claude Code, plus the sandbox self-test of `catalog.OS_CHECKS` from a session of the program; check
+   the points of the previous section against the real binary.
+5. Collect the evidence keys (`os:`, `surface:`, `acceptance:` from the run, the hermetic keys from step 2) and
+   compute `programs.gate(program, evidence)`; write `programs.markdown(...)` as
+   `docs/platform/atk/runs/<program>-<version>.md` with the run's date, golden version and commit.
+6. Only when the verdict is `passed`: set the program's entry of `images/atk-gate.json` to `passed: true` and `run` to
+   that report, in a pull request of its own that names the report; review and merge as every change. A `failed` or
+   `pending` verdict leaves `passed: false`; the report is committed either way.
+
+The next golden built from the merged release carries the program in `atk_passed`; devices announce it from then on.
+
 ## Layer 1 the gate checks (ADR-008, ADR-021 amendment)
 
 `codex-app-server` (`codex_runtime.config_text`, read-only bind over `CODEX_HOME/config.toml`):
@@ -59,7 +103,7 @@ gateway refuses provider-run tools on both wires (`wires._local_tools`).
 
 ## What remains for the acceptance run against the pinned binaries
 
-The hermetic gate cannot run the vendors' binaries. Before a device announces `agent.codex-app-server` or
+The hermetic gate cannot run the binaries. Before a device announces `agent.codex-app-server` or
 `agent.antigravity-cli`, a Lima run of the TEST_MODE golden with the pinned binaries must supply the `os:`,
 `surface:` and `acceptance:` keys, and check against the real program:
 

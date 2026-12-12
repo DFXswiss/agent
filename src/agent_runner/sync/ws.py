@@ -209,7 +209,9 @@ def attested_runtimes(document: object, ready: records.GoldenRef, source: golden
     """The runtime features whose pinned attestation the exact ready golden's host receipt carries (carried over from
     #431 by joshuakrueger-dfx, ADR-1027): the receipt must name the ready golden's version and Lima name, and each
     program's entry must equal `golden.attestation` for the checkout's current pins - a stale or other entry
-    announces nothing."""
+    announces nothing. ADR-021: the receipt must also name the program, with exactly that attestation, among those
+    whose attack-suite gate passed (`golden.ATK_PASSED`, set by the build from the release's gate record
+    `images/atk-gate.json`) - a fact of the release, never the device's choice (E-76)."""
     if not isinstance(document, dict) or document.get("version") != ready.version:
         return ()
     if document.get("lima_name") != ready.lima_name:
@@ -217,10 +219,16 @@ def attested_runtimes(document: object, ready: records.GoldenRef, source: golden
     build = document.get("build")
     if not isinstance(build, dict):
         return ()
+    found_gate = build.get(golden.ATK_PASSED)
+    gate: dict[str, Any] = found_gate if isinstance(found_gate, dict) else {}
     found: list[str] = []
     for runtime in golden.RUNTIMES:
         expected = golden.attestation(runtime, source.versions)
-        if expected is not None and build.get(runtime.attestation) == expected:
+        if (
+            expected is not None
+            and build.get(runtime.attestation) == expected
+            and gate.get(runtime.attestation) == expected
+        ):
             found.append(RUNTIME_FEATURES[runtime.attestation])
     return tuple(found)
 

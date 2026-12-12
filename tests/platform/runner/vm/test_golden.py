@@ -294,6 +294,60 @@ def test_the_attestation_names_the_program_and_its_archive() -> None:
     }
 
 
+def test_the_gate_record_of_the_release_says_not_passed_for_both_pinned_programs(source: Source) -> None:
+    """ADR-021: until the acceptance run of the pinned binaries passed, the record names them as not passed."""
+    record = json.loads((source.root / golden.ATK_GATE_FILE).read_text(encoding="utf-8"))
+    assert record == source.atk_gate
+    for runtime in golden.RUNTIMES:
+        attested = golden.attestation(runtime, source.versions)
+        assert attested is not None
+        assert record[runtime.attestation] == {**attested, "passed": False, "run": None}
+        assert golden.gate_passed(runtime, source) is None
+
+
+def test_a_program_passes_only_with_a_passed_record_of_exactly_its_pins(source: Source) -> None:
+    codex = golden.RUNTIMES[0]
+    attested = golden.attestation(codex, source.versions)
+    assert attested is not None
+    passed = {**attested, "passed": True, "run": "docs/platform/atk/runs/x.md"}
+    assert golden.gate_passed(codex, dataclasses.replace(source, atk_gate={"codex_app_server": passed})) == attested
+    for entry in (
+        {**passed, "passed": 1},
+        {**passed, "passed": "true"},
+        {**passed, "capability": "codex-app-server-0.0.1"},
+        {**passed, "sha256": "0" * 64},
+        {key: value for key, value in passed.items() if key != "sha256"},
+        "passed",
+    ):
+        assert golden.gate_passed(codex, dataclasses.replace(source, atk_gate={"codex_app_server": entry})) is None
+    assert (
+        golden.gate_passed(golden.RUNTIMES[1], dataclasses.replace(source, atk_gate={"codex_app_server": passed}))
+        is None
+    )
+    agy = golden.attestation(golden.RUNTIMES[1], source.versions)
+    assert agy is not None
+    agy_record = {"antigravity_cli": {**agy, "passed": True, "run": "x"}}
+    assert golden.gate_passed(golden.RUNTIMES[1], dataclasses.replace(source, atk_gate=agy_record)) == agy
+    assert golden.gate_passed(codex, dataclasses.replace(source, atk_gate=agy_record)) is None
+    unpinned = dataclasses.replace(source, versions={}, atk_gate={"codex_app_server": passed})
+    assert golden.gate_passed(codex, unpinned) is None
+
+
+@pytest.mark.parametrize("content", [None, "{", "[]"])
+def test_a_tree_without_a_readable_gate_record_passes_no_program(tmp_path: Path, content: str | None) -> None:
+    source = golden.load_source()
+    root = tmp_path / "tree"
+    shutil.copytree(source.root / "images", root / "images")
+    shutil.copytree(source.root / "contracts", root / "contracts", ignore=shutil.ignore_patterns("node_modules"))
+    shutil.copytree(source.root / "src" / "agent_guest", root / "src" / "agent_guest")
+    gate = root / golden.ATK_GATE_FILE
+    if content is None:
+        gate.unlink()
+    else:
+        gate.write_text(content, encoding="utf-8")
+    assert golden.load_source(root / "images" / "golden.yaml").atk_gate == {}
+
+
 def test_the_runtime_probe_verifies_the_installed_artifact_before_attesting_it() -> None:
     """One probe for every further agent program (carried over from #431 by joshuakrueger-dfx, ADR-1027)."""
     script = golden.RUNTIME_PROBE_SCRIPT
@@ -431,6 +485,19 @@ class TestBundle:
 
 
 class TestBuild:
+    def test_build_records_only_the_programs_whose_gate_passed(self, make_builder: Any, source: Source) -> None:
+        codex = golden.attestation(golden.RUNTIMES[0], source.versions)
+        assert codex is not None
+        record = {"codex_app_server": {**codex, "passed": True, "run": "x"}, "antigravity_cli": {"passed": True}}
+        http = FakeHttp(OSError("not yet"), (503, b""), (200, json.dumps(healthy()).encode()))
+        result = make_builder(http).build(
+            dataclasses.replace(source, atk_gate=record), BuildOptions(cpus=2, memory_mib=4096, disk_gib=30)
+        )
+        assert result.build_info["atk_passed"] == {"codex_app_server": codex}
+        assert json.loads(result.record.read_text(encoding="utf-8"))["build"]["atk_passed"] == {
+            "codex_app_server": codex
+        }
+
     def test_build_success(
         self,
         make_builder: Any,
@@ -459,6 +526,7 @@ class TestBuild:
                 "sha256": CODEX_ARCHIVE_SHA,
             },
             "antigravity_cli": {"capability": f"antigravity-cli-{AGY}", "sha256": AGY_ARCHIVE_SHA},
+            "atk_passed": {},  # no gate record of this source passed (ADR-021): no program is announced
             "exec_paths_sha256": "66a6c4ac95894cf4fb078a9fc7f2964f6fec21cf18b8448a494967a6276b16a2",
             "guest_version": GUEST,
             "landlock_abi": 4,

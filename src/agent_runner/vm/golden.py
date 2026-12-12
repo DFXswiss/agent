@@ -15,7 +15,9 @@ section 4 `golden`; ADR-009; images/README.md build contract).
    -> `/opt/agent-guest/exec-paths.json`; Landlock ABI probe (< 4 fails the build); the installed Codex record,
    binary ownership/digest/version and `app-server --help` are probed -> `/opt/agent-guest/build.json`
    `{claude_version, codex_app_server, antigravity_cli, guest_version, landlock_abi, exec_paths_sha256,
-   source_sha256, built_at}`; the two program entries only after their probe (`RUNTIMES`, ADR-1027).
+   source_sha256, built_at, atk_passed}`; the two program entries only after their probe (`RUNTIMES`, ADR-1027),
+   `atk_passed` only with the programs whose attack-suite gate record (`images/atk-gate.json`) passed for exactly
+   their pins (`gate_passed`, ADR-021).
 5. Smoke: guest services healthy through the forwarded control socket (`GET /v1/health`, state `unassigned`, the
    versions and ABI of this build) and the API port, `claude --version`, no automatic package updates (step
    `updates`, `images/no-auto-updates-check.sh`, HOT-60), sandbox self-test (section 4.5), Claude TUI
@@ -107,6 +109,32 @@ def attestation(runtime: Runtime, versions: Mapping[str, Any]) -> dict[str, str]
     ):
         return None
     return {"capability": f"{runtime.name}-{pinned}", "sha256": sha256}
+
+
+ATK_GATE_FILE = "images/atk-gate.json"
+"""The record of the attack-suite gate of the further agent programs (ADR-021 as amended by ADR-1027,
+`docs/platform/atk/PROGRAMS.md`): per program `{capability, sha256, passed, run}`, changed only by the acceptance run
+of exactly that pinned program. It is part of the build input (`source_sha256`), so a changed record is another
+golden."""
+ATK_PASSED = "atk_passed"
+"""The `build.json` key of the programs whose gate record says passed for exactly the probed pin: attestation key ->
+the program's attestation (`gate_passed`). The runner announces a program only from it (`sync.ws.attested_runtimes`)."""
+
+
+def gate_passed(runtime: Runtime, source: Source) -> dict[str, str] | None:
+    """The program's attestation when the tree's gate record (`ATK_GATE_FILE`) says its acceptance run passed for
+    exactly these pins (the same capability and archive digest, `passed` true); None otherwise - a missing, malformed,
+    stale or not passed record never enables the program."""
+    attested = attestation(runtime, source.versions)
+    entry = source.atk_gate.get(runtime.attestation)
+    if (
+        attested is None
+        or not isinstance(entry, dict)
+        or entry.get("passed") is not True
+        or {key: entry.get(key) for key in attested} != attested
+    ):
+        return None
+    return attested
 
 
 TOKEN_FILE = "/etc/agent-guest/control-token"
@@ -273,6 +301,9 @@ class Source:
     guest_changes: tuple[str, ...]
     """The names of the guest's contract changes (`agent_guest.contract_version`, ADR-491); none for a tree of the
     former rule, whose version stands in `__init__.py`."""
+    atk_gate: Mapping[str, Any] = field(default_factory=dict)
+    """The gate record of the further agent programs (`ATK_GATE_FILE`); empty for a tree without one or with an
+    unreadable one (then no program passed)."""
 
     @property
     def claude_version(self) -> str:
@@ -322,7 +353,22 @@ def load_guest_source(template: Path | None = None, *, root: Path | None = None)
         or not _VERSION_PART_RE.fullmatch(guest)
     ):
         raise RunnerError("golden_source_missing")
-    return Source(root=tree, template=path, versions=versions, guest_version=guest, guest_changes=guest_changes)
+    return Source(
+        root=tree,
+        template=path,
+        versions=versions,
+        guest_version=guest,
+        guest_changes=guest_changes,
+        atk_gate=_atk_gate(tree),
+    )
+
+
+def _atk_gate(tree: Path) -> dict[str, Any]:
+    try:
+        found = json.loads((tree / ATK_GATE_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return found if isinstance(found, dict) else {}
 
 
 def load_source(template: Path | None = None, *, root: Path | None = None) -> Source:
@@ -824,6 +870,10 @@ class Builder:
             ):
                 raise RunnerError("golden_smoke_failed", runtime.key)
             info[runtime.attestation] = attested
+            passed = gate_passed(runtime, source)
+            gate: dict[str, Any] = info.setdefault(ATK_PASSED, {})
+            if passed is not None:
+                gate[runtime.attestation] = passed
 
     def _write_build_file(self, name: str, info: Mapping[str, Any]) -> None:
         text = json.dumps(dict(info), sort_keys=True, separators=(",", ":"))
