@@ -162,6 +162,7 @@ def test_the_double_refuses_and_then_merges_a_squash_only_base(
             merge.ALLOWED.format(allowed="squash", rules="ruleset 12266556")
         )
         hello.merge_settings["allow_squash_merge"] = False
+        hello.shows_merge_settings = True  # as GitHub shows them to an admin of the repository
         off: Any = await r.run(sid, "github.merge", {**wanted, "method": "squash"}, key="off")
         assert off.answer["error"]["message"].startswith(
             "GitHub refused the merge (squash) by its own rules: Merge method squash is not allowed on this repository"
