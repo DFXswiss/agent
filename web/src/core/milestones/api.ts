@@ -247,7 +247,8 @@ export async function cancelMilestone(context: TasksContext, org: string, milest
   return answered(await context.client.request('POST', `${one(org, milestone)}/cancel`, { body: {} }));
 }
 
-/** Adds the pull request of a link row (`200` for the same live link again, `201` for a new one). */
+/** Adds the pull request of a link row; the hub answers `200` either way, its `created` false for the same live link
+ *  again (ADR-1049 section 7). */
 export async function linkPr(
   context: TasksContext,
   org: string,

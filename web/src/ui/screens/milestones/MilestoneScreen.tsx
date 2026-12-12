@@ -35,7 +35,7 @@ import { ended, type Milestone, type MilestoneTask } from '../../../core/milesto
 import { canContribute, canManage } from '../../../core/milestones/rights';
 import { itemValid, ITEM_MAX } from '../../../core/milestones/sealed';
 import { WG } from '../../../core/log/state';
-import { parsePullAddress, pullLabel, pullUrl } from '../../../core/pulls/address';
+import { parsePullAddress, type PullRef, pullLabel, pullUrl } from '../../../core/pulls/address';
 import type { PullLink } from '../../../core/store/slices/pulls';
 import type { Directory } from '../../../core/tasks/directory';
 import { ActionGroup } from '../../calm/ActionGroup';
@@ -346,31 +346,60 @@ const itemAttributes = (item: ChecklistItem) => ({
 
 // --- the forms of a contributor ---
 
+/** Whether the milestone holds the pull request `ref` already under another link row than `link` (repository and
+ *  number compared as GitHub does, the repository without case); the same link row again is no duplicate (the hub
+ *  answers it with `created` false). */
+export function heldElsewhere(rows: readonly PrRow[], ref: PullRef, link: PullLink): boolean {
+  return rows.some((row) => {
+    const pull = row.link?.pull ?? null;
+    const same = row.pr.wg_id === link.wg && row.pr.epoch === link.epoch && row.pr.tag === link.tag;
+    return !same && pull !== null && pull.number === ref.number && pull.repo.toLowerCase() === ref.repo.toLowerCase();
+  });
+}
+
 /**
  * "Add a pull request": the pasted address is looked up among the link rows of the workgroups the milestone may hold
  * (its own, or every one the person reads for a milestone of the organization). None: it is linked to no task yet
  * (`pr_not_linked`, the way is the "Pull requests" view); one: it is added; several: the person chooses the workgroup.
+ * A pull request the milestone holds already under another link row (linked to another task or in another workgroup)
+ * is refused before anything is sent (`pr_in_milestone`, as `agent-platform milestone link-pr` refuses it): the hub
+ * cannot compare repository and number, only this browser can.
  */
-function LinkPrForm({ context, workgroups }: { readonly context: Context; readonly workgroups: readonly string[] }) {
+function LinkPrForm({
+  context,
+  workgroups,
+  prs,
+}: {
+  readonly context: Context;
+  readonly workgroups: readonly string[];
+  /** The milestone's pull requests as the page read them, opened where this browser can. */
+  readonly prs: readonly PrRow[];
+}) {
   const { t } = useI18n();
   const { app } = useAppEnv();
   const id = useId();
   const [address, setAddress] = useState('');
-  const [choices, setChoices] = useState<readonly PullLink[]>([]);
+  const [asked, setAsked] = useState<{ readonly ref: PullRef; readonly links: readonly PullLink[] } | null>(null);
   const change = useChange(context.reload);
   const [local, setLocal] = useState<string | null>(null);
-  const add = (link: PullLink) =>
+  const add = (link: PullLink, ref: PullRef) => {
+    if (heldElsewhere(prs, ref, link)) {
+      setAsked(null);
+      setLocal('pr_in_milestone');
+      return;
+    }
     void change
       .run(() => linkPr(app.tasks, context.org, context.milestone.id, link))
       .then((done) => {
         if (!done) return;
         setAddress('');
-        setChoices([]);
+        setAsked(null);
       });
+  };
   const submit = async (event: FormEvent) => {
     event.preventDefault();
     setLocal(null);
-    setChoices([]);
+    setAsked(null);
     const ref = parsePullAddress(address);
     if (ref === null) {
       setLocal('invalid');
@@ -382,8 +411,8 @@ function LinkPrForm({ context, workgroups }: { readonly context: Context; readon
     }, false);
     if (!looked) return;
     if (found.length === 0) setLocal('pr_not_linked');
-    else if (found.length === 1) add(found[0]!);
-    else setChoices(found);
+    else if (found.length === 1) add(found[0]!, ref);
+    else setAsked({ ref, links: found });
   };
   return (
     <form
@@ -418,15 +447,16 @@ function LinkPrForm({ context, workgroups }: { readonly context: Context; readon
         </p>
       )}
       {local === 'pr_not_linked' && <Failure code="pr_not_linked" testId="milestone.link-pr.not-linked" />}
-      {choices.length > 0 && (
+      {local === 'pr_in_milestone' && <Failure code="pr_in_milestone" testId="milestone.link-pr.held" />}
+      {asked !== null && (
         <div className="flex min-w-0 flex-col gap-1" data-testid="milestone.link-pr.choices">
           <p className="text-sm text-gray-700">{t('milestone.link-pr.choose')}</p>
-          {choices.map((link) => (
+          {asked.links.map((link) => (
             <button
               key={`${link.wg} ${link.epoch} ${link.tag}`}
               type="button"
               className={`${BUTTON} self-start`}
-              onClick={() => add(link)}
+              onClick={() => add(link, asked.ref)}
               data-testid="milestone.link-pr.choice"
               data-wg={link.wg}
             >
@@ -816,7 +846,7 @@ export function MilestoneScreen() {
             testId="milestone.prs.list"
           />
         )}
-        {context.change && <LinkPrForm context={context} workgroups={workgroups} />}
+        {context.change && <LinkPrForm context={context} workgroups={workgroups} prs={detail.prs} />}
       </Section>
       <Section
         id="tasks"
@@ -894,7 +924,9 @@ function SectionPage({ part }: { readonly part: Part }) {
         {detail !== null && (
           <MilestoneStateLabel milestone={detail.milestone} testId={`milestone.${part}.page.state`} />
         )}
-        {context?.change === true && part === 'prs' && <LinkPrForm context={context} workgroups={workgroups} />}
+        {context?.change === true && part === 'prs' && (
+          <LinkPrForm context={context} workgroups={workgroups} prs={detail!.prs} />
+        )}
         {context?.change === true && part === 'tasks' && <LinkTaskForm context={context} />}
         {context?.change === true && part === 'items' && <AddItemForm context={context} />}
       </>

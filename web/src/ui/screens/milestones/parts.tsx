@@ -91,11 +91,14 @@ export function useMilestoneName(): (profile: Profile | null) => string {
   return (profile) => profile?.title ?? t('milestone.unnamed');
 }
 
+/** The codes the milestone catalog words itself (the shared error catalog has no milestone sentence for them). */
+const OWN_CODES: readonly string[] = ['milestone_ended', 'pr_not_linked', 'pr_in_milestone', 'request_invalid'];
+
 /** A failed action (a change, a lookup, a further page) in words beside its control; its code on request (ADR-796,
  *  C11). A failed read of a page is the shared `LoadError` instead (06-web.md section 12.6). */
 export function Failure({ code, testId }: { readonly code: string; readonly testId: string }) {
   const { t, error } = useI18n();
-  const own = code === 'milestone_ended' || code === 'pr_not_linked' || code === 'request_invalid';
+  const own = OWN_CODES.includes(code);
   return (
     <div
       role="alert"

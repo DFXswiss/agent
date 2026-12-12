@@ -8,7 +8,8 @@ import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
-import { taskOfText } from '../../src/ui/screens/milestones/MilestoneScreen';
+import type { PrRow } from '../../src/core/milestones/api';
+import { heldElsewhere, taskOfText } from '../../src/ui/screens/milestones/MilestoneScreen';
 import {
   AT,
   ITEM1,
@@ -81,7 +82,40 @@ describe('the task a pasted text names', () => {
   });
 });
 
+describe('a pull request the milestone holds already', () => {
+  const link = { wg: 'w1', epoch: 1, tag: 'a'.repeat(43) };
+  const row = (pull: { repo: string; number: number } | null, wg = 'w2') =>
+    ({ pr: { wg_id: wg, epoch: 1, tag: 'b'.repeat(43) }, link: pull === null ? null : { pull } }) as unknown as PrRow;
+
+  it('is the same repository, without case, and number under another link row', () => {
+    const ref = { repo: 'Org/App', number: 8 };
+    expect(heldElsewhere([row({ repo: 'org/app', number: 8 })], ref, link)).toBe(true);
+    expect(heldElsewhere([row({ repo: 'Org/App', number: 9 })], ref, link)).toBe(false);
+    expect(heldElsewhere([row({ repo: 'Org/Lib', number: 8 })], ref, link)).toBe(false);
+    // a row this browser cannot open names no pull request
+    expect(heldElsewhere([row(null)], ref, link)).toBe(false);
+    // the same link row is no duplicate
+    const same = { ...row({ repo: 'Org/App', number: 8 }), pr: { wg_id: 'w1', epoch: 1, tag: link.tag } } as PrRow;
+    expect(heldElsewhere([same], ref, link)).toBe(false);
+  });
+});
+
 describe('the page of a milestone', () => {
+  it('words the reason due_soon so that it holds for an overdue milestone, in English and German', async () => {
+    for (const [locale, state, reason] of [
+      ['en', 'Overdue', 'The target is less than three days away or has passed'],
+      ['de', 'Überfällig', 'Das Ziel liegt weniger als drei Tage entfernt oder ist überschritten'],
+    ] as const) {
+      const t = await milestoneWorld();
+      const answer = await showAnswer(t, { state: 'overdue', reasons: ['due_soon', 'prs_open'] });
+      t.client.on(`GET ${onePath(t, M1)}`, () => answer);
+      open(t, `/o/${t.org}/milestones/${M1}`, locale);
+      expect(await screen.findByTestId('milestone.state')).toHaveTextContent(state);
+      expect(screen.getByTestId('milestone.reasons')).toHaveTextContent(reason);
+      cleanup();
+    }
+  });
+
   it('shows the summary, what is missing and the sections, open where something is missing', async () => {
     const t = await milestoneWorld();
     putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: TASK2 }) as TaskRow]);
@@ -238,6 +272,42 @@ describe('the page of a milestone', () => {
     fireEvent.submit(form);
     expect(await within(form).findByTestId('milestone.link-pr.error')).toHaveAttribute('data-code', 'quota_exceeded');
     expect(input).toHaveValue('Org/One#1');
+  });
+
+  it('refuses a pull request the milestone holds under another link row, and takes its own link row again', async () => {
+    const t = await boardWorld();
+    setConfig(t.store, config(true));
+    for (const scope of [t.org, t.wg, t.research])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const answer = await showAnswer(t);
+    const held = answer.prs[0]!;
+    // the same pull request Org/App#8, linked to another task in another workgroup
+    const twin = await sealedRow(t, { task: TASK2, ref: { repo: 'Org/App', number: 8 }, wg: t.research });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${held.tag}`, () => held.link);
+    t.client.on(`GET /v1/workgroups/${t.research}/pr-links/1/${twin.tag}`, () => twin);
+    t.client.on(`POST ${onePath(t, M1)}/prs`, () => ({ pr: held, created: false, milestone: answer.milestone }));
+    await page(t, answer);
+    const form = screen.getByTestId('milestone.link-pr');
+    const input = within(form).getByTestId('milestone.link-pr.input');
+    const posts = () => t.client.calls.filter((call) => call.method === 'POST');
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/8' } });
+    fireEvent.submit(form);
+    // the twin of another workgroup: refused before anything is sent
+    let choices = await within(form).findAllByTestId('milestone.link-pr.choice');
+    fireEvent.click(choices.find((choice) => choice.dataset.wg === t.research)!);
+    const refusal = await within(form).findByTestId('milestone.link-pr.held');
+    expect(refusal).toHaveAttribute('data-code', 'pr_in_milestone');
+    expect(refusal).toHaveTextContent('The milestone holds this pull request already, under another link');
+    expect(within(form).queryByTestId('milestone.link-pr.choices')).toBeNull();
+    expect(posts()).toEqual([]);
+    expect(input).toHaveValue('https://github.com/Org/App/pull/8');
+    // its own link row again: sent, the hub answers it unchanged (`created` false)
+    fireEvent.submit(form);
+    choices = await within(form).findAllByTestId('milestone.link-pr.choice');
+    expect(within(form).queryByTestId('milestone.link-pr.held')).toBeNull();
+    fireEvent.click(choices.find((choice) => choice.dataset.wg === t.wg)!);
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(posts().map((call) => call.body)).toEqual([{ wg_id: t.wg, epoch: 1, tag: held.tag }]);
   });
 
   it('adds a task by its link and a checklist item by its text', async () => {
