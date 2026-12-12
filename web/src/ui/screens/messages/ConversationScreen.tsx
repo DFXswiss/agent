@@ -33,7 +33,7 @@ import { useAppEnv } from '../../shell/context';
 import { usePageVisible } from '../community/CommunityScreen';
 import { MessageText } from '../community/parts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
-import { useConversations, useThread } from './data';
+import { useThread } from './data';
 import { conversationPath, LoadState, messagesPath, personName } from './MessagesScreen';
 
 /** The counter appears when at most this share of the limit is left. */
@@ -323,7 +323,6 @@ const byId = (messages: readonly DirectMessage[]): ReadonlyMap<string, DirectMes
 export function ConversationScreen() {
   const { org, member, me, name, writable, known, thread } = useConversation();
   const { t, locale } = useI18n();
-  const [conversations] = useConversations(org);
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
   const { load, reload } = thread;
   const messages = useMemo(() => (load.status === 'ready' ? load.data.messages : []), [load]);
@@ -337,12 +336,6 @@ export function ConversationScreen() {
         .map((message): Item => ({ message, me, name, byId: loaded, onReply: writable ? setReplyTo : null })),
     [messages, me, name, loaded, writable],
   );
-  // the number of messages is the hub's figure of the conversation (its row of the conversations)
-  const entry =
-    conversations.status === 'ready'
-      ? conversations.data.conversations.find((conversation) => conversation.with === member)
-      : undefined;
-  const total = Math.max(entry?.messages ?? 0, messages.length);
   const newest = messages[0];
   const figures =
     load.status === 'ready'
@@ -373,7 +366,13 @@ export function ConversationScreen() {
       )}
       <LoadState load={load} retry={reload} />
       {load.status === 'ready' && (
-        <Overview figures={figures} total={total} allTo={`${conversationPath(org, member)}/all`} testId="direct.thread">
+        // the number of messages of the whole conversation is the hub's (`total`)
+        <Overview
+          figures={figures}
+          total={load.data.total}
+          allTo={`${conversationPath(org, member)}/all`}
+          testId="direct.thread"
+        >
           {items.length === 0 ? (
             <p className="text-sm text-gray-600" data-testid="direct.conversation.empty">
               {t('direct.conversation.empty')}

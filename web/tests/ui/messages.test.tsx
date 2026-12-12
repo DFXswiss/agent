@@ -29,6 +29,9 @@ import { AppEnvProvider } from '../../src/ui/shell/context';
 import { type DirectWorld, directWorld } from '../core/direct/world';
 import { idOf, T0 } from '../core/log/world';
 import basic from '../../../contracts/fixtures/api/config.response/valid/basic.json';
+import conversationsBasic from '../../../contracts/fixtures/api/direct-messages-conversations.response/valid/basic.json';
+import listReply from '../../../contracts/fixtures/api/direct-messages-list.response/valid/reply.json';
+import textInClear from '../../../contracts/fixtures/api/direct-messages-list.response/invalid/text-in-clear.json';
 import { mount, names } from './org-world';
 
 afterEach(() => vi.restoreAllMocks());
@@ -230,6 +233,8 @@ async function bobThread(w: DirectWorld, options: { more?: boolean } = {}) {
     org: w.org,
     with: w.bob.id,
     unread: 3,
+    // the hub counts the whole conversation, more than this page holds
+    total: 14,
     next_before: options.more === true && !target.includes('before=') ? 'page-2' : null,
     // the older page repeats the last message of the first one (read once) and adds the oldest
     messages: target.includes('before=') ? [rows[4], w.row(old, w.bob, w.bob, w.ada)] : rows,
@@ -241,7 +246,8 @@ describe('a conversation', () => {
   it('shows the figures and the newest messages in the order of a chat, with replies and unverifiable ones', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
-    conversations(w, [conversation(w.bob.id, { messages: 14 })]);
+    // the row of the conversations counts otherwise: "Show all" takes the hub's `total` of the conversation
+    conversations(w, [conversation(w.bob.id, { messages: 3 })]);
     const { first } = await bobThread(w);
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Conversation with Bob');
@@ -317,18 +323,45 @@ describe('a conversation', () => {
     const message = await w2.seal(w2.bob, w2.ada, 'only one', { minutes: 5 });
     w2.client.on('GET /v1/direct-messages', () => ({
       unread: 0,
+      total: 1,
       next_before: null,
       messages: [w2.row(message, w2.bob, w2.bob, w2.ada, { read_at: '2026-11-21T12:06:00.000Z' })],
     }));
     open(w2, `/o/${w2.org}/messages/${w2.bob.id}`);
     expect((await screen.findAllByTestId('direct.thread.figure.last')).length).toBeGreaterThan(0);
+    // the whole conversation is on the page: no "Show all"
+    expect(screen.queryByTestId('direct.thread.show-all')).toBeNull();
+  });
+
+  it("shows the hub's answers of the shared fixtures: a message it cannot verify, never a text in the clear", async () => {
+    // contracts/fixtures/api/direct-messages-*: the persons of the fixtures are not in this org's log
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    w.client.on('GET /v1/direct-messages/conversations', () => conversationsBasic);
+    w.client.on('GET /v1/direct-messages', () => textInClear);
+    open(w, `/o/${w.org}/messages/${textInClear.with}`);
+    expect(await screen.findByTestId('direct.message.unverifiable')).toBeInTheDocument();
+    expect(screen.getByTestId('direct.conversation.screen')).not.toHaveTextContent(/\bhi\b/);
+    cleanup();
+    const reply = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    reply.client.on('GET /v1/direct-messages', () => listReply);
+    open(reply, `/o/${reply.org}/messages/${listReply.with}`);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(listReply.messages.length);
+    expect(screen.getByTestId('direct.thread.figure.unread')).toHaveTextContent(String(listReply.unread));
+    cleanup();
+    const list = await setup();
+    list.client.on('GET /v1/direct-messages/conversations', () => conversationsBasic);
+    open(list, `/o/${list.org}/messages`);
+    const row = await screen.findByTestId('direct.conversation');
+    expect(within(row).getByTestId('direct.conversation.count')).toHaveTextContent('3 messages');
   });
 
   it('sends a message and a reply, with Enter, and reads the conversation again', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     conversations(w, []);
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [] }));
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [] }));
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     expect(await screen.findByTestId('direct.conversation.empty')).toBeInTheDocument();
     const posts: Record<string, unknown>[] = [];
@@ -397,7 +430,7 @@ describe('a conversation', () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     conversations(w, []);
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [] }));
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [] }));
     const refusals: HubError[] = [
       new HubError('unavailable', 503),
       new HubError('rate_limited', 429, null, 4),
@@ -439,7 +472,7 @@ describe('a conversation', () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
     conversations(w, []);
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [] }));
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [] }));
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     const field = await screen.findByTestId('direct.composer.text');
     expect(screen.queryByTestId('direct.composer.counter')).toBeNull();
@@ -468,6 +501,7 @@ describe('a conversation', () => {
     setLog(w.store, w.org, w.world.log!);
     w.client.on('GET /v1/direct-messages', () => ({
       unread: 0,
+      total: 1,
       next_before: null,
       messages: [w.row(former, w.carol, w.carol, w.ada)],
     }));
@@ -529,7 +563,7 @@ describe('the full list of a conversation', () => {
     expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
     cleanup();
     const empty = await setup();
-    empty.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [] }));
+    empty.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [] }));
     open(empty, `/o/${empty.org}/messages/${empty.bob.id}/all`);
     expect(await screen.findByTestId('direct.conversation.empty')).toBeInTheDocument();
   });
@@ -571,7 +605,7 @@ describe('the reads of the screens', () => {
     let older: (value: unknown) => void = () => undefined;
     let fail = false;
     w.client.on('GET /v1/direct-messages', (_body, target) => {
-      if (!target.includes('before=')) return { unread: 0, next_before: 'p2', messages: [] };
+      if (!target.includes('before=')) return { unread: 0, total: 1, next_before: 'p2', messages: [] };
       if (fail) throw new HubError('unavailable', 503);
       return new Promise((resolve) => {
         older = resolve;
@@ -592,7 +626,7 @@ describe('the reads of the screens', () => {
     expect(hook.result.current.busy).toBe(true);
     act(() => hook.result.current.more());
     expect(w.client.of('GET /v1/direct-messages').filter((c) => c.target.includes('before='))).toHaveLength(1);
-    await act(async () => older({ unread: 0, next_before: null, messages: [] }));
+    await act(async () => older({ unread: 0, total: 1, next_before: null, messages: [] }));
     await waitFor(() => expect(hook.result.current.busy).toBe(false));
     const view = hook.result.current.load;
     expect(view.status === 'ready' && view.data.nextBefore).toBeNull();

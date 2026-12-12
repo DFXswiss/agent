@@ -23,6 +23,13 @@ import { blockOrg } from '../../../src/core/store/slices/orgs';
 import { SendError } from '../../../src/core/tasks/send';
 import { idOf, T0 } from '../log/world';
 import { type DirectWorld, directWorld } from './world';
+import conversationsBasic from '../../../../contracts/fixtures/api/direct-messages-conversations.response/valid/basic.json';
+import conversationsEmpty from '../../../../contracts/fixtures/api/direct-messages-conversations.response/valid/empty.json';
+import listBasic from '../../../../contracts/fixtures/api/direct-messages-list.response/valid/basic.json';
+import listReply from '../../../../contracts/fixtures/api/direct-messages-list.response/valid/reply.json';
+import noTotal from '../../../../contracts/fixtures/api/direct-messages-list.response/invalid/no-total.json';
+import textInClear from '../../../../contracts/fixtures/api/direct-messages-list.response/invalid/text-in-clear.json';
+import totalNegative from '../../../../contracts/fixtures/api/direct-messages-list.response/invalid/total-negative.json';
 
 const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
   try {
@@ -93,6 +100,7 @@ describe('the messages of a conversation', () => {
       org: w.org,
       with: w.bob.id,
       unread: 2,
+      total: 14,
       next_before: 'older',
       messages: [
         w.row(third, w.bob, w.bobBot, w.ada),
@@ -105,6 +113,7 @@ describe('the messages of a conversation', () => {
       `/v1/direct-messages?org=${w.org}&with=${w.bob.id}&limit=10&before=before-id`,
     );
     expect(thread.unread).toBe(2);
+    expect(thread.total).toBe(14);
     expect(thread.nextBefore).toBe('older');
     expect(thread.messages.map((m) => [m.text, m.status, m.from, m.agent, m.unread, m.replyTo])).toEqual([
       ['from the agent of Bob', 'verified', w.bob.id, true, true, null],
@@ -169,7 +178,7 @@ describe('the messages of a conversation', () => {
       w.row(closed, w.bob, w.bob, w.ada),
       w.row(good, w.bob, w.bob, w.ada, { created_at: 'garbage' }),
     ];
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: rows }));
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: rows }));
     const thread = await loadThread(w.context, w.org, w.bob.id);
     expect(thread.messages.map((m) => m.status)).toEqual([...Array(13).fill('unverifiable'), 'verified']);
     expect(thread.messages.every((m) => (m.status === 'verified') === (m.text !== null))).toBe(true);
@@ -178,13 +187,18 @@ describe('the messages of a conversation', () => {
   });
 
   it('refuses an answer out of form and needs the session, the identity and a verified, unblocked log', async () => {
-    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [{ id: 'x' }] }));
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, total: 1, next_before: null, messages: [{ id: 'x' }] }));
     expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
     for (const body of [
       null,
-      { unread: 'x', next_before: null, messages: [] },
-      { unread: 0, next_before: null, messages: {} },
-      { unread: 0, next_before: 5, messages: [] },
+      { unread: 'x', total: 1, next_before: null, messages: [] },
+      { unread: 0, total: 1, next_before: null, messages: {} },
+      { unread: 0, total: 1, next_before: 5, messages: [] },
+      { unread: 0, next_before: null, messages: [] },
+      { unread: 0, total: 1.5, next_before: null, messages: [] },
+      // the hub's answers out of form (contracts/fixtures/api/direct-messages-list.response/invalid)
+      noTotal,
+      totalNegative,
     ]) {
       w.client.on('GET /v1/direct-messages', () => body);
       expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
@@ -193,6 +207,7 @@ describe('the messages of a conversation', () => {
     for (const patch of [{ reply_to: 5 }, { read_at: 5 }, { from: '' }]) {
       w.client.on('GET /v1/direct-messages', () => ({
         unread: 0,
+        total: 1,
         next_before: null,
         messages: [{ ...base, ...patch }],
       }));
@@ -205,6 +220,41 @@ describe('the messages of a conversation', () => {
     expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('unauthorized');
     w.store.update('me', (me) => ({ ...me, userId: null }));
     expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('unauthorized');
+  });
+});
+
+describe('the shared fixtures of the hub (contracts/fixtures/api/direct-messages-*)', () => {
+  it('reads the conversations as the hub answers them', () => {
+    expect(parseConversations(conversationsBasic)).toEqual({
+      unread: 1,
+      complete: true,
+      conversations: [
+        {
+          with: conversationsBasic.conversations[0]!.with,
+          lastId: conversationsBasic.conversations[0]!.last_id,
+          lastAt: Date.parse(conversationsBasic.conversations[0]!.last_at),
+          unread: 1,
+          messages: 3,
+        },
+      ],
+    });
+    expect(parseConversations(conversationsEmpty)).toEqual({ unread: 0, complete: true, conversations: [] });
+  });
+
+  it('reads a page of a conversation with its total, and never shows a text the hub sends in the clear', async () => {
+    // the persons of the fixtures are not in this org's log: their messages are read, but none is verified
+    for (const [body, total, next] of [
+      [listBasic, 1, null],
+      [listReply, 2, listReply.next_before],
+      [textInClear, 1, null],
+    ] as const) {
+      w.client.on('GET /v1/direct-messages', () => body);
+      const thread = await loadThread(w.context, w.org, body.with);
+      expect([thread.total, thread.unread, thread.nextBefore]).toEqual([total, body.unread, next]);
+      expect(thread.messages.map((m) => [m.id, m.status, m.text])).toEqual(
+        body.messages.map((m) => [m.id, 'unverifiable', null]),
+      );
+    }
   });
 });
 

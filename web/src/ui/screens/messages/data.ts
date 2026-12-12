@@ -4,7 +4,7 @@
 // screen's state only, so a screen shows what the hub holds now (CONTRIBUTING.md "The frontend shows what the database
 // holds").
 import { useCallback, useEffect, useState } from 'react';
-import { type Conversations, type DirectMessage, loadConversations, loadThread } from '../../../core/direct/messages';
+import { type Conversations, loadConversations, loadThread, type Thread } from '../../../core/direct/messages';
 import { conversationKey } from '../../../core/store/slices/direct';
 import { sendErrorCode } from '../../../core/tasks/send';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -55,12 +55,9 @@ export function useConversations(org: string): [Load<Conversations>, () => void]
   return useRead(read, signal);
 }
 
-/** Loaded messages of one conversation, newest first, and whether the hub has older ones. */
-export interface ThreadView {
-  readonly unread: number;
-  readonly messages: readonly DirectMessage[];
-  readonly nextBefore: string | null;
-}
+/** Loaded messages of one conversation, newest first, whether the hub has older ones, and the hub's counts of the
+ *  newest page (`total`, `unread`). */
+export type ThreadView = Thread;
 
 /**
  * The newest page of the conversation with `other` (once the verified log is there: `ready`), and `more` to read the
@@ -87,7 +84,7 @@ export function useThread(
       .then((page) => {
         const known = new Set(view.messages.map((message) => message.id));
         const messages = [...view.messages, ...page.messages.filter((message) => !known.has(message.id))];
-        setOlder({ base, view: { unread: view.unread, messages, nextBefore: page.nextBefore } });
+        setOlder({ base, view: { ...view, messages, nextBefore: page.nextBefore } });
       })
       .catch(() => undefined)
       .finally(() => setBusy(false));

@@ -69,6 +69,8 @@ export interface DirectMessage {
 }
 
 export interface Thread {
+  /** The hub's count of the messages of the whole conversation. */
+  readonly total: number;
   /** The hub's count of messages to the signed-in person not read yet. */
   readonly unread: number;
   /** Newest first, as the hub pages them. */
@@ -242,6 +244,7 @@ export async function loadThread(
   const body = await context.client.request('GET', `/v1/direct-messages?${query}`);
   if (
     !isRecord(body) ||
+    !isCount(body.total) ||
     !isCount(body.unread) ||
     !Array.isArray(body.messages) ||
     !(body.next_before === null || isText(body.next_before))
@@ -251,7 +254,7 @@ export async function loadThread(
   const rows = body.messages.map(parseRow);
   const messages: DirectMessage[] = [];
   for (const row of rows) messages.push(await readRow(state, me, identity, other, org, row));
-  return { unread: body.unread, messages, nextBefore: body.next_before };
+  return { total: body.total, unread: body.unread, messages, nextBefore: body.next_before };
 }
 
 /** The readers of a message between `sender` and `recipient` (section 1): both persons and their active agents. */
