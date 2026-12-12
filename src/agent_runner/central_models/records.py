@@ -1,7 +1,9 @@
 """The model-access records at the central executor (ADR-1027; ADR-538 section 1, "sealed to the central executor").
 
-- `central(context)` - this process is a central executor (`CENTRAL_EXECUTOR=on`, the setting of ADR-538 step P2,
-  `config.central_executor`); every other function refuses on any other device (`NotCentral`) before it reads.
+- `central(context)` - this process is a central executor by the rule of the relay (`agent_runner.relay.tasks`: the
+  relay's settings and a central certificate that verifies under the root key and names this device with its own keys,
+  `central.role.current` - never a setting alone); every other function refuses on any other device (`NotCentral`)
+  before it reads.
 - `fetch` - `GET /v1/device/model-credentials/{owner}/{kind}`; the hub answers only a valid central executor the record
   is sealed to (`404`: none, `403`: no central executor).
 - `open_record` - the record's owner and kind, the author's key from the verified logs (`credentials.cache.author_key`:
@@ -53,8 +55,12 @@ class Unavailable(Exception):
 
 
 def central(context: Any) -> bool:
-    """This process runs as a central executor (`CENTRAL_EXECUTOR=on`, ADR-538 step P2)."""
-    return getattr(getattr(context, "config", None), "central_executor", False) is True
+    """This process runs as a central executor (module docstring): the relay's own check, so the records and the relay
+    never disagree about the role."""
+    from agent_runner.central import role  # noqa: PLC0415 - the role reads the session service, which imports areas
+    from agent_runner.relay import tasks  # noqa: PLC0415 - the relay's task imports this module
+
+    return tasks.configured(context) and role.current(context)
 
 
 def _require_central(context: Any) -> None:

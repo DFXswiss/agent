@@ -1286,7 +1286,7 @@ covers that.
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
 | `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
-| `src/agent_runner/model/relay_families.py` | none - registry entries of the central model relay (ADR-1027 section 7), used by the central executor only |
+| `src/agent_runner/relay/program_families.py` | none - registry entries of the central model relay (ADR-1027 section 7) and how the executor opens their records, used by the central executor only |
 | `src/agent_runner/model/relay.py` | none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code); the access, the model and the grant are the hub's and the central executor's |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |

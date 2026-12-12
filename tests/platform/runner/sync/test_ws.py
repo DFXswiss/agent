@@ -22,6 +22,7 @@ from agent_runner.sync.extensions import HeartbeatSection
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.push import SyncFatal
 from agent_runner.sync.ws import (
+    CENTRAL_FEATURES,
     CODEX_APP_SERVER,
     EARLY_BEAT_S,
     FEATURES,
@@ -35,6 +36,10 @@ from agent_runner.vm import golden, records
 
 from .conftest import Harness, run
 from .test_outbox import fixture_body
+
+ANNOUNCED = (*FEATURES, *CENTRAL_FEATURES)
+"""What every runner of this release announces before its attested runtimes (ADR-538: `CENTRAL_FEATURES` close the
+list of `features`)."""
 
 PROBE_CONNECT = """
 from agent_runner.sync.extensions import ConnectHook
@@ -263,7 +268,7 @@ def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(har
             await until(lambda: len(env.hub.ws_features) == 1)
             first_features = env.hub.ws_features[0]
             assert first_features is not None
-            assert first_features.split(",") == [*FEATURES, CODEX_APP_SERVER]
+            assert first_features.split(",") == [*ANNOUNCED, CODEX_APP_SERVER]
 
             await add_ready_golden(env, "ready-older", "golden-ready-older")
             write_codex_receipt(tmp_path, "ready-older", "golden-ready-older", attestation={"capability": "old"})
@@ -271,7 +276,7 @@ def test_codex_feature_tracks_the_attested_current_ready_golden_on_reconnect(har
             await until(lambda: len(env.hub.ws_features) == 2)
             second_features = env.hub.ws_features[1]
             assert second_features is not None
-            assert second_features.split(",") == list(FEATURES)
+            assert second_features.split(",") == list(ANNOUNCED)
             env.context.stopping.set()
             await asyncio.wait_for(task, 10)
 
@@ -341,7 +346,7 @@ def test_codex_feature_omits_unattested_ready_records(harness: Harness, tmp_path
                     document = json.loads(path.read_text(encoding="utf-8"))
                     document["lima_name"] = "another-golden"
                     path.write_text(json.dumps(document), encoding="utf-8")
-            assert await connection_features(env.context) == FEATURES
+            assert await connection_features(env.context) == ANNOUNCED
 
     run(body)
 
@@ -353,7 +358,7 @@ def test_codex_feature_without_a_store_keeps_ordinary_features() -> None:
         operator_github_token_file=None,
     )
     context = SimpleNamespace(config=config, pool=None)
-    assert run(lambda: connection_features(context)) == FEATURES
+    assert run(lambda: connection_features(context)) == ANNOUNCED
 
 
 def test_codex_feature_without_a_ready_golden_keeps_ordinary_features(harness: Harness, tmp_path: Path) -> None:
@@ -361,7 +366,7 @@ def test_codex_feature_without_a_ready_golden_keeps_ordinary_features(harness: H
         async with harness.env() as env:
             catalog = configured_catalog(tmp_path, route={"default": CODEX_MODEL, "allowed": [CODEX_MODEL]})
             configure_codex(env, tmp_path, catalog)
-            assert await connection_features(env.context) == FEATURES
+            assert await connection_features(env.context) == ANNOUNCED
 
     run(body)
 
@@ -384,7 +389,7 @@ def test_codex_feature_follows_the_attested_receipt_whatever_the_catalog_says(
             configure_codex(env, tmp_path, catalog)
             await add_ready_golden(env, "ready-route", "golden-ready-route")
             write_codex_receipt(tmp_path, "ready-route", "golden-ready-route")
-            assert await connection_features(env.context) == (*FEATURES, ws_module.CODEX_APP_SERVER)
+            assert await connection_features(env.context) == (*ANNOUNCED, ws_module.CODEX_APP_SERVER)
 
     run(body)
 

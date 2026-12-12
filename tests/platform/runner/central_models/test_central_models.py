@@ -16,6 +16,7 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_runner.central import role
 from agent_runner.central_models import checks, handlers, records
 from agent_runner.crypto import central as central_cert
 from agent_runner.crypto import central_credential as fmt
@@ -95,13 +96,16 @@ def world(monkeypatch: pytest.MonkeyPatch) -> World:
     hub = Hub()
     context = SimpleNamespace(
         config=SimpleNamespace(
-            central_executor=True,
+            relay_url="https://relay.example/relay/v1",
+            relay_listen="127.0.0.1:0",
             platform_root_key=b64u_encode(root.public_key().public_bytes_raw()),
             model_upstream_openai=None,
             model_upstream_google="https://google.example/",
         ),
         identity=SimpleNamespace(device=SimpleNamespace(device_id=device), keys=keys),
     )
+    # the relay's settings and a central certificate that names this device (`central.role.current`)
+    monkeypatch.setattr(role, "current", lambda found: found is context)
     monkeypatch.setattr(records, "runtime", lambda _context: SimpleNamespace(client=hub))
     platform = Platform({device: (5, keys.kem_public, CERTIFIED)})
     monkeypatch.setattr(records, "book_for", lambda _context: SimpleNamespace(platform_state=platform))
@@ -136,6 +140,19 @@ def run(coroutine: Any) -> Any:
 
 
 # -- records ---------------------------------------------------------------------------------------------------------
+
+
+def test_the_central_role_is_the_relays(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`records.central` is the relay's rule (`relay.tasks.configured` and `central.role.current`): a setting alone
+    names no central executor, and neither does a certificate without the relay's settings."""
+    assert records.central(world.context)
+    without = SimpleNamespace(config=SimpleNamespace(central_executor=True), identity=world.context.identity)
+    monkeypatch.setattr(role, "current", lambda _found: True)
+    assert not records.central(without)  # no relay settings: never a central executor, whatever a setting says
+    monkeypatch.setattr(role, "current", lambda _found: False)
+    assert not records.central(world.context)  # no certificate names the device (any more)
+    with pytest.raises(records.NotCentral):
+        run(records.opened(world.context, OWNER, fmt.OPENAI_API_KEY))
 
 
 def test_a_record_opens_with_this_executors_key_only(world: World) -> None:
