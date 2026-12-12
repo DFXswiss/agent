@@ -703,6 +703,11 @@ pull request, or one nobody reported, such as a person's link) and the task's `l
 `last_change_at`). The entries of `status --attention` and `task list --org --state` carry the same fields of each
 record with its `since_kind`, `overview`, `situation` and the person it `waits_for`.
 
+Markdown you write in a repository whose rules ask for it - DFXswiss/agent does (ADR-1040) - has one sentence per line.
+No line is longer than 400 characters, and a table holds short facts only; a table whose cells hold prose is a list with one entry per row.
+Add a fact as a new line or list entry, never as a clause appended inside an existing sentence: then two pull requests that change different sentences merge without conflict.
+There, `python3 scripts/check_markdown.py` names every line that breaks the rule, and `python3 scripts/reflow_markdown.py <file>` reflows a file.
+
 Sessions run lint, formatting and tests of private repositories as test runs (operation `test.run`, each in a fresh
 VM); the tests of a public repository run on GitHub Actions only, and the platform refuses a test run or an A38 run for
 it (ADR-552). The full test suite of a pull request (`agent a38 run`, `agent a38 job`, the platform's CI checks of a
