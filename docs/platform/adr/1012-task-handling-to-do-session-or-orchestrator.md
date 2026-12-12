@@ -162,8 +162,9 @@ orchestrator session delegates to a subagent.
 - **Agent tool.** `task create`, `task start` and `task capture` take `--handling todo|session|orchestrator`
   (`task capture` only `todo`); `task handling --task <task> --handling <value>` changes it; `task show` and `task
   list` name it; `org task-handling [--org <org>]` prints the setting and `org task-handling --set
-  orchestrator_model=… …` changes it (an admin). The tool asks the hub's switch first, like work management
-  (ADR-906 §11).
+  orchestrator_model=… …` changes it (an admin). Without `--handling` the tool sends the organization's preselected
+  handling, as the web dialog preselects it (`session` for a task with a prompt when the preselection is `todo`). The
+  tool asks the hub's switch first, like work management (ADR-906 §11).
 
 ### 6. Behind the feature switch `task_handling`
 
