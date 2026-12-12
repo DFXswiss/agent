@@ -16,8 +16,8 @@ but no branch names it. No file content, no blob list. The code comes back from 
 - without `HISTORY` (`transcript/file-history/`, everything below it): Claude Code's copies of the files its agent
   edited (ADR-072 addendum 2026-12-08), which an older guest still exports;
 - with `context.json` rewritten for such an older archive (`workspace` `none`, the measured `workspace_files` and
-  `workspace_bytes`, and `unsaved`), and with `git.json` v2 of the runner's references (`gittree.references`) in place
-  of whatever the guest sent at that position.
+  `workspace_bytes`, and `unsaved`), and with `git.json` v2 of the runner's references (`gittree.tips`, each made a
+  `Reference` by `checkpoint._reference`) in place of whatever the guest sent at that position.
 
 What a checkpoint does not hold is lost when the VM is lost, unless git holds it. `Unsaved` names it - paths and counts,
 never content (`unsaved` of `context.json`, at most `UNSAVED_PATHS` paths): `changed`, the files of a repository

@@ -937,9 +937,13 @@ child on the VM that has not ended: it has its own workspace and no checkpoint; 
 subagent is placed on a VM of an older golden while another VM can be had, also when its parent works there, so the
 VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
 until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
-`workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries, or a
-walk above 100 000 entries; for a checkpoint sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or
-entries left out),
+`workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries -, which
+ends when the session commits and pushes or ends; or a workspace that could not be counted, which ends only when the
+session ends or a person switches the VM by hand (ADR-093 section 5): a walk above 100 000 entries
+(`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
+`TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
+large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
+sealed before: above `CONTEXT_WORKSPACE_MIB` or 100 000 entries, or entries left out),
 `checkpoint_impossible` (HOT-24: the guest refused the export `not_found` – also a guest without the export route –
 or `size_exceeded`; stored as `impossible` with `impossible_reason` and the accepted prompts at that moment; no request
 makes the session due again until it worked again; with `checkpoint_at`, the save it would continue from), `capacity`,
