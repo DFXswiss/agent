@@ -385,6 +385,15 @@ def test_a_broken_stream_keeps_what_was_sent(rig: Rig, provider: tuple[Provider,
     assert reports_of(rig) == []  # a success without windows is no observation
 
 
+def refused_at_once(port: int) -> bool:
+    """A connection over the cap gets the busy answer before it sends a byte (the server reads nothing of it)."""
+    with socket.create_connection(("127.0.0.1", port), timeout=10) as connection:
+        answer = b""
+        while chunk := connection.recv(1024):
+            answer += chunk
+    return answer == server.BUSY
+
+
 def test_connections_over_the_cap_are_refused_at_once() -> None:
     """Defect fixed in review: the internet-facing socket started a thread per connection without bound."""
     book, reports = books.Book(), books.Reports()
@@ -402,11 +411,7 @@ def test_connections_over_the_cap_are_refused_at_once() -> None:
         first = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
         first.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
         assert entered.wait(10)
-        second = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
-        second.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
-        answer = second.getresponse()
-        assert (answer.status, answer.getheader("Retry-After")) == (503, "1")
-        second.close()
+        assert refused_at_once(found.port)
         assert found.http.refused == 1
         release.set()
         assert first.getresponse().status == 401  # the held one is answered; its slot is free again
@@ -454,20 +459,17 @@ def test_a_failure_to_start_a_handler_frees_its_slot(monkeypatch: pytest.MonkeyP
 
 
 def test_a_stalled_client_frees_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(server, "HANDLER_TIMEOUT", 0.3)
+    monkeypatch.setattr(server, "HANDLER_TIMEOUT", 2.0)
     found = server.Server(server.Relay(books.Book(), books.Reports()), "127.0.0.1", 0, limit=1)
     found.start()
     try:
         stalled = socket.create_connection(("127.0.0.1", found.port), timeout=10)
         stalled.sendall(b"POST /relay/v1/")  # a request line that never ends
-        time.sleep(0.1)
-        busy = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
-        busy.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
-        assert busy.getresponse().status == 503  # the stalled client holds the only slot
-        busy.close()
+        time.sleep(0.2)
+        assert refused_at_once(found.port)  # the stalled client holds the only slot
         assert stalled.recv(1024) == b""  # the handler gave up on it and closed the connection
         stalled.close()
-        time.sleep(0.1)
+        time.sleep(0.2)
         after = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
         after.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
         assert after.getresponse().status == 401
