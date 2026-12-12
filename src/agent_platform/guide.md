@@ -646,7 +646,7 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, log, memory (end of the output: runs before 2026-12-12)
 agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
@@ -745,7 +745,9 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
+output is in the run's `log`) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM

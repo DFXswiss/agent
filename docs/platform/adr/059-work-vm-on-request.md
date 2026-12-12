@@ -64,7 +64,7 @@ change.
    session ends (scope `session`) or when no session of the task is active any more (scope `task`), when the task is
    closed, and always also after errors. There is no resume: after a failure of the device or the runner every left
    over work VM is deleted; the next command obtains a fresh one. The session may request a new VM at any time.
-9. **Every run is kept (idea 27; the output and the command's later lines no longer since the owner decision of 2026-12-12, ADR-111 addendum 2026-12-12).** Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
+9. **Every run is kept (idea 27; since the owner decision of 2026-12-12 without the output, and of the command only its program name with its size, SHA-256 and line count, ADR-111 addendum 2026-12-12).** Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
    total size) of every job are stored as the encrypted event `workvm.run` of the session ([KONZEPT §5](../KONZEPT.md#k-5): the hub sees
    ciphertext only), when the job starts and when it ends – also at teardown and after a failure (state `lost`) – and
    are readable in the web client with the session. Lifecycle (`created`, `deleted` with reason) and the runtime are

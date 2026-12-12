@@ -7,6 +7,7 @@ in time and never queues one; the audit names type, outcome and duration, never 
 from __future__ import annotations
 
 import base64
+import contextlib
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
@@ -749,6 +750,38 @@ def test_a_restart_of_the_hub_loses_what_it_held_and_says_so(scene: Scene) -> No
         "message": service.REASONS["answer_lost"][1],
     }
     assert [row[3] for row in scene.requests()] == ["params_lost", "ok"]
+
+
+def test_a_poll_that_fails_before_its_commit_keeps_the_parameters(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The poll takes the parameters out of the hub's memory only once the request is marked taken and audited for
+    good: a poll whose writes roll back leaves them, and the next poll hands the still waiting request over."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    original = service._audit
+
+    def failing(*args: Any, **kwargs: Any) -> None:
+        if kwargs.get("detail", {}).get("outcome") == "taken":
+            raise RuntimeError("the transaction of the poll fails")
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(service, "_audit", failing)
+    with contextlib.suppress(RuntimeError):  # raised through the test client, or answered 500
+        assert scene.bridge.post("/v1/me/host/poll", json={"relay": True}).status_code == 500
+    monkeypatch.setattr(service, "_audit", original)
+    assert scene.requests() == [(operation, 1, "waiting", None, False)]  # rolled back
+    taken = scene.poll()
+    assert (taken["request"]["operation_id"], taken["request"]["params"]["header"]["ref"]) == (operation, operation)
+    assert relay.RELAY.take_params((UUID(operation), 1)) is None  # taken once the poll committed
+    assert scene.requests() == [(operation, 1, "taken", None, False)]
+
+
+def test_handed_takes_nothing_without_a_request() -> None:
+    held = relay.RELAY.held()
+    service.handed({"enabled": True, "request": None})
+    assert relay.RELAY.held() == held
 
 
 def test_a_row_answered_before_the_change_still_delivers_its_stored_answer(scene: Scene) -> None:

@@ -27,8 +27,11 @@ Roll-out: update the hub first, then every runner of an organization at once, th
 - An older runner checks only the shape of an `operation.result` (`results.outcome_of`), so it keeps a newer runner's
   stored form as the original of a duplicate and answers the duplicate with it unmarked: until every runner of the
   organization is updated, a duplicate that an older runner answers for an original of an updated runner may lack its
-  output, content, body, patches or excerpts without a marker. Updating all runners of an organization in one step
-  keeps that window to the minutes of the update; an older runner is not changed for it.
+  output, content, body, patches or excerpts without a marker. The same holds for a `test.run` handed to another
+  device (ADR-631 section 8): an older runner whose run an updated target ran answers its session with the target's
+  stored result, without `tail` and without a marker. The marking of ADR-111 addendum point 4 (`contentfree.answer`)
+  holds only on updated runners. Updating all runners of an organization in one step keeps that window to the minutes
+  of the update; an older runner is not changed for it.
 - A runner before this change sends no `params` with a host request: the hub refuses it (`upstream_error`, nothing
   ran). A laptop bridge before this change polls without `relay`: the hub hands it no request and ends a waiting one
   `outdated` (nothing ran), so an older bridge never runs the stored form of a command.

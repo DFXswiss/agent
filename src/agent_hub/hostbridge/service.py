@@ -564,7 +564,9 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime, *, rela
     whose operation is no longer open, whose session ended or whose task closed fails `closed`, one whose workgroup no
     longer passes steps 4 and 5 fails `released`, one the bridge cannot take the parameters for (`relayed` false: an
     older bridge) fails `outdated`, one whose parameters the hub no longer holds fails `params_lost` - each audited,
-    none handed over. `enabled` false: the bridge is switched off (the agent tool stops)."""
+    none handed over. `enabled` false: the bridge is switched off (the agent tool stops). The parameters stay in `relay`
+    until the caller's transaction committed and it calls `handed`: a poll whose writes roll back leaves them for the
+    next poll, which takes the still waiting request."""
     found = bridge(connection, user, lock=True)
     if found is None or not found.enabled:
         return {"enabled": False, "request": None}
@@ -587,7 +589,8 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime, *, rela
         elif not relayed:
             finish(connection, waiting, "outdated", now, agent=(user, agent))
         else:
-            params = RELAY.take_params((waiting.operation_id, waiting.attempt))
+            # only looked at: taken from `relay` once this transaction committed (`handed`)
+            params = RELAY.peek_params((waiting.operation_id, waiting.attempt))
             if params is not None:
                 break
             finish(connection, waiting, "params_lost", now, agent=(user, agent))
@@ -609,6 +612,13 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime, *, rela
         agent=(user, agent),
     )
     return {"enabled": True, "request": {**_described(waiting), "params": params}}
+
+
+def handed(found: Mapping[str, Any]) -> None:
+    """After the transaction of `poll` committed: the request it took leaves `relay` with its parameters."""
+    request = found.get("request")
+    if request is not None:
+        RELAY.take_params((UUID(request["operation_id"]), int(request["attempt"])))
 
 
 def _envelope_fits(

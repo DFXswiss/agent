@@ -487,9 +487,18 @@ code or of a file's content in any form, also not sealed. What the hub needs to 
 4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
    another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form with every missing content marked (an output or a body empty and `truncated`, a
    pull request whose patches were left out `truncated`, a job's excerpts empty and `cut`, a `host.file` read's
-   content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it). An operation that a
+   content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that ran it). This
+   marking holds only on updated runners: until every runner of an organization runs this change, an older runner
+   answers a duplicate or a handed `test.run` with an updated runner's stored form unmarked
+   (`contracts/changes/stored-forms-without-file-contents.md`, "Roll-out"). An operation that a
    central executor runs (ADR-538 step P4, not yet taken by the runners) would reach its session only through the
    hub: before that step its content needs a path through the hub's memory like the bridge's.
 5. **Nothing stored is deleted** (E-66): events and rows written before keep their content; the contracts accept both
    forms. Tests prove that the stored events of these paths carry no content (`tests/platform/runner/operations/
    test_contentfree.py`, the producers' tests, `tests/platform/hub/hostbridge`).
+6. **Open conflict with E-78, for the owner.** [KONZEPT E-78](../KONZEPT.md#e-78) point 2 wants everything a device
+   holds, except the disks of its VMs and its sign-in key, to reach the hub through the background synchronisation,
+   content the hub must not read as ciphertext. Since this addendum the whole parameters and results of an operation
+   stay only in the runner's own store (point 1; 03-api.md section 10 "Stored forms"), because the owner's decision of
+   2026-12-12 forbids the hub even a sealed copy. The two rules contradict each other for this content; this addendum
+   does not decide between them and changes no code for it - the owner decides.

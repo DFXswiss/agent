@@ -170,8 +170,11 @@ async def put_host(context: Context, principal: CurrentPrincipal, body: SwitchRe
 
 
 def _poll(context: HubContext, user: UUID, agent: UUID, relayed: bool) -> dict[str, Any]:
-    with context.pool.connection() as connection, connection.transaction():
-        return service.poll(connection, user, agent, context.clock(), relayed=relayed)
+    with context.pool.connection() as connection:
+        with connection.transaction():
+            found = service.poll(connection, user, agent, context.clock(), relayed=relayed)
+        service.handed(found)  # only once the request is marked taken and audited for good
+    return found
 
 
 @router.post("/v1/me/host/poll", auth="browser", right="user")
