@@ -18,7 +18,8 @@ import type { ChartData } from '../../core/monitoring/series';
 import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Disclosure } from '../calm/Disclosure';
 import { Chart } from '../charts/Chart';
-import { type ChartAxis, colorOf } from '../charts/types';
+import { seriesColor, useChartColors } from '../charts/colors';
+import type { ChartAxis } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
 import { useTexts } from './texts';
 

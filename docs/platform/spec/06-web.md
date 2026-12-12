@@ -142,13 +142,14 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/notifications` | notification center (§6.2) | user |
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
-| `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
+| `/settings/preferences` | personal rules, push notifications, language, and on a hub with work management switched on the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5) | user |
 | `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
 | `/subscriptions/all` | its full list: every subscription of the user with its readings in its category on three levels and, apart, every subscription of another owner the user's sessions may use, grouped by organization, one shared with an organization named by its owner's member name, one of the operator's pool by nobody (§4.0 "My subscriptions", ADR-091, ADR-703, ADR-754) | user |
-| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures and the ten fullest subscriptions in use (§4.0 "Who used how much", ADR-103) | user |
-| `/subscriptions/usage/all` | its full list: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
+| `/subscriptions/usage` | who used how much of the user's subscriptions: the figures of the people and the ten people who consumed most, the subscriptions only as each person's detail (owner decision 2026-12-11) (§4.0 "Who used how much", ADR-103) | user |
+| `/subscriptions/usage/people` | its full list: every person of the period with search and order (§4.0, ADR-796) | user |
+| `/subscriptions/usage/all` | the view per subscription, a secondary link: every subscription of the period with search, order and filters (§4.0, ADR-796) | user |
 | `/subscriptions/usage/:subscription` | one subscription: its people, their tokens and their sessions (§4.0, ADR-796) | user |
 | `/subscriptions/manage` | manage the Claude subscriptions: add, and the ones that need attention first with their actions – log in, name, use, log out, remove (§8.2) | user |
 | `/subscriptions/manage/all` | its full list: every subscription with search, order and filters (§8.2, ADR-796) | user |

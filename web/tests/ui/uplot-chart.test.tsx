@@ -390,10 +390,10 @@ describe('what the chart draws and names', () => {
     expect(legend.live).toBe(false);
     // a filled mark in the colour of the series, measured (1, 3) and foreseen (2, 4) alike
     expect([1, 2, 3, 4].map((index) => legend.markers.fill(null, index))).toEqual([
-      colorOf(0),
-      colorOf(0),
-      colorOf(1),
-      colorOf(1),
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 1),
+      seriesColor(LIGHT, 1),
     ]);
     const root = document.createElement('div');
     root.innerHTML = `<table class="u-legend">${['a', 'a · preview', 'b', 'b · preview'].map((name) => `<tr class="u-series"><td>${name}</td></tr>`).join('')}</table>`;
@@ -443,7 +443,10 @@ describe('what the chart draws and names', () => {
     // without a preview every entry is a series of its own
     view.rerender(<UPlotChart {...props(data([0, 60]))} />);
     const plain = plots.at(-1)!.options as unknown as Options;
-    expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([colorOf(0), colorOf(1)]);
+    expect([1, 2].map((index) => plain.legend.markers.fill(null, index))).toEqual([
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 1),
+    ]);
   });
 
   it('draws the preview of the chart above on the time axis it shares, and nothing without one', () => {
