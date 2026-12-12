@@ -60,5 +60,10 @@ def test_every_type_runs_on_a_token_of_exactly_its_permissions(
 
     run10(store_dsn, github, tmp_path, body)
     bodies = [body["permissions"] for body in minted(github)]
+    # every type reads with the repository's read token: each read permission the installation grants, nothing written
+    names = ("checks", "contents", "issues", "metadata", "pull_requests", "statuses")  # what the installation grants
+    reader = dict.fromkeys(names, "read")
+    assert reader == app.narrowed(app.READER, {**dict.fromkeys(names, "write"), **GRANTED, "metadata": "read"})
+    assert reader in bodies
     assert all(found in bodies for found in ran)  # every type got exactly its row
-    assert all(found in ran for found in bodies)  # and no token holds more than one of the rows
+    assert all(found in ran or found == reader for found in bodies)  # and no token holds more than one of the rows

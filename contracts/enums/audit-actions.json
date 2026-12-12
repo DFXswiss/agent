@@ -818,6 +818,10 @@
       "group": "read"
     },
     {
+      "action": "read.org.usage.hours",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
@@ -1172,6 +1176,22 @@
     {
       "action": "task.unpin",
       "group": "task"
+    },
+    {
+      "action": "task.watch",
+      "group": "task"
+    },
+    {
+      "action": "task.unwatch",
+      "group": "task"
+    },
+    {
+      "action": "task.mention",
+      "group": "task"
+    },
+    {
+      "action": "read.task.watchers",
+      "group": "read"
     },
     {
       "action": "read.me.github_identities",

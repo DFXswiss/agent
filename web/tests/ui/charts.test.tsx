@@ -219,6 +219,13 @@ describe('data table', () => {
     expect(screen.queryByTestId('monitoring.chart.table.cut')).toBeNull();
   });
 
+  it('names the hub\'s total of every bucket in a column of its own, "–" where the hub sent none', () => {
+    render(wrap(<DataTable {...props} totals={{ label: 'Total', values: [5, 2] }} timeLabel="Time" />));
+    expect(screen.getByTestId('monitoring.chart.table.total')).toHaveTextContent('Total');
+    const totals = screen.getAllByTestId('monitoring.chart.table.total.value');
+    expect(totals.map((cell) => cell.textContent)).toEqual(['–', '2 c', '5 c']);
+  });
+
   it('shows the points of a preview on top of the measured buckets of the longest range', () => {
     // 360 measured steps (90 days), then now and two foreseen points: nothing is cut
     const x = Array.from({ length: TABLE_ROWS + 3 }, (_, index) => index);

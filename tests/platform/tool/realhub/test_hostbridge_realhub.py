@@ -1,10 +1,11 @@
 """The laptop bridge end to end against the real hub (ADR-904 section 4, stage S4a): the owner's agent tool, paired to
 the owner's private organization, switches the bridge on, releases it to the default workgroup, takes the host
-operation an own device of the organization registered for a session, reads its parameters from the device's sealed
-`operation.params` event, asks the owner (a fake confirmer program on this computer), runs the command and answers
-with the result sealed under the workgroup key - which the device opens with the owner agent's key. The hub sees no
-command and no output. A denied question, a refused credential tool and `host off` reach the device as the hub's
-sentences."""
+operation an own device of the organization registered for a session with the parameters the device sealed for it
+(relayed by the hub from its memory, checked against the stored form in the device's sealed `operation.params` event;
+the hub stores no file contents, owner decision of 2026-12-12), asks the owner (a fake confirmer program on this
+computer), runs the command and answers with the result sealed under the workgroup key - which the device opens with
+the owner agent's key. The hub stores no command, no input and no output. A denied question, a refused credential
+tool and `host off` reach the device as the hub's sentences."""
 
 from __future__ import annotations
 
@@ -28,6 +29,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.hostbridge import routes, service
 from agent_platform import hostgate
 from agent_runner.crypto.encoding import body_json, parse_json
+from agent_runner.operations import contentfree
 from tests.platform.hub.orgs.support import OrgDraft
 from tests.platform.tool.conftest import make_tool
 
@@ -74,6 +76,7 @@ class Bench:
         real.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.agents_alongside')")
         pair(real, self.owner)
         self.task, self.session = uuid7(), uuid7()
+        self.whole: dict[str, Json] = {}
         now = real.harness.clock()
         real.fleet.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
@@ -102,9 +105,8 @@ class Bench:
     def client(self) -> Any:
         return self.real.fleet.client(self.device)
 
-    def register(self, op_type: str, params: Json) -> str:
-        """The device registers a host operation of the session with its sealed `operation.params` event."""
-        operation = uuid7()
+    def sealed(self, operation: str, kind: str, body: Json) -> Json:
+        """An envelope of the device: `body` sealed under the workgroup key, signed by the device."""
         header = new_header(
             id=uuid7(),
             org=self.draft.id,
@@ -112,7 +114,7 @@ class Bench:
             scope_id=self.wg,
             epoch=1,
             author=self.device.id,
-            kind="operation.params",
+            kind=kind,
             ts=format_time(self.real.harness.clock()),
             lh=len(self.draft.entries) - 1,
             wg=self.wg,
@@ -120,8 +122,20 @@ class Bench:
             session=self.session,
             ref=operation,
         )
-        body = body_json({"operation_id": operation, "type": op_type, "params": params})
-        event = seal_event(self.draft.key("wg", self.wg, 1), header, body, self.device.identity.sig)
+        return cast(
+            Json, seal_event(self.draft.key("wg", self.wg, 1), header, body_json(body), self.device.identity.sig)
+        )
+
+    def register(self, op_type: str, params: Json) -> str:
+        """The device registers a host operation of the session with its sealed `operation.params` event, which holds
+        the parameters' stored form (owner decision of 2026-12-12); the whole parameters go with the first ask."""
+        operation = uuid7()
+        self.whole[operation] = {"operation_id": operation, "type": op_type, "params": params}
+        event = self.sealed(
+            operation,
+            "operation.params",
+            {"operation_id": operation, "type": op_type, "params": contentfree.params(op_type, params)},
+        )
         registration = {
             "operation_id": operation,
             "session_id": self.session,
@@ -138,10 +152,11 @@ class Bench:
         return operation
 
     def ask(self, operation: str) -> Json:
-        response = self.client.post(
-            "/v1/device/host/request",
-            json={"operation_id": operation, "session_id": self.session, "attempt": 1, "wait_seconds": 0},
-        )
+        body: Json = {"operation_id": operation, "session_id": self.session, "attempt": 1, "wait_seconds": 0}
+        whole = self.whole.pop(operation, None)
+        if whole is not None:  # the first ask: the whole parameters, sealed by the device
+            body["params"] = self.sealed(operation, "host.params", whole)
+        response = self.client.post("/v1/device/host/request", json=body)
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -189,10 +204,11 @@ def test_the_bridge_runs_the_owners_command_and_only_the_session_device_opens_th
         "",
         False,
     )
-    # the hub holds only the sealed answer and content-free audit rows
-    stored = bench.real.fleet.rows("SELECT sealed::text FROM hub.host_request")
-    assert "hello laptop" not in str(stored)
-    assert "printf" not in str(stored)
+    # the hub's rows hold no content: the parameters and the sealed answer passed through its memory only
+    assert bench.real.fleet.rows("SELECT sealed FROM hub.host_request") == [(None,)]
+    rows = bench.real.fleet.rows("SELECT to_jsonb(r)::text FROM hub.host_request r")
+    assert "laptop" not in str(rows)
+    assert "printf" not in str(rows)
     audit = bench.real.fleet.rows("SELECT detail::text FROM hub.audit WHERE action = 'host.use'")
     assert len(audit) == 3  # started, taken, ok
     assert "printf" not in str(audit)

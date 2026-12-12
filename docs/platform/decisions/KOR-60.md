@@ -44,6 +44,10 @@ Package: evidence for a fresh context per task (KONZEPT idea 43), the live view 
    exports `agent_runner_session_sandbox_denials_total{vm,session}`; the sessions dashboard shows it next to the hook
    denies. It is a text match: a refusal that a program swallows is not counted, an error that merely quotes such a
    text is - named as a residual point with a package proposal in the report.
+   *Status 2026-12-12:* a `session.tool` record keeps no result text of a failed shell command any more (ADR-025
+   addendum, `agent_guest.contentfree`). The guest takes the same text match on the whole result before it drops the
+   text and keeps the outcome as the fact `refused_by_kernel: true`; `sandbox_denials` counts that fact, and a record
+   journaled before still by its `result_summary` text.
 10. **The attack case is E2E-51, not an ATK case.** The PreToolUse policy only allows reads and writes inside the
     workspace, which Landlock allows as well, and hooks fail closed (KOR-40); a refusal by Landlock itself therefore
     needs a failed hook, which the ATK suite covers without counting. A call that the hook rightly allows and the

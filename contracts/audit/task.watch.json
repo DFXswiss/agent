@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/task.watch.json",
+  "title": "audit detail task.watch",
+  "description": "detail of audit rows with action task.watch: a person started watching the task (task_id of the row; ADR-906 section 9): user_id the watcher, source why - by choice or added by the actor (manual), or with the act of the actor that made them the creator, an assignee or a mentioned person; a watch that exists writes no row. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "user_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "source": {
+      "$ref": "../common.json#/$defs/watch_source"
+    }
+  },
+  "required": [
+    "user_id",
+    "source"
+  ],
+  "additionalProperties": false
+}
