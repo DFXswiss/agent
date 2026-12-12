@@ -1,0 +1,11 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "workvm.request",
+  "params": {
+    "command": "cat",
+    "command_bytes": -1,
+    "command_sha256": "63fcca008d4e2d998b625f4922aca95c47289ebea33bc8076ef6e474774f5530",
+    "size": "large",
+    "command_lines": 3
+  }
+}

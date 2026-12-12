@@ -64,7 +64,7 @@ change.
    session ends (scope `session`) or when no session of the task is active any more (scope `task`), when the task is
    closed, and always also after errors. There is no resume: after a failure of the device or the runner every left
    over work VM is deleted; the next command obtains a fresh one. The session may request a new VM at any time.
-9. **Every run is kept (idea 27).** Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
+9. **Every run is kept (idea 27; the output and the command's later lines no longer since the owner decision of 2026-12-12, ADR-111 addendum 2026-12-12).** Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
    total size) of every job are stored as the encrypted event `workvm.run` of the session ([KONZEPT §5](../KONZEPT.md#k-5): the hub sees
    ciphertext only), when the job starts and when it ends – also at teardown and after a failure (state `lost`) – and
    are readable in the web client with the session. Lifecycle (`created`, `deleted` with reason) and the runtime are
@@ -383,7 +383,7 @@ holds for GitHub: the VM has no GitHub credential; `git` inside the VM is a loca
 [KONZEPT §11](../KONZEPT.md#k-11) ("jede … Operation erhält einen eigenen Datenbankeintrag"): commands in the work VM are deliberately
 **not** operations – the client's decision 11 ("keine Einschränkungen") rules out a formal check, approval or own
 operation row per command. What §11 and idea 27 want from a record is kept outside the VM all the same: every command
-is one `workvm.run` record (command, exit code, start, end, duration, output tail of 64 KiB and total size), written
+is one `workvm.run` record (command, exit code, start, end, duration, output tail of 64 KiB and total size; since the owner decision of 2026-12-12 the command's program name with its size, SHA-256 and line count and the output's total size only, ADR-111 addendum 2026-12-12), written
 when it starts and when it ends, also at teardown and after a failure (`lost`), stored encrypted in the task's log and
 attributed to task and session (decision 9); the request and the release of the VM are operations with their own row
 and audit entry (decision 2). Not kept: output beyond the last 64 KiB (it stays readable with `workvm_output` while

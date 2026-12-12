@@ -31,6 +31,8 @@
   "summary.skipped": "{count} übersprungen",
   "tail": "Letzte Ausgabe",
   "tail.empty": "Keine Ausgabe.",
+  "tail.not_stored": "Ausgabe nicht gespeichert: Die Plattform speichert keine Dateiinhalte, und die Session hat die Ausgabe erhalten.",
+  "command.not_stored": "Befehl nicht gespeichert",
   "log": "Log öffnen",
   "memory.open": "Speicherverlauf",
   "memory.title": "Speicher des Laufs",

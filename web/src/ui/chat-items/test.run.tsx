@@ -104,7 +104,7 @@ export function TestRunView({
         <EventTime at={at} />
       </div>
       <code className="break-all font-mono text-xs" data-testid="chat.test.run.command">
-        {run.command}
+        {run.command === '' ? t('testrun.command.not_stored') : run.command}
       </code>
       {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
       {summary !== null && (
@@ -117,7 +117,12 @@ export function TestRunView({
           {t('testrun.reason', { reason: t(`testrun.reason.${shown.reason}`) })}
         </p>
       )}
-      {run.tail === '' ? (
+      {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}
+      {run.tail === undefined && run.state === 'running' ? null : run.tail === undefined ? (
+        <p className="text-xs text-gray-500" data-testid="chat.test.run.not-stored">
+          {t('testrun.tail.not_stored')}
+        </p>
+      ) : run.tail === '' ? (
         <p className="text-xs text-gray-500" data-testid="chat.test.run.no-tail">
           {t('testrun.tail.empty')}
         </p>

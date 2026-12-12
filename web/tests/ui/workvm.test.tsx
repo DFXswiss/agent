@@ -187,6 +187,31 @@ describe('chat item workvm.run', () => {
     expect(screen.queryByTestId('chat.item.time')).toBeNull();
   });
 
+  it('says nothing about the output of a job that still runs', () => {
+    const { output: _, ...running } = job({ state: 'running', exit_code: null, ended_at: null });
+    renderItem(runItem, running);
+    expect(screen.queryByTestId('chat.workvm.run.not-stored')).toBeNull();
+    expect(screen.queryByTestId('chat.workvm.run.no-output')).toBeNull();
+  });
+
+  it('says the output is not stored for a job the hub keeps without it (2026-12-12)', () => {
+    const { output: _, ...stored } = job({
+      state: 'exited',
+      exit_code: 0,
+      ended_at: '2026-11-21T12:00:02.000Z',
+      duration_ms: 1000,
+      output_bytes: 40,
+      command: '',
+    });
+    renderItem(runItem, stored);
+    expect(screen.getByTestId('chat.workvm.run.command')).toHaveTextContent('command not stored');
+    expect(screen.getByTestId('chat.workvm.run.not-stored')).toHaveTextContent(
+      'Output not stored: the platform keeps no file contents, and the session got the output.',
+    );
+    expect(screen.queryByTestId('chat.workvm.run.output')).toBeNull();
+    expect(screen.queryByTestId('chat.workvm.run.tail')).toBeNull();
+  });
+
   it.each([
     [
       { declared: null, size: 'standard', reason: 'not_declared' },

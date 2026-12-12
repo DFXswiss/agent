@@ -218,6 +218,15 @@ def test_contract_checks_of_the_bodies() -> None:
     assert workvm.parse_run(run_body(command="ä" * 4096)) is not None
     assert workvm.output_truncated(run_body(output="ä", output_bytes=2)) is False
     assert workvm.output_truncated(run_body(output="ä", output_bytes=3)) is True
+    # the hub stores no output since 2026-12-12: a body without `output` is a run, and nothing of it is cut
+    stored = {k: v for k, v in run_body(output_bytes=40).items() if k != "output"}
+    assert workvm.parse_run(stored) is not None
+    assert workvm.output_truncated(stored) is False
+    # since 2026-12-12 the command is its program name with the whole command's size, SHA-256 and line count
+    measured = {**stored, "command": "npm", "command_bytes": 8, "command_sha256": "a" * 64, "command_lines": 1}
+    assert workvm.parse_run(measured) == measured
+    for bad in ({"command_bytes": -1}, {"command_sha256": "npm test"}, {"command_lines": 1.5}):
+        assert workvm.parse_run({**measured, **bad}) is None, bad
 
 
 def test_panel_and_runtime_rules() -> None:

@@ -45,13 +45,13 @@ function Item({ item }: ChatItemProps) {
   ];
   const resources = run.resources === undefined ? null : resourcesText(run.resources);
   // a tail of white space only has no line to show either
-  const tail = textLines(run.tail);
+  const tail = textLines(run.tail ?? '');
   return (
     <div data-testid="chat.test.run" data-run={run.run_id} data-state={shown.state}>
       <Meta at={at} who={null} />
       <Bullet color={shown.state === 'running' ? CLAUDE.inactive : failed ? CLAUDE.error : CLAUDE.success}>
         <b>{t(`testrun.kind.${run.kind}`)}</b>
-        <span data-testid="chat.test.run.command">{`(${run.command})`}</span>
+        <span data-testid="chat.test.run.command">{`(${run.command === '' ? t('testrun.command.not_stored') : run.command})`}</span>
       </Bullet>
       {summary !== null && (
         <Branch color={failed ? CLAUDE.error : undefined} testId="chat.test.run.summary">
@@ -75,7 +75,12 @@ function Item({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {tail.length === 0 ? (
+      {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}
+      {run.tail === undefined && run.state === 'running' ? null : run.tail === undefined ? (
+        <Branch first={false} color={CLAUDE.inactive} testId="chat.test.run.not-stored">
+          {t('testrun.tail.not_stored')}
+        </Branch>
+      ) : tail.length === 0 ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.test.run.no-tail">
           {t('testrun.tail.empty')}
         </Branch>

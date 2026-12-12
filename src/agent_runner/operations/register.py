@@ -5,8 +5,9 @@ steps 4-5; 04-crypto.md sections 4.10 and 5.12; ADR-012).
 
 - the encrypted `operation.params` event `{operation_id, type, params, idempotency_key?}` (workgroup scope, the
   session's task and session in the header, `ref` = operation ID), sealed with the **current** workgroup epoch and the
-  device key (`sync.seal`). Parameters that would make the event exceed the size limit (E8) are left out (`params:
-  {}`) and the operation is rejected locally with `size_exceeded`;
+  device key (`sync.seal`). `params` is their stored form (`contentfree.params`: no file contents, owner decision of
+  2026-12-12); the whole parameters stay on this device. Parameters that would make the event exceed the size limit
+  (E8) when written whole are left out (`params: {}`) and the operation is rejected locally with `size_exceeded`;
 - `local_check` `passed` with the dedupe slot of `dedupe.dedupe_slot` (keyed with the same epoch), or `rejected`
   with the local `error_code` and no slot. An idempotency key the task already used for other content of the same
   type within the type's window (`records.key_conflict`) is rejected with `params_invalid` (`key_conflict`, KOR-28):
@@ -67,7 +68,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.github import identity, label_ci
 from agent_runner.model.orders import ChildModel, Order, parse_model
 from agent_runner.model.orders import parse as parse_order
-from agent_runner.operations import records
+from agent_runner.operations import contentfree, records
 from agent_runner.operations.dedupe import WINDOWS, dedupe_slot
 from agent_runner.operations.extensions import OPERATION_ERROR_CODES, CheckFailed
 from agent_runner.operations.records import Operation
@@ -209,10 +210,12 @@ async def build(
     """The registration body (`NoKey` while the device holds no workgroup key); `label_facts`: the hub takes
     `label_ci` (`github.label_ci.hub_takes_facts`)."""
     noted = attribution or {}
-    draft = params_draft(op, at=at, params=op.params)
+    # the limit of the parameters stays the one of the whole parameters; the event carries their stored form, without
+    # file contents (`contentfree.params`, owner decision of 2026-12-12)
+    draft = params_draft(op, at=at, params=contentfree.params(op.type, op.params))
     size_exceeded = False
     try:
-        check_draft(draft)
+        check_draft(params_draft(op, at=at, params=op.params))
     except CryptoError as exc:
         draft = params_draft(op, at=at, params={})
         size_exceeded = exc.code == "size_exceeded"

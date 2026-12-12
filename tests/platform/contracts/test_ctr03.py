@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 
 from agent_core.passkey.certificate import build_statement
+from agent_runner.operations import contentfree
 from tests.platform.contracts.harness import CONTRACTS, ID_BASE, Contracts, StrictValidator, load_json
 
 # 03-api.md section 6.2 (hints from hub to device, in the order of the specification).
@@ -288,8 +289,16 @@ def test_operation_bodies_cover_every_type_and_read_tool(contracts: Contracts) -
     params = events["body_operation_params"]["oneOf"]
     assert [v["properties"]["type"]["const"] for v in params] == types
     for variant in params:
-        name = variant["properties"]["type"]["const"].replace(".", "_")
-        assert variant["properties"]["params"] == {"$ref": f"../ops/objects.json#/$defs/params_{name}"}
+        op_type = variant["properties"]["type"]["const"]
+        name = op_type.replace(".", "_")
+        whole = {"$ref": f"../ops/objects.json#/$defs/params_{name}"}
+        if op_type in contentfree.CONTENT_PARAMS:  # the stored form, or the whole parameters of an older event (E-66)
+            assert variant["properties"]["params"]["anyOf"] == [
+                {"$ref": f"../ops/objects.json#/$defs/stored_params_{name}"},
+                whole,
+            ]
+        else:
+            assert variant["properties"]["params"] == whole
     tools = [
         t["tool"]
         for t in load_json(CONTRACTS / "mcp" / "INDEX.json")["tools"]

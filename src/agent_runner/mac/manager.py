@@ -47,6 +47,7 @@ from agent_runner.mac import records
 from agent_runner.mac.box import CONTROL_USER, Control, MacError, fingerprint
 from agent_runner.mac.erase import Eraser, Status
 from agent_runner.mac.records import Box, Mac
+from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.workvm import jobs, sync
@@ -57,7 +58,6 @@ from agent_runner.workvm.manager import (
     CALL_MARGIN,
     CAPTURE_TIMEOUT,
     NO_CREDIT,
-    RUN_COMMAND_LIMIT,
     RUN_OUTPUT_LIMIT,
     SYNC_LIMIT,
     SYNC_TIMEOUT,
@@ -736,17 +736,18 @@ class Macs:
         final: bool,
         log: dict[str, Any] | None = None,
     ) -> None:
+        # no output and only the program name with the command's size, SHA-256 and line count
+        # (`operations.contentfree`, owner decision of 2026-12-12)
         body: dict[str, Any] = {
             "workvm_id": run.workvm_id,
             "job_id": job_id,
             "kind": run.kind,
-            "command": run.command[:RUN_COMMAND_LIMIT],
+            **contentfree.run_command(run.command),
             "state": state or view.state,
             "exit_code": view.exit_code,
             "started_at": iso(run.started_at),
             "ended_at": iso(self.deps.now()) if final else None,
             "duration_ms": view.duration_ms,
-            "output": view.output[-RUN_OUTPUT_LIMIT:],
             "output_bytes": view.output_bytes,
         }
         if log is not None:

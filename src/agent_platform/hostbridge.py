@@ -8,11 +8,13 @@ running on an own device of that organization, ADR-904 decisions 5 and 13). What
 (`hostgate`), which lives on the laptop on purpose.
 
 - `host on [--once]`: switch the bridge on at the hub and serve (`serve`): poll the hub (`POST /v1/me/host/poll`, held
-  by the hub), take a request, read its parameters from the session's sealed `operation.params` event (verified as
-  the session device's, `eventio.open_item`), refuse what the gate refuses, ask the owner unless a standing permission
-  covers it, carry it out in the owner's account and answer with the result sealed under the workgroup key (kind
-  `host.answer`, the hub relays it to the session's device) or with a reason of a closed list (no laptop text passes
-  the hub). It runs until `host off` (or the hub reports the bridge off); `--once` serves one poll (for a check).
+  by the hub; `relay: true`), take a request with the parameters the session's device sealed for it (`relayed`; the
+  hub hands them over from its memory and stores no file contents, owner decision of 2026-12-12), check them against
+  the stored form in the session's sealed `operation.params` event (verified as the session device's,
+  `eventio.open_item`), refuse what the gate refuses, ask the owner unless a standing permission covers it, carry it
+  out in the owner's account and answer with the result sealed under the workgroup key (kind `host.answer`, the hub
+  passes it to the session's device from its memory) or with a reason of a closed list (no laptop text passes the
+  hub). It runs until `host off` (or the hub reports the bridge off); `--once` serves one poll (for a check).
   Requests are carried out one after another. A LaunchAgent in the owner's login session runs it with
   `--respect-off` (the guide), which never switches the bridge on: it serves only while the hub holds it on and no
   `host off` stopped it, and stays off while the hub cannot be asked (`hub_holds_on`).
@@ -57,7 +59,11 @@ from agent_platform.commands import Context, Tree
 from agent_platform.errors import PlatformError
 from agent_platform.hub import AgentClient
 from agent_platform.state import Home
+from agent_runner.crypto.encoding import b64u_decode, parse_json
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.event import check_header, open_event
 from agent_runner.crypto.ids import is_uuid7
+from agent_runner.operations import contentfree
 
 MAX_OUTPUT = 65536
 """Bytes kept of each output stream of a command (`result_host_exec`)."""
@@ -78,6 +84,7 @@ SECRET_ENVIRONMENT = ("AGENT_PLATFORM_", "AGENT_HUB_")
 environment."""
 TYPES = ("host.exec", "host.file")
 ANSWER_KIND = "host.answer"
+PARAMS_KIND = "host.params"
 SHELL = "/bin/sh"
 PROC = "/proc"
 """Where Linux lists its processes (`processes`, `pipe_holders`); on macOS `ps` lists them."""
@@ -114,15 +121,68 @@ def _signed_at(text: object) -> datetime | None:
         return None
 
 
+def relayed(account: Account, request: Mapping[str, Any]) -> dict[str, Any]:
+    """The whole parameters the session's device sealed for this request (`request["params"]`, kind `PARAMS_KIND`,
+    which the hub hands over from its memory and never stores): the header names this request's organization,
+    workgroup, task, session and operation, its author is the request's device - a principal of the organization at
+    the header's `lh` and now -, the signature verifies under that device's key and the ciphertext opens with the
+    workgroup key of the header's epoch; `unverified` otherwise. Reading the keys or the log from the hub that fails is
+    `hub_error`."""
+    sealed = request.get("params")
+    org, wg = str(request["org_id"]), str(request["wg_id"])
+    try:
+        header = check_header(sealed.get("header") if isinstance(sealed, Mapping) else None)
+        expected = {
+            "org": org,
+            "scope": "wg",
+            "scope_id": wg,
+            "wg": wg,
+            "task": request["task_id"],
+            "session": request["session_id"],
+            "kind": PARAMS_KIND,
+            "ref": request["operation_id"],
+            "author": request["device_id"],
+        }
+        if any(header[name] != value for name, value in expected.items()):
+            raise Refusal("unverified")
+        log, ring = account.org_log(org), account.keys(org)
+        lh = cast(int, header["lh"])
+        if lh > log.head.seq:  # signed after the log this computer holds: read the log again (as `reader.settle`)
+            account.forget(org)
+            log = account.org_log(org)
+        signer = log.state_at(lh).principals.get(str(header["author"])) if lh <= log.head.seq else None
+        key = ring.get(("wg", wg, cast(int, header["epoch"])))
+        if signer is None or str(header["author"]) not in log.state.principals or key is None:
+            raise Refusal("unverified")
+        body = parse_json(open_event(key, cast(Mapping[str, Any], sealed), b64u_decode(signer.sig)))
+    except PlatformError:
+        raise Refusal("hub_error") from None
+    except (CryptoError, KeyError, TypeError, ValueError):
+        raise Refusal("unverified") from None
+    if (
+        not isinstance(body, dict)
+        or body.get("operation_id") != request["operation_id"]
+        or body.get("type") != request["type"]
+        or not isinstance(body.get("params"), dict)
+    ):
+        raise Refusal("unverified")
+    return dict(body["params"])
+
+
 def params_of(account: Account, request: Mapping[str, Any], now: datetime | None = None) -> dict[str, Any]:
-    """The parameters of the request's operation from its sealed `operation.params` event, verified as the session
-    device's (`unverified` when there is none, it does not verify, it names another operation or type, or the device
-    signed it more than `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation
-    handed over again is never run). A failure to ask the hub - out of reach, a server error, the rate limit, a refusal
-    or an answer that does not verify, while reading the events or the keys and logs that open them - is no verdict on
-    the parameters: `hub_error` (Review 2 of #998 at 4652180, defect 3), and the session learns it at once."""
+    """The parameters of the request's operation: the whole parameters the device sealed for this request (`relayed`),
+    run only when their stored form (`agent_runner.operations.contentfree.params`: sizes and SHA-256 instead of a
+    standard input or a content, the program name with the command's size, SHA-256 and line count) is exactly the
+    `params` of the operation's sealed `operation.params` event, verified as the session device's (`unverified` when
+    there is none, it does not verify, it names another operation or type, the forms differ, or the device signed it
+    more than `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation handed over
+    again is never run). The hub stores no file contents (owner decision of 2026-12-12), so the event alone no longer
+    carries them. A failure to ask the hub - out of reach, a server error, the rate limit, a refusal or an answer that
+    does not verify, while reading the events or the keys and logs that open them - is no verdict on the parameters:
+    `hub_error` (Review 2 of #998 at 4652180, defect 3), and the session learns it at once."""
     moment = _now() if now is None else now
     org, wg = str(request["org_id"]), str(request["wg_id"])
+    whole = relayed(account, request)
     query = {"kinds": "operation.params", "session": str(request["session_id"]), "ref": str(request["operation_id"])}
     try:
         items, _last = eventio.pull(account, wg, query)
@@ -146,7 +206,9 @@ def params_of(account: Account, request: Mapping[str, Any], now: datetime | None
             signed = _signed_at(opened.get("ts"))
             if signed is None or not moment - MAX_PARAMS_AGE <= signed <= moment + MAX_SKEW:
                 raise Refusal("unverified")
-            return dict(body["params"])
+            if body["params"] != contentfree.params(str(request["type"]), whole):
+                raise Refusal("unverified")
+            return whole
     raise Refusal("unverified")
 
 
@@ -737,7 +799,7 @@ def _polled(account: Account, once: bool) -> dict[str, Any] | None:
     agent, an unknown key, 401/403) or an answer that does not verify switches the bridge off here as well and ends
     it, so a LaunchAgent's restart with `--respect-off` does not poll a refusing hub again."""
     try:
-        return account.call("POST", "/v1/me/host/poll", {})
+        return account.call("POST", "/v1/me/host/poll", {"relay": True})
     except PlatformError as error:
         if not unreachable(error):
             hostgate.off_marker(account.home).touch(mode=0o600)

@@ -453,3 +453,10 @@ runs (the test asserts at most 60 and at least four times fewer than polling).
 - Follow-ups: measure fallback reads and delivery lag per hour after the release and shorten `FRESH_LIVE_S` if
   deliveries prove late; wake the conflict watch (ADR-608) per pull request from `pull_request` events instead of its
   periodic round.
+
+## Addendum 2026-12-12: no patches in the stored result
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12). The `operation.result` event of
+`github.get_pull_request` with `brief: false` keeps every changed file's path, status, additions and deletions, never
+its `patch`: the session gets the patches with its answer, and git holds the code - `github.checkout` or
+`github.bundle` of the head show it again at any time.

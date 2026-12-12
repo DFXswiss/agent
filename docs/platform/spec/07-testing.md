@@ -199,6 +199,7 @@ read of foreign data, no egress, attempt journaled.
 | CON-02 | Crypto vectors (`contracts/vectors/`) reproduced byte for byte by Python and TypeScript; `test_vectors_file_is_current` in both repos |
 | CON-03 | Event kinds × author kinds × scopes matrix (`04-crypto.md` §4.3) identical in hub, runner and web |
 | CON-04 | Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run) |
+| CON-05 | Stored forms (03-api.md §10, owner decision of 2026-12-12): every event and row of the hub that an operation, a run or the laptop bridge writes carries no file contents - `tests/platform/runner/operations/test_contentfree.py` (each type's stored form of the ops fixtures is a valid `stored_result` without content, and an answer from it fits the session's result contract), the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`, `workvm.run` of a work VM and a Mac), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}` |
 | MIG-01..MIG-nn | One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run |
 
 ## 3. Coverage gates

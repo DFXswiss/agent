@@ -49,7 +49,7 @@ describe('parseTestRun', () => {
 
   it.each([
     ['not an object', null],
-    ['a missing field', (({ tail: _, ...rest }) => rest)(body())],
+    ['a missing field', (({ cwd: _, ...rest }) => rest)(body())],
     ['an extra field', { ...body(), extra: 1 }],
     ['a bad run id', body({ run_id: 'j-0123456789ab' })],
     ['a bad operation id', body({ operation_id: 'op' })],
@@ -69,6 +69,18 @@ describe('parseTestRun', () => {
 });
 
 describe('parseTestRunResult', () => {
+  it('accepts a body and a result without the tail, as the hub stores them since 2026-12-12', () => {
+    const { tail: _, ...stored } = body();
+    expect(parseTestRun(stored)).toEqual(stored);
+  });
+
+  it('accepts the command measures in a body but not in a result', () => {
+    const measures = { command: 'pytest', command_bytes: 9, command_sha256: 'b'.repeat(64), command_lines: 1 };
+    expect(parseTestRun({ ...body(), ...measures })).not.toBeNull();
+    expect(parseTestRun({ ...body(), ...measures, command_bytes: -1 })).toBeNull();
+    expect(parseTestRunResult({ ...result(), command_lines: 1 })).toBeNull();
+  });
+
   it('accepts the operation result and refuses the event body', () => {
     expect(parseTestRunResult(result())).toEqual(result());
     expect(parseTestRunResult(body())).toBeNull();

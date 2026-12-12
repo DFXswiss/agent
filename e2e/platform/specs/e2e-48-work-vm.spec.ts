@@ -139,7 +139,9 @@ test('@E2E-48 @needs-vm @needs-workvm the session gets a work VM, runs and fixes
     ['exec', 'exited', 0],
     ['browse', 'exited', 0],
   ]);
-  expect(String(runs[2]!.output)).toContain('Hello kz48-page-r5t8y2u4');
+  // the hub stores no output (owner decision of 2026-12-12): only its size; the session read it from the VM
+  expect(runs.map((body) => body.output)).toEqual([undefined, undefined, undefined, undefined]);
+  expect(Number(runs[2]!.output_bytes)).toBeGreaterThan(0);
   await expect(page.getByTestId('chat.workvm.run')).toHaveCount(4, { timeout: 30_000 });
   const created = (await taskBodies(page, orchestrator, onboarded, task, 'workvm.state')).filter(
     (body) => body.state === 'created',

@@ -6,20 +6,27 @@ in time and never queues one; the audit names type, outcome and duration, never 
 
 from __future__ import annotations
 
+import base64
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, cast
+from uuid import UUID
 
 import httpx
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
-from agent_hub.hostbridge import routes, service
+from agent_hub.hostbridge import relay, routes, service
 from tests.platform.hub.agents.own import OwnAgent, own_agent
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, OrgDraft
 
 Json = dict[str, Any]
+
+
+def b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
 
 
 @dataclass
@@ -57,13 +64,18 @@ class Scene:
         wait: int = 0,
         device: Actor | None = None,
         checked: bool = True,
+        params: Json | bool | None = True,
     ) -> httpx.Response:
-        body = {
+        body: Json = {
             "operation_id": operation,
             "session_id": session or self.session,
             "attempt": attempt,
             "wait_seconds": wait,
         }
+        if params is True:  # the device's sealed parameters, as the hub sees them (content-free checks)
+            body["params"] = self.envelope(operation, kind="host.params", author=(device or self.device).id)
+        elif isinstance(params, dict):
+            body["params"] = params
         client = self.desk.client(device or self.device)
         return client.post("/v1/device/host/request", json=body, extensions={"contract": checked})
 
@@ -88,8 +100,8 @@ class Scene:
         )
         return response
 
-    def poll(self) -> Json:
-        response = self.bridge.post("/v1/me/host/poll", json={})
+    def poll(self, relay: bool = True) -> Json:
+        response = self.bridge.post("/v1/me/host/poll", json={"relay": True} if relay else {})
         assert response.status_code == 200, response.text
         return dict(response.json())
 
@@ -185,6 +197,9 @@ def test_a_command_goes_to_the_owners_bridge_and_its_sealed_answer_comes_back(sc
     assert scene.answered(operation) == {"outcome": "pending"}
     taken = scene.poll()
     assert taken["enabled"] is True
+    # the device's sealed parameters, handed over from the hub's memory (never stored)
+    params = taken["request"].pop("params")
+    assert (params["header"]["kind"], params["header"]["ref"]) == ("host.params", operation)
     assert taken["request"] == {
         "operation_id": operation,
         "attempt": 1,
@@ -205,7 +220,9 @@ def test_a_command_goes_to_the_owners_bridge_and_its_sealed_answer_comes_back(sc
     assert response.json() == {"recorded": True}
     assert scene.answered(operation) == {"outcome": "ok", "answer": envelope}
     assert scene.answer(operation, answer=envelope).json() == {"recorded": False}  # ended
-    assert scene.requests() == [(operation, 1, "answered", "ok", True)]
+    # the row keeps no content: the answer passed through the hub's memory only (owner decision of 2026-12-12)
+    assert scene.requests() == [(operation, 1, "answered", "ok", False)]
+    assert relay.RELAY.take_answer((UUID(operation), 1)) is None  # taken by the device
     rows = scene.audits()
     assert [(result, kind) for result, kind, _target, _detail in rows] == [
         ("ok", "main_agent"),
@@ -675,3 +692,114 @@ def test_another_device_never_asks_for_an_operation(scene: Scene) -> None:
     assert scene.requests() == []
     scene.desk.fleet.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", scene.device.id, scene.session)
     assert scene.answered(operation) == {"outcome": "pending"}  # its own device still may
+
+
+# -- the hub stores no content (owner decision of 2026-12-12) ----------------------------------------------------------
+
+
+def test_a_request_without_sealed_parameters_is_refused(scene: Scene) -> None:
+    """A runner older than the rule sends no parameters (or parameters of another kind): nothing is admitted."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation, params=False) == {
+        "outcome": "failed",
+        "code": "upstream_error",
+        "message": service.NO_PARAMS,
+    }
+    other = scene.operation()
+    wrong = scene.envelope(other, kind="host.answer")
+    assert scene.answered(other, params=wrong, checked=False)["message"] == service.NO_PARAMS
+    assert scene.requests() == []
+    assert [detail["outcome"] for *_rest, detail in scene.audits()] == ["upstream_error"] * 2
+
+
+def test_an_older_bridge_gets_no_request_and_the_request_ends_outdated(scene: Scene) -> None:
+    """A bridge before the rule polls without `relay` and would read the stored form of a command from the event: it
+    never gets the request, which ends `outdated` without running."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    assert scene.poll(relay=False) == {"enabled": True, "request": None}
+    assert scene.requests() == [(operation, 1, "failed", "outdated", False)]
+    assert scene.answered(operation) == {
+        "outcome": "failed",
+        "code": "upstream_error",
+        "message": service.REASONS["outdated"][1],
+    }
+    assert relay.RELAY.take_params((UUID(operation), 1)) is None  # dropped with the request
+
+
+def test_a_restart_of_the_hub_loses_what_it_held_and_says_so(scene: Scene) -> None:
+    """The hub holds parameters and answers in memory only: after a restart a waiting request ends `params_lost`
+    (nothing ran), an answered one `answer_lost` (it ran)."""
+    _ready(scene)
+    waiting = scene.operation()
+    assert scene.answered(waiting) == {"outcome": "pending"}
+    relay.RELAY.drop((UUID(waiting), 1))  # what a restart does
+    assert scene.poll() == {"enabled": True, "request": None}
+    assert scene.answered(waiting)["message"] == service.REASONS["params_lost"][1]
+    answered = scene.operation()
+    assert scene.answered(answered) == {"outcome": "pending"}
+    scene.poll()
+    assert scene.answer(answered, answer=scene.envelope(answered)).json() == {"recorded": True}
+    assert relay.RELAY.take_answer((UUID(answered), 1)) is not None  # a restart: the answer is gone
+    assert scene.answered(answered) == {
+        "outcome": "failed",
+        "code": "upstream_error",
+        "message": service.REASONS["answer_lost"][1],
+    }
+    assert [row[3] for row in scene.requests()] == ["params_lost", "ok"]
+
+
+def test_a_row_answered_before_the_change_still_delivers_its_stored_answer(scene: Scene) -> None:
+    """E-66 keeps the `sealed` answer of a row written before the owner decision of 2026-12-12: a request answered
+    before the deploy and asked after gets that answer instead of `answer_lost`; a new row never gets one."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    scene.poll()
+    envelope = scene.envelope(operation)
+    assert scene.answer(operation, answer=envelope).json() == {"recorded": True}
+    assert scene.requests() == [(operation, 1, "answered", "ok", False)]  # written without content
+    # the row as the hub before the change wrote it, and a deploy in between that emptied the hub's memory
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.host_request SET sealed = %s WHERE operation_id = %s",
+            (Jsonb(envelope), operation),
+        )
+    relay.RELAY.drop((UUID(operation), 1))
+    assert scene.answered(operation) == {"outcome": "ok", "answer": envelope}
+    assert scene.requests() == [(operation, 1, "answered", "ok", True)]  # read only, nothing deleted
+
+
+def test_no_row_of_the_hub_holds_the_parameters_or_the_answer(scene: Scene) -> None:
+    """The sealed parameters and the sealed answer pass the hub without a trace in its tables."""
+    _ready(scene)
+    operation = scene.operation()
+    params = scene.envelope(operation, kind="host.params", author=scene.device.id, salt="P" * 42 + "A")
+    params["ct"] = b64(b"parameters-of-the-command")
+    assert scene.answered(operation, params=params) == {"outcome": "pending"}
+    assert scene.poll()["request"]["params"] == params
+    answer = scene.envelope(operation, salt="Q" * 42 + "A")
+    answer["ct"] = b64(b"answer-of-the-bridge-content")
+    assert scene.answer(operation, answer=answer).json() == {"recorded": True}
+    assert scene.answered(operation) == {"outcome": "ok", "answer": answer}
+    dump = str(scene.desk.world.rows("SELECT to_jsonb(r)::text FROM hub.host_request r"))
+    dump += str(scene.desk.world.rows("SELECT detail::text FROM hub.audit WHERE action = 'host.use'"))
+    for text in (params["ct"], answer["ct"], "P" * 42, "Q" * 42):
+        assert text not in dump
+
+
+def test_the_relay_forgets_what_nobody_takes() -> None:
+    held = relay.Relay()
+    key, now = (UUID(uuid7()), 1), datetime(2026, 12, 12, tzinfo=UTC)
+    held.put_params(key, {"ct": "a"}, now)
+    held.put_answer(key, {"ct": "b"}, now)
+    assert held.held() == 2
+    other = (UUID(uuid7()), 1)
+    held.put_params(other, {"ct": "c"}, now + relay.KEEP + timedelta(seconds=1))  # prunes the old ones
+    assert held.held() == 1
+    assert held.take_params(key) is None
+    held.put_answer(other, {"ct": "d"}, now + relay.KEEP + timedelta(seconds=1))
+    held.drop(other)
+    assert (held.held(), held.take_params(other), held.take_answer(other)) == (0, None, None)

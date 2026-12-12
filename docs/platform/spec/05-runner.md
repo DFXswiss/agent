@@ -3464,7 +3464,7 @@ Pipeline for every `request_operation`:
    version. An App record counts as a signer (FIX-03): `keyed` lists it, `may_write` is its installation's
    `contents: write`, and the pre-check data's `signing` is `"github"`. The runner announces the feature `github.app`.
 4. Dedupe tag (`04-crypto.md` §4.10) with the current WK epoch.
-5. Encrypted `operation.params` event; `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
+5. Encrypted `operation.params` event, its `params` in the stored form without file contents (`operations.contentfree`, 03-api.md §10 "Stored forms", owner decision of 2026-12-12); `POST /v1/device/operations` (with `triggered_by` = the person of the turn, for the audit only, and, for
    `github.*` types, `github_identity` = the resolved identity; KOR-47) (retry with backoff while the hub is
    unreachable; 10 min in `received` → `expired`, `hub_unreachable`).
 6. Decision: `accepted` → execute (§12.1) with transitions `executing` → `succeeded|failed` - unless a drain holds it
@@ -3875,8 +3875,10 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
 - **Checks**: the formal checks of `operations.checks` (step 1; `host.file` writes with `content` and reads without).
   No pre-check: whether the task may use the bridge is the hub's decision at the execution.
 - **Execution** (`hostbridge.executors`): `POST /v1/device/host/request` `{operation_id, session_id, attempt,
-  wait_seconds}` - never the parameters, which the bridge reads from the sealed `operation.params` event of the
-  session and verifies as this device's. While the hub answers `pending` (it holds each request up to 20 s) the device
+  wait_seconds}`, the first ask with `params`: the whole parameters sealed under the workgroup key and signed by
+  this device (kind `host.params`, `sealed_params`; `upstream_error` while the device holds no workgroup key),
+  which the hub holds only in memory and hands to the bridge - the `operation.params` event holds only their
+  stored form (owner decision of 2026-12-12); the bridge runs them only when their stored form is the event's. While the hub answers `pending` (it holds each request up to 20 s) the device
   asks again with the same body; how long the request lives is the hub's (30 s for the bridge to take it, or the
   session's `wait_seconds`; 900 s for its answer). `failed` is the operation's failure with the hub's code and sentence;
   `ok` carries the bridge's sealed answer.
@@ -3888,7 +3890,9 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
 - **Nothing is retried**: a host operation runs at most once (a command run twice may do harm), so a hub that cannot be
   reached or refuses fails it (`hub_unreachable`, `upstream_error`) without `retryable`; the hub refuses a second
   attempt of an operation that has a request.
-- **Content**: until package P7 of ADR-538 this runner process sees the parameters and the result in plaintext, as it
+- **Content**: the `operation.result` event holds the stored form (sizes and SHA-256 of the output or the
+  content, `operations.contentfree`); the session's answer the whole result. Until package P7 of ADR-538 this runner
+  process sees the parameters and the result in plaintext, as it
   sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
   owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
   here; the hub audits `host.use` without content.

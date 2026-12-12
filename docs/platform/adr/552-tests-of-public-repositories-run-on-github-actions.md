@@ -170,3 +170,10 @@ change of `.github/pr-guard.json` that sets `public_ci_on_github` takes effect o
 the key; nothing else waits for it. The adopters that still run the guard keep the two steps above. The sentences
 above about `test` and `platform-runner` among the required workflows of `.github/pr-guard.json` were stale before
 this addendum: its `lifecycle` names `platform-pr-check` alone, which auto-merge (ADR-695) requires.
+
+## Addendum 2026-12-12: the excerpts reach the session only
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12). Log excerpts hold source lines.
+The `operation.result` event of `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log`,
+`cut` and `excerpt_count` - never the excerpts, which the session gets with its answer from the device that ran the
+operation.

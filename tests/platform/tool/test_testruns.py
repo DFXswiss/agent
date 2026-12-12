@@ -354,10 +354,16 @@ def test_contract_check_of_the_body() -> None:
         body(log={**log, "truncated": 1}),
         body(reason="gone"),
         body(tail="x" * 8193),
-        {k: v for k, v in body().items() if k != "tail"},
+        {k: v for k, v in body().items() if k != "cwd"},
         "x",
     ):
         assert testruns.parse_run(bad) is None, bad
+    # the hub stores no output since 2026-12-12: a body without `tail` is a run as well
+    assert testruns.parse_run({k: v for k, v in body().items() if k != "tail"}) is not None
+    # since 2026-12-12 the command is its program name with the whole command's size, SHA-256 and line count
+    measures = {"command": "pytest", "command_bytes": 9, "command_sha256": "b" * 64, "command_lines": 1}
+    assert testruns.parse_run({**body(), **measures}) is not None
+    assert testruns.parse_run({**body(), **measures, "command_sha256": "B" * 64}) is None
     assert workvm.parse_run({**run_body(), "log": log}) is not None
     assert workvm.parse_run({**run_body(), "log": None}) is not None
     assert workvm.parse_run({**run_body(), "log": {**log, "bytes": 1}}) is None

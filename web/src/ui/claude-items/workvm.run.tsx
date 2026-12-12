@@ -44,13 +44,13 @@ function Run({ item }: ChatItemProps) {
   ];
   const resources = run.resources === undefined ? null : resourcesText(run.resources);
   // output of white space only has no line to show either
-  const lines = textLines(run.output);
+  const lines = textLines(run.output ?? '');
   return (
     <div data-testid="chat.workvm.run" data-job={run.job_id} data-state={run.state}>
       <Meta at={at} who={null} />
       <Bullet color={running ? CLAUDE.inactive : failed ? CLAUDE.error : CLAUDE.success}>
         <b>{t(`workvm.run.kind.${run.kind}`)}</b>
-        <span data-testid="chat.workvm.run.command">{`(${run.command})`}</span>
+        <span data-testid="chat.workvm.run.command">{`(${run.command === '' ? t('workvm.run.command.not_stored') : run.command})`}</span>
       </Bullet>
       <Branch color={CLAUDE.inactive} testId="chat.workvm.run.state">
         <span data-failed={failed}>{facts.join(' · ')}</span>
@@ -64,7 +64,12 @@ function Run({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {lines.length === 0 ? (
+      {/* the output is said not to be stored only once the run ended (while it runs it simply has none yet) */}
+      {run.output === undefined && run.state === 'running' ? null : run.output === undefined ? (
+        <Branch first={false} color={CLAUDE.inactive} testId="chat.workvm.run.not-stored">
+          {t('workvm.run.output.not_stored')}
+        </Branch>
+      ) : lines.length === 0 ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.workvm.run.no-output">
           {t('workvm.run.output.empty')}
         </Branch>

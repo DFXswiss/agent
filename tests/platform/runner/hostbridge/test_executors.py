@@ -19,7 +19,7 @@ from urllib.parse import urlsplit
 import pytest
 
 from agent_runner.crypto import event as event_format
-from agent_runner.crypto.encoding import body_json
+from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log import vectors as v
 from agent_runner.hostbridge import answer, executors
@@ -27,10 +27,11 @@ from agent_runner.hostbridge.executors import request
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.sessions.records import LocalSession
+from agent_runner.sync.runtime import runtime
 
 from ..credentials.kit import ALICE, Env, kit_env
 from ..loki.kit import ORG, SESSION, TASK, WG, OpEnv
-from ..reconcile.rig import PlatformHub, pid, scope_key
+from ..reconcile.rig import PlatformHub, device_keys, pid, scope_key
 
 Json = dict[str, Any]
 TARGET = "/v1/device/host/request"
@@ -75,8 +76,11 @@ def answering(hub: PlatformHub, found: Any) -> None:
     hub.route = route  # type: ignore[method-assign]
 
 
-def operation(op_type: str = "host.exec", org: str = ORG) -> Any:
-    return SimpleNamespace(id=uuid7(), task_id=TASK, session_id=SESSION, org_id=org, wg_id=WG, type=op_type)
+def operation(op_type: str = "host.exec", org: str = ORG, params: Json | None = None) -> Any:
+    whole = params if params is not None else {"command": "ls"}
+    return SimpleNamespace(
+        id=uuid7(), task_id=TASK, session_id=SESSION, org_id=org, wg_id=WG, type=op_type, params=whole
+    )
 
 
 def context(env: Env, op_env: OpEnv, params: Json, *, op: Any = None, owner: str | None = ALICE) -> OperationContext:
@@ -132,7 +136,7 @@ def test_the_hub_holds_the_request_and_the_bridges_sealed_answer_is_the_result(s
             ("host.exec", EXEC_RESULT, {"command": "ls", "wait_seconds": 30}),
             ("host.file", FILE_RESULT, {"action": "read", "path": "~/notes.txt"}),
         ):
-            op = operation(op_type)
+            op = operation(op_type, params=params)
             envelope = sealed(env, op, result)
             seen = serve(
                 env.hub,
@@ -144,7 +148,21 @@ def test_the_hub_holds_the_request_and_the_bridges_sealed_answer_is_the_result(s
             )
             assert await request(context(env, op_env, params, op=op)) == result
             wait = params.get("wait_seconds", 0)
-            assert seen == [{"operation_id": op.id, "session_id": SESSION, "attempt": 1, "wait_seconds": wait}] * 3
+            asked = {"operation_id": op.id, "session_id": SESSION, "attempt": 1, "wait_seconds": wait}
+            # the first ask carries the whole parameters sealed by this device (the hub holds them in memory only;
+            # the `operation.params` event has their stored form, owner decision of 2026-12-12)
+            first = seen[0].pop("params")
+            assert seen == [asked] * 3
+            header = first["header"]
+            assert (header["kind"], header["ref"], header["session"], header["task"]) == (
+                executors.PARAMS_KIND,
+                op.id,
+                SESSION,
+                TASK,
+            )
+            key = scope_key("wg", WG, header["epoch"])
+            opened = parse_json(event_format.open_event(key, first, b64u_decode(device_keys().sig_public)))
+            assert opened == {"operation_id": op.id, "type": op_type, "params": op.params}
         assert op_env.audits() == []  # the hub audits the use, not the device
         assert "a\nb" not in env.log()
 
@@ -359,5 +377,32 @@ def test_the_result_must_fit_the_contract(op_type: str, result: Any, fits: bool)
 def test_the_executors_and_their_types() -> None:
     assert {"host.exec": request, "host.file": request} == executors.EXECUTORS
     source = inspect.getsource(executors)
-    assert 'params"' not in source  # the parameters never go to the hub
+    # the parameters go to the hub only sealed by the device (owner decision of 2026-12-12), never in plaintext
+    sent = [line.strip() for line in source.splitlines() if 'params"' in line]
+    assert sent == [
+        'PARAMS_KIND = "host.params"',
+        'body={"operation_id": op.id, "type": op.type, "params": dict(op.params)},',
+        '"params": await sealed_params(ctx, sync),',
+        'body.pop("params", None)  # the hub holds them from the first ask on',
+    ]
     assert "retryable=True" not in source
+
+
+def test_without_a_workgroup_key_nothing_is_asked(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parameters cannot be sealed while the device holds no key of the workgroup: the operation fails before the
+    hub is asked (nothing ran)."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        seen = serve(env.hub, [])
+        found = runtime(env.context)
+        assert found is not None
+
+        async def no_key(_conn: Any, _draft: Any, **_kw: Any) -> None:
+            return None
+
+        monkeypatch.setattr(found.pusher.sealer, "seal", no_key)
+        failed = await _fails(context(env, op_env, {"command": "ls"}))
+        assert (failed.code, failed.message) == ("upstream_error", executors.NO_KEY)
+        assert seen == []
+
+    run(store_dsn, body)

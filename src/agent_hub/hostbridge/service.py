@@ -1,9 +1,12 @@
 """The hub's side of the laptop bridge (ADR-904 section 4 and stage S4a; 03-api.md sections 4.1, 4.5 and 6.1).
 
 The session's runner registers `host.exec` or `host.file` as usual (rights, profile, the class `run`) and, when it
-executes it, asks the hub with the operation, its session, the attempt and the session's `wait_seconds` - never the
-parameters, which stay in the sealed `operation.params` event. **Admission** (`admit`, one transaction) - the hub
-decides every use, the device decides nothing (rule E-76):
+executes it, asks the hub with the operation, its session, the attempt and the session's `wait_seconds`, and with its
+first ask the whole parameters sealed by the device (kind `host.params`). The hub stores no content (owner decision
+of 2026-12-12): the sealed `operation.params` event holds the parameters' stored form only (sizes and SHA-256 of a
+standard input or a content, the command's program name), and the sealed parameters and the bridge's sealed answer pass
+through the hub's memory only (`relay`), never a table. **Admission** (`admit`, one transaction) - the hub decides
+every use, the device decides nothing (rule E-76):
 
 1. the operation exists, is a host operation of that session and ran on the asking device - `404 not_found` otherwise;
 2. a host operation runs at most once: a second attempt of an operation with a request is refused (`REPEATED`);
@@ -17,13 +20,20 @@ decides every use, the device decides nothing (rule E-76):
 7. the bridge is connected (`hub.host_bridge`: switched on, last poll at most `ONLINE` ago) - else `host_offline` at
    once with the time the bridge was last seen, unless the session asked to wait (`wait_seconds` 1-300): then the
    request waits that long for the bridge to come back, and no longer;
-8. at most `MAX_OPEN_OWNER` requests of the owner are open at once (`limit_exceeded`).
+8. at most `MAX_OPEN_OWNER` requests of the owner are open at once (`limit_exceeded`);
+9. the device sent the sealed parameters of this operation (`PARAMS_KIND`, `_envelope_fits`) - else `upstream_error`
+   (`NO_PARAMS`: a runner older than this rule).
 
-A refused step 2 to 8 is `Refused` with the operation's error code and a sentence that names the remedy (E-05), audited
-`host.use` with result `denied`. An admitted attempt is stored in `hub.host_request` and audited `host.use` (outcome
-`started`). The bridge takes it with its next poll (`poll`, which also marks the bridge seen; audited `host.use` with
-the outcome `taken`) and answers (`answer`):
-the sealed envelope of its result, or one of the reasons of `REASONS`, a closed list that carries no content. A
+A refused step 2 to 9 is `Refused` with the operation's error code and a sentence that names the remedy (E-05), audited
+`host.use` with result `denied`. An admitted attempt is stored in `hub.host_request` without content, its sealed
+parameters are held in `relay`, and it is audited `host.use` (outcome `started`). The bridge takes it with its next
+poll (`poll`, which also marks the bridge seen; audited `host.use` with the outcome `taken`), which hands the sealed
+parameters over with the request - only to a bridge that reads them (`relayed`; an older bridge, which would read the
+stored form from the event, gets nothing and the request fails `outdated`; parameters the hub no longer holds after a
+restart fail it `params_lost`) - and answers (`answer`): the sealed envelope of its result, held in `relay` until the
+device's next ask takes it (`answer_lost` when a restart lost it; a row answered before the owner decision of
+2026-12-12 still holds its answer in `sealed`, which `settle` delivers), or one of the reasons of `REASONS`, a closed
+list that carries no content. A
 request the bridge does not take by `take_by` fails `host_offline`, one it does not answer within `ANSWER` after it took
 it fails `timeout` - when the device asks again (`settle`) and, also for a request the device abandoned, at every poll
 of the bridge and every admission of the owner (`expire`), so an abandoned request never blocks the bridge or the
@@ -48,6 +58,7 @@ from agent_hub.crypto import event
 from agent_hub.crypto.encoding import b64u_decode, format_time, require_keys
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
+from agent_hub.hostbridge.relay import RELAY
 from agent_hub.vault.store import owner_only
 
 Connection = psycopg.Connection[Any]
@@ -55,8 +66,13 @@ TYPES = ("host.exec", "host.file")
 OPEN_STATES = ("accepted", "executing")
 ENDED = ("stopped", "failed")
 ANSWER_KIND = "host.answer"
-"""The kind in the header of the bridge's sealed answer (the event format of 04-crypto.md section 4.3; never stored as
-an event)."""
+"""The kind in the header of the bridge's sealed answer (the event format of 04-crypto.md section 4.3; never stored)."""
+PARAMS_KIND = "host.params"
+"""The kind in the header of the device's sealed parameters (the same format; never stored)."""
+NO_PARAMS = (
+    "The session's device sent no sealed parameters for the laptop bridge (a runner older than the platform's rule"
+    " that the hub stores no file contents); nothing ran."
+)
 ENVELOPE_KEYS = frozenset({"header", "ct", "sig"})
 AEAD_TAG = 16
 """Bytes of the AES-GCM tag: the shortest ciphertext of a sealed answer."""
@@ -144,6 +160,21 @@ REASONS: Mapping[str, tuple[str, str]] = {
         "The laptop bridge could not read the operation's parameters from the hub (no connection, a server error, the"
         " rate limit or a refused answer); nothing ran. Ask again.",
     ),
+    "params_lost": (
+        "upstream_error",
+        "The hub restarted before the laptop bridge took the operation; it holds the parameters only in memory and"
+        " lost them. Nothing ran; ask again.",
+    ),
+    "answer_lost": (
+        "upstream_error",
+        "The laptop bridge answered, but the hub restarted before the answer reached this device; it holds an answer"
+        " only in memory. The operation ran: check its effect before asking again.",
+    ),
+    "outdated": (
+        "upstream_error",
+        "The owner's laptop bridge is older than the platform's rule that the hub stores no file contents and cannot"
+        " take the operation's parameters; the owner updates the agent tool. Nothing ran.",
+    ),
 }
 """The bridge's and the hub's reasons of a request that ended without a result: the operation's code and sentence. The
 bridge names only the reason (`BRIDGE_REASONS`), so no text of the laptop passes the hub."""
@@ -174,12 +205,14 @@ class Refused(Exception):
 
 @dataclass(frozen=True)
 class Request:
-    """What the device asks: the operation, its session, the attempt (1-4) and the session's `wait_seconds`."""
+    """What the device asks: the operation, its session, the attempt (1-4), the session's `wait_seconds` and, with
+    the first ask, the sealed parameters (`PARAMS_KIND`; held in `relay` only)."""
 
     operation_id: UUID
     session_id: UUID
     attempt: int
     wait_seconds: int
+    params: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -226,6 +259,7 @@ class Stored:
     state: str
     outcome: str | None
     answer: dict[str, Any] | None
+    """`sealed`: the answer of a row answered before the owner decision of 2026-12-12 (E-66 keeps it); NULL since."""
     created_at: datetime
     take_by: datetime
     taken_at: datetime | None
@@ -355,6 +389,8 @@ def _checked(connection: Connection, operation: Operation, request: Request, now
     ).fetchall()
     if int(open_now) >= MAX_OPEN_OWNER:
         raise Refused("limit_exceeded", BUSY)
+    if request.params is None or not _envelope_fits(operation, request.operation_id, request.params, PARAMS_KIND):
+        raise Refused("upstream_error", NO_PARAMS)
 
 
 def admit(connection: Connection, device: UUID, request: Request, now: datetime) -> None:
@@ -404,6 +440,7 @@ def admit(connection: Connection, device: UUID, request: Request, now: datetime)
             take_by,
         ),
     )
+    RELAY.put_params((request.operation_id, request.attempt), cast(Mapping[str, Any], request.params), now)
     _audit(
         connection,
         org=operation.org_id,
@@ -434,23 +471,18 @@ def finish(
     outcome: str,
     now: datetime,
     *,
-    answer: dict[str, Any] | None = None,
     agent: tuple[UUID, UUID] | None = None,
 ) -> None:
-    """End a request with `outcome` (`ok` with the sealed answer, or a key of `REASONS`) and audit it with its
-    duration."""
+    """End a request with `outcome` (`ok`, its answer then in `relay`, or a key of `REASONS`, which drops what `relay`
+    held of it) and audit it with its duration. The row keeps no content: `sealed` is no longer written (the hub
+    stores no file contents, owner decision of 2026-12-12; rows written before keep theirs, E-66)."""
     connection.execute(
-        "UPDATE hub.host_request SET state = %s, outcome = %s, sealed = %s, finished_at = %s"
+        "UPDATE hub.host_request SET state = %s, outcome = %s, finished_at = %s"
         " WHERE operation_id = %s AND attempt = %s",
-        (
-            "answered" if outcome == "ok" else "failed",
-            outcome,
-            None if answer is None else psycopg.types.json.Jsonb(answer),
-            now,
-            found.operation_id,
-            found.attempt,
-        ),
+        ("answered" if outcome == "ok" else "failed", outcome, now, found.operation_id, found.attempt),
     )
+    if outcome != "ok":
+        RELAY.drop((found.operation_id, found.attempt))
     duration = max(0, int((now - found.created_at).total_seconds() * 1000))
     _audit(
         connection,
@@ -494,7 +526,9 @@ def _still_open(connection: Connection, found: Stored) -> bool:
 
 def settle(connection: Connection, request: Request, now: datetime) -> dict[str, Any] | None:
     """The answer of an admitted request when it ended - its sealed answer or its failure; a request past `take_by`
-    or past `ANSWER` is ended here first - else None (still waiting or taken)."""
+    or past `ANSWER` is ended here first - else None (still waiting or taken). The sealed answer comes from `relay`;
+    a row answered before the owner decision of 2026-12-12 holds it in `sealed` (`Stored.answer`, kept by E-66 and
+    only read, never written for a new row), so a request answered before the change and asked after gets it."""
     found = cast(Stored, _row(connection, request.operation_id, request.attempt))  # `admit` ran: the row exists
     if found.state == "waiting" and now > found.take_by:
         finish(connection, found, "host_offline", now)
@@ -503,7 +537,8 @@ def settle(connection: Connection, request: Request, now: datetime) -> dict[str,
         finish(connection, found, "timeout", now)
         return failed(*REASONS["timeout"])
     if found.state == "answered":
-        return {"outcome": "ok", "answer": found.answer}
+        sealed = RELAY.take_answer((found.operation_id, found.attempt)) or found.answer
+        return failed(*REASONS["answer_lost"]) if sealed is None else {"outcome": "ok", "answer": sealed}
     if found.state == "failed":
         return failed(*REASONS[cast(str, found.outcome)])
     return None
@@ -523,11 +558,13 @@ def _described(found: Stored) -> dict[str, Any]:
     }
 
 
-def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict[str, Any]:
+def poll(connection: Connection, user: UUID, agent: UUID, now: datetime, *, relayed: bool = True) -> dict[str, Any]:
     """One look of the bridge: marks it seen, ends the user's requests whose time ran out (`expire`) and takes the
-    oldest waiting request of its user, if any. A request whose operation is no longer open, whose session ended or
-    whose task closed fails `closed`, one whose workgroup no longer passes steps 4 and 5 fails `released` - each
-    audited, none handed over. `enabled` false: the bridge is switched off (the agent tool stops)."""
+    oldest waiting request of its user, if any, with its sealed parameters (`params`, taken from `relay`). A request
+    whose operation is no longer open, whose session ended or whose task closed fails `closed`, one whose workgroup no
+    longer passes steps 4 and 5 fails `released`, one the bridge cannot take the parameters for (`relayed` false: an
+    older bridge) fails `outdated`, one whose parameters the hub no longer holds fails `params_lost` - each audited,
+    none handed over. `enabled` false: the bridge is switched off (the agent tool stops)."""
     found = bridge(connection, user, lock=True)
     if found is None or not found.enabled:
         return {"enabled": False, "request": None}
@@ -542,12 +579,18 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict
         if row is None:
             return {"enabled": True, "request": None}
         waiting = _stored(row)
+        params = None
         if not _still_open(connection, waiting):
             finish(connection, waiting, "closed", now, agent=(user, agent))
-        elif serves(connection, user, waiting.wg_id):
-            break
-        else:
+        elif not serves(connection, user, waiting.wg_id):
             finish(connection, waiting, "released", now, agent=(user, agent))
+        elif not relayed:
+            finish(connection, waiting, "outdated", now, agent=(user, agent))
+        else:
+            params = RELAY.take_params((waiting.operation_id, waiting.attempt))
+            if params is not None:
+                break
+            finish(connection, waiting, "params_lost", now, agent=(user, agent))
     connection.execute(
         "UPDATE hub.host_request SET state = 'taken', taken_at = %s, agent_id = %s"
         " WHERE operation_id = %s AND attempt = %s",
@@ -565,14 +608,17 @@ def poll(connection: Connection, user: UUID, agent: UUID, now: datetime) -> dict
         detail={"attempt": waiting.attempt, "type": waiting.type, "outcome": "taken"},
         agent=(user, agent),
     )
-    return {"enabled": True, "request": _described(waiting)}
+    return {"enabled": True, "request": {**_described(waiting), "params": params}}
 
 
-def _envelope_fits(found: Stored, sealed: Mapping[str, Any]) -> bool:
-    """The answer is a sealed envelope of this request, as `contracts/api/me-host-answer.request.json` describes it
-    (Review 2 of #998, defect 9): exactly `header`, `ct` and `sig`; an event header (E1, E2); `ct` strict base64url of
-    16 bytes to 256 KiB (E8); `sig` strict base64url of 64 bytes; and the header names this request. Content-free: the
-    session's device verifies the signature and opens it."""
+def _envelope_fits(
+    found: Stored | Operation, operation_id: UUID, sealed: Mapping[str, Any], kind: str = ANSWER_KIND
+) -> bool:
+    """`sealed` is a sealed envelope of `kind` for this request, as `contracts/api/me-host-answer.request.json` (the
+    bridge's answer) and `contracts/api/device-host-request.request.json` (the device's parameters) describe it (Review
+    2 of #998, defect 9): exactly `header`, `ct` and `sig`; an event header (E1, E2); `ct` strict base64url of 16 bytes
+    to 256 KiB (E8); `sig` strict base64url of 64 bytes; and the header names this request. Content-free: the receiver
+    verifies the signature and opens it."""
     try:
         envelope = require_keys(dict(sealed), ENVELOPE_KEYS)
         header = event.check_header(envelope["header"])
@@ -583,13 +629,13 @@ def _envelope_fits(found: Stored, sealed: Mapping[str, Any]) -> bool:
     if not AEAD_TAG <= len(ct) <= event.MAX_CT_BYTES:
         return False
     expected = {
-        "kind": ANSWER_KIND,
+        "kind": kind,
         "scope": "wg",
         "scope_id": str(found.wg_id),
         "org": str(found.org_id),
         "task": str(found.task_id),
         "session": str(found.session_id),
-        "ref": str(found.operation_id),
+        "ref": str(operation_id),
     }
     return all(header.get(name) == value for name, value in expected.items())
 
@@ -614,9 +660,11 @@ def answer(
     if found.state != "taken" or found.agent_id != agent:
         return {"recorded": False}
     if sealed is not None:
-        if not _envelope_fits(found, sealed):
+        if not _envelope_fits(found, found.operation_id, sealed):
             raise HubError("request_invalid", detail={"pointers": ["/answer/header"]})
-        finish(connection, found, "ok", now, answer=dict(sealed), agent=(user, agent))
+        # the answer is content: held in memory until the device takes it, never in the row (`relay`)
+        finish(connection, found, "ok", now, agent=(user, agent))
+        RELAY.put_answer((found.operation_id, found.attempt), sealed, now)
     else:
         finish(connection, found, cast(str, reason), now, agent=(user, agent))
     return {"recorded": True}
