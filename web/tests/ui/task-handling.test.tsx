@@ -973,6 +973,11 @@ describe('the page "Task handling"', () => {
       'The model a task handled by an orchestrator session prefers, when nobody chose one for it.',
     );
     expect(screen.getByTestId('task-handling.orchestratorModel.default')).toHaveTextContent('Default: Fable 5.2');
+    // every subagent of an orchestrator task at any depth, not only a child of the orchestrator session (ADR-1012 §4)
+    expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
+      'The model a subagent of a task handled by an orchestrator session prefers when its request names no model, ' +
+        'at any depth; a subagent below one that named its own model follows that one.',
+    );
     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
     expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
       'The model a task handled by one session prefers, when nobody chose one for it.',
@@ -1101,6 +1106,11 @@ describe('the page "Task handling"', () => {
       'Was die Formulare „Neuer Task“ und „Task erfassen“ vorauswählen, und wie der Hub einen neuen Task mit Prompt ' +
         'bearbeitet, der keine Bearbeitung nennt (auch aus dem Agent-Tool); bei „Nur To-do“ läuft ein solcher Task ' +
         'als eine Session.',
+    );
+    expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
+      'Das bevorzugte Modell eines Subagents eines Tasks, den eine Orchestrator-Session bearbeitet, wenn seine ' +
+        'Anfrage kein Modell nennt, in jeder Tiefe; ein Subagent unter einem, der sein eigenes Modell nannte, folgt ' +
+        'diesem.',
     );
   });
 });

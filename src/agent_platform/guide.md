@@ -358,8 +358,9 @@ Prompts and answers are encrypted on this computer; the hub never sees them. A t
 when the workgroup has no execution device yet: it waits with `no_device` until one is assigned (`device assign --wg
 <wg_id>`).
 
-**The task's model** (ADR-641): every task runs on the model of your user's settings unless one is chosen for it.
-Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
+**The task's model** (ADR-641): a task runs on the model chosen for it; without one, while task handling is on, it
+prefers the organization's role model of its handling (a preference, see "How a task is handled"), else the model of
+your user's settings. Choose one only when your user asks for a model; the platform's list is the only source, so look it up first:
 
 ```sh
 agent-platform models [--org <org_id>]          # every model you can choose: label, model_id, retires, per access
@@ -406,7 +407,8 @@ handling; a task whose agent has started never becomes a to-do again (`handling_
 to-do as `session` with its role model; a handling chosen with `task handling` before a start stays. `org task-handling` prints `values`: per setting its
 value, DFX's default and where it applies (`orchestrator_model` and `session_model`: the model a new task handled
 that way prefers when none is chosen - a preference, so any device runs it and your user's access fallback applies,
-unlike a model chosen with `--model`; `executor_model`: a subagent an orchestrator session starts without a model;
+unlike a model chosen with `--model`; `executor_model`: the model a subagent of a task handled by an orchestrator session prefers when its request names
+no model, at any depth; a subagent below one that named its own model follows that one;
 `default_handling`: the preselection). `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
 admin changes it (`not_admin`). While the hub has task handling switched off, every one of these options and commands

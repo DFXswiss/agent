@@ -9,8 +9,9 @@
 -- its handling (ADR-1012 section 4), not a person: a change between `session` and `orchestrator` replaces only such a
 -- model by the new role's; a person's choice of a model clears the mark. Such a model is a preference, not a choice
 -- (ADR-1012 section 4): the hub places the task like one without a model and does not require it.
--- `hub.session.requested_by_role` marks a `requested_model` the hub chose for an orchestrator session's child (the
--- organization's executor model), a preference too; a model the `subagent.request` named leaves it false.
+-- `hub.session.requested_by_role` marks a `requested_model` the hub chose for a subagent of an orchestrator task at
+-- any depth whose request named no model (the organization's executor model), a preference too; a model the
+-- `subagent.request` named leaves it false, and a subagent below such one follows it.
 --
 -- `hub.org_task_handling` is the organization's setting (ADR-1012 section 4): the models of the three roles and the
 -- handling the clients preselect. No row exists by default (the hub then applies DFX's defaults); an admin's change

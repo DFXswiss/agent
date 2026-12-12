@@ -11,7 +11,8 @@ from typing import Any
 
 import pytest
 
-from agent_platform import handling
+from agent_platform import handling, lookup
+from agent_platform.cli import build_parser
 from agent_platform.errors import NEXT_FOR_REASON, PlatformError
 from agent_runner.crypto.ids import uuid7
 
@@ -456,6 +457,11 @@ def test_org_task_handling_prints_the_setting(tool: Tool, on: HubFake, account: 
         "applies": handling.APPLIES["orchestrator_model"],
         "text": _line("orchestrator_model", FABLE, FABLE),
     }
+    # the executor model is every subagent's of an orchestrator task at any depth, not only the orchestrator's child's
+    assert shown["values"][1]["applies"] == (
+        "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
+        " at any depth; a subagent below one that named its own model follows that one"
+    )
     # members only; a malformed org; several organizations need --org
     assert tool.run("org", "task-handling", "--org", uuid7())[1]["hub_error"] == "not_found"
     assert tool.run("org", "task-handling", "--org", "x")[1]["error"] == "invalid_argument"
@@ -463,6 +469,21 @@ def test_org_task_handling_prints_the_setting(tool: Tool, on: HubFake, account: 
     ambiguous = tool.run("org", "task-handling")[1]
     assert (ambiguous["reason"], set(ambiguous["orgs"])) == ("org_ambiguous", {org, team})
     assert other.run("org", "task-handling", "--org", team)[1]["stored"] is False
+
+
+def test_the_model_help_and_the_guide_name_the_role_model() -> None:
+    """Without a chosen model a task prefers the organization's role model of its handling while task handling is on
+    (ADR-1012 section 4), not only the model of the user's settings: the `--model` help and the guide say so."""
+    commands = dict(lookup.walk(build_parser()))
+    for command in ("task create", "task start"):
+        (model,) = [action for action in commands[command]._actions if "--model" in action.option_strings]
+        assert model.help is not None
+        assert "the organization's role model of the task's handling while task handling is on" in model.help, command
+        assert "else the model of your settings" in model.help, command
+    guide = (Path(__file__).parents[3] / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8")
+    assert "every task runs on the model of your user's settings unless one is chosen for it" not in guide
+    assert "it\nprefers the organization's role model of its handling" in guide
+    assert "a subagent of a task handled by an orchestrator session prefers when its request names" in guide
 
 
 def test_org_task_handling_set_sends_all_four(tool: Tool, on: HubFake, account: User) -> None:

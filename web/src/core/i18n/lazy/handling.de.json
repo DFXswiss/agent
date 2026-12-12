@@ -39,7 +39,7 @@
   "settings.field.sessionModel": "Modell einer einzelnen Session",
   "settings.field.defaultHandling": "Vorausgewählte Bearbeitung",
   "settings.where.orchestratorModel": "Das bevorzugte Modell eines Tasks, den eine Orchestrator-Session bearbeitet, wenn niemand eines dafür gewählt hat.",
-  "settings.where.executorModel": "Das bevorzugte Modell eines Subagents, den eine Orchestrator-Session ohne Modell startet.",
+  "settings.where.executorModel": "Das bevorzugte Modell eines Subagents eines Tasks, den eine Orchestrator-Session bearbeitet, wenn seine Anfrage kein Modell nennt, in jeder Tiefe; ein Subagent unter einem, der sein eigenes Modell nannte, folgt diesem.",
   "settings.where.sessionModel": "Das bevorzugte Modell eines Tasks, den eine Session bearbeitet, wenn niemand eines dafür gewählt hat.",
   "settings.where.defaultHandling": "Was die Formulare „Neuer Task“ und „Task erfassen“ vorauswählen, und wie der Hub einen neuen Task mit Prompt bearbeitet, der keine Bearbeitung nennt (auch aus dem Agent-Tool); bei „Nur To-do“ läuft ein solcher Task als eine Session.",
   "settings.not-listed": "{model} (nicht in der Liste)",

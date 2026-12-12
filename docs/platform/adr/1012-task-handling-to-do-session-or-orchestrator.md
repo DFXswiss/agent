@@ -163,7 +163,8 @@ orchestrator session delegates to a subagent.
   the same model) clears the mark, and `model_id` of `POST /v1/tasks` never sets it, so a model a person chose always
   stays.
 - **A preference, not a choice.** A model the hub chose - the role model it stored on a task (`model_by_role`) and the
-  executor model of an orchestrator session's child (`hub.session.requested_by_role`) - is a preference, like the
+  executor model of a subagent of an orchestrator task at any depth (`hub.session.requested_by_role`) - is a
+  preference, like the
   owner's default; a model a person chose (`model_id` of `POST /v1/tasks`, `PUT /v1/tasks/{task}/model`, `model_id`
   of a `subagent.request`) is a choice. Since ADR-641 §2 as amended 2026-12-12 (pull request #1011) no device's
   features decide whether a task may have a model; a role model is stored whatever the devices announced. For the

@@ -107,8 +107,9 @@ def create_child(
     requested_by_role: bool = False,
 ) -> UUID:
     """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
-    ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for an orchestrator
-    session's child (ADR-1012 section 4), a preference, not a model the request asked for."""
+    ID. `requested_by_role`: `requested_model` is the organization's executor model the hub chose for a subagent of an
+    orchestrator task at any depth whose request named no model (ADR-1012 section 4), a preference, not a model the
+    request asked for."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
     elsewhere = device != parent.device_id
     connection.execute(

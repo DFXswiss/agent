@@ -528,7 +528,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
         # ADR-1012 section 4, migration 20261212092241_task_handling: the requested model is the executor model the hub
-        # chose for an orchestrator session's child, a preference
+        # chose for a subagent of an orchestrator task at any depth, a preference
         ("requested_by_role", BOOL),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)

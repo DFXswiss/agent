@@ -1,5 +1,5 @@
 """U-HUB-models (ADR-1012 section 4, ADR-641 section 2 as amended): a model the hub chose for a session - the role model
-it stored on a task (`hub.task.model_by_role`) or the executor model of an orchestrator session's child
+it stored on a task (`hub.task.model_by_role`) or the executor model of a subagent of an orchestrator task
 (`hub.session.requested_by_role`) - is a preference, like the owner's default: the access decision does not require
 it, so an access that cannot run that model still serves the session on its own default. A model a person chose - the
 task's model after `PUT /v1/tasks/{task}/model`, or the `model_id` of a `subagent.request` - stays required."""

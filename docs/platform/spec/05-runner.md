@@ -2428,7 +2428,8 @@ What stays on the runner is execution, its own check, measurement and reporting:
   it does not name. Without `OPERATOR_SUBSCRIPTION_DIR` the pool holds the further subscriptions alone; metrics,
   `doctor` and `operator_quota` show the token files only.
 - **Model** (`model.selection.choose_model`): the `model_id_pref` of the session's entry (a child's requested model -
-  its own `model_id` or the executor model the hub chose for an orchestrator session's child, ADR-1012 §4 -, else the
+  its own `model_id` or the executor model the hub chose for a subagent of an orchestrator task at any depth whose
+  request named no model, ADR-1012 §4 -, else the
   task's model, else for a
   child whose parent runs on another device its parent's model (§13, ADR-631 §7), else the owner's `model_id`) if the
   catalog allows it for the ordered access kind, else the catalog default (`platform`:

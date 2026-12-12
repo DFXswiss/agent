@@ -63,7 +63,10 @@ APPLIES = {
     "orchestrator_model": (
         "the model a new task handled by an orchestrator session prefers when no model is chosen for it"
     ),
-    "executor_model": "the model a subagent prefers that an orchestrator session starts without naming a model",
+    "executor_model": (
+        "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
+        " at any depth; a subagent below one that named its own model follows that one"
+    ),
     "session_model": "the model a new task handled by one session prefers when no model is chosen for it",
     "default_handling": (
         "the handling preselected for a new task, and the hub's choice for a task with a prompt that names none "

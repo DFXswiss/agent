@@ -593,7 +593,10 @@ def writing(work: Work) -> Handler:
 
 
 MESSAGE_HELP = "a personal message shown where the request is approved (one line, up to 500 characters), or - for stdin"
-MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
+MODEL_HELP = (
+    "the task's model, a model ID of `agent-platform models` (default: the organization's role model of the task's"
+    " handling while task handling is on, else the model of your settings)"
+)
 STARTED_HELP = (
     "how the task is handled: session (one session works on it) or orchestrator (a main session that writes no code"
     " and coordinates subagents); default: the hub applies the organization's (`org task-handling`)"

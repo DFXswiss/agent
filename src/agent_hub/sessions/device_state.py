@@ -5,19 +5,20 @@
 - `sessions`: every session placed on the device that has not ended (`stopped`/`failed` are left out: the runner
   stops local sessions that are not desired) in a workgroup the device is still assigned to, oldest first, with the
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the model a child's
-  `subagent.request` asked for - or the hub chose for it, the executor model of an orchestrator session's child
-  (`session.requested_model`, ADR-818 section 5, ADR-1012 section 4) -, else the task's model when one is chosen
-  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2); `model_required: true` (the session runs only on an
-  access whose catalog allows it) only for a model a person chose - the request's `model_id` or a person's model of
-  the task -, never for the executor model or a role model, which the hub chose (`access.REQUIRED_MODEL`, ADR-1012
-  section 4: a preference); else - for a child whose parent runs on another device - the model its
-  parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
-  the owner's default model. `binding` `{family, model_id}` once the session is bound (ADR-791:
-  `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a runner carries out,
-  `agent_hub.models.access.bind`, ADR-818 section 11, else by its first transition that reported a model access),
-  else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for
-  a child whose parent runs on another device and for which neither its task nor its request (`requested_model`,
-  ADR-818 section 5) chose a model - its parent's binding as the parent's own device state lists it (ADR-791 section
+  `subagent.request` asked for - or the hub chose for it, the executor model of a subagent of an orchestrator task at
+  any depth whose request named no model (`session.requested_model`, ADR-818 section 5, ADR-1012 section 4) -, else
+  the task's model when one is chosen for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2);
+  `model_required: true` (the session runs only on an access whose catalog allows it) only for a model a person
+  chose - the request's `model_id` or a person's model of the task -, never for the executor model or a role model,
+  which the hub chose (`access.REQUIRED_MODEL`, ADR-1012 section 4: a preference); else - for a child whose parent
+  runs on another device - the model its parent runs on (`hub.session.model_id`, as the parent's device reported it;
+  not required, ADR-631 section 7), else the owner's default model. `binding` `{family, model_id}` once the session is
+  bound (ADR-791: `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a
+  runner carries out, `agent_hub.models.access.bind`, ADR-818 section 11, else by its first transition that reported
+  a model access), else the binding of the session it continues after a device failure or a failed attempt
+  (`failover_of`), else - for a child whose parent runs on another device and for which neither a person chose the
+  task's model (a role model counts as none, ADR-1012 section 4) nor its request (`requested_model`, ADR-818 section
+  5) named a model - its parent's binding as the parent's own device state lists it (ADR-791 section
   2: the parent's own, else that of its `failover_of`; the hub decides the child's access within the parent's own
   binding, `agent_hub.models.access.BOUND_FAMILY`, which a parent that requests a child always has), absent while
   none is bound: the runner then serves the session only from
