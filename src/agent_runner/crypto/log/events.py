@@ -123,10 +123,11 @@ KIND_RULES: tuple[KindRule, ...] = (
     KindRule("member.name", "org", (USER,), ORG_ADMIN, {"wg": "empty", "ref": "subject"}),
     # a topic of captured tasks, created by whoever captures (ADR-107 section 3)
     KindRule("topic.profile", "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"}),
-    # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6)
+    # the custom fields of a topic, the labels and the saved views of the organization (ADR-455 sections 2, 3, 6),
+    # and its saved filters (ADR-906 section 6)
     *(
         KindRule(kind, "org", (USER,), ORG_MEMBER, {"wg": "empty", "task": "empty", "ref": "set"})
-        for kind in ("topic.fields", "label.profile", "view.profile")
+        for kind in ("topic.fields", "label.profile", "view.profile", "filter.profile")
     ),
     *(
         rule
@@ -308,9 +309,13 @@ def _author(
     return found
 
 
-def _rule(header: Mapping[str, object], author: Principal) -> KindRule:
-    """E3 for the author's kind: an agent as a user; a support person as a user for workgroup writes only."""
+def _rule(header: Mapping[str, object], author: Principal, off: Iterable[str] = ()) -> KindRule:
+    """E3 for the author's kind: an agent as a user; a support person as a user for workgroup writes only. A kind of
+    `off` - the kinds of a feature the checker has switched off (ADR-906 section 11) - is no kind of the matrix
+    here: refused exactly where a kind the matrix does not have is refused."""
     kind, scope = cast(str, header["kind"]), cast(str, header["scope"])
+    if kind in set(off):
+        fail("kind_not_allowed")
     rule = kind_rule(kind, scope, USER if author.kind in (AGENT, SUPPORT) else author.kind)
     if author.kind == SUPPORT and (rule.scope != "wg" or kind not in SUPPORT_KINDS):
         fail("kind_not_allowed")
@@ -329,16 +334,17 @@ def check_event(
     session_device: str | None = None,
     excluded: Iterable[str] = (),
     support: Roster | None = None,
+    off: Iterable[str] = (),
 ) -> tuple[dict[str, object], KindRule]:
     """Reader checks (steps 1-6, and E7 when the reader knows the session's device); returns header and rule.
-    `support`: the support authors of the reader's platform log (ADR-096)."""
+    `support`: the support authors of the reader's platform log (ADR-096). `off`: kinds E3 does not take (`_rule`)."""
     data = require_keys(event, _EVENT_KEYS)
     header = event_format.check_header(data["header"])
     if header["org"] != log.state.org:
         fail("header_invalid")
     state = log.state_at(cast(int, header["lh"]))
     author = _author(state, log.state, header, excluded, support)
-    rule = _rule(header, author)
+    rule = _rule(header, author, off)
     check_header_rules(rule, header, state)
     event_format.verify_event(event, b64u_decode(author.sig))
     if not has_right(rule, state, header, support):
@@ -392,15 +398,17 @@ def check_event_hub(
     excluded: Iterable[str] = (),
     support: Roster | None = None,
     session_starter: str | None = None,
+    off: Iterable[str] = (),
 ) -> dict[str, object]:
     """The hub's checks: reader checks, E5 at receipt, E6, E7. `rotated_at` is the receipt time of the entry that
     created the scope's current epoch; `session_device` the device the header's session runs on (None if the kind
     has no session or the session is unknown, which fails E7 for session kinds); `session_starter` the person who
     started the header's session when it is a local session (ADR-308, second revision: its starter's agent writes its
     text log; None for every other session, which fails E7 for such an author); `support` the current support roster
-    (ADR-096: a person that left support writes nothing new)."""
+    (ADR-096: a person that left support writes nothing new); `off` the kinds of a feature that is switched off at
+    this hub, which E3 refuses like a kind the matrix does not have."""
     skip, people = set(excluded), support or {}
-    header, rule = check_event(event, log, excluded=skip, support=people)
+    header, rule = check_event(event, log, excluded=skip, support=people, off=off)
     check_right_at_head(rule, log, header, people)
     state = log.state
     author = cast(str, header["author"])

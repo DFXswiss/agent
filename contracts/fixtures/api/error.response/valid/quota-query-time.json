@@ -1,0 +1,10 @@
+{
+  "error": "quota_exceeded",
+  "detail": {
+    "quota": {
+      "scope": "query",
+      "limit": 10000,
+      "used": 10000
+    }
+  }
+}

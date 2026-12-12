@@ -5,7 +5,7 @@ U-HUB-events (rules part): E1-E9, kind matrix, grace period, sizes (agent_hub.lo
 from __future__ import annotations
 
 from datetime import timedelta
-from typing import cast
+from typing import Any, cast
 
 import pytest
 
@@ -52,7 +52,8 @@ def test_rights_per_rule(main_log: verify.VerifiedLog) -> None:
     assert events.has_right(events.kind_rule("session.output", "wg", "device"), state, device)
     assert not events.has_right(events.kind_rule("session.output", "wg", "device"), state, {**device, "scope_id": W0})
     # the org kinds every member writes (topic.profile, ADR-107; topic.fields, label.profile, view.profile, ADR-455)
-    for kind in ("topic.profile", "topic.fields", "label.profile", "view.profile"):
+    # and the saved filter of the query language (filter.profile, ADR-906 section 6)
+    for kind in ("topic.profile", "topic.fields", "label.profile", "view.profile", "filter.profile"):
         rule = events.kind_rule(kind, "org", "user")
         assert events.has_right(rule, state, header)
         assert not events.has_right(rule, state, {**header, "author": pid("nobody")})
@@ -116,6 +117,30 @@ def test_a_recording_kind_is_refused(main_log: verify.VerifiedLog, kind: str) ->
     with pytest.raises(CryptoError, match="kind_not_allowed"):
         events.check_event_hub(sealed, main_log, now=NOW, rotated_at=None, session_device=pid("device"))
     assert all(rule.kind != kind for rule in events.KIND_RULES)
+
+
+def test_a_kind_that_is_switched_off_is_no_kind_of_the_matrix(main_log: verify.VerifiedLog) -> None:
+    """`off` of E3 (ADR-906 section 11): a kind the checker has switched off is refused exactly like a kind the
+    matrix does not have - `kind_not_allowed`, also for an author with every right for it -, by the reader's check
+    and by the hub's; a kind that is not in `off` passes, and an empty `off` changes nothing."""
+    current = _event("alice", "org.profile", "org", ORG, 3, lh=26)
+    others: tuple[Any, ...] = ((), [], ["filter.profile"], ("session.output", "view.profile"))
+    for off in others:
+        assert events.check_event(current, main_log, off=off)[0]["kind"] == "org.profile"
+        taken = events.check_event_hub(current, main_log, now=NOW, rotated_at=None, session_device=None, off=off)
+        assert taken["kind"] == "org.profile"
+    with_it: tuple[Any, ...] = (["org.profile"], ("filter.profile", "org.profile"), {"org.profile"})
+    for off in with_it:
+        with pytest.raises(CryptoError, match="kind_not_allowed"):
+            events.check_event(current, main_log, off=off)
+        with pytest.raises(CryptoError, match="kind_not_allowed"):
+            events.check_event_hub(current, main_log, now=NOW, rotated_at=None, session_device=None, off=off)
+    # the same code as for a kind that is none, whatever `off` holds
+    unknown = _event("alice", "nope.kind", "org", ORG, 3, lh=26)
+    whatever: tuple[Any, ...] = ((), ["org.profile"], ["nope.kind"])
+    for off in whatever:
+        with pytest.raises(CryptoError, match="kind_not_allowed"):
+            events.check_event(unknown, main_log, off=off)
 
 
 def test_event_object_format(main_log: verify.VerifiedLog) -> None:
