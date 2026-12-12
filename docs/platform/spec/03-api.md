@@ -1561,7 +1561,7 @@ scope_id,scope_seq,via_agent?}`, `events {scope_id,scope_seq}`, `log {org_id,seq
 `request {request_id}`, `ping {org_id,wg_id?,task_id?,level,entry_id}`, `decertified {}`, `browser {session_id}` (someone watches the session's browser, KOR-44: start the live frames),
 `github_events {}` (platform devices only: GitHub's webhooks delivered something new, read `GET /v1/device/github-events`,
 ADR-798 addendum 1), `repo_overview {}` (the reader of an organization's watched repositories: the list changed, and on every connection of
-a device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035).
+a platform device that announced `central.repo_overview`; read `GET /v1/device/repo-overview`, ADR-1035).
 Frames from device: `heartbeat {capacity,sessions:[{session_id,state}],vms:[{vm_id,state}]}` every 15 s, and once more 250 ms after a VM state change (capacity, e.g. `pool_ready`, for the start estimate; changes in between coalesce). Only the heartbeat of the 15 s period carries the load measurement (`cpu_use_pct`, `memory_use_pct` of the capacity, ADR-819 §2): the early one carries none and does not move the next regular one, and of a heartbeat split into several frames only the first frame carries it.
 A hint carries no content; the runner always fetches the data by signed HTTP. On (re)connect the runner first
 reconciles, then pushes its outbox, then pulls all cursors. Reconnect backoff: 1 s doubling to 30 s with ±20 %

@@ -330,8 +330,12 @@ async def assignment(context: Any, storage_key: bytes, state: State, now: float)
         answer = await sync.client.request("GET", TARGET)
     except (HubRefusal, HubTransportError) as failed:
         _line(context, f"assignment_failed error={type(failed).__name__}")
-        # the read is asked again on the sync protocol's backoff (03-api.md section 6.2, as a push), or after the hub's
-        # `Retry-After`: a failed request is retried, never left until the next hint
+        # a transient failure (the hub unreachable, `429`, `5xx`) is asked again on the sync protocol's backoff
+        # (03-api.md section 6.2, as a push) or after the hub's `Retry-After`; a refusal (`403` of a device of an
+        # organization) is the hub's answer and waits for its next hint
+        if isinstance(failed, HubRefusal) and failed.status != 429 and failed.status < 500:
+            state.retry_s = None
+            return False
         retry = failed.retry_after if isinstance(failed, HubRefusal) else None
         state.retry_s = state.backoff.next() if retry is None else float(retry)
         return False

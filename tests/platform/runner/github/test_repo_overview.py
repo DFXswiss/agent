@@ -346,6 +346,10 @@ def test_a_failed_first_assignment_is_asked_again(world: World) -> None:
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(503, "unavailable", None, 17)
     assert run(overview.assignment(world.context, b"s", state, 3.0)) is False
     assert overview.pause(state) == 17.0
+    # a refusal is the hub's answer (a device of an organization: `403`): no retry, the next hint decides
+    world.hub.answers[("GET", overview.TARGET)] = HubRefusal(403, "forbidden")
+    assert run(overview.assignment(world.context, b"s", state, 4.0)) is False
+    assert overview.pause(state) is None
     world.hub.answers[("GET", overview.TARGET)] = good
     assert run(overview.assignment(world.context, b"s", state, 20.0)) is True
     assert (state.retry_s, state.backoff.failures) == (None, 0)
