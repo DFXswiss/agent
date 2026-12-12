@@ -197,9 +197,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "quota_limit": (Kept(_user("owner_id"), ("owner_id",), watched=("until", "readable")),),
         "operator_quota": (Kept(DEVICE, ("device_id",), watched=("snapshot",)),),
         "subscription_quota": (Kept(_user("owner_id"), ("credential_id",), watched=("windows", "unreadable")),),
-        # the use mirrors are set again with the same value and a new `set_at` (subscriptions/store.py `set_use`,
-        # mailboxes/store.py `set_use`, credentials/personal_rules.py): a new time alone keeps nothing
-        "subscription_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
+        # no bump column: `set_at` is when the release began (no insert is kept, the first update's version keeps it);
+        # the writer updates the row only when a value other than `set_at` changed (subscriptions/store.py `set_use`)
+        "subscription_use": (Kept(_user("owner_id"), ("credential_id",)),),
         "subscription_account": (Kept(_user("owner_id"), ("credential_id",), watched=("account_ref", "source")),),
         "subscription_need": (Kept(_user("owner_id"), ("credential_id",), watched=("cause", "blocker", "device_id")),),
         # tokens per person and slot: an update only adds to the counters, so it keeps only a changed attribution
@@ -289,7 +289,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
             ),
         ),
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
-        "mailbox_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
+        # no bump column, as `subscription_use` (mailboxes/store.py `set_use` updates only a changed release)
+        "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
+        # a new version of personal rules for the same workgroup only moves `set_at` (credentials/personal_rules.py)
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",), bumped=("set_at",)),),
         # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
         "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),
