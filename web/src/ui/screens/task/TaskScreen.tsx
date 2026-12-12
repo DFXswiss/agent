@@ -36,7 +36,7 @@ import { useI18n } from '../../i18n';
 import { taskTabs } from '../../registries/task-tabs';
 import { useAppEnv } from '../../shell/context';
 import { RUNTIME_TICK_MS } from '../../task-tabs/sessions/SessionsTab';
-import { useFillHeight } from '../../task-tabs/terminal/follow';
+import { FullScreen, useFillHeight } from '../../task-tabs/terminal/follow';
 import { THEME } from '../../task-tabs/terminal/theme';
 import { OwnLook } from '../../theme/ownLook';
 import { LoadError } from '../errors/pages';
@@ -209,7 +209,8 @@ function ProtocolPage({
           {t(full ? 'task.terminal.fullscreen.leave' : 'task.terminal.fullscreen')}
         </button>
       </header>
-      {children}
+      {/* the status line of the protocol names what the first Esc does in full screen */}
+      <FullScreen.Provider value={full}>{children}</FullScreen.Provider>
     </main>
   );
 }

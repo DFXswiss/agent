@@ -3,11 +3,40 @@
 //
 // - `useFollowEnd`: the protocol opens at its newest line, like a terminal or a chat, and stays there while new lines
 //   arrive. Once the person scrolls away from the end it no longer moves (`away`), and `toNewest` brings it back and
-//   follows again. Loading earlier lines keeps the reading position (`ScrollKeeper` of `WindowedList`): the person is
-//   away from the end then, so nothing here moves the protocol.
+//   follows again. While the person is away, the first line in view stays where it is: its place is noted on every
+//   scroll, and when the content changes (a page loaded by "Load more", which `ScrollKeeper` of `WindowedList` corrects
+//   at once, and lines above the view that the browser draws only later at their real height) the box scrolls back by
+//   the distance that line moved. Browsers with scroll anchoring do the same themselves; Safari before 27 has none.
 // - `useFillHeight`: in the page frame the protocol fills the height the window has left below its top, so its own box
 //   scrolls and the input stays docked at its bottom instead of the page growing with every line.
-import { type RefObject, useLayoutEffect, useRef, useState } from 'react';
+// - `FullScreen`: whether the protocol page lies over the whole window (`ProtocolPage` of the task page); the status
+//   line then names what the first Esc does there.
+import { createContext, type RefObject, useLayoutEffect, useRef, useState } from 'react';
+
+/** Whether the protocol page lies over the whole window (module comment). */
+export const FullScreen = createContext(false);
+
+/** A line of the protocol and its distance from the top of the scroll box. */
+interface Anchor {
+  readonly key: string;
+  readonly offset: number;
+}
+
+const rowsOf = (node: Element): HTMLElement[] => [...node.querySelectorAll<HTMLElement>('[data-key]')];
+
+/** The first line whose bottom is below the top edge of `node`, with its distance from that edge. */
+function firstInView(node: Element): Anchor | null {
+  const edge = node.getBoundingClientRect().top;
+  const row = rowsOf(node).find((item) => item.getBoundingClientRect().bottom > edge);
+  return row === undefined ? null : { key: row.dataset.key!, offset: row.getBoundingClientRect().top - edge };
+}
+
+/** Scrolls `node` so that the line of `anchor` is again at its distance from the top edge (when it is still shown). */
+function keep(node: Element, anchor: Anchor): void {
+  const row = rowsOf(node).find((item) => item.dataset.key === anchor.key);
+  if (row === undefined) return;
+  node.scrollTop += row.getBoundingClientRect().top - node.getBoundingClientRect().top - anchor.offset;
+}
 
 /** The protocol counts as "at the end" within this many CSS pixels. */
 export const END_SLACK_PX = 24;
@@ -48,15 +77,19 @@ export function useFollowEnd(): {
   const box = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const follow = useRef(true);
+  const anchor = useRef<Anchor | null>(null);
   const [away, setAway] = useState(false);
   useLayoutEffect(() => {
     const node = box.current!;
     const inner = content.current!;
+    // at the end: to the end again; away: the first line in view back to its place
     const pin = () => {
       if (follow.current) scrollToEnd(node);
+      else if (anchor.current !== null) keep(node, anchor.current);
     };
     const onScroll = () => {
       follow.current = atEnd(node);
+      anchor.current = follow.current ? null : firstInView(node);
       setAway(!follow.current);
     };
     // the first lines and every later change of the content: new lines, a folded run opened, a page loaded

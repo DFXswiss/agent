@@ -13,7 +13,8 @@
 // was delivered), the one input (`ClaudeInput`: prompts stay signed `prompt` events, Enter sends, Esc interrupts) and
 // below it the status line – for writers the session's permission mode ("⏵⏵ don't ask on", the mode the platform
 // starts Claude Code in, `agent_guest/driver.py`) and "esc to interrupt" while it works, for everyone "ctrl+o to
-// expand". Readers see the conversation and a quiet "You have read access".
+// expand"; in full screen "esc to exit full screen" instead of "esc to interrupt", since the first Esc there only leaves
+// full screen (pull request #1014). Readers see the conversation and a quiet "You have read access".
 //
 // Ctrl+O switches to the detailed transcript and back, as in Claude Code: every tool call and every hook decision
 // expanded, and above each item the right-aligned dim line of its time (with milliseconds) and who wrote it – the
@@ -21,7 +22,7 @@
 // touch screen has no Ctrl+O); the status line then says so and switches back on a click.
 //
 // An ended local session of KONZEPT E-47 (removed by ADR-484) shows its text protocol like every other.
-import { useEffect, useMemo, useState } from 'react';
+import { useContext, useEffect, useMemo, useState } from 'react';
 import { duration, turnSince } from '../../../core/chat/claude';
 import { loadChat } from '../../../core/chat/actions';
 import { promptCount } from '../../../core/chat/queue';
@@ -42,7 +43,7 @@ import { PromptQueue } from '../chat/PromptQueue';
 import { Timeline } from '../chat/Timeline';
 import { useChatPaging } from '../chat/useChatPaging';
 import { ClaudeInput } from './ClaudeInput';
-import { useFollowEnd } from './follow';
+import { FullScreen, useFollowEnd } from './follow';
 import { Branch, ClaudeLine, DetailedContext, LINE_BUTTON } from './look';
 import { TerminalStart } from './TerminalStart';
 import { ACCENT, CLAUDE, FONT_FAMILY, RULE_COLOR, THEME } from './theme';
@@ -78,6 +79,9 @@ function StatusLine({
   readonly mode: boolean;
 }) {
   const { t } = useI18n();
+  // the first Esc in full screen leaves it (`ProtocolPage`); only in the frame does Esc interrupt
+  const full = useContext(FullScreen);
+  const esc = full ? 'full' : interrupt ? 'interrupt' : null;
   if (detailed)
     return (
       <div className="whitespace-pre-wrap pl-[2ch]" data-testid="claude.status" data-detailed="true">
@@ -100,12 +104,17 @@ function StatusLine({
         </span>
       )}
       {/* only a working main session can be interrupted, and a writer's main session always shows the mode before */}
-      {interrupt && (
+      {esc === 'interrupt' && (
         <span style={{ color: CLAUDE.inactive }} data-testid="claude.status.interrupt">
           {` · ${t('claude.status.interrupt')}`}
         </span>
       )}
-      <span style={{ color: CLAUDE.inactive }}>{mode || interrupt ? ' · ' : ''}</span>
+      {esc === 'full' && (
+        <span style={{ color: CLAUDE.inactive }} data-testid="claude.status.full">
+          {`${mode ? ' · ' : ''}${t('claude.status.full')}`}
+        </span>
+      )}
+      <span style={{ color: CLAUDE.inactive }}>{mode || esc !== null ? ' · ' : ''}</span>
       <button
         type="button"
         className={LINE_BUTTON}

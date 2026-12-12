@@ -155,6 +155,11 @@ test('opens at the newest line, follows it, stays put when scrolled up, and "Loa
   await page.getByTestId('login.submit').click();
   const protocol = page.getByTestId('task.terminal.protocol');
   await expect(protocol).toContainText('Line 259');
+  // as in Safari before 27, which has no scroll anchoring: the client keeps the lines in place itself (`ScrollKeeper`,
+  // `useFollowEnd`)
+  await protocol.evaluate((box) => {
+    (box as HTMLElement).style.overflowAnchor = 'none';
+  });
   await expect.poll(() => fromEnd(page)).toBeLessThanOrEqual(1);
   await expect(protocol).toHaveAttribute('data-follow', 'end');
   await expect(page.getByTestId('task.terminal.newest')).toHaveCount(0);
@@ -218,19 +223,20 @@ test('goes full screen on request and comes back with the button or Esc, which t
   await expect(button).toHaveText('Exit full screen');
   const viewport = page.viewportSize()!;
   expect(await screenPage.boundingBox()).toEqual({ x: 0, y: 0, width: viewport.width, height: viewport.height });
-  expect(await shown(page, 'shell.header')).toBe(false);
+  await expect.poll(() => shown(page, 'shell.header')).toBe(false);
   // over the whole window no theme is applied to the document
   expect(await page.locator('html').getAttribute('data-theme')).toBeNull();
   // Esc leaves full screen and does not interrupt the working session
   await page.getByTestId('chat.composer.prompt').press('Escape');
   await expect(screenPage).toHaveAttribute('data-frame', 'framed');
-  expect(await shown(page, 'shell.header')).toBe(true);
+  // once the frame has settled, the app's header is in view again
+  await expect.poll(() => shown(page, 'shell.header')).toBe(true);
   // the same button leaves it too
   await button.click();
   await expect(screenPage).toHaveAttribute('data-frame', 'full');
   await button.click();
   await expect(screenPage).toHaveAttribute('data-frame', 'framed');
-  expect(await shown(page, 'shell.header')).toBe(true);
+  await expect.poll(() => shown(page, 'shell.header')).toBe(true);
   expect(controls).toEqual([]);
   expect(await layoutProblems(page)).toEqual([]);
 });

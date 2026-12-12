@@ -24,7 +24,12 @@ afterEach(() => vi.useRealTimers());
 /** The task page on "Claude Code" (`?tab=terminal`); the hub has no events, the store gets them from the test. */
 async function taskPage(
   t: TaskWorld,
-  options: { session?: Record<string, unknown> | null; task?: Record<string, unknown>; search?: string } = {},
+  options: {
+    session?: Record<string, unknown> | null;
+    task?: Record<string, unknown>;
+    search?: string;
+    locale?: 'en' | 'de';
+  } = {},
 ) {
   t.client.on(`GET /v1/tasks/${TASK}`, () => ({
     task: taskRow(t, options.task ?? {}),
@@ -42,6 +47,7 @@ async function taskPage(
     t,
     [{ path: '/o/:org/t/:task', element: <TaskScreen /> }],
     `/o/${t.org}/t/${TASK}${options.search ?? '?tab=terminal'}`,
+    options.locale,
   );
   await screen.findByTestId('task.screen');
   return { ...mounted, targets };
@@ -305,17 +311,42 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
   });
 });
 
-// jsdom lays nothing out: the protocol's scroll box gets a height of `LINE` pixels per item (and one for the header),
-// a visible height of `geometry.client` and a scroll position clamped to its range, as a browser keeps it
+// jsdom lays nothing out: the protocol's scroll box (at the top of the window) gets a line of `LINE` pixels above its
+// items and each item the height `heights` names for it (`LINE` by default), a visible height of `geometry.client` and
+// a scroll position clamped to its range, as a browser keeps it; an item's box is where that puts it
 const LINE = 40;
 const geometry = { client: 200 };
 const tops = new WeakMap<Element, number>();
+const heights = new Map<string, number>();
 const isBox = (node: HTMLElement) => node.dataset.testid === 'task.terminal.protocol';
-const contentHeight = (node: Element) => LINE * (node.querySelectorAll('[data-testid="chat.item"]').length + 1);
+const itemsOf = (node: Element) => [...node.querySelectorAll<HTMLElement>('[data-key]')];
+const heightOf = (item: HTMLElement) => heights.get(item.dataset.key!) ?? LINE;
+const contentHeight = (node: Element) => itemsOf(node).reduce((sum, item) => sum + heightOf(item), LINE);
+const originalRect = HTMLElement.prototype.getBoundingClientRect;
+const originalScrollBy = window.scrollBy;
+
+function rect(this: HTMLElement): DOMRect {
+  if (isBox(this)) return { top: 0, bottom: geometry.client } as DOMRect;
+  const box =
+    this.dataset.key === undefined ? null : this.closest<HTMLElement>('[data-testid="task.terminal.protocol"]');
+  if (box === null) return originalRect.call(this);
+  const items = itemsOf(box);
+  const above = items.slice(0, items.indexOf(this)).reduce((sum, item) => sum + heightOf(item), LINE);
+  const top = above - box.scrollTop;
+  return { top, bottom: top + heightOf(this) } as DOMRect;
+}
+
+/** The distance of the item showing `text` from the top of the protocol's box. */
+const topOf = (protocol: HTMLElement, text: string) =>
+  within(protocol).getByText(text).closest<HTMLElement>('[data-key]')!.getBoundingClientRect().top;
 
 function installGeometry(): void {
-  // the list's own jump scrolls its newest row into view; here the protocol's position is what counts
+  heights.clear();
+  // the list's own jump scrolls its newest row into view, and its reading position scrolls the window here (jsdom
+  // computes no `overflow`); the protocol's own position is what counts
   Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
+  Object.defineProperty(window, 'scrollBy', { configurable: true, writable: true, value: () => undefined });
+  Object.defineProperty(HTMLElement.prototype, 'getBoundingClientRect', { configurable: true, value: rect });
   Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
     configurable: true,
     get(this: HTMLElement) {
@@ -340,8 +371,9 @@ function installGeometry(): void {
 }
 
 function removeGeometry(): void {
-  for (const name of ['scrollIntoView', 'scrollHeight', 'clientHeight', 'scrollTop'])
+  for (const name of ['scrollIntoView', 'scrollHeight', 'clientHeight', 'scrollTop', 'getBoundingClientRect'])
     delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+  Object.defineProperty(window, 'scrollBy', { configurable: true, writable: true, value: originalScrollBy });
 }
 
 /** `count` answers of the main session, from `from` on. */
@@ -448,9 +480,88 @@ describe('the protocol opens at its newest line and follows it (pull request #10
     expect(within(protocol).queryByTestId('chat.later')).toBeNull();
     await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
   });
+
+  it('keeps the first line in view in its place while away: lines drawn later above it, lines loaded above it', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 20, 0)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    // scrolled up: the line in view at the top edge, half covered
+    scrollTo(protocol, 300);
+    const top = topOf(protocol, 'Line 5');
+    expect(top).toBeLessThan(0);
+    // three lines above the view are drawn at their real height only now (no change of the DOM)
+    for (const text of ['Line 0', 'Line 1', 'Line 2'])
+      heights.set(within(protocol).getByText(text).closest<HTMLElement>('[data-key]')!.dataset.key!, 100);
+    act(() => resized());
+    expect(topOf(protocol, 'Line 5')).toBe(top);
+    expect(protocol.scrollTop).toBe(480);
+    // earlier lines come in above it (as a page loaded by "Load more")
+    act(() =>
+      putEvents(t.store, t.wg, [verified(t, 'session.output', { text: 'Earlier' }, { session: MAIN, seq: 1 })]),
+    );
+    expect(within(protocol).getByText('Earlier')).toBeInTheDocument();
+    await waitFor(() => expect(topOf(protocol, 'Line 5')).toBe(top));
+    expect(protocol.scrollTop).toBe(520);
+    expect(protocol).toHaveAttribute('data-follow', 'away');
+  });
+
+  it('lets go of a line that is no longer shown, and of none when no line is in view', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 160, 0)));
+    await waitFor(() => expect(within(protocol).getByText('Line 159')).toBeInTheDocument());
+    // away at the top: its first line is the anchor; new lines slide the full list window over it
+    scrollTo(protocol, 0);
+    const first = itemsOf(protocol)[0]!.dataset.key!;
+    act(() => putEvents(t.store, t.wg, outputs(t, 5, 160)));
+    await waitFor(() => expect(within(protocol).getByText('Line 164')).toBeInTheDocument());
+    await settle();
+    expect(itemsOf(protocol).some((item) => item.dataset.key === first)).toBe(false);
+    expect(protocol.scrollTop).toBe(0);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(0);
+    cleanup();
+    // a protocol without lines and taller than its box, scrolled away: nothing to keep, nothing moves
+    const empty = await taskWorld();
+    geometry.client = 10;
+    await taskPage(empty, { session: null, task: { main_session_id: null } });
+    const box = screen.getByTestId('task.terminal.protocol');
+    expect(itemsOf(box)).toHaveLength(0);
+    scrollTo(box, 0);
+    expect(box).toHaveAttribute('data-follow', 'away');
+    act(() => resized());
+    expect(box.scrollTop).toBe(0);
+  });
 });
 
 describe('the protocol in the page frame and over the whole window (pull request #1014)', () => {
+  it('says in the status line that Esc leaves full screen there, in both languages and for readers', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const status = screen.getByTestId('claude.status');
+    expect(status).toHaveTextContent(/^⏵⏵ don't ask on · esc to interrupt · ctrl\+o to expand$/);
+    fireEvent.click(screen.getByTestId('task.fullscreen'));
+    expect(status).toHaveTextContent(/^⏵⏵ don't ask on · esc to exit full screen · ctrl\+o to expand$/);
+    expect(screen.queryByTestId('claude.status.interrupt')).toBeNull();
+    // a reader has no mode before it
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'reader' })));
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^esc to exit full screen · ctrl\+o to expand$/);
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.getByTestId('claude.status')).toHaveTextContent(/^ctrl\+o to expand$/);
+    cleanup();
+    const de = await taskWorld();
+    await taskPage(de, { locale: 'de' });
+    await screen.findByTestId('terminal.input');
+    fireEvent.click(screen.getByTestId('task.fullscreen'));
+    expect(screen.getByTestId('claude.status.full')).toHaveTextContent(/^· esc beendet Vollbild$/);
+  });
+
   const height = () => `${Math.max(MIN_HEIGHT_PX, Math.floor(window.innerHeight))}px`;
 
   it('fills the height left in the frame, goes full screen on request and back with the button or Esc', async () => {
