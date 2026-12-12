@@ -1584,3 +1584,17 @@ def test_no_shared_or_service_worker_of_the_tab_runs_in_the_real_chrome(
     time.sleep(1.0)
     assert _Pages.worker_ticks == []
     assert [url for url in _workers(user_home) if HOST in url] == []
+
+
+def test_a_tab_the_bridge_could_not_attach_to_is_neither_frozen_nor_closed(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """An operation that fails before it has the tab's session (the browser refuses to attach) leaves the kept tab as it
+    is - nothing to freeze - and closes only its popups."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.errors = {"Target.attachToTarget": {"code": -32000, "message": "No target with given id"}}
+    chrome.calls.clear()
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+    assert "Page.setWebLifecycleState" not in chrome.methods()
+    assert "Target.closeTarget" not in chrome.methods()
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}

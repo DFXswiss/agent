@@ -396,13 +396,10 @@ class Browser:
         result = found.get("result")
         return result if isinstance(result, dict) else {}
 
-    def send(self, method: str, params: Mapping[str, Any], session: str | None = None) -> None:
-        """A call whose answer the bridge does not wait for (its ID apart from those of `call`)."""
+    def send(self, method: str, params: Mapping[str, Any]) -> None:
+        """A call of the browser whose answer the bridge does not wait for (its ID apart from those of `call`)."""
         self.answered += 1
-        message: dict[str, Any] = {"id": self.answered, "method": method, "params": dict(params)}
-        if session is not None:
-            message["sessionId"] = session
-        self.socket.send(json.dumps(message))
+        self.socket.send(json.dumps({"id": self.answered, "method": method, "params": dict(params)}))
 
     def watch_workers(self) -> None:
         """While the operation runs, every shared or service worker that starts in the browser is attached paused before
