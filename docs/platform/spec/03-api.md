@@ -1579,7 +1579,8 @@ the probe `server/discover` of a client of a newer protocol generation, which th
 first successful `tools/list` of a run of the agent marks the tools as arrived (journal `session.tools_ready`). Authentication: `Authorization: Bearer ${PLATFORM_SESSION_TOKEN}`
 (constant-time comparison against the stored hash; 401 otherwise). Every call is journaled, except refusals beyond
 the per-session limits below; every journaled read is also an audit row (`read.session.<tool>`), also a read refused
-before it was forwarded or answered (`rejected`). A read whose arguments the tool refused (`params_invalid`) or that
+before it was forwarded or answered (`rejected`); identical reads within 300 s are counted in one `audit.repeat` row
+like reads over HTTP (ADR-063 section 3). A read whose arguments the tool refused (`params_invalid`) or that
 failed inside the tool is audited but sends no `platform.read` event (its body would carry unchecked arguments);
 rights refusals keep their event (KOR-03). Reads (every tool but `request_operation`) are limited per session
 by a token bucket in the guest (burst 120, 2 per second); a read over the limit is the tool error `rate_limited`.
