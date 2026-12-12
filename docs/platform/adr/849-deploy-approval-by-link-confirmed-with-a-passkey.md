@@ -401,7 +401,10 @@ values of the record that are secret never enter them (above).
 A target accepts passkey approvals only when it meets these (each in its own repository, not part of this decision's
 implementation):
 
-- **T1** verifies every signature with `ssh-keygen -Y verify` against its own allowed-signers list (as today).
+- **T1** verifies every signature with `ssh-keygen -Y verify` against its own allowed-signers list (as today). The
+  list and the check (the target's gate) live on the target alone, owned by root and changed only by an operator at
+  the target; neither is part of anything the target fetches or applies automatically. Nothing from outside - the
+  platform, GitHub, a registry or any other remote system - can change the list, override the check or switch it off.
 - **T2** for a signature of type `webauthn-sk-ecdsa-sha2-nistp256@openssh.com`, its script reads the flags and the
   origin from the signature and requires user verification (`0x04`), the exact origin of the platform and no
   `crossOrigin` true in the `clientDataJSON`; OpenSSH checks user presence itself.
@@ -500,7 +503,10 @@ Each is answered with yes or no. Q1 and Q2 were decided on 2026-12-12 in the own
   carry the rule and its residuals.
 - **Q3** The delivery key and the Access service token as a platform credential? **Open:** the owner has not answered
   it yet. The text of sections 3 and 4 and step 3 describes the case yes; a no changes how the delivery credential is
-  held, and this decision stays Proposed until Q3 is answered.
+  held. A general two-key deploy gate on the receiving device is being designed in parallel, outside this repository,
+  with a transport of its own for requests and signatures; whether that transport replaces the push delivery of
+  section 3 (`deploy.approval_deliver` with `deploy_target`) is being evaluated and is part of this open question. This
+  decision stays Proposed until Q3 is answered.
 
 ## Consequences
 - A person approves a rollout from any browser where their approval passkey is available, without a terminal, an SSH
