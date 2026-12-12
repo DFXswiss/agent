@@ -852,9 +852,7 @@ OUTDATED_WAITING: list[tuple[str, list[Candidate], str]] = [
 ]
 
 
-@pytest.mark.parametrize(
-    ("name", "candidates", "reason"), OUTDATED_WAITING, ids=[row[0] for row in OUTDATED_WAITING]
-)
+@pytest.mark.parametrize(("name", "candidates", "reason"), OUTDATED_WAITING, ids=[row[0] for row in OUTDATED_WAITING])
 def test_without_a_device_that_runs_the_model_the_task_waits_device_outdated(
     name: str, candidates: list[Candidate], reason: str
 ) -> None:
