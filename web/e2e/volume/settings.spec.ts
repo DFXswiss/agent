@@ -16,6 +16,8 @@ const SECTIONS: Readonly<Record<string, (page: Page) => Locator>> = {
   credentials: (page) => page.getByTestId('credentials.section'),
   github: (page) => page.getByTestId('github.state'),
   language: (page) => page.getByTestId('settings.language.select'),
+  // the theme of work management (WM-04): on in the local environment of the suite (`agent_hub/features.json`)
+  appearance: (page) => page.getByTestId('settings.appearance.theme'),
   mailboxes: (page) => page.getByTestId('mailboxes.add'),
   model: (page) => page.getByTestId('model.save'),
   'model-quotas': (page) => page.getByTestId('settings.model-quotas'),
@@ -48,7 +50,7 @@ const PAGES: readonly {
     route: '/settings/preferences',
     path: () => '/settings/preferences',
     primary: (page) => page.getByTestId('settings.language.select'),
-    sections: ['personal-rules', 'push', 'language'],
+    sections: ['personal-rules', 'push', 'language', 'appearance'],
   },
   {
     route: '/settings/connections',
@@ -95,6 +97,7 @@ export const COVERS = [
   'route:/o/:org/billing',
   'settings:account',
   'settings:agents',
+  'settings:appearance',
   'settings:billing',
   'settings:credentials',
   'settings:github',
