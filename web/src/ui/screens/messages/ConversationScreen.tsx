@@ -51,7 +51,8 @@ export function quote(text: string): string {
 
 interface Item {
   readonly message: DirectMessage;
-  readonly me: string;
+  /** The signed-in person (null while signed out). */
+  readonly me: string | null;
   readonly name: string;
   /** The loaded messages by ID (the message a reply answers). */
   readonly byId: ReadonlyMap<string, DirectMessage>;
@@ -146,7 +147,7 @@ function useConversation() {
   const name = personName(t, directory, member);
   // the other person may receive messages while both are active user members (ADR-1050 section 2)
   const writable = state !== null && member !== userId && state.member(member)?.kind === USER;
-  return { org, member, me: userId ?? '', name, writable, known: state !== null, thread };
+  return { org, member, me: userId, name, writable, known: state !== null, thread };
 }
 
 type Status =
@@ -230,7 +231,8 @@ function Composer(props: {
     >
       {replyTo !== null && (
         <p className="flex flex-wrap items-center gap-2 text-sm text-gray-700" data-testid="direct.composer.replying">
-          <span className="min-w-0 break-words">{t('direct.replying', { text: quote(replyTo.text ?? '') })}</span>
+          {/* only a verified message, which has its text, offers "Reply" */}
+          <span className="min-w-0 break-words">{t('direct.replying', { text: quote(replyTo.text!) })}</span>
           <button
             type="button"
             className="min-h-11 underline"

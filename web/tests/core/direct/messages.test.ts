@@ -1,0 +1,313 @@
+// U-WEB-direct-messages (ADR-1050 sections 1, 2 and 5): the conversations and messages of the hub read at request
+// time, every message verified against the verified log of the org and opened for the signed-in person (a third
+// person, the hub or a forged row gets no content), the readers from the log, sealing and sending with one new seal
+// after `readers_changed`, and marking as read. The hub is a scriptable client double; the log and the messages are
+// built with the real code (tests/core/direct/world.ts).
+import { beforeEach, describe, expect, it } from 'vitest';
+import * as D from '../../../src/core/crypto/direct';
+import type { Sealed } from '../../../src/core/crypto/signed';
+import { b64uDecode } from '../../../src/core/encoding/b64u';
+import {
+  loadConversations,
+  loadThread,
+  markRead,
+  parseConversations,
+  readersChanged,
+  readersOf,
+  sealDraft,
+  sendSealed,
+} from '../../../src/core/direct/messages';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { setIdentity } from '../../../src/core/store/slices/me';
+import { blockOrg } from '../../../src/core/store/slices/orgs';
+import { SendError } from '../../../src/core/tasks/send';
+import { idOf, T0 } from '../log/world';
+import { type DirectWorld, directWorld } from './world';
+
+const codeOf = async (run: () => Promise<unknown>): Promise<string> => {
+  try {
+    await run();
+  } catch (error) {
+    if (error instanceof SendError || error instanceof HubError) return error.code;
+    throw error;
+  }
+  return 'none';
+};
+
+let w: DirectWorld;
+
+beforeEach(async () => {
+  w = await directWorld();
+});
+
+describe('the conversations', () => {
+  it('reads the conversations of the org with the hub figures', async () => {
+    w.client.on('GET /v1/direct-messages/conversations', () => ({
+      org: w.org,
+      unread: 3,
+      complete: false,
+      conversations: [
+        { with: w.bob.id, last_id: 'm2', last_at: '2026-11-21T12:05:00.000Z', unread: 2, messages: 14 },
+        { with: w.carol.id, last_id: 'm1', last_at: 'not a time', unread: 1, messages: 1 },
+      ],
+    }));
+    const list = await loadConversations(w.context, w.org, 20);
+    expect(w.client.calls[0]!.target).toBe(`/v1/direct-messages/conversations?org=${w.org}&limit=20`);
+    expect(list).toEqual({
+      unread: 3,
+      complete: false,
+      conversations: [
+        { with: w.bob.id, lastId: 'm2', lastAt: Date.parse('2026-11-21T12:05:00.000Z'), unread: 2, messages: 14 },
+        { with: w.carol.id, lastId: 'm1', lastAt: 0, unread: 1, messages: 1 },
+      ],
+    });
+    await loadConversations(w.context, w.org);
+    expect(w.client.calls[1]!.target).toContain('limit=50');
+  });
+
+  it('refuses an answer out of form', async () => {
+    const good = { with: 'u', last_id: 'm', last_at: 't', unread: 0, messages: 1 };
+    for (const body of [
+      null,
+      { unread: -1, complete: true, conversations: [] },
+      { unread: 0, complete: 'yes', conversations: [] },
+      { unread: 0, complete: true, conversations: {} },
+      { unread: 0, complete: true, conversations: [null] },
+      ...['with', 'last_id', 'last_at', 'unread', 'messages'].map((field) => ({
+        unread: 0,
+        complete: true,
+        conversations: [{ ...good, [field]: field === 'unread' || field === 'messages' ? 1.5 : '' }],
+      })),
+    ]) {
+      expect(await codeOf(async () => parseConversations(body))).toBe('request_invalid');
+    }
+  });
+});
+
+describe('the messages of a conversation', () => {
+  it('verifies and opens the messages of both persons, also one an agent of the other person signed', async () => {
+    const first = await w.seal(w.bob, w.ada, 'Hallo Ada', { minutes: 1 });
+    const second = await w.seal(w.ada, w.bob, 'Hallo Bob', { minutes: 2, replyTo: first.id });
+    const third = await w.seal(w.bobBot, w.ada, 'from the agent of Bob', { from: w.bob, minutes: 3 });
+    w.client.on('GET /v1/direct-messages', () => ({
+      org: w.org,
+      with: w.bob.id,
+      unread: 2,
+      next_before: 'older',
+      messages: [
+        w.row(third, w.bob, w.bobBot, w.ada),
+        w.row(second, w.ada, w.ada, w.bob, { read_at: '2026-11-21T12:10:00.000Z' }),
+        w.row(first, w.bob, w.bob, w.ada),
+      ],
+    }));
+    const thread = await loadThread(w.context, w.org, w.bob.id, 'before-id', 10);
+    expect(w.client.calls[0]!.target).toBe(
+      `/v1/direct-messages?org=${w.org}&with=${w.bob.id}&limit=10&before=before-id`,
+    );
+    expect(thread.unread).toBe(2);
+    expect(thread.nextBefore).toBe('older');
+    expect(thread.messages.map((m) => [m.text, m.status, m.from, m.agent, m.unread, m.replyTo])).toEqual([
+      ['from the agent of Bob', 'verified', w.bob.id, true, true, null],
+      ['Hallo Bob', 'verified', w.ada.id, false, false, first.id],
+      ['Hallo Ada', 'verified', w.bob.id, false, true, null],
+    ]);
+    expect(thread.messages[2]!.at).toBe(T0 + 60_000);
+    await loadThread(w.context, w.org, w.bob.id);
+    expect(w.client.calls[1]!.target).toBe(`/v1/direct-messages?org=${w.org}&with=${w.bob.id}&limit=50`);
+  });
+
+  it('shows no content of a message that fails a check', async () => {
+    const good = await w.seal(w.bob, w.ada, 'genuine', { minutes: 1 });
+    const toCarol = await w.seal(w.bob, w.carol, 'for carol', { minutes: 2 });
+    // a message sealed without the readers of the hub's log: ada holds no wrap
+    const unwrapped = await D.sealMessage(
+      { id: await idOf('no wrap'), org: w.org, author: w.bob.id, to: w.ada.id, reply_to: '', ts: good.at },
+      w.readers(w.bob, w.carol),
+      'no wrap for ada',
+      w.bob.identity.sig.privateKey,
+    );
+    const noWrap = { id: unwrapped.header.id as string, sealed: unwrapped, at: good.at };
+    // a reader that is no agent of either person
+    const extra = await D.sealMessage(
+      { id: await idOf('extra'), org: w.org, author: w.bob.id, to: w.ada.id, reply_to: '', ts: good.at },
+      [...w.readers(w.bob, w.ada), { id: w.carol.id, kem: w.world.state.principals.get(w.carol.id)!.kem }],
+      'carol reads along',
+      w.bob.identity.sig.privateKey,
+    );
+    const extraReader = { id: extra.header.id as string, sealed: extra, at: good.at };
+    const notPerson = await D.sealMessage(
+      { id: await idOf('not to'), org: w.org, author: w.bob.id, to: w.ada.id, reply_to: '', ts: good.at },
+      [{ id: w.bob.id, kem: w.world.state.principals.get(w.bob.id)!.kem }, ...w.readers(w.carol, w.carol).slice(0, 1)],
+      'ada is no reader',
+      w.bob.identity.sig.privateKey,
+    );
+    const noAda = { id: notPerson.header.id as string, sealed: notPerson, at: good.at };
+    // every check passes, but the wrap named for ada is sealed to another key: it does not open
+    const wrongKey = await D.sealMessage(
+      { id: await idOf('wrong key'), org: w.org, author: w.bob.id, to: w.ada.id, reply_to: '', ts: good.at },
+      w
+        .readers(w.bob, w.ada)
+        .map((reader) => (reader.id === w.ada.id ? { id: w.ada.id, kem: w.carol.identity.public().kem } : reader)),
+      'closed to ada',
+      w.bob.identity.sig.privateKey,
+    );
+    const closed = { id: wrongKey.header.id as string, sealed: wrongKey, at: good.at };
+    const tampered: Sealed = { ...good.sealed, sig: good.sealed.sig.replace(/^./, (c) => (c === 'A' ? 'B' : 'A')) };
+    const rows = [
+      w.row(good, w.bob, w.bob, w.ada, { id: 'another-id' }),
+      w.row(good, w.bob, w.bob, w.ada, { org: 'another-org' }),
+      w.row(good, w.carol, w.carol, w.ada),
+      w.row(good, w.bob, w.bob, w.ada, { reply_to: good.id }),
+      w.row(good, w.bob, w.carol, w.ada),
+      w.row(good, w.bob, w.stranger, w.ada),
+      w.row(toCarol, w.bob, w.bob, w.carol),
+      w.row({ ...good, sealed: tampered }, w.bob, w.bob, w.ada),
+      w.row(good, w.bob, w.bob, w.ada, { message: { header: good.sealed.header } }),
+      w.row(noWrap, w.bob, w.bob, w.ada),
+      w.row(extraReader, w.bob, w.bob, w.ada),
+      w.row(noAda, w.bob, w.bob, w.ada),
+      w.row(closed, w.bob, w.bob, w.ada),
+      w.row(good, w.bob, w.bob, w.ada, { created_at: 'garbage' }),
+    ];
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: rows }));
+    const thread = await loadThread(w.context, w.org, w.bob.id);
+    expect(thread.messages.map((m) => m.status)).toEqual([...Array(13).fill('unverifiable'), 'verified']);
+    expect(thread.messages.every((m) => (m.status === 'verified') === (m.text !== null))).toBe(true);
+    expect(thread.messages[13]!.at).toBe(0);
+    expect(thread.nextBefore).toBeNull();
+  });
+
+  it('refuses an answer out of form and needs the session, the identity and a verified, unblocked log', async () => {
+    w.client.on('GET /v1/direct-messages', () => ({ unread: 0, next_before: null, messages: [{ id: 'x' }] }));
+    expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
+    for (const body of [
+      null,
+      { unread: 'x', next_before: null, messages: [] },
+      { unread: 0, next_before: null, messages: {} },
+      { unread: 0, next_before: 5, messages: [] },
+    ]) {
+      w.client.on('GET /v1/direct-messages', () => body);
+      expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
+    }
+    const base = { id: 'i', org: 'o', from: 'f', author: 'a', to: 't', reply_to: null, created_at: 'c', read_at: null };
+    for (const patch of [{ reply_to: 5 }, { read_at: 5 }, { from: '' }]) {
+      w.client.on('GET /v1/direct-messages', () => ({
+        unread: 0,
+        next_before: null,
+        messages: [{ ...base, ...patch }],
+      }));
+      expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
+    }
+    expect(await codeOf(() => loadThread(w.context, 'unknown-org', w.bob.id))).toBe('log_empty');
+    blockOrg(w.store, w.org, { code: 'log_fork', stored: null, served: null, lh: null });
+    expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('log_fork');
+    setIdentity(w.store, null);
+    expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('unauthorized');
+    w.store.update('me', (me) => ({ ...me, userId: null }));
+    expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('unauthorized');
+  });
+});
+
+describe('the readers', () => {
+  it('are both persons and their active agents from the verified log', () => {
+    expect(readersOf(w.world.state, w.ada.id, w.bob.id).map((r) => r.id)).toEqual([w.ada.id, w.bob.id, w.bobBot.id]);
+    expect(readersOf(w.world.state, w.ada.id, w.bob.id)[2]!.kem).toBe(w.bobBot.identity.public().kem);
+  });
+
+  it('refuses oneself, a device, an agent, a stranger and a sender who is no member', async () => {
+    for (const [a, b] of [
+      [w.ada.id, w.ada.id],
+      [w.ada.id, w.dev.id],
+      [w.ada.id, w.bobBot.id],
+      [w.ada.id, w.stranger.id],
+      [w.stranger.id, w.ada.id],
+    ] as const) {
+      expect(await codeOf(async () => readersOf(w.world.state, a, b))).toBe('forbidden');
+    }
+  });
+});
+
+describe('sending', () => {
+  const draft = () => ({ org: w.org, to: w.bob.id, text: '  Hallo Bob\r\n  ', replyTo: null });
+
+  it('seals a cleaned text for the readers of the log, signed by the signed-in person', async () => {
+    const sealed = await sealDraft(w.context, { ...draft(), replyTo: await idOf('earlier') });
+    const header = sealed.header;
+    expect([header.org, header.author, header.to, header.reply_to]).toEqual([
+      w.org,
+      w.ada.id,
+      w.bob.id,
+      await idOf('earlier'),
+    ]);
+    expect(Object.keys(header.keys as object).sort()).toEqual([w.ada.id, w.bob.id, w.bobBot.id].sort());
+    const body = await D.openMessage(sealed, b64uDecode(w.ada.identity.public().sig), w.bob.id, w.bob.identity.kem);
+    expect(body.text).toBe('Hallo Bob');
+    expect((await sealDraft(w.context, draft())).header.reply_to).toBe('');
+  });
+
+  it('sends the sealed message and returns the hub answer', async () => {
+    w.client.on('POST /v1/direct-messages', () => ({ id: 'm1', replayed: true, org: w.org }));
+    const sealed = await sealDraft(w.context, draft());
+    expect(await sendSealed(w.context, draft(), sealed)).toEqual({ id: 'm1', replayed: true });
+    expect(w.client.calls[0]!.body).toEqual({ message: sealed });
+    w.client.on('POST /v1/direct-messages', () => ({ id: 'm1' }));
+    expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('request_invalid');
+  });
+
+  it('reads the log once more and seals once more when the readers changed, and gives up after that', async () => {
+    const answers: unknown[] = [
+      new HubError('conflict', 409, { reason: 'readers_changed', readers: [] }),
+      { id: 'm2', replayed: false },
+    ];
+    w.client.on('POST /v1/direct-messages', () => {
+      const next = answers.shift();
+      if (next instanceof HubError) throw next;
+      return next;
+    });
+    const sealed = await sealDraft(w.context, draft());
+    const seen: Sealed[] = [];
+    expect(await sendSealed(w.context, draft(), sealed, (again) => seen.push(again))).toEqual({
+      id: 'm2',
+      replayed: false,
+    });
+    expect(w.context.refreshLog).toHaveBeenCalledWith(w.org);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.header.id).not.toBe(sealed.header.id);
+    expect(w.client.of('POST /v1/direct-messages').map((call) => call.body)).toEqual([
+      { message: sealed },
+      { message: seen[0] },
+    ]);
+    // a second refusal is the answer; the default listener is used without one
+    w.client.on('POST /v1/direct-messages', () => {
+      throw new HubError('conflict', 409, { reason: 'readers_changed', readers: [] });
+    });
+    expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('conflict');
+  });
+
+  it('passes every other refusal on', async () => {
+    w.client.on('POST /v1/direct-messages', () => {
+      throw new HubError('rate_limited', 429, null, 4);
+    });
+    const sealed = await sealDraft(w.context, draft());
+    expect(await codeOf(() => sendSealed(w.context, draft(), sealed))).toBe('rate_limited');
+    expect(w.context.refreshLog).not.toHaveBeenCalled();
+  });
+
+  it('tells readers_changed apart from other conflicts', () => {
+    expect(readersChanged(new HubError('conflict', 409, { reason: 'readers_changed' }))).toBe(true);
+    expect(readersChanged(new HubError('conflict', 409, { reason: 'other' }))).toBe(false);
+    expect(readersChanged(new HubError('conflict', 409, null))).toBe(false);
+    expect(readersChanged(new HubError('id_conflict', 409, { reason: 'readers_changed' }))).toBe(false);
+    expect(readersChanged(new Error('conflict'))).toBe(false);
+  });
+});
+
+describe('marking as read', () => {
+  it('sends the conversation and the last message and returns the hub unread count', async () => {
+    w.client.on('PUT /v1/direct-messages/read', () => ({ org: w.org, with: w.bob.id, unread: 1, marked: 2 }));
+    expect(await markRead(w.context, w.org, w.bob.id, 'm9')).toBe(1);
+    expect(w.client.calls[0]!.body).toEqual({ org: w.org, with: w.bob.id, until: 'm9' });
+    w.client.on('PUT /v1/direct-messages/read', () => ({ unread: 'one' }));
+    expect(await codeOf(() => markRead(w.context, w.org, w.bob.id, 'm9'))).toBe('request_invalid');
+  });
+});

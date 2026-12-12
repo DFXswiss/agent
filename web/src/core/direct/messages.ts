@@ -64,7 +64,7 @@ export interface DirectMessage {
   /** `verified`: every check passed and `text` is the opened body; `unverifiable`: no content is shown. */
   readonly status: 'verified' | 'unverifiable';
   readonly text: string | null;
-  /** Signed by an agent of the sender (not the person's own browser). */
+  /** A verified message signed by an agent of the sender (not the person's own browser). */
   readonly agent: boolean;
 }
 
@@ -214,15 +214,15 @@ async function readRow(
     replyTo: row.reply_to,
     at: timeOf(row.created_at),
     unread: row.to === me && row.read_at === null,
-    agent: row.author !== row.from,
   };
-  const failed = { ...base, status: 'unverifiable', text: null } as const;
+  // an unverifiable message claims nothing about its author
+  const failed = { ...base, status: 'unverifiable', text: null, agent: false } as const;
   const between = (row.from === me && row.to === other) || (row.from === other && row.to === me);
   if (row.org !== org || !between || !(await checked(state, row))) return failed;
   try {
     const sig = b64uDecode(state.principals.get(row.author)!.sig, 32);
     const body = await D.openMessage(row.message, sig, me, identity.kem);
-    return { ...base, status: 'verified', text: body.text };
+    return { ...base, status: 'verified', text: body.text, agent: row.author !== row.from };
   } catch {
     return failed;
   }

@@ -223,7 +223,8 @@ export function MessagesScreen() {
 }
 
 const byNewest = (a: Item, b: Item): number =>
-  b.conversation.lastAt - a.conversation.lastAt || (a.conversation.with < b.conversation.with ? 1 : -1);
+  b.conversation.lastAt - a.conversation.lastAt ||
+  Number(a.conversation.with < b.conversation.with) - Number(a.conversation.with > b.conversation.with);
 
 export function ConversationsScreen() {
   const { org } = useParams() as { readonly org: string };

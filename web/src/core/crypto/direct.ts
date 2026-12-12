@@ -112,7 +112,8 @@ export async function wrapMessageKey(
   return b64uEncode(await key.reveal((raw) => hpke.seal(readerKemPublic, info, raw, ephemeral)));
 }
 
-/** Opens the wrap of `DMK` for one reader (`decrypt_failed` for anything but a 32-byte key). */
+/** Opens the wrap of `DMK` for one reader (`header_invalid` for a wrap that is not 80 bytes, so the key it opens is
+ *  always 32 bytes; `decrypt_failed` for a wrap of another reader or another message). */
 export async function unwrapMessageKey(
   reader: KeyPair,
   id: string,
@@ -120,9 +121,7 @@ export async function unwrapMessageKey(
   to: string,
   wrap: string,
 ): Promise<Secret> {
-  const key = await hpke.open(reader, keyInfo(id, org, to), b64uDecode(wrap, WRAP_BYTES));
-  if (key.length !== KEY_BYTES) fail('decrypt_failed');
-  return Secret.of(key);
+  return Secret.of(await hpke.open(reader, keyInfo(id, org, to), b64uDecode(wrap, WRAP_BYTES)));
 }
 
 /** One reader of a message: its principal ID and its X25519 key (b64u, from the verified log). */
