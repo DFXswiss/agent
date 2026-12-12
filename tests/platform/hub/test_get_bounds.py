@@ -106,6 +106,8 @@ BOUNDS: dict[str, str] = {
     "/v1/me/tasks/counts": "structural: seven counters and a total of the dashboard over the user's orgs (ADR-108)",
     "/v1/me/audit": "paged",
     "/v1/me/bundles/recovery": ONE,
+    # ADR-904 stage S4a: the user's switch of the laptop bridge and one release per workgroup it was ever released to
+    "/v1/me/host": "structural: one switch and at most one release per workgroup of the user's private organization",
     "/v1/me/credentials": "structural: one record per credential kind (closed list)",
     "/v1/me/credentials/{kind}": ONE,
     "/v1/me/devices": "structural: the devices assigned to the user's workgroups (administrative assignments)",

@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-host-put.response.json",
+  "title": "PUT /v1/workgroups/{wg}/host response",
+  "description": "The release as stored.",
+  "type": "object",
+  "properties": {
+    "wg_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "enabled": {
+      "type": "boolean"
+    },
+    "set_at": {
+      "$ref": "../common.json#/$defs/time"
+    }
+  },
+  "required": [
+    "wg_id",
+    "enabled",
+    "set_at"
+  ],
+  "additionalProperties": false
+}
