@@ -46,7 +46,6 @@
   "filter.wg": "Workgroup",
   "filter.wg.all": "Alle Workgroups",
   "whose.label": "Wessen Tasks",
-  "whose.all": "Alle Tasks",
   "whose.mine": "Meine Tasks",
   "filter.open": "Nur offene Tasks",
   "search.scanned": "Die {scanned} neuesten Tasks durchsucht.",
