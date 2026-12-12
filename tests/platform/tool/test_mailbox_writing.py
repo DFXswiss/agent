@@ -1,6 +1,6 @@
 """Writing to a mailbox in the agent tool (ADR-904 stage S2a, decisions 8 and 13): the SMTP server of a mailbox
-(`mailbox add` / `change`), the owner's settings (`mailbox write`) and the held sends with their message
-(`mailbox confirmations`, `mailbox confirm`), against the hub double."""
+(`mailbox add` / `change`), the owner's settings (`mailbox write`) and the held sends with their message in the one
+hold of both stages (`vault held`, `vault decide`), against the hub double."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ from agent_platform import credentials
 from agent_runner.crypto.ids import uuid7
 
 from .conftest import Tool
-from .fakes.mailboxes import state_of
+from .fakes.vault import state_of as vault_state
 from .hubfake import HubFake, User
 from .test_attention import World
 from .test_mailboxes import PASSWORD, body, mailbox_routes, run_add, stored  # noqa: F401 - the fixture
@@ -106,9 +106,11 @@ def test_the_owner_sets_how_sessions_write(tool: Tool, hub: HubFake, account: Us
 
 
 def _held(world: World, record: str, operation: str, task: str) -> dict[str, Any]:
+    """A `mail.send` held for the owner in the one hold of both stages (`vault_confirmation`, subject `mailbox`)."""
     return {
         "operation_id": operation,
-        "mailbox_id": record,
+        "subject": "mailbox",
+        "item_id": record,
         "task_id": task,
         "session_id": uuid7(),
         "org_id": world.org,
@@ -143,24 +145,47 @@ def test_the_owner_reads_and_decides_the_held_sends_with_their_message(
         task, unreadable, {"operation_id": unreadable, "type": "mail.draft", "params": {"mailbox": "office"}}
     )
     world.params_event(task, unreadable, {"operation_id": unreadable, "type": "mail.send", "params": "x"})
-    state_of(hub).held.extend(_held(world, record, op, task) for op in (first, second, unreadable))
-    code, listed = tool.run("mailbox", "confirmations")
+    # a held Telegram message of stage S2b is listed in the same answer (its message is S2b's to open)
+    telegram = {**_held(world, uuid7(), uuid7(), task), "subject": "vault_item"}
+    vault_state(hub).held.extend([*(_held(world, record, op, task) for op in (first, second, unreadable)), telegram])
+    code, listed = tool.run("vault", "held")
     assert code == 0, listed
-    messages = {item["operation_id"]: item["message"] for item in listed["confirmations"]}
+    messages = {item["operation_id"]: (item["subject"], item["message"]) for item in listed["confirmations"]}
     assert messages == {
-        first: MESSAGE,
-        second: {"to": ["x@example.com"], "subject": "", "body": ""},
-        unreadable: None,
+        first: ("mailbox", MESSAGE),
+        second: ("mailbox", {"to": ["x@example.com"], "subject": "", "body": ""}),
+        unreadable: ("mailbox", None),
+        telegram["operation_id"]: ("vault_item", None),
     }
-    code, decided = tool.run("mailbox", "confirm", "--operation", first)
+    code, decided = tool.run("vault", "decide", "--operation", first)
     assert code == 0
     assert decided["confirmation"]["allow"] is True
     assert decided["message"] == MESSAGE
-    code, decided = tool.run("mailbox", "confirm", "--operation", second, "--deny")
+    code, decided = tool.run("vault", "decide", "--operation", second, "--id", record, "--deny")
     assert decided["confirmation"]["allow"] is False
-    code, listed = tool.run("mailbox", "confirmations")
-    assert [item["operation_id"] for item in listed["confirmations"]] == [unreadable]
-    code, refused = tool.run("mailbox", "confirm", "--operation", first)
+    code, listed = tool.run("vault", "held")
+    assert [item["operation_id"] for item in listed["confirmations"]] == [unreadable, telegram["operation_id"]]
+    code, refused = tool.run("vault", "decide", "--operation", first)
     assert code != 0
     assert refused["error"] == "not_found"
+    code, refused = tool.run("vault", "decide", "--operation", unreadable, "--id", uuid7())
+    assert refused["error"] == "not_found"
     assert PASSWORD not in str(listed)
+    # the mailbox commands of the first draft of stage S2a are gone: the held mails are the vault's held sends
+    for gone in ("confirmations", "confirm"):
+        assert tool.run("mailbox", gone)[0] != 0
+
+
+def test_an_operation_held_for_two_own_mailboxes_needs_the_mailbox(
+    tool: Tool, hub: HubFake, account: User, world: World
+) -> None:
+    """One operation may be held for two mailboxes of the same owner (a name resolved again on a retry): `vault decide`
+    then needs `--id`, and decides only that mailbox's hold."""
+    first, second = _id(tool, name="first"), _id(tool, name="second")
+    task, operation = world.task("Write twice"), uuid7()
+    vault_state(hub).held.extend(_held(world, record, operation, task) for record in (first, second))
+    code, refused = tool.run("vault", "decide", "--operation", operation)
+    assert (code, refused["error"], refused["reason"]) == (1, "invalid_argument", "id")
+    code, decided = tool.run("vault", "decide", "--operation", operation, "--id", second)
+    assert (code, decided["confirmation"]["item_id"], decided["confirmation"]["allow"]) == (0, second, True)
+    assert [entry["allow"] for entry in vault_state(hub).held] == [None, True]

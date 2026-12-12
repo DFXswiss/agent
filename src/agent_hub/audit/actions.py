@@ -51,7 +51,6 @@ AUDIT_ACTIONS = frozenset(
         "read.me.push_subscriptions",
         "read.mailbox",
         "read.device.mailboxes",
-        "read.me.mailbox_confirmations",
         "read.me.personal_rules",
         "read.personal_rules",
         "read.device.personal_rules",

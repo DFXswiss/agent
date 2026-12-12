@@ -3533,9 +3533,10 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   the device asks `POST /v1/device/mailboxes/{id}/write-use` with the session and the operation (`mailboxes.use`); a
   refusal ends the operation `rights_denied` (with the reason's sentence), `not_found` or `hub_unreachable`
   (retryable); while the answer names `held_until` the device does nothing else and asks again after the hub's
-  `retry_after_seconds` (1-60; the hub's schedule, `agent_hub.mailboxes.writing.ASK_AGAIN_SECONDS`); an answer without
-  a decision, or one that holds without a valid `retry_after_seconds`, is `upstream_error` with `decision_missing`
-  (never a schedule or default of the device's own, ADR-820 §4).
+  `retry_after_seconds` (1-60; the hub's schedule, `agent_hub.vault.hold.ASK_AGAIN_SECONDS`, the one hold of
+  `mail.send` and `telegram.send`); an answer without a decision, or one that holds without a valid
+  `retry_after_seconds`, is `upstream_error` with `decision_missing` (never a schedule or default of the device's own,
+  ADR-820 §4) - read as for `telegram.send` (`agent_runner.operations.hold.held`).
 - **Mechanics** (`writer`, in a thread): implicit TLS with the device's trust store, 30 s per command; the folder by its
   RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
   password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
@@ -3747,9 +3748,10 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
   and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
   `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
-  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.hold.ASK_AGAIN_SECONDS`);
   an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
-  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4; the one reading of a hold,
+  `agent_runner.operations.hold.held`, shared with `mail.send`).
 - **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
   runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
   (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for

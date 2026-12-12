@@ -1135,13 +1135,14 @@ plain-text mail as the mailbox's owner, with a copy in the sent folder) and `mai
 `mail.find` answer, a move to inbox, spam, archive or trash). No attachments. A mailbox sends only with an SMTP server
 in its record, and it is personal unless its owner marks it business: a personal mailbox writes only in the owner's
 own tasks in a workgroup of the owner's private organization where the owner alone writes. With `--confirm` every
-send waits (at most 15 minutes) until the owner confirmed it; the owner sees recipients, subject and body first:
+send waits (at most 15 minutes) until the owner confirmed it - in the same list as held Telegram messages, with
+recipients, subject and body first:
 
 ```sh
 agent-platform mailbox change --id <mailbox_id> --smtp-host smtp.example.com          # port 465, implicit TLS
 agent-platform mailbox write --id <mailbox_id> --business --confirm
-agent-platform mailbox confirmations                                                   # held sends with their message
-agent-platform mailbox confirm --operation <operation_id>        # or --deny
+agent-platform vault held                                        # held mails and messages, with their content
+agent-platform vault decide --operation <operation_id>           # send it (or --deny)
 ```
 
 **DFX debug endpoint**

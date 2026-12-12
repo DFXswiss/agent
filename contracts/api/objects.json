@@ -5352,69 +5352,6 @@
       ],
       "additionalProperties": false
     },
-    "mailbox_confirmation": {
-      "type": "object",
-      "description": "a mail.send the hub holds for the confirmation of the mailbox's owner (ADR-904 decision 8): the operation, the mailbox, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the owner decided (null before). The message itself is in the operation's sealed parameters, which the owner opens as a member of the workgroup.",
-      "properties": {
-        "operation_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "mailbox_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "task_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "session_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "org_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "wg_id": {
-          "$ref": "../common.json#/$defs/uuid"
-        },
-        "asked_at": {
-          "$ref": "../common.json#/$defs/time"
-        },
-        "until": {
-          "$ref": "../common.json#/$defs/time"
-        },
-        "allow": {
-          "anyOf": [
-            {
-              "type": "boolean"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "decided_at": {
-          "anyOf": [
-            {
-              "$ref": "../common.json#/$defs/time"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "operation_id",
-        "mailbox_id",
-        "task_id",
-        "session_id",
-        "org_id",
-        "wg_id",
-        "asked_at",
-        "until",
-        "allow",
-        "decided_at"
-      ],
-      "additionalProperties": false
-    },
     "mailbox_record": {
       "type": "object",
       "properties": {
@@ -6847,13 +6784,22 @@
     },
     "vault_confirmation": {
       "type": "object",
-      "description": "a telegram.send the hub holds for the confirmation of the user who switched the item's confirmation on (ADR-904 stage S2b, decision 8): the operation, the item, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
+      "description": "a send the hub holds for the confirmation of one user (ADR-904 decision 8; the one hold of agent_hub.vault.hold): a telegram.send with a vault item (subject vault_item, stage S2b) for the user who switched the item's confirmation on, or a mail.send with a mailbox (subject mailbox, stage S2a) for the mailbox's owner. It names the operation, the subject, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text, or recipients, subject and body - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
       "properties": {
         "operation_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "subject": {
+          "type": "string",
+          "enum": [
+            "vault_item",
+            "mailbox"
+          ],
+          "description": "what the send acts with: a vault item (telegram.send) or a mailbox record (mail.send)"
+        },
         "item_id": {
-          "$ref": "../common.json#/$defs/uuid"
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the subject's ID - the vault item, or for subject mailbox the mailbox record; the {id} of PUT /v1/vault/items/{id}/confirmations/{operation}"
         },
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -6896,6 +6842,7 @@
       },
       "required": [
         "operation_id",
+        "subject",
         "item_id",
         "task_id",
         "session_id",

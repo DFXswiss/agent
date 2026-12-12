@@ -1334,10 +1334,6 @@
       "group": "read"
     },
     {
-      "action": "read.me.mailbox_confirmations",
-      "group": "read"
-    },
-    {
       "action": "mail.read",
       "group": "runner"
     },

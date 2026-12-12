@@ -25,27 +25,29 @@ hub answers from what it stores.
 4. `workgroup`: the release mirror names the task's workgroup and the owner has access to it now (the device checks the
    sealed release itself, ADR-099 section 3);
 5. `owner`: a personal mailbox (module text above) for another person's task or outside such a workgroup;
-6. for `mail.send` with `confirm` on: the confirmation of this operation for this mailbox (`hub.mailbox_confirm`, keyed
-   by operation and mailbox, so each mailbox's owner confirms an own hold: a use of the same operation for another
-   mailbox never borrows another owner's confirmation). None yet: the hub
-   stores one, waiting until `CONFIRM_SECONDS` later, and answers `held_until` with `retry_after_seconds`
-   (`ASK_AGAIN_SECONDS`): the device acts nothing and asks again after that long - the hub, not the device, sets the
-   schedule (rule E-76). While it waits: `held_until`. Confirmed: the device sends. Declined: `declined`. Not decided
-   in time: `unconfirmed`.
+6. for `mail.send` with `confirm` on: the owner's confirmation of this operation for this mailbox, in the one hold of a
+   send that stage S2b keeps for `telegram.send` (`agent_hub.vault.hold`, subject `mailbox`, keyed by operation and
+   mailbox, so each mailbox's owner confirms an own hold: a use of the same operation for another mailbox never borrows
+   another owner's confirmation). None yet: the hub stores one for the mailbox's owner, waiting until
+   `hold.CONFIRM_SECONDS` later, and answers `held_until` with `retry_after_seconds` (`hold.ASK_AGAIN_SECONDS`): the
+   device acts nothing and asks again after that long - the hub, not the device, sets the schedule (rule E-76). While
+   it waits: `held_until`. Confirmed: the device sends. Declined: `declined`. Not decided in time: `unconfirmed`.
 A refusal (`REASONS`) is answered `403 forbidden` with the reason after the commit, so its audit row stays. Every
 decision is audited as `mail.use` - a held send once, when the hub starts to hold it - never content.
 
-**Confirmation** (`confirmations_for`, `confirm`): the owner lists the sends held for an own mailbox and confirms or
-declines one (`PUT /v1/mailboxes/{id}/confirmations/{operation}`); the message itself is in the operation's sealed
-parameters, which the owner opens as a member of the workgroup (the agent tool shows recipients, subject and body).
-A decided one is not decided again (`409 conflict`, `decided`; the same decision repeated changes nothing), one that
-ran out neither (`expired`). Audited as `mail.confirm`.
+**Confirmation**: the owner lists the held sends together with the held Telegram messages
+(`GET /v1/me/vault-confirmations`, subject `mailbox`) and confirms or declines one through the same path
+(`PUT /v1/vault/items/{id}/confirmations/{operation}` with the mailbox as `{id}`; `agent_hub.vault.hold`); the message
+itself is in the operation's sealed parameters, which the owner opens as a member of the workgroup (the agent tool
+shows recipients, subject and body, `vault held`). The `confirm` setting switches the hold on for the owner as
+`PUT /v1/vault/items/{id}/send` does for a writer of a Telegram account item: every later send waits for that user,
+here always the mailbox's owner. Audited as `mail.confirm`.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timedelta
+from datetime import datetime
 from typing import Any
 from uuid import UUID
 
@@ -54,27 +56,17 @@ import psycopg
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.credentials.records import MAILBOX, Identity, load_identity
-from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.orgs.rights import wg_access
+from agent_hub.vault import hold
 from agent_hub.vault import store as vault_store
 
 Connection = psycopg.Connection[Any]
 WRITE_TYPES = {"mail.draft": "draft", "mail.send": "send", "mail.label": "label"}
 """The operation types that write to a mailbox and the name of each in the audit."""
 SEND = "mail.send"
-OPEN_STATES = ("accepted", "executing")
-CONFIRM_SECONDS = 900
-"""How long the hub holds a `mail.send` for the owner's confirmation (decision 8): the 15 minutes an operation waits for
-the task owner to connect GitHub (KOR-25, `agent_runner.operations.pipeline.HOLD_S`)."""
-ASK_AGAIN_SECONDS = 5
-"""How long the executing device waits before it asks again about a held send (`retry_after_seconds` of the answer,
-at most the contract's 60): a few seconds, so an owner's confirmation is carried out at once, at one small request
-per held send and interval."""
-MAX_CONFIRMATIONS = 100
-"""At most this many held sends answered to the owner at once (the contract's bound; each waits at most
-`CONFIRM_SECONDS`)."""
+OPEN_STATES = hold.OPEN_STATES
 REASONS = ("workgroup", "owner", "declined", "unconfirmed")
 
 
@@ -148,6 +140,9 @@ class Operation:
     session_id: UUID
     task_owner: UUID
 
+    def held(self) -> hold.Operation:
+        return hold.Operation(self.id, self.org_id, self.wg_id, self.task_id, self.session_id)
+
 
 OPERATION = (
     "SELECT o.id, o.type, o.org_id, o.wg_id, o.task_id, o.session_id, t.owner_id FROM hub.operation o"
@@ -175,27 +170,12 @@ def _held(
     connection: Connection, identity: Identity, op: Operation, now: datetime
 ) -> tuple[str | None, datetime | None]:
     """Step 6 of the module docstring: (reason, held until) of a `mail.send` that waits for the owner."""
-    row = connection.execute(
-        "SELECT allow, until FROM hub.mailbox_confirm WHERE operation_id = %s AND credential_id = %s FOR UPDATE",
-        (op.id, identity.id),
-    ).fetchone()
+    row = hold.held(connection, op.id, identity.id)
     if row is None:
-        until = now + timedelta(seconds=CONFIRM_SECONDS)
-        connection.execute(
-            "INSERT INTO hub.mailbox_confirm (operation_id, credential_id, owner_id, org_id, wg_id, task_id,"
-            " session_id, asked_at, until) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
-            (op.id, identity.id, identity.owner.id, op.org_id, op.wg_id, op.task_id, op.session_id, now, until),
-        )
-        return None, until
-    allow, until = row
-    if allow is True:
-        return None, None
-    if allow is False:
-        return "declined", None
-    if until <= now:
-        return "unconfirmed", None
-    unchanged()  # still waiting: asked again, nothing new to record
-    return None, until
+        owner = identity.owner.id
+        return None, hold.hold(connection, op.held(), hold.MAILBOX, identity.id, confirm_by=owner, now=now)
+    reason, until, _new = hold.asked_again(row, now)
+    return reason, until
 
 
 def decide(
@@ -232,7 +212,7 @@ def use(
     if identity is None:
         raise HubError("not_found")
     asked = connection.execute(
-        "SELECT 1 FROM hub.mailbox_confirm WHERE operation_id = %s AND credential_id = %s", (op.id, identity.id)
+        "SELECT 1 FROM hub.vault_send WHERE operation_id = %s AND subject_id = %s", (op.id, identity.id)
     ).fetchone()
     reason, held = decide(connection, identity, op, now)
     if held is not None and asked is not None:
@@ -261,80 +241,3 @@ def use(
         ),
     )
     return reason, held
-
-
-# --- the owner's confirmation ---
-
-CONFIRMATION_COLUMNS = (
-    "operation_id, credential_id, task_id, session_id, wg_id, asked_at, until, allow, decided_at, owner_id, org_id"
-)
-
-
-def _confirmation(row: tuple[Any, ...]) -> dict[str, Any]:
-    return {
-        "operation_id": str(row[0]),
-        "mailbox_id": str(row[1]),
-        "task_id": str(row[2]),
-        "session_id": str(row[3]),
-        "org_id": str(row[10]),
-        "wg_id": str(row[4]),
-        "asked_at": format_time(row[5]),
-        "until": format_time(row[6]),
-        "allow": row[7],
-        "decided_at": None if row[8] is None else format_time(row[8]),
-    }
-
-
-def confirmations_for(connection: Connection, user: UUID, now: datetime) -> list[dict[str, Any]]:
-    """`GET /v1/me/mailbox-confirmations`: the sends held for the user's confirmation now, newest first - only while
-    their operation is still `accepted` or `executing` (an ended send needs no decision)."""
-    columns = ", ".join(f"c.{name.strip()}" for name in CONFIRMATION_COLUMNS.split(","))
-    rows = connection.execute(
-        f"SELECT {columns} FROM hub.mailbox_confirm c JOIN hub.operation o ON o.id = c.operation_id"
-        " WHERE c.owner_id = %s AND c.decided_at IS NULL AND c.until > %s AND o.state = ANY(%s)"
-        " ORDER BY c.asked_at DESC, c.operation_id DESC, c.credential_id DESC LIMIT %s",
-        (user, now, list(OPEN_STATES), MAX_CONFIRMATIONS),
-    ).fetchall()
-    return [_confirmation(row) for row in rows]
-
-
-def confirm(
-    connection: Connection, identity: Identity, operation_id: UUID, *, allow: bool, now: datetime
-) -> dict[str, Any]:
-    """The owner's decision on one held send of an own mailbox (module docstring)."""
-    row = connection.execute(
-        f"SELECT {CONFIRMATION_COLUMNS} FROM hub.mailbox_confirm WHERE operation_id = %s AND credential_id = %s"
-        " FOR UPDATE",
-        (operation_id, identity.id),
-    ).fetchone()
-    if row is None:
-        raise HubError("not_found")
-    if row[7] is not None:
-        if row[7] is not allow:
-            raise HubError("conflict", detail={"reason": "decided"})
-        unchanged()
-        return _confirmation(row)
-    if row[6] <= now:
-        raise HubError("conflict", detail={"reason": "expired"})
-    connection.execute(
-        "UPDATE hub.mailbox_confirm SET allow = %s, decided_at = %s WHERE operation_id = %s AND credential_id = %s",
-        (allow, now, operation_id, identity.id),
-    )
-    append_audit(
-        connection,
-        AuditRow(
-            at=now,
-            actor_kind="user",
-            actor_id=identity.owner.id,
-            action="mail.confirm",
-            result="ok",
-            org_id=row[10],
-            wg_id=row[4],
-            task_id=row[2],
-            session_id=row[3],
-            target_kind="credential",
-            target_id=str(identity.id),
-            detail={"operation_id": str(operation_id), "allow": allow},
-        ),
-    )
-    return _confirmation((*row[:7], allow, now, *row[9:]))

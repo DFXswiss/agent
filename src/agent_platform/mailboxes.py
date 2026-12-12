@@ -39,12 +39,9 @@ Writing to a mailbox (ADR-904 stage S2a; sessions use `mail.draft`, `mail.send` 
   of a workgroup it is released to; without it it is personal: only the owner's own tasks in a workgroup of the
   owner's private organization where the owner alone writes, decision 13) and `--confirm` (every `mail.send` waits for
   the owner's confirmation, decision 8; optional, E-11); both are replaced.
-- `mailbox confirmations`: the sends the hub holds for the user's confirmation (`GET /v1/me/mailbox-confirmations`),
-  each with its message - recipients, subject and body - read from the operation's sealed parameters in the task's
-  events and verified (`tasks.open_verified`, as the situation view opens a question); a message that does not open is
-  shown without it (`message: null`).
-- `mailbox confirm`: confirm (or with `--deny` decline) one held send, `PUT /v1/mailboxes/{id}/confirmations/
-  {operation}`, read in `confirmations` first; the answer names the message it decided on again.
+- A `mail.send` held for the owner's confirmation is listed and decided with the held Telegram messages: `vault held`
+  and `vault decide` (`agent_platform.vault`; `GET /v1/me/vault-confirmations`, `PUT /v1/vault/items/{id}/
+  confirmations/{operation}` with the mailbox as `{id}`), which show its recipients, subject and body.
 """
 
 from __future__ import annotations
@@ -60,9 +57,7 @@ from agent_platform.devicereq import choose_device, device_keys, finish, submit,
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import rows_of, uuid_argument
 from agent_platform.hub import segment
-from agent_platform.reader import scope_events
 from agent_platform.resign import Resigner, left
-from agent_platform.tasks import open_verified
 from agent_runner.crypto.credential import new_header, open_credential, seal_credential, verify_credential
 from agent_runner.crypto.encoding import body_json, format_time, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -75,7 +70,6 @@ DEFAULT_WAIT_S = 60
 SHOWN = ("name", "email", "purpose", "imap_host", "imap_port", "imap_user", "smtp_host", "smtp_port", "smtp_saves_sent")
 DEFAULT_SMTP_PORT = 465
 SMTP_FIELDS = ("smtp_host", "smtp_port", "smtp_saves_sent")
-MESSAGE_FIELDS = ("to", "cc", "bcc", "subject", "body")
 
 
 class Unverifiable(Exception):
@@ -384,42 +378,6 @@ def write(account: Account, args: Any, _context: Context) -> dict[str, Any]:
     body = {"business": bool(args.business), "confirm": bool(args.confirm)}
     answer = account.call("PUT", f"/v1/mailboxes/{segment(record_id)}/write", body)
     return {"mailbox_id": record_id, "write": answer.get("write")}
-
-
-def _message(account: Account, confirmation: dict[str, Any]) -> dict[str, Any] | None:
-    """The recipients, subject and body of a held send, opened from its sealed parameters (module docstring)."""
-    org, wg, task, ref = (str(confirmation[key]) for key in ("org_id", "wg_id", "task_id", "operation_id"))
-    for item in scope_events(account, wg, {"kinds": "operation.params", "task": task, "ref": ref}):
-        opened = open_verified(account, org, wg, item)
-        body = None if opened is None or opened.get("task") != task else opened.get("body")
-        if not isinstance(body, dict) or body.get("operation_id") != ref or body.get("type") != "mail.send":
-            continue
-        params = body.get("params")
-        if isinstance(params, dict):
-            return {name: params.get(name) for name in MESSAGE_FIELDS if name in params}
-    return None
-
-
-def _held(account: Account) -> list[dict[str, Any]]:
-    answer = account.call("GET", "/v1/me/mailbox-confirmations")
-    return [item for item in rows_of(answer, "confirmations") if isinstance(item, dict)]
-
-
-def confirmations(account: Account, _args: Any, _context: Context) -> dict[str, Any]:
-    """`mailbox confirmations` (module docstring)."""
-    return {"confirmations": [{**item, "message": _message(account, item)} for item in _held(account)]}
-
-
-def confirm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
-    """`mailbox confirm` (module docstring): the message, then the decision."""
-    operation = uuid_argument(args.operation)
-    held = next((item for item in _held(account) if item.get("operation_id") == operation), None)
-    if held is None:
-        raise PlatformError("not_found")
-    message = _message(account, held)
-    path = f"/v1/mailboxes/{segment(str(held['mailbox_id']))}/confirmations/{segment(operation)}"
-    answer = account.call("PUT", path, {"allow": not args.deny})
-    return {"confirmation": answer.get("confirmation"), "message": message}
 
 
 def release(account: Account, args: Any, _context: Context) -> dict[str, Any]:
@@ -740,26 +698,6 @@ def _register_writing(tree: Tree, group: Any) -> None:
     sub.add_argument("--id", required=True)
     sub.add_argument("--business", action="store_true", help="every task of a released workgroup may write with it")
     sub.add_argument("--confirm", action="store_true", help="every mail.send waits for your confirmation")
-    tree.command(
-        group,
-        "confirmations",
-        confirmations,
-        "the mails sessions want to send that wait for your confirmation, with recipients, subject and body",
-        example="agent-platform mailbox confirmations",
-        words="postfach bestätigungen offene mails senden mailbox confirmations pending sends",
-        then="agent-platform mailbox confirm --operation <operation_id>",
-    )
-    sub = tree.command(
-        group,
-        "confirm",
-        confirm,
-        "send a held mail (or --deny: do not send it)",
-        writes=True,
-        example="agent-platform mailbox confirm --operation <operation_id>",
-        words="postfach mail senden bestätigen ablehnen mailbox confirm send deny",
-    )
-    sub.add_argument("--operation", required=True, help="the mail.send operation of mailbox confirmations")
-    sub.add_argument("--deny", action="store_true", help="decline the mail: it is not sent")
 
 
 def _smtp_arguments(sub: Any) -> None:

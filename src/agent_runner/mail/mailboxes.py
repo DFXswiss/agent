@@ -35,13 +35,13 @@ refusals reach the session in plain words (E-05): `403` with a reason (`REASONS`
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
 from typing import Any
 
 from agent_runner.credentials import acting, cache
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.mail.reader import Server
 from agent_runner.mail.writer import Smtp
+from agent_runner.operations import hold
 from agent_runner.operations.extensions import OperationFailed
 from agent_runner.orgs.book import book_for
 from agent_runner.orgs.db import session as session_of
@@ -190,8 +190,6 @@ NO_DECISION = (
     "decision_missing: the hub's answer named no decision on the mailbox, or held the mail without saying when to ask"
     " again (rule E-76); nothing was done."
 )
-MAX_ASK_AGAIN = 60
-"""The longest wait before asking again the contract allows (`retry_after_seconds`); a longer one is no decision."""
 
 
 def _use_refusal(refused: HubRefusal) -> OperationFailed:
@@ -209,19 +207,9 @@ def _use_refusal(refused: HubRefusal) -> OperationFailed:
 
 def _held(answer: Any) -> int | None:
     """The seconds after which the hub wants to be asked again about a held send, None when the device may act now;
-    `upstream_error` (`decision_missing`) for an answer that names no decision or holds without saying when to ask."""
-    if not isinstance(answer, dict) or "held_until" not in answer:
-        raise OperationFailed("upstream_error", message=NO_DECISION)
-    held, again = answer["held_until"], answer.get("retry_after_seconds")
-    if held is None:
-        return None
-    try:
-        datetime.strptime(str(held), "%Y-%m-%dT%H:%M:%S.%fZ").replace(tzinfo=UTC)
-    except ValueError:
-        raise OperationFailed("upstream_error", message=NO_DECISION) from None
-    if type(again) is not int or not 1 <= again <= MAX_ASK_AGAIN:
-        raise OperationFailed("upstream_error", message=NO_DECISION)
-    return again
+    `upstream_error` (`decision_missing`) for an answer that names no decision or holds without saying when to ask -
+    read as for `telegram.send` (`agent_runner.operations.hold`)."""
+    return hold.held(answer, lambda: OperationFailed("upstream_error", message=NO_DECISION))
 
 
 async def use(context: Any, session: LocalSession, mailbox: Mailbox, operation_id: str) -> int | None:

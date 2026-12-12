@@ -1772,7 +1772,6 @@
    "MARKED_MAX": "answer"
   },
   "src/agent_hub/vault/telegram.py": {
-   "MAX_CONFIRMATIONS": "answer",
    "MAX_SENDS_PER_MINUTE": "rate"
   },
   "src/agent_runner/vaultuse/telegram.py": {
@@ -1780,18 +1779,17 @@
   },
   "src/agent_runner/vaultuse/telegramform.py": {
    "DEFAULT_LIMIT": "page",
-   "MAX_ASK_AGAIN": "time",
    "MAX_LIMIT": "page",
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
   },
-  "src/agent_hub/mailboxes/writing.py": {
+  "src/agent_hub/vault/hold.py": {
    "MAX_CONFIRMATIONS": "answer"
   },
   "src/agent_runner/mail/rules.py": {
    "MAX_RECIPIENTS": "answer"
   },
-  "src/agent_runner/mail/mailboxes.py": {
+  "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
   }
  },
@@ -3212,9 +3210,6 @@
   },
   "contracts/vault/telegram_account.json": {
    "/properties/tags/maxItems": "answer"
-  },
-  "contracts/api/mailbox-confirmations-list.response.json": {
-   "/properties/confirmations/maxItems": "answer"
   },
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"

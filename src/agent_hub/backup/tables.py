@@ -323,7 +323,6 @@ RULES: tuple[TableRule, ...] = (
     TableRule("subscription_usage", "owner_id = ANY(%(users)s)"),
     TableRule("mailbox_use", "owner_id = ANY(%(users)s)"),  # KOR-74, ADR-099 section 3
     TableRule("mailbox_write", "owner_id = ANY(%(users)s)"),  # ADR-904 stage S2a
-    TableRule("mailbox_confirm", "owner_id = ANY(%(users)s)"),  # ADR-904 decision 8
     TableRule("personal_rules_use", "owner_id = ANY(%(users)s)"),  # ADR-478 section 3
     # the agent vault (ADR-101, ADR-904 S1a): the items of the org's, its workgroups' and its users' collections
     TableRule("vault_item", SCOPE_ROWS),

@@ -280,14 +280,14 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         ),
         "invite": (Kept((("=scope", "org_id"),), ("id",), excluded=("package_ct",)),),
         "mailbox_use": (Kept(_user("owner_id"), ("credential_id",)),),
-        # ADR-904 stage S2a: the owner's settings of the writing mail operations and the held mail.send operations
+        # ADR-904 stage S2a: the owner's settings of the writing mail operations
         "mailbox_write": (Kept(_user("owner_id"), ("credential_id",)),),
-        "mailbox_confirm": (Kept(_user("owner_id"), ("operation_id", "credential_id")),),
         "personal_rules_use": (Kept(_user("owner_id"), ("credential_id",)),),
         # an item of the agent vault belongs to its collection (`cred`: the owner), its sealed body is a secret
         "vault_item": (Kept((("=scope", "scope_id"),), ("id",), excluded=("ct",)),),
-        # ADR-904 stage S2b: a telegram.send the hub was asked about (held or not) belongs to its operation's workgroup
-        "vault_send": (Kept(WG, ("operation_id", "item_id")),),
+        # ADR-904 stages S2b and S2a: a telegram.send the hub was asked about (held or not) and a held mail.send
+        # belong to their operation's workgroup (`agent_hub.vault.hold`)
+        "vault_send": (Kept(WG, ("operation_id", "subject_id")),),
         # a company GitHub App belongs to the owner of its record (the org, as GITHUB_APP_ROWS of the export)
         "github_app": (Kept((("credential", "identity_id"),), ("identity_id",)),),
         "github_default": (Kept((("=scope", "scope_id"),), ("scope", "scope_id")),),

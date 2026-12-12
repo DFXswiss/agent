@@ -1910,7 +1910,6 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.github_identity": {"properties": {}, "required": []},
     "read.device.logs": {"properties": {}, "required": []},
     "read.device.mailboxes": {"properties": {}, "required": []},
-    "read.me.mailbox_confirmations": {"properties": {}, "required": []},
     "read.device.personal_rules": {"properties": {}, "required": []},
     "read.device.orchestrator": {"properties": {}, "required": []},
     "read.device.platform_log": {"properties": {}, "required": []},

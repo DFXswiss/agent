@@ -10,16 +10,33 @@ from dataclasses import dataclass
 from typing import Any
 
 import httpx
+import psycopg
 import pytest
 
 from agent_hub.central import store as central
 from agent_hub.crypto.ids import uuid7
-from agent_hub.mailboxes import writing
+from agent_hub.vault import hold
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import Actor
+from tests.platform.hub.vault.test_telegram import _operation as telegram_operation
+from tests.platform.hub.vault.test_telegram import _scene as telegram_scene
+from tests.platform.hub.vault.test_telegram import _send as telegram_send
+from tests.platform.hub.vault.test_telegram import _use as telegram_use
 
 KIND = "mailbox"
+
+
+def _listed(actor: Actor) -> list[dict[str, Any]]:
+    """The sends held for the actor: the one list of both subjects (`agent_hub.vault.hold`)."""
+    answer = actor.browser.get("/v1/me/vault-confirmations")
+    assert answer.status_code == 200, answer.text
+    return list(answer.json()["confirmations"])
+
+
+def _decision(subject: str, operation: str) -> str:
+    """The one path that decides a held send, `{id}` its subject (a vault item or a mailbox)."""
+    return f"/v1/vault/items/{subject}/confirmations/{operation}"
 
 
 def _mailbox(desk: Desk, owner: Actor, wgs: list[str]) -> str:
@@ -244,7 +261,7 @@ def test_a_session_on_a_platform_device_writes_only_through_the_central_executor
     )
 
 
-def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(desk: Desk) -> None:
+def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(desk: Desk) -> None:  # noqa: PLR0915
     """ADR-904 decision 8: with `confirm` on, the hub holds every `mail.send` until the owner confirms it (at most
     `CONFIRM_SECONDS`); a declined or unconfirmed one is refused; drafts and labels are not held."""
     writer, reader = desk.scene.writer, desk.scene.reader
@@ -258,49 +275,47 @@ def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(des
     until = held.json()["held_until"]
     assert held.status_code == 200
     assert until is not None
-    # the hub, not the device, says when to ask again (rule E-76)
-    assert held.json()["retry_after_seconds"] == writing.ASK_AGAIN_SECONDS == 5
+    # the hub, not the device, says when to ask again (rule E-76) - the one hold's schedule (agent_hub.vault.hold)
+    assert held.json()["retry_after_seconds"] == hold.ASK_AGAIN_SECONDS == 5
     assert _answer(_use(desk, own.device, mailbox, session, first)) == (
         200,
-        {"held_until": until, "retry_after_seconds": writing.ASK_AGAIN_SECONDS},
+        {"held_until": until, "retry_after_seconds": hold.ASK_AGAIN_SECONDS},
     )
-    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
-    assert [(item["operation_id"], item["mailbox_id"], item["session_id"], item["allow"]) for item in listed] == [
-        (first, mailbox, session, None)
-    ]
+    # listed with the held Telegram messages of S2b, naming its subject: the mailbox
+    listed = _listed(writer)
+    assert [
+        (item["operation_id"], item["subject"], item["item_id"], item["session_id"], item["allow"]) for item in listed
+    ] == [(first, "mailbox", mailbox, session, None)]
     assert listed[0]["until"] == until
     assert listed[0]["wg_id"] == own.wg
     assert listed[0]["decided_at"] is None
-    assert writing.CONFIRM_SECONDS == 900
-    assert reader.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
-    path = f"/v1/mailboxes/{mailbox}/confirmations/{first}"
+    assert hold.CONFIRM_SECONDS == 900
+    assert _listed(reader) == []
+    path = _decision(mailbox, first)
     assert _answer(reader.browser.put(path, json={"allow": True})) == (404, {"error": "not_found"})
-    assert (
-        _answer(writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{uuid7()}", json={"allow": True}))[0] == 404
-    )
+    assert _answer(writer.browser.put(_decision(mailbox, uuid7()), json={"allow": True}))[0] == 404
     confirmed = writer.browser.put(path, json={"allow": True})
     assert confirmed.status_code == 200
     assert confirmed.json()["confirmation"]["allow"] is True
+    assert confirmed.json()["confirmation"]["subject"] == "mailbox"
     assert writer.browser.put(path, json={"allow": True}).json() == confirmed.json()  # the same decision again
     assert _answer(writer.browser.put(path, json={"allow": False})) == (
         409,
         {"error": "conflict", "detail": {"reason": "decided"}},
     )
     assert _answer(_use(desk, own.device, mailbox, session, first)) == NOW
-    assert writer.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
+    assert _listed(writer) == []
     # declined: refused, nothing is sent
     second = _operation(desk, session, "mail.send")
     assert _use(desk, own.device, mailbox, session, second).json()["held_until"] is not None
-    assert (
-        writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{second}", json={"allow": False}).status_code == 200
-    )
+    assert writer.browser.put(_decision(mailbox, second), json={"allow": False}).status_code == 200
     assert _answer(_use(desk, own.device, mailbox, session, second)) == _refused("declined")
     # not decided in time: refused, and too late to confirm
     third = _operation(desk, session, "mail.send")
     assert _use(desk, own.device, mailbox, session, third).json()["held_until"] is not None
-    desk.hub.clock.advance(writing.CONFIRM_SECONDS)
-    assert writer.browser.get("/v1/me/mailbox-confirmations").json() == {"confirmations": []}
-    assert _answer(writer.browser.put(f"/v1/mailboxes/{mailbox}/confirmations/{third}", json={"allow": True})) == (
+    desk.hub.clock.advance(hold.CONFIRM_SECONDS)
+    assert _listed(writer) == []
+    assert _answer(writer.browser.put(_decision(mailbox, third), json={"allow": True})) == (
         409,
         {"error": "conflict", "detail": {"reason": "expired"}},
     )
@@ -321,11 +336,13 @@ def test_a_send_waits_for_the_owners_confirmation_when_the_owner_asks_for_it(des
         {"operation_id": second, "allow": False},
     ]
     assert (confirms[0][0], str(confirms[0][1])) == ("user", writer.id)
-    # rule E-66: a decided confirmation keeps its waiting state in row_history
-    kept = history(desk.hub.pool, "mailbox_confirm", "update")
-    assert [row[1] for row in kept] == [
-        {"operation_id": first, "credential_id": mailbox},
-        {"operation_id": second, "credential_id": mailbox},
+    assert confirms[0][3:5] == ("credential", mailbox)
+    assert desk.audit("vault.decision") == []
+    # rule E-66: a decided confirmation keeps its waiting state in row_history, keyed by operation and subject
+    kept = history(desk.hub.pool, "vault_send", "update")
+    assert [(row[1], row[3], row[4]) for row in kept] == [
+        ({"operation_id": first, "subject_id": mailbox}, "wg", own.wg),
+        ({"operation_id": second, "subject_id": mailbox}, "wg", own.wg),
     ]
 
 
@@ -340,18 +357,15 @@ def test_the_held_sends_are_listed_newest_first_and_bounded(desk: Desk) -> None:
         sends.append(_operation(desk, session, "mail.send"))
         assert _use(desk, own.device, mailbox, session, sends[-1]).status_code == 200
         desk.hub.clock.advance(1)
-    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
-    assert [item["operation_id"] for item in listed] == sends[::-1]
-    assert writing.MAX_CONFIRMATIONS == 100
+    assert [item["operation_id"] for item in _listed(writer)] == sends[::-1]
+    assert hold.MAX_CONFIRMATIONS == 100
     # a hold whose operation ended needs no decision any more: it is no longer listed
     desk.fleet.execute("UPDATE hub.operation SET state = 'failed' WHERE id = %s", sends[0])
-    listed = writer.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
-    assert [item["operation_id"] for item in listed] == sends[:0:-1]
+    assert [item["operation_id"] for item in _listed(writer)] == sends[:0:-1]
 
 
 def _held_for(actor: Actor) -> list[tuple[str, str]]:
-    listed = actor.browser.get("/v1/me/mailbox-confirmations").json()["confirmations"]
-    return [(item["operation_id"], item["mailbox_id"]) for item in listed]
+    return [(item["operation_id"], item["item_id"]) for item in _listed(actor)]
 
 
 @pytest.mark.parametrize("first_mine", [True, False])
@@ -372,16 +386,95 @@ def test_every_mailbox_owner_confirms_an_own_hold_of_one_operation(desk: Desk, f
     assert _held_for(writer) == [(send, mine)]
     assert _held_for(reader) == [(send, theirs)]
     # each owner decides only an own hold
-    assert reader.browser.put(f"/v1/mailboxes/{mine}/confirmations/{send}", json={"allow": True}).status_code == 404
-    assert writer.browser.put(f"/v1/mailboxes/{mine}/confirmations/{send}", json={"allow": True}).status_code == 200
+    assert reader.browser.put(_decision(mine, send), json={"allow": True}).status_code == 404
+    assert writer.browser.put(_decision(theirs, send), json={"allow": True}).status_code == 404
+    assert writer.browser.put(_decision(mine, send), json={"allow": True}).status_code == 200
     assert _answer(_use(desk, scene.device, mine, session, send)) == NOW
     assert _use(desk, scene.device, theirs, session, send).json()["held_until"] is not None  # still the reader's
-    assert reader.browser.put(f"/v1/mailboxes/{theirs}/confirmations/{send}", json={"allow": False}).status_code == 200
+    assert reader.browser.put(_decision(theirs, send), json={"allow": False}).status_code == 200
     assert _answer(_use(desk, scene.device, theirs, session, send)) == _refused("declined")
     assert _answer(_use(desk, scene.device, mine, session, send)) == NOW
     holds = desk.world.rows(
-        "SELECT credential_id::text, owner_id::text, allow FROM hub.mailbox_confirm WHERE operation_id = %s"
-        " ORDER BY owner_id",
+        "SELECT subject, item_id, mailbox_id::text, confirm_by::text, allow FROM hub.vault_send"
+        " WHERE operation_id = %s",
         send,
     )
-    assert sorted(holds) == sorted([(mine, writer.id, True), (theirs, reader.id, False)])
+    expected = [("mailbox", None, mine, writer.id, True), ("mailbox", None, theirs, reader.id, False)]
+    assert sorted(holds) == sorted(expected)
+
+
+def test_held_mails_and_telegram_messages_share_one_hold_one_list_and_one_decision(desk: Desk) -> None:
+    """ADR-904 decision 8, one hold for both stages (`agent_hub.vault.hold`): a `mail.send` held for a mailbox's owner
+    and a `telegram.send` held for the user who switched a Telegram account item's confirmation on are listed together
+    by `GET /v1/me/vault-confirmations`, each naming its subject, and decided through the same
+    `PUT /v1/vault/items/{id}/confirmations/{operation}` - audited as `mail.confirm` or `vault.decision` - while the
+    rate bound of `telegram.send` counts only the item's own sends."""
+    writer = desk.scene.writer
+    tg = telegram_scene(desk)
+    own, session = tg.own, tg.session
+    assert telegram_send(writer, tg.item, True).status_code == 200
+    message = telegram_operation(desk, session)
+    assert telegram_use(desk, own.device, tg.item, session, message).json()["held_until"] is not None
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    mail = _operation(desk, session, "mail.send")
+    desk.hub.clock.advance(1)
+    assert _use(desk, own.device, mailbox, session, mail).json()["held_until"] is not None
+    assert [(item["operation_id"], item["subject"], item["item_id"]) for item in _listed(writer)] == [
+        (mail, "mailbox", mailbox),
+        (message, "vault_item", tg.item),
+    ]
+    # the subject of the path decides which rights are checked: a mailbox's hold is not decided as the item's
+    assert writer.browser.put(_decision(tg.item, mail), json={"allow": True}).status_code == 404
+    assert writer.browser.put(_decision(mailbox, message), json={"allow": True}).status_code == 404
+    assert writer.browser.put(_decision(mailbox, mail), json={"allow": True}).json()["confirmation"]["subject"] == (
+        "mailbox"
+    )
+    decided = writer.browser.put(_decision(tg.item, message), json={"allow": False}).json()["confirmation"]
+    assert (decided["subject"], decided["item_id"], decided["allow"]) == ("vault_item", tg.item, False)
+    assert _listed(writer) == []
+    assert _answer(_use(desk, own.device, mailbox, session, mail)) == NOW
+    assert telegram_use(desk, own.device, tg.item, session, message).json() == {
+        "error": "forbidden",
+        "detail": {"reason": "declined"},
+    }
+    assert [row[5] for row in desk.audit("mail.confirm")] == [{"operation_id": mail, "allow": True}]
+    assert [row[5] for row in desk.audit("vault.decision")] == [{"operation_id": message, "allow": False}]
+    # the rate bound of telegram.send counts the item's sends only, never a held mail
+    rows = desk.world.rows(
+        "SELECT subject, item_id::text, mailbox_id::text FROM hub.vault_send WHERE session_id = %s ORDER BY asked_at",
+        session,
+    )
+    assert rows == [("vault_item", tg.item, None), ("mailbox", None, mailbox)]
+
+
+def test_a_hold_names_exactly_one_subject(desk: Desk) -> None:
+    """The table refuses a hold without its subject's ID, with both IDs, of another subject and a mailbox's hold
+    without its user; the subject's ID is always the one that is set (migration `20261212090949_hold_subjects`)."""
+    tg = telegram_scene(desk)
+    operation = telegram_operation(desk, tg.session)
+    insert = (
+        "INSERT INTO hub.vault_send (operation_id, subject, item_id, mailbox_id, org_id, wg_id, task_id, session_id,"
+        " asked_at, confirm_by, until) SELECT o.id, %s, %s, %s, o.org_id, o.wg_id, o.task_id, o.session_id, now(), %s,"
+        " now() + interval '1 minute' FROM hub.operation o WHERE o.id = %s"
+    )
+    writer = desk.scene.writer.id
+    for subject, item, mailbox, confirm_by in (
+        ("mailbox", None, None, writer),
+        ("mailbox", tg.item, uuid7(), writer),
+        ("vault_item", None, uuid7(), writer),
+        ("mailbox", None, uuid7(), None),
+        ("credential", None, uuid7(), writer),
+    ):
+        with pytest.raises((psycopg.errors.CheckViolation, psycopg.errors.NotNullViolation)):
+            desk.fleet.execute(insert, subject, item, mailbox, confirm_by, operation)
+    # the insert of the previous hub release (S2b's, without a subject) still holds a send of its item
+    desk.fleet.execute(
+        "INSERT INTO hub.vault_send (operation_id, item_id, org_id, wg_id, task_id, session_id, asked_at)"
+        " SELECT o.id, %s, o.org_id, o.wg_id, o.task_id, o.session_id, now() FROM hub.operation o WHERE o.id = %s",
+        tg.item,
+        operation,
+    )
+    assert desk.world.rows(
+        "SELECT subject, subject_id::text, mailbox_id FROM hub.vault_send WHERE operation_id = %s", operation
+    ) == [("vault_item", tg.item, None)]

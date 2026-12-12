@@ -18,22 +18,6 @@
       "section": "4.8"
     },
     {
-      "method": "GET",
-      "path": "/v1/me/mailbox-confirmations",
-      "rights": [
-        "user"
-      ],
-      "section": "4.8"
-    },
-    {
-      "method": "PUT",
-      "path": "/v1/mailboxes/{id}/confirmations/{operation}",
-      "rights": [
-        "user"
-      ],
-      "section": "4.8"
-    },
-    {
       "method": "POST",
       "path": "/v1/device/mailboxes/{id}/write-use",
       "rights": [
