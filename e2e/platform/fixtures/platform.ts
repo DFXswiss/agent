@@ -181,10 +181,25 @@ export async function anonymous(
   );
 }
 
-/** Back to the home screen through the app's navigation (a reload would ask for the passkey again). */
+/**
+ * Opens "New task" of the page when it is closed: the start page and a workgroup's task page keep the composer behind
+ * that one control (calm pages, ADR-796; on the start page it stands open while the organization has no task yet).
+ * A page that shows its composer already, or has none, is left as it is.
+ */
+export async function openComposer(page: Page): Promise<void> {
+  const toggle = page.locator('[data-testid="home.new.toggle"], [data-testid="tasks.new.toggle"]').first();
+  if ((await toggle.count()) > 0 && (await toggle.getAttribute('aria-expanded')) === 'false') await toggle.click();
+}
+
+/**
+ * Back to the home screen through the app's navigation (a reload would ask for the passkey again), with its composer
+ * open (`openComposer`): the specs choose the workgroup and send their prompts from it.
+ */
 export async function home(page: Page): Promise<void> {
   await navTo(page, 'home');
   await expect(page).toHaveURL(ORG_PATH);
+  await expect(page.getByTestId('home.new.toggle')).toBeVisible({ timeout: 30_000 });
+  await openComposer(page);
 }
 
 /**
@@ -193,6 +208,7 @@ export async function home(page: Page): Promise<void> {
  * the specs read prompts, outputs and cards.
  */
 export async function sendPrompt(page: Page, prompt: string, tab: 'chat' | 'terminal' = 'chat'): Promise<string> {
+  await openComposer(page);
   await page.getByTestId('composer.prompt').fill(prompt);
   await page.getByTestId('composer.send').click();
   await expect(page).toHaveURL(TASK_PATH, { timeout: 30_000 });
