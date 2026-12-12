@@ -1,0 +1,247 @@
+"""U-HUB-workitems (ADR-906 section 2, "Concurrent writes"; work package WM-03): every writer takes the locks in the
+one order of `agent_hub.workitems.store.LOCK_ORDER` - the tree lock, the keys lock, then the base's order and the audit
+lock last - so no two writers of this release wait for each other in a circle; and a write that names no field of the
+hierarchy takes neither lock.
+
+Each race is deterministic: a third connection holds a lock (a task's row, the keys lock or the tree lock) in an open
+transaction; the writers are started in threads one after the other, and each is seen waiting for a lock before the
+next starts and before the third connection commits. Without the order (the keys lock taken by the insert's trigger
+after `append_events` holds the audit lock) these races end in a deadlock."""
+
+from __future__ import annotations
+
+import threading
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from typing import Any
+
+import httpx
+import psycopg
+import pytest
+
+from agent_hub.tasks import fields as task_fields_route
+from agent_hub.tasks import service
+from agent_hub.workitems import store
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import capture, fields, keys, refusal, start, stored, task_of, topic
+
+WAIT = 10.0
+
+
+def _waiting(desk: Desk) -> int:
+    """The connections of the test's database that wait for a lock (advisory, row or transaction)."""
+    with desk.hub.pool.connection() as connection:
+        found = connection.execute(
+            "SELECT count(*) FROM pg_stat_activity WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        ).fetchone()
+    return int(found[0]) if found else 0
+
+
+def _until_waiting(desk: Desk, count: int) -> None:
+    deadline = time.monotonic() + WAIT
+    while _waiting(desk) < count:
+        assert time.monotonic() < deadline, f"fewer than {count} writers waited for a lock"
+        time.sleep(0.02)
+
+
+class _Run:
+    """A writer in a thread; `result` is its answer (or the exception it raised)."""
+
+    def __init__(self, work: Callable[[], Any]) -> None:
+        self.result: Any = None
+        self.thread = threading.Thread(target=self._run, args=(work,))
+        self.thread.start()
+
+    def _run(self, work: Callable[[], Any]) -> None:
+        try:
+            self.result = work()
+        except BaseException as error:
+            self.result = error
+
+    def done(self) -> Any:
+        self.thread.join(WAIT * 3)
+        assert not self.thread.is_alive()
+        return self.result
+
+
+@contextmanager
+def _held(desk: Desk, sql: str, *params: object) -> Iterator[None]:
+    """A third connection that holds what `sql` locks until the block ends (then it commits)."""
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(sql, params)
+        yield
+
+
+def _create(desk: Desk, topic_id: str | None) -> Callable[[], httpx.Response]:
+    """`POST /v1/tasks` of a captured task with a topic: the task's ID is the answer's."""
+
+    def run() -> httpx.Response:
+        task, by = new_id(), desk.scene.writer
+        events = [desk.scene.wg_event(by, "task.meta", task=task, scope_id=desk.wg, wg=desk.wg)]
+        body: dict[str, Any] = {"task_id": task, "wg_id": desk.wg, "events": events}
+        if topic_id is not None:
+            body["topic_id"] = topic_id
+        return by.browser.post("/v1/tasks", json=body)
+
+    return run
+
+
+def _move_against_create(desk: Desk) -> tuple[str, str, httpx.Response, httpx.Response]:
+    """The reviewer's race: a third connection holds task X's row; thread A moves X to topic t1 (it takes the tree and
+    the keys lock and waits for X's row); thread B creates a task with topic t2 in the same organization (it waits for
+    the keys lock - before its audit lock); then the third connection commits. `(t1, t2, A's answer, B's answer)`."""
+    task, first, second = capture(desk), topic(desk), topic(desk)
+    with _held(desk, "SELECT 1 FROM hub.task WHERE id = %s FOR UPDATE", task):
+        move = _Run(lambda: fields(desk, task, {"topic_id": first}))
+        _until_waiting(desk, 1)
+        create = _Run(_create(desk, second))
+        _until_waiting(desk, 2)
+        time.sleep(0.2)
+    moved, created = move.done(), create.done()
+    assert isinstance(moved, httpx.Response)
+    assert isinstance(created, httpx.Response)
+    assert moved.status_code == 200, moved.text
+    assert created.status_code == 200, created.text
+    assert stored(desk, task)[4] == first
+    return first, second, moved, created
+
+
+def test_a_move_and_a_create_with_a_topic_never_deadlock(desk: Desk) -> None:
+    _first, second, _moved, created = _move_against_create(desk)
+    assert created.json()["task"]["topic_id"] == second
+
+
+@switched_off
+def test_switched_off_a_move_and_a_create_with_a_topic_never_deadlock(desk: Desk) -> None:
+    _first, second, _moved, created = _move_against_create(desk)
+    assert created.json()["task"]["topic_id"] == second
+
+
+def test_a_start_of_keys_and_a_create_with_a_topic_never_deadlock(desk: Desk) -> None:
+    """The start waits for the keys lock first, the create second (before its audit lock); the start then numbers
+    the topic and commits, and the create's task gets the next number from the trigger."""
+    subject = topic(desk)
+    with _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.KEY_LOCK, desk.org):
+        started = _Run(lambda: start(desk, subject))
+        _until_waiting(desk, 1)
+        create = _Run(_create(desk, subject))
+        _until_waiting(desk, 2)
+    answer, created = started.done(), create.done()
+    assert isinstance(answer, httpx.Response), answer
+    assert answer.status_code == 200, answer.text
+    assert isinstance(created, httpx.Response), created
+    assert created.status_code == 200, created.text
+    assert keys(desk, created.json()["task"]["task_id"]) == [(subject, 1, True)]
+
+
+def test_a_write_of_other_fields_waits_for_no_tree(desk: Desk) -> None:
+    """Status, urgency and assignee take neither lock: they return while another writer holds the tree lock; a request
+    that names a field of the hierarchy waits for it."""
+    task, subject = capture(desk), topic(desk)
+    with _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.TREE_LOCK, desk.wg):
+        plain = _Run(
+            lambda: [
+                fields(desk, task, {"urgency": "high"}),
+                fields(desk, task, {"assignee_id": desk.scene.writer.id}),
+                fields(desk, task, {"status": "inProgress"}),
+            ]
+        )
+        answers = plain.done()
+        assert [answer.status_code for answer in answers] == [200, 200, 200], [a.text for a in answers]
+        moved = _Run(lambda: fields(desk, task, {"topic_id": subject}))
+        _until_waiting(desk, 1)
+    answer = moved.done()
+    assert answer.status_code == 200, answer.text
+
+
+@switched_off
+def test_switched_off_only_a_topic_takes_the_locks(desk: Desk) -> None:
+    task, subject = capture(desk), topic(desk)
+    with _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.TREE_LOCK, desk.wg):
+        plain = _Run(lambda: fields(desk, task, {"urgency": "high"}))
+        assert plain.done().status_code == 200
+        moved = _Run(lambda: fields(desk, task, {"topic_id": subject}))
+        _until_waiting(desk, 1)
+    assert moved.done().status_code == 200
+
+
+def test_only_a_request_that_can_change_a_topic_takes_the_keys_lock(desk: Desk) -> None:
+    """A colour or a type takes the tree lock only; it returns while another writer holds the keys lock."""
+    epic, task = task_of(desk, "epic"), capture(desk)
+    with _held(desk, "SELECT pg_advisory_xact_lock(%s, hashtext(%s))", store.KEY_LOCK, desk.org):
+        answers = _Run(lambda: [fields(desk, epic, {"color": "red"}), fields(desk, task, {"issue_type": "bug"})])
+        assert [answer.status_code for answer in answers.done()] == [200, 200]
+
+
+# ------------------------------------------------------------------------------------------------ the order itself
+
+
+def _recorded(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """The order in which the paths take the steps of `LOCK_ORDER`: the tree and keys lock (`store`), the task's row
+    (`task_for_write`), `append_events` (the base's order, the audit lock at its end) and every audit row."""
+    order: list[str] = []
+
+    def spy(name: str, module: Any, attribute: str) -> None:
+        original = getattr(module, attribute)
+
+        def recorded(*args: Any, **kwargs: Any) -> Any:
+            order.append(name)
+            return original(*args, **kwargs)
+
+        monkeypatch.setattr(module, attribute, recorded)
+
+    spy("tree", store, "lock_tree")
+    spy("keys", store, "lock_keys")
+    spy("row", service, "task_for_write")
+    spy("events", service, "append_events")
+    spy("audit", service, "audit")
+    spy("audit", task_fields_route, "audit")
+    spy("audit", store, "_audit")
+    return order
+
+
+def _first(order: list[str], name: str) -> int:
+    return order.index(name) if name in order else len(order)
+
+
+def test_every_path_takes_the_locks_in_the_one_order(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
+    subject, task = topic(desk), capture(desk)
+    order = _recorded(monkeypatch)
+    assert _create(desk, subject)().status_code == 200
+    assert order.index("keys") < order.index("events") < order.index("audit")
+    assert "tree" not in order
+    order.clear()
+    assert fields(desk, task, {"topic_id": subject}).status_code == 200
+    assert order.index("tree") < order.index("keys") < order.index("row") < order.index("audit")
+    order.clear()
+    assert fields(desk, task, {"urgency": "high"}).status_code == 200
+    assert "tree" not in order
+    assert "keys" not in order
+    assert order.index("row") < order.index("audit")
+    order.clear()
+    assert start(desk, topic(desk)).status_code == 200
+    assert order.index("keys") < _first(order, "audit")
+    assert "tree" not in order
+    order.clear()
+    assert _create(desk, None)().status_code == 200
+    assert "tree" not in order
+    assert "keys" not in order
+
+
+def test_a_deadlock_of_a_start_or_a_create_beside_the_previous_code_is_a_conflict(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Possible only beside the previous hub code during a rollout: the start and the create with a topic answer `409
+    conflict` like the fields route, never a failure."""
+    subject = topic(desk)
+
+    def broken(*_args: Any) -> Any:
+        raise psycopg.errors.DeadlockDetected("deadlock")
+
+    monkeypatch.setattr(store, "lock_keys", broken)
+    conflict = (409, "conflict", {"reason": "hierarchy"})
+    assert refusal(start(desk, subject)) == conflict
+    assert refusal(_create(desk, subject)()) == conflict

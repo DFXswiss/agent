@@ -30,7 +30,7 @@ recommendation). Nothing is deleted: an own type is archived, a type a topic off
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterable, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -57,10 +57,36 @@ START_ITEMS_MAX = 2000
 CONFIG_LOCK = 742180906
 """The advisory lock per organization under which its configuration is counted (`agent_hub.workflows.store`)."""
 KEY_LOCK = 906002
-"""The advisory lock per organization of its keys, taken by every start and by the trigger `task_key_assign`."""
+"""The advisory lock per organization of its keys (see `LOCK_ORDER`)."""
 TREE_LOCK = 906003
-"""The advisory lock per workgroup of its trees, taken by the trigger `task_tree` for every change of a parent, a level
-or a topic, and by the fields route before the task's row (`lock_tree`)."""
+"""The advisory lock per workgroup of its trees (see `LOCK_ORDER`)."""
+HIERARCHY_FIELDS = frozenset({"parent_id", "issue_type", "type_id", "topic_id", "color"})
+"""The fields whose write fires the trigger `task_tree` (its `UPDATE OF` columns that a request can name; `wg_id` is
+never written): only a request that names one of them takes `TREE_LOCK`."""
+KEY_FIELDS = frozenset({"topic_id", "parent_id"})
+"""The fields whose write can give the task another topic - its own, or its parent's that a sub-task follows - and so
+end or assign a key (the trigger `task_key_assign`): only a request that names one of them takes `KEY_LOCK`."""
+LOCK_ORDER = """The one order of the locks of every writer of a task's hierarchy and keys (ADR-906 section 2,
+"Concurrent writes"); the routes, the triggers and the migration cite it here.
+
+1. `TREE_LOCK` of the task's workgroup - only for a write of a field of `HIERARCHY_FIELDS` (no insert of this release
+   names a parent, `lock_create`);
+2. `KEY_LOCK` of the task's organization - only for a write of a field of `KEY_FIELDS`, an insert with a topic, and a
+   start of keys;
+3. the base's own order of `agent_hub.events.store.append_events`: organization rows (`FOR SHARE`), the creation lock of
+   a task, `scope_head` rows; then the rows of tasks (`FOR UPDATE`, the task first, the sub-tasks the trigger
+   `task_subtask_topic` moves after it);
+4. the global audit lock (`agent_hub.audit.chain.AUDIT_LOCK`), always last: `append_audit` takes it for every audit row.
+
+A path takes 1 and 2 first in its transaction, before anything of 3 and 4: the fields route (`lock_fields`, before the
+task's row), the create of a task (`lock_create`, before `append_events`) and a start of keys (`lock_keys`, before its
+reads and its audit row). The triggers `task_tree` and `task_key_assign` take 1 and 2 as well, for every writer; for a
+path of this release they hold already (advisory locks are re-entrant), so the trigger takes nothing new after 3 or
+4. A write that names none of these fields, and an insert with neither topic nor parent (a captured task of a person
+request), takes neither lock. The writes of types and topic offers take only the configuration lock (`CONFIG_LOCK`)
+and the audit lock, never 1 or 2. So no two writers of this release wait for each other in a circle; the previous hub
+code, during a rollout or after a rollback, takes the trigger's locks after its audit row or its task's row, and a
+deadlock beside it is answered `409 conflict` (`concurrent`)."""
 _TYPE = "id, level, icon, color, created_by, created_at, archived_at"
 
 
@@ -411,11 +437,12 @@ def put_topic_types(
 
 @contextmanager
 def concurrent() -> Iterator[None]:
-    """The answer of a write of a task's fields that a concurrent writer made impossible, never a failure: a
-    deadlock or a serialization failure the database chose this transaction for (possible only beside a writer that
-    takes the locks in another order, such as the previous hub code), and the refusal of the trigger `task_tree`
-    (the guard of last resort), are `409 conflict` with `detail.reason` `hierarchy` - the transaction is rolled back,
-    and the request may be sent again."""
+    """The answer of a write of a task's hierarchy or keys that a concurrent writer made impossible, never a failure:
+    a deadlock or a serialization failure the database chose this transaction for (no two writers of this release
+    reach one, `LOCK_ORDER`; only the previous hub code during a rollout or after a rollback takes the triggers' locks
+    after its audit row or its task's row), and the refusal of the trigger `task_tree` (the guard of last resort), are
+    `409 conflict` with `detail.reason` `hierarchy` - the transaction is rolled back, and the request may be sent
+    again. Used by the fields route, the create of a task with a topic and a start of keys."""
     try:
         yield
     except (psycopg.errors.DeadlockDetected, psycopg.errors.SerializationFailure):
@@ -426,23 +453,39 @@ def concurrent() -> Iterator[None]:
         raise
 
 
-def lock_tree(connection: Connection, task: UUID, *, keys: bool) -> None:
-    """The locks a write of a task's fields takes before the task's row, in the order every other writer takes them
-    (ADR-906 section 2, "Concurrent writes"): the workgroup's lock of its trees (`TREE_LOCK`, which the trigger
-    `task_tree` takes for every change of a parent, a level or a topic), then - for a request that can move the task to
-    another topic (`keys`) - the organization's lock of its keys (`KEY_LOCK`, which the trigger `task_key_assign` and a
-    start of keys take). Under them the checks of the request read what every earlier change committed. An unknown task
-    takes none."""
+def lock_fields(connection: Connection, task: UUID, names: Iterable[str]) -> None:
+    """Steps 1 and 2 of `LOCK_ORDER` for a write of a task's fields, before the task's row: `TREE_LOCK` of its
+    workgroup when the request names a field of `HIERARCHY_FIELDS`, then `KEY_LOCK` of its organization when it names
+    one of `KEY_FIELDS`. Under them the checks of the request read what every earlier change committed. A request of
+    other fields (status, urgency, assignee, resolution, ...) takes neither and waits for no tree; an unknown task takes
+    none."""
+    named = set(names)
+    if not named & HIERARCHY_FIELDS:
+        return
     found = connection.execute("SELECT wg_id, org_id FROM hub.task WHERE id = %s", (task,)).fetchone()
     if found is None:
         return
-    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TREE_LOCK, str(found[0])))
-    if keys:
+    lock_tree(connection, found[0])
+    if named & KEY_FIELDS:
         lock_keys(connection, found[1])
 
 
+def lock_create(connection: Connection, org: UUID, topic: UUID | None) -> None:
+    """Step 2 of `LOCK_ORDER` for the insert of a task, before `append_events` takes the audit lock: `KEY_LOCK` for a
+    task with a topic (the trigger `task_key_assign` numbers it). No insert of this release names a parent
+    (`POST /v1/tasks` takes none; type and parent are set by the fields route, WM-18), so the trigger `task_tree` takes
+    no lock on an insert and step 1 is never needed here; a task without a topic takes no lock."""
+    if topic is not None:
+        lock_keys(connection, org)
+
+
+def lock_tree(connection: Connection, wg: UUID) -> None:
+    """The workgroup's lock of its trees (`TREE_LOCK`, step 1 of `LOCK_ORDER`), held to the end of the transaction."""
+    connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (TREE_LOCK, str(wg)))
+
+
 def lock_keys(connection: Connection, org: UUID) -> None:
-    """The organization's lock of its keys (`KEY_LOCK`), held to the end of the transaction."""
+    """The organization's lock of its keys (`KEY_LOCK`, step 2 of `LOCK_ORDER`), held to the end of the transaction."""
     connection.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (KEY_LOCK, str(org)))
 
 
@@ -469,7 +512,7 @@ def start_keys(
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
     if not topic_known(connection, org, topic):
         raise HubError("not_found")
-    lock_keys(connection, org)
+    lock_keys(connection, org)  # step 2 of `LOCK_ORDER`: before every read of tasks and before the audit row
     if topic_keys(connection, topic) is not None:
         raise HubError("conflict", detail={"reason": "started"})
     tasks = [task for task, _number in items]

@@ -355,8 +355,9 @@ def put_fields(
     effects = Effects()
     switches = context.config.features
     with trees.concurrent(), context.pool.connection() as connection, connection.transaction():
-        # the locks of the hierarchy and the keys before the task's row, in the order of every writer (ADR-906 §2)
-        trees.lock_tree(connection, task_id, keys=bool({"topic_id", "parent_id"} & set(changes)))
+        # steps 1 and 2 of `agent_hub.workitems.store.LOCK_ORDER`, before the task's row and the audit lock: only a
+        # request that names a field of the hierarchy or the keys takes them
+        trees.lock_fields(connection, task_id, changes)
         task = task_for_write(connection, user, task_id)
         before = watched.snapshot(connection, switches, task_id)
         on = switches.enabled(WORK_MANAGEMENT)

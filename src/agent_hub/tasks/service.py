@@ -61,6 +61,7 @@ live session `stopping` (the device gets `session.control {action:"stop"}`), a s
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, cast
@@ -423,7 +424,14 @@ def create_task(
     actor = Actor("user", user)
     switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
-    with context.pool.connection() as connection, connection.transaction():
+    from agent_hub.workitems import store as trees  # noqa: PLC0415 - the hierarchy's area imports this module
+
+    topic = fields_given.topic_id
+    with (
+        trees.concurrent() if topic is not None else nullcontext(),
+        context.pool.connection() as connection,
+        connection.transaction(),
+    ):
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
             check_event(event, f"/events/{position}", kind, task_id, wg_id)
@@ -442,6 +450,9 @@ def create_task(
                 connection, cast(UUID, rights.wg_org(connection, wg_id)), context.config.platform_root_key
             )
         org_id = cast(UUID, rights.wg_org(connection, wg_id))
+        # step 2 of `agent_hub.workitems.store.LOCK_ORDER` before `append_events` takes the audit lock: the insert's
+        # trigger `task_key_assign` takes `KEY_LOCK` for a task with a topic, which this transaction then holds
+        trees.lock_create(connection, org_id, topic)
         fields.check_assignee(connection, org_id, fields_given.assignee_id, "/assignee_id")
         fields.check_topic(connection, org_id, fields_given.topic_id, "/topic_id")
         pin, decision = _placed(

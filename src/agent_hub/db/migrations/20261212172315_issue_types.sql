@@ -21,11 +21,13 @@
 --   always under a parent, no level change that its children or its parent would not fit - and repairs what follows
 --   from it: a sub-task has the topic of its parent, a colour stays only on an epic; a change of a parent, a level or
 --   a topic first takes the workgroup's advisory lock of its trees (a tree lives in one workgroup), so concurrent
---   changes are judged one after the other against what the earlier one committed;
+--   changes are judged one after the other against what the earlier one committed (step 1 of the one lock order,
+--   `agent_hub.workitems.store.LOCK_ORDER`; the routes of this release hold it already);
 -- - `task_subtask_topic` (AFTER UPDATE OF topic_id) gives the sub-tasks of a moved task its topic;
 -- - `task_key_assign` (AFTER INSERT OR UPDATE OF topic_id) ends the open key of a task that leaves its topic and gives
 --   it the next number of a topic with keys, under the organization's lock of its keys, which every start of keys
---   takes first, so no task of a started topic is left without a key.
+--   takes first, so no task of a started topic is left without a key (step 2 of `LOCK_ORDER`; the fields route and
+--   the create of a task with a topic hold it already, before their audit row).
 -- The previous hub code writes none of the new columns; its inserts take the defaults and its topic moves are
 -- repaired by these triggers. Nothing is deleted (rule E-66): an own type is archived, a type a topic offers is
 -- hidden, a key is ended, and every overwritten value is kept in `hub.row_history`.

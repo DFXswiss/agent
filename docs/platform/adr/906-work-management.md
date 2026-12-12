@@ -321,21 +321,34 @@ the contract changes `contracts/changes/WM-03.md`).
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
   trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
   `cause` `parent_moved`) and sends its frame. Invariant 3 needs no exception.
-- **Concurrent writes.** A tree lives in one workgroup, so one advisory lock per workgroup (`TREE_LOCK` of
-  `agent_hub.workitems.store`) serializes every change of a parent, a level or a topic: the trigger `task_tree` takes it
-  for every writer before it reads the parent and the children, and the fields route takes it before the task's row
-  (`lock_tree`), and for a request that names `topic_id` or `parent_id` then the organization's lock of its keys - the
-  order the triggers take them in. So the route's checks (levels, children, the bound of children, the parent's topic)
-  and the trigger read what every earlier change committed, and two concurrent changes cannot together build a cycle, a
-  fourth level, a story under a story or a sub-task on another topic than its parent. A type change of a parent with
-  children, a parent's topic move with its sub-tasks and a re-parenting are changes of this kind; archiving an own type
-  and closing a task change no column the hierarchy judges. A deadlock or a serialization failure - possible only beside
-  a writer that takes the locks in another order, such as the previous hub code - and a refusal of the trigger after
-  the route's checks are answered `409 conflict`, `hierarchy` (`agent_hub.workitems.store.concurrent`). The tests make
-  each race deterministic: the first writer holds the lock in an open transaction, the second - a statement on another
-  connection, or a request of the route - is started and seen waiting for the advisory lock before the first commits
+- **Concurrent writes.** One lock order for every writer, written once in `agent_hub.workitems.store.LOCK_ORDER` and
+  cited by the routes, the triggers and the migration: (1) the workgroup's lock of its trees (`TREE_LOCK`; a tree lives
+  in one workgroup), (2) the organization's lock of its keys (`KEY_LOCK`), (3) the base's order of
+  `agent_hub.events.store.append_events` (organization rows, the creation lock of a task, `scope_head` rows) and the
+  rows of tasks, (4) the global audit lock, always last. The trigger `task_tree` takes (1) for every change of a parent,
+  a level or a topic, the trigger `task_key_assign` (2) for every insert with a topic and every topic change - for every
+  writer. The paths of this release take them first, so the triggers find them held: the fields route before the
+  task's row (`lock_fields`) - (1) only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or
+  `color` (the columns of `task_tree`), (2) only for one that names `topic_id` or `parent_id` (a sub-task follows its
+  parent's topic); the create of a task with a topic (2) before `append_events` (`lock_create`; no insert names a
+  parent, WM-18); a start of keys (2) before its reads and its audit row. A captured task of a person request has
+  neither topic nor parent and takes neither; the writes of types and offers take only the configuration lock and the
+  audit lock. A write of other fields (status, urgency, assignee, resolution) takes neither lock and waits for no tree.
+  So the route's checks (levels, children, the bound of children, the parent's topic) and the trigger read what every
+  earlier change committed, two concurrent changes cannot together build a cycle, a fourth level, a story under a story
+  or a sub-task on another topic than its parent, and no two writers of this release wait for each other in a circle.
+  A deadlock or a serialization failure - possible only beside the previous hub code during a rollout or after a
+  rollback, which takes the triggers' locks after its audit row or its task's row - and a refusal of the trigger after
+  the route's checks are answered `409 conflict`, `hierarchy` (`agent_hub.workitems.store.concurrent`), by the fields
+  route, the create with a topic and the start of keys. What serializes, in both switch states: the hierarchy requests
+  of one workgroup among themselves; requests naming `topic_id` or `parent_id`, creates with a topic and starts of keys
+  of one organization among themselves (switched off only `topic_id` exists of these). The tests make each race
+  deterministic: the first writer holds a lock in an open transaction, the second - a statement on another connection,
+  or a request of a route - is started and seen waiting before the first commits
   (`tests/platform/hub/workitems/test_concurrency.py`: a cycle, a fourth level in both orders, a story under a story, a
-  sub-task's topic, the bound of children, and the answer to a deadlock and to the trigger's refusal).
+  sub-task's topic, the bound of children, a start of keys against a move and against a create, a move against a create
+  with a topic in both switch states, a plain write beside a held tree lock, the order of the locks of each path, and
+  the answer to a deadlock and to the trigger's refusal).
 - **Switched off,** the integrity of a tree stays on (invariant 10): the route refuses to move a sub-task made while
   the feature was on to another topic (`409`, `hierarchy`), as it does while on, instead of answering and auditing a
   move the trigger would not store (invariant 5); a parent's move takes its sub-tasks along and audits each as stored.

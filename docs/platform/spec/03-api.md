@@ -1107,15 +1107,25 @@ inProgress, completed}`, the hub's count of the task's children. The children ar
 (`{started_by, started_at, adopted}|null`). The condition `children_done` (every child completed) joins the condition
 catalog of §4.6.7.
 
-**Concurrent writes.** Every change of a parent, a level or a topic of a task takes the workgroup's advisory lock of its
-trees (a tree lives in one workgroup): the trigger `task_tree` for every writer, and the fields route before the task's
-row, then - for a request that names `topic_id` or `parent_id` - the organization's lock of its keys, so its checks
-(levels, children, the bound of children, the parent's topic) read what every earlier change committed. Two concurrent
-changes are judged one after the other: no cycle, fourth level, story under a story or sub-task on another topic than
-its parent can come of them. Where the database still ends a transaction for a deadlock or a serialization failure
-(only beside a writer that takes the locks in another order, such as the previous hub code), and where the trigger
-refuses what the route's check missed, the route answers `409 conflict` with `detail.reason` `hierarchy`, never a
-failure; the request may be sent again. **Switched off**, a sub-task (made while the feature was on) keeps its parent's
+**Concurrent writes.** Every writer takes the locks in one order (`agent_hub.workitems.store.LOCK_ORDER`): the
+workgroup's advisory lock of its trees, then the organization's lock of its keys, then the base's order of
+`append_events` and the rows of tasks, and the global audit lock last. The trigger `task_tree` takes the tree lock for
+every change of a parent, a level or a topic, the trigger `task_key_assign` the keys lock for every insert with a topic
+and every topic change; the routes take them first: `PUT /v1/tasks/{task}/fields` before the task's row - the tree
+lock only for a request that names `parent_id`, `issue_type`, `type_id`, `topic_id` or `color`, the keys lock only for
+one that names `topic_id` or `parent_id`; `POST /v1/tasks` with a `topic_id` the keys lock before its events and its
+audit row; a start of keys the keys lock before its reads. Every other write of a task's fields (status, urgency,
+assignee, resolution, ...) takes neither and waits for no tree. So the checks of a hierarchy request (levels, children,
+the bound of children, the parent's topic) read what every earlier change committed, two such changes are judged one
+after the other - no cycle, fourth level, story under a story or sub-task on another topic than its parent can come of
+them - and no two writers of this release wait for each other in a circle. Where the database still ends a transaction
+for a deadlock or a serialization failure (only beside the previous hub code during a rollout or after a rollback,
+which takes the triggers' locks after its audit row or its task's row), and where the trigger refuses what the route's
+check missed, the fields route, the create of a task with a topic and the start of keys answer `409 conflict` with
+`detail.reason` `hierarchy`, never a failure; the request may be sent again. What serializes: hierarchy requests of
+one workgroup among themselves; requests with `topic_id` or `parent_id`, creates with a topic and starts of keys of
+one organization among themselves - in both switch states (switched off only `topic_id` of the fields route and of a
+create exists of these). **Switched off**, a sub-task (made while the feature was on) keeps its parent's
 topic: `topic_id` for it is refused with that same `409` (integrity stays on, invariant 10, and no request is answered
 or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
 and a parent's move takes its sub-tasks along, each audited with `cause` `parent_moved`.

@@ -112,6 +112,12 @@ def _write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any,
         return work(connection, *args, now=context.clock(), **options)
 
 
+def _keys_write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
+    """A write that takes `KEY_LOCK` (`store.LOCK_ORDER`): a deadlock beside the previous hub code is `409 conflict`."""
+    with store.concurrent():
+        return _write(context, work, *args, **options)
+
+
 def _user(principal: Any) -> UUID:
     return cast(UUID, principal.principal_id)
 
@@ -203,7 +209,7 @@ async def start_keys(
 ) -> dict[str, Any]:
     items = [(_body_id(item.task_id, f"/items/{index}/task_id"), item.number) for index, item in enumerate(body.items)]
     return await asyncio.to_thread(
-        _write, context, store.start_keys, _user(principal), path_id(org), path_id(topic), items=items
+        _keys_write, context, store.start_keys, _user(principal), path_id(org), path_id(topic), items=items
     )
 
 
