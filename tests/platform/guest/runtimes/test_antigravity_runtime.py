@@ -227,6 +227,15 @@ def test_start_fails_without_a_session_id_and_prompt_or_interrupt_need_a_started
     assert model.value.code == "model_not_allowed"
 
 
+@pytest.mark.parametrize("access", ["subscription", "platform"])
+def test_only_the_api_key_mode_starts_and_nothing_is_sent_otherwise(access: str) -> None:
+    transport = Scripted()
+    with pytest.raises(rt.RuntimeFailure) as error:
+        runtime(transport, access=access).start()
+    assert (error.value.code, error.value.detail) == ("combination_unavailable", "relay")
+    assert transport.sent == []
+
+
 def test_a_failing_setup_call_is_agent_start_failed() -> None:
     transport = Scripted({"id": 1, "error": {"code": -1}})
     with pytest.raises(rt.RuntimeFailure) as error:

@@ -1,13 +1,14 @@
 """The agent program of a start (``agent_program``, ADR-1027): a session runs exactly its program or fails visibly.
 
-Every guest of this stand lacks the boot key of P3, so a start of a relay-only program is ``409
-combination_unavailable`` with cause ``relay``; with an opener in place it is still ``device_runtime`` until the session
-manager drives that program. Nothing is created and the first program never runs instead (no fallback).
+Without the relay upstream of #1030, and always with access kind ``subscription`` (owner point ADR-1027 section 12 b
+and c), a start of a relay-only program is ``409 combination_unavailable`` with cause ``relay``; with the relay it is
+``device_runtime`` until the session manager drives that program. Nothing is created and the first program never runs
+instead (no fallback).
 """
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from typing import Any
 
 import pytest
 
@@ -17,21 +18,17 @@ from agent_guest.schema import SchemaSet
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, request
 
-
-class Opener:
-    def open(self, sealed: str, session_id: str) -> str:
-        return "grant-token-for-tests-0123456789"
+PROGRAMS = ["codex-app-server", "antigravity-cli"]
 
 
-@pytest.fixture(autouse=True)
-def no_opener() -> Iterator[None]:
-    relay.install_opener(None)
-    yield
-    relay.install_opener(None)
+def started(program: str, access: str = "api_key") -> dict[str, Any]:
+    body = {**request(), "agent_program": program}
+    body["model"] = {**body["model"], "access": access, "env": {}}
+    return body
 
 
-@pytest.mark.parametrize("program", ["codex-app-server", "antigravity-cli"])
-def test_a_relay_only_program_without_the_boot_key_is_combination_unavailable_relay(
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_relay_only_program_without_the_relay_is_combination_unavailable_relay(
     *,
     manager: sessions.SessionManager,
     control_client: ControlClient,
@@ -40,7 +37,7 @@ def test_a_relay_only_program_without_the_boot_key_is_combination_unavailable_re
     fake_system: FakeSystem,
     program: str,
 ) -> None:
-    body = {**request(), "agent_program": program}
+    body = started(program)
     assert schemas.errors("guest/sessions-create.request.json", body) == []
     reply = control_client.request("POST", "/v1/sessions", body)
     assert reply.status == 409
@@ -50,13 +47,18 @@ def test_a_relay_only_program_without_the_boot_key_is_combination_unavailable_re
     assert fake_system.stopped == []
 
 
-@pytest.mark.parametrize("program", ["codex-app-server", "antigravity-cli"])
-def test_with_an_opener_the_program_still_needs_its_runtime(
-    manager: sessions.SessionManager, control_client: ControlClient, program: str
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_with_the_relay_a_subscription_stays_relay_and_a_key_needs_the_runtime(
+    manager: sessions.SessionManager,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+    program: str,
 ) -> None:
-    relay.install_opener(Opener())
-    reply = control_client.request("POST", "/v1/sessions", {**request(), "agent_program": program})
-    assert (reply.status, reply.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}})
+    monkeypatch.setattr(relay, "relay_upstream", lambda: True)
+    login = control_client.request("POST", "/v1/sessions", started(program, "subscription"))
+    assert (login.status, login.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "relay"}})
+    key = control_client.request("POST", "/v1/sessions", started(program))
+    assert (key.status, key.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "device_runtime"}})
 
 
 def test_the_first_program_runs_named_or_absent(manager: sessions.SessionManager, control_client: ControlClient) -> None:
@@ -67,10 +69,10 @@ def test_the_first_program_runs_named_or_absent(manager: sessions.SessionManager
 
 @pytest.mark.parametrize("program", ["codex", "gemini", "Claude-Code"])
 def test_an_unknown_program_is_refused(
-    manager: sessions.SessionManager, control_client: ControlClient, schemas: SchemaSet, program: str
+    manager: sessions.SessionManager, control_client: ControlClient, program: str
 ) -> None:
     reply = control_client.request("POST", "/v1/sessions", {**request(), "agent_program": program})
     assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
     with pytest.raises(sessions.SessionError) as error:
-        sessions.program_check({"agent_program": program})
+        sessions.program_check({**request(), "agent_program": program})
     assert (error.value.code, error.value.cause) == ("request_invalid", None)

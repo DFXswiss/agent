@@ -22,7 +22,8 @@ from collections.abc import Callable
 from agent_guest.apisock import ApiSockError
 from agent_guest.fault import guard_suppressed
 from agent_guest.gateway import Gateway, anthropic_error, gateway_for
-from agent_guest.relay_gateway import OPENAI_PATH, RelayGateway, relay_error, relay_gateway_for
+from agent_guest import relay_gateway
+from agent_guest.relay_gateway import relay_error
 from agent_guest.routing import Request, Response, Route, json_response
 from agent_guest.server import ApiContext
 
@@ -63,10 +64,6 @@ def unknown(context: ApiContext, request: Request) -> Response:
     return _guarded(lambda: gateway.unknown(request))
 
 
-def _relay_gateway(context: ApiContext) -> RelayGateway:
-    return relay_gateway_for(context.control, context.config.peer_table, fail_open=guard_suppressed(context.config))
-
-
 def _relayed(work: Callable[[], Response]) -> Response:
     """The control process unreachable on a relay route: ``503`` in the relay routes' error shape."""
     try:
@@ -76,13 +73,13 @@ def _relayed(work: Callable[[], Response]) -> Response:
 
 
 def openai_responses(context: ApiContext, request: Request) -> Response:
-    gateway = _relay_gateway(context)
-    return _relayed(lambda: gateway.forward(request, "openai", OPENAI_PATH))
+    table = context.config.peer_table
+    return _relayed(lambda: relay_gateway.forward(context.control, table, request, "openai", "/v1/responses"))
 
 
 def google_models(context: ApiContext, request: Request) -> Response:
-    gateway = _relay_gateway(context)
-    return _relayed(lambda: gateway.forward(request, "google", "/" + request.params["rest"]))
+    table, path = context.config.peer_table, "/" + request.params["rest"]
+    return _relayed(lambda: relay_gateway.forward(context.control, table, request, "google", path))
 
 
 ROUTES = [

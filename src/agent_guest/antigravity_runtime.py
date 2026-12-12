@@ -8,12 +8,15 @@ pipe mode instead of a terminal pane.
 
 Model access (ADR-538 section 3, ADR-1027): the program runs in its API-key mode (settings ``modelProvider`` ``gemini``)
 with ``GOOGLE_GEMINI_BASE_URL`` pointed at the guest gateway's ``/model/google`` and the **session token** as
-``GEMINI_API_KEY`` (sent as ``x-goog-api-key``); the gateway's upstream for this family is the central model relay only
-(``relay.py``). No provider key and no login of the person ever reaches the VM: a sign-in of the program's own is never
+``GEMINI_API_KEY`` (sent as ``x-goog-api-key``); the gateway checks the ``gemini`` wire (``wires.py``) and its only
+upstream for this family is the central model relay of pull request #1030 (``relay_gateway.py``). No provider key and no login of the person ever reaches the VM: a sign-in of the program's own is never
 offered (``--login`` is not on the command line, the settings disable it), and the session's home has no cached login.
 
 What the runtime does (every message goes through ``Transport``):
 
+0. Only access kind ``api_key`` starts: only the program's API-key mode can be pointed at the gateway, and a Google
+   login's token must never reach the VM (owner point ADR-1027 section 12 a and b); any other access kind is
+   ``combination_unavailable`` detail ``relay`` before the program is asked anything.
 1. ``initialize`` with ``protocolVersion`` 1 and no client capability (no file system, no terminal: the program gets
    nothing from the client it could not do in its own sandbox); another protocol version fails the start.
 2. ``session/new`` with the workspace as ``cwd`` and the platform's MCP server (``http``, the session token as bearer),
@@ -69,11 +72,13 @@ gateway, no slash commands, no self-update (the pin of ``images/versions.json`` 
 
 
 class RuntimeFailure(Exception):
-    """The program cannot run this session; ``code`` is the session failure reason."""
+    """The program cannot run this session; ``code`` is the session failure reason (``detail`` for
+    ``combination_unavailable``)."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, detail: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.detail = detail
 
 
 class Transport(Protocol):
@@ -128,6 +133,8 @@ class AcpRuntime:
     token: str
     model_id: str
     sink: Callable[[str, dict[str, Any]], None] = lambda kind, body: None
+    access: str = "api_key"
+    """The session's access kind: only ``api_key`` runs (module docstring, step 0)."""
     timeout: float = 120.0
     conversation: str | None = None
     session_id: str | None = field(default=None, init=False)
@@ -141,7 +148,9 @@ class AcpRuntime:
     # ------------------------------------------------------------------------------------------------ start
 
     def start(self) -> str:
-        """Steps 1-3 of the module docstring; the ACP session ID. ``RuntimeFailure`` when the program cannot run it."""
+        """Steps 0-3 of the module docstring; the ACP session ID. ``RuntimeFailure`` when the program cannot run it."""
+        if self.access != "api_key":
+            raise RuntimeFailure("combination_unavailable", "relay")
         model, _ = split_model(self.model_id)
         answer = self._call(
             "initialize",

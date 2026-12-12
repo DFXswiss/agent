@@ -1605,16 +1605,15 @@ class SessionManager:
 def program_check(data: Mapping[str, Any]) -> relay.Program:
     """The agent program of a start request (``agent_program``, absent: the first program; ADR-1027). A start runs
     exactly this program or is refused - never another one: an unknown name is ``request_invalid``; a relay-only
-    program without the boot key of P3 (``relay.opener``) is ``combination_unavailable`` with cause ``relay``, so the
-    session fails visibly instead of running without its model access; and until the session manager drives the
-    further programs (their runtimes are ``codex_runtime.py`` and ``antigravity_runtime.py``) such a start is
-    ``combination_unavailable`` with cause ``device_runtime``."""
+    program with access kind ``subscription``, or while the gateway has no relay upstream (``relay.access_check``), is
+    ``combination_unavailable`` with cause ``relay``, so the session fails visibly instead of running without its
+    model access; and until the session manager drives the further programs (``antigravity_runtime.py`` and the
+    runtime carried over from #431) such a start is ``combination_unavailable`` with cause ``device_runtime``."""
     try:
         program = relay.program_of(data.get("agent_program"))
-    except relay.RelayError:
-        raise SessionError("request_invalid") from None
-    if program.relay_only and relay.opener() is None:
-        raise SessionError(relay.UNAVAILABLE, relay.DETAIL_RELAY)
+        relay.access_check(program, data["model"]["access"])
+    except relay.RelayError as error:
+        raise SessionError(error.code, error.detail) from None
     if program.relay_only:
         raise SessionError(relay.UNAVAILABLE, relay.DETAIL_DEVICE_RUNTIME)
     return program
