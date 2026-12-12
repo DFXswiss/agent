@@ -1410,6 +1410,119 @@ describe('the dashboard of ADR-455', () => {
     ]);
   });
 
+  it('keeps the labels, "Only not unique" and the column filters with closed values in the address', async () => {
+    const { t } = await world();
+    const RICH = '0190f000-0000-7000-8000-0000000000de';
+    const FLAG = '0190f000-0000-7000-8000-0000000000f3';
+    const SIZE = '0190f000-0000-7000-8000-0000000000f4';
+    const SMALL = '5ad71f3e-b844-7b28-850b-38dbcd6bc028';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'topic.fields', ref: TOPIC },
+        {
+          fields: [
+            { id: FIELD, name: 'Key', type: 'text' },
+            { id: FLAG, name: 'Flag', type: 'bool' },
+            { id: SIZE, name: 'Size', type: 'single', options: [{ id: SMALL, label: 'Small' }] },
+          ],
+        },
+      ),
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: RICH },
+        {
+          name: 'Rich',
+          shared: false,
+          mode: 'list',
+          filters: {
+            topic: TOPIC,
+            labels: [LABEL],
+            not_unique: true,
+            number: { min: 1, max: 5 },
+            fields: { [FIELD]: { text: 'sec-' }, [FLAG]: { bool: 'no' }, [SIZE]: { options: [SMALL] } },
+          },
+          columns: [],
+          sort: { column: 'activity', direction: 'desc' },
+        },
+      ),
+    ]);
+    const query = (router: ReturnType<typeof mount>) =>
+      Object.fromEntries(new URLSearchParams(router.state.location.search));
+    const chipKeys = () => screen.queryAllByTestId('tasks.active-filters.item').map((node) => node.dataset.key);
+    const chip = (key: string) =>
+      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === key)!;
+    const closed = {
+      topic: TOPIC,
+      labels: LABEL,
+      not_unique: '1',
+      'f.number': '1..5',
+      [`f.${fieldColumn(FLAG)}`]: 'no',
+      [`f.${fieldColumn(SIZE)}`]: SMALL,
+    };
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(RICH);
+    // every filter with closed values is a parameter of the query: the labels and "Only not unique", and one
+    // parameter per column – a range, yes / no, the chosen options by their IDs
+    expect(query(router)).toEqual({ filters: '1', ...closed, view: RICH });
+    // the text filter of a column is sealed content: it applies, and never stands in the address
+    expect(chipKeys()).toEqual([
+      'topic',
+      'labels',
+      fieldColumn(FLAG),
+      fieldColumn(SIZE),
+      'number',
+      fieldColumn(FIELD),
+      'notUnique',
+    ]);
+    expect(chip(fieldColumn(FIELD))).toHaveTextContent('Key: “sec-”');
+    expect(`${router.state.location.search}${router.state.location.hash}`).not.toContain('sec-');
+    // a removed chip removes its parameter
+    fireEvent.click(chip(fieldColumn(FLAG)));
+    expect(query(router)).toEqual({ filters: '1', ...closed, [`f.${fieldColumn(FLAG)}`]: undefined, view: RICH });
+    expect(chipKeys()).not.toContain(fieldColumn(FLAG));
+    // a reload restores the list from its address: the filters as they were left, not the view's again
+    const { filters: _open, ...kept } = query(router);
+    cleanup();
+    const again = mount(t, `?${new URLSearchParams(kept).toString()}`);
+    await waitFor(() =>
+      expect(chipKeys()).toEqual(['topic', 'labels', fieldColumn(SIZE), 'number', fieldColumn(FIELD), 'notUnique']),
+    );
+    expect(chip('number')).toHaveTextContent('1 – 5');
+    expect(chip(fieldColumn(SIZE))).toHaveTextContent('Size: 1 chosen');
+    expect(chip('labels')).toHaveTextContent('1 chosen');
+    // each chip removes its parameter; the text filter of the page's state goes without a change of the address
+    fireEvent.click(chip('labels'));
+    expect(query(again)).not.toHaveProperty('labels');
+    fireEvent.click(chip('notUnique'));
+    expect(query(again)).not.toHaveProperty('not_unique');
+    fireEvent.click(chip('number'));
+    expect(query(again)).not.toHaveProperty('f.number');
+    const before = again.state.location.search;
+    fireEvent.click(chip(fieldColumn(FIELD)));
+    expect(again.state.location.search).toBe(before);
+    expect(chipKeys()).toEqual(['topic', fieldColumn(SIZE)]);
+    // "Reset" clears the column filters of the address with every other filter
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(query(again)).toEqual({ view: RICH, filters: '1' });
+    expect(chipKeys()).toEqual([]);
+    cleanup();
+    // an address that names the view alone takes the view's filters, the ones of its columns too
+    const linked = mount(t, `?view=${RICH}`);
+    await waitFor(() => expect(query(linked)).toEqual({ view: RICH, filters: '1', ...closed }));
+    expect(chipKeys()).toContain(fieldColumn(FIELD));
+    cleanup();
+    // values that are no closed values of a column filter nothing
+    mount(
+      t,
+      `?f.number=one..two&f.title=x&f.${fieldColumn(FLAG)}=maybe&f.created=2026-13-99..&labels=${LABEL}&not_unique=yes`,
+    );
+    await waitFor(() => expect(chipKeys()).toEqual(['labels']));
+  });
+
   it('applies no view for an address that names none of the views read', async () => {
     const { t } = await world();
     const UNKNOWN = '0190f000-0000-7000-8000-0000000000d9';

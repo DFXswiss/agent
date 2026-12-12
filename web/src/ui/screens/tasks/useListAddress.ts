@@ -2,15 +2,19 @@
 // own key in the query, the order as `?sort=`, the search text in the fragment (`#q=`, which a browser never sends:
 // D-796-4) – the parts of the address `core/calm/query.ts` computes, as the sub-page shell reads and writes them
 // (`ui/calm/useQuery.ts`). The shell writes one key per change; a task list also writes several at once (a saved view
-// applied, "Reset", the ticket filters), so it has this writer of its own. Free texts that are sealed content (the
-// GitHub organisation and repository, the text filters of the table's columns) never stand in the address: they stay
-// in the page's state.
+// applied, "Reset", the ticket filters), so it has this writer of its own. The table's column filters with closed
+// values stand in the query as well, one parameter per column (`f.<column>`, `columnParam`). Free texts that are
+// sealed content (the GitHub organisation and repository, the text filters of the table's columns) never stand in the
+// address: they stay in the page's state.
 import { useCallback, useMemo, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { readAddress, SORT_KEY, withAddress } from '../../../core/calm/query';
+import { isUuid7 } from '../../../core/encoding/ids';
 import { COARSE, ORDERS, type Order, OVERVIEWS } from '../../../core/tasks/filters';
 import { TASK_STATES } from '../../../core/tasks/countdown';
+import { checkRange, type ColumnFilter, fieldOf } from '../../../core/tasks/table';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
+import { RANGE_COLUMNS } from '../../../core/tasks/views';
 import type { TicketFilterValues } from './TicketFilters';
 
 /** Changes of the address: null or '' removes a key, every key not named stays. */
@@ -76,6 +80,96 @@ export const ticketChanges = (tickets: TicketFilterValues): AddressChanges => ({
  *  leaves the address as it is). */
 export const ticketsDiffer = (values: Readonly<Record<string, string>>, tickets: TicketFilterValues): boolean =>
   TICKET_KEYS.some((key) => tickets[key] !== values[key]);
+
+/** The keys of the chosen labels (IDs, separated by commas) and of "Only not unique". */
+export const LABELS = 'labels';
+export const NOT_UNIQUE = 'not_unique';
+/** The prefix of the key of a column filter of the table: `f.<column>`, one parameter per column. */
+export const COLUMN_PREFIX = 'f.';
+const RANGE_MARK = '..';
+const BOOLS: readonly string[] = ['yes', 'no', 'empty'];
+
+/**
+ * The value of a column filter of the table in the address, or null for one that stays in the page's state. A filter
+ * with closed values goes into the address: chosen options (their IDs, separated by commas), a range whose bounds
+ * are valid (`<min>..<max>`: whole numbers or days `YYYY-MM-DD`, an open side empty) and yes / no / empty. A text
+ * filter is sealed content, and a range with a bound that is not valid yet is text a person is still typing: neither
+ * ever stands in the address.
+ */
+export function columnParam(filter: ColumnFilter): string | null {
+  switch (filter.kind) {
+    case 'options':
+      return filter.values.length > 0 && filter.values.every(isUuid7) ? filter.values.join(',') : null;
+    case 'range': {
+      const { bounds } = checkRange(filter);
+      return bounds === null ? null : `${bounds[0]}${RANGE_MARK}${bounds[1]}`;
+    }
+    case 'bool':
+      return filter.value;
+    default:
+      return null;
+  }
+}
+
+/** The column filter the address names for `column` with `value` (`columnParam`'s inverse); null for anything else –
+ *  an address may carry anything, and only closed values of a column that can hold them become a filter. */
+export function columnFilterOf(column: string, value: string): ColumnFilter | null {
+  const field = isUuid7(fieldOf(column));
+  if (!field && !RANGE_COLUMNS.has(column)) return null;
+  if (field && BOOLS.includes(value)) return { column, kind: 'bool', value: value as 'yes' | 'no' | 'empty' };
+  const mark = value.indexOf(RANGE_MARK);
+  if (mark >= 0) {
+    const range = {
+      column,
+      kind: 'range',
+      min: value.slice(0, mark),
+      max: value.slice(mark + RANGE_MARK.length),
+    } as const;
+    return checkRange(range).bounds === null ? null : range;
+  }
+  const values = value.split(',');
+  return field && values.every(isUuid7) ? { column, kind: 'options', values } : null;
+}
+
+/** The column filters among the values of an address (the keys `f.<column>`), in the order of the address. */
+export const columnFiltersOf = (values: Readonly<Record<string, string>>): ColumnFilter[] =>
+  Object.entries(values).flatMap(([key, value]) =>
+    key.startsWith(COLUMN_PREFIX) ? (columnFilterOf(key.slice(COLUMN_PREFIX.length), value) ?? []) : [],
+  );
+
+/**
+ * The filters of the table as changes of the address `values`: "Only not unique", every column filter with closed
+ * values under its key, and every other column key of the address removed (its filter was cleared, or became text).
+ */
+export function tableChanges(
+  values: Readonly<Record<string, string>>,
+  filters: readonly ColumnFilter[],
+  notUnique: boolean,
+): AddressChanges {
+  const cleared = Object.keys(values).filter((key) => key.startsWith(COLUMN_PREFIX));
+  const set = filters.flatMap((filter): [string, string][] => {
+    const value = columnParam(filter);
+    return value === null ? [] : [[`${COLUMN_PREFIX}${filter.column}`, value]];
+  });
+  return {
+    [NOT_UNIQUE]: notUnique ? YES : null,
+    ...Object.fromEntries(cleared.map((key) => [key, null])),
+    ...Object.fromEntries(set),
+  };
+}
+
+/** Whether `changes` would change the address that holds `values`. */
+export const changesAddress = (values: Readonly<Record<string, string>>, changes: AddressChanges): boolean =>
+  Object.entries(changes).some(([key, value]) => (value ?? '') !== (values[key] ?? ''));
+
+/** The column filters the query of the address carries: every key `f.<column>` with its value. */
+export function useColumnParams(): Readonly<Record<string, string>> {
+  const { search } = useLocation();
+  return useMemo(
+    () => Object.fromEntries([...new URLSearchParams(search)].filter(([key]) => key.startsWith(COLUMN_PREFIX))),
+    [search],
+  );
+}
 
 /** The sealed free texts of the ticket filters, kept in the page's state. */
 export type GithubFilters = Pick<TicketFilterValues, 'githubOrg' | 'githubRepo'>;

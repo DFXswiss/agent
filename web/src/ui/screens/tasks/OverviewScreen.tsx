@@ -16,8 +16,10 @@
 // to the same view: every filter with closed values or IDs under its own key in the query (`state`, `status`,
 // `urgency`, `overview`, `assignee`, `topic`, `mine`, `open`, `org`, `wg`, the order as `sort`, the opened capture
 // form as `capture`, the saved view as `view`), the search text in the fragment (`#q=`, which a browser never sends:
-// D-796-4). The sealed free texts – the GitHub organisation and repository and the filters of the table's columns –
-// and the labels, the mode and the columns stay in the page's state.
+// D-796-4), and also the labels (`labels`), "Only not unique" (`not_unique`) and the table's column filters with
+// closed values (`f.<column>`: chosen options, valid ranges, yes / no / empty). The sealed free texts – the GitHub
+// organisation and repository and the text filters of the table's columns –, a range a person is still typing, the
+// mode, the columns and the grouping stay in the page's state.
 // The situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows
 // exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
 // workgroups, paged by the hub), and the other filters give way to it.
@@ -74,8 +76,13 @@ import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import {
   ASSIGNEE,
+  changesAddress,
+  columnFiltersOf,
+  columnParam,
   idsOf,
+  LABELS,
   NO,
+  NOT_UNIQUE,
   NO_GITHUB,
   orderOf,
   OVERVIEW,
@@ -83,9 +90,11 @@ import {
   stateOf,
   STATUS,
   ticketChanges,
+  tableChanges,
   TOPIC,
   URGENCY,
   useAddressTickets,
+  useColumnParams,
   useListAddress,
   YES,
 } from './useListAddress';
@@ -116,7 +125,21 @@ const CAPTURE = 'capture';
 const VIEW = 'view';
 const GROUP = 'group';
 /** The filters a saved view sets in the address (`viewChanges`). */
-const VIEW_KEYS = [ORG, WG, STATE, OVERVIEW, STATUS, URGENCY, ASSIGNEE, TOPIC, MINE, SORT_KEY, SEARCH_KEY] as const;
+const VIEW_KEYS = [
+  ORG,
+  WG,
+  STATE,
+  OVERVIEW,
+  STATUS,
+  URGENCY,
+  ASSIGNEE,
+  TOPIC,
+  MINE,
+  LABELS,
+  NOT_UNIQUE,
+  SORT_KEY,
+  SEARCH_KEY,
+] as const;
 const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP];
 /** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
 const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
@@ -139,11 +162,14 @@ function columnFilterText(t: (key: string, params?: Record<string, string | numb
 }
 
 /** The filters of a saved view that stand in the address (module comment): the value of each of `VIEW_KEYS`, ''
- *  for one the view does not set. */
+ *  for one the view does not set, and its column filters with closed values under their keys. */
 function viewChanges(view: SavedView): Readonly<Record<string, string>> {
   const filters = view.filters;
   const order = hubOrder(view.sort);
   return {
+    ...(tableChanges({}, [...filters.fields, ...filters.ranges], filters.notUnique) as Record<string, string>),
+    [NOT_UNIQUE]: filters.notUnique ? YES : '',
+    [LABELS]: filters.labels.join(','),
     [ORG]: filters.orgs.join(','),
     [WG]: filters.workgroups.join(','),
     [STATE]: filters.state,
@@ -174,14 +200,16 @@ export function OverviewScreen() {
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
   // the state of the list in its address (module comment)
-  const [stored, write] = useListAddress(KEYS);
+  const [keyed, write] = useListAddress(KEYS);
+  const columnParams = useColumnParams();
+  const stored = useMemo(() => ({ ...columnParams, ...keyed }), [columnParams, keyed]);
   // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
   const activeView = stored[VIEW] === '' ? null : stored[VIEW]!;
   const [appliedId, setAppliedId] = useState<string | null>(null);
   // the filters of a view the address named alone (a link, a bookmark): they apply at once and are written to the
   // address after the render, until the address holds them
   const [adopting, setAdopting] = useState<Readonly<Record<string, string>> | null>(null);
-  if (adopting !== null && VIEW_KEYS.every((key) => stored[key] === adopting[key])) setAdopting(null);
+  if (adopting !== null && Object.keys(adopting).every((key) => stored[key] === adopting[key])) setAdopting(null);
   useEffect(() => {
     if (adopting !== null) write(adopting, 'effect');
   }, [adopting, write]);
@@ -208,8 +236,24 @@ export function OverviewScreen() {
   const { tickets, setTickets, setGithub } = useAddressTickets(address, write);
   const order = orderOf(address);
   const [mode, setMode] = useState<ViewMode>('list');
-  const [labels, setLabels] = useState<readonly string[]>([]);
-  const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
+  const labels = useMemo(() => idsOf(address[LABELS]!), [address]);
+  const setLabels = (ids: readonly string[]) => write({ [LABELS]: ids.join(',') });
+  // the table: its columns, sort, widths and the filters that are text (sealed, or a range still being typed) in the
+  // page's state; its filters with closed values and "Only not unique" in the address
+  const [layout, setLayout] = useState<TableConfig>(DEFAULT_CONFIG);
+  const table = useMemo(
+    (): TableConfig => ({
+      ...layout,
+      filters: [...columnFiltersOf(address), ...layout.filters],
+      notUnique: address[NOT_UNIQUE] === YES,
+    }),
+    [layout, address],
+  );
+  const setTable = (next: TableConfig) => {
+    setLayout({ ...next, filters: next.filters.filter((item) => columnParam(item) === null), notUnique: false });
+    const changes = tableChanges(address, next.filters, next.notUnique);
+    if (changesAddress(address, changes)) write(changes);
+  };
   const [grouping, setGrouping] = useState<Grouping>(personAsked ? { by: PERSON, collapsed: [] } : NO_GROUPING);
   const setActiveView = (id: string | null) => {
     // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
@@ -311,20 +355,20 @@ export function OverviewScreen() {
           narrowed,
         };
   // a saved view's settings applied (ADR-455 section 6): here the ones of the page's state – mode, columns, the
-  // sealed and the table's filters, labels and grouping; its filters and order of the address are `viewChanges`
+  // sealed filters and the grouping; its filters and order of the address are `viewChanges`
   const applySettings = (view: SavedView) => {
     const chosenFilters = view.filters;
     setAppliedId(view.id);
     setMode(view.mode);
     setGithub({ githubOrg: chosenFilters.github_org, githubRepo: chosenFilters.github_repo });
-    setLabels(chosenFilters.labels);
-    setTable({
+    setLayout({
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
       widths: view.widths,
-      filters: [...chosenFilters.fields, ...chosenFilters.ranges],
+      // the text filters of the view's fields; its filters with closed values are the address's
+      filters: chosenFilters.fields.filter((item) => columnParam(item) === null),
       titles: view.titles,
-      notUnique: chosenFilters.notUnique,
+      notUnique: false,
     });
     setGrouping({ by: view.groupBy, collapsed: view.collapsed });
   };
@@ -346,7 +390,8 @@ export function OverviewScreen() {
     applySettings(pending);
     // the filters of that view: the address keeps the ones it carries (a reload restores the filters as they were,
     // also ones changed after the view was applied); an address that names the view alone takes the view's
-    if (VIEW_KEYS.every((key) => stored[key] === '')) setAdopting(viewChanges(pending));
+    if (VIEW_KEYS.every((key) => stored[key] === '') && Object.keys(columnParams).length === 0)
+      setAdopting(viewChanges(pending));
   }
   // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
   const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
@@ -404,11 +449,12 @@ export function OverviewScreen() {
       [MINE]: null,
       [OPEN]: personAsked ? NO : null,
       [SEARCH_KEY]: null,
+      [LABELS]: null,
       ...ticketChanges(NO_FILTERS),
+      ...tableChanges(address, [], false),
     });
     setGithub(NO_GITHUB);
-    setLabels([]);
-    setTable({ ...table, filters: [], notUnique: false });
+    setLayout({ ...layout, filters: [] });
   };
   // the view's `workgroups`: the chosen ones (the select above, or the workgroup column's header in the table)
   const viewWgs = picked.map((item) => item.wg);

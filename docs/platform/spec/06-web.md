@@ -1024,12 +1024,18 @@ The state of the full list stands in its address (C4, C5), so a reload or a link
 one parameter each: `situation`, `mine=1` ("My tasks"), `org` and `wg` (the chosen organizations and workgroups, IDs
 separated by commas), `state`, `status`, `urgency`, `overview` (the situation of the open tasks), `assignee` and
 `topic` (an ID or `none`), `open` ("Only open tasks": `1`, and `0` where `?group=person` opened the list with it and it
-was switched off), the order as `sort`, `capture=1` and `view`. A value that is no choice of its filter filters
-nothing. The search text stands in the fragment (`#q=`), which a browser never sends (D-796-4). Sealed free texts –
-the GitHub organisation and repository, the filters of the table's columns – stay in the page's state, as do the
-labels, the mode, the columns and the grouping. A saved view applied sets its filters in the address (choosing it is a
-step of the history); an address that names a view and carries filters keeps those filters, one that names the view
-alone takes the view's. In a list ordered by a consumption figure a row names that one figure, and "All figures"
+was switched off), `labels` (the chosen labels, IDs separated by commas), `not_unique=1` ("Only not unique"), the
+order as `sort`, `capture=1` and `view`. The table's column filters with closed values stand there as well, one
+parameter per column, `f.<column>` (a built-in column by its name, a custom field as `field:<field ID>`): the chosen
+options of a choice field by their IDs, separated by commas; a range of the number, of creation, of last activity or
+of a field as `<min>..<max>` (whole numbers or days `YYYY-MM-DD`, an open side empty), only while its bounds are
+valid; and `yes`, `no` or `empty` of a yes/no field. A value that is no choice of its filter filters nothing. The
+search text stands in the fragment (`#q=`), which a browser never sends (D-796-4). Sealed free texts – the GitHub
+organisation and repository, the text filters of the table's columns – stay in the page's state and never reach the
+address, as does a range while a bound of it is not valid yet (text a person is still typing); the mode, the columns
+with their order and widths, and the grouping are page state as well. A saved view applied sets its filters in the
+address (choosing it is a step of the history); an address that names a view and carries filters keeps those filters
+and takes from the view what the address does not hold, one that names the view alone takes the view's. In a list ordered by a consumption figure a row names that one figure, and "All figures"
 opens the six of them (C6).
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,

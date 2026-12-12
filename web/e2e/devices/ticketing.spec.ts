@@ -218,7 +218,10 @@ test('defines fields, labels and links, shows the history and the table of the l
   await labelFilter.click();
   await backend.check();
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Rotate the keys']);
+  // the chosen label stands in the address by its ID (the list's state, ADR-796 C4), and leaves it with the filter
+  await expect(page).toHaveURL(/[?&]labels=[0-9a-f-]{36}(&|$)/);
   await backend.uncheck();
+  await expect(page).not.toHaveURL(/[?&]labels=/);
   await labelFilter.click();
 
   // the table of the list: ID, Repo, Name, Dringlichkeit, Zuständig, Status, Aktiv
