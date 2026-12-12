@@ -55,6 +55,7 @@ ITEM_KINDS = (
     "access_refused",
     "job_memory",
     "orchestrator_claim",
+    "relay_key",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -165,6 +166,7 @@ ItemKind = Literal[
     "access_refused",
     "job_memory",
     "orchestrator_claim",
+    "relay_key",
 ]
 Time = Annotated[
     str,
@@ -675,6 +677,16 @@ class AccessRefusedBody(Strict):
         "model_not_served",
         "logs_read",
     ]
+
+
+class RelayKeyBody(Strict):
+    """`relay_key` (ADR-538 section 3a): the public boot key the guest of a session named last (a start or resume
+    answer, or a stale answer to a relay provisioning); the hub lists the session to the central executor for a grant
+    sealed to it (`agent_hub.central.relay`)."""
+
+    session_id: Uuid7
+    boot_key: Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{43}$")]
+    at: Time
 
 
 class SessionReleaseBody(Strict):
@@ -1300,6 +1312,7 @@ BODIES: dict[str, type[Strict]] = {
     "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
     "orchestrator_claim": OrchestratorClaimBody,
+    "relay_key": RelayKeyBody,
 }
 
 

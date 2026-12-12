@@ -53,6 +53,7 @@ ITEM_BOUNDS = {
     "session_wait": "one per change of a session's model wait (until, choice); unchanged states are not sent again",
     "job_memory": "one per ended job of a work VM (its memory timeline, at most 4320 points; JOB-TIMELINE)",
     "orchestrator_claim": "one per change of a handed-over orchestrator's measured claim or restore outcome (ADR-320)",
+    "relay_key": "one per session and boot key its guest named (a start or resume), again after a restart (ADR-538 3a)",
     "operator_quota": "one per changed operator quota snapshot, at most every quota.operator.REPORT_S",
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",

@@ -90,6 +90,7 @@ FEATURES = (
     "telegram",
     "model.access_order",
     "orchestrator.lookups",
+    "model.relay",
     "central.repo_overview",
 )
 """What this runner understands: `log.admit` - membership logs with `admit` entries and platform logs with
@@ -124,7 +125,9 @@ link only to such a device and names an older one (`409 peer_outdated`) instead 
 `model.ordered`) and chooses no model access itself towards a hub that decides it (ADR-818 section 5), so the hub
 counts an order for this device as a placement and answers `child_access` to it; `orchestrator.lookups` - it takes
 the hosted orchestrator by the profile name the hub sends and maps the browser tools that act in a page to the right
-`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device;
+`browser.input` (ADR-912), so the hub sends the orchestrator's read-only lookups only to such a device; `model.relay`
+- it reports the guests' boot keys (`relay_key`) and provisions a session on a guest with a boot key with the sealed
+grant the hub lists (`sessions[].relay`, ADR-538 section 3a), so the hub lists such sessions to the central executor;
 `central.repo_overview` - it reads the watched repositories the hub assigns (`github.overview`, ADR-1035): the hub
 assigns them only to a valid central executor (rule E-62), so on every other device the task reads nothing."""
 DEVICE_FLOW = "github.device_flow"
@@ -147,6 +150,12 @@ device requests that need a credential (`claude.login`, `credential.check`, `mai
 renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
 functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
 alone makes no device a central executor (ADR-820 section 3)."""
+RELAY_FEATURES = ("central.relay", "central.secrets")
+"""The central model relay (ADR-538 section 3a) and the operator's secrets sealed to the executor (section 5, read only
+by the relay's task): a capability report, announced only while the installation can serve them - `RELAY_URL` and
+`RELAY_LISTEN` set (`agent_runner.relay.tasks.configured`) - so the hub never names `relay` or `secrets` for an
+executor that cannot serve them; like `CENTRAL_FEATURES`, the hub uses them only for a device a valid central
+certificate names."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -185,8 +194,9 @@ def features(context: Any) -> tuple[str, ...]:
     of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
-    program was installed. `CENTRAL_FEATURES` close the list on every device: the hub gives a device those functions
-    only while a valid central certificate names it (ADR-538 section 1)."""
+    program was installed. `RELAY_FEATURES` follow while the installation can serve the relay
+    (`relay.tasks.configured`), and `CENTRAL_FEATURES` close the list on every device: the hub gives a device those
+    functions only while a valid central certificate names it (ADR-538 section 1)."""
     config = getattr(context, "config", None)
     found = list(FEATURES)
     if not login_ready(context):
@@ -201,6 +211,10 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
+    from agent_runner.relay.tasks import configured  # noqa: PLC0415 - the relay's task imports the model area
+
+    if configured(context):
+        found.extend(RELAY_FEATURES)
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
 
