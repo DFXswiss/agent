@@ -299,27 +299,13 @@ function Listed<T>(
         empty={
           partial ? (
             // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
-            // (neither "no entry matches" nor the caller's "no item at all") and keeps the next page reachable – the
-            // windowed list shows its own "Load more" only below rows
-            <div className="flex min-w-0 flex-col items-start gap-1">
-              {items.length > 0 && (
-                <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
-                  {t('calm.list.none.loaded')}
-                </p>
-              )}
-              {props.onLoadMore !== undefined && (
-                <button
-                  type="button"
-                  className="min-h-11 min-w-11 py-2 text-left text-sm text-blue-800 underline disabled:text-gray-500"
-                  onClick={props.onLoadMore}
-                  disabled={props.loading === true}
-                  aria-busy={props.loading === true}
-                  data-testid={`${testId}.rows.load-more`}
-                >
-                  {t(props.loading === true ? 'lists.loading' : 'lists.load-more')}
-                </button>
-              )}
-            </div>
+            // (neither "no entry matches" nor the caller's "no item at all"); the windowed list keeps its "Load more"
+            // below this text, so the next page stays reachable
+            items.length > 0 && (
+              <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
+                {t('calm.list.none.loaded')}
+              </p>
+            )
           ) : items.length === 0 ? (
             props.empty
           ) : (

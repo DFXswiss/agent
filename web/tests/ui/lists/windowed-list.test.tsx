@@ -139,6 +139,36 @@ describe('a newest-first list', () => {
     view.update({ items: [] });
     expect(view.container).toBeEmptyDOMElement();
   });
+
+  it('keeps "Load more" below the empty content while the server has more, and shows the page it loads', () => {
+    const loadMore = vi.fn();
+    const empty = <p data-testid="list.empty">none loaded</p>;
+    const view = mount({ items: [], empty, hasMore: true, onLoadMore: loadMore });
+    const button = screen.getByTestId('list.load-more');
+    expect(button).toHaveTextContent('Load more');
+    expect(screen.getByTestId('list.empty').compareDocumentPosition(button)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+    fireEvent.click(button);
+    expect(loadMore).toHaveBeenCalledTimes(1);
+    view.update({ items: [], empty, hasMore: true, loading: true, onLoadMore: loadMore });
+    expect(screen.getByTestId('list.load-more')).toBeDisabled();
+    expect(screen.getByTestId('list.load-more')).toHaveAttribute('aria-busy', 'true');
+    expect(screen.getByTestId('list.load-more')).toHaveTextContent('Loading…');
+    // the page arrived: its rows are shown through the list's own handling, the first one focused
+    view.update({ items: newestFirst(3), empty, hasMore: false, loading: false, onLoadMore: loadMore });
+    expect(texts()).toEqual(['t2', 't1', 't0']);
+    expect(document.activeElement).toBe(rows()[0]);
+    expect(screen.queryByTestId('list.empty')).toBeNull();
+    expect(screen.queryByTestId('list.load-more')).toBeNull();
+    // without the empty content the control alone; none without a loader or once the server has no more
+    view.update({ items: [], hasMore: true, onLoadMore: loadMore });
+    expect(view.container.children).toHaveLength(1);
+    expect(screen.getByTestId('list.load-more')).toBeInTheDocument();
+    view.update({ items: [], empty, hasMore: true });
+    expect(screen.queryByTestId('list.load-more')).toBeNull();
+    view.update({ items: [], empty, hasMore: false, onLoadMore: loadMore });
+    expect(screen.queryByTestId('list.load-more')).toBeNull();
+    expect(screen.getByTestId('list.empty')).toBeInTheDocument();
+  });
 });
 
 describe('an ascending list', () => {
