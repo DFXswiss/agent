@@ -32,8 +32,9 @@ unpushed commit after it, per repository directory, no file content and no blob 
 the runner leaves every `work/` member of an older guest's archive out before it seals anything
 (`agent_runner.contexts.gitpart.strip`), and nothing goes into the device's blob store any more. What git does not
 hold - uncommitted edits, files outside the repositories - is named by path and count (`unsaved`), never stored. A
-restored session checks its branches out again with `github.checkout`. The bullets "What a checkpoint holds" and
-"Restore" below describe the checkpoints sealed until then; they are still restored that way (nothing stored is
+restored session checks its branches out again with `github.checkout`. The bullets "What a checkpoint holds",
+"Restore" and "Incremental checkpoints" below describe the checkpoints sealed until then (since then a checkpoint's
+size is that of the conversation); they are still restored that way (nothing stored is
 deleted, E-66).
 
 - **What the runner knows.** The workspace keeps repositories as plain trees: `github.checkout` imports a commit,
@@ -65,8 +66,9 @@ deleted, E-66).
   workspace `partial` and tells the session in its note which commit and branch to check out with `github.checkout`
   before it moves its changes back. A missing copy never fails the restore: the transcript and the changes always come
   back. The note also names the rebuildable directories left out, to install or build again.
-- **Incremental checkpoints.** With the reference a checkpoint is incremental against git: its size is the size of the
-  session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
+- **Incremental checkpoints** (until the addendum of 2026-12-12; since then a checkpoint holds none of the session's
+  work and its size is that of the conversation). With the reference a checkpoint is incremental against git: its size
+  is the size of the session's own work, not of the repository. Deltas between two checkpoints are not adopted: each checkpoint is sealed
   under a key of its own (ADR-072 §3), the hub cannot share chunks without learning which parts of two workspaces are
   equal, and a chain of deltas would have to be kept whole until the next full checkpoint.
 - **How many.** `AGENT_HUB_CONTEXT_KEEP` is **1** per task since part 2 (the owner's rule of 1 December: only what a

@@ -938,8 +938,9 @@ subagent is placed on a VM of an older golden while another VM can be had, also 
 VM drains. A *resting* child - `suspended`, its parent `suspended`, ending or ended, or `idle` on this VM - holds only
 until the switch ends it, see below; ADR-093 addendum PR-540), `checkpoint_due`, `checkpoint_missing`,
 `workspace_incomplete` (`git_unsaved`: work git does not hold - changed, deleted, outside or unread entries -, which
-ends when the session commits and pushes or ends; or a workspace that could not be counted, which ends only when the
-session ends or a person switches the VM by hand (ADR-093 section 5): a walk above 100 000 entries
+ends when a later checkpoint is complete (the session commits and pushes) or the session ends; or a workspace that
+could not be counted, which ends only when the session ends - a person ends the session in its task to release the VM,
+and a switch by hand (`Switch now`, ADR-093 section 5) does not override this hold: a walk above 100 000 entries
 (`files.MAX_ENTRIES`), reference lists above the guest's request limits (`TREE_DIRS_MAX` directories or
 `TREE_FILES_MAX` paths), reference lists above `TREE_REQUEST_BYTES` encoded, or an export the guest refused as too
 large with them (`size_exceeded`, taken again without them) - and a walk the kernel broke off; for a checkpoint
