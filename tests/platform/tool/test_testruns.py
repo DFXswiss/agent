@@ -291,9 +291,10 @@ def test_log_of_a_work_vm_job(tool: Tool, hub: HubFake, account: User) -> None:
         "machine",
         70000,
     )
-    # `session workvm` keeps a job with its log
+    # `session workvm` keeps a job with its log, a stored one and one kept on the machine alike
     assert [run["log"] for run in tool.run("session", "workvm", "--session", session)[1]["runs"] if "log" in run] == [
-        log
+        log,
+        on_machine,
     ]
 
 
