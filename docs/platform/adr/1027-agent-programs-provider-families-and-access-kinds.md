@@ -5,7 +5,8 @@ Status: Accepted (2026-12-12, owner decision 12.12.2026 on pull request #1027, d
 [ADR-791](791-one-model-and-provider-family-per-session.md) §1 and
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §2; supersedes the draft ADR-431 of pull request #431,
 which never landed. Built behind the feature switch `multi_agent` (section 8); the runtime of the new programs needs
-the relay part of ADR-538 P3 (section 7), which is not in `develop` yet.
+the central model relay of ADR-538 P3, built in this task by #1028, #1029 and #1030, which land before this pull
+request (section 7).
 
 - [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
@@ -137,11 +138,22 @@ Every other triple is refused (`400 request_invalid`).
   exactly one route: `relay`, with the pinned access kind and the owner's credential record of the matching kind. No
   own key on a device, no organization subscription, no operator pool, no platform access.
 - The fields and the route are part of the API contract in [03-api.md](../spec/03-api.md) §4.6.7.
-- **The relay is not in `develop`.** The central model relay with session grants (ADR-538 §3) is part of package P3.
-  Pull request #944 builds package P2 and pull request #945 the first part of P3; neither carries the relay of a model
-  key. The relay part of ADR-538 P3 that carries a model key must land before this feature can run a session of the
-  new families. Until then the hub fails every start of such a session with `combination_unavailable`, `detail`
-  `relay`.
+- **The relay is built in this task, in three pull requests before this one** (owner decision 12.12.2026: the scope
+  of the closed pull requests #944 and #945 is part of this task; they are not continued):
+  - #1028 (branch `adr-538-p2-central-executor-live`): package P2 of ADR-538, the central executor live;
+  - #1029 (branch `adr-538-p3-guest-boot-key-v2`): P3 part 1, the guest's boot key, to which a session grant is
+    sealed;
+  - #1030 (branch `adr-538-p3-central-model-relay`): P3 part 2, the central model relay of ADR-538 §3 with a generic
+    credential interface per provider family.
+- **Order of landing:** #1028 and #1029 first (in either order), then #1030, then #1027. This pull request builds on
+  the relay of #1030 and merges after it.
+- **The new families plug into the relay's interface per family** (ADR-538 §3 as #1030 amends it): `openai` and
+  `google` each register as a family of that interface, with their two credential kinds (section 3), their upstream
+  and their models; the relay opens the owner's record of the pinned kind, injects it and streams the answer; nothing
+  of it reaches the runner device or the VM. The interface's details are defined in #1030 and are not repeated here;
+  at the time of this writing #1030 carries no description of it yet.
+- Until the relay of #1030 is deployed, or while it serves no family of the pinned combination, the hub fails every
+  start of a session of the new families with `combination_unavailable`, `detail` `relay`.
 
 ### 8. The feature switch
 
@@ -254,6 +266,6 @@ Read 2026-12-12; official pages of the providers only.
 ## Consequences
 
 - Three agent programs, four provider families; one combination per task, visible on every task answer.
-- No credential of the new families reaches a runner device or a VM; the feature depends on the relay of ADR-538 P3.
+- No credential of the new families reaches a runner device or a VM; the feature depends on the relay of ADR-538 P3 (#1030) and merges after it.
 - A golden that should run the new programs must contain and attest them; devices without it get no such session.
 - The fallback settings stay meaningful for `claude` and `openrouter` only.

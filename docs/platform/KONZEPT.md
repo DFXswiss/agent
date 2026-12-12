@@ -2736,8 +2736,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
   Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
 - **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
-  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem Relay-Teil von ADR-538 P3, der einen
-  Modellschlüssel trägt (nicht auf `develop`).
+  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem zentralen Modell-Relay von ADR-538 P3,
+  das dieselbe Aufgabe vorher baut: #1028 (P2) und #1029 (P3 Teil 1, Boot-Schlüssel), dann #1030 (P3 Teil 2, das Relay
+  mit einer Schnittstelle je Providerfamilie), danach #1027.
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
@@ -2966,7 +2967,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
 | [E-69](#e-69) Token im Gespräch | Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log | Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt |
-| [E-81](#e-81) Weitere Agentenprogramme | Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` in Arbeit, und das zentrale Modell-Relay von ADR-538 §3, das ihre Schlüssel und Logins tragen muss, ist nicht auf `develop` | [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027) und der Relay-Teil von ADR-538 P3, der einen Modellschlüssel trägt |
+| [E-81](#e-81) Weitere Agentenprogramme | Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` in Arbeit, und das zentrale Modell-Relay von ADR-538 §3, das ihre Schlüssel und Logins tragen muss, ist nicht auf `develop` | [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027) nach dem Relay von ADR-538 P3 (#1028 und #1029, dann #1030) |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |

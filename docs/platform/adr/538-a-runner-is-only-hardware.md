@@ -167,8 +167,8 @@ sentence names devices of an organization itself, that sentence holds.
   `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription`, sealed only to the central
   executor), for the agent programs Codex and the Antigravity CLI `agy`. There is no exception to E-62: the runner
   never opens, checks, stores or provisions them, and their check, login and renewal are device requests of the
-  central executor (section 2). The relay part of P3 that carries a model key must land before a session of these
-  families can run; until then the hub fails such a start with `combination_unavailable`, detail `relay`.*
+  central executor (section 2). They plug into the relay's credential interface per provider family (pull request
+  #1030, P3 part 2), which must land before a session of these families can run; until then the hub fails such a start with `combination_unavailable`, detail `relay`.*
 - **Devices of an organization** (a customer's own hardware): their sessions' model traffic would pass DFX's central
   relay. That is open decision D-538-1 (section 9); until it is taken they keep today's model provisioning, as part of
   the recorded exception of section 6, and the central relay opens no credential of an organization only because one
