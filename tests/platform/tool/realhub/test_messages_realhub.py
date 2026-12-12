@@ -375,6 +375,42 @@ def test_the_conversations_are_paged_with_their_total(real: RealHub) -> None:
     assert (code, refused["error"]) == (1, "hub_refused")
 
 
+def _first(change: dict[str, Any]) -> Callable[[dict[str, Any]], Any]:
+    """The answer with its first conversation row updated by `change` (a key of `change` is set, never dropped)."""
+    return lambda answer: {**answer, "conversations": [{**answer["conversations"][0], **change}]}
+
+
+def _without(key: str) -> Callable[[dict[str, Any]], Any]:
+    return lambda answer: {name: value for name, value in answer.items() if name != key}
+
+
+CONVERSATIONS_CHANGES: tuple[Callable[[dict[str, Any]], Any], ...] = (
+    # the answer: its key set, unread, complete against next_before, the page bound
+    lambda answer: {**answer, "extra": 1},
+    _without("complete"),
+    lambda answer: {**answer, "unread": -1},
+    lambda answer: {**answer, "unread": True},
+    lambda answer: {**answer, "complete": "yes"},
+    lambda answer: {**answer, "complete": True, "next_before": answer["conversations"][0]["with"]},
+    lambda answer: {**answer, "complete": False, "next_before": None},
+    lambda answer: {**answer, "complete": False, "next_before": "x"},
+    lambda answer: {**answer, "conversations": answer["conversations"] * 101},
+    # a row: no object, extra or missing keys, IDs, time, counts
+    lambda answer: {**answer, "conversations": ["x"]},
+    _first({"text": "x"}),
+    lambda answer: {
+        **answer,
+        "conversations": [{k: v for k, v in answer["conversations"][0].items() if k != "unread"}],
+    },
+    _first({"with": "x"}),
+    _first({"last_id": None}),
+    _first({"last_at": 5}),
+    _first({"unread": -1}),
+    _first({"messages": 0}),
+    _first({"messages": "1"}),
+)
+
+
 ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any]], ...] = (
     (("send", "--to", "{bob}", "--text", "t"), "POST", lambda answer: {**answer, "thread": "x"}),
     (("list",), "GET", lambda answer: {**answer, "conversations": None}),
@@ -388,6 +424,7 @@ ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any
     (("list", "--with", "{bob}"), "GET", lambda answer: {k: v for k, v in answer.items() if k != "total"}),
     (("list",), "GET", lambda answer: {**answer, "total": -1}),
     (("list",), "GET", lambda answer: {**answer, "total": None}),
+    *((("list",), "GET", change) for change in CONVERSATIONS_CHANGES),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": None}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "org": uuid7()}),
 )

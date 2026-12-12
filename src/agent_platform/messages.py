@@ -49,6 +49,9 @@ SWITCHED_OFF = "direct_messages_off"
 READERS_CHANGED = "readers_changed"
 UNVERIFIED = "message_unverified"
 ROUTE = "/v1/direct-messages"
+CONVERSATIONS_KEYS = frozenset({"org", "unread", "total", "complete", "next_before", "conversations"})
+CONVERSATION_KEYS = frozenset({"with", "last_id", "last_at", "unread", "messages"})
+MAX_PAGE = 100
 ROW_KEYS = frozenset({"id", "org", "from", "author", "to", "reply_to", "thread", "created_at", "read_at", "message"})
 
 
@@ -210,21 +213,48 @@ def is_count(value: object) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value >= 0
 
 
+def _conversation_row(value: object) -> bool:
+    """One row of `GET /v1/direct-messages/conversations` as the contract has it: exactly `CONVERSATION_KEYS`, `with`
+    and `last_id` IDs, `last_at` a time text, `unread` a count, `messages` at least 1."""
+    return (
+        isinstance(value, dict)
+        and set(value) == CONVERSATION_KEYS
+        and is_uuid7(value["with"])
+        and is_uuid7(value["last_id"])
+        and isinstance(value["last_at"], str)
+        and is_count(value["unread"])
+        and is_count(value["messages"])
+        and value["messages"] >= 1
+    )
+
+
+def _conversations_answer(answer: dict[str, Any], org: str) -> bool:
+    """The answer as the contract has it: exactly `CONVERSATIONS_KEYS`, the org asked for, counts, `complete` true
+    exactly when `next_before` is null (else an ID), at most `MAX_PAGE` rows, each `_conversation_row`."""
+    if set(answer) != CONVERSATIONS_KEYS:
+        return False
+    listed, complete, after = answer["conversations"], answer["complete"], answer["next_before"]
+    return (
+        answer["org"] == org
+        and is_count(answer["unread"])
+        and is_count(answer["total"])
+        and isinstance(complete, bool)
+        and complete == (after is None)
+        and (after is None or is_uuid7(after))
+        and isinstance(listed, list)
+        and len(listed) <= MAX_PAGE
+        and all(_conversation_row(row) for row in listed)
+    )
+
+
 def conversations(account: Account, org: str, before: str | None = None) -> dict[str, Any]:
-    """One page of the user's conversations in `org` (`before`: the other person named by `next_before`)."""
+    """One page of the user's conversations in `org` (`before`: the other person named by `next_before`); an answer
+    out of contract is `hub_refused`, `response_invalid`."""
     query = {"org": org, **({} if before is None else {"before": before})}
     answer = account.call("GET", f"{ROUTE}/conversations?{urlencode(query)}")
-    listed = answer.get("conversations")
-    if answer.get("org") != org or not isinstance(listed, list) or not is_count(answer.get("total")):
+    if not _conversations_answer(answer, org):
         raise unverified("response_invalid")
-    return {
-        "org": org,
-        "unread": answer.get("unread"),
-        "total": answer["total"],
-        "complete": answer.get("complete"),
-        "next_before": answer.get("next_before"),
-        "conversations": listed,
-    }
+    return {key: answer[key] for key in ("org", "unread", "total", "complete", "next_before", "conversations")}
 
 
 def conversation(account: Account, org: str, other: str, before: str | None) -> dict[str, Any]:
