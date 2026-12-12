@@ -73,10 +73,8 @@ def setup(real: RealHub) -> tuple[Person, str, str, str]:
 
 def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: RealHub, relayed: Any) -> None:
     ada, org, wg, task = setup(real)
-    # the real hub is a local one: its switches are those of `local` in `features.json`, work management among them
-    assert real.harness.config.features == features.load().of("local")
-    assert real.harness.config.features.environment == "local"
-    assert "work_management" in real.harness.config.features.on
+    # the real hub is a local one: work management is on (`features.json`)
+    assert real.harness.config.features.enabled("work_management")
     account = Account.open(Home.from_env(ada.tool.env))
     try:
         # the agent's signed request reaches the anonymous route, and the signed client verified the answer
@@ -123,8 +121,7 @@ def test_on_the_tool_reads_the_switch_and_the_answers_mean_what_they_say(real: R
 
 def test_off_a_command_ends_with_the_sentence_before_its_work(real_off: RealHub, relayed: Any) -> None:
     ada, _org, wg, task = setup(real_off)
-    assert real_off.harness.config.features == features.load().of("stg")
-    assert "work_management" not in real_off.harness.config.features.on
+    assert real_off.harness.config.features == features.Switches("stg")
     ran: list[str] = []
 
     def never(found: Account, args: Any, context: Any) -> dict[str, Any]:

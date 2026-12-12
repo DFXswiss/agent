@@ -30,6 +30,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   subscriptions runs among such executors only (`measuring`, `agent_hub.usage.polling`), and the runner devices of
   the platform hand their pending renewals to them (`agent_hub.central.renewals`).
 
+The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
+by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
+assigns it only to a valid central executor).
+
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
 central and nothing is routed. Without a valid central executor that announced a feature nothing changes for anybody.
