@@ -1248,10 +1248,25 @@ The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addend
 tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
 the look of Claude Code started locally.
 
-- **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
-  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
-  failover and grows live with the events of the stream.
+- **In the page frame, full screen on request** (changed 2026-12-12, pull request #1014, a fix of the owner's report:
+  before, the page was always fixed over the whole window): the page (`data-layout="terminal"`, `data-frame="framed"`)
+  stands in the app's frame like every other tab – the app's header and navigation stay – and fills the height left
+  below its top and above the bottom navigation or on-screen keyboard (`useFillHeight`, at least 320 px), so the
+  protocol scrolls in its own box and the input stays docked at its bottom; the page never grows with the protocol. One
+  slim dark bar ("← Tasks", the title, the tabs, "Full screen" / "Vollbild"), below it the text protocol
+  (`task.terminal.protocol`, class `claude-protocol`), real selectable and searchable text, newest at the bottom,
+  earlier pages on demand. Only the page is dark: it carries `theme-base`, and the frame around it keeps the person's
+  theme. "Full screen" lays the page over the whole window (`fixed inset-0`, `data-frame="full"`); while it is there no
+  theme is applied to the document (`OwnLook`, §12.3a). "Exit full screen" / "Vollbild verlassen" or Esc brings it back
+  into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
+  the frame interrupts the turn. The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  there.
+- **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
+  arrive (new events, a folded run opened, a size change; `useFollowEnd`). Scrolled away from the end (more than 24 px)
+  it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
+  lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
+  again. "Load more" keeps the visible lines where they are (`ScrollKeeper` of the windowed list). It follows a new main
+  session after a resume or failover and grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
   version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
   (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
@@ -2937,13 +2952,15 @@ look of the client on a hub with the feature off.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them
-  draws what it drew on the base, in both themes. While one of these two pages is shown, no look is applied to the
-  document at all: the root carries no `data-theme`, so the canvas behind the page, the scheme of the root's scroll
-  bar and the browser's `theme-color` (`#ffffff`) are those of before the theme, whatever the person chose and
-  whatever the device asks for – the landing page is drawn pixel for pixel the same for a light and a dark device.
-  The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a first load, on a
-  navigation inside the app to and from the page, and when the task page changes between its tab "Claude Code" and
-  its other tabs, which take part in the theme.
+  draws what it drew on the base, in both themes. While the landing page, or the page "Claude Code" in full screen, is
+  shown, no look is applied to the document at all: the root carries no `data-theme`, so the canvas behind the page,
+  the scheme of the root's scroll bar and the browser's `theme-color` (`#ffffff`) are those of before the theme,
+  whatever the person chose and whatever the device asks for – the landing page is drawn pixel for pixel the same for a
+  light and a dark device. The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a
+  first load, on a navigation inside the app to and from the page, and when the task page changes between its tab
+  "Claude Code" and its other tabs, which take part in the theme. Since 2026-12-12 (pull request #1014) the page
+  "Claude Code" stands in the app's frame by default (§5.2a): the frame keeps the person's theme and only the page with
+  its protocol is dark (`theme-base`); it renders `OwnLook` only while it is in full screen.
 - **The choice** is a setting of the person at the hub (`settings.theme` of `GET /v1/me`, `PUT /v1/me/settings`,
   03-api.md §4.1): `system` – "Like the device", the value of a person who chose nothing –, `light` or `dark`. The
   section "Appearance" of `/settings/preferences` shows the hub's stored value as a group of three buttons and saves

@@ -4,7 +4,8 @@
 // (`core/chat/timeline.ts`) – drawn the way Claude Code 2.1.330 draws a conversation (`look="claude"`, the renderers of
 // `ui/claude-items/`): each session's header, `❯` prompts on the prompt bar, `●` answers, runs of tool calls folded into
 // one dim line, file changes with their diff, `✻ Worked for …` after each turn; newest at the bottom, earlier pages on
-// demand.
+// demand. It opens at the newest line and follows new lines while it is there; scrolled away it stays put and offers
+// "Jump to the latest item" (`useFollowEnd`, pull request #1014 of 2026-12-12).
 //
 // Below the conversation, where Claude Code has them: the start of the main session until it works or after it
 // failed (`TerminalStart`, with "Retry" for writers), the spinner line while it works, the model access notice, the
@@ -41,6 +42,7 @@ import { PromptQueue } from '../chat/PromptQueue';
 import { Timeline } from '../chat/Timeline';
 import { useChatPaging } from '../chat/useChatPaging';
 import { ClaudeInput } from './ClaudeInput';
+import { useFollowEnd } from './follow';
 import { Branch, ClaudeLine, DetailedContext, LINE_BUTTON } from './look';
 import { TerminalStart } from './TerminalStart';
 import { ACCENT, CLAUDE, FONT_FAMILY, RULE_COLOR, THEME } from './theme';
@@ -147,6 +149,7 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
   const writer = state !== null && userId !== null && state.canWriteWg(userId, task.wg_id);
   const composer = useComposer(task, main);
   const [detailed, setDetailed] = useState(false);
+  const { box, content, away, toNewest } = useFollowEnd();
   // Ctrl+O switches the detailed transcript, as in Claude Code
   useEffect(() => {
     const onKey = (event: globalThis.KeyboardEvent) => {
@@ -186,31 +189,52 @@ function ClaudeCodeView({ task }: { readonly task: TaskRow }) {
         data-testid="task.terminal"
         data-detailed={detailed}
       >
-        <div className="min-h-0 flex-1 overflow-y-auto px-2 py-1 text-sm" data-testid="task.terminal.protocol">
-          {load?.status === 'error' && (
-            <div role="alert" style={{ color: THEME.brightRed }} data-testid="chat.error" data-code={load.code}>
-              <Branch>
-                {`${t('task.chat.failed', { reason: error(load.code!).title })} `}
-                <button
-                  type="button"
-                  className={`${LINE_BUTTON} underline`}
-                  onClick={() => void loadChat(app.tasks, task.task_id)}
-                  data-testid="chat.reload"
-                >
-                  {t('task.chat.reload')}
-                </button>
-              </Branch>
+        <div className="relative flex min-h-0 flex-1 flex-col">
+          <div
+            ref={box}
+            className="min-h-0 flex-1 overflow-y-auto px-2 py-1 text-sm"
+            data-testid="task.terminal.protocol"
+            data-follow={away ? 'away' : 'end'}
+          >
+            <div ref={content}>
+              {load?.status === 'error' && (
+                <div role="alert" style={{ color: THEME.brightRed }} data-testid="chat.error" data-code={load.code}>
+                  <Branch>
+                    {`${t('task.chat.failed', { reason: error(load.code!).title })} `}
+                    <button
+                      type="button"
+                      className={`${LINE_BUTTON} underline`}
+                      onClick={() => void loadChat(app.tasks, task.task_id)}
+                      data-testid="chat.reload"
+                    >
+                      {t('task.chat.reload')}
+                    </button>
+                  </Branch>
+                </div>
+              )}
+              <Timeline
+                listId="task.chat"
+                look="claude"
+                working={working}
+                withdrawn={withdrawn}
+                items={shown}
+                paging={paging}
+                empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
+              />
             </div>
+          </div>
+          {/* scrolled away from the newest line: the way back, over the lower edge of the protocol */}
+          {away && (
+            <button
+              type="button"
+              className="absolute bottom-2 right-4 min-h-11 rounded border px-3 text-sm"
+              style={{ background: THEME.background, color: CLAUDE.permission, borderColor: RULE_COLOR }}
+              onClick={toNewest}
+              data-testid="task.terminal.newest"
+            >
+              {`↓ ${t('chat-list.latest')}`}
+            </button>
           )}
-          <Timeline
-            listId="task.chat"
-            look="claude"
-            working={working}
-            withdrawn={withdrawn}
-            items={shown}
-            paging={paging}
-            empty={t(load?.status === 'loading' ? 'task.chat.loading' : 'task.chat.empty')}
-          />
         </div>
         {/* at most 40 % of the height, scrolled on its own: long queued prompts never push the input out of view; a
             region a keyboard reaches, so it scrolls also while it holds nothing focusable (other people's prompts),

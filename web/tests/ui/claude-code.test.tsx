@@ -3,19 +3,21 @@
 // file changes, status lines – in Claude Code's look with the one docked input; there is no terminal recording, no
 // terminal view and no watched terminal. The session detail opens on its chat (the text protocol of the session); an old
 // link to the former tab `terminal` opens the chat as well.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setLoad } from '../../src/core/store/slices/chat';
 import { putEvents } from '../../src/core/store/slices/events';
 import { putSession } from '../../src/core/store/slices/tasks';
 import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
+import { atEnd, END_SLACK_PX, fillHeight, MIN_HEIGHT_PX } from '../../src/ui/task-tabs/terminal/follow';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
 import { THEME } from '../../src/ui/task-tabs/terminal/theme';
 import { ownLookShown } from '../../src/ui/theme/ownLook';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
+import { resized } from './resize-observer';
 
 afterEach(() => vi.useRealTimers());
 
@@ -61,15 +63,18 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(await screen.findByTestId('task.terminal')).toBeInTheDocument();
   });
 
-  it('opens on the whole window: a slim bar, the text protocol in the dark look and one docked input', async () => {
+  it('opens in the page frame: a slim bar, the text protocol in the dark look and one docked input', async () => {
     const t = await taskWorld();
     const { targets } = await taskPage(t);
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
-    expect(screen.getByTestId('task.screen')).toHaveClass('fixed', 'inset-0');
-    // the page keeps its own dark look in both themes: it carries the light set of tokens itself (06-web.md 12.3a)
+    // in the page frame like every other tab (pull request #1014): not laid over the whole window
+    expect(screen.getByTestId('task.screen')).toHaveAttribute('data-frame', 'framed');
+    expect(screen.getByTestId('task.screen')).not.toHaveClass('fixed');
+    expect(screen.getByTestId('task.screen')).not.toHaveClass('inset-0');
+    // the protocol keeps its own dark look in both themes: it carries the light set of tokens itself (06-web.md 12.3a)
     expect(screen.getByTestId('task.screen')).toHaveClass('theme-base');
-    // and no theme is applied to the document while it is shown (`ui/theme/ownLook.tsx`)
-    expect(ownLookShown()).toBe(true);
+    // and the frame around it keeps the theme (`ui/theme/ownLook.tsx`)
+    expect(ownLookShown()).toBe(false);
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     expect(screen.queryByTestId('task.menu')).toBeNull();
@@ -297,6 +302,239 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     fireEvent.change(field, { target: { value: 'Go on in the cloud.' } });
     fireEvent.keyDown(field, { key: 'Enter' });
     await waitFor(() => expect(t.client.of(`POST /v1/tasks/${TASK}/prompts`)).toHaveLength(1));
+  });
+});
+
+// jsdom lays nothing out: the protocol's scroll box gets a height of `LINE` pixels per item (and one for the header),
+// a visible height of `geometry.client` and a scroll position clamped to its range, as a browser keeps it
+const LINE = 40;
+const geometry = { client: 200 };
+const tops = new WeakMap<Element, number>();
+const isBox = (node: HTMLElement) => node.dataset.testid === 'task.terminal.protocol';
+const contentHeight = (node: Element) => LINE * (node.querySelectorAll('[data-testid="chat.item"]').length + 1);
+
+function installGeometry(): void {
+  // the list's own jump scrolls its newest row into view; here the protocol's position is what counts
+  Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: () => undefined });
+  Object.defineProperty(HTMLElement.prototype, 'scrollHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isBox(this) ? contentHeight(this) : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return isBox(this) ? geometry.client : 0;
+    },
+  });
+  Object.defineProperty(HTMLElement.prototype, 'scrollTop', {
+    configurable: true,
+    get(this: HTMLElement) {
+      return tops.get(this) ?? 0;
+    },
+    set(this: HTMLElement, value: number) {
+      tops.set(this, Math.max(0, Math.min(value, this.scrollHeight - this.clientHeight)));
+    },
+  });
+}
+
+function removeGeometry(): void {
+  for (const name of ['scrollIntoView', 'scrollHeight', 'clientHeight', 'scrollTop'])
+    delete (HTMLElement.prototype as unknown as Record<string, unknown>)[name];
+}
+
+/** `count` answers of the main session, from `from` on. */
+function outputs(t: TaskWorld, count: number, from = 0) {
+  return Array.from({ length: count }, (_, index) =>
+    verified(t, 'session.output', { text: `Line ${from + index}` }, { session: MAIN }),
+  );
+}
+
+/** The person scrolls the protocol to `top`. */
+function scrollTo(protocol: HTMLElement, top: number): void {
+  protocol.scrollTop = top;
+  fireEvent.scroll(protocol);
+}
+
+const settle = () => act(() => new Promise<void>((resolve) => setTimeout(resolve, 0)));
+
+describe('the protocol opens at its newest line and follows it (pull request #1014)', () => {
+  beforeEach(() => {
+    geometry.client = 200;
+    installGeometry();
+  });
+  afterEach(removeGeometry);
+
+  it('opens at the newest line when the lines are there before it is shown', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    act(() => putEvents(t.store, t.wg, outputs(t, 12)));
+    cleanup();
+    // the tab shown again with the lines already in the store: at its newest line before anything else happens
+    mount(t, [{ path: '/', element: <TerminalTab orgId={t.org} taskId={TASK} /> }], '/');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    expect(contentHeight(protocol)).toBeGreaterThan(geometry.client);
+    expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client);
+    expect(atEnd(protocol)).toBe(true);
+    expect(protocol).toHaveAttribute('data-follow', 'end');
+    expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
+  });
+
+  it('stays at the newest line while lines arrive, also when its box changes its size', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 10)));
+    await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
+    act(() => putEvents(t.store, t.wg, outputs(t, 5, 10)));
+    await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
+    // a smaller box (a window made smaller) without a new line: still at the newest line
+    geometry.client = 120;
+    expect(atEnd(protocol)).toBe(false);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client);
+  });
+
+  it('stays where the person scrolled to, offers the way back, and follows again from there', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 10)));
+    await waitFor(() => expect(atEnd(protocol)).toBe(true));
+    // a little above the end still counts as the end
+    scrollTo(protocol, contentHeight(protocol) - geometry.client - END_SLACK_PX);
+    expect(protocol).toHaveAttribute('data-follow', 'end');
+    expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
+    scrollTo(protocol, 0);
+    expect(protocol).toHaveAttribute('data-follow', 'away');
+    const newest = screen.getByTestId('task.terminal.newest');
+    expect(newest).toHaveTextContent('↓ Jump to the latest item');
+    expect(newest.tagName).toBe('BUTTON');
+    // new lines do not move it
+    act(() => putEvents(t.store, t.wg, outputs(t, 5, 10)));
+    await settle();
+    expect(within(protocol).getByText('Line 14')).toBeInTheDocument();
+    expect(protocol.scrollTop).toBe(0);
+    act(() => resized());
+    expect(protocol.scrollTop).toBe(0);
+    // the way back: at the newest line, and it follows again
+    fireEvent.click(newest);
+    expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client);
+    expect(protocol).toHaveAttribute('data-follow', 'end');
+    expect(screen.queryByTestId('task.terminal.newest')).toBeNull();
+    act(() => putEvents(t.store, t.wg, outputs(t, 3, 15)));
+    await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
+  });
+
+  it('shows the rows the list holds back first when it jumps to the newest line', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const protocol = screen.getByTestId('task.terminal.protocol');
+    act(() => putEvents(t.store, t.wg, outputs(t, 260)));
+    await waitFor(() => expect(within(protocol).getByText('Line 259')).toBeInTheDocument());
+    // twice "Show earlier items": the list window then holds the newest rows back
+    fireEvent.click(within(protocol).getByTestId('chat.earlier'));
+    fireEvent.click(within(protocol).getByTestId('chat.earlier'));
+    expect(within(protocol).getByTestId('chat.later')).toBeInTheDocument();
+    expect(within(protocol).queryByText('Line 259')).toBeNull();
+    scrollTo(protocol, 0);
+    fireEvent.click(screen.getByTestId('task.terminal.newest'));
+    expect(within(protocol).getByText('Line 259')).toBeInTheDocument();
+    expect(within(protocol).queryByTestId('chat.later')).toBeNull();
+    await waitFor(() => expect(protocol.scrollTop).toBe(contentHeight(protocol) - geometry.client));
+  });
+});
+
+describe('the protocol in the page frame and over the whole window (pull request #1014)', () => {
+  const height = () => `${Math.max(MIN_HEIGHT_PX, Math.floor(window.innerHeight))}px`;
+
+  it('fills the height left in the frame, goes full screen on request and back with the button or Esc', async () => {
+    const t = await taskWorld();
+    const controls: unknown[] = [];
+    t.client.on(`POST /v1/sessions/${MAIN}/control`, (body) => {
+      controls.push(body);
+      return {};
+    });
+    await taskPage(t);
+    await screen.findByTestId('terminal.input');
+    const page = screen.getByTestId('task.screen');
+    const button = screen.getByTestId('task.fullscreen');
+    expect(page).toHaveAttribute('data-frame', 'framed');
+    expect(page.style.height).toBe(height());
+    expect(button).toHaveTextContent('Full screen');
+    expect(button).toHaveAttribute('data-full', 'false');
+    expect(ownLookShown()).toBe(false);
+    // over the whole window: no theme on the document while it is there
+    fireEvent.click(button);
+    expect(page).toHaveAttribute('data-frame', 'full');
+    expect(page).toHaveClass('fixed', 'inset-0', 'theme-base');
+    expect(page.style.height).toBe('');
+    expect(button).toHaveTextContent('Exit full screen');
+    expect(ownLookShown()).toBe(true);
+    // the same button brings it back into the frame
+    fireEvent.click(button);
+    expect(page).toHaveAttribute('data-frame', 'framed');
+    expect(page).not.toHaveClass('fixed');
+    expect(page.style.height).toBe(height());
+    expect(ownLookShown()).toBe(false);
+    // Esc leaves full screen and does not interrupt the working session; other keys leave it as it is
+    fireEvent.click(button);
+    fireEvent.keyDown(window, { key: 'a' });
+    expect(page).toHaveAttribute('data-frame', 'full');
+    fireEvent.keyDown(screen.getByTestId('chat.composer.prompt'), { key: 'Escape' });
+    expect(page).toHaveAttribute('data-frame', 'framed');
+    expect(ownLookShown()).toBe(false);
+    await settle();
+    expect(controls).toEqual([]);
+    // in the frame Esc interrupts, as before
+    fireEvent.keyDown(window, { key: 'Escape' });
+    await waitFor(() => expect(controls).toEqual([{ action: 'interrupt' }]));
+    expect(page).toHaveAttribute('data-frame', 'framed');
+  });
+
+  it('follows the window: a new size, a banner above it, a smaller window', async () => {
+    const t = await taskWorld();
+    await taskPage(t);
+    const page = screen.getByTestId('task.screen');
+    const inner = window.innerHeight;
+    try {
+      window.innerHeight = 700;
+      fireEvent(window, new Event('resize'));
+      expect(page.style.height).toBe('700px');
+      window.innerHeight = 650;
+      act(() => resized());
+      expect(page.style.height).toBe('650px');
+      window.innerHeight = 100;
+      fireEvent(window, new Event('resize'));
+      expect(page.style.height).toBe(`${MIN_HEIGHT_PX}px`);
+    } finally {
+      window.innerHeight = inner;
+    }
+  });
+
+  it('takes the height below its top and above the bottom navigation or keyboard of the shell', () => {
+    const shell = document.createElement('div');
+    shell.dataset.testid = 'shell.layout';
+    const node = document.createElement('main');
+    shell.append(node);
+    document.body.append(shell);
+    vi.spyOn(node, 'getBoundingClientRect').mockReturnValue({ top: 100 } as DOMRect);
+    try {
+      expect(fillHeight(node)).toBe(window.innerHeight - 100);
+      shell.style.paddingBottom = '56px';
+      expect(fillHeight(node)).toBe(window.innerHeight - 156);
+      // outside the shell nothing is taken off below
+      document.body.append(node);
+      expect(fillHeight(node)).toBe(window.innerHeight - 100);
+    } finally {
+      shell.remove();
+      node.remove();
+    }
   });
 });
 
