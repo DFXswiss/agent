@@ -1,0 +1,458 @@
+// One milestone in jsdom (ADR-1049 section 9, calm pages of ADR-796): the summary with the hub's state, reasons,
+// target, responsible person and figures, "What is missing", the three sections closed unless something in them is
+// missing, the changes of a contributor (link and unlink, add, tick and remove), "Cancel milestone" apart with its
+// confirmation, what a reader without rights and an ended milestone show, and the three full lists.
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
+import { taskOfText } from '../../src/ui/screens/milestones/MilestoneScreen';
+import {
+  AT,
+  ITEM1,
+  ITEM2,
+  itemRow,
+  LINK1,
+  M1,
+  PR2,
+  showAnswer,
+  TASK,
+  TASK2,
+  taskLink,
+} from '../core/milestones/fixtures';
+import { sealedRow } from '../core/pulls/rows';
+import { taskRow, type TaskWorld } from '../core/tasks/world';
+import { boardWorld } from '../core/whiteboards/world';
+import { config, milestoneWorld, onePath, open } from './milestones-kit';
+
+const TASK3 = '0190f000-0000-7000-8000-000000000003';
+const LINK2 = '0190f000-0000-7000-8000-0000000000c2';
+const LINK3 = '0190f000-0000-7000-8000-0000000000c3';
+
+const title = (t: TaskWorld, task: string, text: string): EventEntry => ({
+  org: t.org,
+  scopeId: t.wg,
+  scopeSeq: 1,
+  receivedAt: null,
+  event: {},
+  status: 'verified',
+  code: null,
+  header: { id: 'title-1', kind: 'task.meta', task, author: t.me.id, ts: AT },
+  body: { title: text },
+});
+
+/** The page of M1 with the answer `answer` (read again for every load). */
+async function page(t: TaskWorld, answer: unknown, path = `/o/${t.org}/milestones/${M1}`, ready = 'milestone.summary') {
+  t.client.on(`GET ${onePath(t, M1)}`, () => answer);
+  open(t, path);
+  await screen.findAllByTestId(ready);
+}
+
+const reads = (t: TaskWorld) => t.client.calls.filter((call) => call.method === 'GET' && call.target === onePath(t, M1)).length;
+
+/** Chooses `action` in the action menu of `row`. */
+function act_(row: HTMLElement, menu: string, action: string) {
+  fireEvent.click(within(row).getByTestId(`${menu}.more`));
+  fireEvent.click(within(row).getByTestId(action));
+}
+
+describe('the task a pasted text names', () => {
+  it('is its ID, or the last ID of its link, in lower case', () => {
+    expect(taskOfText(TASK)).toBe(TASK);
+    expect(taskOfText(`https://app.example/o/${M1}/t/${TASK2.toUpperCase()}?tab=details`)).toBe(TASK2);
+    expect(taskOfText('no task')).toBeNull();
+  });
+});
+
+describe('the page of a milestone', () => {
+  it('shows the summary, what is missing and the sections, open where something is missing', async () => {
+    const t = await milestoneWorld();
+    putTasks(t.store, [taskRow(t, { task_id: TASK }) as TaskRow, taskRow(t, { task_id: TASK2 }) as TaskRow]);
+    putEvents(t.store, t.wg, [title(t, TASK, 'Release notes')]);
+    const answer = await showAnswer(t);
+    await page(t, { ...answer, tasks: [taskLink(t), taskLink(t, TASK2, LINK2), taskLink(t, TASK3, LINK3)] });
+    const main = screen.getByTestId('milestone.screen');
+    expect(main).toHaveAttribute('data-state', 'open');
+    expect(screen.getByTestId('milestone.title')).toHaveTextContent('Staff login');
+    expect(screen.getByTestId('milestone.goal')).toHaveTextContent('Hardware keys only');
+    expect(screen.getByTestId('milestone.state')).toHaveTextContent('Open');
+    expect(screen.getByTestId('milestone.reasons')).toHaveTextContent('Pull requests are still open');
+    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('End of 2026-12-20 (Europe/Zurich)');
+    expect(screen.getByTestId('milestone.responsible')).toHaveTextContent('a person');
+    expect(screen.getByTestId('milestone.progress.prs')).toHaveTextContent('1 of 2 pull requests merged');
+    expect(screen.getByTestId('milestone.progress.items')).toHaveTextContent('1 of 2 checklist items done');
+    expect(screen.getByTestId('milestone.progress.tasks')).toHaveTextContent('Tasks: 1');
+    expect(screen.queryByTestId('milestone.hidden')).toBeNull();
+    expect(screen.getAllByTestId('milestone.missing.item').map((line) => line.textContent)).toEqual([
+      'Pull request Org/App#8 is not merged yet',
+      'Checklist item not done: Tell the team',
+    ]);
+    expect(screen.queryByTestId('milestone.missing.more')).toBeNull();
+    // pull requests and checklist open, tasks closed
+    const prs = screen.getAllByTestId('milestone.pr');
+    expect(prs.map((row) => [row.dataset.pull, row.dataset.state])).toEqual([
+      ['Org/App#8', 'open'],
+      ['Org/App#7', 'merged'],
+    ]);
+    expect(within(prs[0]!).getByTestId('milestone.pr.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/8');
+    expect(within(prs[1]!).getByTestId('milestone.pr.state')).toHaveTextContent('Merged');
+    expect(within(prs[0]!).getByTestId('milestone.pr.task')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(screen.getByTestId('milestone.tasks.section')).toHaveAttribute('data-open', 'false');
+    fireEvent.click(screen.getByTestId('milestone.tasks.section.toggle'));
+    const tasks = screen.getAllByTestId('milestone.task');
+    expect(tasks.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('Release notes'),
+      expect.stringContaining('Task'),
+      expect.stringContaining('Task'),
+    ]);
+    const items = screen.getAllByTestId('milestone.item');
+    expect(items.map((row) => row.dataset.done)).toEqual(['true', 'false']);
+    expect(within(items[0]!).getByTestId('milestone.item.text')).toHaveTextContent('Rotate the keys');
+    expect(within(items[0]!).getByTestId('milestone.item.ticked')).toHaveTextContent('Done by a person');
+    expect(within(items[1]!).queryByTestId('milestone.item.ticked')).toBeNull();
+    // the manager's controls
+    expect(screen.getByTestId('milestone.edit')).toBeInTheDocument();
+    expect(screen.getByTestId('milestone.cancel')).toBeInTheDocument();
+  });
+
+  it('ticks, unlinks and removes, then reads the milestone again; a refusal stays beside its control', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    const ok = () => ({ milestone: answer.milestone });
+    t.client.on(`PUT ${onePath(t, M1)}/items/${ITEM2}/done`, ok);
+    t.client.on(`POST ${onePath(t, M1)}/prs/${PR2}/end`, ok);
+    t.client.on(`POST ${onePath(t, M1)}/tasks/${LINK1}/end`, ok);
+    t.client.on(`POST ${onePath(t, M1)}/items/${ITEM1}/end`, () => {
+      throw new HubError('conflict', 409, { reason: 'milestone_ended' });
+    });
+    await page(t, answer);
+    const before = reads(t);
+    fireEvent.click(within(screen.getAllByTestId('milestone.item')[1]!).getByTestId('milestone.item.done'));
+    await waitFor(() => expect(reads(t)).toBe(before + 1));
+    expect(t.client.calls.find((call) => call.method === 'PUT')!.body).toEqual({ done: true });
+    act_(screen.getAllByTestId('milestone.pr')[0]!, 'milestone.pr.actions', 'milestone.pr.unlink');
+    await waitFor(() => expect(reads(t)).toBe(before + 2));
+    fireEvent.click(screen.getByTestId('milestone.tasks.section.toggle'));
+    act_(screen.getByTestId('milestone.task'), 'milestone.task.actions', 'milestone.task.unlink');
+    await waitFor(() => expect(reads(t)).toBe(before + 3));
+    act_(screen.getAllByTestId('milestone.item')[0]!, 'milestone.item.actions', 'milestone.item.remove');
+    const error = await screen.findByTestId('milestone.item.error');
+    expect(error).toHaveAttribute('data-code', 'milestone_ended');
+    expect(error).toHaveTextContent('The milestone is reached or cancelled');
+    expect(reads(t)).toBe(before + 3);
+  });
+
+  it('shows refusals of unlinking a pull request or a task', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    const refuse = () => {
+      throw new HubError('forbidden', 403);
+    };
+    t.client.on(`POST ${onePath(t, M1)}/prs/${PR2}/end`, refuse);
+    t.client.on(`POST ${onePath(t, M1)}/tasks/${LINK1}/end`, refuse);
+    await page(t, answer);
+    act_(screen.getAllByTestId('milestone.pr')[0]!, 'milestone.pr.actions', 'milestone.pr.unlink');
+    expect(await screen.findByTestId('milestone.pr.error')).toHaveAttribute('data-code', 'forbidden');
+    fireEvent.click(screen.getByTestId('milestone.tasks.section.toggle'));
+    act_(screen.getByTestId('milestone.task'), 'milestone.task.actions', 'milestone.task.unlink');
+    expect(await screen.findByTestId('milestone.task.error')).toHaveAttribute('data-code', 'forbidden');
+  });
+
+  it('adds a pull request by its address: one link row, several to choose from, none, a refused lookup', async () => {
+    const t = await boardWorld();
+    setConfig(t.store, config(true));
+    for (const scope of [t.org, t.wg, t.research])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const answer = await showAnswer(t);
+    const ours = await sealedRow(t, { task: TASK, ref: { repo: 'Org/Lib', number: 3 } });
+    const theirs = await sealedRow(t, { task: TASK2, ref: { repo: 'Org/Lib', number: 3 }, wg: t.research });
+    const single = await sealedRow(t, { task: TASK, ref: { repo: 'Org/One', number: 1 } });
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${ours.tag}`, () => ours);
+    t.client.on(`GET /v1/workgroups/${t.research}/pr-links/1/${theirs.tag}`, () => theirs);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${single.tag}`, () => single);
+    t.client.on(`POST ${onePath(t, M1)}/prs`, () => ({ milestone: answer.milestone }));
+    await page(t, answer);
+    const form = screen.getByTestId('milestone.link-pr');
+    const input = within(form).getByTestId('milestone.link-pr.input');
+    expect(within(form).getByTestId('milestone.link-pr.submit')).toBeDisabled();
+    fireEvent.change(input, { target: { value: 'no address' } });
+    fireEvent.submit(form);
+    expect(await within(form).findByTestId('milestone.link-pr.invalid')).toBeInTheDocument();
+    // linked to no task in any workgroup
+    fireEvent.change(input, { target: { value: 'Org/None#5' } });
+    fireEvent.submit(form);
+    const none = await within(form).findByTestId('milestone.link-pr.not-linked');
+    expect(none).toHaveTextContent('linked to no task yet');
+    // linked once: added at once, the field emptied
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/One/pull/1' } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(input).toHaveValue(''));
+    expect(t.client.calls.filter((call) => call.method === 'POST').map((call) => call.body)).toEqual([
+      { wg_id: t.wg, epoch: 1, tag: single.tag },
+    ]);
+    // linked in two workgroups: the person chooses
+    fireEvent.change(input, { target: { value: 'Org/Lib#3' } });
+    fireEvent.submit(form);
+    const choices = await within(form).findAllByTestId('milestone.link-pr.choice');
+    // the workgroups in the order the verified log lists the readable ones
+    expect(choices.map((choice) => choice.dataset.wg)).toEqual([t.wg, t.research].sort());
+    fireEvent.click(choices.find((choice) => choice.dataset.wg === t.research)!);
+    await waitFor(() => expect(within(form).queryByTestId('milestone.link-pr.choices')).toBeNull());
+    expect(t.client.calls.filter((call) => call.method === 'POST').at(-1)!.body).toEqual({
+      wg_id: t.research,
+      epoch: 1,
+      tag: theirs.tag,
+    });
+    // a lookup the hub refuses
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${single.tag}`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.change(input, { target: { value: 'Org/One#1' } });
+    fireEvent.submit(form);
+    expect(await within(form).findByTestId('milestone.link-pr.error')).toHaveAttribute('data-code', 'unavailable');
+    // a refused addition keeps the address
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links/1/${single.tag}`, () => single);
+    t.client.on(`POST ${onePath(t, M1)}/prs`, () => {
+      throw new HubError('quota_exceeded', 413);
+    });
+    fireEvent.submit(form);
+    expect(await within(form).findByTestId('milestone.link-pr.error')).toHaveAttribute('data-code', 'quota_exceeded');
+    expect(input).toHaveValue('Org/One#1');
+  });
+
+  it('adds a task by its link and a checklist item by its text', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    let refuse = false;
+    t.client.on(`POST ${onePath(t, M1)}/tasks`, () => {
+      if (refuse) throw new HubError('not_found', 404);
+      return { milestone: answer.milestone };
+    });
+    t.client.on(`POST ${onePath(t, M1)}/items`, () => {
+      if (refuse) throw new HubError('quota_exceeded', 413);
+      return { milestone: answer.milestone };
+    });
+    await page(t, answer);
+    fireEvent.click(screen.getByTestId('milestone.tasks.section.toggle'));
+    const taskForm = screen.getByTestId('milestone.link-task');
+    const taskInput = within(taskForm).getByTestId('milestone.link-task.input');
+    fireEvent.change(taskInput, { target: { value: 'nothing' } });
+    fireEvent.submit(taskForm);
+    expect(within(taskForm).getByTestId('milestone.link-task.invalid')).toBeInTheDocument();
+    fireEvent.change(taskInput, { target: { value: `https://app.example/o/${t.org}/t/${TASK2.toUpperCase()}` } });
+    fireEvent.submit(taskForm);
+    await waitFor(() => expect(taskInput).toHaveValue(''));
+    expect(t.client.calls.find((call) => call.target.endsWith('/tasks'))!.body).toEqual({ task_id: TASK2 });
+    const itemForm = screen.getByTestId('milestone.add-item');
+    const itemInput = within(itemForm).getByTestId('milestone.add-item.input');
+    expect(within(itemForm).getByTestId('milestone.add-item.submit')).toBeDisabled();
+    fireEvent.change(itemInput, { target: { value: 'x'.repeat(301) } });
+    expect(itemInput).toHaveAttribute('aria-invalid', 'true');
+    fireEvent.change(itemInput, { target: { value: 'Tell the team' } });
+    fireEvent.submit(itemForm);
+    await waitFor(() => expect(itemInput).toHaveValue(''));
+    expect(t.client.calls.find((call) => call.target.endsWith('/items'))!.body).toMatchObject({ id: expect.any(String) });
+    refuse = true;
+    fireEvent.change(taskInput, { target: { value: TASK3 } });
+    fireEvent.submit(taskForm);
+    expect(await within(taskForm).findByTestId('milestone.link-task.error')).toHaveAttribute('data-code', 'not_found');
+    expect(taskInput).toHaveValue(TASK3);
+    fireEvent.change(itemInput, { target: { value: 'Another' } });
+    fireEvent.submit(itemForm);
+    expect(await within(itemForm).findByTestId('milestone.add-item.error')).toHaveAttribute('data-code', 'quota_exceeded');
+    expect(itemInput).toHaveValue('Another');
+  });
+
+  it('cancels after its confirmation, and shows a refusal in the dialog', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    let refuse = true;
+    t.client.on(`POST ${onePath(t, M1)}/cancel`, () => {
+      if (refuse) throw new HubError('forbidden', 403);
+      return { milestone: { ...answer.milestone, state: 'cancelled' } };
+    });
+    await page(t, answer);
+    fireEvent.click(screen.getByTestId('milestone.cancel.open'));
+    fireEvent.click(screen.getByTestId('milestone.cancel.dialog.cancel'));
+    expect(screen.queryByTestId('milestone.cancel.dialog')).toBeNull();
+    fireEvent.click(screen.getByTestId('milestone.cancel.open'));
+    fireEvent.click(screen.getByTestId('milestone.cancel.dialog.confirm'));
+    expect(await screen.findByTestId('milestone.cancel.error')).toHaveAttribute('data-code', 'forbidden');
+    refuse = false;
+    const before = reads(t);
+    fireEvent.click(screen.getByTestId('milestone.cancel.dialog.confirm'));
+    await waitFor(() => expect(reads(t)).toBe(before + 1));
+    expect(screen.queryByTestId('milestone.cancel.dialog')).toBeNull();
+  });
+
+  it('opens the form from "Edit"', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t));
+    fireEvent.click(screen.getByTestId('milestone.edit'));
+    expect(await screen.findByTestId('milestone.edit.form')).toBeInTheDocument();
+  });
+});
+
+describe('what a milestone shows besides', () => {
+  it('shows an ended one without changes, the hidden rows, a time and what cannot be opened', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t, {
+      state: 'reached',
+      reasons: [],
+      reached_at: AT,
+      target: { day: '2026-12-20', time: '14:30:00', zone: 'UTC' },
+    });
+    const missing = { ...answer.prs[0]!, state: 'missing', link: null };
+    const legacy = { ...answer.prs[1]!, link: { ...answer.prs[1]!.link, sealed: null } };
+    await page(t, { ...answer, prs: [missing, legacy], hidden: { prs: 2, tasks: 1 }, profiles: {} });
+    expect(screen.getByTestId('milestone.title')).toHaveTextContent('Milestone');
+    expect(screen.queryByTestId('milestone.goal')).toBeNull();
+    expect(screen.queryByTestId('milestone.reasons')).toBeNull();
+    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('2026-12-20, 14:30 (UTC)');
+    expect(screen.getByTestId('milestone.hidden')).toHaveTextContent('2 pull requests and 1 tasks');
+    expect(screen.queryByTestId('milestone.missing')).toBeNull();
+    expect(screen.queryByTestId('milestone.cancel')).toBeNull();
+    expect(screen.queryByTestId('milestone.link-pr')).toBeNull();
+    // the manager may still correct title and goal
+    expect(screen.getByTestId('milestone.edit')).toBeInTheDocument();
+    const prs = screen.getAllByTestId('milestone.pr');
+    expect(prs.map((row) => row.dataset.pull)).toEqual(['', '']);
+    expect(within(prs[0]!).getByTestId('milestone.pr.unavailable')).toHaveTextContent('no longer linked to a task');
+    expect(within(prs[1]!).getByTestId('milestone.pr.unavailable')).toHaveTextContent('details unavailable');
+    expect(within(prs[0]!).queryByTestId('milestone.pr.actions')).toBeNull();
+    expect(screen.getAllByTestId('milestone.item.done').every((box) => (box as HTMLInputElement).disabled)).toBe(true);
+  });
+
+  it('names what is missing beyond ten with the ways to the full lists, and the unreadable texts', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    const ids = Array.from({ length: 11 }, (_, index) => `0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`);
+    const milestone = {
+      ...answer.milestone,
+      // a pull request the answer does not list is named by nothing
+      figures: { ...answer.milestone.figures, missing: { prs: [PR2, '0190f000-0000-7000-8000-0000000000f9'], items: ids } },
+    };
+    const legacy = { ...answer.prs[0]!, link: { ...answer.prs[0]!.link, sealed: null } };
+    await page(t, {
+      ...answer,
+      milestone,
+      prs: [legacy],
+      items: ids.map((id, index) => itemRow(t, id, index + 1, false)),
+      item_texts: {},
+    });
+    const lines = screen.getAllByTestId('milestone.missing.item');
+    expect(lines).toHaveLength(10);
+    expect(lines[0]).toHaveTextContent('Pull request Pull request (details unavailable) is not merged yet');
+    expect(lines[1]).toHaveTextContent('Checklist item not done: Checklist item (text not readable here)');
+    expect(screen.getByTestId('milestone.missing.prs')).toHaveAttribute('href', `/o/${t.org}/milestones/${M1}/prs`);
+    expect(screen.getByTestId('milestone.missing.items')).toHaveTextContent('Show all 11 checklist items');
+    expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('data-total', '11');
+  });
+
+  it('shows nothing of "What is missing" for a hub that names none or nothing found', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    const { missing: _missing, ...figures } = answer.milestone.figures;
+    await page(t, { ...answer, milestone: { ...answer.milestone, figures } });
+    expect(screen.queryByTestId('milestone.missing')).toBeNull();
+    expect(screen.getByTestId('milestone.prs.section')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('milestone.items.section')).toHaveAttribute('data-open', 'false');
+  });
+
+  it('shows a reader without rights no control', async () => {
+    const t = await boardWorld({ member: true });
+    setConfig(t.store, config(true));
+    for (const scope of [t.org, t.wg, t.research])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const answer = await showAnswer(t, { wg_id: t.research, responsible_id: t.ada.id });
+    await page(t, { ...answer, profiles: {}, item_texts: {} });
+    expect(screen.queryByTestId('milestone.edit')).toBeNull();
+    expect(screen.queryByTestId('milestone.cancel')).toBeNull();
+    expect(screen.queryByTestId('milestone.link-pr')).toBeNull();
+    expect(screen.queryByTestId('milestone.pr.actions')).toBeNull();
+  });
+
+  it('shows the loading line and a failed read with its retry', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    let fail = true;
+    t.client.on(`GET ${onePath(t, M1)}`, () => {
+      if (fail) throw new HubError('not_found', 404);
+      return answer;
+    });
+    open(t, `/o/${t.org}/milestones/${M1}`);
+    expect(screen.getByTestId('milestone.loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('milestone.error')).toHaveAttribute('data-code', 'not_found');
+    expect(screen.getByTestId('milestone.back')).toHaveAttribute('href', `/o/${t.org}/milestones`);
+    fail = false;
+    fireEvent.click(screen.getByTestId('milestone.error.retry'));
+    expect(await screen.findByTestId('milestone.summary')).toBeInTheDocument();
+  });
+
+  it('reads again after a reconnect of the live channel', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t));
+    const before = reads(t);
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(reads(t)).toBe(before + 1));
+  });
+});
+
+describe('the full lists of a milestone', () => {
+  it('lists the pull requests with their search and the form', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/prs`, 'milestone.pr');
+    expect(screen.getAllByTestId('milestone.pr')).toHaveLength(2);
+    expect(screen.getByTestId('milestone.prs.page.title')).toHaveTextContent('Pull requests');
+    expect(screen.getByTestId('milestone.prs.page.back')).toHaveTextContent('Staff login');
+    expect(screen.getByTestId('milestone.prs.page.state')).toHaveTextContent('Open');
+    expect(screen.getByTestId('milestone.link-pr')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: '#7' } });
+    expect(screen.getAllByTestId('milestone.pr').map((row) => row.dataset.pull)).toEqual(['Org/App#7']);
+  });
+
+  it('lists the tasks with the form to add one', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/tasks`, 'milestone.task');
+    expect(screen.getAllByTestId('milestone.task')).toHaveLength(1);
+    expect(screen.getByTestId('milestone.link-task')).toBeInTheDocument();
+  });
+
+  it('lists the checklist with its search and the form to add an item', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}/items`, 'milestone.item');
+    expect(screen.getAllByTestId('milestone.item')).toHaveLength(2);
+    expect(screen.getByTestId('milestone.add-item')).toBeInTheDocument();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'team' } });
+    expect(screen.getAllByTestId('milestone.item').map((row) => row.dataset.item)).toEqual([ITEM2]);
+  });
+
+  it('says when a list is empty and while it is read', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    t.client.on(`GET ${onePath(t, M1)}`, () => ({ ...answer, prs: [], tasks: [], items: [] }));
+    open(t, `/o/${t.org}/milestones/${M1}/tasks`);
+    expect(screen.getByTestId('milestone.tasks.page.loading')).toBeInTheDocument();
+    expect(await screen.findByTestId('milestone.tasks.page.empty')).toHaveTextContent('No task yet.');
+  });
+
+  it('says when its read failed, with the neutral name on the way back', async () => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${onePath(t, M1)}`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    open(t, `/o/${t.org}/milestones/${M1}/items`);
+    expect(await screen.findByTestId('milestone.items.page.error')).toHaveAttribute('data-code', 'forbidden');
+    expect(screen.getByTestId('milestone.items.page.back')).toHaveTextContent('Milestone');
+  });
+
+  it('keeps the rows of the full list of an ended milestone without forms', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t, { state: 'cancelled', reasons: [], cancelled_at: AT, cancelled_by: t.me.id });
+    await page(t, answer, `/o/${t.org}/milestones/${M1}/prs`, 'milestone.pr');
+    expect(screen.getAllByTestId('milestone.pr')).toHaveLength(2);
+    expect(screen.queryByTestId('milestone.link-pr')).toBeNull();
+  });
+});

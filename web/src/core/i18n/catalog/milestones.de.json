@@ -1,0 +1,9 @@
+{
+  "nav": "Meilensteine",
+  "notification.at_risk": "Meilenstein {title} ist gefährdet",
+  "notification.overdue": "Meilenstein {title} ist überfällig",
+  "notification.reached": "Meilenstein {title} ist erreicht",
+  "notification.at_risk.unnamed": "Ein Meilenstein ist gefährdet",
+  "notification.overdue.unnamed": "Ein Meilenstein ist überfällig",
+  "notification.reached.unnamed": "Ein Meilenstein ist erreicht"
+}

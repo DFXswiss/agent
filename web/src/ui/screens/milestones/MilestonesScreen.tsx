@@ -1,0 +1,299 @@
+// The milestones of an organization (ADR-1049 section 9, a calm page of ADR-796):
+//
+// - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list: the hub's counts of the open
+//   milestones (open, at risk, overdue), then the open milestones by target as the hub orders them, at most ten (one
+//   read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
+//   figures as a sentence and the responsible person; the way to every milestone, and "Create" for whoever may create
+//   one (section 5).
+// - `/o/:org/milestones/all` (`MilestonesAllScreen`), every milestone in the shared sub-page shell: open or ended (the
+//   hub's `state`) and one workgroup or all (the hub's `wg`) as filters, read from the hub page by page ("Load more"),
+//   a search over the opened titles and the order by target or by title.
+// Every value is the hub's; the page reloads it with the data and keeps nothing.
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
+import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
+import { creatableScopes } from '../../../core/milestones/rights';
+import type { Directory } from '../../../core/tasks/directory';
+import type { FilterDef } from '../../calm/FilterBar';
+import { FullListPage, type SortDef } from '../../calm/FullListPage';
+import { type Figure, Overview, OverviewList } from '../../calm/Overview';
+import { TimeLabel } from '../../calm/TimeLabel';
+import { useQueryParam } from '../../calm/useQuery';
+import { useLiveReload } from '../../hooks/useLiveReload';
+import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
+import { knownPersonName } from '../../names/names';
+import { useAppEnv } from '../../shell/context';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import {
+  Failure,
+  Loading,
+  MilestoneStateLabel,
+  milestonePath,
+  useFiguresText,
+  useMilestoneList,
+  useMilestoneName,
+} from './parts';
+
+/** The open milestones the overview shows: one read of ten (C3). */
+export const OVERVIEW_READ = 10;
+
+const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+const LINK = 'inline-flex min-h-11 min-w-0 items-center font-medium text-blue-800 underline [overflow-wrap:anywhere]';
+const PRIMARY_LINK = 'inline-flex min-h-11 items-center self-start rounded bg-blue-700 px-4 text-white';
+
+/** A milestone of a list with what its row needs from the page. */
+interface Row {
+  readonly org: string;
+  readonly listed: Listed;
+  readonly directory: Directory;
+}
+
+const rowKey = (row: Row): string => row.listed.milestone.id;
+const rowAttributes = (row: Row) => ({
+  'data-testid': 'milestones.row',
+  'data-milestone': row.listed.milestone.id,
+  'data-state': row.listed.milestone.state,
+});
+
+/** One milestone: its title as the way to its page, its state, target, figures and responsible person. */
+function MilestoneRow({ item }: RowProps<Row>) {
+  const { t } = useI18n();
+  const name = useMilestoneName();
+  const figures = useFiguresText();
+  const { milestone, profile } = item.listed;
+  const responsible = knownPersonName(t, item.directory, milestone.responsible_id) ?? t('milestone.person.unknown');
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1">
+      <Link className={LINK} to={milestonePath(item.org, milestone.id)} data-testid="milestones.row.link">
+        {name(profile)}
+      </Link>
+      <MilestoneStateLabel milestone={milestone} testId="milestones.row.state" />
+      <span className="text-sm text-gray-700">
+        <TimeLabel at={Date.parse(milestone.due_at)} testId="milestones.row.due" />
+      </span>
+      <span className="text-sm text-gray-700" data-testid="milestones.row.figures">
+        {figures(milestone.figures)}
+      </span>
+      <span className="text-sm text-gray-700" data-testid="milestones.row.responsible">
+        {t('milestone.responsible.short', { name: responsible })}
+      </span>
+    </div>
+  );
+}
+
+/** The org's verified state, the user and the names: what both pages need besides the hub's answer. */
+function useOrgPage(org: string) {
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const creatable = state !== null && userId !== null ? creatableScopes(state, userId) : [];
+  return { ready: state !== null && userId !== null, directory, creatable, state, userId };
+}
+
+export function MilestonesScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t, locale } = useI18n();
+  const page = useOrgPage(org);
+  const read = useMilestoneList(org, { state: 'open', limit: OVERVIEW_READ });
+  const rows = useMemo(
+    () => (read.value?.items ?? []).map((listed): Row => ({ org, listed, directory: page.directory })),
+    [read.value, org, page.directory],
+  );
+  const counts = read.value?.counts;
+  const figures: Figure[] =
+    counts === undefined
+      ? []
+      : [
+          { id: 'open', label: t('milestone.state.open'), value: formatNumber(counts.open, locale) },
+          {
+            id: 'at_risk',
+            label: t('milestone.state.at_risk'),
+            value: formatNumber(counts.at_risk, locale),
+            ...(counts.at_risk > 0 && { tone: 'warn' as const }),
+          },
+          {
+            id: 'overdue',
+            label: t('milestone.state.overdue'),
+            value: formatNumber(counts.overdue, locale),
+            ...(counts.overdue > 0 && { tone: 'bad' as const }),
+          },
+        ];
+  return (
+    <main className={MAIN} data-testid="milestones.screen">
+      <header className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold">{t('milestone.title')}</h1>
+        <p className="text-sm text-gray-700">{t('milestone.intro')}</p>
+      </header>
+      {page.ready && page.creatable.length > 0 && (
+        <Link className={PRIMARY_LINK} to={milestonePath(org, undefined, 'new')} data-testid="milestones.create">
+          {t('milestone.create')}
+        </Link>
+      )}
+      {read.code !== null && <Failure code={read.code} onRetry={read.reload} testId="milestones.error" />}
+      {read.value === null && read.code === null && <Loading testId="milestones.loading" />}
+      {read.value !== null && (
+        <Overview
+          figures={figures}
+          remainder={{ label: t('milestone.overview.all'), to: milestonePath(org, undefined, 'all') }}
+          testId="milestones.overview"
+        >
+          {rows.length === 0 ? (
+            <p className="text-gray-600" data-testid="milestones.empty">
+              {t('milestone.overview.empty')}
+            </p>
+          ) : (
+            <OverviewList
+              items={rows}
+              getKey={rowKey}
+              Row={MilestoneRow}
+              label={t('milestone.overview.list')}
+              rowAttributes={rowAttributes}
+              testId="milestones.list"
+            />
+          )}
+        </Overview>
+      )}
+    </main>
+  );
+}
+
+// --- every milestone ---
+
+const FILTER_STATE = 'state';
+const FILTER_WG = 'wg';
+
+/** Every page of the hub's list for the chosen state and workgroup, read again with the data ("Load more" adds the
+ *  hub's next page). */
+function useAllPages(org: string, state: 'open' | 'ended', wg: string) {
+  const { app } = useAppEnv();
+  const key = JSON.stringify([org, state, wg]);
+  const [read, setRead] = useState<{
+    readonly key: string;
+    readonly items: readonly Listed[];
+    readonly next: string | null;
+    readonly loading: boolean;
+    readonly code: string | null;
+  }>({ key, items: [], next: null, loading: true, code: null });
+  const [round, setRound] = useState(0);
+  const reload = useCallback(() => setRound((n) => n + 1), []);
+  useLiveReload(app.store, reload);
+  const query = useMemo(() => ({ state, ...(wg !== '' && { wg }) }), [state, wg]);
+  useEffect(() => {
+    let live = true;
+    listMilestones(app.tasks, org, query).then(
+      (page) => live && setRead({ key, items: page.items, next: page.nextCursor, loading: false, code: null }),
+      (failure: unknown) =>
+        live && setRead({ key, items: [], next: null, loading: false, code: milestoneErrorCode(failure) }),
+    );
+    return () => {
+      live = false;
+    };
+  }, [app, org, key, query, round]);
+  const more = () => {
+    if (read.next === null || read.loading) return;
+    const cursor = read.next;
+    setRead((before) => ({ ...before, loading: true }));
+    listMilestones(app.tasks, org, { ...query, cursor }).then(
+      (page) =>
+        setRead((before) =>
+          before.key === key
+            ? { key, items: [...before.items, ...page.items], next: page.nextCursor, loading: false, code: null }
+            : before,
+        ),
+      (failure: unknown) =>
+        setRead((before) =>
+          before.key === key ? { ...before, loading: false, code: milestoneErrorCode(failure) } : before,
+        ),
+    );
+  };
+  const current = read.key === key ? read : { key, items: [], next: null, loading: true, code: null };
+  // the first page is read (the list exists) unless it is still being read or its read failed
+  const empty = current.items.length === 0;
+  const ready = !(empty && (current.loading || current.code !== null));
+  return { ...current, ready, more, reload };
+}
+
+export function MilestonesAllScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t, locale } = useI18n();
+  const page = useOrgPage(org);
+  const [stateValue] = useQueryParam(FILTER_STATE);
+  const [wgValue] = useQueryParam(FILTER_WG);
+  const state = stateValue === 'ended' ? 'ended' : 'open';
+  const all = useAllPages(org, state, wgValue);
+  const name = useMilestoneName();
+  const rows = useMemo(
+    () => all.items.map((listed): Row => ({ org, listed, directory: page.directory })),
+    [all.items, org, page.directory],
+  );
+  const workgroups = useMemo(() => {
+    const view = page.state;
+    if (view === null || page.userId === null) return [];
+    return view.readableScopes(page.userId).flatMap(([scope, id]) => (scope === 'wg' ? [id] : []));
+  }, [page.state, page.userId]);
+  const filters = useMemo<readonly FilterDef[]>(
+    () => [
+      {
+        key: FILTER_STATE,
+        label: t('milestone.filter.state'),
+        options: [{ value: 'ended', label: t('milestone.filter.ended') }],
+      },
+      {
+        key: FILTER_WG,
+        label: t('milestone.filter.wg'),
+        options: workgroups.map((id) => ({
+          value: id,
+          label: page.directory.workgroups.get(id) ?? t('milestone.wg.unnamed'),
+        })),
+      },
+    ],
+    [t, workgroups, page.directory],
+  );
+  const sorts = useMemo<readonly SortDef<Row>[]>(
+    () => [
+      // the hub's order: open ones by target, ended ones the newest change first
+      { id: 'target', label: t('milestone.sort.target'), compare: () => 0 },
+      {
+        id: 'title',
+        label: t('milestone.sort.title'),
+        compare: (a, b) => name(a.listed.profile).localeCompare(name(b.listed.profile), locale),
+      },
+    ],
+    [t, name, locale],
+  );
+  return (
+    <FullListPage<Row>
+      title={t('milestone.all.title')}
+      back={{ to: milestonePath(org), label: t('milestone.title') }}
+      listId="milestones"
+      items={rows}
+      getKey={rowKey}
+      Row={MilestoneRow}
+      rowAttributes={rowAttributes}
+      text={(row) => name(row.listed.profile)}
+      searchLabel={t('milestone.all.search')}
+      sorts={sorts}
+      filters={filters}
+      ready={all.ready}
+      hasMore={all.next !== null}
+      loading={all.loading}
+      onLoadMore={all.more}
+      // a further page that could not be read: the rows read so far stay, the failure stands above them
+      {...(all.ready &&
+        all.code !== null && { intro: <Failure code={all.code} testId="milestones.all.more-error" /> })}
+      empty={
+        all.code !== null ? (
+          <Failure code={all.code} onRetry={all.reload} testId="milestones.all.error" />
+        ) : !all.ready ? (
+          <Loading testId="milestones.all.loading" />
+        ) : (
+          <p className="text-gray-600" data-testid="milestones.all.empty">
+            {t(state === 'ended' ? 'milestone.all.empty.ended' : 'milestone.overview.empty')}
+          </p>
+        )
+      }
+      testId="milestones.all"
+    />
+  );
+}

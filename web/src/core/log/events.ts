@@ -121,6 +121,13 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('view.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   // a saved filter: the text of a query under a name (ADR-906 section 6)
   rule('filter.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // the title and goal of a milestone and the text of one of its checklist items (ADR-1049 section 2), in the scope of
+  // the milestone: the organization's or its workgroup's; `ref` = the milestone or the item. Who manages or contributes
+  // to the milestone is the hub's finer check at receipt; a reader checks the right of the scope.
+  ...['milestone.profile', 'milestone.item'].flatMap((kind) => [
+    rule(kind, 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+    rule(kind, 'wg', [USER], WG_WRITE, { wg: 'scope_id', task: 'empty', ref: 'set' }),
+  ]),
   ...['whiteboard.entry', 'whiteboard.edit', 'whiteboard.delete'].flatMap((kind) => [
     rule(kind, 'org', [USER], ORG_ADMIN, ORG_ENTRY, ORG_LEVEL),
     rule(kind, 'wg', [USER], WG_WRITE, WG_ENTRY, WG_LEVEL),

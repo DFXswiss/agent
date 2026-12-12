@@ -34,7 +34,14 @@ export const NOTIFICATION_KINDS = [
   'task.reply',
   // the organization's skill source could not be used for a session start (ADR-433), to the admins
   'skills.failed',
+  // a milestone turned at risk, overdue or reached, to its responsible person (ADR-1049 section 4)
+  'milestone.at_risk',
+  'milestone.overdue',
+  'milestone.reached',
 ] as const;
+
+/** The notification kinds of milestones (ADR-1049 section 4): detail `{milestone, seq}`, target `milestone`. */
+export const MILESTONE_KINDS: readonly string[] = ['milestone.at_risk', 'milestone.overdue', 'milestone.reached'];
 
 /** The account-level kind (no org): an account-changing action of one of the user's agents (11-agent-access.md
  *  section 8); its detail is `{action, agent, target}`. */
@@ -57,10 +64,12 @@ export interface NotificationTarget {
   readonly task?: string;
   readonly level?: Level;
   readonly subscription?: string;
+  /** The milestone of a target `milestone` (ADR-1049 section 4). */
+  readonly milestone?: string;
 }
 
 /** The IDs each target kind needs; a target without them is refused like a malformed row. */
-export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task')[]>> = {
+export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task' | 'milestone')[]>> = {
   subscriptions: [],
   settings: [],
   board: ['org'],
@@ -71,6 +80,8 @@ export const TARGET_IDS: Readonly<Record<string, readonly ('org' | 'wg' | 'task'
   workgroups: ['org'],
   workgroup_settings: ['org', 'wg'],
   org_skills: ['org'],
+  // the page of a milestone (ADR-1049 section 4)
+  milestone: ['org', 'milestone'],
 };
 
 /** One row (`notification_row` of `contracts/api/objects.json`). */
@@ -121,7 +132,7 @@ const isIdOrNull = (value: unknown): boolean => value === null || isId(value);
 
 function isTarget(value: unknown): value is NotificationTarget {
   if (!isRecord(value) || typeof value.kind !== 'string' || !Object.hasOwn(TARGET_IDS, value.kind)) return false;
-  const optional = ['org', 'wg', 'task', 'subscription'].every(
+  const optional = ['org', 'wg', 'task', 'subscription', 'milestone'].every(
     (name) => value[name] === undefined || isId(value[name]),
   );
   const level = value.level === undefined || LEVELS.includes(value.level as Level);

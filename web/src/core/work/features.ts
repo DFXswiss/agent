@@ -43,6 +43,18 @@ export interface FeatureHandle {
 /** The `handle` of every route of work management. */
 export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
 
+/** Milestones (ADR-1049 section 10): a switch of its own, not part of work management. */
+export const MILESTONES = 'milestones';
+
+/** Whether this hub has milestones switched on. */
+export const milestonesOn = (state: StoreState): boolean => featureOn(state.config.config, MILESTONES);
+
+/** `hidden` of the navigation entry of milestones: hidden while the hub has them switched off. */
+export const milestonesOff = (state: StoreState): boolean => !milestonesOn(state);
+
+/** The `handle` of every route of milestones. */
+export const MILESTONE_ROUTE: FeatureHandle = { feature: MILESTONES };
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;
