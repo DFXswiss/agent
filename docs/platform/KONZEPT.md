@@ -830,7 +830,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   oben. Die will ich sehen. Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
-  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahme von C6 für diese Seite).
+  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
 
 <a id="e-31"></a>
 
@@ -2256,7 +2256,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
-  zugeklappt – eine Ausnahme von C6 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
 
 <a id="e-71"></a>
 
@@ -2442,7 +2442,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
-  und zählen nicht mit.
+  und zählen nicht mit. **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
+  genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
+  kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes detail“: Die Seite zeigt eine Zeile je
+  Person (Mitarbeiter, Kollege, Agent je eigene Zeile), nach Verbrauch geordnet, in Prozent des Kontingents eines Abos
+  (100 % = das volle Fenster eines Abos; der Hub rechnet es); welche Abos eine Person genutzt hat, ist ein Detail auf
+  Nachfrage, die Ansicht je Abo ein Nebenlink ([ADR-103](adr/103-subscription-usage-per-person.md) §7).
 
 <a id="e-76"></a>
 

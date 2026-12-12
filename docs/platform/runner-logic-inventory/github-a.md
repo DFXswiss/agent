@@ -507,10 +507,10 @@
 - risk: low
 
 ### GA-37  Paging and flood limits of issue lists; refusing a pull request number
-- where: `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (253-258), constants (49-53)
+- where: `src/agent_runner/github/issues.py` `list_issues` (154), `update_issue` (259-268), constants (49-53)
 - names: `agent_runner.github.issues:list_issues`, `agent_runner.github.issues:SCAN_PAGES`, `agent_runner.github.issues:SCAN_PER_PAGE`, `agent_runner.github.issues:update_issue`, `agent_runner.github.issues:PULL_REQUEST`, `agent_runner.github.issues:MAX_LABELS`
 - kind: threshold, policy-check, fallback
-- decides: defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` never edits a pull request.
+- decides: defaults (`open`, `created`, `desc`, 30), at most 10 GitHub pages per operation, what is cut, and that `update_issue` changes nothing of a pull request but its state (closes or reopens it).
 - inputs: parameters, GitHub pages, constants.
 - hub knows today: nothing (sealed result).
 - two devices differ: result shape only.

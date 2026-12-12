@@ -6,7 +6,9 @@ from __future__ import annotations
 import http.client
 import json
 import secrets
+import socket
 import stat
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -458,3 +460,21 @@ def test_listener_binds_loopback_only(tmp_path: Path) -> None:
     assert stopped.value.code == "pairing_timeout"
     assert ports
     assert ports[0] > 0
+
+
+def test_an_idle_connection_never_holds_the_pairing_past_its_deadline(tmp_path: Path) -> None:
+    """A connection that sends nothing gets at most the time left (`pairing.serve_loopback`); before, the listener's
+    `handle_request` blocked on it without a bound and the pairing never timed out."""
+    home = Home(tmp_path / "h", "/nonexistent", False)
+    pair = pairing.Pairing(home, "http://127.0.0.1:1", "n", "h")
+    idle: list[socket.socket] = []
+
+    def ready(port: int) -> None:
+        idle.append(socket.create_connection(("127.0.0.1", port)))
+
+    started = time.monotonic()
+    with pytest.raises(PlatformError) as stopped:
+        pairing.listen(pair, ready, timeout=1.0)
+    assert stopped.value.code == "pairing_timeout"
+    assert time.monotonic() - started < 5
+    idle[0].close()

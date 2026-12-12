@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-26)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `mail.find` is executed by the central executor, not by the runner on a platform device (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Amended by [ADR-904](904-hosted-session-with-the-owners-full-capabilities.md) stage S2c (2026-12-12): a mailbox body holds `oauth` (the provider's own sign-in, made once by its owner with `agent-platform mailbox signin`) in place of `imap_password`; `mail.find` signs in to such a mailbox with a short-lived access token (`AUTHENTICATE XOAUTH2`) after the hub allowed the use (`POST /v1/device/mailboxes/{id}/use`: never a platform runner device, only the central executor of the operation, rule E-62), and the executing device stores a rotated refresh token back as the record's next version (one `PUT /v1/device/mailboxes/{id}`, decided by the hub) - the one case in which a device writes a mailbox (§2). `mailbox.check` and the automatic login keep the password sign-in.
 
 - [KONZEPT](../KONZEPT.md): [§10 Punkt 3](../KONZEPT.md#k-10-b3), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26), [E-31](../KONZEPT.md#e-31)
 - Deviates from DESIGN.md: no

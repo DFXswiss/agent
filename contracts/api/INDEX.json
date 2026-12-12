@@ -4071,6 +4071,44 @@
       "owner": "KOR-74"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/mailboxes/{id}/use",
+      "name": "device-mailbox-use",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-mailbox-use.request.json",
+      "response": "api/device-mailbox-use.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/mailboxes/{id}",
+      "name": "device-mailbox-put",
+      "section": "6.1",
+      "auth": "device",
+      "rights": [
+        "device_eligible"
+      ],
+      "path_params": {
+        "id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/device-mailbox-put.request.json",
+      "response": "api/device-mailbox-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-904"
+    },
+    {
       "method": "GET",
       "path": "/v1/workgroups/{wg}/agent-profiles",
       "name": "workgroup-agent-profiles",

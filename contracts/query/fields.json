@@ -1,0 +1,585 @@
+{
+  "description": "The field lists and functions of the query language (ADR-906 section 6), the same on every side: the hub's registry (agent_hub.tasks.query, the tree it takes), the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client. hub: the fields and functions the hub evaluates over values it holds in clear - kind (id, user, task, code, number, time), the codes of a code field in their order (ranked: they compare and order by position), nullable (a task may have no value), row (the dotted path of the value in the task row the hub answers; null: the rows do not carry it, so no client can evaluate a predicate over it), group (the counters count a result per value of it), order (the hub orders the list by it) and the operators it takes; a function answers one value, or with list true a list that stands only after IN and NOT IN (the rows never carry a list function's rows); reader true: it resolves against the reader and is not allowed in a rule. client: the sealed values only a client opens and evaluates over the rows of a bounded scan - kind text (~ contains in the search form, = equals in any case) or labels (a set of label IDs), row (the key of the opened values), sort (the client can order its scanned rows by it) - and custom, the operators of a custom field cf[\"<name>\"] by its type and the types a client orders by. names: which sealed profiles resolve a name of a field to its ID. A query that cannot be split into a hub part and a client part and holds a predicate over a hub field without row, or a list function, is refused by every client's splitter with not_evaluable. A package that adds a field to tasks adds it here, to the hub's registry and to the clients' tables in the same change.",
+  "hub": {
+    "fields": [
+      {
+        "name": "task",
+        "aliases": [],
+        "kind": "task",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "task_id",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "number",
+        "aliases": [],
+        "kind": "number",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "number",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "workgroup",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "wg_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "topic",
+        "aliases": [
+          "project"
+        ],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "topic_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "status",
+        "aliases": [],
+        "kind": "code",
+        "codes": [
+          "todo",
+          "inProgress",
+          "completed"
+        ],
+        "ranked": false,
+        "nullable": false,
+        "row": "status",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "priority",
+        "aliases": [
+          "urgency"
+        ],
+        "kind": "code",
+        "codes": [
+          "low",
+          "normal",
+          "high",
+          "urgent"
+        ],
+        "ranked": true,
+        "nullable": false,
+        "row": "urgency",
+        "group": true,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "assignee",
+        "aliases": [],
+        "kind": "user",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "assignee_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "reporter",
+        "aliases": [
+          "owner"
+        ],
+        "kind": "user",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "owner_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "created",
+        "aliases": [],
+        "kind": "time",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "created_at",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "updated",
+        "aliases": [
+          "activity"
+        ],
+        "kind": "time",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "last_activity_at",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "closed",
+        "aliases": [],
+        "kind": "time",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "closed_at",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "state",
+        "aliases": [],
+        "kind": "code",
+        "codes": [
+          "scheduling",
+          "starting",
+          "working",
+          "idle",
+          "failed",
+          "closed"
+        ],
+        "ranked": false,
+        "nullable": false,
+        "row": "state",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "overview",
+        "aliases": [],
+        "kind": "code",
+        "codes": [
+          "working",
+          "waiting",
+          "no_agent"
+        ],
+        "ranked": false,
+        "nullable": true,
+        "row": "attention.overview",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "situation",
+        "aliases": [],
+        "kind": "code",
+        "codes": [
+          "answer",
+          "person",
+          "merge",
+          "decision",
+          "stuck",
+          "paused",
+          "result",
+          "todo",
+          "working"
+        ],
+        "ranked": false,
+        "nullable": true,
+        "row": "attention.situation",
+        "group": false,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      }
+    ],
+    "functions": [
+      {
+        "name": "currentUser",
+        "list": false,
+        "result": "user",
+        "args": [],
+        "optional": 0,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "now",
+        "list": false,
+        "result": "time",
+        "args": [],
+        "optional": 0,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "startOfDay",
+        "list": false,
+        "result": "time",
+        "args": [
+          "duration"
+        ],
+        "optional": 1,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "endOfDay",
+        "list": false,
+        "result": "time",
+        "args": [
+          "duration"
+        ],
+        "optional": 1,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "startOfWeek",
+        "list": false,
+        "result": "time",
+        "args": [
+          "duration"
+        ],
+        "optional": 1,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "endOfWeek",
+        "list": false,
+        "result": "time",
+        "args": [
+          "duration"
+        ],
+        "optional": 1,
+        "codes": [],
+        "reader": true
+      },
+      {
+        "name": "linkedTasks",
+        "list": true,
+        "result": "task",
+        "args": [
+          "task",
+          "code"
+        ],
+        "optional": 1,
+        "codes": [
+          "relates",
+          "blocks",
+          "duplicates"
+        ],
+        "reader": false
+      }
+    ]
+  },
+  "client": {
+    "fields": [
+      {
+        "name": "title",
+        "aliases": [
+          "summary"
+        ],
+        "kind": "text",
+        "row": "title",
+        "sort": true,
+        "operators": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "description",
+        "aliases": [],
+        "kind": "text",
+        "row": "description",
+        "sort": false,
+        "operators": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "text",
+        "aliases": [],
+        "kind": "text",
+        "row": "text",
+        "sort": false,
+        "operators": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "label",
+        "aliases": [
+          "labels"
+        ],
+        "kind": "labels",
+        "row": "labels",
+        "sort": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "repository",
+        "aliases": [
+          "repo"
+        ],
+        "kind": "text",
+        "row": "repository",
+        "sort": false,
+        "operators": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "github_org",
+        "aliases": [],
+        "kind": "text",
+        "row": "github_org",
+        "sort": false,
+        "operators": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      }
+    ],
+    "custom": {
+      "operators": {
+        "integer": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ],
+        "date": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "empty",
+          "not_empty"
+        ],
+        "text": [
+          "~",
+          "!~",
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ],
+        "single": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ],
+        "multi": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ],
+        "bool": [
+          "=",
+          "!=",
+          "empty",
+          "not_empty"
+        ]
+      },
+      "sorts": [
+        "integer",
+        "date",
+        "text"
+      ]
+    }
+  },
+  "names": {
+    "workgroup": "workgroups",
+    "topic": "topics",
+    "assignee": "people",
+    "reporter": "people",
+    "label": "labels"
+  }
+}

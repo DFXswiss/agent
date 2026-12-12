@@ -7,7 +7,7 @@ Installed by the tests of this area (`install`), not by `HubFake.start`:
 - `GET /v1/mailboxes/{id}`: an own record, else `404`;
 - `PUT /v1/mailboxes/{id}`: an own or a new record signed by the caller under the current `CK` epoch (`409
   epoch_stale`), at the stored version (`409 version_conflict`); `use` replaces the mirror, without it the mirror
-  stays;
+  stays; `login: false` never makes a record primary and is refused for the primary one (`400 request_invalid`);
 - `DELETE /v1/mailboxes/{id}`: an own record, else `404`.
 """
 
@@ -46,10 +46,11 @@ def state_of(hub: HubFake) -> Mailboxes:
     return cast(Mailboxes, found)
 
 
-def add(hub: HubFake, owner: str, record: Json, use: list[str] | None = None) -> str:
-    """Seed a record (as stored) with its mirror."""
+def add(hub: HubFake, owner: str, record: Json, use: list[str] | None = None, *, login: bool = True) -> str:
+    """Seed a record (as stored) with its mirror; the user's first record with `login` becomes primary (a mailbox with
+    the provider's own sign-in, `login` False, never does: ADR-904 stage S2c)."""
     found = state_of(hub)
-    primary = not any(row["owner_id"] == owner for row in found.records.values())
+    primary = login and not any(row["owner_id"] == owner and row["primary"] for row in found.records.values())
     record_id = str(record["header"]["id"])
     mirror = None if use is None else {"wgs": use}
     found.records[record_id] = {"owner_id": owner, "primary": primary, "record": record, "use": mirror}
@@ -115,8 +116,11 @@ def install(hub: HubFake) -> None:
         version = 0 if row is None else int(row["record"]["header"]["version"])
         if body["expected_version"] != version or checked["version"] != version + 1:
             return 409, {"error": "version_conflict", "detail": {"expected": version}}
+        login = body.get("login") is not False
+        if row is not None and row["primary"] and not login:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/login"]}}
         if row is None:
-            add(hub, user.id, record)
+            add(hub, user.id, record, login=login)
         found.records[record_id]["record"] = record
         if "use" in body:
             found.records[record_id]["use"] = body["use"]

@@ -258,3 +258,12 @@ def refusal(client: GitHubClient, repo: str, error: GitHubError) -> CheckFailed 
     if step is None:
         return None
     return CheckFailed("repo_not_accessible", message=message(step, repo), next_step=step)
+
+
+def forbidden(client: GitHubClient | None, repo: object, error: GitHubError) -> CheckFailed | None:
+    """`refusal` for a `403` of a request after the repository check (a pre-check's later read, an executor's
+    request), so every step names the same cause and next step as the repository check would; None for any other
+    failure, a missing client or `repo` (a `404` there is the missing issue, pull request or ref of the type)."""
+    if client is None or error.kind != "forbidden" or not isinstance(repo, str):
+        return None
+    return refusal(client, repo, error)
