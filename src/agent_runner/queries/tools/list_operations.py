@@ -40,6 +40,7 @@ ERROR_CODES = frozenset(
         "upstream_error",
         "timeout",
         "model_not_allowed",
+        "combination_unavailable",
         "tree_mismatch",
         "no_changes",
         "workvm_unavailable",

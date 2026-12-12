@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/requests/model.check.request.json",
+  "title": "device request body model.check",
+  "description": "Plaintext body of the device request kind model.check inside the HPKE ciphertext (04-crypto.md section 4.5). ADR-1027: the check of the owner's model-access record of a kind, run by a central executor only (the hub refuses any other device): it lists the provider's models with the record through the provider, never on a runner device.",
+  "type": "object",
+  "properties": {
+    "kind": {
+      "type": "string",
+      "enum": [
+        "openai_api_key",
+        "openai_subscription",
+        "google_api_key",
+        "google_subscription"
+      ]
+    }
+  },
+  "required": [
+    "kind"
+  ],
+  "additionalProperties": false
+}

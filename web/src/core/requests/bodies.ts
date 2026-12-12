@@ -31,6 +31,10 @@ export const REQUEST_KINDS = [
   'process.profile',
   'terminal.attach',
   'telegram.link',
+  // ADR-1027: the check and the subscription login of a model-access record only the central executor opens
+  // (`core/credentials/central.ts` registers their bodies)
+  'model.check',
+  'model.login',
 ] as const;
 export type RequestKind = (typeof REQUEST_KINDS)[number];
 
@@ -274,6 +278,8 @@ export function validRequestBody(kind: RequestKind, body: unknown, followUp: boo
       );
     case 'github.pull_status':
     case 'telegram.link':
+    case 'model.check':
+    case 'model.login':
       return registered.get(kind)?.request(body, followUp) ?? false;
     case 'credential.check':
       return (
@@ -406,6 +412,8 @@ export function checkResponseBody(kind: RequestKind, body: unknown): ResponseBod
         return body.step === 'done' && keysAre(body, ['step', 'valid']) && typeof body.valid === 'boolean';
       case 'github.pull_status':
       case 'telegram.link':
+      case 'model.check':
+      case 'model.login':
         return registered.get(kind)?.response(body) ?? false;
       case 'vnc.open':
       case 'mac.restore':

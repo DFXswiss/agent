@@ -13,7 +13,10 @@ retries while the operation's registration or its last transition is still on it
 session and `succeeded` (`400` at `/operation_id`), and its type must allow the role (`ROLES`, `400` at `/role`). The
 row takes the operation's ID, the session's task and the hub's time of the operation's end. The same row again - also
 sealed anew, as a retry does; the stored body stays - is `replayed`; the operation's ID with another tag or role is
-`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device).
+`409 id_conflict`. A new row is audited `pr.involved {epoch, role}` (actor the device). A new row of
+`github.create_pull_request` or `github.merge_base` (`LINKING`) for a tag no link names yet links it to the session's
+task with the row's body, as the device's link would (`store.new_link`, audited `session.pr_linked`; ADR-608
+amendment of 2026-12-12); a tag linked already - to whichever task - stays as it is.
 
 **A person's row** (`ask`, `POST /v1/workgroups/{wg}/pr-involvement {id, epoch, tag, sealed, task_id, role}`, `wg:write`
 checked by the route): a person asked a task to work on the pull request (`role` `asked`, e.g. `pr fix-conflicts`).
@@ -50,6 +53,7 @@ from agent_hub.contexts import store, watch
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.sessions.effects import Effects
 
 Connection = psycopg.Connection[Any]
 INVOLVED = "pr.involved"
@@ -71,6 +75,10 @@ ROLES: dict[str, frozenset[str]] = {
     "github.list_reviews": frozenset({"read"}),
 }
 """The roles each operation type may register (module docstring)."""
+LINKING = frozenset({"created", "adopted", "resolved_conflicts"})
+"""The roles of `github.create_pull_request` and `github.merge_base` whose new row links a tag nothing links yet to the
+row's task (module docstring, "A device's row"; ADR-608 amendment of 2026-12-12): a pull request a task continues
+without any link is watched like a link, never only on the device."""
 UNFINISHED = frozenset({"received", "accepted", "executing"})
 """States of an operation whose end has not reached the hub yet: its row is answered `not_found` (retried)."""
 _COLUMNS = "id, task_id, session_id, user_id, role, sealed, at, epoch, tag"
@@ -151,8 +159,10 @@ def register(
     role: str,
     sealed: str,
     now: datetime,
+    effects: Effects | None = None,
 ) -> bool:
-    """Store a device's row (module docstring); True for a replay."""
+    """Store a device's row (module docstring); True for a replay. A new row of a role in `LINKING` links a tag
+    nothing links yet to the session's task (`store.new_link`; `effects`: the frames of that link)."""
     session = store.own_session(connection, view, device, session_id, main=False)
     known = connection.execute(
         "SELECT 1 FROM hub.scope_epoch WHERE scope = 'wg' AND scope_id = %s AND epoch = %s", (session.wg_id, epoch)
@@ -192,6 +202,10 @@ def register(
         session_id=session.session_id,
         device_id=device,
     )
+    if role in LINKING:
+        # a pull request the task works on that nothing links yet: the row's body (bound to the task and the session
+        # as a device's link) becomes the task's link, so the conflict watch assigns it (ADR-608 amendment 2026-12-12)
+        store.new_link(connection, session, device, epoch=epoch, tag=tag, sealed=sealed, now=now, effects=effects)
     return False
 
 
@@ -266,13 +280,18 @@ def _sessions(connection: Connection, task_id: UUID) -> tuple[list[dict[str, Any
     ], len(rows) > SESSIONS_MAX
 
 
-def read(connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: datetime) -> dict[str, Any]:
+def read(
+    connection: Connection, wg_id: UUID, epoch: int, tag: str, *, now: datetime, online_seconds: int
+) -> dict[str, Any]:
     """The answer for a tag (module docstring): link, rows and tasks; the empty form when nothing names it. `now` is the
-    hub's time, by which the link's `watch` says whether its state is current (`watch.watches`)."""
+    hub's time, by which the link's `watch` says whether its state is current (`watch.watches`) and its `untold`
+    whether it is past the bound of ADR-608 (`watch.untold`, with the devices' `online_seconds`)."""
     link = store.tag_link(connection, wg_id, epoch, tag)
     if link is not None:
         # the merge state the conflict watch keeps for the link (ADR-608), as the link routes answer it
-        link["watch"] = watch.watches(connection, wg_id, [(epoch, tag)], now=now).get((epoch, tag))
+        key = (epoch, tag)
+        link["watch"] = watch.watches(connection, wg_id, [key], now=now).get(key)
+        link["untold"] = watch.untold(connection, wg_id, [key], now=now, online_seconds=online_seconds).get(key)
         link["auto_merge"] = automerge.views(connection, wg_id, [(epoch, tag)])[(epoch, tag)]  # ADR-695 section 10
     rows = connection.execute(
         f"SELECT {_COLUMNS} FROM hub.pr_involvement WHERE wg_id = %s AND epoch = %s AND tag = %s"

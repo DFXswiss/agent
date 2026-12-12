@@ -134,6 +134,8 @@ def test_create_builds_user_directories_harness_and_records(
     tree = [base / "work", base / "home", base / "home" / ".claude"]
     for path in tree:
         assert stat.S_IMODE(path.stat().st_mode) == 0o700
+    assert not (base / unit.CODEX_STATE_DIR).exists()
+    assert not (base / unit.CODEX_CONFIG_SOURCE).exists()
     seeded = base / "home" / ".claude" / ".claude.json"
     assert stat.S_IMODE(seeded.stat().st_mode) == 0o600
     assert json.loads(seeded.read_text())["projects"] == {str(base / "work"): {"hasTrustDialogAccepted": True}}
@@ -1012,7 +1014,8 @@ def test_duplicate_actions_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
         sessions.control_actions()
 
 
-def test_default_manager_is_created_once(context: ControlContext) -> None:
+def test_default_manager_is_created_once(context: ControlContext, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(context, "config", dataclasses.replace(context.config, tools_seconds=7))
     created = sessions.manager(context)
     try:
         assert sessions.manager(context) is created
@@ -1021,6 +1024,7 @@ def test_default_manager_is_created_once(context: ControlContext) -> None:
         assert created.tmux.scope
         assert created.driver.version == context.info.claude_version
         assert created.paths == sessions.Paths()
+        assert created.tools_seconds == 7.0  # the piped programs' tools bound is the guest's AGENT_GUEST_TOOLS_SECONDS
     finally:
         created.close()
     assert created._cleanup is not None

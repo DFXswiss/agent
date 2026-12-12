@@ -7,7 +7,10 @@
   ``400 request_invalid`` (schema, ``depth``/``parent_session_id`` disagree, model environment for another access
   than ``platform``, NUL characters), ``409 id_conflict`` (same ID, different request, session active),
   ``409 state_conflict`` (session stopped or failed), ``500 sandbox_failed`` (user, directories or harness could not
-  be created; the session is recorded ``failed`` with reason ``sandbox_failed``).
+  be created; the session is recorded ``failed`` with reason ``sandbox_failed``), ``409 combination_unavailable``
+  with ``detail.cause`` ``relay``, ``device_runtime``, ``subagents``, ``profile`` or ``restore`` (an ``agent_program``
+  this guest cannot run as it is, ADR-1027: nothing is created and no other program runs instead), ``409
+  decision_missing`` (a further program's start without the hub's ``tools``, rule E-76).
 * ``POST /v1/sessions/{id}/control {action}`` - ``stop`` is handled here (``{}`` also for a session that already
   ended); every other action is looked up in ``CONTROL_ACTIONS`` of the ``control_routes`` modules (GST-06 adds
   ``interrupt`` and ``suspend`` in ``control.py``); an action nobody registered is ``400 request_invalid``. Unknown
@@ -35,7 +38,7 @@ def create(context: ControlContext, request: Request) -> Response:
     try:
         sessions.manager(context).create(request.data)
     except sessions.SessionError as error:
-        raise HttpError(error.code) from None
+        raise HttpError(error.code, cause=error.cause) from None
     return json_response({"state": "sandbox_ready", "boot_key": context.boot_key.public_text})
 
 

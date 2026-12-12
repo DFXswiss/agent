@@ -93,7 +93,7 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
           </span>
         )}
       </div>
-      <PullLine org={org} task={task} writer={writer} />
+      <PullLine org={org} task={task} writer={writer} untold={row.reason === 'conflict_untold'} />
       {writer && action !== null && (
         <Actions
           key={row.seq}
