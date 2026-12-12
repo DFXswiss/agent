@@ -603,22 +603,21 @@ def _shared_tasks(
     return found
 
 
-def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None) -> dict[str, Any]:
+def shared_rows(
+    connection: Connection, caller: UUID, now: datetime, platform: PlatformState | None, *, brief: bool = False
+) -> dict[str, Any]:
     """`shared` of `GET /v1/me/subscriptions` (ADR-703; module docstring). The readings, the caller's use per window
     and the caller's tasks of every subscription are read once for all of them (owner rule 2026-12-12: the page loads
-    within 100 ms, also with hundreds of shared subscriptions)."""
+    within 100 ms, also with hundreds of shared subscriptions); `brief` (`?shared=brief`, SUB-SHARED-BRIEF): the rows
+    without `mine`, `tasks` and `tasks_truncated`, which are then not read."""
     usable = usable_by(connection, caller, platform)
     if not usable:
         return {"shared": []}
     # the limits the hub keeps centrally (ADR-818 section 6) are part of the state every reader sees
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     readings = readings_of(connection, [shared.id for shared in usable])
-    spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
-    pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]
-    uses = iter(_window_uses(connection, [pair[0] for pair in pairs], [pair[1] for pair in pairs], caller))
-    tasks = _shared_tasks(connection, [shared.id for shared in usable], [each["week"] for each in spans], caller)
-    found = []
-    for shared, each, (listed, cut) in zip(usable, spans, tasks, strict=True):
+    found: list[dict[str, Any]] = []
+    for shared in usable:
         reading = readings.get(shared.id)
         limit = held.get(str(shared.id))
         windows = None if reading is None else reading["windows"]
@@ -630,9 +629,14 @@ def shared_rows(connection: Connection, caller: UUID, now: datetime, platform: P
                 "reading": without_device(reading),
                 "state": state_of(windows, now, limit),
                 "fable_state": state_of(windows, now, limit, fable=True),
-                "mine": {name: next(uses) for name in each},
-                "tasks": listed,
-                "tasks_truncated": cut,
             }
         )
+    if brief:
+        return {"shared": found}
+    spans = [{name: window_span(name, readings.get(shared.id), now) for name in WINDOWS} for shared in usable]
+    pairs = [(shared.id, span) for shared, each in zip(usable, spans, strict=True) for span in each.values()]
+    uses = iter(_window_uses(connection, [pair[0] for pair in pairs], [pair[1] for pair in pairs], caller))
+    tasks = _shared_tasks(connection, [shared.id for shared in usable], [each["week"] for each in spans], caller)
+    for row, each, (listed, cut) in zip(found, spans, tasks, strict=True):
+        row.update({"mine": {name: next(uses) for name in each}, "tasks": listed, "tasks_truncated": cut})
     return {"shared": found}

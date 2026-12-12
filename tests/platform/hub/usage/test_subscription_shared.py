@@ -368,6 +368,31 @@ def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_us
     assert (rows[idle]["mine"]["week"]["tokens"], rows[idle]["tasks"]) == (0, [])
 
 
+def test_shared_brief_leaves_out_the_use_and_the_tasks_and_reads_neither(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`?shared=brief` (SUB-SHARED-BRIEF): every row of `shared` without `mine`, `tasks` and `tasks_truncated` - the
+    hub does not read them -, the rest as without it; without the parameter the rows are the full ones (another value
+    the contract refuses, `subscriptions-list.request/invalid/shared-unknown.json`)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, record, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    [full] = _shared(writer)
+    assert {"mine", "tasks", "tasks_truncated"} <= set(full)
+
+    def not_read(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("read although brief")
+
+    monkeypatch.setattr(usage, "_window_uses", not_read)
+    monkeypatch.setattr(usage, "_shared_tasks", not_read)
+    response = writer.browser.get("/v1/me/subscriptions", params={"shared": "brief"})
+    assert response.status_code == 200, response.text
+    [brief] = response.json()["shared"]
+    assert brief == {key: value for key, value in full.items() if key not in {"mine", "tasks", "tasks_truncated"}}
+
+
 def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     unread = _record(meter, reader, primary=False)

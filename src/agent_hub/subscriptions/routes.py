@@ -146,15 +146,18 @@ def _primary(connection: Any, record_id: UUID) -> bool:
 
 
 @router.get("/v1/me/subscriptions", auth="browser", right="user", read_resource="me.subscriptions")
-async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> Response:
+async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, shared: str | None = None) -> Response:
     user = user_id(principal)
     now = context.clock()
+    # SUB-SHARED-BRIEF: the page reads no use and no tasks of the subscriptions of other owners
+    if shared not in (None, "brief"):
+        raise HubError("request_invalid", detail={"pointers": ["/shared"]})
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
         return {
             "subscriptions": store.rows_for(connection, user, now),
-            **usage.shared_rows(connection, user, now, platform),
+            **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
         }
 
     return await _encoded(await _in_transaction(context, work))

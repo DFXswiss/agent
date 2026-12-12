@@ -2,9 +2,16 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/subscriptions-list.request.json",
   "title": "GET /v1/me/subscriptions request",
-  "description": "No query parameters.",
+  "description": "query parameters: `shared` (optional, SUB-SHARED-BRIEF): `brief` leaves `mine`, `tasks` and `tasks_truncated` out of every row of `shared` (the web page \"My subscriptions\" reads none of them); without it every row carries them.",
   "type": "object",
-  "properties": {},
+  "properties": {
+    "shared": {
+      "type": "string",
+      "enum": [
+        "brief"
+      ]
+    }
+  },
   "required": [],
   "additionalProperties": false
 }

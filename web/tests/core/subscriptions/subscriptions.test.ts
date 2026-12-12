@@ -526,6 +526,8 @@ describe('loadSubscriptions', () => {
     const logs = new Promise<boolean>((resolve) => (releaseLogs = () => resolve(true)));
     t.context.refreshLog.mockImplementation(() => logs);
     const list = await listSubscriptions(t.context);
+    // without the own use and tasks of the subscriptions of other owners, which no page reads (SUB-SHARED-BRIEF)
+    expect(t.client.of('GET /v1/me/subscriptions')[0]!.target).toBe('/v1/me/subscriptions?shared=brief');
     // the rows of the list: the hub's reading and need, nothing only the owner can read, still opening
     const listed = listedRows(list);
     expect(listed.map((row) => [row.key, row.name, row.status, row.use, opening(row)])).toEqual([

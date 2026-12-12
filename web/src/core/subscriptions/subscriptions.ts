@@ -525,9 +525,14 @@ export interface SubscriptionList {
   readonly body: unknown;
 }
 
+/** The list without the user's own use and tasks of the subscriptions of other owners (`shared=brief`,
+ *  SUB-SHARED-BRIEF): no page of the browser reads them (`sharedRows`; they are on "Who used how much"), and the hub
+ *  answers faster without them. */
+export const LIST = '/v1/me/subscriptions?shared=brief';
+
 /** Reads the list (one request): everything the hub names of the subscriptions, before a record is opened. */
 export async function listSubscriptions(context: RequestsContext): Promise<SubscriptionList> {
-  const body = await context.client.request('GET', '/v1/me/subscriptions');
+  const body = await context.client.request('GET', LIST);
   return { listed: listedItems(body), body };
 }
 
