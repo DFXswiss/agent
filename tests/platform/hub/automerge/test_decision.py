@@ -20,7 +20,16 @@ from tests.platform.hub.agents.support import stored_agent
 from tests.platform.hub.contexts.support import NO_AUTO_MERGE, NOT_CONTRACT, Checkpoints, error
 from tests.platform.hub.contexts.test_pr_links import OTHER, TAG, sealed
 from tests.platform.hub.contexts.test_pr_links import link as person_link
-from tests.platform.hub.contexts.test_pr_watch import NOTICE, answer, item, links, report, scene, watched
+from tests.platform.hub.contexts.test_pr_watch import (
+    NOTICE,
+    answer,
+    checkpoints_wg,
+    item,
+    links,
+    report,
+    scene,
+    watched,
+)
 from tests.platform.hub.kept import history
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import audit_rows
@@ -1300,3 +1309,112 @@ def test_a_state_row_names_its_attempt(checkpoints: Checkpoints) -> None:
             checkpoints.scene.wg,
             TAG,
         )
+
+
+@pytest.mark.parametrize("state", ["waiting", "merged", "stopped"])
+def test_only_a_merging_state_row_is_restarted(checkpoints: Checkpoints, state: str) -> None:
+    """Defect 2 of Review 2 on 5c16404: the CHECK `auto_merge_state_restarted` (hub migration
+    `20261212055535_auto_merge_restarted`) refuses `restarted` on a row that is not `merging`; a `merging` one takes
+    it."""
+    scene(checkpoints)
+    desk = checkpoints.outbox.desk
+    insert = (
+        "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, head_key, facts_key, attempt, refusals,"
+        " updated_at, restarted) VALUES (%s, 1, %s, %s, %s, %s, %s, 0, now(), true)"
+    )
+    with pytest.raises(psycopg.errors.CheckViolation, match="auto_merge_state_restarted"):
+        desk.execute(insert, checkpoints.scene.wg, TAG, state, HEAD, FACTS, None)
+    desk.execute(insert, checkpoints.scene.wg, TAG, "merging", HEAD, FACTS, uuid7())
+    assert desk.rows("SELECT state, restarted FROM hub.auto_merge_state") == [("merging", True)]
+
+
+# ---------------------------------------------------------------------------------------------- settled attempts
+
+ATTEMPTS = "/v1/device/auto-merge-attempts"
+
+
+def settled(checkpoints: Checkpoints, *ids: str, device: Any = None, **options: Any) -> Any:
+    """The answer of `POST /v1/device/auto-merge-attempts` for `ids`: the attempts the hub no longer awaits."""
+    status, body = error(checkpoints.client(device).post(ATTEMPTS, json={"ids": list(ids)}, **options))
+    assert status == 200, body
+    return body["settled"]
+
+
+def test_the_hub_names_the_attempts_it_no_longer_awaits(checkpoints: Checkpoints) -> None:
+    """Defect 1 of Review 2 on 5c16404: a device asks which of its unreported attempt rows the hub no longer awaits.
+    An attempt a link is `merging` with - also one a person's setting restarted, or one of a closed task - is awaited
+    and never named; once the hub took its outcome it is named (also when the answer of that report was lost), and so is
+    an ID no link waits for. The answer is in the order asked, each ID once, and changes nothing."""
+    desk = checkpoints.outbox.desk
+    task, _session, _identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
+    unknown = uuid7()
+    assert settled(checkpoints, unknown, attempt["id"], unknown) == [unknown]
+    persons_setting(checkpoints, "off")
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    assert settled(checkpoints, attempt["id"]) == []
+    kept = desk.rows("SELECT state, attempt, restarted FROM hub.auto_merge_state")
+    assert kept == [("merging", uuid.UUID(attempt["id"]), True)]
+    # the report that carried the outcome was taken; its answer may never have reached the device
+    decided(checkpoints, item("checking", auto_merge={"facts": None, "attempt": outcome(attempt, "merged")}))
+    assert settled(checkpoints, attempt["id"], unknown) == [attempt["id"], unknown]
+    # a malformed question names nothing
+    for wrong in ([], ["attempt"]):
+        status, _body = error(checkpoints.client().post(ATTEMPTS, json={"ids": wrong}, extensions=NOT_CONTRACT))
+        assert status == 400
+
+
+def test_an_attempt_a_link_stopped_or_took_is_no_longer_awaited(checkpoints: Checkpoints) -> None:
+    """The third refusal stops the link: its attempt is no longer awaited, nor is an `outdated` one of a link that is
+    no candidate any more; the next attempt is awaited until its outcome is taken."""
+    task, _session, _identity = wanted_by_the_mode(checkpoints)
+    attempts = []
+    for facts_key in (FACTS, OTHER_FACTS, THIRD_FACTS):
+        attempt = ordered(checkpoints, facts_key)
+        attempts.append(attempt["id"])
+        assert settled(checkpoints, *attempts) == attempts[:-1]
+        decided(checkpoints, merge_item(facts(facts_key=facts_key), outcome(attempt, "refused", "rights_denied")))
+    assert shown(checkpoints)["state"] == "stopped"
+    assert settled(checkpoints, *attempts) == attempts
+    assert setting(checkpoints, "inherit")[0] == 200  # a person's setting starts the stopped link afresh
+    attempt = ordered(checkpoints)
+    mode(checkpoints, task, on=False)
+    assert settled(checkpoints, attempt["id"]) == []
+    decided(checkpoints, merge_item(None, outcome(attempt, "outdated")))
+    assert settled(checkpoints, attempt["id"]) == [attempt["id"]]
+
+
+def test_an_attempt_of_a_removed_link_is_no_longer_awaited(checkpoints: Checkpoints) -> None:
+    """`pr unlink`: the link's rows go with it, so no link awaits its attempt any more."""
+    scene_ = checkpoints.scene
+    task, _session = checkpoints.outbox.session()
+    checkpoints_wg[0] = str(checkpoints.outbox.desk.wg)
+    body = {"epoch": 1, "tag": TAG, "sealed": sealed(task, f"user:{scene_.writer.id}"), "task_id": task}
+    assert scene_.writer.browser.post(f"/v1/workgroups/{scene_.wg}/pr-links", json=body).status_code == 201
+    identity = company(checkpoints)
+    assert switch(checkpoints, identity=identity)[0] == 200
+    assert setting(checkpoints)[0] == 200
+    attempt = ordered(checkpoints)
+    assert settled(checkpoints, attempt["id"]) == []
+    removed = scene_.writer.browser.delete(f"/v1/workgroups/{scene_.wg}/pr-links/1/{TAG}")
+    assert removed.status_code in (200, 204), removed.text
+    assert settled(checkpoints, attempt["id"]) == [attempt["id"]]
+
+
+def test_an_attempt_of_a_task_that_moved_to_another_device_is_settled_once_that_device_reported_it(
+    checkpoints: Checkpoints,
+) -> None:
+    """The task's newest main session moved to another device while the attempt was pending: the first device's row is
+    awaited until the device that watches the link now reported the attempt (`outdated`: it never began it), then it
+    is no longer awaited."""
+    desk, other = checkpoints.outbox.desk, checkpoints.scene.other_device
+    _task, session, _identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
+    desk.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", other.id, session)
+    assert watched(checkpoints)["items"] == []  # no longer this device's link
+    assert settled(checkpoints, attempt["id"]) == []
+    status, body = report(checkpoints, merge_item(None, outcome(attempt, "outdated")), device=other)
+    assert (status, body["items"][0]["found"]) == (200, True), body
+    assert settled(checkpoints, attempt["id"]) == [attempt["id"]]
+    assert settled(checkpoints, attempt["id"], device=other) == [attempt["id"]]

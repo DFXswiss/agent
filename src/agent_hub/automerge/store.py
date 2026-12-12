@@ -32,12 +32,20 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   attempt's ID, for the report: the device never carries it out, reports the outcome it stored for it, and records an
   attempt it has no row for as `outdated` (it never began it, so it never will), which ends the pending state like any
   `outdated`, and a later candidate gets a new attempt. `identity_id` names the merge account only while the workgroup
-  holds nothing (`Link.blocker` None), else it is null (the device then reads nothing). The one case the device cannot
-  settle at once: a row without an outcome (its daemon stopped during the merge call) is settled from the pull request
-  with the merge account (`agent_runner.github.automerge.outcome_of`), so while `identity_id` is null it is reported
-  once the merge account is valid again - the link stays `merging` and assigned until then, and nothing merges
-  meanwhile. The device keeps the task's attempt rows until the hub took their outcomes (the wipe's gate
-  `auto_merge`, `agent_runner.taskwipe.wipe`).
+  holds nothing (`Link.blocker` None), else it is null (the device then reads nothing). A link the device cannot open
+  (it holds no record of the link's session, or no key of its epoch) is reported `checking` and never carries anything
+  out; the attempt its assignment names (`attempt` or `pending_attempt`) is reported as a pending one - the stored
+  outcome, or `outdated` written for an attempt without a row - so the link leaves `merging` like any other. The one
+  case the device cannot settle at once: a row without an outcome (its daemon stopped during the merge call) is
+  settled from the pull request with the merge account (`agent_runner.github.automerge.outcome_of`), so while
+  `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and
+  assigned until the account is valid again and the device opens the link, and nothing merges meanwhile.
+- **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
+  no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
+  answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
+  attempt any more - the hub took the outcome (an answer that was lost) or the link waits for it no more (removed) - so
+  a row of a link the hub no longer assigns to the device (no auto-merge any more, the task's newest main session on
+  another device, the link removed) gets an end the hub decides.
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
@@ -370,6 +378,22 @@ def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[s
     (`GET /v1/device/pr-watch`)."""
     found = {key: assignment(link) for key, link in links(connection, keys).items()}
     return {key: value for key, value in found.items() if value is not None}
+
+
+_AWAITED = "SELECT attempt FROM hub.auto_merge_state WHERE attempt = ANY(%s::uuid[])"
+"""The attempts among the IDs some link still awaits the outcome of: the schema keeps `attempt` exactly with
+`merging` (`auto_merge_state_attempt`)."""
+
+
+def settled(connection: Connection, ids: Iterable[UUID]) -> list[str]:
+    """`POST /v1/device/auto-merge-attempts`: of the attempt IDs a device holds unreported rows of, in the order asked,
+    those the hub no longer awaits (module docstring, "Settled") - no link is `merging` with the attempt: the hub took
+    its outcome, or the link waits for it no more (its rows went with the link). An attempt ID is never ordered again
+    once its link left `merging` with it, so the answer is final. A plain read without a lock; the device learns only
+    whether an ID it names is still awaited."""
+    asked = list(dict.fromkeys(ids))
+    awaited = {row[0] for row in connection.execute(_AWAITED, (asked,)).fetchall()}
+    return [str(ident) for ident in asked if ident not in awaited]
 
 
 # ---------------------------------------------------------------------------------------------- the decision

@@ -2068,10 +2068,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
   sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
   acknowledged one until the retention prunes it and one held for a newer key epoch), a pull-request link or
-  involvement of it is not registered, or an auto-merge attempt of it (`runner.auto_merge_attempt`) has an outcome the
-  hub has not taken, or none yet (`auto_merge`, ADR-695 §10: the watch reports it with the link's next report; an
-  attempt the hub no longer asks for holds the wipe until the hold makes it a failed attempt `held_auto_merge`)
-  (`taskwipe.wipe.GATES`).
+  involvement of it is not registered, or an auto-merge attempt of it (`runner.auto_merge_attempt`) is not reported
+  (`auto_merge`, ADR-695 §10: an outcome the hub has not taken, or none yet; the watch reports it with the link's next
+  report, and after each round it names its unreported rows to the hub, `POST /v1/device/auto-merge-attempts`, and
+  marks reported those the hub answers it no longer awaits - their outcomes taken although the answer was lost, or no
+  link waiting for them any more; only a row the hub still awaits holds the wipe) (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -3155,11 +3156,17 @@ account, ADR-695 §10 point 2): for such a link that may not carry the attempt o
 person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
 while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
 ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
-being carried out) and reports that; an item without it is read and reported exactly as before. A row without an
-outcome (the daemon stopped during its merge call) is settled from the pull request with the merge account
-(`outcome_of`): while `identity_id` is null it is reported only once the account is valid again, and nothing merges
-meanwhile. The wipe of a closed task waits while one of its attempt rows is not reported (§6.8, gate `auto_merge`). Its report item carries `auto_merge {facts,
-attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+being carried out) and reports that; an item without it is read and reported exactly as before. A link the device
+cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
+carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
+pending one, with facts null (`unopened_item`). A row without an outcome (the daemon stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
+cannot open the link, it is not reported, and nothing merges meanwhile. After each round the device names its
+unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
+without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
+more); a refusal (an older hub without the route) or an unreachable hub changes nothing. The wipe of a closed task
+waits while one of its attempt rows is not reported (§6.8, gate `auto_merge`). Its report item carries `auto_merge
+{facts, attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
 (`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
@@ -3181,8 +3188,9 @@ never repeats it): the facts are read again right before the merge call, and onl
 `facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
 `refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
 (`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
-outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
-the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
+(`merged` when GitHub reports it merged, else `outdated`).
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 

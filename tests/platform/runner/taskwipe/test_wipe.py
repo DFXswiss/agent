@@ -43,6 +43,7 @@ from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.errors import RunnerError
+from agent_runner.github import automerge
 from agent_runner.guestlink.errors import GuestRefused
 from agent_runner.operations import records, results
 from agent_runner.operations.settings import MergeCriteria
@@ -1224,6 +1225,33 @@ def test_only_an_auto_merge_attempt_of_the_task_the_hub_has_not_taken_holds_the_
         async with rig.pool.connection() as conn:
             cursor = await conn.execute("SELECT task_id::text FROM runner.auto_merge_attempt")
             assert [row[0] for row in await cursor.fetchall()] == [other]
+
+    run(store_dsn, home, body)
+
+
+def test_an_attempt_the_hub_no_longer_awaits_frees_the_wipe_also_without_an_outcome(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Defect 1 of Review 2 on 5c16404: a row the hub no longer awaits (its outcome taken although the report's answer
+    was lost, or no link waiting for it any more) is marked reported by the watch (`automerge.SETTLE`) - also a row
+    without an outcome (store migration `20261212064007_auto_merge_attempt_settled`) - and the wipe goes on."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    attempt = uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        insert = "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, %s)"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (attempt, ids.task, ids.wg, "t"))
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(automerge.SETTLE, ([attempt],))
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        async with rig.pool.connection() as conn:
+            cursor = await conn.execute("SELECT count(*) FROM runner.auto_merge_attempt")
+            assert await cursor.fetchone() == (0,)
 
     run(store_dsn, home, body)
 

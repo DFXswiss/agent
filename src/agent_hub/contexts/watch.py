@@ -81,7 +81,9 @@ itself. It decides centrally **who** watches what and keeps the result:
   `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for an attempt
   it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state; after a
   person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
-  candidate.
+  candidate. A link the device cannot open is reported `checking`, with `auto_merge` carrying only that outcome. Which
+  of its attempt rows the device may stop reporting - the hub took the outcome, or no link awaits it any more - the hub
+  answers on `POST /v1/device/auto-merge-attempts` (`automerge.settled`).
 """
 
 from __future__ import annotations

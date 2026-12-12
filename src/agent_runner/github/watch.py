@@ -116,9 +116,18 @@ differently on the same tip was never told.
    before the merge call; merged only on the same head key and facts key, with the merge account the hub names, and an
    attempt ID at most once), then the facts of the head as it is now are read with the merge account (null when they
    cannot be read, or when the order misses a field or names no merge account), and the oldest outcome the hub has
-   not taken is added. An outcome is reported until the hub's answer names its item (`answered`); an attempt the hub
+   not taken is added. An outcome is reported until the hub's answer names its item (`answered`) or the hub answers
+   that it no longer awaits it (step 8); an attempt the hub
    orders in its answer is carried out right after the report, and its outcome goes with the next one. An item
-   without `auto_merge` is read and reported exactly as before.
+   without `auto_merge` is read and reported exactly as before. A link this device cannot open (step 1) whose item
+   carries `auto_merge` carries nothing out and reads nothing: its `checking` report carries the oldest outcome the hub
+   has not taken, after the attempt the item names (`attempt` or `pending_attempt`) was recorded `outdated` when this
+   device has no row for it (`automerge.unopened_item`), so such a link leaves `merging` too.
+8. **Settled** (`settled`): the device's attempt rows the hub has not taken yet (the oldest, at most
+   `automerge.SETTLE_PAGE`) are named to the hub (`POST /v1/device/auto-merge-attempts`); those it answers it no
+   longer awaits - it took their outcomes although the report's answer was lost, or no link waits for them any more,
+   so no report would ever carry them again - are marked reported (`automerge.settle`), and the wipe of a closed task
+   is held by them no more (`taskwipe.wipe`, gate `auto_merge`).
 
 The rounds of the links run at the same time, at most `PARALLEL` at once. Every failure is logged per link and ends
 only that link's round; a hub that cannot be reached ends the round (the
@@ -1258,9 +1267,47 @@ async def answered(
             _line(env, f"auto_merge_failed session_id={link.session_id} error={type(exc).__name__}")
 
 
+async def settled(deliverer: Any) -> None:
+    """Step 8: the attempt rows the hub no longer awaits are reported no more (`automerge.settle`) - only IDs this
+    question named; a hub that cannot be asked, or an older one without the route, changes nothing."""
+    env: SessionEnv = deliverer.env
+    sync = runtime(env.context)
+    if sync is None:
+        return
+    ids = await automerge.unreported(env)
+    if not ids:
+        return
+    try:
+        answer = await sync.client.request("POST", automerge.SETTLED_TARGET, {"ids": ids})
+    except (HubRefusal, HubTransportError) as failed:
+        _line(env, f"settle_failed error={type(failed).__name__}")
+        return
+    named = answer.get("settled") if isinstance(answer, dict) else None
+    await automerge.settle(env, [ident for ident in (named if isinstance(named, list) else []) if ident in ids])
+
+
+async def _unopened(env: SessionEnv, item: dict[str, Any]) -> dict[str, Any] | None:
+    """The report of an assigned link this device could not open (`_unread`); with the `auto_merge` of an order in its
+    form, the outcome of the attempt it names, which is never carried out (step 7, `automerge.unopened_item`)."""
+    found = _unread(item)
+    if found is None:
+        return None
+    task, session, keys = str(item.get("task_id")), str(item.get("session_id")), automerge.Keys(b"", b"")
+    target = automerge.Target(found["wg_id"], found["epoch"], found["tag"], task, session, "", 0, keys)
+    try:
+        merged = await automerge.unopened_item(env, target, item.get("auto_merge"))
+    except Exception as exc:  # this link's auto-merge only: nothing is reported of it
+        _line(env, f"auto_merge_failed session_id={session} error={type(exc).__name__}")
+        merged = {"facts": None, "attempt": None}
+    if merged is not None:
+        found["auto_merge"] = merged
+    return found
+
+
 def _unread(item: dict[str, Any]) -> dict[str, Any] | None:
     """The report of an assigned link this device could not open (step 5): `checking`, so the hub keeps its state and
-    moves it behind the links not checked for longer (`polled_at`); None for an item without its names."""
+    moves it behind the links not checked for longer (`polled_at`); None for an item without its names. Its
+    `auto_merge` is added by `_unopened` (step 7)."""
     key = _notice_key(item)
     if key is None:
         return None
@@ -1316,7 +1363,8 @@ async def run_once(deliverer: Any) -> int:
         batch.want(link.repo, link.number)
     with pullbatch.running(batch):
         items = [item for item in await asyncio.gather(*(bounded(link) for link in links)) if item is not None]
-    items += [item for item in map(_unread, unopened) if item is not None]
+    items += [entry for item in unopened if (entry := await _unopened(env, item)) is not None]
     if items:
         await answered(env, links, items, await report(deliverer, items))
+    await settled(deliverer)
     return len(items)

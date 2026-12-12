@@ -65,7 +65,8 @@ pending (state `merging`: the hub ordered an attempt and has not taken its outco
 outcome, a merged report, a closed task, a person's setting, nothing that wants it, the switch off or no valid merge
 account, until the hub took the report of that attempt; it carries the attempt as an order only while it is a
 candidate no person's setting restarted since, else only its ID to report, which a device that never began it reports
-`outdated` (§4 and §5 below hold with this exception).
+`outdated`; a device that cannot open the link reports it `checking` with the outcome of the attempt it names and
+carries nothing out (§4 and §5 below hold with this exception).
 
 A link belongs to one task (the first; ADR-084 §1, CI-02). A task that continues a pull request another task opened
 has no link of its own: its device also watches every pull request the task brought its base into with

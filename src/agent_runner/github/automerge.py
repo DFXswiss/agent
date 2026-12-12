@@ -19,7 +19,15 @@ names no account: the device reads nothing and carries nothing out (with an `att
 The device carries nothing out for it and reads no facts; an ID it has no row for it never began, so it writes the
 row as `outdated` - the fact of its records, written as `begin` writes a row, so a later order of the same ID is never
 carried out either - and a row it has stays as it is.
-The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts.
+The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts. A link the device
+cannot open (`unopened_item`: no record of its session, no key of its epoch) carries nothing out and reads nothing: the
+attempt its item names - `attempt` or `pending_attempt` - is taken as a pending one, and its report carries the oldest
+outcome the hub has not taken, with facts null.
+
+**Settled** (`unreported`, `settle`): after each round the watch names the device's unreported attempt rows to the hub
+(`POST /v1/device/auto-merge-attempts`, at most `SETTLE_PAGE`) and marks reported, also without an outcome, exactly
+those the hub answers it no longer awaits - it took their outcomes (the answer of the report was lost) or no link waits
+for them any more (no auto-merge any more, another device, the link removed). The hub decides; the device records it.
 
 **Facts** (`read_facts`), every one a flag, a state word, a count or a time - no name, path or text of the repository
 reaches the hub; the head and the facts only as opaque keys (`crypto.prnotice.head_key`, `facts_key`). A fact that
@@ -105,8 +113,9 @@ the lock's bounded wait ran out, the base or a check did not read - is `outdated
 the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
 the pull request itself, read with the merge account: `merged` when GitHub reports it merged, else `outdated` - so
-while the order names no merge account (`identity_id` null) it is reported only once the account is valid again, and
-nothing merges meanwhile. The wipe of a closed task keeps the task's rows until the hub took every outcome
+while the order names no merge account (`identity_id` null), or the device cannot open the link, it is reported only
+once the account is valid again and the link opens, and nothing merges meanwhile - unless the hub answers that it no
+longer awaits it ("Settled"). The wipe of a closed task keeps the task's rows until each is reported
 (`agent_runner.taskwipe.wipe`, gate `auto_merge`).
 
 Nothing is logged with a repository, branch or path.
@@ -1109,6 +1118,12 @@ ACKNOWLEDGE = (
     "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND outcome IS NOT NULL"
     " AND reported_at IS NULL"
 )
+SETTLED_TARGET = "/v1/device/auto-merge-attempts"
+"""The hub's route that names the attempts it no longer awaits (module docstring, "Settled")."""
+SETTLE_PAGE = 100
+"""The IDs of one question (the route's `ids`, at most 100)."""
+OPEN = "SELECT id::text FROM runner.auto_merge_attempt WHERE reported_at IS NULL ORDER BY created_at, id LIMIT %s"
+SETTLE = "UPDATE runner.auto_merge_attempt SET reported_at = now() WHERE id = ANY(%s::uuid[]) AND reported_at IS NULL"
 
 
 async def begin(env: SessionEnv, target: Target, attempt: Attempt) -> bool:
@@ -1138,6 +1153,21 @@ async def acknowledge(env: SessionEnv, ids: list[str]) -> None:
     if ids:
         async with env.transaction() as conn:
             await conn.execute(ACKNOWLEDGE, (ids,))
+
+
+async def unreported(env: SessionEnv) -> list[str]:
+    """The IDs of the attempt rows the hub has not taken yet, the oldest first (at most `SETTLE_PAGE`)."""
+    async with env.transaction() as conn:
+        cur = await conn.execute(OPEN, (SETTLE_PAGE,))
+        return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def settle(env: SessionEnv, ids: list[str]) -> None:
+    """The hub no longer awaits these attempts (module docstring, "Settled"): their rows are reported no more - also a
+    row without an outcome - and stay, so an ID is never carried out twice."""
+    if ids:
+        async with env.transaction() as conn:
+            await conn.execute(SETTLE, (ids,))
 
 
 # -- the merge account -------------------------------------------------------------------------------------------------
@@ -1358,3 +1388,18 @@ async def item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any]:
         if order.pending is None and order.identity_id is not None:
             found = await facts_of(env, target, order)
     return {"facts": None if found is None else found.facts, "attempt": await outcome_of(env, target, order)}
+
+
+async def unopened_item(env: SessionEnv, target: Target, raw: object) -> dict[str, Any] | None:
+    """The `auto_merge` of the report of a link this device cannot open (module docstring, "Pending attempt"); None for
+    an item without an order in its form, which then carries no `auto_merge`. The attempt it names - ordered or
+    pending - is never carried out: like a pending attempt, one without a row is recorded `outdated` (`unbegun`) and the
+    oldest outcome the hub has not taken is reported; a row without an outcome stays unreported (no pull request is
+    read)."""
+    order = order_of(raw)
+    if order is None:
+        return None
+    named = order.pending if order.attempt is None else order.attempt.id
+    if named is not None:
+        await unbegun(env, target, named)
+    return {"facts": None, "attempt": await outcome_of(env, target, None)}
