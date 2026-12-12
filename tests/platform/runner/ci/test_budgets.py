@@ -65,8 +65,11 @@ def test_the_controller_counts_against_the_installation_and_its_polls_are_backgr
     repository = config().repositories[0]
     asyncio.run(app.open_pulls(repository))
     asyncio.run(app.status(repository, SHA, state="pending", context="agent/unit", description="queued"))
-    installation = app.gates["installation:11"].budget("core")
-    assert installation.counted == {"background": 1, "write": 1}
+    installation = app.gates["installation:11"]
+    # the poll is one GraphQL query on the installation's `graphql` budget (ADR-1052), background work like REST's
+    # pages; the status write goes on `core`, both under the executors' key of the installation
+    assert installation.budget("graphql").counted == {"background": 1}
+    assert installation.budget("core").counted == {"write": 1}
     assert app.gates[f"app:{APP_ID}"].budget("core").counted == {"write": 1}  # the token's mint, by the numeric ID
     assert quota.CALLER.get() == ("other", None)  # the type of work ends with the call
     assert app.owners() == [{"owner": REPO.split("/")[0].lower(), "open": 2}]
