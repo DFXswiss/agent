@@ -30,7 +30,8 @@
         "child_prompt",
         "access_observation",
         "access_refused",
-        "job_memory"
+        "job_memory",
+        "orchestrator_claim"
       ]
     },
     "code": {

@@ -1,7 +1,9 @@
 """Rows of `runner.orchestrator` (`store/migrations/0031_orchestrator.sql`; 05-runner.md section 17).
 
 Every function runs in the caller's transaction. States: `registered`, `handed_over` (both may relay) and `ended`
-(revoked at the hub while the session goes on); `forget` deletes the row once the session ended.
+(revoked at the hub while the session goes on); `forget` deletes the row once the session ended. `claim` and
+`claim_outcome` (migration `20261212103501_orchestrator_claim`) are what this device last reported to the hub of the
+claim in the session's VM (`moves`, ADR-320 section 4); a new registration clears them.
 """
 
 from __future__ import annotations
@@ -13,6 +15,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 RELAYING = ("registered", "handed_over")
+COLUMNS = "session_id::text, pairing_id::text, state, claim, claim_outcome"
+"""The columns of a `Pairing`, in its order."""
 
 
 @dataclass(frozen=True)
@@ -20,15 +24,21 @@ class Pairing:
     session_id: str
     pairing_id: str
     state: str
+    claim: str | None = None
+    """What this device last reported of the claim in the session's VM (`claimed`, `missing`; None: nothing yet)."""
+    claim_outcome: str | None = None
+    """The outcome of the last hub-ordered restore that went with that report (None: none)."""
+
+
+def pairing(row: Any) -> Pairing:
+    """A `Pairing` of a row read with `COLUMNS`."""
+    return Pairing(session_id=row[0], pairing_id=row[1], state=row[2], claim=row[3], claim_outcome=row[4])
 
 
 async def get(conn: AsyncConnection[Any], session_id: str) -> Pairing | None:
-    cur = await conn.execute(
-        "SELECT session_id::text, pairing_id::text, state FROM runner.orchestrator WHERE session_id = %s",
-        (session_id,),
-    )
+    cur = await conn.execute(f"SELECT {COLUMNS} FROM runner.orchestrator WHERE session_id = %s", (session_id,))
     row = await cur.fetchone()
-    return None if row is None else Pairing(session_id=row[0], pairing_id=row[1], state=row[2])
+    return None if row is None else pairing(row)
 
 
 async def register(conn: AsyncConnection[Any], session_id: str, pairing_id: str, at: datetime) -> None:
@@ -37,7 +47,7 @@ async def register(conn: AsyncConnection[Any], session_id: str, pairing_id: str,
         "INSERT INTO runner.orchestrator (session_id, pairing_id, state, registered_at)"
         " VALUES (%s, %s, 'registered', %s)"
         " ON CONFLICT (session_id) DO UPDATE SET pairing_id = EXCLUDED.pairing_id, state = 'registered',"
-        " registered_at = EXCLUDED.registered_at, handed_over_at = NULL",
+        " registered_at = EXCLUDED.registered_at, handed_over_at = NULL, claim = NULL, claim_outcome = NULL",
         (session_id, pairing_id, at),
     )
 
@@ -46,6 +56,16 @@ async def handed_over(conn: AsyncConnection[Any], session_id: str, at: datetime)
     await conn.execute(
         "UPDATE runner.orchestrator SET state = 'handed_over', handed_over_at = %s WHERE session_id = %s",
         (at, session_id),
+    )
+
+
+async def reported(
+    conn: AsyncConnection[Any], session_id: str, pairing_id: str, claim: str, outcome: str | None
+) -> None:
+    """The claim and outcome this device reported to the hub for the session's pairing (`moves`)."""
+    await conn.execute(
+        "UPDATE runner.orchestrator SET claim = %s, claim_outcome = %s WHERE session_id = %s AND pairing_id = %s",
+        (claim, outcome, session_id, pairing_id),
     )
 
 
@@ -61,11 +81,26 @@ async def ended(conn: AsyncConnection[Any], session_id: str, pairing_id: str) ->
 async def of_ended_sessions(conn: AsyncConnection[Any]) -> list[Pairing]:
     """Rows whose session ended (`stopped`, `failed`) or is unknown on this device."""
     cur = await conn.execute(
-        "SELECT o.session_id::text, o.pairing_id::text, o.state FROM runner.orchestrator o"
+        "SELECT o.session_id::text, o.pairing_id::text, o.state, o.claim, o.claim_outcome FROM runner.orchestrator o"
         " LEFT JOIN runner.session s ON s.id = o.session_id"
         " WHERE s.id IS NULL OR s.state IN ('stopped', 'failed') ORDER BY o.session_id"
     )
-    return [Pairing(session_id=row[0], pairing_id=row[1], state=row[2]) for row in await cur.fetchall()]
+    return [pairing(row) for row in await cur.fetchall()]
+
+
+async def handed_over_rows(conn: AsyncConnection[Any], session_ids: list[str] | None = None) -> list[Pairing]:
+    """The `handed_over` rows, of `session_ids` only when given, by session."""
+    if session_ids is None:
+        cur = await conn.execute(
+            f"SELECT {COLUMNS} FROM runner.orchestrator WHERE state = 'handed_over' ORDER BY session_id"
+        )
+    else:
+        cur = await conn.execute(
+            f"SELECT {COLUMNS} FROM runner.orchestrator WHERE state = 'handed_over' AND session_id = ANY(%s::uuid[])"
+            " ORDER BY session_id",
+            (session_ids,),
+        )
+    return [pairing(row) for row in await cur.fetchall()]
 
 
 async def forget(conn: AsyncConnection[Any], session_id: str) -> None:

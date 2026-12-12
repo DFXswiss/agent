@@ -54,6 +54,7 @@ ITEM_KINDS = (
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
 )
 """A copy of `contracts/enums/outbox-item-kinds.json` (a test compares them)."""
 OUTBOX_AUDIT_ACTIONS = (
@@ -160,6 +161,7 @@ ItemKind = Literal[
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
 ]
 Time = Annotated[
     str,
@@ -606,6 +608,19 @@ class SessionWaitBody(Strict):
     wait_until: Time | None
     dfx_choice: bool
     cause: Literal["model_quota", "github_quota", "model_retry"] = "model_quota"
+    at: Time
+
+
+class OrchestratorClaimBody(Strict):
+    """`orchestrator_claim` (ADR-320 section 4): what the device measured of the claim of the session's orchestrator
+    `pairing_id` in the session's VM - `claimed`, or `missing` with `kept` (the device keeps the orchestrator's state
+    for a restore) - and `outcome`, the outcome of the device's last restore the hub ordered (null: none)."""
+
+    session_id: Uuid7
+    pairing_id: Uuid7
+    claim: Literal["claimed", "missing"]
+    kept: bool
+    outcome: ErrorCode | None
     at: Time
 
 
@@ -1264,6 +1279,7 @@ BODIES: dict[str, type[Strict]] = {
     "access_observation": AccessObservationBody,
     "access_refused": AccessRefusedBody,
     "job_memory": JobMemoryBody,
+    "orchestrator_claim": OrchestratorClaimBody,
 }
 
 

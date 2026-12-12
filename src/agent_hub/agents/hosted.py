@@ -30,7 +30,9 @@ makes by hand; what is new here:
   platform device, the device's signature over the keys, the user's signature over the handover).
 - **Kept across a pause** (ADR-320 section 4): a suspend of its session does not revoke its orchestrator
   (`keeps_on_suspend`); the keys stay in the VM, which is stopped and kept, or move with the session sealed under the
-  user's credential key. Stopped and failed still revoke.
+  user's credential key. Stopped and failed still revoke. After a move to another VM the session's device reports the
+  claim `missing` until the hub-ordered restore is reported claimed (`orchestrator.report_claim`); meanwhile `status`
+  says `connecting`, not `running`.
 - **`view`** (`GET /v1/me/orchestrator`): `orchestrator`, the user's hosted orchestrator (`THE_ONE_ORDER`, also when its
   task is closed), with its task, its newest main session, that session's newest orchestrator agent and its
   **`status`** (ADR-320 section 1a): the phase the hub computes from these rows - the page and the agent tool show it
@@ -102,11 +104,11 @@ def _view_sql() -> str:
     return (
         "SELECT t.id, t.org_id, t.wg_id, t.state, h.created_at, h.number, t.state_reason, t.state_at,"
         " s.id, s.state, s.device_id, s.state_reason, s.wait_until, s.since, s.interrupted,"
-        " a.id, a.state, a.expires_at, a.last_used_at"
+        " a.id, a.state, a.expires_at, a.last_used_at, a.vm_claim"
         f"{_HOSTED}"
         " LEFT JOIN LATERAL (SELECT s.id, s.state, s.device_id, s.state_reason, s.wait_until,"
         f" COALESCE({SINCE_SQL}, s.created_at) AS since, {INTERRUPTED_SQL} AS interrupted{_NEWEST_MAIN}) s ON true"
-        " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at FROM hub.agent"
+        " LEFT JOIN LATERAL (SELECT id, state, expires_at, last_used_at, vm_claim FROM hub.agent"
         " WHERE session_id = s.id AND user_id = h.user_id ORDER BY created_at DESC, id DESC LIMIT 1) a ON true"
         f"{_THE_ONE}"
     )
@@ -268,6 +270,9 @@ class Facts:
     """The session's device failed and the platform continues it there or on another device (ADR-087)."""
     prompt_waiting: bool = False
     """A prompt of the task waits undelivered for the session (`sessions.prompts.holders`)."""
+    claim_missing: bool = False
+    """The session's device measured the agent's claim missing in the session's VM (`vm_claim` `missing`, ADR-320
+    section 4): the agent is active at the hub, but the VM does not serve its tools until the state is restored."""
 
 
 def status(facts: Facts, now: datetime) -> Status:
@@ -282,8 +287,11 @@ def status(facts: Facts, now: datetime) -> Status:
       scheduled, e.g. `capacity_exhausted`);
     - `paused`: the session is suspended (`reason`: the pause reason, null for an idle suspend; `until`: when a quota
       pause ends by itself);
-    - `connecting`: the session runs and its agent is not active yet (the page approves it in the background);
-    - `running`: the session runs and its agent is active.
+    - `connecting`: the session runs and its agent is not active yet (the page approves it in the background), or it is
+      active and the session's device measured its claim missing in the session's VM (`claim_missing`: after a move to
+      another VM, until the hub-ordered restore is reported claimed);
+    - `running`: the session runs, its agent is active and claimed in the session's VM (or no measurement says
+      otherwise).
 
     `resumable`: a prompt of the user continues it now - always an ended one (its prompt starts a new main session; a
     stopped session's undelivered prompts move to it, a failed one keeps them for "Retry", `sessions.prompts`, and
@@ -322,7 +330,8 @@ def _live(facts: Facts, session: str, since: datetime, now: datetime) -> Status:
         ahead = until is not None and until > now
         resumable = reason not in CREDIT and not ahead and not waiting
         return Status("paused", since, reason=reason, until=until, resumable=resumable, prompt_waiting=waiting)
-    return Status("running" if facts.agent_state == "active" else "connecting", since, prompt_waiting=waiting)
+    running = facts.agent_state == "active" and not facts.claim_missing
+    return Status("running" if running else "connecting", since, prompt_waiting=waiting)
 
 
 def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict[str, Any]:
@@ -330,7 +339,7 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
     sessions a prompt waits for undelivered."""
     (task_id, org_id, wg_id, task_state, created_at, number, task_reason, task_since) = row[:8]
     (session_id, session_state, device_id, session_reason, wait_until, session_since, interrupted) = row[8:15]
-    agent_id, agent_state, expires_at, last_used_at = row[15:]
+    agent_id, agent_state, expires_at, last_used_at, vm_claim = row[15:]
     agent = None if agent_id is None else store.public_state(agent_state, expires_at, now)
     facts = Facts(task_state, task_reason, task_since)
     if session_id is not None:
@@ -345,6 +354,7 @@ def _entry(row: tuple[Any, ...], now: datetime, waiting: frozenset[str]) -> dict
             agent_state=agent,
             interrupted=bool(interrupted),
             prompt_waiting=str(session_id) in waiting,
+            claim_missing=vm_claim == "missing",
         )
     return {
         "task_id": str(task_id),

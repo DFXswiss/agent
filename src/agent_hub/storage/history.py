@@ -127,6 +127,9 @@ AGENT_WATCHED = (
     "revoked_reason",
     "device_id",
     "device_sig",
+    "vm_claim",
+    "vm_claim_at",
+    "vm_claim_outcome",
 )
 """Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
 DEVICE_WATCHED = (

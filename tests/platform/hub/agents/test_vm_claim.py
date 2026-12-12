@@ -1,0 +1,184 @@
+"""U-HUB-agents (the claim of a session orchestrator in its VM, ADR-320 section 4; 05-runner.md section 17.7): the
+session's device reports what it measured of the active orchestrator's claim in the session's VM (outbox item
+`orchestrator_claim`, through the real push route). While it is `missing` the hub orders the restore (`orchestrators`
+step `restore`) and the hosted orchestrator's status is `connecting`, not `running`; `claimed` ends both. A claim that
+is missing with nothing kept is `lost`: the agent is revoked, its streams are closed, the device is hinted, and the
+owner's page connects the session anew. A report of another device, of a pairing that is not the active one, or older
+than the stored one changes nothing."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.agents import hosted
+from agent_hub.crypto.encoding import format_time
+from agent_hub.stream.publish import CLOSE_KEYS, MemoryPublisher
+from tests.platform.hub.agents.support import TestAgent, agent_row, rows
+from tests.platform.hub.agents.test_hosted import hosted_scene, status_of
+from tests.platform.hub.agents.test_orchestrator import Scene, build, hints, orchestrator_of, state_work, transition
+from tests.platform.hub.conftest import HubHarness, contracts_registry
+from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.orgs.support import Actor, World
+
+Json = dict[str, Any]
+
+
+@pytest.fixture
+def world(hub: HubHarness) -> World:
+    return World(hub)
+
+
+@pytest.fixture
+def fleet(world: World) -> Fleet:
+    return Fleet(world)
+
+
+class Device:
+    """The pushes of one device (its own origin sequence)."""
+
+    def __init__(self, scene: Scene, device: Actor | None = None) -> None:
+        self.scene = scene
+        self.device = device or scene.device
+        self.seq = 0
+
+    def claim(
+        self, agent: TestAgent, claim: str, *, kept: bool = True, outcome: str | None = None, at: float = 0
+    ) -> Json:
+        self.seq += 1
+        moment = self.scene.hub.clock() + timedelta(seconds=at)
+        item = {
+            "origin_seq": self.seq,
+            "item_kind": "orchestrator_claim",
+            "body": {
+                "session_id": self.scene.session,
+                "pairing_id": str(agent.agent_id),
+                "claim": claim,
+                "kept": kept,
+                "outcome": outcome,
+                "at": format_time(moment),
+            },
+        }
+        contracts_registry().validate("outbox/item.json", item)
+        self.scene.hub.clock.advance(0.3)
+        response = self.scene.fleet.client(self.device).post("/v1/device/outbox", json={"items": [item]})
+        assert response.status_code == 200, response.text
+        (result,) = response.json()["results"]
+        return dict(result)
+
+
+def claim_of(scene: Scene, agent: TestAgent) -> tuple[Any, ...]:
+    (found,) = rows(scene.hub, "SELECT vm_claim, vm_claim_outcome FROM hub.agent WHERE id = %s", agent.agent_id)
+    return tuple(found)
+
+
+def restore(scene: Scene, agent: TestAgent) -> list[Json]:
+    return [{"session_id": scene.session, "step": "restore", "pairing_id": str(agent.agent_id)}]
+
+
+def test_a_missing_claim_is_restored_on_the_hubs_order_and_the_status_follows(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    assert status_of(scene)["phase"] == "running"
+    assert claim_of(scene, agent) == (None, None)
+    assert device.claim(agent, "claimed")["status"] == "ok"
+    assert claim_of(scene, agent) == ("claimed", None)
+    assert state_work(scene) == []
+    # the session moved to another VM (golden switch, VM made anew, move for lack of room): the claim is missing
+    assert device.claim(agent, "missing")["status"] == "ok"
+    assert claim_of(scene, agent) == ("missing", None)
+    assert status_of(scene)["phase"] == "connecting"
+    assert me_agent(scene)["state"] == "active"
+    assert state_work(scene) == restore(scene, agent)
+    assert state_work(scene) == restore(scene, agent)  # repeated until the device reports it claimed
+    # a restore that failed keeps the order
+    assert device.claim(agent, "missing", outcome="restore_failed")["status"] == "ok"
+    assert claim_of(scene, agent) == ("missing", "restore_failed")
+    assert state_work(scene) == restore(scene, agent)
+    # the new guest took the state: running again, no more order
+    assert device.claim(agent, "claimed", outcome="restored")["status"] == "ok"
+    assert claim_of(scene, agent) == ("claimed", "restored")
+    assert status_of(scene)["phase"] == "running"
+    assert state_work(scene) == []
+    # the row history keeps every change of the claim (rule E-66)
+    kept = rows(
+        scene.hub,
+        "SELECT count(*) FROM hub.row_history WHERE table_name = 'agent' AND row_key ->> 'id' = %s"
+        " AND old_values ? 'vm_claim'",
+        str(agent.agent_id),
+    )
+    assert kept[0][0] >= 3
+
+
+def me_agent(scene: Scene) -> Json:
+    found: Json = scene.user.browser.get("/v1/me/orchestrator").json()["orchestrator"]["agent"]
+    return found
+
+
+def test_a_lost_claim_revokes_the_agent_and_the_page_connects_anew(
+    world: World, fleet: Fleet, published: MemoryPublisher
+) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    published.clear()
+    assert device.claim(agent, "missing", kept=False, outcome="state_missing")["status"] == "ok"
+    row = agent_row(scene.hub, agent.agent_id)
+    assert row is not None
+    assert (row["state"], row["revoked_reason"], row["vm_claim"]) == ("revoked", "session_ended", "lost")
+    assert [item.data for item in published.items() if item.frame == CLOSE_KEYS] == [{"key_ids": [agent.key_id]}]
+    assert hints(published, scene.device) == [{"type": "session.orchestrator", "session_id": scene.session}]
+    # the guest ends the revoked orchestrator, and the owner's page can connect the session anew
+    assert state_work(scene) == [{"session_id": scene.session, "step": "revoked", "pairing_id": str(agent.agent_id)}]
+    assert status_of(scene)["phase"] == "connecting"
+    scene.hub.clock.advance(1)
+    assert scene.request().json()["available"] is True
+    assert state_work(scene) == [{"session_id": scene.session, "step": "keys", "pairing_id": None}]
+    # a later report of the revoked pairing changes nothing
+    assert device.claim(agent, "claimed")["status"] == "ok"
+    assert claim_of(scene, agent) == ("lost", "state_missing")
+
+
+def test_reports_that_do_not_fit_change_nothing(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    device = Device(scene)
+    assert device.claim(agent, "missing", at=10)["status"] == "ok"
+    # an older report (the device time of a report pushed late) does not overwrite a newer one
+    assert device.claim(agent, "claimed", at=-10)["status"] == "ok"
+    assert claim_of(scene, agent) == ("missing", None)
+    # another device may not report for the session
+    other = world.device("platform")
+    result = Device(scene, other).claim(agent, "claimed", at=20)
+    assert (result["status"], result["error"]) == ("rejected", "forbidden")
+    # another session's pairing, or one of another device's session, is not this session's active orchestrator
+    second = build(world, fleet)
+    foreign = orchestrator_of(second)
+    assert device.claim(foreign, "claimed", at=30)["status"] == "ok"
+    assert claim_of(second, foreign) == (None, None)
+    assert claim_of(scene, agent) == ("missing", None)
+
+
+def test_the_end_of_the_session_ends_the_order(world: World, fleet: Fleet) -> None:
+    scene = hosted_scene(world, fleet)
+    agent = orchestrator_of(scene)
+    Device(scene).claim(agent, "missing")
+    transition(scene, "idle")
+    transition(scene, "suspended")
+    assert state_work(scene) == []  # a paused session takes no restore
+    assert status_of(scene)["phase"] == "paused"
+    transition(scene, "resuming")
+    transition(scene, "working")
+    assert state_work(scene) == restore(scene, agent)
+
+
+def test_the_status_function_needs_the_claim_for_running() -> None:
+    now = datetime(2026, 12, 12, 10, 0, tzinfo=UTC)
+    facts = hosted.Facts("working", None, now, session_state="working", agent_state="active")
+    assert hosted.status(facts, now).phase == "running"
+    assert hosted.status(replace(facts, claim_missing=True), now).phase == "connecting"
+    assert hosted.status(replace(facts, agent_state=None), now).phase == "connecting"

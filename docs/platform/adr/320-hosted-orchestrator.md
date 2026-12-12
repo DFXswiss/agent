@@ -285,6 +285,21 @@ session still writes no context checkpoint. Instead:
   switch moves it; when the session runs on the new VM the runner opens the state and the new guest takes it
   (`.../orchestrator/import`): the same agent continues, no new approval. The conversation continues from the task's
   messages (the session has no transcript checkpoint by design).
+- **The claim is measured, the hub orders the restore (change of 2026-12-12).** Observed in production 2026-12-12:
+  after a golden switch the hosted orchestrator's agent stayed active at the hub while the new VM served no claim, so
+  every Telegram text was held and then not delivered, the session had only read tools, and the page skipped the
+  pairing because the hub's status said `running`. Owner's requirement, verbatim: „es darf nicht sein dass ein vm
+  wechsel zu einer verlorenen verbindung führt!" Decided, within the device-only state above (kept working, not
+  extended): the runner keeps the state again whenever the guest's state changed (not only the read at the claim) and
+  before the golden switch pauses the session; a session with a handed-over orchestrator whose state is not kept is
+  never moved by the golden switch, also not by a switch by hand or of an outgrown guest (a binding hold). At every
+  reconcile the runner measures the claim in the session's VM and reports a change to the hub (outbox item
+  `orchestrator_claim`); the hub stores it (`hub.agent.vm_claim`), answers the status `connecting` while the claim is
+  `missing`, and orders the restore (`orchestrators` step `restore`), which the guest of the new VM takes and then
+  serves the tool's MCP server, so the orchestrator's tools and its Telegram channel come back by themselves. The device
+  decides none of this (rule E-76, ADR-820): it measures and carries out the hub's order. A claim that is missing and
+  that nothing kept can restore is `lost`: the hub revokes the agent (`session_ended`), so the page "Orchestrator"
+  connects the session anew instead of showing a running orchestrator that serves nothing.
 - Why `CK` and why only on the device: `CK` is the user's own key; its readers are the user, the user's agent and the
   devices eligible for the user's credentials (`key-model.md` §2) – the same devices that already hold the user's
   GitHub and model credentials. Keeping the sealed state only in the executing device's store adds no reader beyond

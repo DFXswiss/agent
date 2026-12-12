@@ -4226,19 +4226,38 @@ a billing pause, a runner release). The VM is stopped and kept: the guest keeps 
 `suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
 the agent with the second MCP server between turns.
 
-For a VM switch (ADR-093) the runner keeps the claimed orchestrator's state (`orchestrator.moves`, table
-`runner.orchestrator_state`, migration `0049`): at every reconcile after the claim and before a running VM is stopped or
-deleted (retire hook `orchestrator.state`), it reads the state (`.../orchestrator/export`) and seals it as
-`nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the task owner's newest credential key it holds,
-AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`; without a `CK` nothing is kept
-(`cred_key_missing`). The row never leaves the device. The retire hook vouches for a paused orchestrator session whose
-state is kept for the pairing it holds, so the golden switch moves it although it has no context checkpoint. Before the
-move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the hub marks
-`orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one exception to §17.6's rule that an orchestrator session is never suspended:
-without it the VM of the hosted orchestrator stayed on the old golden after a runner release (2026-12-10, its old guest
-without the route `orchestrator/telegram`). Once the session runs on another VM, the runner opens the state and the new guest takes it (`.../orchestrator/import`). The
-session's conversation continues from the task's messages; the agent is the same, no new approval. A move to another
-device does not carry the state (the user's next click on "Orchestrator" sets it up again in the background).
+For a VM switch (ADR-093), a VM made anew after a failed restart (HOT-34) or a move for lack of room (HOT-48) the
+runner keeps the claimed orchestrator's state (`orchestrator.moves`, table `runner.orchestrator_state`, migration
+`0049`): at every reconcile while the session runs, before the golden switch pauses its idle sessions (retire hook
+`orchestrator.state`, `pause`) and before a running VM is stopped or deleted (`flush`), it reads the state
+(`.../orchestrator/export`) and seals it as `nonce ‖ AES-256-GCM(CK_epoch, canonical({pairing_id, files}))` under the
+task owner's newest credential key it holds, AAD `P‖"orchestrator-state\0"‖canonical({"epoch","owner","pairing","session"})`;
+without a `CK` nothing is kept (`cred_key_missing`). The state is kept again whenever the read differs from the kept one
+(another VM, another pairing, other bytes: `state_sha256`, migration `20261212103501_orchestrator_claim`), so a move
+never restores the state of the claim's time. The row never leaves the device. The retire hook vouches for a paused
+orchestrator session whose state is kept for the pairing it holds, so the golden switch moves it although it has no
+context checkpoint; every other session with a handed-over orchestrator it holds with `checkpoint_missing`, a hold that
+binds (`RetireHook.binds`): no other hook's vouch moves it, and neither a switch by hand nor that of an outgrown guest
+covers it. Before the move the golden switch pauses such a session itself (`Deliverer.pause`: an idle main session the
+hub marks `orchestrator_kept` in the desired state, `hosted.keeps_on_suspend`, whose state is kept here), the one
+exception to §17.6's rule that an orchestrator session is never suspended: without it the VM of the hosted orchestrator
+stayed on the old golden after a runner release (2026-12-10, its old guest without the route `orchestrator/telegram`).
+
+The runner measures the claim and the hub decides (ADR-820): at every reconcile the read of a handed-over orchestrator
+whose session runs is its claim in the session's VM. A change goes to the hub as the outbox item `orchestrator_claim`
+(`{session_id, pairing_id, claim, kept, outcome, at}`, once per change of `runner.orchestrator.claim` and
+`claim_outcome`): `claimed`, or `missing` - not claimed although this device saw the claim (it reported `claimed`, or
+keeps a state of the pairing), as on a new VM - with `kept`, whether a state of the pairing is kept here. While the
+hub holds the claim `missing` (`hub.agent.vm_claim`) it lists the item `restore` in `orchestrators`; the runner opens the
+kept state and the guest of the session's VM takes it (`.../orchestrator/import`: it serves the tool's MCP server and
+reloads the session's agent with it between turns, so the orchestrator's tools are back), then reports `claimed` with
+the outcome `restored`. The hosted orchestrator's status is `connecting`, not `running`, while the claim is `missing`.
+No state of the pairing here (`state_missing`) or one that does not open (`state_invalid`) is reported `missing` with
+nothing kept: the hub calls the claim `lost` and revokes the agent (`session_ended`), so the page "Orchestrator"
+connects the session anew; any other failure of the restore is reported with the claim still `missing` and kept, and
+the hub orders it again. The session's conversation continues from the task's messages; the agent is the same, no new
+approval. A move to another device does not carry the state: that runner keeps no row of the pairing and measures
+nothing (the residual of ADR-320 §4).
 
 ### 17.8 The hosted orchestrator over Telegram (ADR-706)
 

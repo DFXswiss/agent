@@ -1544,6 +1544,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "access_observation",
                         "access_refused",
                         "job_memory",
+                        "orchestrator_claim",
                     ],
                 }
             ],
