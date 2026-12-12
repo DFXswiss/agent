@@ -193,8 +193,9 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
           figures={SUMMARY_TILES.map((name) => ({
             id: name,
             label: t(`attention.overview.${name}`),
+            // what the situation means stands below the heading of its list once it is chosen (`HomeScreen`), not
+            // six times in the summary
             value: <TileCount {...tile(name)} />,
-            hint: t(`attention.overview.hint.${name}`),
           }))}
         />
       </div>

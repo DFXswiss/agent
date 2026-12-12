@@ -147,6 +147,7 @@
   "state.assigned.name": "Waiting for {name}",
   "overview.more": "More situations",
   "overview.elsewhere": "In other organizations",
+  "new": "New task",
   "item.next": "Next step",
   "item.since": "Since {time}",
   "show-all": "Show all",

@@ -404,11 +404,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/devices/parts.tsx': { count: 1, reason: 'the fixed expiry choices (EXPIRY_HOURS)' },
   'src/ui/screens/home/Overview.tsx': {
-    count: 3,
+    count: 2,
     reason:
-      'the six situations of the summary as figures of the calm overview (closed list), the four other situations ' +
-      'behind "More situations" (closed list) and the other organisations of the user with tasks in the shown tile ' +
-      '(a handful, behind a disclosure); the two groupings are a ToggleGroup',
+      'the four situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
+      'overview) and the other organisations of the user with tasks in the shown tile (a handful, behind a ' +
+      'disclosure); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,

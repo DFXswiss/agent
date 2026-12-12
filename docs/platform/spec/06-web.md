@@ -396,16 +396,18 @@ settings (§3.6). Steps and endpoints: `04-crypto.md` §5.14, `03-api.md` §4.1a
 
 The home of an organization shows ONE overview of all tasks, across every organization of the user and every
 workgroup they read (2026-12-01: "ich brauche eine grosse übersicht aller tasks, nicht zwei"). In this order: the
-overview with the link to the subscriptions in its head, the composer, the list of the chosen tile.
+overview with the link to the subscriptions in its head, "New task" (the composer), the list of the chosen tile.
 
 - **A calm page** (rule [E-70](../KONZEPT.md#e-70), [ADR-796](../adr/796-calm-pages.md), §12.3c; work package WP-1 of
   [calm-pages-work-packages.md](../calm-pages-work-packages.md)). The summary shows six figures, the situations that
-  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`), each with its hint; the number is the
-  switch of its list. The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
+  need a person (`answer`, `person`, `merge`, `decision`, `stuck`, `result`); the number is the switch of its list,
+  and the hint of the chosen situation stands below the heading of that list. The other situations (`paused`, `todo`, `working`) and "Finished today" stand behind the quiet
   control "More situations" (`overview.more`, open while one of them is shown), each a line with its number, name and
   hint; none is removed. The other organizations a number counts stand behind "In other organizations"
-  (`overview.elsewhere`). The composer of §4.1 with its context line, the suggestions and "Optimize processes" stands
-  right below the summary, reachable without scrolling. The list shows the first ten entries of the chosen tile and
+  (`overview.elsewhere`). "New task" (`home.new`, `?new=1`) is one control right below the summary, reachable without
+  scrolling, that opens the composer of §4.1 with its context line, the suggestions and "Optimize processes" (the
+  composer with its model, device and attachment controls is a third of a screen); it stands open while the
+  organization has no task yet. The list shows the first ten entries of the chosen tile and
   the link "Show all {n}" with the hub's number of this organization to the sub-page
   `/o/:org/situation?show=<tile>`: every task of the tile in the sub-page shell (`FullListPage`) with the way back, a
   search over the titles of the loaded entries (sealed, so the browser searches them; `#q=`), the order (the hub's or

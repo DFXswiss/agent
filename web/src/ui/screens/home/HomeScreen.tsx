@@ -1,7 +1,8 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
-// (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, the
-// composer (reachable without scrolling), then the first ten entries of the shown situation with "Show all {n}" to
-// its sub-page (`/o/:org/situation?show=…`, `HomeSituationScreen`).
+// (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, "New task"
+// (the composer behind one control, reachable without scrolling; open while the organization has no task yet), then
+// the first ten entries of the shown situation with "Show all {n}" to its sub-page (`/o/:org/situation?show=…`,
+// `HomeSituationScreen`).
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -32,6 +33,7 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useNow } from '../../countdown/useNow';
@@ -119,14 +121,19 @@ export function HomeScreen() {
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
-  const scope =
-    split !== null && split.total > split.here
-      ? t('attention.overview.list.scope', {
-          here: formatNumber(split.here, locale),
-          other: formatNumber(split.total - split.here, locale),
-          total: formatNumber(split.total, locale),
-        })
-      : undefined;
+  // below the heading of the list: what the shown situation means (its hint), and the split where it differs
+  const scope = [
+    t(`attention.overview.hint.${show}`),
+    ...(split !== null && split.total > split.here
+      ? [
+          t('attention.overview.list.scope', {
+            here: formatNumber(split.here, locale),
+            other: formatNumber(split.total - split.here, locale),
+            total: formatNumber(split.total, locale),
+          }),
+        ]
+      : []),
+  ].join(' · ');
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
@@ -202,8 +209,12 @@ export function HomeScreen() {
           </Link>
         }
       />
-      {/* the composer right below the summary, reachable without scrolling (ADR-796) */}
-      {compose}
+      {/* "New task" right below the summary, reachable without scrolling (ADR-796 C2: the composer with its model,
+          device and attachment controls is a third of a screen): one control that opens it; it stands open while the
+          organization has no task yet, and `?new=1` names it in the address */}
+      <Disclosure summary={t('attention.new')} defaultOpen={empty} urlKey="new" testId="home.new">
+        {compose}
+      </Disclosure>
       {by === 'person' ? (
         <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
       ) : (
