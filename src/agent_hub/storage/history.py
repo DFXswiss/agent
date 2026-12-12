@@ -517,6 +517,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "repo_watch": (
+            "kept",
+            "never deleted; a removal sets removed_at, audited repo_watch.remove; read_* is the metadata of the newest"
+            " report (20261212121117_repo_overview)",
+        ),
+        "repo_snapshot": (
+            "kept",
+            "never deleted; a newer snapshot marks the older one superseded_at (20261212121117_repo_overview)",
+        ),
+        "repo_item": (
+            "kept",
+            "never deleted; a newer version of a pull request marks the older one superseded_at"
+            " (20261212121117_repo_overview)",
+        ),
+        "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
         "task_watcher": (
             "kept",
             "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
@@ -541,6 +556,27 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         ),
         "github_delivery": ("kept", "never deleted or changed: the writer may only insert (0100_github_webhooks)"),
         "github_delivery_count": ("additive", "an update only adds (0100_github_webhooks)"),
+        "github_budget_word": (
+            "cursor",
+            "each executor's newest word on a GitHub budget, replaced by its next report; github_budget_count keeps"
+            " each minute's lowest remaining (20261212160512_github_budgets)",
+        ),
+        "github_budget_count": (
+            "additive",
+            "an update only adds counts and holds and takes the longer hold or the lower remaining"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_budget_window": ("additive", "an update only adds sessions (20261212160512_github_budgets)"),
+        "github_app_word": (
+            "cursor",
+            "each executor's newest word on a GitHub App's webhook events, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
+        "github_owner_word": (
+            "cursor",
+            "each executor's newest count of a hooked owner's open pull requests, replaced by its next report"
+            " (20261212160512_github_budgets)",
+        ),
         "child_prompt": (
             "kept",
             "never deleted; accepted_at or refusal is set once, the first answer wins (0104_child_prompts,"
@@ -562,6 +598,21 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "kept",
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
+        ),
+        "central_secret": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new version of a secret adds rows"
+            " (20261212130514_central_secrets, central/secrets.py)",
+        ),
+        "relay_key": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new boot key adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
+        ),
+        "relay_grant": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a new grant adds a row"
+            " (20261212130513_relay_grants, central/relay.py)",
         ),
         "renewal_handover": (
             "kept",

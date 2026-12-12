@@ -358,6 +358,10 @@
       "group": "read"
     },
     {
+      "action": "read.platform.github_budgets",
+      "group": "read"
+    },
+    {
       "action": "whiteboard.notify",
       "group": "whiteboard"
     },
@@ -602,7 +606,23 @@
       "group": "platform"
     },
     {
+      "action": "relay_grant.put",
+      "group": "platform"
+    },
+    {
+      "action": "central_secret.put",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "read.device.central_secrets",
       "group": "read"
     },
     {
@@ -1519,6 +1539,26 @@
     },
     {
       "action": "read.vault.item",
+      "group": "read"
+    },
+    {
+      "action": "repo_watch.add",
+      "group": "repo_watch"
+    },
+    {
+      "action": "repo_watch.remove",
+      "group": "repo_watch"
+    },
+    {
+      "action": "read.org.repo_watches",
+      "group": "read"
+    },
+    {
+      "action": "read.org.repo_overview",
+      "group": "read"
+    },
+    {
+      "action": "read.device.repo_overview",
       "group": "read"
     },
     {
