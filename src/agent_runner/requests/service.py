@@ -77,7 +77,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 
 from agent_guest.schema import SchemaSet, pointers
-from agent_runner import registry
+from agent_runner import bulkio, registry
 from agent_runner.crypto import request as request_format
 from agent_runner.crypto.encoding import b64u_decode, body_json, parse_json
 from agent_runner.crypto.errors import CryptoError
@@ -705,8 +705,9 @@ class RequestService:
         The body is checked against its kind's contract before anything is sealed (`check_body`, `ResponseFormat`,
         reason `format`): the hub cannot read a sealed response and keeps it for ever, so a body the contract does not
         allow - such as a picture in a `verify` of `claude.login`, the owner's decision of 2026-12-12 - never leaves
-        the device; a picture goes through `picture`."""
-        check_body(request.kind, body)
+        the device; a picture goes through `picture`. The check - and the first load of the schema - runs in the worker
+        pool, off the event loop (`bulkio.run`)."""
+        await bulkio.run(check_body, request.kind, body)
         async with self.lock(request.id):
             async with session(self.context.pool) as conn:
                 await conn.execute(

@@ -451,6 +451,7 @@ class FakeGuest:
         known: Sequence[str] | None = None,
         paths: Sequence[str] | None = None,
         head: int | None = None,
+        exclude: Mapping[str, Any] | None = None,
     ) -> str:
         if paths is not None:  # the files of a resource declaration (ADR-390): recorded apart from the mirrors
             self.world.reads.append((directory, list(paths)))
@@ -464,10 +465,11 @@ class FakeGuest:
             return "sha"
         self.world.exports.append(directory)
         self.world.known.append(None if known is None else len(known))
+        self.world.excludes.append(exclude)
         if self.world.export_error is not None:
             raise self.world.export_error
-        if known is not None and self.world.old_guest is not None:
-            raise self.world.old_guest  # a guest without `known` refuses the field
+        if (known is not None or exclude is not None) and self.world.old_guest is not None:
+            raise self.world.old_guest  # a guest without `known` or `exclude` refuses the field
         files = (
             self.world.workspace
             if directory == "."
@@ -522,7 +524,10 @@ class World:
     transferred: list[int] = field(default_factory=list)
     """Per answered export: the bytes of the archive the guest sent."""
     old_guest: Exception | None = None
-    """The refusal of an export that names `known` (a guest without FIX-02)."""
+    """The refusal of an export that names `known` (a guest without FIX-02) or `exclude` (without
+    `CHECKPOINT-EXCLUDE`)."""
+    excludes: list[Mapping[str, Any] | None] = field(default_factory=list)
+    """Per full export: the hub's rule it named (`exclude`, an export into the hub's storage; None: none)."""
     also_omit: list[str] = field(default_factory=list)
     """Paths an export with `known` leaves out although the caller needs them."""
     executable: set[str] | None = None

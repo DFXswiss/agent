@@ -268,7 +268,8 @@ following parts of §4 and of the consequences; the rest stands.
   response (signature of the request's device, this request, user, device, kind, `seq` = `frame`, not final), open it
   and show it with the `verify` of the same frame; until it is there they say that the picture is on its way and offer
   the relay. The click and the relay are unchanged.
-- **Consequences**: the hub's tables hold no picture of a check for humans. The `verify` responses written before
+- **Consequences**: no logged or backed-up table of the hub holds a picture of a check for humans; only the unlogged
+  relay `hub.request_picture` holds the newest one, while its request is active. The `verify` responses written before
   this change keep their pictures as sealed rows of `hub.device_response`; rule E-66 forbids the hub to delete them
   and the owner has not decided otherwise, so they stay, and the clients of this release no longer show them (an old
   `verify` with `image` does not follow the contract and is unverifiable).

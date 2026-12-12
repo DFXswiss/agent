@@ -65,6 +65,14 @@ The hub decides what a checkpoint leaves out and the devices apply it:
   the guest refuses an order without it (`400 request_invalid`, `detail.cause` `decision_missing`). Fixtures
   `valid/with-exclude.json`, `invalid/exclude-suffix-without-dot.json`, `invalid/exclude-unknown-tool.json`,
   `invalid/exclude-without-placeholder.json`.
+- `guest/session-files-export.request.json`: optional `exclude` (the same object) for an export that goes into the
+  hub's storage - the workspace copy of a handed-over `test.run` (ADR-631 §8); the entries it names are neither sent
+  nor listed. Without the hub's rule no copy is made and the run stays on its device. Fixtures
+  `valid/with-exclude.json`, `invalid/exclude-without-tools.json`.
+
+Open point for the owner (ADR-072 addendum, point 6): a picture a script saves at any path and `workvm_sync from_vm`
+brings back is not left out - the sync answer names only counts, not the files it wrote, and a suffix rule over the
+whole workspace would drop repository images.
 
 Compatibility of the checkpoint rule: hub first. A runner of this release takes no checkpoint of a guest with
 `CHECKPOINT-EXCLUDE` while its hub sends no `contexts.exclude`; a guest of an older golden gets no rule and exports as

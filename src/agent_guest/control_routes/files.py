@@ -3,8 +3,10 @@
 * ``POST /v1/sessions/{id}/files/import?dir=<relative dir>&replace=true|false`` - body ``application/x-tar`` with a
   ``Content-Length`` of at most 512 MiB (``413 size_exceeded`` before anything is read) -> ``{files, bytes}``;
   ``&changes=true`` (only with ``replace=true``, HOT-52 stage 4) imports only changes (``files.import_changes``)
-* ``POST /v1/sessions/{id}/files/export {dir, paths?, known?, head?}`` (body at most ``files.MAX_EXPORT_REQUEST``) ->
-  ``application/x-tar`` with ``X-Manifest-Sha256``
+* ``POST /v1/sessions/{id}/files/export {dir, paths?, known?, head?, exclude?}`` (body at most
+  ``files.MAX_EXPORT_REQUEST``) -> ``application/x-tar`` with ``X-Manifest-Sha256``; with ``exclude`` (the hub's rule,
+  ``contexts.Exclude``, ADR-072 addendum 2026-12-12, for an export that goes into the hub's storage) the entries it
+  names - and the files the screenshot tools it lists wrote (``screenshots``) - are neither sent nor listed
 
 The import is the workspace scanner's baseline, never ``session.file`` records (``Capture.import_guard``, HOT-06).
 
@@ -14,7 +16,7 @@ with their codes (``path_invalid``, ``request_invalid``, ``size_exceeded``, ``st
 
 from __future__ import annotations
 
-from agent_guest import files
+from agent_guest import contexts, files, screenshots
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
@@ -58,6 +60,12 @@ def import_files(context: ControlContext, request: Request) -> Response:
 
 def export_files(context: ControlContext, request: Request) -> Response:
     session = _session(context, request.params["id"])
+    rule = request.data.get("exclude")
+    leave_out = None
+    if rule is not None:  # an export that leaves the device into the hub's storage (a handed-over run's workspace)
+        with context.journal.transaction() as db:
+            written = screenshots.recorded(db, context.journal.sealer, session.id)
+        leave_out = contexts.exclude_of(rule, written).picture_path
     try:
         exported = files.export_tar(
             session,
@@ -65,6 +73,7 @@ def export_files(context: ControlContext, request: Request) -> Response:
             request.data.get("paths"),
             request.data.get("known"),
             request.data.get("head"),
+            leave_out=leave_out,
         )
     except files.FilesError as error:
         raise HttpError(error.code) from None

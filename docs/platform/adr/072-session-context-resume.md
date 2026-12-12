@@ -311,6 +311,22 @@ of a screenshot tool, a pasted image) as base64.
 4. Nothing stored is changed or deleted (E-66): checkpoints already at the hub keep their pictures until a newer
    checkpoint of their task replaces them under the rules of §6. A guest of an older golden exports pictures until its
    VM is replaced.
+5. **Every other workspace that goes into the hub's storage takes the same rule.** The only other one is the copy of a
+   `test.run` handed to a device with room (ADR-631 §8, `agent_runner.handover.runs.copy_for`, an object of kind
+   `workspace`): the runner exports it with the hub's `exclude` (`POST /v1/sessions/{id}/files/export` `exclude`), and
+   the guest leaves out what the rule names, the recorded files of the listed tools included. Without the rule the
+   copy is not made (`handover_copy_refused error=decision_missing cause=contexts.exclude`) and the run stays on its
+   device; a guest without `CHECKPOINT-EXCLUDE` refuses the field and the run stays there as well. The CI handover
+   (`agent_runner.handover.ci`) uploads the head archive of a repository commit, not a session's workspace; the other
+   files exports (the work VM mirror, the Macs, commits) stay on the device or go to GitHub and take no rule.
+6. **Open point for the owner: pictures that come back with `workvm_sync from_vm`.** A Playwright script in the work
+   VM or on a dedicated Mac can save a picture at any path, and `workvm_sync from_vm` brings it into the workspace. Its
+   answer names only counts (`files`, `bytes`, `deleted`, `skipped`; `mcp/objects.json` `output_workvm_sync`), not the
+   files it wrote, so the guest cannot record them as it records the files of the screenshot tools; naming them would
+   need a new answer form of the tool on both runner targets (work VM and Mac) with the compatibility path for older
+   guests. A rule over the whole workspace by picture suffix is not taken: it would drop the images of repositories
+   (icons, documentation, test fixtures). Such pictures therefore still go into a checkpoint or a handed-over copy;
+   the owner decides whether the sync answer is to name its pictures.
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

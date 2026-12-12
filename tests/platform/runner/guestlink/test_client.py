@@ -329,12 +329,14 @@ def test_files_import_and_export() -> None:
             got = await client.export_files(SESSION, "work", collector(chunks), paths=["a.txt"], head=4096)
             await client.export_files(SESSION, "out", collector(chunks))
             await client.export_files(SESSION, ".", collector(chunks), known=["0" * 32])
+            await client.export_files(SESSION, ".", collector(chunks), exclude=RULE)
         return imported, got, b"".join(chunks)
 
     imported, got, data = run(body())
     assert imported == {"files": 1, "bytes": 3}
     assert got == manifest
-    assert data == b"tar-bytestar-bytestar-bytes"
+    assert data == b"tar-bytes" * 4
+    assert json.loads(seen[4].content) == {"dir": ".", "exclude": RULE}  # an export into the hub's storage
     assert json.loads(seen[3].content) == {"dir": ".", "known": ["0" * 32]}
     assert seen[0].url.params["dir"] == "work"
     assert seen[0].url.params["replace"] == "true"

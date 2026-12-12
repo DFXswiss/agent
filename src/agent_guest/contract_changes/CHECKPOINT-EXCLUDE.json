@@ -1,7 +1,8 @@
 {
-  "summary": "The context export takes the hub's rule of what a checkpoint leaves out (exclude) and refuses an order without it.",
+  "summary": "The context export and the files export take the hub's rule of what leaves into the hub's storage (exclude); the context export refuses an order without it.",
   "parts": [
     "contracts/guest/objects.json",
-    "contracts/guest/session-context-export.request.json"
+    "contracts/guest/session-context-export.request.json",
+    "contracts/guest/session-files-export.request.json"
   ]
 }

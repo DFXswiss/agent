@@ -15,6 +15,7 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.contexts.device_state import EXCLUDE
 from agent_runner import sealfile
 from agent_runner.crypto import context as context_crypto
 from agent_runner.crypto.encoding import b64u_decode
@@ -34,7 +35,8 @@ from .kit import CKit, ckit, transport_error
 
 TARGET = "01930015-0000-7000-8000-000000000015"
 SPEC = {"name": "unit", "command": "pytest -q", "cwd": ".", "size": "standard", "timeout_seconds": 600}
-MOVE = {"capacity_move": {"api": 1}}
+MOVE = {"capacity_move": {"api": 1}, "contexts": {"exclude": dict(EXCLUDE)}}
+"""A hub that hands runs over (ADR-631 §8) and sends its rule of what leaves into its storage (ADR-072 addendum)."""
 TRANSFER_FAILED = {**ci.WAITING, "state": "error", "reason": "transfer_failed"}
 KEY = "o/r#7@0123456789abcdef0123456789abcdef01234567/unit"
 HAND = "/v1/device/ci-handovers"
@@ -47,11 +49,14 @@ class Runs:
         self.workvms = SimpleNamespace(deps=SimpleNamespace(scratch=scratch), can_start=self.can_start)
         self.starts = starts
         self.refuse = refuse
+        self.rules: list[Any] = []
+        """The hub's rule each export named (`exclude`, ADR-072 addendum 2026-12-12)."""
 
     async def can_start(self, _size: str) -> bool:
         return self.starts
 
-    async def export(self, _env: Any, _session: Any, exported: Path) -> None:
+    async def export(self, _env: Any, _session: Any, exported: Path, *, exclude: Any = None) -> None:
+        self.rules.append(exclude)
         if self.refuse:
             raise OperationFailed("upstream_error", retryable=True)
         # an export with an executable and a plain file, sealed in a task's scratch as the guest export writes it
@@ -94,6 +99,13 @@ def test_a_test_run_copy_keeps_files_and_modes_and_needs_the_workgroup_key(rig: 
             return await handed_runs.copy_for(runs, ck.contexts, desired, env=None, session=session, params=params)
 
         assert await copy(Runs(scratch), desired=None) is None  # the hub sends no capacity_move
+        unruled = Runs(scratch)
+        assert await copy(unruled, desired={"capacity_move": {"api": 1}}) is None  # and no rule of what leaves
+        assert unruled.rules == []  # nothing is exported, the run stays here
+        assert any("handover_copy_refused" in line and "decision_missing" in line for line in ck.lines)
+        ruled = Runs(scratch, starts=True)
+        await copy(ruled)
+        assert ruled.rules == [dict(EXCLUDE)]  # the export names the hub's rule
         assert await handed_runs.copy_for(None, ck.contexts, MOVE, env=None, session=session, params=params) is None
         assert await copy(Runs(scratch, starts=True)) is None  # a VM of the run's size would start here now
         assert await copy(Runs(scratch, refuse=True)) is None  # the export failed: the local run fails the same way

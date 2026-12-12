@@ -705,6 +705,9 @@ class _Export:
     """The files whose content was left out because their key was known (the manifest's ``omitted``)."""
     head: int | None = None
     """``head`` of the request: only the first bytes of each file (None: the whole file)."""
+    leave_out: Callable[[str], bool] | None = None
+    """The entries the request's ``exclude`` leaves out (the hub's rule, ADR-072 addendum 2026-12-12), named by their
+    path relative to the exported directory; neither sent nor listed (None: nothing is left out)."""
 
     def count(self, more: int = 1) -> None:
         self.entries += more
@@ -753,6 +756,9 @@ class _Export:
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         """One directory entry ``name`` of ``parent`` (``path`` relative to the exported directory)."""
         if not path_ok(path) or path in self.added:
+            return
+        if self.leave_out is not None and self.leave_out(path):
+            self.added.add(path)
             return
         try:
             info = os.stat(name, dir_fd=parent, follow_symlinks=False)
@@ -883,12 +889,17 @@ def export_tar(
     paths: Sequence[str] | None = None,
     known: Sequence[str] | None = None,
     first_bytes: int | None = None,
+    *,
+    leave_out: Callable[[str], bool] | None = None,
 ) -> Exported:
     """Export ``directory`` of the session's workspace (``.``: the whole workspace), or the listed ``paths`` below it;
     without the content of the ``known`` files (see the module docstring); with ``first_bytes`` (the request's
     ``head``) only the first bytes of each file (the manifest's size and sha256 are those of the bytes sent; ADR-390
-    reads a script's first lines)."""
+    reads a script's first lines); without the entries ``leave_out`` names by their workspace path (the request's
+    ``exclude``, the hub's rule of what leaves the device into its storage, ADR-072 addendum 2026-12-12)."""
     parts = [] if directory == WHOLE_WORKSPACE else segments(directory)
+    base = "".join(f"{part}/" for part in parts)
+    left = None if leave_out is None else (lambda path: leave_out(base + path))
     for path in paths or ():
         segments(path)
     workspace = open_workspace(session)
@@ -908,6 +919,7 @@ def export_tar(
                     limit=MAX_EXPORT_BYTES,
                     known_keys=None if known is None else frozenset(known),
                     head=first_bytes,
+                    leave_out=left,
                 )
                 if paths is None:
                     export.children(root, "", 0)

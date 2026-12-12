@@ -18,7 +18,7 @@ import tarfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -611,6 +611,48 @@ def test_files_a_screenshot_tool_wrote_at_a_chosen_path_stay_out(
     kept = members(export(control_client, exclude={**RULE, "screenshot_tools": []}).body)  # type: ignore[arg-type]
     assert kept["work/docs/shot.png"] == b"\x89PNG"
     assert kept["work/pics/page.png"] == b"\x89PNG"
+
+
+def test_a_files_export_into_the_hubs_storage_leaves_out_what_the_rule_names(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """ADR-072 addendum 2026-12-12, point 5: the workspace copy of a handed-over run names the hub's rule; the entries
+    it names - also the file a listed screenshot tool wrote at a chosen path - are neither sent nor listed, also for an
+    export of a directory below the workspace. Without the rule the export is the plain one."""
+    base = build_session(manager, context)
+    work = base / "work"
+    for name, data in [
+        (".browser/screenshots/s.png", b"\x89PNG"),
+        (".browser/downloads/photo.jpg", b"\xff\xd8"),
+        (".browser/downloads/report.pdf", b"%PDF"),
+        ("docs/shot.png", b"\x89PNG"),
+        ("docs/logo.png", b"\x89PNG"),
+    ]:
+        (work / name).parent.mkdir(parents=True, exist_ok=True)
+        (work / name).write_bytes(data)
+    _screenshot(context, "browser_screenshot", {"file": {"path": "docs/shot.png", "name": "shot.png", "bytes": 4}})
+
+    def exported(directory: str, **rule: Any) -> tuple[set[str], set[str]]:
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/files/export", {"dir": directory, **rule})
+        assert reply.status == 200, reply.body
+        with tarfile.open(fileobj=io.BytesIO(reply.body)) as archive:
+            found = {
+                item.name: cast(io.BufferedReader, archive.extractfile(item)).read()
+                for item in archive.getmembers()
+                if item.isfile()
+            }
+        manifest = json.loads(found.pop(files.MANIFEST))
+        listed = {item["path"] for item in manifest["files"]} | {item["path"] for item in manifest["skipped"]}
+        return set(found), listed
+
+    sent, listed = exported(".", exclude=RULE)
+    assert {"docs/logo.png", ".browser/downloads/report.pdf"} <= sent
+    left = {".browser/screenshots/s.png", ".browser/downloads/photo.jpg", "docs/shot.png"}
+    assert not (sent | listed) & left
+    sent, listed = exported("docs", exclude=RULE)  # the rule names workspace paths, the export's paths are below
+    assert (sent, "shot.png" in listed) == ({"logo.png"}, False)
+    sent, _listed = exported("docs")  # an export that stays on the device: everything
+    assert sent == {"logo.png", "shot.png"}
 
 
 def test_the_screenshot_record_is_sealed_and_goes_with_the_purge(context: ControlContext) -> None:
