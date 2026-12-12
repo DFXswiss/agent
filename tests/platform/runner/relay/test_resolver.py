@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_runner.credentials import cache, subscriptions
-from agent_runner.model import orders
+from agent_runner.model import operator, orders
 from agent_runner.relay import book as books
 from agent_runner.relay import families, resolver
 
@@ -47,11 +47,23 @@ def context(monkeypatch: pytest.MonkeyPatch) -> Any:
 def make(context: Any, **over: Any) -> resolver.ExecutorResolver:
     options: dict[str, Any] = {
         "platform_key": lambda: "PLATFORMKEY",
-        "pool_allowed": lambda org: False,
+        "sealed": lambda owner, use, org: False,
         "now": lambda: NOW,
     }
     options.update(over)
     return resolver.ExecutorResolver(context, **options)
+
+
+def sealing(monkeypatch: pytest.MonkeyPatch, context: Any, *, granted: bool, operator_owner: bool = True) -> Any:
+    """The executor's rule (`operator.sealed_use_allows`) over a verified platform state that grants `ORG` the
+    operator's subscriptions or not, and gives the record's owner the role `operator` or not."""
+    state = SimpleNamespace(
+        operator_subscriptions={ORG: granted},
+        operator_subscribed=lambda org: granted and org == ORG,
+        has_role=lambda user, role: operator_owner and role == operator.OPERATOR_ROLE,
+    )
+    monkeypatch.setattr(operator, "platform_of", lambda _context: lambda: state)
+    return lambda owner, use, org: operator.sealed_use_allows(context, owner, use, org)
 
 
 def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) -> None:
@@ -143,7 +155,7 @@ def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: p
         monkeypatch,
         {"token": "SHAREDTOKEN", "use": {"pool": False, "orgs": [ORG]}, "expires_at": "2026-12-13T00:00:00.000Z"},
     )
-    found = run(make(context), listed(SHARED), SUBSCRIPTION)
+    found = run(make(context, sealed=sealing(monkeypatch, context, granted=False)), listed(SHARED), SUBSCRIPTION)
     assert (found.value, found.fields) == ("SHAREDTOKEN", {"owner_id": "01a269d0-0000-7000-8000-00000000000b"})
 
 
@@ -166,14 +178,35 @@ def test_a_further_subscription_that_does_not_serve(
     context: Any, monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], pool: bool, reason: str
 ) -> None:
     shared_record(monkeypatch, body)
-    assert run(make(context, pool_allowed=lambda org: pool), listed(SHARED), SUBSCRIPTION) == reason
+    sealed = sealing(monkeypatch, context, granted=pool)
+    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION) == reason
 
 
 def test_the_pool_use_while_the_organization_may_use_the_operators_subscriptions(
     context: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}, "expires_at": 5})
-    assert run(make(context, pool_allowed=lambda org: org == ORG), listed(SHARED), SUBSCRIPTION).value == "POOLTOKEN"
+    sealed = sealing(monkeypatch, context, granted=True)
+    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION).value == "POOLTOKEN"
+
+
+def test_a_pool_use_of_an_owner_without_the_operator_role_is_refused(
+    context: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2, defect 2: `use.pool` counts only for a record whose owner holds the role `operator` in the verified
+    platform log (the rule of `Pool.seals`); any other owner's pool record is refused `sealed_use`, also for an
+    organization granted the operator's subscriptions."""
+    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}})
+    sealed = sealing(monkeypatch, context, granted=True, operator_owner=False)
+    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION) == orders.SEALED_USE
+    seen: list[str] = []
+
+    def recording(owner: str, use: object, org: str) -> bool:
+        seen.append(owner)
+        return False
+
+    run(make(context, sealed=recording), listed(SHARED), SUBSCRIPTION)
+    assert seen == ["01a269d0-0000-7000-8000-00000000000b"]  # the record's owner, not the session's
 
 
 def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,7 +220,8 @@ def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: py
     assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.RECORD_INVALID
     fetched = subscriptions.Subscription(id=RECORD, owner="o", primary=False, version=1, record={})
     shared_record(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG]}}, cached=False, fetch=fetched)
-    assert run(make(context), listed(SHARED), SUBSCRIPTION).value == "T"
+    sealed = sealing(monkeypatch, context, granted=False)
+    assert run(make(context, sealed=sealed), listed(SHARED), SUBSCRIPTION).value == "T"
 
 
 def test_no_token_file_is_served(context: Any) -> None:
@@ -210,8 +244,11 @@ def test_an_order_out_of_form_is_invalid(context: Any, access: Any, injection: f
     assert run(make(context), listed(access), injection) == orders.ORDER_INVALID
 
 
-def test_the_sealed_use() -> None:
-    assert resolver.sealed_use_allows({"orgs": [ORG]}, ORG, False)
-    assert resolver.sealed_use_allows({"pool": True}, ORG, True)
-    assert not resolver.sealed_use_allows({"pool": True}, ORG, False)
-    assert not resolver.sealed_use_allows(None, ORG, True)
+def test_the_sealed_use(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    owner = "01a269d0-0000-7000-8000-00000000000b"
+    sealed = sealing(monkeypatch, context, granted=False)
+    assert sealed(owner, {"pool": False, "orgs": [ORG]}, ORG)
+    assert not sealed(owner, {"pool": True, "orgs": []}, ORG)
+    assert sealing(monkeypatch, context, granted=True)(owner, {"pool": True, "orgs": []}, ORG)
+    for broken in (None, "x", {"pool": True}, {"pool": "yes", "orgs": []}):
+        assert not sealing(monkeypatch, context, granted=True)(owner, broken, ORG)

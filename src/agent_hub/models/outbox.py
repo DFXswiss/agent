@@ -102,6 +102,7 @@ from agent_hub.outbox.bodies import (
 )
 from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
+from agent_hub.stream.publish import hint
 from agent_hub.subscriptions import history
 
 RENEWED = "renewed"
@@ -224,9 +225,20 @@ def session_of(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID, UU
 
 
 def relay_key(item: ItemContext, body: RelayKeyBody) -> None:
-    """Keep the boot key a runner reported for a session on it (ADR-538 section 3a, `agent_hub.central.relay`)."""
+    """Keep the boot key a runner reported for a session on it (ADR-538 section 3a, `agent_hub.central.relay`). A new
+    current key tells the online executors that serve the relay to read their list (`reconcile`, after the commit),
+    so the start that waits for its grant gets it at once instead of at the executor's next pass."""
     _org, _wg, _task, session = session_on_device(item, body.session_id)
-    relay.record_key(item.connection, item.device, session, body.boot_key, min(moment(body.at), item.now))
+    if not relay.record_key(item.connection, item.device, session, body.boot_key, min(moment(body.at), item.now)):
+        return
+    told = relay.executors_to_tell(item.connection, item.push.root_key, _online(item))
+
+    def tell() -> None:
+        for executor in told:
+            hint(executor, "reconcile")
+
+    if told:
+        item.after.append(tell)
 
 
 def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:

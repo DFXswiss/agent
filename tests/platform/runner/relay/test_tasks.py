@@ -235,14 +235,40 @@ def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None
     assert found.log.getvalue() == ""
 
 
-def test_the_pool_grant_of_the_executor(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    monkeypatch.setattr(operator, "pool_for", lambda _context: None)
-    assert not tasks._pool_allowed(found, "org")
-    pool = SimpleNamespace(allows=lambda org: org == "org")
-    monkeypatch.setattr(operator, "pool_for", lambda _context: pool)
-    assert tasks._pool_allowed(found, "org")
-    assert not tasks._pool_allowed(found, "other")
+def test_the_pool_rule_of_a_real_executor_without_a_token_directory(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2, defect 1: a central executor has no `OPERATOR_SUBSCRIPTION_DIR`, so the operator's pool is not
+    configured there (`operator.pool_for` is None). The relay built by `tasks.build` still applies the runner's rule
+    of a sealed `use.pool` from the verified platform log - the organization granted the operator's subscriptions and
+    the record's owner holding the role `operator` - and refuses everything else."""
+    from agent_runner.crypto.log import vectors as v  # noqa: PLC0415
+
+    from ..credentials.kit import ALICE, BOB  # noqa: PLC0415
+
+    granted, other = "01a269d0-0000-7000-8000-0000000000f1", "01a269d0-0000-7000-8000-0000000000f2"
+
+    async def body(env: Env) -> None:
+        found = relay_ready(env)
+        assert getattr(found.config, "operator_subscription_dir", None) is None
+        assert operator.pool_for(found) is None
+        env.world.platform.add("user_certify", user=pid("alice"), pub=v.pub("alice"))
+        env.world.platform.add("role_grant", subject=pid("alice"), role="operator")
+        env.world.platform.add("org_operator_subscriptions", org=granted, granted=True)
+        env.world.platform.add("org_operator_subscriptions", org=other, granted=False)
+        reverify(env)
+        service = SimpleNamespace(desired=central(env, DEVICE), clock=lambda: 0.0, outbox=SimpleNamespace(enqueue=None))
+        serving(monkeypatch, service)
+        built = tasks.build(found, service, object())
+        sealed = built.resolver.sealed  # type: ignore[attr-defined]
+        pool = {"pool": True, "orgs": []}
+        assert sealed(ALICE, pool, granted)
+        assert not sealed(ALICE, pool, other)  # the platform log does not grant the organization the pool
+        assert not sealed(BOB, pool, granted)  # the record's owner holds no role `operator`
+        assert sealed(BOB, {"pool": False, "orgs": [other]}, other)  # a use that names the organization
+        assert not sealed(ALICE, "x", granted)
+
+    in_world(store_dsn, body)
 
 
 def test_the_central_secrets_of_an_installation(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:

@@ -96,13 +96,24 @@ def _key(value: bytes) -> str:
     return b64u_encode(value)
 
 
-def record_key(connection: Connection, device: UUID, session: UUID, boot_key: str, at: datetime) -> None:
-    """Keep the boot key a runner reported for a session that runs on it (module docstring)."""
+def record_key(connection: Connection, device: UUID, session: UUID, boot_key: str, at: datetime) -> bool:
+    """Keep the boot key a runner reported for a session that runs on it (module docstring); True when it is a new
+    current key of the session (another device or another key than its newest row), which the executors must seal a
+    grant to (`agent_hub.models.outbox.relay_key` tells them)."""
     try:
         raw = b64u_decode(boot_key, 32)
     except CryptoError:
         raise HubError("params_invalid") from None
+    before = _current_keys(connection, [session]).get(session)
     connection.execute(KEY_INSERT, (session, device, raw, at))
+    return before != (device, raw)
+
+
+def executors_to_tell(connection: Connection, root_key: bytes, online: Online) -> list[UUID]:
+    """The executors that serve the relay now (`store.serving` of `relay`, online by `store.online`), by ID: they
+    read their list again when a session got a new boot key, instead of at their next pass."""
+    found = store.serving(connection, root_key, store.RELAY)
+    return store.online(connection, found, now=online.now, online_seconds=online.seconds)
 
 
 @dataclass(frozen=True)

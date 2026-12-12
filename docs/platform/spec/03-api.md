@@ -1488,7 +1488,9 @@ device_id, org_id, owner_id, boot_key, family, access, grant_id}]}` - the live s
 announced `model.relay` and reported a boot key (outbox item `relay_key {session_id, boot_key, at}`), each with its
 access order (`sessions[].access`), its provider family and the newest grant stored for its current key; the executor
 posts the grants it issues (`POST /v1/device/relay-grants`, §6.1), and the runner of the session finds the newest
-one for the key it reported last in `sessions[].relay {grant_id, boot_key, sealed}`. `access_observation` and
+one for the key it reported last in `sessions[].relay {grant_id, boot_key, sealed}`. A stored `relay_key` with a new
+key of the session hints `reconcile` to the online executors that serve the relay, so they seal its grant at once
+instead of at their next pass. `access_observation` and
 `access_refused` are taken from such an executor for the sessions it serves. **The operator's secrets** (ADR-538 §2
 and §5, function `secrets`, feature `central.secrets`): `POST /v1/platform/central-secrets` (root) stores items
 `{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md §4.15e) - only root-signed ones for a valid

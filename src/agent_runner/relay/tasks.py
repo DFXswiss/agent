@@ -71,11 +71,6 @@ def central_secrets(context: Any) -> secrets.CentralSecrets | None:
     return created
 
 
-def _pool_allowed(context: Any, org_id: str) -> bool:
-    pool = operator.pool_for(context)
-    return pool is not None and pool.allows(org_id)
-
-
 def build(context: Any, env: Any, hub: Any) -> loop.Relay:
     """The relay of this central executor (module docstring)."""
     config = context.config
@@ -85,7 +80,10 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
         executor=context.identity.device.device_id,
         relay_url=str(config.relay_url),
         resolver=resolver.ExecutorResolver(
-            context, platform_key=held.platform_key, pool_allowed=lambda org: _pool_allowed(context, org)
+            context,
+            platform_key=held.platform_key,
+            # the runner's one rule from the verified platform state: a central executor has no token directory
+            sealed=lambda owner, use, org: operator.sealed_use_allows(context, owner, use, org),
         ),
         hub=hub,
         store=env,

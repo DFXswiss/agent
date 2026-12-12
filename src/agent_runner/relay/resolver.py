@@ -6,8 +6,9 @@
   own access (`missing`).
 - `shared` (`subscription`): the further subscription `subscription_id`, fetched and verified
   (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
-  organization (`orgs` names it, or `pool` while the platform log grants the organization the operator's
-  subscriptions, `pool_allowed`): else `sealed_use`.
+  organization by the one rule of the runner (`model.operator.sealed_use_allows`: `orgs` names it, or `pool` while
+  the record's owner holds the role `operator` and the platform log grants the organization the operator's
+  subscriptions; from the verified platform state, no token directory): else `sealed_use`.
 - `file` (`subscription`): no token file is read at the relay (ADR-538 section 2: the operator's token files are
   replaced by further subscriptions with `use: pool`, which the central executor writes from the operator's central
   secrets, `relay.secrets`, and the hub orders as `shared`): refused `missing`, and the hub decides again.
@@ -43,16 +44,6 @@ def _expired(value: object, now: datetime) -> bool:
     return moment <= now
 
 
-def sealed_use_allows(use: object, org_id: str, pool_allowed: bool) -> bool:
-    """The sealed `use` of a further subscription allows the organization (ADR-090 section 3, ADR-788)."""
-    if not isinstance(use, dict):
-        return False
-    orgs = use.get("orgs")
-    if isinstance(orgs, list) and org_id in orgs:
-        return True
-    return use.get("pool") is True and pool_allowed
-
-
 class ExecutorResolver:
     """The `loop.Resolver` of a central executor (module docstring)."""
 
@@ -61,12 +52,13 @@ class ExecutorResolver:
         context: Any,
         *,
         platform_key: Callable[[], str | None],
-        pool_allowed: Callable[[str], bool],
+        sealed: Callable[[str, object, str], bool],
         now: Callable[[], datetime] = lambda: datetime.now(UTC),
     ) -> None:
         self.context = context
         self.platform_key = platform_key
-        self.pool_allowed = pool_allowed
+        self.sealed = sealed
+        """`(owner, use, org_id)` -> the sealed use allows the organization (`model.operator.sealed_use_allows`)."""
         self.now = now
 
     def upstream(self, injection: families.Injection) -> str | None:
@@ -126,7 +118,7 @@ class ExecutorResolver:
         reason = None
         if not isinstance(token, str) or not token:
             reason = orders.RECORD_INVALID
-        elif not sealed_use_allows(use, org_id, self.pool_allowed(org_id)):
+        elif not self.sealed(found.owner, use, org_id):
             reason = orders.SEALED_USE
         elif _expired(expires, self.now()):
             reason = orders.TOKEN_EXPIRED

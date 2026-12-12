@@ -265,8 +265,8 @@ def test_the_outbox_handlers_of_the_relay(
     now = desk.hub.clock()
     with desk.hub.pool.connection() as connection, connection.transaction():
         # the runner's `relay_key`: kept for the session on it, at the device's time when it is not ahead
-        window = SimpleNamespace(online_seconds=ONLINE_SECONDS)
-        pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now, push=window)
+        window = SimpleNamespace(online_seconds=ONLINE_SECONDS, root_key=root_public())
+        pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now, push=window, after=[])
         ahead = format_time(now + timedelta(hours=1))
         handlers.relay_key(pushed, RelayKeyBody(session_id=session, boot_key=KEY, at=ahead))  # type: ignore[arg-type]
         assert connection.execute(
@@ -503,3 +503,40 @@ def test_the_relay_is_named_only_while_an_executor_that_serves_it_is_online(
     features(desk, first)
     presence(desk, first)
     assert not named()
+
+
+def test_a_new_boot_key_tells_the_online_executors_that_serve_the_relay(
+    desk: Desk, three: tuple[Actor, Actor, Actor], published: Any
+) -> None:
+    """Review 2, defect 3: a stored `relay_key` with a new key of the session hints `reconcile` (after the commit) to
+    the online executors that serve the relay, so they seal its grant at once instead of at their next pass; the same
+    key again, an offline executor and one that serves no relay are not told."""
+    from agent_hub.models import outbox as handlers  # noqa: PLC0415
+    from agent_hub.outbox.bodies import RelayKeyBody  # noqa: PLC0415
+
+    runner, first, second = three
+    executor_ready(desk, first, runner)
+    post(desk, certificate(desk, second))
+    presence(desk, second)  # certified and online, but it serves no relay (no `central.relay`)
+    session = session_on(desk, runner)
+
+    def push(key: str, *, later: int = 0) -> set[str]:
+        published.clear()
+        now = desk.hub.clock() + timedelta(seconds=later)
+        window = SimpleNamespace(online_seconds=ONLINE_SECONDS, root_key=root_public())
+        with desk.hub.pool.connection() as connection, connection.transaction():
+            pushed = SimpleNamespace(connection=connection, device=UUID(runner.id), now=now, push=window, after=[])
+            handlers.relay_key(pushed, RelayKeyBody(session_id=session, boot_key=key, at=format_time(now)))  # type: ignore[arg-type]
+            assert published.items() == []  # nothing before the commit
+        for call in pushed.after:
+            call()
+        return {str(found.audience.id) for found in published.items() if found.frame == "reconcile"}
+
+    assert push(KEY) == {first.id}  # the session's first key
+    assert push(KEY, later=1) == set()  # the same key again: nothing new to seal
+    assert push(NEW_KEY, later=2) == {first.id}  # a new key of the session
+    presence(desk, first, seen_ago=ONLINE_SECONDS)  # the executor crashed
+    assert push(KEY, later=3) == set()
+    presence(desk, first)
+    executor_ready(desk, second, runner)
+    assert push(NEW_KEY, later=4) == {first.id, second.id}
