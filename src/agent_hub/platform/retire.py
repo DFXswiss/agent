@@ -17,8 +17,13 @@ stays, E-66; the trigger of migration `20261212091414_device_retirement` keeps i
 device `deleted`, every open device request `failed`, the revocation of the DFX keys (`agent_hub.models.dfx.revoke`,
 the first step of `models.dfx.plan`; it revokes every key whose device no longer serves) and the audit row
 `device.retire {kind, state_before, vms, requests, dfx_keys}` (`org_id` the owning org of an org device). The route
-sends after the commit the hint `decertified` to the device and the signal `device.retired`
-(`agent_hub.scheduler.signals`: the device-failure sweep at once, then the scheduler for its workgroups).
+sends after the commit the hint `decertified` to the device, the hint `reconcile` to every device whose DFX key was
+revoked and, when one was, to the elected issuer (`Retired.key_hints`, what the job `models.dfx_keys` sends after its
+pass, so the issuer deletes the provider key at once), and the signal `device.retired` (`agent_hub.scheduler.signals`:
+the device-failure sweep at once, then the scheduler for its workgroups).
+
+The revocation stays in the transaction rather than being left to the job: the key of a retired device must not serve
+for up to one more job interval, and the audit row counts what this transaction revoked.
 
 The answer `{device_id, changed, retired, kind, owner_org, owed}` names, computed at every answer, what only a key
 holder can still do (`owed`): `platform_decertify` for a platform device the verified platform log still certifies,
@@ -27,6 +32,7 @@ holder can still do (`owed`): `platform_decertify` for a platform device the ver
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -47,6 +53,15 @@ from agent_hub.workgroups.read import retirement_json
 Connection = psycopg.Connection[Any]
 RETIRE = "device.retire"
 ONLINE = "device_online"
+
+
+@dataclass(frozen=True)
+class Retired:
+    """What `retire` did: the answer of the route and the devices to hint `reconcile` after the commit
+    (`_key_hints`; none for a repeat)."""
+
+    answer: dict[str, Any]
+    key_hints: tuple[UUID, ...] = ()
 
 
 def owed(connection: Connection, root: bytes, device: UUID, kind: str, owner_org: UUID | None) -> dict[str, Any]:
@@ -85,7 +100,7 @@ def retire(
     root: bytes,
     now: datetime,
     online_seconds: int,
-) -> dict[str, Any]:
+) -> Retired:
     """Retire the device for good (module docstring)."""
     if not is_admin(connection, user, OPERATOR_ROLES):
         raise HubError("forbidden")
@@ -100,7 +115,7 @@ def retire(
         raise HubError("not_found")
     if row[2] is not None:
         unchanged()  # an idempotent repeat writes no audit row (ADR-063 section 1)
-        return _answer(connection, root, device, False, tuple(row))
+        return Retired(_answer(connection, root, device, False, tuple(row)))
     online = connection.execute(
         "SELECT 1 FROM hub.device_presence WHERE device_id = %s AND disconnected_at IS NULL AND last_heartbeat_at > %s",
         (device, online_after(now, online_seconds)),
@@ -120,7 +135,8 @@ def retire(
         "UPDATE hub.device_request SET state = 'failed' WHERE device_id = %s AND state IN ('pending', 'delivered')",
         (device,),
     ).rowcount
-    dfx_keys = dfx.revoke(connection, now).count(device)
+    revoked = dfx.revoke(connection, now)
+    dfx_keys = revoked.count(device)
     append_audit(
         connection,
         AuditRow(
@@ -136,4 +152,18 @@ def retire(
             detail={"kind": kind, "state_before": state_before, "vms": vms, "requests": requests, "dfx_keys": dfx_keys},
         ),
     )
-    return _answer(connection, root, device, True, (kind, owner_org, now, user, reason))
+    answer = _answer(connection, root, device, True, (kind, owner_org, now, user, reason))
+    return Retired(answer, _key_hints(connection, revoked, now, online_seconds))
+
+
+def _key_hints(connection: Connection, revoked: list[UUID], now: datetime, online_seconds: int) -> tuple[UUID, ...]:
+    """The devices the route hints `reconcile` after the commit, as the job `models.dfx_keys` does after its pass
+    (`agent_hub.models.jobs.keys_pass`): every device whose DFX key was revoked now (it drops the envelope) and, when a
+    key was revoked, the elected issuer (it deletes the key at the provider at once)."""
+    if not revoked:
+        return ()
+    hinted = sorted(set(revoked), key=str)
+    elected = dfx.issuer(connection, now, online_seconds)
+    if elected is not None and elected not in hinted:
+        hinted.append(elected)
+    return tuple(hinted)

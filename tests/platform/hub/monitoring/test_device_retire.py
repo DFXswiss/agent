@@ -86,6 +86,20 @@ def dfx_key(watch: Watch, org: str, device: str) -> None:
     )
 
 
+def issuer(watch: Watch, device: Actor) -> None:
+    """The device announced itself as DFX key issuer (`dfx_key_state {issuer: true}`, `hub.dfx_issuer`)."""
+    watch.desk.execute("INSERT INTO hub.dfx_issuer (device_id, announced_at) VALUES (%s, %s)", device.id, watch.now())
+
+
+def reconciled(published: MemoryPublisher) -> list[str]:
+    """The devices hinted `reconcile`, in the order of the hints."""
+    return [
+        str(item.audience.id)
+        for item in published.items()
+        if item.audience.kind == "device" and item.frame == "reconcile"
+    ]
+
+
 def decertified_hints(published: MemoryPublisher, device: str) -> int:
     return sum(
         1
@@ -196,6 +210,7 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
     other_request = device_request(watch, watch.shared.id, "pending")
     dfx_key(watch, watch.mine.id, device)
     dfx_key(watch, watch.other.id, watch.shared.id)  # revoked by the same statement, but not this device's
+    issuer(watch, watch.shared)  # the elected issuer, whose own stale key is revoked too
     published.clear()
     answer = retire(operator, device)
     at = answer["retired"]["at"]
@@ -244,9 +259,50 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
     ]
     audit_rows(watch.desk, "device.retire")  # the detail fits its contract
     assert decertified_hints(published, device) == 1
+    # every device whose key was revoked, and the issuer, once each (`models.jobs.keys_pass`)
+    assert reconciled(published) == sorted([device, watch.shared.id])
     # the org's admins see it in the org's audit
     listed = watch.admin.browser.get(f"/v1/orgs/{watch.mine.id}/audit", params={"action": "device.retire"}).json()
     assert [row["target_id"] for row in listed["rows"]] == [device]
+
+
+def test_the_issuer_learns_of_a_revoked_key_at_once(watch: Watch, published: MemoryPublisher) -> None:
+    """Defect of Review 1: without the hint the issuer deletes the provider key only at its next fetch of the device
+    state, and a key of another device revoked by the same statement would be revoked silently."""
+    operator = admin(watch)
+    device = own_device(watch)
+    elected, _seq = watch.fleet.platform_device()
+    watch.desk.online(elected)
+    issuer(watch, elected)
+    left = watch.world.device()  # an org device that is no member any more: its key is revoked by the same statement
+    dfx_key(watch, watch.mine.id, device)
+    dfx_key(watch, watch.mine.id, left.id)
+    published.clear()
+    retire(operator, device)
+    assert reconciled(published) == [*sorted([device, left.id]), elected.id]
+    assert [row[3]["dfx_keys"] for row in audit_rows(watch.desk, "device.retire")] == [1]
+
+
+def test_without_an_issuer_only_the_revoked_devices_are_hinted(watch: Watch, published: MemoryPublisher) -> None:
+    device = own_device(watch)
+    dfx_key(watch, watch.mine.id, device)
+    published.clear()
+    retire(admin(watch), device)
+    assert reconciled(published) == [device]
+
+
+def test_without_a_revoked_key_nobody_is_hinted(watch: Watch, published: MemoryPublisher) -> None:
+    """As the job: the issuer is hinted only when a key changed."""
+    issuer(watch, watch.shared)
+    device = own_device(watch)
+    published.clear()
+    retire(admin(watch), device)
+    assert reconciled(published) == []
+    # a repeat hints nothing either, also when a key is revoked meanwhile
+    dfx_key(watch, watch.mine.id, device)
+    published.clear()
+    retire(admin(watch), device)
+    assert reconciled(published) == []
 
 
 def test_a_repeat_answers_the_stored_retirement_and_writes_nothing(watch: Watch, published: MemoryPublisher) -> None:
@@ -333,7 +389,7 @@ def test_a_failing_hint_does_not_undo_the_retirement(
     device = own_device(watch)
     with caplog.at_level(logging.ERROR, logger="agent_hub.platform"):
         assert retire(admin(watch), device)["changed"] is True
-    assert "the decertified hint could not be published" in caplog.text
+    assert "the hints could not be published" in caplog.text
     assert watch.desk.rows(RETIRED, device)[0][0] == "removed"
 
 

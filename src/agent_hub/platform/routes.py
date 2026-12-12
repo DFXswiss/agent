@@ -290,19 +290,21 @@ async def post_device_retire(
     device_id = path_id(device)
     root = context.config.platform_root_key
     online = context.config.device_online_seconds
-    answer = await in_transaction(
+    done = await in_transaction(
         context,
         lambda c: retire.retire(
             c, user, device_id, reason=body.reason, confirm=body.confirm, root=root, now=now, online_seconds=online
         ),
     )
-    if answer["changed"]:
+    if done.answer["changed"]:
         try:  # after commit: a failing fan-out must not turn a stored retirement into an error
             publish(Audience(kind="device", id=device_id), "decertified", {})
+            for key_device in done.key_hints:  # the revoked DFX keys and their issuer, as `models.jobs.keys_pass`
+                publish(Audience(kind="device", id=key_device), "reconcile", {})
         except Exception:
-            LOG.error("device retire: the decertified hint could not be published", exc_info=True)
+            LOG.error("device retire: the hints could not be published", exc_info=True)
         signals.emit("device.retired", device_id=device_id)
-    return answer
+    return done.answer
 
 
 @router.post("/v1/invites/lookup", auth="anon", right="anon")

@@ -224,7 +224,13 @@ After the commit (a failure here is logged and never turns the stored retirement
    workgroups (what the signal `device.pause` does after an opening), both on the scheduler's one background thread,
    so in this order. The 15 s job `failover.sweep` is the fallback.
 
-Both happen only after a retirement that changed the device (`changed: true`), not after a repeat.
+3. The hint `reconcile` to every device whose DFX key the transaction revoked and, when one was revoked, to the
+   elected issuer (`models.dfx.issuer`), once each: what the job `models.dfx_keys` sends after its pass
+   (`agent_hub.models.jobs.keys_pass`), so the issuer deletes the provider key at once and no key revoked in the same
+   statement is revoked silently. The revocation stays in the transaction rather than being left to the job: the key
+   must not serve for one more job interval, and `dfx_keys` counts what this transaction revoked.
+
+All three happen only after a retirement that changed the device (`changed: true`), not after a repeat.
 
 Response `200` (the same form for `changed: true` and `false`):
 
@@ -458,17 +464,53 @@ safe.
 
 ## Reused and added (REVIEW.md "Use what already exists")
 
-Reused: the right, the reason rule and the route pattern of the pause (`agent_hub.platform.pause`,
-`platform.routes`); the state `removed` and its refusal (`device.keys`); the device-failure sweep
-(`failover.sweep`: `failed_devices`, `end`, `end_operations`, `move`, `carry_over`); the DFX revocation
-(`models.dfx._REVOKE`); the hint `decertified`; the scheduler re-run of `device.pause`; "Unpair" (`unpairPlan`) and
-`member remove` for the org's removal; `agent-hub platform decertify` and `key` for the platform's.
+Line numbers are those of the branch head of this pull request.
 
-Added, each because nothing does its job: the route `POST /v1/platform/devices/{device}/retire` (no element retires a
-device; the pause only closes it for new sessions), the three columns and the trigger (nothing records who retired a
-device and keeps it retired), the field `retired` of the org device list (the clients build that list from the log and
-need the mark), the signal `device.retired` (no signal starts the sweep for one device), the CLI command and the web
-action of the operator.
+Reused:
+
+- The right of the pause: `OPERATOR_ROLES` (`src/agent_hub/platform/pause.py:40`) checked with `is_admin`
+  (`src/agent_hub/platform/fleet.py:84`); the route pattern of `put_device_pause`
+  (`src/agent_hub/platform/routes.py:267`) and the path ID `path_id` (`src/agent_hub/workgroups/routes.py:26`).
+- The reason rule of the pause: `REASON_PATTERN` (`src/agent_hub/platform/routes.py:65`), `REASON_MAX`
+  (`src/agent_hub/platform/pause.py:41`), `common.json#/$defs/placement_pause_reason`.
+- The repeat without an audit row: `unchanged` (`src/agent_hub/audit/recorder.py:51`); the online rule of the overview:
+  `online_after` (`src/agent_hub/scheduler/load.py:145`).
+- The state `removed` and its refusal: `REVOKED_STATES` (`src/agent_hub/device/keys.py:34`), used by
+  `resolve_device` (`src/agent_hub/device/keys.py:42`) for `401 key_revoked`.
+- The device-failure sweep: `failed_devices` (`src/agent_hub/failover/sweep.py:94`), `end` (`:169`),
+  `end_operations` (`:187`), `target` (`:227`), `move` (`:243`), `handle` (`:279`), and `carry_over`
+  (`src/agent_hub/sessions/prompts.py:559`).
+- The DFX revocation: `_REVOKE` (`src/agent_hub/models/dfx.py:67`), now run through `revoke` (`:98`), which `plan`
+  uses as well; the issuer `issuer` (`:77`) and the hints of `keys_pass` (`src/agent_hub/models/jobs.py:28`).
+- The hint `decertified` (`src/agent_hub/platform/routes.py:144`, the decertification of the platform log) that ends a
+  socket (`src/agent_hub/stream/ws.py:183`).
+- The scheduler re-run of the signal `device.pause`: `on_device` (`src/agent_hub/scheduler/signals.py:61`).
+- The org's removal: "Unpair" `unpairPlan` (`web/src/core/org/devices.ts:546`) and `agent-platform member remove`
+  `member_remove` (`src/agent_platform/membership.py:307`); the platform's: `agent-hub platform decertify` and `key`
+  (`src/agent_hub/platform/cli.py:749`, `:746`).
+
+Added, each because nothing does its job:
+
+- The route `POST /v1/platform/devices/{device}/retire`: `post_device_retire` (`src/agent_hub/platform/routes.py:285`)
+  with `RetireRequest` (`:106`), and `retire` (`src/agent_hub/platform/retire.py:93`) with `owed` (`:67`) and
+  `_key_hints` (`:159`) - no element retires a device; the pause only closes it for new sessions. The feature
+  `DEVICE_RETIREMENT` (`src/agent_hub/features.py:51`).
+- The three columns (`src/agent_hub/db/migrations/20261212091414_device_retirement.sql:14`) and the trigger
+  `device_retired_final` (`:22`, `:34`) - nothing records who retired a device and keeps it retired; the projection
+  guards (`src/agent_hub/platform/projection.py:69`, `:97`).
+- The field `retired` of the org device list: `retirement_json` (`src/agent_hub/workgroups/read.py:266`, set at
+  `:260`), `common.json#/$defs/device_retirement` (`contracts/common.json:528`),
+  `contracts/api/org-devices.response.json:131` - the clients build that list from the log and need the mark; the
+  monitoring filter (`src/agent_hub/monitoring/read.py:371`).
+- The signal `device.retired`: `on_retired` and `retired` (`src/agent_hub/scheduler/signals.py:79`, `:66`), registered
+  at `:103`; the sweep's rule for a retired device (`src/agent_hub/failover/sweep.py:94`, `end_all` `:177`, the branch
+  at `:312`) - no signal starts the sweep for one device, and the sweep waited for every device.
+- The CLI command `agent-platform device retire`: `retire` and `_retire` (`src/agent_platform/deviceretire.py:92`,
+  `:122`), registered at `:126`.
+- The web action of the operator: `RetireSection` and `RetireDialog`
+  (`web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:1225`, `:1121`); the org list's filter
+  `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) and `useRetiredDevices`
+  (`web/src/ui/screens/devices/retired.ts:12`).
 
 ## Consequences
 
