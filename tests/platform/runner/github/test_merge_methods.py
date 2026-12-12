@@ -153,6 +153,56 @@ def test_a_refusal_without_a_message(store_dsn: str, tmp_path: Path) -> None:
     assert op.answer["error"]["message"] == merge.REFUSED.format(method="merge", message="GitHub gave no reason")
 
 
+def test_the_double_merges_a_squash_only_base_by_squash(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """Against the GitHub double, whose merge refuses a method the base's rules do not allow (`405`): the merge into a
+    squash-only base succeeds without `method`, and a named merge commit is refused before GitHub is asked."""
+    github = start_github()
+    hello = github.double.world.repo("octo-org", "hello")
+    base = hello.pulls[1].base
+    hello.branch_rules[base] = [{"type": "deletion", "ruleset_id": 1}, SQUASH_ONLY]
+    head = str(hello.refs["refs/heads/feature"])
+    wanted = {"repo": REPO, "number": 1, "head_sha": head}
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        sid = await r.session()
+        named = await r.run(sid, "github.merge", {**wanted, "method": "merge"})
+        assert named.answer["error"]["code"] == "rights_denied"
+        assert "ruleset 12266556" in named.answer["error"]["message"]
+        op = await r.run(sid, "github.merge", wanted, key="squash")
+        assert op.state == "succeeded", op.answer
+        assert hello.pulls[1].merged_sha == op.result["sha"]
+
+    run10(store_dsn, github, tmp_path, body)
+
+
+def test_the_double_refuses_a_method_its_rules_do_not_allow(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+    """GitHub's own `405` reaches the task with its message (`refusal_text`), here when the rules change between the
+    read of the rules and the merge call (a method named that the double then refuses)."""
+    github = start_github()
+    hello = github.double.world.repo("octo-org", "hello")
+    head = str(hello.refs["refs/heads/feature"])
+    original = merge.base_rules
+
+    async def stale(client: GitHubClient, repo: str, base_ref: str) -> merge.BaseRules:
+        found = await original(client, repo, base_ref)
+        hello.branch_rules[base_ref] = [SQUASH_ONLY]  # a ruleset that arrives right after the read
+        return found
+
+    async def body(r: R10) -> None:
+        await r.ok.settings([REPO], protected=[])
+        op = await r.run(await r.session(), "github.merge", {"repo": REPO, "number": 1, "head_sha": head})
+        assert op.answer["error"]["code"] == "rights_denied"
+        assert op.answer["error"]["message"].startswith(
+            "GitHub refused the merge (merge) by its own rules: Repository rule violations found Merge method merge is"
+            " not allowed by the rules of this branch"
+        )
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(merge, "base_rules", stale)
+        run10(store_dsn, github, tmp_path, body)
+
+
 class Reader:
     """A client for `base_rules` alone: the branch's rules (or a refusal of them) and the repository."""
 
