@@ -159,7 +159,9 @@ element is reused as it is.
   `KIND_FEATURES` (no sealed event kind).
 - `src/agent_hub/features.json`: `"device_retirement": {"environments": {"dev": true, "local": true, "stg": false,
   "prd": false}}`.
-- `GET /v1/config` publishes it: `features: {"work_management": bool, "device_retirement": bool}`.
+- `GET /v1/config` publishes it: `features: {"work_management": bool, "device_retirement": bool}`. The hub always
+  sends `device_retirement`; in `contracts/api/config.response.json` it is optional, because a hub older than the
+  feature does not send it, and a client reads its absence as off.
 - The route of C2 declares `feature="device_retirement"`; while it is off the path is answered like any unknown one
   (`404 not_found`).
 - Web: `featureOn(config, "device_retirement")` (`web/src/core/work/features.ts`). CLI: reads `features` of
@@ -178,14 +180,18 @@ Request (closed object, strict types, `extra="forbid"`):
 - `reason`: one line of 1-200 characters without control characters and not only spaces (U+0020): the rule and
   pattern of the pause reason (`agent_hub.platform.routes.REASON_PATTERN`, `pause.REASON_MAX`,
   `common.json#/$defs/placement_pause_reason`).
-- `confirm`: the device ID of the path again, in the same lower-case form.
+- `confirm`: the device ID of the path again, in the same lower-case form (`common.json#/$defs/uuid`; an upper-case
+  ID is out of form, pointer `/confirm`).
 
 Checks, in this order (the first that fails answers):
 
-1. Body out of form: `400 request_invalid` with the pointers (`/reason`, `/confirm`), as every closed body.
+1. Body out of form: `400 request_invalid` with the pointers (`/reason`, `/confirm`), as every closed body; an
+   unknown field has the pointer `""` (the body itself), as for every closed body of the hub. The body is checked
+   before the role: a malformed body is `400` also for a user without the role.
 2. The path's device ID: as the pause (`agent_hub.workgroups.routes.path_id`).
 3. Not a platform operator (`agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`): `403 forbidden`.
-4. `confirm` differs from the path's device ID: `400 request_invalid`, pointer `/confirm`.
+4. `confirm` differs from the path's device ID: `400 request_invalid`, pointer `/confirm` (after the role: a user
+   without the role gets `403` also for a `confirm` that differs).
 5. The global audit lock (`AUDIT_LOCK`), then the device row `FOR UPDATE` (the lock order of `failover.sweep.handle`).
    No row: `404 not_found`. A row with `state = 'removed'` and no `retired_at` (none exists; no code writes one):
    `404 not_found`, as the pause.
@@ -194,7 +200,7 @@ Checks, in this order (the first that fails answers):
    always answers `200`.
 7. Online (a `device_presence` row with `disconnected_at IS NULL` and `last_heartbeat_at` inside the online window,
    `agent_hub.scheduler.load.online_after` with `AGENT_HUB_DEVICE_ONLINE_SECONDS`, the rule of the overview's
-   `online`): `409 conflict` with `detail: {"reason": "device_online"}`.
+   `online`): `409 conflict`, the body exactly `{"error": "conflict", "detail": {"reason": "device_online"}}`.
 
 Effects (same transaction, in this order):
 
@@ -204,17 +210,21 @@ Effects (same transaction, in this order):
    the number of rows is `vms`.
 3. `UPDATE hub.device_request SET state = 'failed' WHERE device_id = <device> AND state IN ('pending',
    'delivered')`; the number is `requests`.
-4. The revocation statement of the DFX keys as it is (`agent_hub.models.dfx._REVOKE`, the first step of
-   `models.dfx.plan`); `dfx_keys` is the number of returned rows that name this device.
+4. The revocation statement of the DFX keys as it is (`agent_hub.models.dfx._REVOKE`, run through
+   `models.dfx.revoke`, which `models.dfx.plan` also uses as its first step); `dfx_keys` is the number of returned
+   rows that name this device.
 5. The audit row `device.retire` (C8).
 
 After the commit (a failure here is logged and never turns the stored retirement into an error):
 
 1. `publish(Audience(kind="device", id=<device>), "decertified", {})`: the existing content-free hint; a socket of the
    device that connected after the check ends with the policy close code.
-2. `signals.emit("device.retired", device_id=<device>)`. Its handler runs one pass of `failover.sweep.sweep` at once
-   and re-runs the scheduler for the waiting sessions of the device's workgroups (what the signal `device.pause` does
-   after an opening, `agent_hub.scheduler.signals`). The 15 s job `failover.sweep` is the fallback.
+2. `signals.emit("device.retired", device_id=<device>)`. Its handler (`agent_hub.scheduler.signals.on_retired`) runs
+   one pass of `failover.sweep.sweep` at once and then re-runs the scheduler for the waiting sessions of the device's
+   workgroups (what the signal `device.pause` does after an opening), both on the scheduler's one background thread,
+   so in this order. The 15 s job `failover.sweep` is the fallback.
+
+Both happen only after a retirement that changed the device (`changed: true`), not after a repeat.
 
 Response `200` (the same form for `changed: true` and `false`):
 
@@ -237,7 +247,9 @@ Response `200` (the same form for `changed: true` and `false`):
   verifies), else false (always false for an org device).
 - `owed.org_removal`: for an org device `[owner_org]` while it is still an active member there (`hub.org_member`,
   `removed_seq IS NULL`), else `[]`; always `[]` for a platform device (its decertification makes every org's admins
-  unassign it by themselves). Computed at every answer, so a repeat shows what is still owed.
+  unassign it by themselves). Computed at every answer, so a repeat shows what is still owed. The contract caps it at
+  one entry (`maxItems: 1`); an org device whose row names no `owner_org` answers `owner_org: null` and
+  `org_removal: []`.
 
 Errors: `400 request_invalid`, `403 forbidden`, `404 not_found`, `409 conflict` (`device_online`). No new error code.
 
@@ -246,7 +258,7 @@ Idempotency: the call is idempotent by its effect (step 6 above); it carries no 
 ### C3. Data model and migration (hub series, IDs)
 
 Created with `python scripts/new_migration.py hub device_retirement --purpose "the retirement of a device: who, when
-and why; final"`; the stem is `<14-digit UTC>_device_retirement`, referred to by that full stem everywhere. The
+and why; final"`; the stem is `20261212091414_device_retirement`, referred to by that full stem everywhere. The
 migration files of the hub are formatted with `{writer}`, so braces in its SQL are doubled.
 
 ```sql
@@ -270,10 +282,14 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
+REVOKE ALL ON FUNCTION hub.device_retired_final() FROM PUBLIC;
 CREATE TRIGGER device_retired_final BEFORE UPDATE ON hub.device
   FOR EACH ROW EXECUTE FUNCTION hub.device_retired_final();
 ALTER TABLE hub.device ENABLE ALWAYS TRIGGER device_retired_final;
 ```
+
+The `REVOKE` follows the rule of every trigger function of the hub schema (`tests/platform/hub/test_schema.py`,
+`test_public_has_no_rights`: PUBLIC holds no right on a function of `hub`).
 
 Additive: the previous hub code starts on this schema (it never writes the new columns and never sets `removed`).
 No row is backfilled. 02-data-model.md §2.1 names the columns.
