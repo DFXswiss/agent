@@ -34,7 +34,8 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
  * pass under the volume data set today and must keep passing: `*`, `/app`, `/login`, `/invite`, `/recover`,
  * `/connect` (WP-7), `/o/:org/workgroups` and `/o/:org/skills` (WP-3; the organization skills came with ADR-433),
  * `/o/:org/monitoring` (WP-4; it passes since ADR-760 moved the devices to their own page), `/settings/preferences`
- * and `/settings/connections` (WP-5).
+ * and `/settings/connections` (WP-5), and the converted task pages `/o/:org`, `/o/:org/tasks` and `/o/:org/w/:wg`
+ * (WP-1; their sub-pages are full lists).
  */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
   'route:/o/:org/t/:task': TASK,
