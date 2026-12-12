@@ -3348,8 +3348,8 @@ Pipeline for every `request_operation`:
    first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
    write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
-   series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate); the migration check of a base that
+   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
    `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
    `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue

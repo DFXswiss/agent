@@ -150,8 +150,8 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
     "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
     "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
-    # GET and PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`), the migration check's
-    # `pull_requests` from a declaring base (`merge.MIGRATION_READS`, ADR-855)
+    # GET and PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`); the migration check's
+    # pull request files (`merge.MIGRATION_READS`, ADR-855) need nothing more
     "github.merge": ON_BRANCH,
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
     # labels: PATCH /issues/{n} of a pull request; a draft change also `contents: write` (`DRAFT`)

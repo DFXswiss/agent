@@ -987,7 +987,8 @@ async def _scope(env: SessionEnv, link: Link) -> tuple[LocalSession, Any, Any, A
     operation, data, settings = await keeper._client_data(env, session, owner)
     if not settings.allows(link.repo):
         return None
-    # the watch only reads: a company App's token for exactly this repository with `contents: read` (ADR-681)
+    # the watch only reads: a company App's token for exactly this repository with `contents: read` and
+    # `pull_requests: read` (the pull request and a ref, ADR-681)
     return session, ops.on_repo(operation, link.repo, ops.READ_CONTENTS), data, settings
 
 

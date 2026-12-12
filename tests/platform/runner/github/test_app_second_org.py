@@ -10,19 +10,23 @@ the platform did not ask for (named as such, never "The repository could not be 
 
 from __future__ import annotations
 
+import asyncio
 import copy
 from pathlib import Path
 from typing import Any, cast
 
+import httpx
 import pytest
 
-from agent_runner.github import app, issues, precheck, reach
+from agent_runner.github import app, issues, precheck, reach, rebase
+from agent_runner.github.client import GitHubError
+from agent_runner.operations.extensions import CheckFailed
 
 from ..credentials.identity_kit import choose
 from ..operations.kit import TASK, WG
 from .conftest import PUBLIC, REPO
 from .run10_kit import R10, refused, run10
-from .test_app_pipeline import APP_ID, SLUG, Kit, app_world
+from .test_app_pipeline import APP_ID, SLUG, Kit, app_world, mock_client
 
 SECOND = "second-org/stuff"
 THIRD = "third-org/stuff"
@@ -193,6 +197,29 @@ def test_a_permission_the_platform_did_not_ask_for_is_named_in_the_pre_check(
         assert stuff.pulls[1].state == "open"
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, SECOND), keyed=False)
+
+
+def test_a_refusal_of_the_upstream_names_the_upstream() -> None:
+    """`github.rebase` reads the upstream's tip with a client of its own: GitHub's `403` there is the upstream's refusal
+    (its owner and next step), never one of the fork the operation names; any other failure passes on."""
+    upstream = "upstream-org/stuff"
+    answers = [
+        httpx.Response(403, json={"message": "Resource not accessible by personal access token"}),
+        httpx.Response(500, json={"message": "Server Error"}),
+    ]
+
+    async def main() -> None:
+        async with mock_client(lambda _request: answers.pop(0)) as client:
+            with pytest.raises(CheckFailed) as refused_upstream:
+                await rebase.upstream_head(client, upstream, "main")
+            assert refused_upstream.value.code == "repo_not_accessible"
+            assert upstream in str(refused_upstream.value.message)
+            assert "upstream-org" in str(refused_upstream.value.next_step)
+            with pytest.raises(GitHubError):
+                await rebase.upstream_head(client, upstream, "main")
+
+    asyncio.run(main())
+    assert answers == []
 
 
 @pytest.mark.parametrize(

@@ -603,8 +603,10 @@ def gate_reads(settings: WorkgroupSettings, gate: Gate | None) -> frozenset[str]
 
 
 MIGRATION_READS = frozenset({"pull_requests"})
-"""What the migration check reads beyond the operation's own permissions: the pull request's files (`pulls/{n}/files`);
-the base's declaration and directories are `contents`, which every merge token holds."""
+"""What the migration check reads besides `contents`: the pull request's files (`pulls/{n}/files`); the base's
+declaration and directories are `contents`, which every merge token holds. A token of `github.merge` holds it as well
+(`app.ON_BRANCH`), so the client `migration_refusal` opens for it has the same permission set and reuses the kept token
+(nothing more is minted); a caller whose client lacks it gets one that reads it."""
 
 
 TRY_LOCK = "SELECT pg_try_advisory_lock(hashtext('runner.github.merge'), hashtext(%s))"
@@ -717,9 +719,9 @@ async def migration_refusal(
     of each series directory on the current tip of `base_ref` (`migration_numbers.assess`, the check of the status
     `agent/migrations`), read at the merge, so it holds whether or not any CI ran. A base that declares no series, or a
     declaration that does not fit (the static check of the base reports that one; refusing here would also refuse its
-    fix), checks nothing. `github` reads the declaration; the pull request's files need `MIGRATION_READS`, which a
-    company account's App token holds only when the gates already read them (`reads`), else `opener` opens a client
-    that does (minted only for a declaring base)."""
+    fix), checks nothing. `github` reads the declaration; the pull request's files need `MIGRATION_READS`: read with
+    `github` when the caller says its client reads them (`reads`), else with the client `opener` opens with them
+    (only for a declaring base; for `github.merge`, whose tokens hold them, it reuses the kept token)."""
     try:
         series = await migration_numbers.read_series(github, repo, base_ref)
     except migration_numbers.SeriesError:

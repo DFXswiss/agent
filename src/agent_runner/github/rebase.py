@@ -67,7 +67,7 @@ from datetime import datetime
 from typing import Any, cast
 from urllib.parse import quote
 
-from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, signing
+from agent_runner.github import access, app, commit, gitobj, identity, merge3, merge_base, ops, push, reach, signing
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations import checks, results
 from agent_runner.operations.extensions import (
@@ -147,13 +147,25 @@ async def _upstream_tip(request: PrecheckRequest, github: GitHubClient, upstream
     narrowed to the fork. An App not installed on the upstream reads it with the operation's own client, as before
     ADR-681 (forks share their network's objects, a public upstream answers anyone)."""
     if github.company_app is None:
-        return await push.head(github, upstream, onto)
+        return await upstream_head(github, upstream, onto)
     reading = ops.on_repo(request.operation, upstream, ops.READ_REFS)
     try:
         async with ops.identity_client(request.context, reading, identity.current().data()) as reader:
-            return await push.head(reader, upstream, onto)
+            return await upstream_head(reader, upstream, onto)
     except app.NotInstalled:
-        return await push.head(github, upstream, onto)
+        return await upstream_head(github, upstream, onto)
+
+
+async def upstream_head(client: GitHubClient, upstream: str, onto: str) -> str | None:
+    """`push.head` of `onto` in the upstream; a `403` is the upstream's refusal (`reach.forbidden` with the upstream:
+    its owner, its installation and its next step), never one of the fork the operation names."""
+    try:
+        return await push.head(client, upstream, onto)
+    except GitHubError as error:
+        refused = reach.forbidden(client, upstream, error)
+        if refused is not None:
+            raise refused from None
+        raise
 
 
 async def _commit_tree(github: GitHubClient, repo: str, sha: str) -> str:
