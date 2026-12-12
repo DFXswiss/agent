@@ -8,13 +8,18 @@
 //   wait in the lock's queue; their channel reads a stream made of the relayed frames, so `LiveChannel` runs unchanged
 //   in every tab: each tab keeps its own cursors, pulls its own gaps and loads its own data from the hub (push is a
 //   hint, pull is the truth) – only the frames travel between the tabs, never a hub answer.
-// - A follower's stream asks the leader for its newest `hello` (`join`); with it the follower pulls what it lacks and
+// - A follower's stream asks the leader for its newest `hello` (`join`); the leader answers with the heads raised by
+//   every `event` frame it relayed since, so a tab whose stored cursors are newer than the stream's first `hello` keeps
+//   them (the channel would set a cursor above its head back to the head). With it the follower pulls what it lacks and
 //   is live. The leader's channel state reaches every follower (`report`): while the leader waits to reconnect, every
 //   follower's stream ends with the same code and the time of the leader's next attempt (`down`), so all tabs show
 //   the same state, "too many open windows or devices" after `429 rate_limited` included.
 // - Hand-over: the lock is released when the leader's channel stops (sign-out, org switch, another query), when its
-//   page unloads or crashes, and when its page is frozen (`freeze`: a frozen tab would hold the lock without reading).
-//   The next tab in the queue gets it, its stream ends with `Handover` and its channel reconnects at once as the leader.
+//   page unloads or crashes, and when its page is frozen (`freeze`: a frozen tab would hold the lock without reading;
+//   until `resume` it asks for no lock and opens no stream). The next tab in the queue gets it: its relayed stream ends
+//   with `Handover` and its channel reconnects at once as the leader; a channel that waits to reconnect ends its wait
+//   (`onLead`, `LiveChannel.retryNow`) – except the wait of a stream the hub refused (`429`): its `Retry-After` holds
+//   for the new leader too, which then asks the hub when that time is over.
 // - The key is the user and the stream query without `cursors` (org, watched browsers with their bandwidth, the
 //   monitoring flag, the account flag): a tab that needs other frames holds a stream of its own, never one that carries
 //   frames it would have to filter. Lock and channel names carry a protocol version, so tabs of two builds never relay
@@ -42,10 +47,10 @@ export interface ShareChannel {
   onmessage: ((event: MessageEvent) => void) | null;
 }
 
-/** The page's `freeze` event (Page Lifecycle). */
+/** The page's `freeze` and `resume` events (Page Lifecycle). */
 export interface PageLifecycle {
-  addEventListener(type: 'freeze', listener: () => void): void;
-  removeEventListener(type: 'freeze', listener: () => void): void;
+  addEventListener(type: 'freeze' | 'resume', listener: () => void): void;
+  removeEventListener(type: 'freeze' | 'resume', listener: () => void): void;
 }
 
 /** The browser profile's means of sharing: Web Locks, BroadcastChannel and the page's lifecycle. */
@@ -102,6 +107,33 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 const isNullable = (value: unknown, type: 'string' | 'number'): boolean => value === null || typeof value === type;
 
+const isSeq = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
+
+function parsed(text: string): unknown {
+  try {
+    return JSON.parse(text) as unknown;
+  } catch {
+    return undefined;
+  }
+}
+
+/** A `hello` frame's data with its well-formed heads; null for data that is no JSON object (the channel ignores it). */
+export function helloOf(text: string): { data: Record<string, unknown>; heads: Record<string, number> } | null {
+  const data = parsed(text);
+  if (!isRecord(data)) return null;
+  const heads: Record<string, number> = {};
+  if (isRecord(data.heads))
+    for (const [scope, head] of Object.entries(data.heads)) if (isSeq(head)) heads[scope] = head;
+  return { data, heads };
+}
+
+/** Raises the head of an `event` frame's scope to its `scope_seq` (a malformed frame changes nothing). */
+export function raiseHead(heads: Record<string, number>, text: string): void {
+  const data = parsed(text);
+  if (!isRecord(data) || typeof data.scope_id !== 'string' || !isSeq(data.scope_seq)) return;
+  heads[data.scope_id] = Math.max(heads[data.scope_id] ?? 0, data.scope_seq);
+}
+
 /** A relay message; null for anything else (another protocol, a malformed message). */
 export function messageOf(value: unknown): Message | null {
   if (!isRecord(value) || (value.to !== undefined && typeof value.to !== 'string')) return null;
@@ -132,8 +164,11 @@ interface Member {
   readonly bodies: Set<ReadableStreamDefaultController<Uint8Array>>;
   /** The leader's requests of the real stream. */
   readonly streams: Set<AbortController>;
-  /** Leader: the data of the newest `hello` of the open stream. */
-  hello: string | null;
+  /**
+   * Leader: the newest `hello` of the open stream, its `heads` raised by every relayed `event` frame since, so a tab
+   * that joins later never moves its cursors back below what the stream already delivered.
+   */
+  hello: { readonly data: Record<string, unknown>; readonly heads: Record<string, number> } | null;
   /** Leader: its channel waits to reconnect (or stopped for good). */
   down: Down | null;
 }
@@ -146,6 +181,8 @@ export interface SharedOptions {
   /** This tab's ID in the answers to `join` (default: random). */
   readonly id?: string;
   readonly now?: () => number;
+  /** This tab became the leader: its channel ends a waiting backoff (`LiveChannel.retryNow`). */
+  readonly onLead?: () => void;
 }
 
 /** The stream of one tab's live channel: its own (`share` null) or the browser profile's shared one (module comment). */
@@ -156,9 +193,26 @@ export class SharedStream {
   readonly #id: string;
   readonly #now: () => number;
   readonly #encoder = new TextEncoder();
+  readonly #onLead: () => void;
   #member: Member | null = null;
   #closed = false;
-  readonly #frozen = (): void => this.#leave();
+  /** Set while the page is frozen: no stream (and no lock request) until `resume` settles it. */
+  #thaw: { readonly promise: Promise<void>; readonly resolve: () => void } | null = null;
+  readonly #frozen = (): void => {
+    if (this.#thaw === null) {
+      let resolve!: () => void;
+      const promise = new Promise<void>((settle) => {
+        resolve = settle;
+      });
+      this.#thaw = { promise, resolve };
+    }
+    this.#leave();
+  };
+  readonly #resumed = (): void => {
+    const thaw = this.#thaw;
+    this.#thaw = null;
+    thaw?.resolve();
+  };
 
   constructor(options: SharedOptions) {
     this.#client = options.client;
@@ -166,7 +220,9 @@ export class SharedStream {
     this.#user = options.user;
     this.#id = options.id ?? crypto.randomUUID();
     this.#now = options.now ?? Date.now;
+    this.#onLead = options.onLead ?? (() => undefined);
     options.share?.lifecycle?.addEventListener('freeze', this.#frozen);
+    options.share?.lifecycle?.addEventListener('resume', this.#resumed);
   }
 
   /** Whether this tab reads the real stream of its query now. */
@@ -176,6 +232,14 @@ export class SharedStream {
 
   /** The stream for `target` (`SignedClient.stream`): the real one of the leader, else the relayed frames. */
   async stream(target: string, signal: AbortSignal): Promise<Response> {
+    // a frozen page asks for no lock: a lock it got now would stay held while it cannot read (the next tab would wait)
+    const thaw = this.#thaw;
+    if (thaw !== null) {
+      await new Promise<void>((resolve, reject) => {
+        void thaw.promise.then(resolve);
+        signal.addEventListener('abort', () => reject(signal.reason as Error), { once: true });
+      });
+    }
     if (this.#closed) throw new HubError('unavailable', 0);
     const share = this.#share;
     if (share === null) return this.#client.stream(target, signal);
@@ -204,6 +268,9 @@ export class SharedStream {
   close(): void {
     this.#closed = true;
     this.#share?.lifecycle?.removeEventListener('freeze', this.#frozen);
+    this.#share?.lifecycle?.removeEventListener('resume', this.#resumed);
+    // a stream waiting for `resume` ends now (as closed)
+    this.#resumed();
     this.#leave();
   }
 
@@ -271,8 +338,10 @@ export class SharedStream {
   #hold(member: Member): Promise<void> | undefined {
     if (member.left) return undefined;
     member.leader = true;
-    // a relayed stream ends: the channel reconnects at once, now with the real stream
+    // a relayed stream ends: the channel reconnects at once, now with the real stream; a channel without an open
+    // stream (waiting to reconnect) ends its wait, unless the hub refused the stream (`LiveChannel.retryNow`)
     this.#end(member, new Handover());
+    this.#onLead();
     return member.held;
   }
 
@@ -354,7 +423,8 @@ export class SharedStream {
       member.channel.postMessage({ kind: 'comment' } satisfies Message);
       return;
     }
-    if (item.event === 'hello') member.hello = item.data;
+    if (item.event === 'hello') member.hello = helloOf(item.data);
+    else if (item.event === 'event' && member.hello !== null) raiseHead(member.hello.heads, item.data);
     member.channel.postMessage({ kind: 'frame', event: item.event, data: item.data } satisfies Message);
   }
 
@@ -376,10 +446,11 @@ export class SharedStream {
     for (const body of member.bodies) body.enqueue(bytes);
   }
 
-  /** A tab joined: it gets the newest `hello` of the open stream, or the leader's wait. */
+  /** A tab joined: it gets the newest `hello` of the open stream with the current heads, or the leader's wait. */
   #answer(member: Member, to: string): void {
     if (member.hello !== null) {
-      member.channel.postMessage({ kind: 'frame', event: 'hello', data: member.hello, to } satisfies Message);
+      const data = JSON.stringify({ ...member.hello.data, heads: member.hello.heads });
+      member.channel.postMessage({ kind: 'frame', event: 'hello', data, to } satisfies Message);
     } else if (member.down !== null) {
       member.channel.postMessage({ kind: 'down', ...member.down, to } satisfies Message);
     }

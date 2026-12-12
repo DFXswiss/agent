@@ -75,6 +75,8 @@ export async function connectLive(wiring: LiveWiring): Promise<LiveConnection> {
     share: wiring.share ?? null,
     user: wiring.user ?? '',
     ...(wiring.now !== undefined && { now: wiring.now }),
+    // this tab became the leader of the shared stream: a waiting backoff ends at once (not the wait after a 429)
+    onLead: () => channel.retryNow(),
   });
   const options: LiveOptions = {
     client: { request: wiring.client.request.bind(wiring.client), stream: shared.stream.bind(shared) },

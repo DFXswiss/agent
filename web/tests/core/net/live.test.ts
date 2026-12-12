@@ -211,14 +211,64 @@ describe('live wiring', () => {
     expect(b.store.getState().connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
     expect(b.store.getState().connection.retryAt).toBe(16_000);
     expect(b.client.connections).toHaveLength(0);
-    // the leader's tab closes: the other tab leads with a stream of its own once its wait is over
+    // the leader's tab closes: the other tab leads, but the hub's Retry-After holds for it too
     leader.stop();
     await settle();
+    expect(b.client.connections).toHaveLength(0);
     b.timers.advance(15_000);
     await settle();
     expect(b.client.connections).toHaveLength(1);
     expect(b.client.last.target).toBe(`/v1/stream?org=${ORG}&cursors=${encodeURIComponent(`${SCOPE}:2`)}&account=1`);
     follower.stop();
+  });
+
+  it('a tab waiting to reconnect leads at once when the leader closes', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const follower = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    a.client.last.end();
+    await settle();
+    expect(b.store.getState().connection).toMatchObject({ status: 'reconnecting', retryAt: 1000 });
+    leader.stop();
+    await settle();
+    // no timer moved: the new leader connects at once
+    expect(b.client.connections).toHaveLength(1);
+    expect(b.store.getState().connection.status).toBe('connecting');
+    follower.stop();
+  });
+
+  it('a tab that joins with cursors newer than the first hello keeps them (no re-fetch, no duplicates)', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const c = a.client.last;
+    c.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    for (const seq of [2, 3, 4, 5]) c.frame('event', { scope_id: SCOPE, ...stored(seq) });
+    await settle();
+    // a new tab whose stored cursor (5) is newer than the stream's first hello (1)
+    const b = setup({ [SCOPE]: 5 });
+    const late = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    expect(b.store.getState().connection.status).toBe('live');
+    expect(b.client.pulls).toEqual([]);
+    expect(b.ingested).toEqual([]);
+    c.frame('event', { scope_id: SCOPE, ...stored(6) });
+    await settle();
+    expect(b.ingested.map(([scope, items]) => [scope, items.map((i) => i.scope_seq)])).toEqual([[SCOPE, [6]]]);
+    b.timers.advance(SAVE_INTERVAL_MS);
+    await settle();
+    expect(b.saved).toEqual([{ [SCOPE]: 6 }]);
+    late.stop();
+    leader.stop();
   });
 
   it('works with the defaults (system timers, no frame listener)', async () => {

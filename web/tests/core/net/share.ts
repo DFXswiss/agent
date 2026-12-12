@@ -1,6 +1,7 @@
-// Test doubles of a browser profile's sharing (`core/net/shared.ts`): Web Locks with their queue (grants asynchronous,
-// as in a browser; `drop` frees a lock like a crashed page), a BroadcastChannel bus (delivery asynchronous, to every
-// other open channel of the name, never to the sender) and the page's `freeze` event.
+// Test doubles of a browser profile's sharing (`core/net/shared.ts`): Web Locks with their queue (grants asynchronous
+// and in request order, as in a browser: `ifAvailable` gets a lock only when it is free and nobody waits for it; `drop`
+// frees a lock like a crashed page), a BroadcastChannel bus (delivery asynchronous, to every other open channel of the
+// name, never to the sender) and the page's `freeze` and `resume` events.
 import type { PageLifecycle, ShareChannel, ShareLocks } from '../../../src/core/net/shared';
 
 const abortError = () => new DOMException('aborted', 'AbortError');
@@ -47,7 +48,8 @@ export class FakeLocks implements ShareLocks {
       };
       queueMicrotask(() => {
         if (options.signal?.aborted === true) return reject(abortError());
-        if (!this.#held.has(name)) return grant();
+        // requests are granted in the order they were made: a free lock with waiting requests is theirs first
+        if (!this.#held.has(name) && this.waiting(name) === 0) return grant();
         if (options.ifAvailable === true) return void Promise.resolve(callback(null)).then(resolve);
         const queue = this.#queues.get(name) ?? [];
         this.#queues.set(name, queue);
@@ -120,18 +122,27 @@ export class FakeBus {
 }
 
 export class FakeLifecycle implements PageLifecycle {
-  readonly listeners = new Set<() => void>();
+  readonly listeners = { freeze: new Set<() => void>(), resume: new Set<() => void>() };
 
-  addEventListener(_type: 'freeze', listener: () => void): void {
-    this.listeners.add(listener);
+  addEventListener(type: 'freeze' | 'resume', listener: () => void): void {
+    this.listeners[type].add(listener);
   }
 
-  removeEventListener(_type: 'freeze', listener: () => void): void {
-    this.listeners.delete(listener);
+  removeEventListener(type: 'freeze' | 'resume', listener: () => void): void {
+    this.listeners[type].delete(listener);
+  }
+
+  /** How many listeners are registered for both events. */
+  get size(): number {
+    return this.listeners.freeze.size + this.listeners.resume.size;
   }
 
   freeze(): void {
-    for (const listener of [...this.listeners]) listener();
+    for (const listener of [...this.listeners.freeze]) listener();
+  }
+
+  resume(): void {
+    for (const listener of [...this.listeners.resume]) listener();
   }
 }
 

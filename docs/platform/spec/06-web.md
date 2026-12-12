@@ -3080,12 +3080,15 @@ One live stream per browser profile (`core/net/shared.ts`): the tabs of a browse
 per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
 is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
 heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
-frames; a tab that joins gets the leader's newest `hello`. Every tab keeps its own cursors, repairs its own gaps and
-loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
-reconnect with its time, the refusal `rate_limited` included), so all tabs show the same banner. When the leader's
-channel stops (sign-out, org switch, another query), its page unloads, crashes or is frozen, the lock goes to the next
-tab, which reconnects at once as the leader. A tab that switches the org stops its stream before it opens the next
-one. Without Web Locks or BroadcastChannel each tab opens its own stream.
+frames; a tab that joins gets the leader's newest `hello` with the heads raised by every `event` frame relayed since,
+so its stored cursors never move back. Every tab keeps its own cursors, repairs its own gaps and loads its own data
+from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to reconnect with its
+time, the refusal `rate_limited` included), so all tabs show the same banner. When the leader's channel stops
+(sign-out, org switch, another query), its page unloads, crashes or is frozen, the lock goes to the next tab, which
+reconnects at once as the leader, also when it was waiting to reconnect; only the wait after a refused stream
+(`429 rate_limited`) is kept, so the new leader asks the hub again when its `Retry-After` is over. A frozen tab asks
+for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
+next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 
 ### 12.6 Error pages
 

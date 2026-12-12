@@ -27,9 +27,10 @@
 // The `monitoring=1` flag (`metrics` frames, only while a monitoring screen is open) changes with `setMonitoring` the
 // same way: a running connection is reopened.
 // A refused stream (`429 rate_limited`: the user holds the most open streams the hub allows, 03-api.md section 5) waits
-// the hub's `Retry-After` (`RATE_LIMIT_WAIT_S` when it is missing) instead of the backoff, and the state keeps the code,
+// the hub's `Retry-After` (`STREAM_RETRY_FALLBACK_S` when missing) instead of the backoff, and the state keeps the code,
 // so the banner says why (06-web.md section 12.5). A `Handover` (the tab of the browser profile's shared stream changed,
-// `core/net/shared.ts`) reconnects at once, without counting a failed attempt.
+// `core/net/shared.ts`) reconnects at once, without counting a failed attempt; `retryNow` ends a waiting backoff when
+// this tab becomes the leader, but never the wait of a refused stream (the hub's `Retry-After` holds for every tab).
 import { HubError, type SignedClient } from './signedFetch';
 import { Cursors } from './cursors';
 
@@ -174,10 +175,16 @@ export const SYSTEM_TIMERS: Timers = {
   clearTimeout: (handle) => globalThis.clearTimeout(handle as ReturnType<typeof globalThis.setTimeout>),
 };
 
-/** The wait after `429 rate_limited` when the hub's `Retry-After` is missing or invalid (03-api.md section 5). */
-export const RATE_LIMIT_WAIT_S = 15;
-/** The longest `Retry-After` the channel honours (a larger value waits this long and asks again). */
-export const RATE_LIMIT_MAX_S = 300;
+/**
+ * The wait after a refused stream (`429 rate_limited`, the bound of open streams) when the hub's `Retry-After` is
+ * missing or invalid: the hub names 15 s, its heartbeat, because a closed stream frees its place by its next heartbeat
+ * (03-api.md section 5). Not `RATE_RETRY_FALLBACK_S` of `core/credentials/subscriptions.ts` (1 s): that one waits for
+ * the request bucket of a session key, which refills ten requests a second; a stream place frees far more slowly. The
+ * header itself is read by `retryAfterOf` of `signedFetch.ts`, as for every signed request.
+ */
+export const STREAM_RETRY_FALLBACK_S = 15;
+/** The longest `Retry-After` the channel honours for a stream (a larger value waits this long and asks again). */
+export const STREAM_RETRY_MAX_S = 300;
 
 /** The live stream moved to this tab or away from it (`core/net/shared.ts`): reconnect at once. */
 export class Handover extends Error {
@@ -189,15 +196,15 @@ export class Handover extends Error {
 
 /**
  * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – the hub's `Retry-After` of a
- * `429 rate_limited` (default `RATE_LIMIT_WAIT_S`), or the leader's next attempt relayed to a follower tab
- * (`core/net/shared.ts`) – within 1 s … `RATE_LIMIT_MAX_S`, else the backoff.
+ * `429 rate_limited` (default `STREAM_RETRY_FALLBACK_S`), or the leader's next attempt relayed to a follower tab
+ * (`core/net/shared.ts`) – within 1 s … `STREAM_RETRY_MAX_S`, else the backoff.
  */
 export function retryDelay(error: unknown, attempt: number, random: number): number {
   if (!(error instanceof HubError) || (error.code !== 'rate_limited' && error.retryAfter === null)) {
     return backoff(attempt, random);
   }
-  const seconds = error.retryAfter ?? RATE_LIMIT_WAIT_S;
-  return Math.min(RATE_LIMIT_MAX_S, Math.max(1, seconds)) * 1000;
+  const seconds = error.retryAfter ?? STREAM_RETRY_FALLBACK_S;
+  return Math.min(STREAM_RETRY_MAX_S, Math.max(1, seconds)) * 1000;
 }
 
 /** Delay before reconnect attempt `attempt` (1-based): doubling from 1 s, ±20 % jitter, within 1 s … 30 s. */
@@ -335,6 +342,15 @@ export class LiveChannel {
     this.#offline = true;
     this.#close();
     this.#set({ status: 'offline', retryAt: null });
+  }
+
+  /**
+   * Ends a waiting backoff and connects at once (this tab became the leader of the shared stream). A wait after
+   * `429 rate_limited` is kept: the hub refused the stream and named its time, whichever tab asks next.
+   */
+  retryNow(): void {
+    if (this.#retry === null || this.#state.error === 'rate_limited') return;
+    this.#open();
   }
 
   /** Back online: connect at once (only if `offline()` closed the channel). */

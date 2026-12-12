@@ -6,7 +6,9 @@ import { describe, expect, it } from 'vitest';
 import {
   browserShare,
   frameText,
+  helloOf,
   messageOf,
+  raiseHead,
   SHARE_PROTOCOL,
   shareName,
   SharedStream,
@@ -34,19 +36,21 @@ function world() {
   const bus = new FakeBus();
   const tab = (id: string, lifecycle: FakeLifecycle | null = null) => {
     const client = new FakeLiveClient();
+    const leads: number[] = [];
     const shared = new SharedStream({
       client,
       share: { locks, channel: bus.channel, lifecycle },
       user: USER,
       id,
       now: () => NOW,
+      onLead: () => leads.push(1),
     });
     const open = async (target = TARGET, abort = new AbortController()) => {
       const body = drain(await shared.stream(target, abort.signal));
       await settle();
       return Object.assign(body, { abort });
     };
-    return { client, shared, open };
+    return { client, shared, open, leads };
   };
   return { locks, bus, tab };
 }
@@ -89,6 +93,23 @@ describe('names and messages', () => {
       { kind: 'other' },
     ];
     for (const message of invalid) expect(messageOf(message)).toBeNull();
+  });
+
+  it('keeps the heads of a hello and raises them with every event frame', () => {
+    expect(helloOf('not json')).toBeNull();
+    expect(helloOf('[1]')).toBeNull();
+    expect(helloOf('{"stream_id":"x"}')).toEqual({ data: { stream_id: 'x' }, heads: {} });
+    const hello = helloOf('{"stream_id":"x","heads":{"a":1,"b":-1,"c":"2","d":1.5},"hub_time":"t"}')!;
+    expect(hello.heads).toEqual({ a: 1 });
+    for (const frame of [
+      '{"scope_id":"a","scope_seq":5}',
+      '{"scope_id":"a","scope_seq":3}',
+      '{"scope_id":"n","scope_seq":2}',
+    ])
+      raiseHead(hello.heads, frame);
+    for (const malformed of ['x', '{"scope_seq":9}', '{"scope_id":"a","scope_seq":-1}', '{"scope_id":"a"}'])
+      raiseHead(hello.heads, malformed);
+    expect(hello.heads).toEqual({ a: 5, n: 2 });
   });
 });
 
@@ -159,6 +180,30 @@ describe('shared stream', () => {
     expect(own.text).not.toContain('event: task\ndata: {}');
     expect(late.text).toBe(frameText('hello', '{"heads":{"s":1}}') + frameText('task', '{}'));
     expect([a, b, c].map((tab) => tab.client.connections.length)).toEqual([1, 0, 0]);
+  });
+
+  it('a tab that joins later gets the heads of every event relayed since the first hello', async () => {
+    const w = world();
+    const a = w.tab('a');
+    const b = w.tab('b');
+    await a.open();
+    const real = a.client.last;
+    // an event before the stream's hello raises nothing (there is no hello to answer with yet)
+    real.frame('event', { scope_id: 's', scope_seq: 9, event: {} });
+    real.frame('hello', { stream_id: 'x', heads: { s: 1, t: 4 }, hub_time: 'h' });
+    for (const seq of [2, 3, 4, 5]) real.frame('event', { scope_id: 's', scope_seq: seq, event: {} });
+    real.frame('event', { scope_id: 'n', scope_seq: 1, event: {} });
+    await settle();
+    const late = await b.open();
+    expect(late.text).toBe(
+      frameText('hello', JSON.stringify({ stream_id: 'x', heads: { s: 5, t: 4, n: 1 }, hub_time: 'h' })),
+    );
+    // a hello that is no JSON object is relayed as it is, and a tab that joins then waits for the next one
+    real.send('event: hello\ndata: broken\n\n');
+    await settle();
+    const c = w.tab('c');
+    const waiting = await c.open();
+    expect(waiting.text).toBe('');
   });
 
   it("the leader's wait reaches every follower with its time, also a tab that joins during it", async () => {
@@ -268,34 +313,71 @@ describe('shared stream', () => {
     const body = await b.open();
     body.abort.abort();
     await settle();
+    expect(b.leads).toEqual([]);
     w.locks.drop(NAME);
     await settle();
     expect(b.shared.leading).toBe(true);
+    // its channel, waiting to reconnect, is told to end the wait (`LiveChannel.retryNow`)
+    expect(b.leads).toEqual([1]);
     await b.open();
     expect(b.client.connections).toHaveLength(1);
   });
 
-  it('gives the lead up when its page freezes and joins again as a follower', async () => {
+  it('gives the lead up when its page freezes and joins again as a follower after resume', async () => {
     const w = world();
     const lifecycle = new FakeLifecycle();
     const a = w.tab('a', lifecycle);
     const b = w.tab('b');
     const own = await a.open();
     const relayed = await b.open();
-    expect(lifecycle.listeners.size).toBe(1);
+    expect(lifecycle.size).toBe(2);
     lifecycle.freeze();
     await settle();
     expect(own.error).toBeInstanceOf(Handover);
     expect(relayed.error).toBeInstanceOf(Handover);
     expect(b.shared.leading).toBe(true);
+    // the frozen tab's channel asks again at once: it waits for `resume` and asks for no lock meanwhile
+    let opened: Response | null = null;
+    const pending = a.shared.stream(TARGET, new AbortController().signal).then((response) => (opened = response));
     // frozen again while not part of any stream: nothing to give up
     lifecycle.freeze();
     await b.open();
-    await a.open();
+    await settle();
+    expect(opened).toBeNull();
+    expect(w.locks.waiting(NAME)).toBe(0);
+    lifecycle.resume();
+    lifecycle.resume();
+    await pending;
+    await settle();
     expect(a.shared.leading).toBe(false);
+    expect(w.locks.waiting(NAME)).toBe(1);
     expect(a.client.connections).toHaveLength(1);
     a.shared.close();
-    expect(lifecycle.listeners.size).toBe(0);
+    expect(lifecycle.size).toBe(0);
+  });
+
+  it('a single frozen tab holds no lock, and a tab opened meanwhile leads', async () => {
+    const w = world();
+    const lifecycle = new FakeLifecycle();
+    const a = w.tab('a', lifecycle);
+    await a.open();
+    lifecycle.freeze();
+    // the channel reconnects at once after the hand-over, before the page is frozen
+    const frozen = a.shared.stream(TARGET, new AbortController().signal);
+    await settle();
+    expect(w.locks.holds(NAME)).toBe(false);
+    const b = w.tab('b');
+    await b.open();
+    expect(b.shared.leading).toBe(true);
+    expect(b.client.connections).toHaveLength(1);
+    // a channel that stops while frozen: its waiting stream ends, as aborted or as closed
+    const abort = new AbortController();
+    const aborted = a.shared.stream(TARGET, abort.signal);
+    abort.abort(new Error('stopped'));
+    await expect(aborted).rejects.toEqual(new Error('stopped'));
+    a.shared.close();
+    await expect(frozen).rejects.toMatchObject({ code: 'unavailable' });
+    expect(w.locks.waiting(NAME)).toBe(0);
   });
 
   it('another query leaves the old stream to the next tab and leads its own', async () => {
