@@ -14,7 +14,8 @@ by hand; the deploy workflows keep their serialization.
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
-jobs exactly, `CONTROL_PINS`; the gate's, the guard's and the light jobs' conditions exactly).
+jobs exactly, `CONTROL_PINS`; the gate's and the light jobs' conditions exactly, and the guard's on its consumer
+examples, since this repository runs no guard any more, ADR-871 phase 3).
 """
 
 from __future__ import annotations
