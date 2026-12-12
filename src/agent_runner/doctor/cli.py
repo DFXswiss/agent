@@ -398,6 +398,7 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
                 auth = store_auth(config.pg_dir, dsn)
     except RunnerError:
         facts = checks.StoreFacts()
+    read = checks.StateRead() if identity is None else checks.read_state(identity, options)
     found += [
         checks.check_store(facts, auth),
         checks.check_store_connections(facts),
@@ -413,8 +414,9 @@ def cmd_doctor(args: argparse.Namespace, ctx: Any) -> int:
             config.home,
             facts,
             options.login_extra,
+            central=checks.central_named(config.platform_root_key, identity, read, facts),
         ),
-        *checks.check_hub(config, identity, options),
+        *checks.check_hub(config, identity, options, read),
         checks.check_textfile(config.textfile_dir),
         checks.check_operator_subscriptions(config),
         checks.check_operator_github(config),
