@@ -1,0 +1,428 @@
+"""U-HUB-central-measurement (rule E-62, ADR-538 sections 2 and 6, step P2): the election of the device that measures
+and renews an owner's subscriptions runs among central executors only, a renewal is written by the measuring device
+only, and a runner device hands its pending renewals sealed to the central executor, which confirms them. Without a
+central executor that takes the measurement nothing changes."""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+
+from agent_hub.central import renewals, store
+from agent_hub.crypto import central as crypto
+from agent_hub.crypto.ids import uuid7
+from agent_hub.errors import HubError
+from agent_hub.usage import polling
+from tests.platform.hub.central.test_central import central_state, certificate, features, join, post, root_public
+from tests.platform.hub.conftest import contracts_registry
+from tests.platform.hub.credentials.support import Desk
+from tests.platform.hub.orgs.support import Actor
+
+Json = dict[str, Any]
+KIND = "claude_subscription"
+MEASUREMENT = "central.measurement"
+WINDOW = 30
+HANDOVERS = "/v1/device/renewal-handovers"
+UNCHECKED = {"contract": False}
+"""A request the test client does not hold against its contract: the hub refuses it."""
+
+
+def online(desk: Desk, device: Actor, *, ago: int = 0) -> None:
+    """The device's live channel with a heartbeat `ago` seconds old."""
+    seen = desk.hub.clock() - timedelta(seconds=ago)
+    desk.world.rows(
+        "INSERT INTO hub.device_presence (device_id, hub_instance, connected_at, last_heartbeat_at)"
+        " VALUES (%s, 'test', %s, %s) ON CONFLICT (device_id) DO UPDATE SET connected_at = EXCLUDED.connected_at,"
+        " last_heartbeat_at = EXCLUDED.last_heartbeat_at, disconnected_at = NULL RETURNING device_id",
+        device.id,
+        seen,
+        seen,
+    )
+
+
+def polls(desk: Desk, device: Actor) -> list[str]:
+    response = desk.client(device).get("/v1/device/state")
+    assert response.status_code == 200, response.text
+    return list(response.json()["quota_poll_owners"])
+
+
+def further(desk: Desk, owner: Actor) -> Json:
+    """A further subscription of the owner, written by the owner under the current epoch."""
+    record = desk.record(owner, KIND, record_id=uuid7())
+    response = owner.browser.put(
+        f"/v1/subscriptions/{record['header']['id']}", json={"record": record, "expected_version": 0}
+    )
+    assert response.json() == {"version": 1}, response.text
+    return record
+
+
+def device_put(desk: Desk, device: Actor, owner: Actor, record: Json, expected: int) -> Any:
+    body = {"owner_id": owner.id, "record": record, "expected_version": expected}
+    return desk.client(device).put(f"/v1/device/subscriptions/{record['header']['id']}", json=body)
+
+
+@pytest.fixture
+def pair(desk: Desk) -> tuple[Actor, Actor]:
+    """A runner device and a central executor that takes the measurement (the executor has the larger ID, so the
+    election of before names the runner device); both serve the scene's workgroup and are online."""
+    first, _ = desk.fleet.platform_device()
+    second, _ = desk.fleet.platform_device()
+    runner, executor = sorted((first, second), key=lambda actor: actor.id)
+    join(desk, runner)
+    join(desk, executor)
+    return runner, executor
+
+
+def name(desk: Desk, executor: Actor) -> None:
+    """The operator names the executor, and its runner announces the measurement."""
+    assert post(desk, certificate(desk, executor)).json() == {"stored": True}
+    features(desk, executor, MEASUREMENT)
+
+
+def sealed(sender: Actor, recipient: Actor, record: Json, base_version: int = 1, **changes: Any) -> Json:
+    """One item of a hand-over: the sender's renewal of `record` for one executor."""
+    fields = crypto.renewal_fields(
+        sender=sender.id,
+        recipient=recipient.id,
+        subscription=record["header"]["id"],
+        owner=record["header"]["owner"],
+        base_version=base_version,
+    )
+    signer = changes.get("signer", sender.identity.sig)
+    made = crypto.seal_renewal(
+        recipient.identity.kem_public(), signer, fields, base_record=record, record={"next": True}
+    )
+    return {"device": recipient.id, **made}
+
+
+def hand(desk: Desk, sender: Actor, record: Json, items: list[Json], base_version: int = 1) -> Any:
+    body = {
+        "subscription_id": record["header"]["id"],
+        "owner_id": record["header"]["owner"],
+        "base_version": base_version,
+        "items": items,
+    }
+    return desk.client(sender).post(HANDOVERS, json=body)
+
+
+def stored(desk: Desk) -> list[tuple[Any, ...]]:
+    return list(
+        desk.world.rows(
+            "SELECT device_id::text, executor_id::text, base_version, coalesce(confirmed_by::text, ''),"
+            " coalesce(outcome, '')"
+            " FROM hub.renewal_handover ORDER BY created_at, id"
+        )
+    )
+
+
+# -- the flag and the election ---------------------------------------------------------------------------------------
+
+
+def test_the_flag_names_the_measurement(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    runner, executor = pair
+    assert central_state(desk, runner)["functions"] == []
+    name(desk, executor)
+    for device in (runner, executor):
+        seen = central_state(desk, device)
+        assert (seen["api"], seen["functions"], seen["renewals"]) == (2, ["measurement"], [])
+    assert central_state(desk, executor)["executor"] is True
+    # a device of an organization is the recorded exception until D-538-1
+    assert central_state(desk, desk.scene.device)["functions"] == []
+    with desk.hub.pool.connection() as connection:
+        assert store.measuring(connection, root_public()) == [UUID(executor.id)]
+        assert store.measuring(connection, None) == []  # no root key bound yet: nobody is judged
+
+
+def test_the_election_runs_among_central_executors_only(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    further(desk, writer)
+    # without a central executor that takes the measurement nothing changes: the smallest online device polls
+    assert (polls(desk, runner), polls(desk, executor)) == ([writer.id], [])
+    post(desk, certificate(desk, executor))
+    assert (polls(desk, runner), polls(desk, executor)) == ([writer.id], [])  # named, but its runner takes nothing
+    features(desk, executor, MEASUREMENT)
+    assert (polls(desk, runner), polls(desk, executor)) == ([], [writer.id])
+    # while the executor is offline no runner device of the platform takes the duty back
+    online(desk, executor, ago=WINDOW)
+    assert (polls(desk, runner), polls(desk, executor)) == ([], [])
+    online(desk, executor)
+    # a second executor: the smaller ID among the executors
+    third, _ = desk.fleet.platform_device()
+    join(desk, third)
+    assert post(desk, certificate(desk, third)).json() == {"stored": True}
+    features(desk, third, MEASUREMENT)
+    first, second = sorted((executor, third), key=lambda actor: actor.id)
+    assert (polls(desk, first), polls(desk, second), polls(desk, runner)) == ([writer.id], [], [])
+    online(desk, first, ago=WINDOW)
+    assert (polls(desk, first), polls(desk, second), polls(desk, runner)) == ([], [writer.id], [])
+    # decertified executors lose the role, and the runner device measures again
+    for gone in (first, second):
+        desk.fleet.platform.post({"type": "device_decertify", "device": gone.id})
+    assert polls(desk, runner) == [writer.id]
+
+
+def test_a_device_of_an_organization_keeps_its_place(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """D-538-1 stays open: a device of an organization is a candidate as before, next to the central executors."""
+    runner, executor = pair
+    writer, own = desk.scene.writer, desk.scene.device
+    further(desk, writer)
+    name(desk, executor)
+    online(desk, own)
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        central = store.measuring(connection, root_public())
+        found = {
+            device.id: polling.polls_for(connection, device.id, writer.id, now, WINDOW, central=central)
+            for device in (own, runner, executor)
+        }
+        assert polling.central_for(connection, writer.id, now, WINDOW, central)
+    assert found == {own.id: own.id < executor.id, runner.id: False, executor.id: executor.id < own.id}
+    assert polls(desk, own) == ([writer.id] if own.id < executor.id else [])
+
+
+def test_an_owner_no_executor_is_eligible_for_keeps_the_election(desk: Desk) -> None:
+    """The executor has not joined the owner's organization: the runner device goes on measuring that owner."""
+    runner, _ = desk.fleet.platform_device()
+    executor, _ = desk.fleet.platform_device()
+    join(desk, runner)
+    writer = desk.scene.writer
+    further(desk, writer)
+    name(desk, executor)
+    online(desk, executor)
+    assert polls(desk, runner) == [writer.id]
+    assert polls(desk, executor) == []
+    now = desk.hub.clock()
+    with desk.hub.pool.connection() as connection:
+        central = store.measuring(connection, root_public())
+        assert central == [UUID(executor.id)]
+        assert not polling.central_for(connection, writer.id, now, WINDOW, central)
+        assert not polling.central_for(connection, writer.id, now, WINDOW, [])
+
+
+# -- the renewal is written by the measuring device only -------------------------------------------------------------
+
+
+def test_only_the_measuring_device_writes_a_renewal_once_it_is_central(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    record_id = record["header"]["id"]
+    # before: the runner device measures and renews
+    renewed = desk.record(writer, KIND, record_id=record_id, version=2, author=runner)
+    assert device_put(desk, runner, writer, renewed, 1).json() == {"version": 2}
+    name(desk, executor)
+    # the runner device wrote the stored version, but the measurement is central now: it hands its renewal over
+    late = desk.record(writer, KIND, record_id=record_id, version=3, author=runner)
+    assert device_put(desk, runner, writer, late, 2).status_code == 403
+    by_executor = desk.record(writer, KIND, record_id=record_id, version=3, author=executor)
+    assert device_put(desk, executor, writer, by_executor, 2).json() == {"version": 3}
+    # an executor that does not measure now (offline) writes nothing either, although it wrote the stored version
+    online(desk, executor, ago=WINDOW)
+    again = desk.record(writer, KIND, record_id=record_id, version=4, author=executor)
+    assert device_put(desk, executor, writer, again, 3).status_code == 403
+    online(desk, executor)
+    assert device_put(desk, executor, writer, again, 3).json() == {"version": 4}
+
+
+def test_a_device_of_an_organization_finishes_its_renewal_as_before(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    _runner, executor = pair
+    writer, own = desk.scene.writer, desk.scene.device
+    record = further(desk, writer)
+    record_id = record["header"]["id"]
+    online(desk, own)
+    first = desk.record(writer, KIND, record_id=record_id, version=2, author=own)
+    assert device_put(desk, own, writer, first, 1).json() == {"version": 2}
+    name(desk, executor)
+    online(desk, own, ago=WINDOW)  # it no longer measures, but it wrote the stored version
+    second = desk.record(writer, KIND, record_id=record_id, version=3, author=own)
+    assert device_put(desk, own, writer, second, 2).json() == {"version": 3}
+
+
+# -- the hand-over -----------------------------------------------------------------------------------------------------
+
+
+def test_a_runner_device_hands_its_renewal_to_the_central_executor(
+    desk: Desk, pair: tuple[Actor, Actor], published: Any
+) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    item = sealed(runner, executor, record)
+    # the measurement is not central yet: nothing is stored, the device writes the renewal itself
+    answer = hand(desk, runner, record, [item])
+    assert answer.json() == {"handed": False, "confirmed": False, "outcome": None}, answer.text
+    assert stored(desk) == []
+    name(desk, executor)
+    published.clear()
+    answer = hand(desk, runner, record, [item])
+    assert answer.json() == {"handed": True, "confirmed": False, "outcome": None}, answer.text
+    contracts_registry().validate("api/device-renewal-handovers-post.response.json", answer.json())
+    assert stored(desk) == [(runner.id, executor.id, 1, "", "")]
+    assert {str(found.audience.id) for found in published.items() if found.frame == "reconcile"} == {executor.id}
+    put = {"subscription": record["header"]["id"], "base_version": 1, "executors": 1}
+    assert [(str(row[1]), row[5]) for row in desk.audit("renewal_handover.put")] == [(runner.id, put)]
+    # the same again, also sealed anew, changes nothing
+    assert hand(desk, runner, record, [sealed(runner, executor, record)]).json()["handed"] is True
+    assert len(stored(desk)) == 1
+    assert len(desk.audit("renewal_handover.put")) == 1
+    # the executor reads it in its desired state and opens it with its device key
+    listed = central_state(desk, executor)["renewals"]
+    assert [
+        (found["device_id"], found["subscription_id"], found["owner_id"], found["base_version"]) for found in listed
+    ] == [(runner.id, record["header"]["id"], writer.id, 1)]
+    assert (listed[0]["sealed"], listed[0]["sig"]) == (item["sealed"], item["sig"])
+    fields = crypto.renewal_fields(
+        sender=runner.id, recipient=executor.id, subscription=record["header"]["id"], owner=writer.id, base_version=1
+    )
+    crypto.verify_renewal(runner.identity.sig_public(), fields, sealed=listed[0]["sealed"], sig=listed[0]["sig"])
+    assert crypto.open_renewal(executor.identity.kem, fields, sealed=listed[0]["sealed"]) == {
+        "base_record": record,
+        "record": {"next": True},
+    }
+    assert central_state(desk, runner)["renewals"] == []  # only the executor it is addressed to
+    # the executor confirms: the sender learns it with its next request and is told to reconcile
+    published.clear()
+    confirm = desk.client(executor).post(
+        f"{HANDOVERS}/confirm", json={"handover_id": listed[0]["handover_id"], "outcome": "written"}
+    )
+    assert (confirm.status_code, confirm.json()) == (200, {}), confirm.text
+    assert {str(found.audience.id) for found in published.items() if found.frame == "reconcile"} == {runner.id}
+    assert stored(desk) == [(runner.id, executor.id, 1, executor.id, "written")]
+    confirmed = {"subscription": record["header"]["id"], "base_version": 1, "sender": runner.id, "outcome": "written"}
+    assert [(str(row[1]), row[5]) for row in desk.audit("renewal_handover.confirm")] == [(executor.id, confirmed)]
+    assert central_state(desk, executor)["renewals"] == []
+    published.clear()
+    assert hand(desk, runner, record, [item]).json() == {"handed": True, "confirmed": True, "outcome": "written"}
+    assert [found for found in published.items() if found.frame == "reconcile"] == []
+
+
+def test_every_executor_of_the_owner_gets_its_copy_and_one_confirmation_ends_all(
+    desk: Desk, pair: tuple[Actor, Actor]
+) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    second, _ = desk.fleet.platform_device()
+    join(desk, second)
+    outside, _ = desk.fleet.platform_device()  # an executor that has not joined the owner's organization
+    for device in (executor, second, outside):
+        name(desk, device)
+    items = [sealed(runner, device, record) for device in (executor, second, outside)]
+    assert hand(desk, runner, record, items).json() == {"handed": True, "confirmed": False, "outcome": None}
+    assert sorted(row[1] for row in stored(desk)) == sorted([executor.id, second.id])
+    for device in (executor, second):
+        assert len(central_state(desk, device)["renewals"]) == 1
+    # a renewal of another version of the record is a hand-over of its own
+    assert hand(desk, runner, record, [sealed(runner, executor, record, 2)], 2).json()["handed"] is True
+    mine = central_state(desk, second)["renewals"][0]["handover_id"]
+    body = {"handover_id": mine, "outcome": "superseded"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=body).status_code == 404  # addressed to `second`
+    assert desk.client(second).post(f"{HANDOVERS}/confirm", json=body).status_code == 200
+    assert sorted((row[1], row[2], row[3], row[4]) for row in stored(desk)) == sorted(
+        [(executor.id, 1, second.id, "superseded"), (second.id, 1, second.id, "superseded"), (executor.id, 2, "", "")]
+    )
+    assert [found["base_version"] for found in central_state(desk, executor)["renewals"]] == [2]
+    # a confirmation again changes nothing (the first one stays)
+    again = {"handover_id": mine, "outcome": "gone"}
+    assert desk.client(second).post(f"{HANDOVERS}/confirm", json=again).status_code == 200
+    assert sorted(row[4] for row in stored(desk)) == ["", "superseded", "superseded"]
+    assert len(desk.audit("renewal_handover.confirm")) == 1
+    # an executor refuses a hand-over that does not open: the sender is told the outcome
+    other = central_state(desk, executor)["renewals"][0]["handover_id"]
+    refused = {"handover_id": other, "outcome": "refused"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=refused).status_code == 200
+    answer = hand(desk, runner, record, [sealed(runner, executor, record, 2)], 2).json()
+    assert answer == {"handed": True, "confirmed": True, "outcome": "refused"}
+
+
+def test_a_hand_over_is_refused(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    name(desk, executor)
+    good = sealed(runner, executor, record)
+    # a device of an organization hands nothing over (nothing is central for it), nor does a device that may not
+    # read the owner's records
+    assert hand(desk, desk.scene.device, record, [sealed(desk.scene.device, executor, record)]).status_code == 403
+    stranger, _ = desk.fleet.platform_device()
+    assert hand(desk, stranger, record, [sealed(stranger, executor, record)]).status_code == 403
+    # no item for a central executor of the owner: the sender reads the certificates again
+    other, _ = desk.fleet.platform_device()
+    answer = hand(desk, runner, record, [sealed(runner, other, record), sealed(runner, runner, record)])
+    assert (answer.status_code, answer.json()["error"]) == (400, "params_invalid")
+    # a signature of another key, and a signature over other fields
+    forged = sealed(runner, executor, record, signer=Ed25519PrivateKey.generate())
+    assert hand(desk, runner, record, [forged]).json()["error"] == "signature_invalid"
+    assert hand(desk, runner, record, [good], 2).json()["error"] == "signature_invalid"
+    assert stored(desk) == []
+    # malformed requests
+    malformed: tuple[Json, ...] = (
+        {"items": []},
+        {"items": [{**good, "sealed": "short"}]},
+        {"items": [{**good, "device": "no-device"}]},
+        {"items": [good] * (renewals.MAX_ITEMS + 1)},
+        {"base_version": -1},
+        {"extra": True},
+    )
+    for broken in malformed:
+        body = {"subscription_id": record["header"]["id"], "owner_id": writer.id, "base_version": 1, "items": [good]}
+        answer = desk.client(runner).post(HANDOVERS, json={**body, **broken}, extensions=UNCHECKED)
+        assert answer.status_code == 400, broken
+    for broken_confirm in ({"handover_id": uuid7(), "outcome": "done"}, {"handover_id": uuid7()}):
+        answer = desk.client(executor).post(f"{HANDOVERS}/confirm", json=broken_confirm, extensions=UNCHECKED)
+        assert answer.status_code == 400, broken_confirm
+    unknown = {"handover_id": uuid7(), "outcome": "written"}
+    assert desk.client(executor).post(f"{HANDOVERS}/confirm", json=unknown).status_code == 404
+
+
+def test_a_record_that_cannot_be_renewed_is_not_handed_over(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """A gone record, the primary record and another owner's record: the device's own write ends the row."""
+    runner, executor = pair
+    writer, reader = desk.scene.writer, desk.scene.reader
+    name(desk, executor)
+    record = further(desk, writer)
+    primary = desk.record(writer, KIND)
+    assert desk.put(writer, primary, 0).status_code == 200
+    gone = desk.record(writer, KIND, record_id=uuid7())
+    not_central = {"handed": False, "confirmed": False, "outcome": None}
+    assert hand(desk, runner, primary, [sealed(runner, executor, primary)]).json() == not_central
+    assert hand(desk, runner, gone, [sealed(runner, executor, gone)]).json() == not_central
+    foreign = {**record, "header": {**record["header"], "owner": reader.id}}
+    assert hand(desk, runner, foreign, [sealed(runner, executor, foreign)]).json() == not_central
+    assert stored(desk) == []
+
+
+def test_the_executor_reads_at_most_a_page_oldest_first(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    name(desk, executor)
+    for version in range(1, renewals.PAGE + 3):
+        desk.hub.clock.advance(1)
+        assert hand(desk, runner, record, [sealed(runner, executor, record, version)], version).json()["handed"]
+    listed = central_state(desk, executor)["renewals"]
+    assert [found["base_version"] for found in listed] == list(range(1, renewals.PAGE + 1))
+
+
+def test_nothing_of_a_hand_over_is_changed_or_deleted(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """E-66: the writer cannot delete a hand-over, and a confirmation is complete or absent."""
+    runner, executor = pair
+    record = further(desk, desk.scene.writer)
+    name(desk, executor)
+    assert hand(desk, runner, record, [sealed(runner, executor, record)]).json()["handed"] is True
+    with desk.hub.pool.connection() as connection:
+        with pytest.raises(psycopg.errors.InsufficientPrivilege), connection.transaction():
+            connection.execute("DELETE FROM hub.renewal_handover")
+        # a confirmation is complete or absent
+        with pytest.raises(psycopg.errors.CheckViolation), connection.transaction():
+            connection.execute("UPDATE hub.renewal_handover SET outcome = 'written'")
+        with connection.transaction(), pytest.raises(HubError, match="not_found"):
+            renewals.confirm(
+                connection, executor=UUID(runner.id), handover=UUID(uuid7()), outcome="written", now=desk.hub.clock()
+            )

@@ -2706,6 +2706,29 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["seq", "replaced"],
     },
+    "renewal_handover.put": {
+        "properties": {
+            "subscription": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "base_version": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "executors": [{"type": "integer", "minimum": 1, "maximum": 8}],
+        },
+        "required": ["subscription", "base_version", "executors"],
+    },
+    "renewal_handover.confirm": {
+        "properties": {
+            "subscription": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "base_version": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+            "sender": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "outcome": [{"type": "string", "enum": ["written", "gone", "superseded", "refused"]}],
+        },
+        "required": ["subscription", "base_version", "sender", "outcome"],
+    },
     "support.people": {
         "properties": {"change": [{"type": "string", "enum": ["joined", "left"]}]},
         "required": ["change"],

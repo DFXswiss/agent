@@ -1,0 +1,28 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/renewal_handover.put.json",
+  "title": "audit detail renewal_handover.put",
+  "description": "detail of audit rows with action renewal_handover.put: a platform device (the row's device_id) handed a pending renewal of a further subscription to the central executors (rule E-62, ADR-538 section 6, step P2): the record, the record version the renewal replaces and for how many central executors the hub stored a sealed copy with this request. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "subscription": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "base_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "executors": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 8
+    }
+  },
+  "required": [
+    "subscription",
+    "base_version",
+    "executors"
+  ],
+  "additionalProperties": false
+}

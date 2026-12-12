@@ -43,7 +43,8 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   until the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere, a login
   program outside that `PATH`, the settings of a plist that cannot be read (read like a missing plist) or the App key
   file of the CI controller (named in its own configuration); the strip procedure checks those by hand
-  (runner-installation.md section 7).
+  (runner-installation.md section 7). Ok `central_executor` on an installation with `CENTRAL_EXECUTOR=on`: a central
+  executor is no runner device, the credential functions belong there (ADR-538 section 1).
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -547,7 +548,10 @@ def _present(path: Path) -> bool:
 def check_hardware_only(
     env: Mapping[str, str], search_path: str, home: Path, facts: StoreFacts, login_extra: Callable[[], bool]
 ) -> Check:
-    """Rule E-62: what of a credential function is left on this device (module docstring)."""
+    """Rule E-62: what of a credential function is left on this device (module docstring). An installation that is a
+    central executor (`CENTRAL_EXECUTOR=on`) is no runner device: the credential functions belong there."""
+    if env.get(PREFIX + "CENTRAL_EXECUTOR", "") == "on":
+        return Check(HARDWARE_ONLY, OK, "central_executor")
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
     left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
     if login_extra():

@@ -368,6 +368,10 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
+    # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
+    # row is kept, its confirmation is set once (E-66).
+    TableRule("renewal_handover", ALL_ROWS),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

@@ -1354,6 +1354,21 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "platform_key": [("epoch", INT), ("kem", B), ("seq", BI), ("sig", B), ("created_at", TS)],
     # the central certificates (ADR-538 section 1, migration 20261210111730_central_executor)
     "central_certificate": [("device_id", U), ("seq", BI), ("sig", B), ("created_at", TS)],
+    # the pending renewals handed to a central executor (ADR-538 section 6, migration 20261211140635_renewal_handover)
+    "renewal_handover": [
+        ("id", U),
+        ("device_id", U),
+        ("executor_id", U),
+        ("subscription_id", U),
+        ("owner_id", U),
+        ("base_version", BI),
+        ("sealed", B),
+        ("sig", B),
+        ("created_at", TS),
+        ("confirmed_at", TS),
+        ("confirmed_by", U),
+        ("outcome", T),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1526,6 +1541,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "community_reject": ("wrapper_id", "user_id"),
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
+    "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -2073,7 +2089,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit", "vault_item", "vault_send"):
+        elif table in ("task_pin", "session_access", "access_limit", "vault_item", "vault_send", "renewal_handover"):
+            # a handed-over renewal is kept, its confirmation is set once (E-66; ADR-538 section 6, migration
+            # 20261211140635_renewal_handover);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
