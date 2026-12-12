@@ -1231,8 +1231,9 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 | Field | Shown (en / de) |
 |---|---|
 | `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
-| `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
+| `failover_of` without `cut: true` and without `model_outdated: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
+| `failover_of` with `model_outdated: true` (ADR-641 §2 as amended 2026-12-12) | no device failure line: muted line (`task.model-outdated`) "Continued on a device that runs the chosen model – the previous device could not run it, so its start there was ended" / "Auf einem Gerät fortgesetzt, das das gewählte Modell ausführt – das vorige Gerät konnte es nicht ausführen, darum wurde der Start dort beendet" |
 
 The Sessions tab marks a session `stopped` with `device_failed` "Cancelled because the device failed" / "Wegen
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation

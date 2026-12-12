@@ -1943,9 +1943,10 @@ null only for such a session resolved before the label was stored. Deltas of dif
   it (`restore_failed`, with the line to check out the task's branch and the web's sentence at the task), and after two
   such failures it is never used again (a start refused before it got a VM does not count as the previous start). The
   hub keeps the rule for every device of the workgroup (`agent_hub.contexts.start_failures`, migration
-  `0073_context_start_failures`); as the previous start it skips only a session refused for lack of capacity before
-  it worked (`capacity_exhausted`, as for `resume_from`), so a start that failed otherwise before its restore may let
-  the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
+  `0073_context_start_failures`); as the previous start it skips a session that ended before it worked with a reason
+  meaning no agent ran (`capacity_exhausted`, `model_outdated`, `device_failed`;
+  `agent_hub.sessions.derive.ran_no_agent_sql`, as for `resume_from`), so a start that failed otherwise before its
+  restore may let the hub offer the checkpoint once more - two failures from it still retire it for good. The `failed` transition of such a start names the checkpoint it had restored
   (`restored_object`, only to a hub whose device state sends `restore_reports`), and the hub then does not offer it as
   `context` but names it in `context_refused {object_id}`; the runner takes the emergency path at once, without
   waiting for a final checkpoint and without a checkpoint the hub holds or an older one - unless its cache holds a
