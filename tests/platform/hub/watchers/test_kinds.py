@@ -265,7 +265,8 @@ def test_preferences_out_of_form_are_refused(board: Board, value: Any) -> None:
 
 @switched_off
 def test_switched_off_the_settings_carry_no_preferences_and_take_none(board: Board) -> None:
-    """Off: the settings are those of before the feature, the field is refused with its pointer, and what a person
+    """Off: the settings are those of before the feature, the field is refused byte for byte like a field the PUT
+    does not take - whatever its value and whatever else the body holds -, without an audit row, and what a person
     stored while the feature was on stays stored."""
     reader = board.scene.reader
     assert reader.browser.put("/v1/me/settings", json=SETTINGS).status_code == 200
@@ -274,11 +275,20 @@ def test_switched_off_the_settings_carry_no_preferences_and_take_none(board: Boa
             "UPDATE hub.user_settings SET work_notifications = '{\"status\": false}' WHERE user_id = %s", (reader.id,)
         )
     assert set(_settings(reader)) == {"model_access", "model_id", "locale", "fallback"}
-    refused = reader.browser.put(
-        "/v1/me/settings", json={**SETTINGS, "work_notifications": {"status": True}}, extensions={"contract": False}
-    )
-    assert refused.status_code == 400
-    assert refused.json()["detail"] == {"pointers": ["/work_notifications"]}
+    audited = board.rows("SELECT max(seq) FROM hub.audit")[0][0]
+    for value in ({"status": True}, {}, None, "all", {"due": 1}):
+        for more in ({}, {"locale": "xx"}, {"model_access": 5, "fallback": None}):
+            asked = {**SETTINGS, "work_notifications": value, **more}
+            unknown = {**SETTINGS, "nope": value, **more}
+            refused, plain = (
+                reader.browser.put("/v1/me/settings", json=body, extensions={"contract": False})
+                for body in (asked, unknown)
+            )
+            assert (refused.status_code, refused.content) == (plain.status_code, plain.content), (value, more)
+            assert refused.status_code == 400
+    # no row of the settings: only the pipeline's record of refused requests, which an unknown field writes alike
+    written = board.rows("SELECT DISTINCT action FROM hub.audit WHERE seq > %s", audited)
+    assert written in ([], [("request.refused",)]), written
     kept = reader.browser.put("/v1/me/settings", json={**SETTINGS, "locale": "de"})
     assert set(kept.json()) == {"model_access", "model_id", "locale", "fallback"}
     stored = board.rows("SELECT work_notifications FROM hub.user_settings WHERE user_id = %s", reader.id)

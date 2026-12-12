@@ -285,6 +285,7 @@ def test_switched_off_no_route_exists_and_nobody_watches(board: Board) -> None:
     put(board, writer, task, urgency="high", assignee_id=scene.admin.id)
     assert open_watches(board, task) == []
     body = {"event_id": new_id(), "user_ids": [reader.id]}
+    audited = board.rows("SELECT count(*) FROM hub.audit")
     answers = [
         writer.browser.put(f"/v1/tasks/{task}/watch", json={}, **FREE),
         writer.browser.delete(f"/v1/tasks/{task}/watch", **FREE),
@@ -293,6 +294,18 @@ def test_switched_off_no_route_exists_and_nobody_watches(board: Board) -> None:
         writer.browser.post(f"/v1/tasks/{task}/mentions", json=body, **FREE),
     ]
     assert [(answer.status_code, answer.json()["error"]) for answer in answers] == [(404, "not_found")] * 5
+    # byte for byte the answer of a path the hub never had, with the same method and body, and no audit row
+    unknown = [
+        writer.browser.put(f"/v1/tasks/{task}/nope", json={}, **FREE),
+        writer.browser.delete(f"/v1/tasks/{task}/nope", **FREE),
+        writer.browser.get(f"/v1/tasks/{task}/nope", **FREE),
+        writer.browser.post(f"/v1/tasks/{task}/nope", json={"user_id": reader.id}, **FREE),
+        writer.browser.post(f"/v1/tasks/{task}/nope", json=body, **FREE),
+    ]
+    assert [(a.status_code, a.content, a.headers.get("content-type")) for a in answers] == [
+        (a.status_code, a.content, a.headers.get("content-type")) for a in unknown
+    ]
+    assert board.rows("SELECT count(*) FROM hub.audit") == audited
     assert "reader" not in writer.browser.get(f"/v1/tasks/{task}").json()
     # a watch stored while the feature was on is kept, and nothing reads it
     execute(

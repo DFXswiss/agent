@@ -71,8 +71,9 @@ the web parser of WM-11. The query parameter `query` exists only while the featu
 The refusals are existing codes: `404 not_found` for a task the caller cannot read, `403 forbidden` for a reader
 without `task:write` on the two write routes and for a caller of `PUT` / `DELETE …/watch` who reads the task without
 being a member of its workgroup (a support person), `400 request_invalid` with the pointer (`/user_id`: no member who
-reads the task; `/event_id`: no text of this task written by the caller; `/work_notifications`: an unknown key, an
-empty object, or the field while the feature is off), `413 quota_exceeded` with `detail.quota {scope: task, limit,
+reads the task; `/event_id`: no text of this task written by the caller; `/work_notifications`: an unknown key or an
+empty object; while the feature is off the field is refused like a field the request does not take, pointer `""`),
+`413 quota_exceeded` with `detail.quota {scope: task, limit,
 used}` for the 201st open watch of a task (the existing scope `task` of the links of a task).
 
 ## Audit

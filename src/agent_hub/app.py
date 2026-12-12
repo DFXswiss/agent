@@ -44,6 +44,7 @@ from agent_hub.http.readlog import READ_WINDOW_SECONDS, ReadLog
 from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.notifications import kinds as notification_kinds
+from agent_hub.notifications import preferences
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.stream.service import StreamService
 from agent_hub.tasks import days as task_days
@@ -103,6 +104,8 @@ def create_app(
     task_fields.configure()
     task_reader.configure()
     notification_kinds.configure()
+    # `work_notifications` is a field of a settings body only while a preference key exists here (ADR-906 section 11)
+    preferences.configure(config.features)
     task_query.configure()
     # the list of zone names is read from the zone database once (a walk of its directory): here, so that the
     # first request that names `tz` does not read it on the event loop

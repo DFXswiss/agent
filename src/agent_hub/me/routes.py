@@ -26,9 +26,10 @@
   as it is (the column and its check are there in every environment). While the feature is on (ADR-906 sections 9
   and 11, work package WM-16a), the settings also carry `work_notifications`, the person's preference per
   notification kind of work management (a key per kind, true unless switched off), and the PUT takes it optionally:
-  the named keys are set, the others stay; a key the hub does not know, an empty object and the field itself while
-  the feature is off are `400 request_invalid` at `/work_notifications` (`agent_hub.notifications.preferences`). A
-  changed key is part of the audit row (`notify_<key>`).
+  the named keys are set, the others stay; a key the hub does not know and an empty object are
+  `400 request_invalid` at `/work_notifications` (`agent_hub.notifications.preferences`). A changed key is part of
+  the audit row (`notify_<key>`). While the feature is off the field is no field of the body: it is refused exactly
+  like a field the hub does not take (`Settings`), and `GET /v1/me` does not carry it.
 The read log of the GETs is written by the pipeline (`read_resource`).
 """
 
@@ -94,6 +95,8 @@ class Fallback(Strict):
 PreferenceKey = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
 PREFERENCES_MAX = 64
 """The most preference keys one request names."""
+UNTAKEN = " work_notifications"
+"""The name `work_notifications` takes in a body while the feature is off: no field has it (`Settings`)."""
 
 
 class Settings(Strict):
@@ -105,6 +108,16 @@ class Settings(Strict):
     work_notifications: dict[PreferenceKey, bool] | None = Field(default=None, max_length=PREFERENCES_MAX)
     """The person's notification preferences per kind of work management (ADR-906 section 9): the named keys are
     set, the others stay (`agent_hub.notifications.preferences`)."""
+
+    @model_validator(mode="before")
+    @classmethod
+    def _switched_off(cls, data: Any) -> Any:
+        """While the feature is off, `work_notifications` is no field of the body (ADR-906 section 11): it is renamed
+        to a name no field has, so the check of the body refuses it exactly as it refuses a field the hub does not
+        take - the same status, body and pointers, whatever else the body holds."""
+        if isinstance(data, dict) and preferences.FIELD in data and not preferences.taken():
+            return {(UNTAKEN if key == preferences.FIELD else key): value for key, value in data.items()}
+        return data
 
     @model_validator(mode="after")
     def _optional_not_null(self) -> Settings:

@@ -28,9 +28,24 @@ FIELD = "work_notifications"
 POINTER = f"/{FIELD}"
 
 
+_state = {"taken": True}
+
+
 def keys(switches: Switches) -> list[str]:
     """The preference keys of the registered kinds whose feature is on here, sorted."""
     return sorted({entry.preference for entry in kinds.registered().values() if switches.enabled(entry.feature)})
+
+
+def configure(switches: Switches) -> None:
+    """Whether a request body may carry `work_notifications` in this hub (`taken`): only while a preference key exists
+    here. The app sets it when it is built (`agent_hub.app.create_app`), as it sets the event kinds it takes."""
+    _state["taken"] = bool(keys(switches))
+
+
+def taken() -> bool:
+    """While no preference key exists here (the feature is off), `work_notifications` is no field of a request body
+    (`agent_hub.me.routes.Settings`): it is refused like a field the hub does not take, byte for byte."""
+    return _state["taken"]
 
 
 def answered(stored: Mapping[str, Any] | None, switches: Switches) -> dict[str, bool]:
@@ -41,8 +56,8 @@ def answered(stored: Mapping[str, Any] | None, switches: Switches) -> dict[str, 
 
 def check(requested: Mapping[str, bool], switches: Switches) -> None:
     """A request's `work_notifications`: at least one key, each a key of `keys` (`400 request_invalid` at the field
-    otherwise - also while the feature is off, when no key exists; an unknown key is request text and is never
-    repeated)."""
+    otherwise; an unknown key is request text and is never repeated). While the feature is off the body never carries
+    the field (`taken`)."""
     if not requested or not set(requested) <= set(keys(switches)):
         raise HubError("request_invalid", detail={"pointers": [POINTER]})
 
