@@ -262,7 +262,16 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   for its task and not routed yet) is held with its reason. `/status` answers the same texts where it judges the same
   state - a main session waiting in its terminal, and a paused or running session without an orchestrator row or
   with one whose keys are only registered (§12); for a handed-over orchestrator it reads the device's state without
-  asking the hub. The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
+  asking the hub. **Amended 2026-12-12 (reconnecting after a VM switch):** a guest refusal `404 not_found` (its
+  orchestrator is not claimed in the VM) is judged like a `409 state_conflict` without a cause: the runner asks the
+  hub (`inbound._unclaimed`). Where the hub names the row's own pairing `active` with its claim stored as `missing`
+  (`pairing.claim` of its device view: the hub's own measurement that the session's VM lost the claim after a move,
+  which it restores, ADR-320 §4), the chat gets at once the fixed text that the orchestrator is reconnecting after a
+  change of its machine and that the message should be sent again in a moment (reason `pairing_claim_missing`, log
+  word `reconnecting`), instead of a silent hold that ended "not delivered" after 60 passes. Any other answer of the
+  hub - also an `active` pairing whose claim the hub does not store as `missing` - keeps the earlier behaviour: an
+  expired pairing or one that is not the row's gets the not-connected text at once, everything else is held; the
+  device itself never decides that the VM was switched (ADR-820). The hand-over is `POST /v1/sessions/{id}/orchestrator/telegram {text, prompt_id}`, only for the
   claimed, running orchestrator session; each one is logged with its outcome (`handed_over`, `handover_refused` with
   the guest's checked codes). An ended orchestrator gets the fixed "not running" text instead:
   the bridge never restarts it and never pairs an agent. The guest runs `agent-platform telegram-prompt --session` as
@@ -360,7 +369,10 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   2026-12-11); the orchestrator's connection waits for the approval - open the Orchestrator page to approve it and send
   the message again (a pairing still open, §4); the orchestrator has started but waits for its first message in the
   web client - write to it there once, connect it in the Orchestrator page and send the message again (a main session
-  waiting in its terminal, §4); the end-to-end notice; the message may not have
+  waiting in its terminal, §4); "Your orchestrator is reconnecting after a change of its machine, so your message was
+  not passed on. Please send it again in a moment." (`texts.RECONNECTING`, at once for an `active` pairing whose
+  `pairing.claim` the hub stores as `missing`, after a guest refusal `state_conflict` without a cause or `not_found`,
+  §4, amendment of 2026-12-12); the end-to-end notice; the message may not have
   arrived (the only text once a hand-over of the update had an unknown outcome, §4); the message was not delivered –
   send it again later; some answers could not be delivered and are in the
   web (§5); the link failed - request a new code (to the sender of the right code when the record could not be
@@ -369,7 +381,7 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   The fixed text that settles a prompt, a voice message or a file is sent as a reply to that message
   (`reply_parameters` with `allow_sending_without_reply`), so a text held for minutes is never taken for the answer to
   a later one (production 2026-12-11), and the runner logs every hold of such an update with its reason and every
-  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|not_connected|not_approved|first_message|answered|uncertain`,
+  settle with a fixed text after it waited, was refused or could not be handed over (`runner.telegram held|not_delivered|not_fetched|not_running|not_connected|not_approved|first_message|reconnecting|answered|uncertain`,
   IDs, counts and fixed words only).
 - Telegram's answers: `429` - to the poller, the mirror or a fixed text - pauses the whole bot for `retry_after`: the
   clients of one bot share one pause (in the runner's memory, per owner and bot), none of them calls Telegram

@@ -4641,7 +4641,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      without its ID or with another state, `no_runtime`); the row's pairing `active` goes on to the hand-over. When the
      hub named a live pairing that is not the row read before, the row is read again first: a registration whose answer
      came meanwhile writes it only then. Each such text is logged once settled (`not_connected`, `not_approved`,
-     `first_message`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
+     `first_message`, `reconnecting`, with `reason=`; a voice message's or a file's text kept for the bot's pause goes at a later pass
      as its owed text, which logs that line once it went). A session waiting in its terminal (`prompt_delivering` without a prompt on
      its way, KONZEPT E-56: it started without a prompt) → `texts.FIRST_MESSAGE` at once (reason
      `waiting_in_terminal`; `/status` the same): its orchestrator cannot be connected before it runs (§17.1, the hub's
@@ -4675,7 +4675,8 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
      asked as above (`inbound._unclaimed`), and where waiting cannot claim it - the row's pairing expired unclaimed, or
      a live pairing that is not the row's - the fixed text goes at once; where the hub names the row's pairing `active`
      with its claim `missing` (`pairing.claim` of the device view: the hub's own measurement that the session's VM lost
-     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`);
+     the claim after a move, which it restores, §17.7) → `texts.RECONNECTING` at once (reason `pairing_claim_missing`, logged
+     `reconnecting`);
      an `active` pairing without that measurement (the first connection while the guest still claims, a claim that
      failed in the guest, a hub before the field), any other answer of the hub and any other `409 state_conflict` →
      `held` and offered again up to the hold limit - the device does not decide that the VM was switched (ADR-820); `400 request_invalid` (no prompt was sent
