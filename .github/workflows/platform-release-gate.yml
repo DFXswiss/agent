@@ -26,11 +26,11 @@
 # where the suite's own final job judges it: guest-linux of platform-runner, judged by `combine`); (3) the newest valid
 # record of each kind for that head says `pass`. A record is a comment on the pull request that holds exactly one
 # `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>",
-# "result":"pass"|"fail"} -->` with exactly these keys, posted by a person with write, maintain or admin permission
-# (checked through the permission API) or by the platform App `dfx-agent[bot]`; the newest such record of a kind
-# decides, so a later `fail` withdraws an earlier `pass`. The platform checks of .agent/ci.json do not replace a heavy
-# suite here: they test a selection of the change and skip a change outside their paths, and there is no platform
-# check of the end-to-end suite.
+# "result":"pass"|"fail"} -->` with exactly these keys, posted by a human GitHub user (`user.type` User, never a bot or
+# an App, the platform App included) with write, maintain or admin permission (checked through the permission API);
+# the newest such record of a kind decides, so a later `fail` withdraws an earlier `pass`. The platform checks of
+# .agent/ci.json do not replace a heavy suite here: they test a selection of the change and skip a change outside their
+# paths, and there is no platform check of the end-to-end suite.
 name: platform-release-gate
 
 on:
@@ -86,7 +86,6 @@ jobs:
           RECORD = re.compile(r"<!-- A38-RELEASE-RECORD:v1 (\{[^\n]*?\}) -->")
           SHA = re.compile(r"[0-9a-f]{40}")
           WRITERS = {"write", "maintain", "admin"}
-          PLATFORM_APPS = {"dfx-agent[bot]"}
 
 
           def gh(*args):
@@ -144,12 +143,13 @@ jobs:
 
 
           def may_write(repo, comment, known):
-              """A person with write, maintain or admin permission, or the platform App; a poster who is no
-              collaborator (404) has none; any other read error fails the run (and leaves the status pending)."""
+              """A human GitHub user (`user.type` User; never a bot or an App) with write, maintain or admin
+              permission; a poster who is no collaborator (404) has none; any other read error fails the run (and
+              leaves the status pending)."""
               user = comment.get("user") or {}
               login, kind = user.get("login"), user.get("type")
-              if kind == "Bot":
-                  return login in PLATFORM_APPS
+              if kind != "User":
+                  return False
               if not isinstance(login, str) or not login:
                   return False
               if login not in known:

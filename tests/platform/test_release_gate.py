@@ -96,6 +96,10 @@ PERMISSIONS = {
     "admin": {"permission": "admin"},
     "reader": {"permission": "read"},
     "triager": {"permission": "triage"},
+    # bots and Apps with write access: their records must still be refused (only a human user counts)
+    "dfx-agent[bot]": {"permission": "write"},
+    "github-actions[bot]": {"permission": "write"},
+    "renovate[bot]": {"permission": "write"},
 }
 
 
@@ -329,21 +333,34 @@ def test_a_record_of_another_head_does_not_count(tmp_path: Path) -> None:
         ("reader", "User", False),
         ("triager", "User", False),
         ("stranger", "User", False),  # no collaborator: 404
-        ("dfx-agent[bot]", "Bot", True),
+        # a bot or an App never counts, also when the permission API answers write for its login (fake `gh` below)
+        ("dfx-agent[bot]", "Bot", False),
         ("github-actions[bot]", "Bot", False),
         ("renovate[bot]", "Bot", False),
-        ("releaser", "Bot", False),  # a bot never counts by a person's permission
-        ("dfx-agent[bot]", "User", False),  # an account named like the App is no App
+        ("releaser", "Bot", False),
+        ("releaser", "Organization", False),
+        ("releaser", "", False),
     ],
 )
-def test_only_a_poster_with_write_access_or_the_platform_app_counts(
-    tmp_path: Path, login: str, user_type: str, counts: bool
-) -> None:
+def test_only_a_human_user_with_write_access_counts(tmp_path: Path, login: str, user_type: str, counts: bool) -> None:
     comments = [
         comment(record_body("release-review"), ident=101, login=login, user_type=user_type),
         comment(record_body("cloudflare-security-review"), ident=102),
     ]
     assert final(run_release_gate(tmp_path, comments=comments)) == ("success" if counts else "failure")
+
+
+def test_a_record_of_the_platform_app_is_refused_even_with_write_permission(tmp_path: Path) -> None:
+    """Fail closed and the same in every repository: a release record counts only from a human GitHub user; the platform
+    App `dfx-agent[bot]` is refused although its login has write permission here, and its pass changes nothing."""
+    comments = [
+        comment(record_body("release-review"), ident=101, login="dfx-agent[bot]", user_type="Bot"),
+        comment(record_body("cloudflare-security-review"), ident=102),
+    ]
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
+    assert "comment 101: the poster has no write access; ignored" in output[0]
+    assert f"no release-review record for {HEAD[:12]}" in output[0]
 
 
 def test_a_fail_record_of_a_poster_without_write_access_changes_nothing(tmp_path: Path) -> None:
@@ -534,7 +551,8 @@ MUTATIONS = (
     ("any-skip", "and allowed and name.startswith(allowed):", ":"),
     ("no-writer-check", "if not may_write(repo, comment, known):", "if False:"),
     ("reader-counts", 'WRITERS = {"write", "maintain", "admin"}', 'WRITERS = {"read", "write", "maintain", "admin"}'),
-    ("any-bot", "return login in PLATFORM_APPS", "return True"),
+    ("bot-by-permission", 'if kind != "User":', "if False:"),
+    ("platform-app-allowed", 'if kind != "User":', 'if kind != "User" and login != "dfx-agent[bot]":'),
     (
         "first-record",
         'newest[found[0]] = (comment["id"], found[2])',
@@ -633,9 +651,10 @@ def reader_record(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
-def foreign_bot_record(tmp_path: Path, script: str) -> bool:
+def platform_app_record(tmp_path: Path, script: str) -> bool:
+    """The platform App's record is refused although its login has write permission in the fake `gh`."""
     comments = [
-        comment(record_body("release-review"), ident=101, login="renovate[bot]", user_type="Bot"),
+        comment(record_body("release-review"), ident=101, login="dfx-agent[bot]", user_type="Bot"),
         comment(record_body("cloudflare-security-review"), ident=102),
     ]
     return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
@@ -695,7 +714,8 @@ MUTATION_SCENARIO = {
     "any-skip": "final_job_skipped",
     "no-writer-check": "reader_record",
     "reader-counts": "reader_record",
-    "any-bot": "foreign_bot_record",
+    "bot-by-permission": "platform_app_record",
+    "platform-app-allowed": "platform_app_record",
     "first-record": "later_fail_record",
     "fail-counts": "fail_record_only",
     "any-base": "base_develop",
