@@ -498,6 +498,11 @@ def test_off_ends_a_call_that_waits_at_once_and_closes_the_tab(
     chrome.hang = set()
     operate(home, user_home, "host.browser.snapshot", {})
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T2"}
+    # off while the bridge waits between calls for the page's event: ended as well, and that tab closed
+    chrome.loaded = [hostchrome.INTERACTIVE]
+    navigate = {"url": "https://example.com/"}
+    assert refused(home, user_home, "host.browser.navigate", navigate, watch=TimedWatch(0.3)) == "off"
+    assert [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"][-1] == {"targetId": "T2"}
 
 
 def test_a_call_past_its_time_closes_the_tab_and_a_browser_that_does_not_close_it_ends_as_well(
