@@ -461,7 +461,10 @@ Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, bui
   protocols.
 - **Library.** Telethon, the maintained pure-Python MTProto client (its dependencies pyaes and rsa are pure Python),
   pinned exactly in `pyproject.toml` (`telethon==1.46.0`, layer 233); the hub does not import it, the runner's formal
-  checks and the agent tool's other commands do not either (`agent_runner.vaultuse.telegramform`).
+  checks and the agent tool's other commands do not either (`agent_runner.vaultuse.telegramform`). The sign-in is a
+  program of its own (`python -m agent_platform.telegramlogin`), which `agent-platform vault telegram` starts on the
+  owner's computer; no entry point of the tool imports it, so the tool in a VM image keeps only the wheels key-model.md
+  KM-37 names (`cryptography`, `httpx` and their dependencies), and a session refuses the command anyway.
 - **Operations.** `telegram.find` (class `read`: without `chat` the newest dialogs; with `chat` - `me`, `@username` or
   a chat's ID - its newest messages, older than `before_id`, containing `query`, at most 50) and `telegram.send` (class
   `write`: one plain-text message, no formatting, no link preview, no media, optionally a reply; at most 4096 UTF-16

@@ -38,8 +38,10 @@ plain value into its output, a log or an error (ADR-101 decision 5).
 - `vault confirm --id --session`: confirm one session of the released task for SSH forwarding while the release asks
   for it (the hub keeps the newest 16 confirmations of a release; a new release starts without any).
 - `vault telegram --name [--purpose] [--tag]... [--wg|--org] | --id` (ADR-904 stage S2b): the one-time sign-in of the
-  owner's Telegram account on this computer (`agent_platform.telegramlogin`: api_id, api_hash, phone number, then the
-  code Telegram sends and the two-step password where the account has one, one per line on stdin), stored as a new
+  owner's Telegram account on this computer (the program `agent_platform.telegramlogin`, which `telegram_sign_in`
+  starts as a process of its own, so the tool never imports the Telegram client library: api_id, api_hash, phone
+  number, then the code Telegram sends and the two-step password where the account has one, one per line on stdin),
+  stored as a new
   item of kind `telegram_account` or as the new fields of one (`--id`, sign in again); sessions then use it with
   `telegram.find` and `telegram.send` once its policy allows the tool `telegram`.
 - `vault send --id [--confirm]`: the owner's confirmation per message of `telegram.send` with the item, on or off
@@ -60,7 +62,10 @@ No command asks for a confirmation (E-11).
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
+import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -575,6 +580,40 @@ def confirm(account: Account, args: Any, _context: Context) -> dict[str, Any]:
 # --- the owner's Telegram account (ADR-904 stage S2b) ---
 
 MESSAGE_FIELDS = ("chat", "text", "reply_to")
+SIGN_IN_PROGRAM = (sys.executable, "-m", "agent_platform.telegramlogin")
+"""The sign-in program (`agent_platform.telegramlogin`): a process of its own on the owner's computer, so neither it nor
+the Telegram client library is in the agent tool's import closure (ADR-904 stage S2b, key-model.md KM-37)."""
+SIGN_IN_REASONS = frozenset({"api_id", "api_hash", "phone", "code", "password", "dc", "app", "flood", "refused"})
+SIGN_IN_ERRORS = frozenset({"invalid_argument", "telegram_refused", "telegram_unreachable"})
+
+
+def telegram_sign_in(context: Context) -> dict[str, str]:
+    """The fields of the owner's sign-in (`SIGN_IN_PROGRAM`, its module docstring): the program reads this command's
+    standard input - the terminal itself, or the text a caller gave - and asks on its standard error; its one answer
+    line comes back here and is never printed. A failure keeps the program's code and reason; an answer of another
+    form (the program did not run: the client library is missing) is `internal`."""
+    environ = {**os.environ, **context.environ}
+    try:
+        descriptor = context.stdin.fileno()
+    except (AttributeError, OSError, ValueError):  # a text stream without a descriptor (a caller's own input)
+        done = subprocess.run(
+            SIGN_IN_PROGRAM, input=context.stdin.read(), stdout=subprocess.PIPE, text=True, env=environ, check=False
+        )
+    else:
+        done = subprocess.run(
+            SIGN_IN_PROGRAM, stdin=descriptor, stdout=subprocess.PIPE, text=True, env=environ, check=False
+        )
+    lines = done.stdout.strip().splitlines()
+    try:
+        answer = json.loads(lines[-1]) if lines else None
+    except ValueError:
+        answer = None
+    if isinstance(answer, dict) and done.returncode == 0 and isinstance(answer.get("fields"), dict):
+        return {str(key): str(value) for key, value in answer["fields"].items()}
+    if isinstance(answer, dict) and answer.get("error") in SIGN_IN_ERRORS:
+        reason = answer.get("reason")
+        raise PlatformError(str(answer["error"]), **({"reason": reason} if reason in SIGN_IN_REASONS else {}))
+    raise PlatformError("internal")
 
 
 def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
@@ -583,8 +622,6 @@ def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
     `vault rotate`); the fields are never printed."""
     if (args.id is None) == (args.name is None) or (args.id is not None and (args.wg or args.org or args.tag)):
         raise PlatformError("invalid_argument", reason="telegram")
-    from agent_platform import telegramlogin  # noqa: PLC0415 - the client library loads only for this command
-
     if args.id is not None:
         item_id = uuid_argument(args.id)
         header, stored_body = _verified(account, fetch(account, item_id))
@@ -593,7 +630,7 @@ def telegram(account: Account, args: Any, context: Context) -> dict[str, Any]:
             raise PlatformError("invalid_argument", reason="kind")
     else:
         found = collection(account, args)
-    fields = telegramlogin.sign_in(context)
+    fields = telegram_sign_in(context)
     if args.id is not None:
         return _replaced(account, item_id, fields)
     body: dict[str, Any] = {"name": args.name, "fields": fields}
