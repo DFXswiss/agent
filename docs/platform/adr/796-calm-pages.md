@@ -108,73 +108,73 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
 `tests/platform/test_legacy_untouched.py`).
 
 - **C1 – Two sizes.** Every criterion holds at a desktop viewport of 1470 × 923 and a phone viewport of 390 × 844 CSS
-  px. _Reason:_ 1470 × 923 is the window the review measured in, so before and after compare; 390 × 844 is a common
+  px. *Reason:* 1470 × 923 is the window the review measured in, so before and after compare; 390 × 844 is a common
   phone. Principle 4 of 06-web.md (every screen works at 360 × 640) stays the floor of the layout; the two sizes are
   where the limits are measured.
 - **C2 – Height of a landing page.** `document.documentElement.scrollHeight`, read right after the page is ready and
   with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size
-  (3 screens). _Reason:_ a person sees the whole page with at most one scroll gesture, so "what is here?" is answered
+  (3 screens). *Reason:* a person sees the whole page with at most one scroll gesture, so "what is here?" is answered
   before anything is searched for. The phone gets three screens because the same content stacks into one column. The
   value includes the shell, because that is what a person scrolls.
 - **C3 – At most 10 items per list on a landing page.** Counted are the direct items of each `ul`, `ol`, `tbody`,
   `[role=list]` and `[role=rowgroup]` inside `main`. A list with more shows its first ten in the page's main order and
-  the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. _Reason:_ ten rows can be read without losing one's
+  the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. *Reason:* ten rows can be read without losing one's
   place, and with the summary of C14 they fit the height of C2. The link names the total, so the overview never
   suggests it is complete.
 - **C4 – The sub-page.** A full list has its own route below its landing page (`<landing>/<name>`), a heading, a back
   link to the landing page, a search, a sort, the shared `WindowedList` for its rows (a window, more only on request,
   [06-web.md §12.4](../spec/06-web.md#124-lists-and-time)) and filters as in C5. Its state stands in the address: the
   sort and the filters in the query (`?sort=`, one parameter per filter), the search text as `q` (see the note below).
-  The list rules of the repository stay: newest first where they apply is the default sort. _Reason:_ an address makes
+  The list rules of the repository stay: newest first where they apply is the default sort. *Reason:* an address makes
   the full list shareable, restores it on reload and makes "back" lead to the overview; a route is the one place E-61
   asks for; `WindowedList` exists and is measured by the volume gate (REVIEW.md "Use what already exists").
 - **C5 – Discreet filters.** At most three filter controls are visible, the search included. Every other filter is
   behind one control "Weitere Filter" / "More filters" that shows the number of active hidden filters. Every active
   filter is a removable chip, and "Zurücksetzen" / "Reset" is offered while any filter is active. The state stands in
-  the address as in C4. _Reason:_ eleven select fields in a row hide the three a person uses; a filter that is active
+  the address as in C4. *Reason:* eleven select fields in a row hide the three a person uses; a filter that is active
   but invisible explains an empty list to nobody.
 - **C6 – Detail collapsed by default.** Charts, explanations, per-item breakdowns and technical IDs stand behind a
   disclosure that is closed when the page opens. Deep links keep working: `?tab=`, `?show=`, `?situation=` and
-  `?login=` open what they name, and an address that names a disclosure opens it. _Reason:_ detail is what a person
+  `?login=` open what they name, and an address that names a disclosure opens it. *Reason:* detail is what a person
   asks for after the overview; open by default it was 68 screens. A link from a notification must still land on its
-  target. _Exception (owner, 2026-12-11, section 8):_ on `/subscriptions` the two charts are the page's main content
+  target. *Exception (owner, 2026-12-11, section 8):* on `/subscriptions` the two charts are the page's main content
   and stand open; its list is closed instead.
 - **C7 – Time for people.** Never with milliseconds. Overviews and lists show relative time ("vor 5 Min."), with the
   exact local date and time available on demand, by keyboard and by touch, not by hover only. Logs (chat, terminal,
   audit, operations) show absolute local time `HH:MM:SS`, with the date in front when it is not today. Milliseconds
   appear only inside an opened technical detail. The guard fails on visible text that matches
-  `\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b` or an ISO time with milliseconds. _Reason:_ nobody acts on a millisecond; in a
+  `\b\d{1,2}:\d{2}:\d{2}[.,]\d{3}\b` or an ISO time with milliseconds. *Reason:* nobody acts on a millisecond; in a
   list the question is "how long ago", in a log "when exactly", and the order of events within one second is given by
   the order of the rows. This amends §12.4, which prescribed `HH:MM:SS.mmm` (section 7).
 - **C8 – States in words.** A state is shown in a word of the interface language taken from the catalogs, never as
   the raw code. The guard fails on an element whose whole trimmed text is one of: `running`, `pool`, `active`,
   `stopped`, `stopping`, `starting`, `pending`, `failed`, `succeeded`, `queued`, `idle`, `working`, `closed`, `error`,
-  `unknown`, `parked`, `ready`. _Reason:_ the code is the language of the data model; the monitoring already
+  `unknown`, `parked`, `ready`. *Reason:* the code is the language of the data model; the monitoring already
   translates the states the platform's page showed raw. The same holds for types and actions (operation types, audit
   actions): a label first, the code on demand.
 - **C9 – Names instead of IDs.** No UUID is visible on a landing page, neither in full nor shortened
   (`xxxxxxxx-…`). Where a name cannot be shown, the page says in words what the thing is ("a private organization of
-  another user"). An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID"). _Reason:_ a person
+  another user"). An ID is available on demand behind a copy control ("ID kopieren" / "Copy ID"). *Reason:* a person
   recognises names; an ID is for pasting into a tool, and for that copying beats reading.
 - **C10 – One language.** German addresses the person as "du" (proposed, open decision D-796-1) and uses one term per
   thing: Task, Session, Subagent, Workgroup, Organisation, Abo, Gerät, KI-Agent (D-796-2). It writes "ss", never "ß".
   Numbers, percentages and dates are formatted by locale through `Intl` ("23,5 %"), plurals through the catalogs'
   plural forms, never as "VM(s)". The English catalogs stay in step: a key changed in one language is changed in the
-  other. _Reason:_ a change of address or term within one page reads as two products; `Intl` already knows each
+  other. *Reason:* a change of address or term within one page reads as two products; `Intl` already knows each
   locale's rules.
 - **C11 – A command is never the only way.** A command or an internal code is never the only way to do something and
   never the only explanation: a control or a sentence comes first; a command may follow in addition, collapsed.
-  _Reason:_ the web client is for people who do not have the tool at hand. Where the function exists only in the tool
+  *Reason:* the web client is for people who do not have the tool at hand. Where the function exists only in the tool
   today, the page says so in a sentence and links the guide; building the missing control is a change of function and
   not part of a conversion (rule part 5).
 - **C12 – No horizontal overflow.** The document never scrolls sideways at either size, and no box inside `main`
   scrolls sideways except code, terminal and Markdown blocks (`pre`, `.xterm`, `[data-testid="markdown"]`) and a box
   marked `data-scroll-ok` on purpose. A table gives its columns priorities and becomes stacked rows below `md`.
-  _Reason:_ a column that is only reachable by scrolling one table among 27 is not found. The exceptions are content
+  *Reason:* a column that is only reachable by scrolling one table among 27 is not found. The exceptions are content
   whose line length belongs to it.
 - **C13 – Destructive actions apart.** An action that removes, signs out or revokes never stands side by side with
   harmless ones: it is in a separated group at the end (a divider, the danger tone), and it asks for confirmation as
-  it does today. _Reason:_ six buttons of equal rank make the wrong one a matter of aim.
+  it does today. *Reason:* six buttons of equal rank make the wrong one a matter of aim.
 - **C14 – The summary first.** A landing page opens with its summary: at most six figures that answer the page's main
   question, then the overview list. Every summary figure follows rule E-58 in exactly this way: it is a value the hub
   delivers, or the plain number of rows the hub delivered, or the number of those rows that carry one exact value of
@@ -183,7 +183,7 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   `login_needed` and `check_needed` of `asksOwner` over every row of the page, a status the browser derives from what
   the hub delivers – the `need` of a record, except one that does not verify, and the `readable` of a token file –
   and, from an older hub, from an unreadable reading of a record holding a token) – never a threshold, a
-  level or a sum the client makes up; sorting by a value of the hub is presentation. _Reason:_ that 21 of 61
+  level or a sum the client makes up; sorting by a value of the hub is presentation. *Reason:* that 21 of 61
   subscriptions were full could only be found by counting; the figure a person came for belongs at the top.
 
 **Note on the search text (C4, C5).** Names and titles are sealed content the hub never sees (06-web.md, status
@@ -199,17 +199,17 @@ sign-in. See open decision D-796-4.
 The shared pieces live in `web/src/ui/calm/`. A page is built from them; a page that needs something they lack
 extends the building block, it does not copy it (REVIEW.md "Use what already exists").
 
-| Building block         | What it does                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | Criteria |
-| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| Overview               | the summary figures (at most six) and an overview list of at most ten rows with the link "Show all {n}"                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | C3, C14  |
-| Sub-page shell         | heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address                                                                                                                                                                                                                                                                                                                                                             | C4       |
-| Filter bar             | at most three visible controls, "More filters" with its count, chips of the active filters, "Reset"                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | C5       |
-| Disclosure             | closed by default, keyboard-operable, opened by the address that names it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           | C6       |
-| Time label             | relative time with the exact time on demand (focus and tap), and the log form `HH:MM:SS`                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | C7       |
-| State label            | the word of the catalog for a state code, with its tone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             | C8       |
-| Name with ID on demand | the name, or what the thing is in words, and the copy control of the ID – the shared copy control (`CopyButton`: a labelled button for a code, a command, a link or the user ID, a compact icon beside a name). Four screens this change does not convert still copy with code of their own; the package of each moves it to `CopyButton`: `web/src/ui/screens/members/InviteSection.tsx` (WP-3), `web/src/ui/settings/sections/passkeys/AccountCode.tsx` and `web/src/ui/settings/sections/github/ConnectFlow.tsx` (WP-5), `web/src/ui/screens/invite/RecoveryCodeStep.tsx` (WP-7) | C9       |
-| Responsive table       | column priorities, stacked rows below `md`, no sideways scrolling                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | C12      |
-| Action group           | harmless actions together, destructive ones in a separated group at the end, in the danger tone                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | C13      |
+| Building block | What it does | Criteria |
+|---|---|---|
+| Overview | the summary figures (at most six) and an overview list of at most ten rows with the link "Show all {n}" | C3, C14 |
+| Sub-page shell | heading, back link, search, sort and the filter bar around the shared `WindowedList` – or around a body of the page's own where the full list is not one flat list of rows –; reads and writes its state in the address | C4 |
+| Filter bar | at most three visible controls, "More filters" with its count, chips of the active filters, "Reset" | C5 |
+| Disclosure | closed by default, keyboard-operable, opened by the address that names it | C6 |
+| Time label | relative time with the exact time on demand (focus and tap), and the log form `HH:MM:SS` | C7 |
+| State label | the word of the catalog for a state code, with its tone | C8 |
+| Name with ID on demand | the name, or what the thing is in words, and the copy control of the ID – the shared copy control (`CopyButton`: a labelled button for a code, a command, a link or the user ID, a compact icon beside a name). Four screens this change does not convert still copy with code of their own; the package of each moves it to `CopyButton`: `web/src/ui/screens/members/InviteSection.tsx` (WP-3), `web/src/ui/settings/sections/passkeys/AccountCode.tsx` and `web/src/ui/settings/sections/github/ConnectFlow.tsx` (WP-5), `web/src/ui/screens/invite/RecoveryCodeStep.tsx` (WP-7) | C9 |
+| Responsive table | column priorities, stacked rows below `md`, no sideways scrolling | C12 |
+| Action group | harmless actions together, destructive ones in a separated group at the end, in the danger tone | C13 |
 
 They use the design of 06-web.md §12.3a as it is and the accessibility rules of §12.1 and §12.3 (touch targets of
 44 × 44 px, no hover-only function, visible focus).
@@ -231,24 +231,24 @@ blocks and pages.
 
 ### 5. The pages converted here
 
-| Route                   | Before (measured)                                                                                                                                              | After                                                                                                                                                                                                                                                                                                    |
-| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `/subscriptions/usage`  | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures the hub's answer gives (subscriptions, in use, unused; no "full" count, which the hub does not deliver: C14), then the fullest ten with who filled them; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
-| `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all                                                                  | a summary by state (the subscriptions per status), the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart                                                                                                         |
-| `/subscriptions`        | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label                                                      | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login. Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line                                  |
-| `/platform/fleet`       | 68 screens, no control, raw states, IDs between names                                                                                                          | one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control                                                                                                                                     |
+| Route | Before (measured) | After |
+|---|---|---|
+| `/subscriptions/usage` | 52 screens; every subscription with its sessions open; tables wider than their frame; unused subscriptions first; the rest of a session list only by a command | the figures the hub's answer gives (subscriptions, in use, unused; no "full" count, which the hub does not deliver: C14), then the fullest ten with who filled them; the full list and the sessions of a subscription on sub-pages; each breakdown behind a disclosure; a control instead of the command |
+| `/subscriptions/manage` | 19 screens, 380 buttons, no search, "Remove" beside the harmless actions, one heading for all | a summary by state (the subscriptions per status), the ten that need attention first, the full list on a sub-page with search and filters; one action group per subscription with "Remove" apart |
+| `/subscriptions` | the subscriptions below two charts and a table; decimal point in percentages; six periods without a label | usable or not and what is left first; charts and formulas behind a disclosure; `?login=` still opens the login. Amended 2026-12-11 (section 8): the figures, then the two charts open, then only the subscriptions that need an action, the list closed behind one line |
+| `/platform/fleet` | 68 screens, no control, raw states, IDs between names | one row per device with its state in words, its number of VMs, its notice and CPU and memory as bars; the VMs of a device on a sub-page; IDs behind the copy control |
 
 The routes of their sub-pages follow `<landing>/<name>`; the change that builds a sub-page names it and adds it to
 06-web.md §2.4, to the hub's list of web routes and to `web/tests/ui/one-place.test.tsx`. The sub-pages built here:
 
-| Landing page            | Sub-page                             | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| ----------------------- | ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `/subscriptions`        | `/subscriptions/all`                 | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total; the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared |
-| `/subscriptions/usage`  | `/subscriptions/usage/all`           | the full list of the subscriptions of the period (search, order, filters)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
-| `/subscriptions/usage`  | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `/subscriptions/manage` | `/subscriptions/manage/all`          | the full list of the user's subscriptions (search, order, filters by use and state)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
-| `/platform/fleet`       | `/platform/fleet/all`                | the full list of the devices (search, order, filters by state, kind and "needs attention")                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
-| `/platform/fleet`       | `/platform/fleet/:device`            | one device: its values and its VMs in the hub's six groups, closed unless they need attention, with a search and a filter by state; each group a windowed list                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| Landing page | Sub-page | What it is |
+|---|---|---|
+| `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total; the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared |
+| `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters) |
+| `/subscriptions/usage` | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request |
+| `/subscriptions/manage` | `/subscriptions/manage/all` | the full list of the user's subscriptions (search, order, filters by use and state) |
+| `/platform/fleet` | `/platform/fleet/all` | the full list of the devices (search, order, filters by state, kind and "needs attention") |
+| `/platform/fleet` | `/platform/fleet/:device` | one device: its values and its VMs in the hub's six groups, closed unless they need attention, with a search and a filter by state; each group a windowed list |
 
 The period of "Who used how much" stands in the address of all its pages (`?period=`, a chosen span as
 `&from=&to=`), so the sub-pages show the period of the page they were opened from. A sub-page whose list belongs to
@@ -261,16 +261,16 @@ Every route of the web client this change does not convert is listed in
 [calm-pages-work-packages.md](../calm-pages-work-packages.md) with its measured defects, its target layout and its
 work package:
 
-| Package | Routes                                                                                                                                                                            |
-| ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| WP-1    | the task pages `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`, on top of the task dashboard in the "DFX Work" design (pull request #704)                                             |
-| WP-2    | a task with all its tabs `/o/:org/t/:task`, a session `/o/:org/s/:session`, the start tree of the sessions `/o/:org/starts` (ADR-715, which came with `develop` after the review) |
-| WP-3    | the organization: members, workgroups, devices, GitHub accounts, credit and usage, workgroup settings, skills `/o/:org/skills`                                                    |
-| WP-4    | monitoring, its entries without a device, audit                                                                                                                                   |
-| WP-5    | account, preferences, connections, model access, platform invitations                                                                                                             |
-| WP-6    | notifications, orchestrator, community, pull requests, whiteboards, support                                                                                                       |
-| WP-7    | the public pages `/`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/security`, not found                                                                                 |
-| WP-8    | the language pass over all catalogs (C10 everywhere)                                                                                                                              |
+| Package | Routes |
+|---|---|
+| WP-1 | the task pages `/o/:org`, `/o/:org/tasks`, `/o/:org/w/:wg`, on top of the task dashboard in the "DFX Work" design (pull request #704) |
+| WP-2 | a task with all its tabs `/o/:org/t/:task`, a session `/o/:org/s/:session`, the start tree of the sessions `/o/:org/starts` (ADR-715, which came with `develop` after the review) |
+| WP-3 | the organization: members, workgroups, devices, GitHub accounts, credit and usage, workgroup settings, skills `/o/:org/skills` |
+| WP-4 | monitoring, its entries without a device, audit |
+| WP-5 | account, preferences, connections, model access, platform invitations |
+| WP-6 | notifications, orchestrator, community, pull requests, whiteboards, support |
+| WP-7 | the public pages `/`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/security`, not found |
+| WP-8 | the language pass over all catalogs (C10 everywhere) |
 
 The packages share no file except the four append-or-remove files of section 10 of the work-package document, and
 they can run in parallel once this change is merged. Until a package is merged its routes
@@ -301,14 +301,14 @@ screens this change does not convert. That is planned, not forgotten: each work 
 its own screens with the tests that assert the old form, and its routes stay on the allow-list of the guard until it
 has. [calm-pages-work-packages.md](../calm-pages-work-packages.md) section 10 names every file and its package:
 
-| Code                                                                                                                                  | Amended by                                                                                                       |
-| ------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `web/src/core/i18n/format.ts`: the function for the log form `HH:MM:SS` beside `formatEventTime`                                      | added once by WP-2 unless the time label of `web/src/ui/calm/` already brought it; every other package reuses it |
-| `web/src/ui/task-tabs/chat/EventTime.tsx` and the other times of a task and a session; `e2e/platform/specs/e2e-29-smartphone.spec.ts` | WP-2                                                                                                             |
-| `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx`                                  | WP-4                                                                                                             |
-| `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx`                                                                 | WP-6                                                                                                             |
-| the times of the other screens (task lists, organization, account, invitations, notifications, public pages)                          | the package of each screen, WP-1, WP-3, WP-5, WP-6, WP-7                                                         |
-| `formatEventTime` itself and its unit tests                                                                                           | removed by WP-8 once no call site is left                                                                        |
+| Code | Amended by |
+|---|---|
+| `web/src/core/i18n/format.ts`: the function for the log form `HH:MM:SS` beside `formatEventTime` | added once by WP-2 unless the time label of `web/src/ui/calm/` already brought it; every other package reuses it |
+| `web/src/ui/task-tabs/chat/EventTime.tsx` and the other times of a task and a session; `e2e/platform/specs/e2e-29-smartphone.spec.ts` | WP-2 |
+| `web/src/ui/screens/audit/AuditView.tsx`, `web/e2e/audit.spec.ts`, `web/src/ui/charts/DataTable.tsx` | WP-4 |
+| `web/src/ui/whiteboard/Time.tsx`, `web/src/ui/whiteboard/History.tsx` | WP-6 |
+| the times of the other screens (task lists, organization, account, invitations, notifications, public pages) | the package of each screen, WP-1, WP-3, WP-5, WP-6, WP-7 |
+| `formatEventTime` itself and its unit tests | removed by WP-8 once no call site is left |
 
 The time formats of the protocols (header times with milliseconds, `agent-request-v1` in whole seconds,
 [04-crypto.md](../spec/04-crypto.md) §1) are not times for people and do not change.
