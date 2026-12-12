@@ -215,8 +215,9 @@ run:
     requests `monitor.mute` (§8): only the session can turn a key into its digest. `agent-platform monitor list` and
     `task show` give the monitor's state without waking it, so "status #1249?" needs no wake.
   - The orchestrator gains **no working permission**. The one route it gets is pause/resume, and it is an
-    orchestration write like stopping a session. It joins `ORCHESTRATION_WRITES`. The notices are prompts of the
-    platform, not instructions of a person. ADR-706 §8 (no send tool, no added permission) holds.
+    orchestration write like stopping a session. It joins `ORCHESTRATION_WRITES`, and the hub admits only `paused`
+    from the orchestrator's agent on it (any other field is `403 forbidden` with the reason `paused_only`). The
+    notices are prompts of the platform, not instructions of a person. ADR-706 §8 (no send tool, no added permission) holds.
 
 ### 8. Operations and routes
 
@@ -284,6 +285,11 @@ A session of a monitor:
 
 Until P2 the mode is offered only on hubs configured for tests. A monitor there records its settings and shows
 `running` without a check version, and the hub orders no run.
+
+P3 is split: P3a (the tool commands `monitor list|show`, `task pause|resume`, `task create --monitor`, the hosted
+orchestrator's pause and resume through `PUT /v1/tasks/{task}/monitor` and the guide's routing of monitor questions)
+needs P1 and P2 and is merged after P2; the orchestrator notices of P3 (`hub.monitor_notice` and its delivery) are
+built with P2.
 
 ## Migration of the two existing monitors
 

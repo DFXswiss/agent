@@ -32,6 +32,7 @@ from agent_platform import (
     mainagents,
     membership,
     modelaccess,
+    monitors,
     names,
     orgname,
     orgs,
@@ -466,9 +467,15 @@ def _task_list(account: Account, args: argparse.Namespace, query: tasks.ListQuer
 def cmd_task_create(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
-    answer (`tasks.existing_task`)."""
+    answer (`tasks.existing_task`). `--monitor [INTERVAL]` is `--mode monitor`, and its interval, checked before
+    anything is sent, is set once the task exists (`monitors.set_interval`, ADR-940 section 1)."""
+    modes = args.mode
+    interval = None
+    if args.monitor is not None:
+        modes = monitors.with_monitor(args.mode)
+        interval = monitors.interval_seconds(args.monitor) if args.monitor else None
     try:
-        return tasks.task_create(
+        created = tasks.task_create(
             account,
             args.wg,
             text_argument(args, context),
@@ -476,13 +483,14 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
             args.vm,
             auto=args.auto,
             github_identity=args.github_identity,
-            modes=automerge.with_auto_merge(args.mode, args.auto_merge),
+            modes=automerge.with_auto_merge(modes, args.auto_merge),
             task=args.id,
             model_id=args.model,
             blobs=tasks.attached(account, args.attach) if args.attach else None,
         )
     except PlatformError as error:
-        return _created_before(account, args, error)
+        created = _created_before(account, args, error)
+    return created if interval is None else monitors.set_interval(account, created, interval)
 
 
 def _created_before(account: Account, args: argparse.Namespace, error: PlatformError) -> dict[str, Any]:
@@ -809,6 +817,14 @@ def _task_commands(tree: Tree) -> None:
         action="store_true",
         help="short for --mode auto_merge: the platform merges the task's pull requests once every condition holds"
         " (only when your user asks for it; never into staging or main, never a protected path)",
+    )
+    sub.add_argument(
+        "--monitor",
+        nargs="?",
+        const="",
+        metavar="INTERVAL",
+        help="the task is a monitor (= --mode monitor, ADR-940); INTERVAL sets how often its check runs: seconds or"
+        " 90s, 5m, 1h (60 s to 24 h; default the platform's 3 min)",
     )
     sub.add_argument("--model", help=MODEL_HELP)
     sub.add_argument(

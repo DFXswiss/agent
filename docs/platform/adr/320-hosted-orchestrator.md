@@ -149,6 +149,7 @@ tool, no web search). [KONZEPT.md](../KONZEPT.md) stays unchanged.
 | stop or interrupt a session | `session stop`, `session interrupt` | `POST /v1/sessions/{session}/control` |
 | close a task | `task close` | `POST /v1/tasks/{task}/close` |
 | the working modes of a task (KOR-75; a field of the tasks it captures, rule [E-49](../KONZEPT.md#e-49): its person switches them in the web) | `modes list`, `task mode on\|off`, the connector tool `set_task_mode` | `GET /v1/modes`, `PUT` and `DELETE /v1/tasks/{task}/modes/{mode}` |
+| a monitor's state; pause and resume a monitor ([ADR-940](940-monitor-mode.md) §7, added 2026-12-11: an orchestration write like stopping a session; questions and instructions to a monitor are `task prompt`) | `monitor list`, `monitor show`, `task pause\|resume` | `GET /v1/monitors`, `GET` and `PUT /v1/tasks/{task}/monitor` (only `paused`: `403 forbidden` `paused_only` for any other field) |
 | ask the user | in its own chat (no operation; mirrored to the user's linked Telegram chats, ADR-706) | – |
 | attach a file it received (a picture or file sent over Telegram, or an attachment of a prompt its user reads) to a task it creates or prompts ([ADR-908](908-telegram-pictures-and-files-as-attachments.md); never a file of its VM: `--file` is refused in a session) | `task create --attach`, `task prompt --attach`; the guest's own `telegram-prompt --session` for a Telegram file | `PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`, `POST /v1/workgroups/{wg}/attachments/{object}/commit` |
 

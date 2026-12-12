@@ -671,6 +671,43 @@ agent-platform task mode off --task <task_id> --mode <mode>       # off at once 
 `task.mode` with a quote of the person's instruction switches a mode on. Modes have no settings yet. In a chat program
 the tool `set_task_mode` (`task_id`, `mode`, `on`) does the same as `task mode on|off`.
 
+**Monitors** (the working mode `monitor`, ADR-940): a task that watches something. Its session writes a check script
+once; the platform runs it on its own schedule without a model and wakes the session only for a new, changed or
+cleared hit. The session then reports, ending with `result: ❗ …` when your user has to act.
+
+```sh
+agent-platform task create --wg <wg_id> --text - --monitor 5m  < prompt.txt   # = --mode monitor, check every 5 min
+agent-platform monitor list                     # every monitor you read: one line each (state, interval, open hits);
+                                                # at most 100, a cut list says so (truncated true, a last line)
+agent-platform monitor show --task <task_id>    # one monitor and one line per open hit; a read, it wakes nothing
+agent-platform task pause --task <task_id>      # no run and no wake until resumed; open hits stay open
+agent-platform task resume --task <task_id>     # the next run is ordered at once
+```
+
+`--monitor` without an interval keeps the platform's (3 min); an interval is seconds or `90s`, `5m`, `1h`, from 60 s to
+24 h, checked before the task is created (`interval_invalid`). The interval is set once the task exists: when that
+fails, the error names the task (`task_id`, `created: true`), so never create it again. The line of a monitor reads
+`<task_id>  <state> (<reason>)  every <n>s  check v<n>  last ok <time>  open hits <n>  wakes <n>/<cap> per hour`; the
+states are `running`, `degraded` (a run failed), `stale` (no successful run for three intervals), `paused` (reason
+`person`, `wake_cap` or `cost_cap`) and `off`. A hit is shown by its digest only: the platform never sees what the check
+found. Ask the monitor itself what a hit means, and to acknowledge or mute it, with `task prompt` - only its session
+can. A task that never was a monitor is `not_found` with `monitor_or_task`; a monitor whose mode is off takes no pause
+(`monitor_off`).
+
+**Hosted orchestrator: questions about a monitor (ADR-940 §7).** A text of your user (also over Telegram) that is about
+a monitor is routed with these commands, never with a new task:
+
+- its status ("status #1249?", "läuft der Monitor?"): `monitor show --task <task_id>` or `monitor list`, answered from
+  the line - this wakes nothing;
+- a question or an instruction to it ("why did 147851 hang?", "also watch X", "mute that", "acknowledge the hit"):
+  `task prompt --task <task_id>` with your user's words; the monitor's session answers, and mutes or acknowledges a
+  hit itself (only it can name a hit);
+- pause or resume: `task pause --task <task_id>`, `task resume --task <task_id>`; that is all you change of a monitor -
+  its interval and bounds are no setting of yours (`paused_only`).
+
+The monitor's answer comes back as its next turn: read it with `task show --task <task_id>` (or `task wait`) and pass it
+on in your own chat, which reaches your user's Telegram as well.
+
 A session's agent acts as the agent of its task, whoever instructs it (a prompt of any writer, text typed into its
 window, a continuation of the platform): its GitHub steps act with the task's identities - a company account enabled for
 the workgroup, the operator's account, and the task owner's own GitHub connection only in the workgroups the owner

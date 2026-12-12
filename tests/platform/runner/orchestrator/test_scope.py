@@ -1,7 +1,7 @@
 """U-RUN-orchestrator (ADR-320 section 3, the owner's decision of 2026-12-01): the relay forwards for a session with the
 rights profile `orchestrator` only reads, the agent's own routes and the orchestration writes - capture a task, prompt
-it, withdraw a waiting prompt, close it, stop or interrupt a session, switch its working modes (E-49); every other
-write is refused before the hub."""
+it, withdraw a waiting prompt, close it, stop or interrupt a session, switch its working modes (E-49), pause or resume
+a monitor (ADR-940 section 7); every other write is refused before the hub."""
 
 from __future__ import annotations
 
@@ -23,6 +23,9 @@ EVENT = "01a22cdd-9c7d-774b-b550-7da7c7bb9bee"
         ("POST", f"/v1/sessions/{EVENT}/control"),
         ("PUT", f"/v1/tasks/{TASK}/modes/a38"),
         ("DELETE", f"/v1/tasks/{TASK}/modes/merge_lane"),
+        ("PUT", f"/v1/tasks/{TASK}/monitor"),  # pause and resume a monitor (ADR-940 section 7)
+        ("GET", f"/v1/tasks/{TASK}/monitor"),
+        ("GET", "/v1/monitors"),
         ("GET", "/v1/modes"),
         ("GET", f"/v1/tasks/{TASK}?after=3"),
         ("GET", "/v1/orgs/x/log"),
@@ -50,6 +53,9 @@ def test_the_orchestration_routes_are_forwarded(method: str, target: str) -> Non
         ("PUT", f"/v1/tasks/{TASK}/modes/Bad"),  # not a mode name
         ("PUT", f"/v1/tasks/{TASK}/modes/a38/driver"),
         ("POST", f"/v1/tasks/{TASK}/modes/a38"),
+        ("PUT", "/v1/tasks/x/monitor"),  # not an ID
+        ("PUT", f"/v1/tasks/{TASK}/monitor/runs/{EVENT}"),  # the device's own report
+        ("DELETE", f"/v1/tasks/{TASK}/monitor"),
     ],
 )
 def test_every_other_write_of_the_orchestrator_is_refused(method: str, target: str) -> None:
