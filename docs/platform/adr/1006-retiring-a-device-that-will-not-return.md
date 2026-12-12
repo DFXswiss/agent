@@ -214,12 +214,15 @@ Effects (same transaction, in this order):
    <reason>, updated_at = GREATEST(updated_at, <hub clock>) WHERE id = <device>`. The pause columns stay as they are.
 2. `UPDATE hub.vm SET state = 'deleted', state_at = <hub clock> WHERE device_id = <device> AND state <> 'deleted'`;
    the number of rows is `vms`.
-3. `UPDATE hub.device_request SET state = 'failed' WHERE device_id = <device> AND state IN ('pending',
-   'delivered')`; the number is `requests`.
+3. The device's open requests (`pending`, `delivered`) locked `FOR UPDATE` and set `failed`
+   (`agent_hub.requests.store.fail_device`, without their audit rows yet); their number is `requests`.
 4. The revocation statement of the DFX keys as it is (`agent_hub.models.dfx._REVOKE`, run through
    `models.dfx.revoke`, which `models.dfx.plan` also uses as its first step); `dfx_keys` is the number of returned
    rows that name this device.
-5. The audit row `device.retire` (C8).
+5. The audit rows, last (the lock order of check 5): `device.retire` (C8), then one `device_request.failed` per failed
+   request (`requests.store.audit_state`; actor the hub, detail `{kind, error_code: "device_not_assigned"}`, the form
+   the job `requests.expire` writes for a device that is no longer eligible, `requests.store.fail_ineligible`): every
+   transition of a request is audited. A failed request sends nothing else, as there; its user reads the state.
 
 After the commit (a failure here is logged and never turns the stored retirement into an error):
 
@@ -485,6 +488,8 @@ Reused:
 - The lock order of the writers of a device row: the connect (`src/agent_hub/stream/presence.py:134`), the pause
   (`src/agent_hub/platform/pause.py:59`) and a device request's change (`src/agent_hub/requests/store.py:209`) lock
   their rows first and the audit lock last; the retirement does the same (C2 step 5).
+- The audit of a request transition: the form of `fail_ineligible` (`src/agent_hub/requests/store.py:288`, actor the
+  hub, error code `device_not_assigned` at `:300`) for the requests a retirement fails.
 - The state `removed` and its refusal: `REVOKED_STATES` (`src/agent_hub/device/keys.py:34`), used by
   `resolve_device` (`src/agent_hub/device/keys.py:42`) for `401 key_revoked`.
 - The device-failure sweep: `failed_devices` (`src/agent_hub/failover/sweep.py:94`), `end` (`:169`),
@@ -516,10 +521,15 @@ Added, each because nothing does its job:
 
 - The route `POST /v1/platform/devices/{device}/retire`: `post_device_retire` (`src/agent_hub/platform/routes.py:285`)
   with `RetireRequest` (`:106`), `UUID_PATTERN` (`:67`) and the `reconcile` hints of the revoked DFX keys (`:303`);
-  in `src/agent_hub/platform/retire.py`: `RETIRE` and `ONLINE` (`:62`, `:63`), `Retired` (`:67`), `owed` (`:75`),
-  `_answer` (`:89`), `retire` (`:101`; the device row locked at `:118`, the audit row at `:148`) and `_key_hints`
-  (`:167`) - no element retires a device; the pause only closes it for new sessions. The feature `DEVICE_RETIREMENT`
+  in `src/agent_hub/platform/retire.py`: `RETIRE`, `ONLINE` and `NOT_ELIGIBLE` (`:66`, `:67`, `:68`), `Retired`
+  (`:74`), `owed` (`:82`), `_answer` (`:96`), `retire` (`:108`; the device row locked at `:125`, the requests failed at
+  `:149`, the audit row at `:154` and the rows of the failed requests at `:176`) and `_key_hints` (`:183`) - no
+  element retires a device; the pause only closes it for new sessions. The feature `DEVICE_RETIREMENT`
   (`src/agent_hub/features.py:51`, `src/agent_hub/features.json:12`).
+- The failure of a device's requests in two steps, so that the audit lock comes last: `fail_device`
+  (`src/agent_hub/requests/store.py:216`, locks and fails the open requests) and `audit_state` (`:236`, the audit row
+  of one transition, which `_set_state` at `:209` now calls as well) - `_set_state` writes the row and its audit row
+  at once, which would take the audit lock before the DFX revocation.
 - The three columns (`src/agent_hub/db/migrations/20261212091414_device_retirement.sql:14`) and the trigger
   `device_retired_final` (`:22`, `:34`) - nothing records who retired a device and keeps it retired; the projection
   guards (`src/agent_hub/platform/projection.py:69`, `:97`).

@@ -243,6 +243,29 @@ def test_an_org_device_is_retired_with_its_vms_requests_and_key(watch: Watch, pu
         answered: "answered",
         other_request: "pending",
     }
+    # every transition of a request is audited: one `device_request.failed` per failed request, as the job writes it
+    # for a device that is no longer eligible, after the retirement's own row
+    failed_rows = watch.desk.rows(
+        "SELECT action, actor_kind, actor_id, device_id, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action LIKE 'device_request.%%' OR action = 'device.retire' ORDER BY seq"
+    )
+    assert failed_rows == [
+        failed_rows[0],
+        *(
+            (
+                "device_request.failed",
+                "hub",
+                None,
+                UUID(device),
+                "device_request",
+                request,
+                {"kind": "credential.check", "error_code": "device_not_assigned"},
+            )
+            for request in (pending, delivered)  # in their order of creation
+        ),
+    ]
+    assert failed_rows[0][0] == "device.retire"
+    audit_rows(watch.desk, "device_request.failed")  # each detail fits its contract
     assert watch.desk.rows("SELECT revoked_at, envelope FROM hub.dfx_key WHERE device_id = %s", device) == [
         (watch.now(), None)
     ]

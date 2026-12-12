@@ -22,9 +22,12 @@ scheduler places nothing on a device that is offline or removed.
 
 The effects, in one transaction: the mark (`state = 'removed'`, `retired_at`, `retired_by`, `retire_reason`; the row
 stays, E-66; the trigger of migration `20261212091414_device_retirement` keeps it retired), every live VM row of the
-device `deleted`, every open device request `failed`, the revocation of the DFX keys (`agent_hub.models.dfx.revoke`,
-the first step of `models.dfx.plan`; it revokes every key whose device no longer serves) and the audit row
-`device.retire {kind, state_before, vms, requests, dfx_keys}` (`org_id` the owning org of an org device). The route
+device `deleted`, every open device request `failed` (`agent_hub.requests.store.fail_device`), the revocation of the
+DFX keys (`agent_hub.models.dfx.revoke`, the first step of `models.dfx.plan`; it revokes every key whose device no
+longer serves) and, last, the audit rows: `device.retire {kind, state_before, vms, requests, dfx_keys}` (`org_id` the
+owning org of an org device) and one `device_request.failed {kind, error_code: "device_not_assigned"}` per failed
+request (actor the hub, as `requests.store.fail_ineligible` writes it; a failed request sends nothing else there
+either, its user reads the state). The route
 sends after the commit the hint `decertified` to the device, the hint `reconcile` to every device whose DFX key was
 revoked and, when one was, to the elected issuer (`Retired.key_hints`, what the job `models.dfx_keys` sends after its
 pass, so the issuer deletes the provider key at once), and the signal `device.retired` (`agent_hub.scheduler.signals`:
@@ -55,12 +58,16 @@ from agent_hub.models import dfx
 from agent_hub.platform import log as platform_log
 from agent_hub.platform.fleet import is_admin
 from agent_hub.platform.pause import OPERATOR_ROLES
+from agent_hub.requests import store as requests_store
 from agent_hub.scheduler.load import online_after
 from agent_hub.workgroups.read import retirement_json
 
 Connection = psycopg.Connection[Any]
 RETIRE = "device.retire"
 ONLINE = "device_online"
+NOT_ELIGIBLE = "device_not_assigned"
+"""The error code of a failed device request whose device no longer serves its user: the code of
+`agent_hub.requests.store.fail_ineligible`, which the job would write for a retired device as well."""
 
 
 @dataclass(frozen=True)
@@ -139,12 +146,11 @@ def retire(
     vms = connection.execute(
         "UPDATE hub.vm SET state = 'deleted', state_at = %s WHERE device_id = %s AND state <> 'deleted'", (now, device)
     ).rowcount
-    requests = connection.execute(
-        "UPDATE hub.device_request SET state = 'failed' WHERE device_id = %s AND state IN ('pending', 'delivered')",
-        (device,),
-    ).rowcount
+    failed = requests_store.fail_device(connection, device)
     revoked = dfx.revoke(connection, now)
     dfx_keys = revoked.count(device)
+    # the audit rows last (the lock order): the retirement, then one `device_request.failed` per request, in the form
+    # the job `requests.expire` writes for a device that is no longer eligible (`requests.store.fail_ineligible`)
     append_audit(
         connection,
         AuditRow(
@@ -157,9 +163,19 @@ def retire(
             device_id=device,
             target_kind="device",
             target_id=str(device),
-            detail={"kind": kind, "state_before": state_before, "vms": vms, "requests": requests, "dfx_keys": dfx_keys},
+            detail={
+                "kind": kind,
+                "state_before": state_before,
+                "vms": vms,
+                "requests": len(failed),
+                "dfx_keys": dfx_keys,
+            },
         ),
     )
+    for request in failed:
+        requests_store.audit_state(
+            connection, request, requests_store.FAILED, now=now, actor=requests_store.HUB, error_code=NOT_ELIGIBLE
+        )
     answer = _answer(connection, root, device, True, (kind, owner_org, now, user, reason))
     return Retired(answer, _key_hints(connection, revoked, now, online_seconds))
 
