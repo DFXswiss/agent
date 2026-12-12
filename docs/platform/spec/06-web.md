@@ -2767,7 +2767,11 @@ task by its number and, where the caller reads it, its title.
   Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
   `recorded_since` has nothing spread) one quiet line says "Before <time> the course is spread evenly over each
   session's lifetime"; `recorded_since` and `egress_through` may be null (no line then). Every time of the page is
-  written as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`), in the answer's time zone.
+  in the answer's `time_zone`: the times of the lines and of the rates (the spread line, "valid from" of a market
+  price, the egress line) as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`, "12/08/2026,
+  05:30"); the time labels of the course chart (tooltip and data table) with the chart's own `Intl.DateTimeFormat` of
+  the locale - `dateStyle: 'medium'` per day bucket ("Dec 10, 2026"), with `timeStyle: 'short'` per hour bucket ("Dec
+  10, 2026, 5:30 AM") - because no helper of `web/src/core` writes a bucket's date alone in a given zone.
 - **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), compact:
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link). From

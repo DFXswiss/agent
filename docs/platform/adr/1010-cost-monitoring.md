@@ -209,7 +209,7 @@ behind the switch: it only adds rows, and a period switched on later must alread
   [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
   The overview shows five rows per list (calm page height, C2), the period as radio buttons, the formulas in the
   shared `Explain` sheet, "Charged without a task" once under the real figure, and a task the caller does not read as
-  "Task N · not readable for you". Every full list orders by the hub's sort parameters, searches the rows it holds
+  "Task #N · not readable for you". Every full list orders by the hub's sort parameters, searches the rows it holds
   (`#q=`), takes "Show all {n}" and its cut from the hub (`people_more`, `tasks_more`, `models_count`, `limits`,
   `*_truncated`).
 - Agent tool: `agent-platform costs overview --org <org> [--period today|7d|30d|range] [--from] [--to] [--bucket

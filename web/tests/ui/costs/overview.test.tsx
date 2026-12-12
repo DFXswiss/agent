@@ -254,6 +254,39 @@ describe('the overview of the costs', () => {
     expect(screen.getByTestId('costs.course.computed.info.text')).toHaveTextContent('market prices');
   });
 
+  it("writes every time in the answer's time zone, not in UTC", async () => {
+    // Asia/Kolkata is UTC+05:30: each time of the page stands half an hour past its UTC hour
+    const body = overview();
+    open(OPEN, () => ({
+      ...body,
+      time_zone: 'Asia/Kolkata',
+      bucket: 'hour',
+      series: { ...body.series, buckets: ['2026-12-09T18:30:00.000Z', '2026-12-10T00:00:00.000Z'] },
+    }));
+    await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
+    const normal = (value: string | null) => value!.replace(/\s+/g, ' ');
+    expect(normal(text('costs.spread'))).toBe(
+      "Before 12/08/2026, 05:30 the course is spread evenly over each session's lifetime.",
+    );
+    fireEvent.click(screen.getByTestId('costs.computed.info'));
+    const computed = screen.getByTestId('costs.computed.info.text');
+    expect(normal(within(computed).getAllByTestId('costs.rates.price')[0]!.textContent)).toBe(
+      'vCPU: 0.0400 USD per vCPU hour, valid from 12/01/2026, 05:30 – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
+    );
+    expect(normal(within(computed).getByTestId('costs.egress-through').textContent)).toBe(
+      'Network egress after 12/11/2026, 23:30 is not in the figures yet.',
+    );
+    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
+    // the course's time labels: the buckets of the hub in the answer's zone (midnight and 05:30 of 10 December)
+    const chart = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart')[0]!;
+    fireEvent.click(within(chart).getByTestId('monitoring.chart.table-toggle'));
+    const times = within(chart)
+      .getAllByTestId('monitoring.chart.table.row')
+      .map((row) => normal(row.querySelector('th')!.textContent))
+      .sort();
+    expect(times).toEqual(['Dec 10, 2026, 12:00 AM', 'Dec 10, 2026, 5:30 AM']);
+  });
+
   it('draws hours when the hub sums hours, and names no rate the span has none of', async () => {
     open(OPEN, () => ({ ...overview(), bucket: 'hour', rates: {}, egress_through: null }));
     await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));

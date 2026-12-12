@@ -174,14 +174,17 @@ export function PersonRow({ item }: RowProps<PersonItem>) {
   );
 }
 
+/** Whether `value` is a task state the task list has a word for (`TASK_STATES`). */
+const isTaskState = (value: string | null): value is (typeof TASK_STATES)[number] =>
+  (TASK_STATES as readonly (string | null)[]).includes(value);
+
 /** One task: its name (and on a person's page its state where the caller reads it), its responsible person on the
  *  lists of every task, and its amounts. */
 export function TaskRow({ item }: RowProps<TaskItem>) {
   const { t } = useI18n();
   const { task } = item;
   // a state this client has no word for is left out
-  const state =
-    'state' in task && (TASK_STATES as readonly string[]).includes(task.state ?? '') ? (task.state ?? null) : null;
+  const state = 'state' in task && isTaskState(task.state) ? task.state : null;
   return (
     // one line where there is room, else the task with its person and the figures on a line each
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.task.row">
