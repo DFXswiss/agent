@@ -67,7 +67,7 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 | `provider_family` | `claude`, `openrouter`, `openai`, `google` |
 | `access_kind` | `subscription`, `api_key`, `platform` |
 | Credential kinds | `openai_api_key`, `openai_subscription`, `google_api_key`, `google_subscription` |
-| Failure reason | `combination_unavailable` with `detail` one of `relay`, `device_runtime`, `credential`, `feature_off` |
+| Failure reason | `combination_unavailable` with `detail` one of `device_runtime`, `credential`, `relay`, `feature_off`, `subagents`, `profile`, `restore` (the last three: section 13) |
 | Conflict | `409 combination_fixed` |
 
 **The allowed combinations** are one table, `agent_hub.agents.combinations`, the single source for the hub, the API,
@@ -187,12 +187,13 @@ Every other triple is refused (`400 request_invalid`).
 - **Order of landing:** #1028 and #1029 first (in either order), then #1030, then #1027. This pull request builds on
   the relay of #1030 and merges after it.
 - **The new families plug into the relay's interface per family**, section 3a of
-  [ADR-538](538-a-runner-is-only-hardware.md) as #1030 adds it ("The interface for further families"; read at
-  #1030 head `22b0e58d`). There a family is one entry of the relay's registry
-  (`agent_runner.central.relay.families.FAMILIES`) with exactly one *wire* (the HTTP protocol between the program and
-  the provider, `agent_runner.central.relay.wires`) and, per access kind, an *injection* (credential kind, upstream
-  setting, headers). Grant check, order, credential resolution, streaming and reporting are the relay's and the same
-  for every family. #1030 reserves the rows this decision builds against:
+  [ADR-538](538-a-runner-is-only-hardware.md) as #1030 added it ("The interface for further families"). There a
+  family is one entry of the relay's registry (`agent_runner.relay.families.FAMILIES`) with exactly one *wire* (the
+  HTTP protocol between the program and the provider, `agent_runner.relay.wires`) and, per access kind, an *injection*
+  (credential kind, upstream setting, headers). Grant check, order, credential resolution, streaming and reporting are
+  the relay's and the same for every family. The entries and wires of the two new families are
+  `agent_runner.relay.program_families`, which registers them in `agent_runner.relay.families`. #1030 reserved the
+  rows this decision builds against:
   - `openai`: wire `openai-responses`, route `POST /v1/responses`; `api_key` → `openai_api_key` → `Authorization:
     Bearer <key>`, upstream `MODEL_UPSTREAM_OPENAI`; `subscription` → `openai_subscription` → `Authorization: Bearer
     <access token>` plus the account header the record names, upstream `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`;
@@ -201,7 +202,8 @@ Every other triple is refused (`400 request_invalid`).
     `MODEL_UPSTREAM_GOOGLE`; `subscription` → `google_subscription` → `Authorization: Bearer <access token>` and the
     project the record names, upstream `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`.
 
-  This pull request adds the two registry entries, the two wire modules and the guest gateway's routes for them; it
+  This pull request adds the two registry entries and their wires (`agent_runner.relay.program_families`, for the
+  API keys; the subscription rows stay reserved until the owner decides) and the guest gateway's routes for them; it
   changes neither the relay's design, the grant nor the protocol of ADR-538 §3a. The guest's gateway reaches the relay
   at `<relay>/<wire>` with the session grant, so the program inside the VM is pointed at the gateway (section 9) and
   never holds a provider credential. The renewal of a short-lived subscription token is the central executor's
