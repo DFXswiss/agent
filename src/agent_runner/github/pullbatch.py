@@ -25,13 +25,14 @@ is running; the query failed (any GitHub failure, a refusal of the budget schedu
 form); GitHub answered the repository or a pull request with an error or `null` (not found, not accessible to the
 token); or a branch is not the base or head branch of a wanted pull request of the repository.
 
-**`mergeable` while GitHub computes it** (ADR-1052 section 3). After a move of the base GitHub has not computed `mergeable` of the
-open pull requests yet (`UNKNOWN`); the query has started it. A caller that reads `mergeable` (`settled`) - the
-conflict watch - then gets it as a REST read would: the round asks the query again for the repository's open pull
-requests whose `mergeable` is unknown after 1 s and after another 2 s (`REREAD_DELAYS`, once per repository and key
-for every caller, `Batch.settle`), and passes on an answer that is still unknown after that as `null`, as REST does
-after its third read. Before, each such pull request was read again with REST, up to three counted `core` requests per
-pull request and move of the base. A failure of such a query leaves those pull requests to REST.
+**`mergeable` while GitHub computes it** (ADR-1052 section 3). After a move of the base GitHub has not computed
+`mergeable` of the open pull requests yet (`UNKNOWN`); the query has started it. A caller that reads `mergeable`
+(`settled`) - the conflict watch - then gets it as a REST read would: the round asks the query again for the
+repository's open pull requests whose `mergeable` is unknown after each of the delays its caller reads again after
+(`pulls.REREAD_DELAYS`: 1 s and another 2 s; once per repository and key for every caller, `Batch.settle`), and passes
+on an answer that is still unknown after that as `null`, as REST does after its third read. Before, each such pull
+request was read again with REST, up to three counted `core` requests per pull request and move of the base. A failure
+of such a query leaves those pull requests to REST.
 """
 
 from __future__ import annotations
@@ -49,9 +50,6 @@ from agent_runner.github import gitobj
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.operations.rules import branch_valid
 
-REREAD_DELAYS = (1.0, 2.0)
-"""Seconds before the query asks again for the open pull requests whose `mergeable` GitHub had not settled (as
-`pulls.REREAD_DELAYS` reads such a pull request again with REST)."""
 MAX_PULLS = 50
 """Pull requests per query; a repository with more wanted ones gets one query per `MAX_PULLS`."""
 NAME = "BackgroundPulls"
@@ -85,8 +83,8 @@ class Facts:
     settled: dict[int, bool] = field(default_factory=dict)
     refs: dict[str, str] = field(default_factory=dict)
     asked: bool = False
-    """The query asked again after `REREAD_DELAYS` for the pull requests GitHub had not settled (`Batch.settle`):
-    what is still unknown is passed on as `null`, as REST does after its last read."""
+    """The query asked again for the pull requests GitHub had not settled (`Batch.settle`): what is still unknown is
+    passed on as `null`, as REST does after its last read."""
 
 
 def _oid(value: object) -> str | None:
@@ -212,10 +210,10 @@ class Batch:
                     found.refs.setdefault(ref, oid)
         return True
 
-    async def settle(self, client: GitHubClient, repo: str, found: Facts) -> Facts | None:
-        """`found` after the query asked again for the open pull requests whose `mergeable` GitHub had not settled
-        (module docstring, "`mergeable` while GitHub computes it"): once per repository and key, every other caller
-        waits for it; None when such a query failed (REST for those pull requests)."""
+    async def settle(self, client: GitHubClient, repo: str, found: Facts, delays: tuple[float, ...]) -> Facts | None:
+        """`found` after the query asked again, after each of `delays`, for the open pull requests whose `mergeable`
+        GitHub had not settled (module docstring, "`mergeable` while GitHub computes it"): once per repository and key,
+        every other caller waits for it; None when such a query failed (REST for those pull requests)."""
         key = (client.cache_key, repo.lower())
         running = self.settles.get(key)
         if running is None:
@@ -223,13 +221,13 @@ class Batch:
             self.settles[key] = running
             done = False
             try:
-                done = await self._settle(client, repo, found)
+                done = await self._settle(client, repo, found, delays)
             finally:
                 running.set_result(done)
         return found if await asyncio.shield(running) else None
 
-    async def _settle(self, client: GitHubClient, repo: str, found: Facts) -> bool:
-        for delay in REREAD_DELAYS:
+    async def _settle(self, client: GitHubClient, repo: str, found: Facts, delays: tuple[float, ...]) -> bool:
+        for delay in delays:
             open_ = [n for n, pull in sorted(found.pulls.items()) if pull["state"] == "open" and not found.settled[n]]
             if not open_:
                 break
@@ -254,16 +252,18 @@ def running(batch: Batch) -> Iterator[Batch]:
         ROUND.reset(token)
 
 
-async def pull(client: GitHubClient, repo: str, number: int, *, settled: bool = True) -> dict[str, Any] | None:
+async def pull(
+    client: GitHubClient, repo: str, number: int, *, settled: bool = True, delays: tuple[float, ...] = ()
+) -> dict[str, Any] | None:
     """The pull request from the round's batch in the form of `GET /pulls/{n}` (a copy of its own), None when the
     caller reads it with REST (module docstring); `settled`: the caller reads `mergeable`, so for an open pull request
-    whose `mergeable` GitHub had not settled the query is asked again first (`Batch.settle`)."""
+    whose `mergeable` GitHub had not settled the query is asked again first, after each of `delays` (`Batch.settle`)."""
     batch = ROUND.get()
     found = None if batch is None else await batch.facts(client, repo)
     if batch is None or found is None or number not in found.pulls:
         return None
     if settled and found.pulls[number]["state"] == "open" and not found.settled[number] and not found.asked:
-        if await batch.settle(client, repo, found) is None:
+        if await batch.settle(client, repo, found, delays) is None:
             return None  # the query failed: REST, which reads it again until GitHub settled it
         if client.cache.generation(f"/repos/{repo.lower()}") != found.generation:
             return None  # a write of this daemon to the repository meanwhile: REST again

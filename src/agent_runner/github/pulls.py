@@ -146,7 +146,7 @@ async def read_pull(client: GitHubClient, repo: str, number: int, *, settled: bo
     docstring); the last answer. In a background round the answer of the round's GraphQL query when it has one
     (`pullbatch.pull`, ADR-809 section 3). `settled` False: the caller does not read `mergeable`, so it is neither read
     again nor waited for."""
-    batched = await pullbatch.pull(client, repo, number, settled=settled)
+    batched = await pullbatch.pull(client, repo, number, settled=settled, delays=REREAD_DELAYS)
     if batched is not None:
         return batched
     path = f"/repos/{repo}/pulls/{number}"
