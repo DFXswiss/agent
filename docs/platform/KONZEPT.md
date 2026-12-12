@@ -2708,6 +2708,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).
 
+<a id="e-81"></a>
+
+### E-81 – Beim Erfassen wählt die Person, wie die Aufgabe bearbeitet wird; die Modelle der Rollen stellt der Workspace ein
+
+- **Datum:** 2026-12-12
+- **Regel:**
+  1. **Drei Wege.** Beim Erfassen einer Aufgabe entscheidet die Person zwischen (a) nur To-do – nur die Aufgabe, es
+     passiert nichts (das heutige Erfassen ohne Agent); (b) an eine Session geben – eine Session bearbeitet sie
+     direkt; (c) an eine Orchestrator-Session geben – eine Session, der verboten ist, selbst Code zu schreiben: sie
+     koordiniert nur, startet ausführende Agenten (Subagenten), nimmt deren Ergebnisse ab, lässt die Reviews laufen
+     und merged.
+  2. **Die Plattform setzt das Verbot durch,** nicht nur der Prompt: das Rechteprofil der Orchestrator-Session lehnt
+     alles ab, was Code schreibt oder ausführt, und lässt die Koordination zu.
+  3. **Modelle je Rolle sind eine Einstellung des Workspace** (der Organisation). Voreinstellung eines neuen
+     Workspace (= die Einstellung von DFX): Orchestrator `claude-fable-5-2`, Ausführender `claude-opus-5-5`,
+     einzelne Session `claude-opus-5-5`. Ein Team kann sie ändern.
+- **Wortlaut:** „When a task is created, the person decides between: 1. To-do only: just a task, nothing happens. 2.
+  Give it to a session: one session works on it directly. 3. Give it to an orchestrator session: a session that is
+  forbidden to write code itself; it only coordinates, starts executing agents (subagents), accepts their results,
+  runs the reviews and merges. Which models play which role is a setting of each workspace (organization). Defaults
+  for new workspaces (= DFX's setting): orchestrator model claude-fable-5-2, executor model claude-opus-5-5,
+  single-session model claude-opus-5-5.“ (Auftrag des Auftraggebers vom 2026-12-12, über den Agenten erteilt.)
+- **Bezug:** [ADR-1012](adr/1012-task-handling-to-do-session-or-orchestrator.md); baut auf [ADR-107](adr/107-captured-tasks.md)
+  (Erfassen), [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (Rechteprofile) und
+  [ADR-641](adr/641-choose-the-model-of-every-task.md) (Modell der Aufgabe) auf.
+- **Umsetzung:** hinter dem Feature-Schalter `task_handling` ([ADR-906](adr/906-work-management.md) §11), an in `dev`.
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und

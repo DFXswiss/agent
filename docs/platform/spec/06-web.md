@@ -2571,6 +2571,29 @@ are the lazily added area `vault-view`, its title the area `vault` of the first 
 The user's agent does the same with `agent-platform vault list|add|rotate --merge|revoke|policy|vm|confirm`; "Show a
 value" has no command (no plain value in the tool's output, ADR-101 decision 5).
 
+### 8.6 Task handling (ADR-1012, rule E-81; feature switch `task_handling`)
+
+Shown only while `features.task_handling` of `GET /v1/config` is true; with it off (or a hub that does not name it)
+the client shows nothing of this section and sends no `handling`.
+
+- **The dialog "New task" / "Task erfassen"** (§4.1, and the capture dialog of the task overview): one group of three
+  options above the prompt field - "To-do only" / "Nur To-do" (just the task, nothing starts), "One session" / "Eine
+  Session" (one session works on it), "Orchestrator session" / "Orchestrator-Session" (coordinates subagents, reviews
+  and merges, writes no code itself) - each with its one sentence, preselected with the organization's
+  `default_handling` (`GET /v1/orgs/{org}/task-handling`; before it is read, "One session"). "To-do only" sends the
+  captured task (only `task.meta`), the other two the task with its prompt and `handling`. The model select (§4.1)
+  stays; without a chosen model the hub applies the organization's role model.
+- **The task.** The task page (tab "Details", §5.2b) shows the handling as one line; while the task has no running
+  main session a writer changes it there (`PUT /v1/tasks/{task}/handling`; the hub's `409 conflict` is shown as "only
+  while no session runs"). The task overview (§5.1a) shows the handling in its table as the column "Handling" and
+  filters by it (one filter with the three values; the filter is applied to the hub's rows like the other ticket
+  filters).
+- **The settings page "Task handling"** (`/o/:org/settings/task-handling`, linked from the organization's settings):
+  four fields - orchestrator model, executor model, single-session model (selects from `GET /v1/orgs/{org}/models`)
+  and preselected handling (the three options) -, each with one sentence where it applies (ADR-1012 §4) and the
+  default next to it ("Default: claude-fable-5-2"); "Save" for an admin (`PUT`), read-only for a member; "Back to the
+  defaults" fills the defaults the hub answered. A calm page (§12.3c): four fields, no list.
+
 ## 9. Monitoring and audit
 
 ### 9.1 Monitoring (`/o/:org/monitoring`)

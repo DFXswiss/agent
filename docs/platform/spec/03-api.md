@@ -1146,7 +1146,12 @@ derived from the class of every type (`contracts/ops/classes.json`), and `analys
 reads, `github.checkout`, `browser.open`, `browser.close`, without the right `browser.input` - besides
 capturing tasks and managing other sessions through its
 agent tool, whose hub writes are limited to `agents/scope.ORCHESTRATION_WRITES`; the hosted orchestrator's task gets it
-at creation and keeps it, and no task with it changes or clears it); own profiles belong to an organization or a
+at creation and keeps it, and no task with it changes or clears it), and `task_orchestrator` (ADR-1012 §2: the classes
+`read`, `delegate`, `ask`, `review`, `merge` and of `write` and `run` only `profiles.model.TASK_ORCHESTRATOR_OPERATIONS`'
+coordinating types - never a commit, push, rebase, branch, pull request, test run, work VM, Mac, scan report,
+`web.request` or `browser.input`; computed as the innermost snapshot of a main session of a task whose `handling` is
+`orchestrator`, never stored, never inherited by its children, never assigned by a person or a `subagent.request`,
+`403 forbidden` with `detail.reason: "task_orchestrator"` / `rights_denied`); own profiles belong to an organization or a
 workgroup and resolve in the order workgroup, organization, built-in (built-in names are reserved). Besides operation
 types, `operations` may hold a **right** (`contracts/ops/classes.json` `rights`, ADR-912): `browser.input` (class `run`,
 valid only next to `browser.open`) is what the browser tools that act in a page need; it is never requested
@@ -1194,6 +1199,23 @@ The catalogue, the ways of choosing and the drivers are specified in [18-working
 `POST /v1/tasks` takes the optional `modes` (names, at most 16): the creating person chooses them in the same
 transaction (ways as above). The task row carries `modes` (`task_mode` list) while at least one is on.
 `AGENT_HUB_MODES_TEST` (`0`/`1`, default `0`) is a hub setting of §2.
+
+### 4.15a Task handling **(new, ADR-1012, rule E-81; feature switch `task_handling`)**
+
+A task's `handling` is `todo` (only the task), `session` (one session works on it) or `orchestrator` (a main session
+with the computed built-in profile `task_orchestrator`, §4.13). The task row always carries it (`task_row.handling`).
+
+| Method and path | Auth, right | Answer |
+|---|---|---|
+| `POST /v1/tasks` | browser, `wg:write` | optional `handling`: a captured task (only `task.meta`, no `start`) only `todo` (the default); with the prompt or `start: true` `session` or `orchestrator`, default the organization's `default_handling` (`session` when that is `todo`); `orchestrator: true` and `analysis` only `session`; else `400 request_invalid` at `/handling`; a repetition names the same value (`409 id_conflict`); audit `task.create` with `handling`. While the feature is off the field is refused at `/handling`. Without a `model_id`, a task with its prompt or `start` stores the organization's `session_model` or `orchestrator_model` as its model when the org passes the gate `task.model` (else none, no error) |
+| `PUT /v1/tasks/{task}/handling` | browser, `task:write` | body `{handling}` → `{task}`; `409 conflict` with `detail.reason: "running"` while a main session of the task has not ended; `403 forbidden` with `detail.reason` `orchestrator` (the hosted orchestrator's task) or `analysis`; a closed task `409 conflict` with `detail.reason: "closed"`; audit `task.handling {handling}` (none for an unchanged value); the `task` frame. Feature route |
+| `GET /v1/orgs/{org}/task-handling` | browser, `org:member` | `{settings: {orchestrator_model, executor_model, session_model, default_handling}, defaults: {the same four}, stored, set_at}` (read resource `org.task_handling`); `defaults` are DFX's (`claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5-5`, `session`), `settings` the organization's row or the defaults, `stored` whether a row exists, `set_at` its time or null. Feature route |
+| `PUT /v1/orgs/{org}/task-handling` | browser, `org:admin` | body with all four values → the answer of `GET`; a model the catalog allows for no access kind `400 params_invalid` at the field (the rule of ADR-641 §1); an unknown handling `400 request_invalid`; an unchanged setting writes nothing; audit `org.task_handling` with the changed values. Feature route |
+
+The first prompt (or `start_agent`) of a `todo` task makes it `session` in the same transaction (audit
+`task.handling`). The `executor_model` is stored as `session.requested_model` of a child that a main session of an
+`orchestrator` task requests without `model_id` (`child_model` of §8.3). `GET /v1/config` names the switch in
+`features.task_handling`.
 
 ### 4.16 Platform key **(new, ADR-470, rule E-50)**
 
