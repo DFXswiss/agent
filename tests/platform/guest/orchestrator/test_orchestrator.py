@@ -432,6 +432,37 @@ def test_the_mcp_socket_only_for_the_claimed_running_orchestrator(
         orch.mcp_socket(SESSION_ID)
 
 
+def test_the_mcp_socket_while_the_claimed_orchestrator_starts(
+    orch: Orchestrator, context: ControlContext, session: Session
+) -> None:
+    """A resume after a pause in this VM starts the agent with the second server (``launch_configs``): it connects
+    while the session is ``agent_starting``, so the socket is served then - for the claimed session only."""
+    claimed(orch, context, session)
+    add_session(context)
+    set_state(context, "agent_starting")
+    assert orch.mcp_socket(SESSION_ID) == context.config.orch_mcp_socket
+    with pytest.raises(OrchestratorError) as error:
+        orch.mcp_socket(OTHER_ID)
+    assert code(error) == "not_found"
+    for state in ("sandbox_ready", "stopping"):
+        set_state(context, state)
+        with pytest.raises(OrchestratorError) as error:
+            orch.mcp_socket(SESSION_ID)
+        assert code(error) == "not_found"
+
+
+def test_launch_configs_only_for_the_claimed_orchestrator_session(
+    orch: Orchestrator, context: ControlContext, session: Session
+) -> None:
+    assert orchestrator.launch_configs(context, SESSION_ID) == ()  # no orchestrator in this VM
+    set_state(context, "idle")
+    orch.keys(SESSION_ID, KEYS_INPUT)
+    assert orchestrator.launch_configs(context, SESSION_ID) == ()  # keys drawn, not claimed
+    orch.handover(SESSION_ID, HANDOVER)
+    assert orchestrator.launch_configs(context, SESSION_ID) == (orchestrator.MCP_CONFIG,)
+    assert orchestrator.launch_configs(context, OTHER_ID) == ()  # another session of the VM
+
+
 def test_the_orchestrator_ends_with_a_stopped_or_failed_session_only(
     orch: Orchestrator, context: ControlContext, tool: FakeTool, session: Session
 ) -> None:
