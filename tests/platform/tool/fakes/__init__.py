@@ -26,4 +26,5 @@ INSTALLERS: tuple[str, ...] = (
     "session_starts",
     "vault",
     "handling",
+    "repo_overview",
 )

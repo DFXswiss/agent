@@ -24,7 +24,10 @@ session users (and Claude Code) can neither read the key nor start the tool.
   is recorded; waits ``RELAY_WAIT_SECONDS`` for the runner's answer (``POST /v1/relay/{id}/answer``) and returns it,
   or the runner's refusal (``refused``, ``hub_unreachable``, ``too_large``) or ``timeout`` as the error code.
 * ``mcp_socket(session_id)`` (op ``orchestrator.mcp`` on ``api.sock``): the tool's MCP socket for the session that is
-  the claimed orchestrator, ``not_found`` for every other session.
+  the claimed orchestrator while it starts or runs (``SERVED_STATES``), ``not_found`` for every other session.
+* ``launch_configs(context, session_id)``: every launch of the claimed orchestrator's session carries the second MCP
+  configuration, also the resume after a pause in this VM, whose control process keeps running (a billing, model or
+  golden pause suspends only the agent's unit; the claim stays, ``ended``).
 * ``telegram(session_id, text, prompt_id)`` (``POST /v1/sessions/{id}/orchestrator/telegram``): a text the runner
   received over Telegram from the user's linked account, with the ID its prompt event takes. Only for the session that
   is the claimed orchestrator of this VM in a running state (``not_found`` for every other session,
@@ -67,7 +70,9 @@ session users (and Claude Code) can neither read the key nor start the tool.
   suspended), and when a control process starts while the recorded session no longer runs.
 * a pause (ADR-320 section 4): a control process that starts while the claimed orchestrator's session is
   ``suspended`` or ``resuming`` (the VM was stopped and started again, its disk kept) keeps it and serves the tool
-  again once the session runs (``check``); the hub keeps the hosted orchestrator of a suspended session.
+  again once the session runs (``check``); the hub keeps the hosted orchestrator of a suspended session. A pause whose
+  VM keeps running keeps the record and the tool's server, and the resumed agent starts with the second server
+  (``launch_configs``).
 * the move to another VM (ADR-320 section 4): ``export(session_id)`` (``POST /v1/sessions/{id}/orchestrator/export``)
   gives the runner the claimed orchestrator's state directory as ``{pairing_id, files}`` (``state_conflict`` unless
   claimed for that session); ``import_state(session_id, data)``
@@ -111,6 +116,10 @@ RUNNING_STATES = frozenset({"working", "idle"})
 ENDING_STATES = frozenset({"stopping", "stopped", "failed"})
 PAUSED_STATES = frozenset({"suspended", "resuming"})
 """States of a paused session whose claimed orchestrator stays (ADR-320 section 4)."""
+SERVED_STATES = RUNNING_STATES | {"agent_starting"}
+"""States in which the claimed orchestrator's session reaches the tool's MCP server (``mcp_socket``): its agent connects
+its MCP servers while it starts, so a launch with the second server after a resume in this VM (``launch_configs``)
+finds it."""
 PHASES = ("keys", "handover", "claimed", "failed")
 RELAY_PHASES = frozenset({"handover", "claimed"})
 RELAY_ERRORS = frozenset({"refused", "hub_unreachable", "too_large"})
@@ -436,9 +445,7 @@ class Orchestrator:
     # -- record -----------------------------------------------------------------------------------------------
 
     def record(self) -> Record | None:
-        with self.context.journal.transaction() as db:
-            row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (META_KEY,)).fetchone()
-        return None if row is None else parse_record(row[0])
+        return stored_record(self.context)
 
     def _save(self, record: Record | None) -> None:
         with self.context.journal.transaction() as db:
@@ -577,7 +584,7 @@ class Orchestrator:
         record = self.record()
         if record is None or record.session_id != session_id or record.phase != "claimed":
             raise OrchestratorError("not_found")
-        if self._session_state(session_id) not in RUNNING_STATES:
+        if self._session_state(session_id) not in SERVED_STATES:
             raise OrchestratorError("not_found")
         return str(self.context.config.orch_mcp_socket)
 
@@ -873,6 +880,25 @@ class Orchestrator:
         and a transcription still running keeps nothing (``_keep_transcript``)."""
         self._transcripts.clear()
         self._ends += 1
+
+
+def stored_record(context: Any) -> Record | None:
+    """The orchestrator of this VM as the journal's meta row names it (None without one or for a malformed row)."""
+    with context.journal.transaction() as db:
+        row = db.execute("SELECT value FROM guest_meta WHERE key = ?", (META_KEY,)).fetchone()
+    return None if row is None else parse_record(row[0])
+
+
+def launch_configs(context: Any, session_id: str) -> tuple[str, ...]:
+    """The further MCP configurations of a launch of ``session_id``'s agent (``sessions.SessionManager._command``): the
+    second server while the claimed orchestrator of this VM is that session, none otherwise. A pause in this VM (a
+    billing, model or golden pause: the guest suspends the agent's unit and keeps the claim, ``ended``) is resumed by a
+    new start of the agent with ``--resume``; without this the resumed agent ran without the orchestrator's tools, and
+    nothing reloaded it (ADR-320 section 4)."""
+    record = stored_record(context)
+    if record is None or record.session_id != session_id or record.phase != "claimed":
+        return ()
+    return (MCP_CONFIG,)
 
 
 def _depth(context: Any, session_id: str) -> int | None:

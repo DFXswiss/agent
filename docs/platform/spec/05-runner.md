@@ -4413,7 +4413,8 @@ request in session mode (`not_in_session`) and verifies every answer with the hu
 only the session that is the **claimed** orchestrator (any other session `404 not_found`) and forwards the JSON-RPC body
 (≤ 1 MiB) to the tool's MCP server on `/run/agent-orch/mcp.sock`. Claude Code gets the server (`orchestrator`, tools
 `search` and `run`, KOR-63) from `/opt/agent-guest/mcp-orchestrator.json` as a second `--mcp-config` only after the
-claim; Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
+claim (the reload once idle, then every launch of the claimed session, also its resume after a pause in the same VM;
+the route answers while the session starts or runs); Claude Code never starts the tool. In session mode the tool runs only the guest's own command lines (`pair
 --session [--handover]`, `mcp --socket <path>`, `telegram-prompt --session`) and an allow-list of hub commands that print (`relay.SESSION_ALLOWED`:
 no local login, browser, pairing, registration, recovery or installation, no secret printed into the session, no
 long-running server), and refuses every option that writes or reads a path (`--output`, `--config`, and since ADR-908
@@ -4441,9 +4442,13 @@ its only user (§17.2), and only the pairing's own key (`Agent-Key` = `agent.<pa
 > is empty before the strip. The text below describes the state built today.
 
 The hub keeps the **hosted** orchestrator (`hub.hosted_orchestrator`) when its session is suspended (a device restart,
-a billing pause, a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
+a runner release). The VM is stopped and kept: the guest keeps a claimed orchestrator whose session is
 `suspended` or `resuming` when its control process starts again and serves the tool once the session runs, then reloads
-the agent with the second MCP server between turns.
+the agent with the second MCP server between turns. A suspend whose VM keeps running (a billing, model or golden pause:
+only the agent's unit stops) keeps the claim and the tool's server; the resume on the same VM (a golden pause only when
+the session is woken before the switch moves it, which otherwise takes it to the new guest, below) starts the agent anew, and every launch
+of the claimed orchestrator's session carries `/opt/agent-guest/mcp-orchestrator.json`
+(`agent_guest.orchestrator.launch_configs`), which `/mcp-orchestrator` answers from `agent_starting` on (§17.5).
 
 For a VM switch (ADR-093), a VM made anew after a failed restart (HOT-34) or a move for lack of room (HOT-48) the
 runner keeps the claimed orchestrator's state (`orchestrator.moves`, table `runner.orchestrator_state`, migration

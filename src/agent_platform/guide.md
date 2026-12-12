@@ -837,6 +837,21 @@ agent-platform pr auto-merge --task <task_id> --pr <owner>/<name>#<n> on   # or 
 agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch and merge account; --on/--off, --identity <id>|--no-identity (admins)
 ```
 
+**Repositories** (ADR-1035, while the hub has `repo_overview` on): the state of an organization's watched
+repositories - every open pull request of every author, open issues, the CI of `develop`, `staging` and `main` - kept
+current by the platform from GitHub's webhooks. One call answers it within a second; you need no GitHub token and never
+ask GitHub per repository. Open pull requests are those from a feature branch into `develop` (the default branch where
+there is none); release pull requests (head `develop` or `staging`) are not counted and appear only with `--release`.
+A red CI on `develop` or `staging` (`blocked`) blocks every merge there. While the hub has the switch off, every `repo`
+command ends as `hub_refused` `repo_overview_off` and nothing is read or sent.
+
+```sh
+agent-platform repo overview --org <org_id> [--summary] [--repo <owner/name>] [--since <time>]   # --fields, --class, --author, --no-task, --release
+agent-platform repo watch list --org <org_id>                        # the watched list with the time of each newest read
+agent-platform repo watch add --org <org_id> [--wg <wg_id>] <owner/name>...   # org admins; --wg for a private repository
+agent-platform repo watch remove --org <org_id> <owner/name>         # org admins; what was read stays
+```
+
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
 once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
 approval gate's `agent/approval`, a second review without defects, the checks, no
@@ -1612,6 +1627,13 @@ Your user's hosted orchestrator never uses their own subscription: it runs on th
 your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
 user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
+**When you are the orchestrator inside a session** (the hosted one, or a main orchestrator made from a session): the
+tool runs only capturing and managing tasks there (anything else is `not_in_session`, whose `next` lists the commands).
+You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
+belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
+<wg_id>` and `task show --task <task_id>` read the tasks of any of them. The platform tools `list_tasks` and `get_task`
+of the session read only the session's own workgroup: for a task of another workgroup or organization use these
+commands.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 
