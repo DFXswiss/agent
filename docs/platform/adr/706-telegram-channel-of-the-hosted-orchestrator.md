@@ -689,7 +689,8 @@ that hand-over only, to the guest of the orchestrator's VM, which transcribes it
 /v1/sessions/{id}/orchestrator/telegram/voice`); since [ADR-908](908-telegram-pictures-and-files-as-attachments.md)
 the same for a picture or a file, whose bytes go to the guest for the tool to attach (`POST
 /v1/sessions/{id}/orchestrator/telegram/file`). The central
-executor of ADR-538 has no code and no host yet (D-538-2 is open), so the bridge has nowhere else to run today.
+executor of ADR-538 has no code and no host yet (D-538-2, decided 2026-12-12, places it on a host of its own, but
+no machine is named yet), so the bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central
   executor: every function that holds or opens a credential moves there (its Summary; its lists are examples), a
