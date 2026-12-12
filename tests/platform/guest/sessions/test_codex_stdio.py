@@ -789,3 +789,17 @@ def test_turn_message_limit_is_terminal(monkeypatch: pytest.MonkeyPatch) -> None
     result = session.turn("prompt", "text")
     assert code(result.failure) == FailureCode.MESSAGE_LIMIT
     assert transport.closed == 1
+
+
+def test_a_deadline_passed_while_waiting_for_output_is_a_timeout() -> None:
+    """The read deadline is checked before every read, not only before a write (ADR-1027 carry-over)."""
+    ticks = iter([0.0, 0.0, 100.0])
+    session = CodexStdioSession(FakeTransport(opening()), CONFIG, clock=lambda: next(ticks, 100.0))
+    assert code(session.start().failure) == FailureCode.TIMEOUT
+
+
+def test_a_response_failed_without_parameters_fails_the_running_turn() -> None:
+    turn = encoded({"id": 3, "result": {"turn": {"id": TURN_1}}})
+    failed = encoded({"method": "response.failed", "params": "not an object"})
+    session = opened(FakeTransport([*opening(), turn, failed]))
+    assert code(session.turn("p1", "hello").failure) == FailureCode.RESPONSE_FAILED
