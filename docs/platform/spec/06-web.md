@@ -2815,9 +2815,13 @@ task by its number and, where the caller reads it, its title.
   hub has the feature off.
 - **Period.** The shared range switch of the charts (`web/src/ui/charts/RangeSwitch.tsx`: a radio group, the arrow
   keys move the choice and the focus, one tab stop; not the `FilterBar` of the lists: the page has no filter, only the
-  period) Today / 7 days / 30 days / Custom (two date-time fields, sent as `from`/`to`), and for spans of up to 7 days a
-  second group Hour / Day; the choice is part of the address (`?period=&from=&to=&bucket=`) so a link reopens the same
-  view; the viewer's time zone goes as `tz`. The hub sums the span `[from, to)`, `from` widened down to its hour, and
+  period) Today (the default) / 7 days / 30 days / Custom (two date-time fields, sent as `from`/`to`; before the viewer
+  chose a span they propose the last seven days up to now; while one of them holds no date-time nothing is asked and
+  one line under the fields says so), and for every period but 30 days - Today, 7 days and every Custom span, also one
+  longer than 7 days - a second group Hour / Day, checked by the address's `bucket` or else by the bucket the hub
+  answered with; the hub refuses Hour for a Custom span longer than 7 days (pointer `/bucket`, below); the choice is
+  part of the address (`?period=&from=&to=&bucket=`) so a link reopens the same view and the sub-pages keep it; the
+  viewer's time zone goes as `tz`. The hub sums the span `[from, to)`, `from` widened down to its hour, and
   names the span it summed. A refused period (`400 request_invalid`) is shown where the hub's pointer names it: `/from`
   and `/to` at that date-time field (marked `aria-invalid`, described by the message), `/bucket` at the Hour / Day
   group, `/period` at the period switch - then no general failure line; another pointer is a failure like any other.
