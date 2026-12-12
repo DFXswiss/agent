@@ -22,7 +22,8 @@ and delete it. Further records are created without the mark and never get it.
   record. `need` is what the record needs before it can be measured again (`{cause, blocker, since}`,
   `agent_hub.subscriptions.need`; for an unreadable reading an older device reported without a need, a login by its
   owner, `need_of`), null when it needs nothing. `reading_of(...)`: that reading of one record (also
-  of another owner's record, for the usage overview of ADR-103).
+  of another owner's record, for the usage overview of ADR-103); `readings_of(...)` those of many further records in
+  one read (the subscriptions of other owners of the list and the summary, ADR-703).
 - `set_use(...)` / `shared_for(...)`: the plaintext mirror of a further subscription's `use` (ADR-090 section 3) and
   the subscriptions a device is told about (`GET /v1/device/state` `subscriptions.shared`), by the one rule of
   `agent_hub.subscriptions.shared.released_in` (ADR-788), each with the organizations it is released for.
@@ -34,6 +35,7 @@ and delete it. Further records are created without the mark and never get it.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -135,7 +137,7 @@ FURTHER_READINGS = (
 )
 
 
-def _further_readings(connection: Connection, where: str, value: UUID) -> dict[UUID, dict[str, Any]]:
+def _further_readings(connection: Connection, where: str, value: UUID | list[UUID]) -> dict[UUID, dict[str, Any]]:
     return {
         row[0]: {
             "fetched_at": format_time(row[3]),
@@ -152,6 +154,14 @@ def reading_of(connection: Connection, record: UUID, owner: UUID, primary: bool)
     if primary:
         return _primary_reading(connection, owner)
     return _further_readings(connection, "credential_id = %s", record).get(record)
+
+
+def readings_of(connection: Connection, records: Sequence[UUID]) -> dict[UUID, dict[str, Any]]:
+    """The newest readings of further subscription records in one read, by record (as `reading_of` gives each; a
+    record without one is missing): the lists of many subscriptions of other owners read them at once."""
+    if not records:
+        return {}
+    return _further_readings(connection, "credential_id = ANY(%s::uuid[])", list(records))
 
 
 def need_of(stored: dict[str, Any] | None, reading: dict[str, Any] | None) -> dict[str, Any] | None:

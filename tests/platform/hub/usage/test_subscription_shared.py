@@ -330,6 +330,44 @@ def test_the_tasks_name_only_readable_ones_and_say_when_the_bound_cut_them(
     assert row["mine"]["week"]["sessions"] == 2  # the use still counts
 
 
+def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_use_and_tasks(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list reads the readings, the caller's use per window and the caller's tasks of every shared subscription
+    at once (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them): no read per
+    subscription, and every row keeps its own figures."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    used, idle, busy = (_record(meter, reader, primary=False) for _ in range(3))
+    for record in (used, idle, busy):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    _later(meter, busy)
+    assert _reading(meter, reader, used, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    assert _reading(meter, reader, busy, window("seven_day", 70, meter.time(2 * 86400))) == ("ok", None)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, used) == ("ok", None)
+    other_task, other = meter.session("subscription")
+    assert _push(meter, other, busy) == ("ok", None)
+    assert _push(meter, other, busy, at=meter.time(-3600)) == ("ok", None)
+
+    def one_by_one(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("read per subscription")
+
+    monkeypatch.setattr(usage, "reading_of", one_by_one)
+    monkeypatch.setattr(usage, "subscription_usage", one_by_one)
+    rows = {row["id"]: row for row in _shared(writer)}
+    assert next(iter(rows)) == busy  # the newest change first
+    assert rows[used]["mine"]["five_hour"]["measured"]["used_percent"] == 40
+    assert (rows[used]["mine"]["five_hour"]["tokens"], rows[used]["mine"]["week"]["tokens"]) == (TOKENS, TOKENS)
+    assert [(item["task_id"], item["sessions"]) for item in rows[used]["tasks"]] == [(task, [session])]
+    assert rows[busy]["mine"]["week"]["measured"]["used_percent"] == 70
+    assert (rows[busy]["mine"]["week"]["tokens"], rows[busy]["mine"]["week"]["sessions"]) == (2 * TOKENS, 1)
+    assert rows[busy]["mine"]["week"]["token_share"] == 1.0
+    assert [(item["task_id"], item["sessions"]) for item in rows[busy]["tasks"]] == [(other_task, [other])]
+    assert rows[idle]["reading"] is None
+    assert (rows[idle]["mine"]["week"]["tokens"], rows[idle]["tasks"]) == (0, [])
+
+
 def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     unread = _record(meter, reader, primary=False)

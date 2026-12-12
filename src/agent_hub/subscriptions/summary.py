@@ -87,8 +87,7 @@ from agent_hub.orgs.logs import member_orgs
 from agent_hub.subscriptions import history
 from agent_hub.subscriptions import verdict as verdict_rule
 from agent_hub.subscriptions.shared import Shared, usable_by
-from agent_hub.subscriptions.store import owner_records, rows_for
-from agent_hub.subscriptions.store import reading_of as stored_reading
+from agent_hub.subscriptions.store import owner_records, readings_of, rows_for
 
 Connection = psycopg.Connection[Any]
 EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -1064,9 +1063,11 @@ def shared_rows(
     state): a record that does not verify is in no figure, here as there."""
     held = limits.states(connection, [str(shared.id) for shared in usable], now)
     verdicts = verdict_rule.of_records(connection, [(shared.id, shared.owner) for shared in usable], platform)
+    # every reading in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+    readings = readings_of(connection, [shared.id for shared in usable])
     rows = []
     for shared in usable:
-        reading = stored_reading(connection, shared.id, shared.owner, False)
+        reading = readings.get(shared.id)
         windows, limit = None if reading is None else reading["windows"], held.get(str(shared.id))
         verdict = verdicts[shared.id]
         known = verdict == VERIFIED
