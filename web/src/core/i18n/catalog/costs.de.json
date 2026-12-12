@@ -55,7 +55,7 @@
   "kind.label.real": "echt",
   "refused.period": "Der Hub nimmt diesen Zeitraum nicht an. Wähle einen anderen.",
   "refused.from": "Der Hub nimmt diesen Beginn nicht an. Gib einen gültigen Beginn des Zeitraums an.",
-  "refused.to": "Der Hub nimmt dieses Ende nicht an: Es muss nach dem Beginn liegen, höchstens 92 Tage danach.",
+  "refused.to": "Der Hub nimmt dieses Ende nicht an: Es muss eine gültige Zeit sein, nicht vor dem Beginn und höchstens 92 Tage danach.",
   "refused.bucket": "Stunden gibt es nur für einen Zeitraum von höchstens 7 Tagen. Wähle Tag oder einen kürzeren Zeitraum.",
   "sort.computed_desc": "Berechnete Kosten, höchste zuerst",
   "sort.computed_asc": "Berechnete Kosten, tiefste zuerst",

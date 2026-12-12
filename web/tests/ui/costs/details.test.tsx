@@ -64,7 +64,11 @@ describe('the period switch', () => {
 describe('a period the hub refuses', () => {
   it.each([
     ['/from', 'from', 'The hub does not take this start. Enter a valid start time for the period.'],
-    ['/to', 'to', 'The hub does not take this end: it must lie after the start, at most 92 days after it.'],
+    [
+      '/to',
+      'to',
+      'The hub does not take this end: it must be a valid time, not before the start and at most 92 days after it.',
+    ],
   ])('is said at the field %s names', async (pointer, field, words) => {
     open(`${COSTS}?period=range&from=2026-12-01T00:00&to=2026-12-02T00:00`, () => {
       throw refusal(pointer);
