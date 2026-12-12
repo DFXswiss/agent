@@ -8,6 +8,7 @@ sentences."""
 
 from __future__ import annotations
 
+import json
 import secrets
 import stat
 import threading
@@ -15,9 +16,11 @@ import time
 from datetime import timedelta
 from pathlib import Path
 from typing import Any, cast
+from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import store as agents_store
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.event import new_header, open_event, seal_event
@@ -295,6 +298,53 @@ def test_a_slow_check_of_the_hub_never_breaks_the_answer_or_the_next_poll(
         deadline = time.monotonic() + 10
         while asking[0] and time.monotonic() < deadline:
             time.sleep(0.05)
+
+
+def test_a_key_revoked_while_a_command_runs_deletes_the_revoked_state_and_keys(
+    bench: Bench, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 2 of #998 at ad2eab0: the owner's agent is revoked at the hub while a command runs. Only the off
+    watch's question learns of it (`key_revoked`): the command is stopped, nothing is answered for off and the bridge
+    ends at the off marker - no further request of the account's client follows. The watch's client runs the same
+    `on_revoked`, so the revoked agent's state and keys are gone from this computer and the deletion is journaled
+    (ADR-082 section 9.14); before, they stayed, and a LaunchAgent's restart with `--respect-off` kept them."""
+    tool = bench.owner.tool
+    run_ok(tool, "host", "release", "--wg", bench.wg)
+    run_ok(tool, "host", "confirm", "off")
+    bench.serve()
+    monkeypatch.setattr(hostgate, "HUB_CHECK_SECONDS", 0.2)
+    monkeypatch.setattr(hostgate, "STEP", 0.01)
+    stored = json.loads((tool.home / "state.json").read_text())
+    agent = stored["agent_id"]
+    keychain_item = tool.keychain / f"agent-platform__{agent}"
+    keys = keychain_item if stored["key_store"] == "keychain" else tool.home / "agent.key"
+    assert keys.exists()
+    work = tool.root / "work"
+    work.mkdir()
+    operation = bench.register("host.exec", {"command": "touch started; sleep 20", "cwd": str(work)})
+    bench.ask(operation)
+
+    def revoke() -> None:
+        deadline = time.monotonic() + 10
+        while not (work / "started").exists() and time.monotonic() < deadline:
+            time.sleep(0.01)
+        # as the hub revokes it for the web or another computer of the owner (`agents revoke`)
+        harness = bench.real.harness
+        with harness.pool.connection() as connection, connection.transaction():
+            agents_store.revoke(connection, UUID(stored["user_id"]), UUID(agent), harness.clock())
+
+    revoking = threading.Thread(target=revoke, daemon=True)
+    revoking.start()
+    started = time.monotonic()
+    tool.run("host", "on", "--once", env={"AGENT_PLATFORM_HOST_CONFIRMER": _confirmer(tool.root, True)})
+    revoking.join(10)
+    assert (work / "started").exists()
+    assert time.monotonic() - started < 15  # stopped by the revocation, not ended by its own sleep
+    assert not (tool.home / "state.json").exists()
+    assert not keys.exists()
+    journal = [json.loads(line) for line in (tool.home / "replacements.jsonl").read_text().splitlines()]
+    assert (journal[-1]["replaced"], journal[-1]["agent_id"]) == (agent, None)
+    assert "key_revoked" in journal[-1]["reason"]
 
 
 def test_the_release_is_refused_outside_the_owners_private_workgroup(bench: Bench, real: RealHub) -> None:
