@@ -76,7 +76,7 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
 CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
 CONTROL_PINS = {
-    "a38-guard.yml": "7934772fec46a30ff752e883428d80b83f049cfff608ffa09b9f6fa7c49eb16c",
+    "a38-guard.yml": "b047d047c656739aa1164bd05c9f0959105072df290fb2ebe4f1fc5c5a544eaa",
     "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
@@ -98,7 +98,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}a38-guard.yml": "d9c2b18409cb2972784b62e1ab4cb6d2746b09dad118f4d1f2fdd12641f0ad5b",
+    f"{WF}a38-guard.yml": "1e9bf7e8dc52431f3ac1fe18a430784d968c785be5fb7d8c153a7227c38d326b",
     f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",

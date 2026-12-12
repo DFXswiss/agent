@@ -102,6 +102,7 @@ def test_add_seals_a_new_mailbox_and_list_shows_it_without_the_password(
             "imap_port": 993,
             "imap_user": "bot@example.com",
             "status": "verified",
+            "sign_in": "password",
             "wgs": [WG, WG2],
         },
         {
@@ -114,6 +115,7 @@ def test_add_seals_a_new_mailbox_and_list_shows_it_without_the_password(
             "imap_port": 143,
             "imap_user": "bot@example.com",
             "status": "verified",
+            "sign_in": "password",
             "wgs": [],
         },
     ]

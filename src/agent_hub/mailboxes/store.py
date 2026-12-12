@@ -15,17 +15,21 @@ further ones never do. Every record of the owner is read, written and deleted by
   explicit access again at every read, ADR-099 section 3).
 - `released_to(connection, device, wg)`: the records whose mirror names the workgroup and whose owner's `CK` the device
   holds (`GET /v1/device/mailboxes`), newest change first, at most `MAX_RELEASED`.
+- `device_use_allowed(...)`: whether a device may use a mailbox's provider sign-in for an open `mail.find` and store
+  the next version after a rotated refresh token (`POST /v1/device/mailboxes/{id}/use`, `PUT
+  /v1/device/mailboxes/{id}`, ADR-904 stage S2c).
 """
 
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import psycopg
 from psycopg.types.json import Jsonb
 
+from agent_hub.central import store as central
 from agent_hub.credentials.eligibility import is_eligible
 from agent_hub.credentials.records import IDENTITY_COLUMNS, MAILBOX, Identity, identity_of, load_identity, record_json
 from agent_hub.crypto.encoding import format_time
@@ -86,7 +90,8 @@ def rows_for(connection: Connection, user: UUID) -> list[dict[str, Any]]:
 
 
 def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[str], now: datetime) -> None:
-    """The mirror of a mailbox's sealed release (module docstring)."""
+    """The mirror of a mailbox's sealed release (module docstring). Every write of the record sends the mirror again:
+    the same workgroups change nothing, so `set_at` stays the time they were released (rule E-66, task 01a2699c)."""
     if not wgs:
         connection.execute("DELETE FROM hub.mailbox_use WHERE credential_id = %s", (record_id,))
         return
@@ -94,7 +99,8 @@ def set_use(connection: Connection, record_id: UUID, owner: UUID, *, wgs: list[s
         raise HubError("forbidden")
     connection.execute(
         "INSERT INTO hub.mailbox_use (credential_id, owner_id, wgs, set_at) VALUES (%s, %s, %s, %s)"
-        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at",
+        " ON CONFLICT (credential_id) DO UPDATE SET wgs = EXCLUDED.wgs, set_at = EXCLUDED.set_at"
+        " WHERE hub.mailbox_use.wgs IS DISTINCT FROM EXCLUDED.wgs",
         (record_id, owner, Jsonb(sorted(set(wgs))), now),
     )
 
@@ -104,6 +110,52 @@ RELEASED = (
     " FROM hub.mailbox_use u JOIN hub.credential c ON c.id = u.credential_id AND c.kind = 'mailbox'"
     " WHERE u.wgs ? %s ORDER BY c.updated_at DESC, c.id DESC"
 )
+
+
+OPEN_FIND = (
+    "SELECT wg_id, device_id, executor_id FROM hub.operation"
+    " WHERE id = %s AND type = 'mail.find' AND state IN ('accepted', 'executing')"
+)
+
+
+def _executes(connection: Connection, operation: UUID, device: UUID, root_key: bytes) -> UUID | None:
+    """The workgroup of the open `mail.find` `operation` when `device` is the one rule E-62 lets execute it with a
+    credential, else None: for a session on a platform device only the valid central executor the hub routed it to
+    (`central.is_executor`, never the runner device the session runs on - the shape of `vault.store.session`); for a
+    session on a device of an organization that device itself, when nothing was routed (ADR-538 section 6, D-538-1)."""
+    row = connection.execute(OPEN_FIND, (operation,)).fetchone()
+    if row is None:
+        return None
+    wg, session_device, executor = cast(UUID, row[0]), cast(UUID, row[1]), row[2]
+    if central.is_platform_device(connection, session_device):
+        allowed = executor == device and central.is_executor(connection, device, root_key)
+    else:
+        allowed = executor is None and session_device == device
+    return wg if allowed else None
+
+
+def device_use_allowed(
+    connection: Connection, record_id: UUID, owner: UUID, device: UUID, *, operation: UUID, root_key: bytes
+) -> bool:
+    """`POST /v1/device/mailboxes/{id}/use` and `PUT /v1/device/mailboxes/{id}` (ADR-904 stage S2c, rule E-76): the hub
+    decides whether the device may use the mailbox's provider sign-in for the operation - before the token request -
+    and store the next version of the record after the provider rotated its refresh token. Allowed only when the record
+    is a mailbox of `owner`, the operation is an open `mail.find` (accepted or executing) that this device executes by
+    rule E-62 (`_executes`), the record's release mirror names the operation's workgroup and the device is eligible for
+    the owner's `CK`. The hub cannot see which mailbox the operation names (its parameters are sealed), so during an
+    open `mail.find` the executing device may use any mailbox released to that workgroup - exactly the records it is
+    answered and can open for that workgroup anyway (`released_to`). The record's epoch and version of a write are
+    checked by `records.put_identity`."""
+    found = load_identity(connection, record_id, MAILBOX)
+    if found is None or found.owner.id != owner:
+        return False
+    wg = _executes(connection, operation, device, root_key)
+    if wg is None:
+        return False
+    use = connection.execute(
+        "SELECT 1 FROM hub.mailbox_use WHERE credential_id = %s AND wgs ? %s", (record_id, str(wg))
+    ).fetchone()
+    return use is not None and is_eligible(connection, device, owner)
 
 
 def released_to(connection: Connection, device: UUID, wg: UUID) -> list[dict[str, Any]]:

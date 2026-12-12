@@ -10,6 +10,7 @@ from typing import Any
 
 import pytest
 
+from agent_hub.central import store as central
 from agent_hub.credentials import records
 from agent_hub.crypto.ids import uuid7
 from agent_hub.mailboxes import store
@@ -75,6 +76,20 @@ def test_the_release_mirror_names_only_workgroups_of_the_owner(desk: Desk) -> No
     assert _put(desk, writer, version=3, record_id=record_id, use={"wgs": ["eng"]}, checked=False).status_code == 400
 
 
+def test_a_mailbox_with_the_provider_sign_in_never_becomes_the_login_mailbox(desk: Desk) -> None:
+    """Review 2 of #997 (ADR-904 stage S2c): a mailbox written with `login: false` never becomes primary, so the user's
+    first password mailbox does; the primary record is never stored with `login: false`."""
+    writer = desk.scene.writer
+    provider = _created(desk, writer, login=False)
+    password = _created(desk, writer)
+    listed = {item["id"]: item["primary"] for item in writer.browser.get("/v1/me/mailboxes").json()["mailboxes"]}
+    assert listed == {provider: False, password: True}
+    assert _put(desk, writer, version=2, record_id=provider, login=False).json() == {"version": 2}
+    refused = _put(desk, writer, version=2, record_id=password, login=False)
+    assert (refused.status_code, refused.json()["error"]) == (400, "request_invalid")
+    assert _put(desk, writer, version=2, record_id=password, login=True).json() == {"version": 2}
+
+
 def test_other_peoples_records_are_not_found_and_delete_removes_mirror_and_record(desk: Desk) -> None:
     writer, reader = desk.scene.writer, desk.scene.reader
     record_id = _created(desk, writer, use={"wgs": [desk.scene.wg]})
@@ -131,6 +146,146 @@ def test_a_device_reads_the_mailboxes_released_to_a_workgroup(desk: Desk) -> Non
     assert stranger.get("/v1/device/mailboxes", params={"wg_id": wg}).json() == {"mailboxes": []}
     assert client.get("/v1/device/mailboxes", extensions={"contract": False}).status_code == 404
     assert client.get("/v1/device/mailboxes", params={"wg_id": uuid7()}).json() == {"mailboxes": []}
+
+
+def _operation(desk: Desk, device: Actor, wg: str, **columns: Any) -> str:
+    """An operation row of a session on `device` in `wg` (by default an executing `mail.find` nothing was routed)."""
+    values = {"type": "mail.find", "state": "executing", "executor_id": None, **columns}
+    operation = uuid7()
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.operation (id, org_id, wg_id, task_id, session_id, device_id, actor_id, type, state,"
+            " created_at, executor_id) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now(), %s)",
+            (
+                operation,
+                uuid7(),
+                wg,
+                uuid7(),
+                uuid7(),
+                device.id,
+                desk.scene.writer.id,
+                values["type"],
+                values["state"],
+                values["executor_id"],
+            ),
+        )
+    return operation
+
+
+def _device_put(desk: Desk, device: Actor, record_id: str, operation: str, *, version: int = 2, **body: Any) -> Any:
+    owner = desk.scene.writer
+    record = desk.record(owner, KIND, record_id=record_id, version=version, author=device)
+    payload = {"owner_id": owner.id, "record": record, "expected_version": version - 1, "operation_id": operation}
+    return desk.client(device).put(f"/v1/device/mailboxes/{record_id}", json={**payload, **body})
+
+
+def _device_use(desk: Desk, device: Actor, record_id: str, operation: str) -> Any:
+    body = {"owner_id": desk.scene.writer.id, "operation_id": operation}
+    return desk.client(device).post(f"/v1/device/mailboxes/{record_id}/use", json=body)
+
+
+def test_the_device_executing_a_mail_find_stores_the_rotated_sign_in(desk: Desk) -> None:
+    """ADR-904 stage S2c (rule E-76): the hub decides a device's use of a mailbox's provider sign-in and its write of
+    the next version - an open `mail.find` the device executes by rule E-62 (here the device of an organization that
+    runs the session), of a workgroup the record's mirror names, a device eligible for the owner's `CK`."""
+    writer, device, wg = desk.scene.writer, desk.scene.device, desk.scene.wg
+    record_id = _created(desk, writer, use={"wgs": [wg]})
+    operation = _operation(desk, device, wg)
+    used = _device_use(desk, device, record_id, operation)
+    assert (used.status_code, used.json()) == (200, {})
+    stored = _device_put(desk, device, record_id, operation)
+    assert (stored.status_code, stored.json()) == (200, {"version": 2})
+    got = writer.browser.get(f"/v1/mailboxes/{record_id}").json()["record"]["header"]
+    assert (got["version"], got["author"]) == (2, device.id)
+    assert _mirror(desk, record_id) == [([wg],)]
+    assert desk.audit("credential.put")[-1][5] == {"kind": KIND, "version": 2, "owner_kind": "user"}
+    stale = _device_put(desk, device, record_id, operation)
+    assert (stale.status_code, stale.json()["error"]) == (409, "version_conflict")
+    # a session on a device of an organization is never routed: an operation with an executor is nobody's here
+    routed = _operation(desk, device, wg, executor_id=desk.scene.other_device.id)
+    assert _device_use(desk, device, record_id, routed).status_code == 403
+    # every decision is audited, content-free: allowed `ok`, refused `denied` (Review 2 of #997)
+    rows = desk.world.rows(
+        "SELECT result, actor_kind, device_id::text, target_kind, target_id, detail FROM hub.audit"
+        " WHERE action = 'mailbox.use' ORDER BY seq"
+    )
+    assert rows == [
+        ("ok", "device", device.id, "credential", record_id, {"operation_id": operation}),
+        ("denied", "device", device.id, "credential", record_id, {"operation_id": routed}),
+    ]
+
+
+def test_a_platform_runner_device_never_uses_or_stores_a_provider_sign_in(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rules E-62 and E-78 (the shape of `vault.store.session`): for a session on a platform device only the valid
+    central executor the hub routed the `mail.find` to may use the provider sign-in and store a rotated token; the
+    runner device the session runs on is refused, also when nothing was routed."""
+    scene = desk.scene
+    writer, device, other, wg = scene.writer, scene.device, scene.other_device, scene.wg
+    record_id = _created(desk, writer, use={"wgs": [wg]})
+    desk.fleet.execute("UPDATE hub.device SET kind = 'platform', owner_org = NULL WHERE id = %s", other.id)
+    executors = {device.id}
+    monkeypatch.setattr(central, "is_executor", lambda _connection, found, _root: str(found) in executors)
+    forbidden = (403, {"error": "forbidden"})
+    unrouted = _operation(desk, other, wg)
+    for operation in (unrouted, _operation(desk, other, wg, executor_id=device.id)):
+        refused = _device_use(desk, other, record_id, operation)
+        assert (refused.status_code, refused.json()) == forbidden
+        refused = _device_put(desk, other, record_id, operation)
+        assert (refused.status_code, refused.json()) == forbidden
+    assert _device_use(desk, device, record_id, unrouted).status_code == 403
+    routed = _operation(desk, other, wg, executor_id=device.id)
+    assert _device_use(desk, device, record_id, routed).json() == {}
+    assert _device_put(desk, device, record_id, routed).json() == {"version": 2}
+    executors.clear()  # a device whose central certificate is no longer valid
+    assert _device_use(desk, device, record_id, routed).status_code == 403
+    assert _device_put(desk, device, record_id, routed, version=3).status_code == 403
+
+
+@pytest.mark.parametrize(
+    "case", ["finished", "other_type", "routed_elsewhere", "not_released_there", "other_owner", "unknown", "stranger"]
+)
+def test_every_other_device_write_of_a_mailbox_is_forbidden(desk: Desk, case: str) -> None:
+    writer, reader, device, wg = desk.scene.writer, desk.scene.reader, desk.scene.device, desk.scene.wg
+    record_id = _created(desk, writer, use={"wgs": [wg]})
+    operation = _operation(desk, device, wg)
+    writer_device = device
+    if case == "finished":
+        operation = _operation(desk, device, wg, state="succeeded")
+    elif case == "other_type":
+        operation = _operation(desk, device, wg, type="dfx.debug")
+    elif case == "routed_elsewhere":
+        operation = _operation(desk, device, wg, executor_id=uuid7())
+    elif case == "not_released_there":
+        operation = _operation(desk, device, uuid7())
+    elif case == "other_owner":
+        record_id = _created(desk, reader, use={"wgs": [wg]})
+    elif case == "unknown":
+        record_id = uuid7()
+    else:
+        writer_device = desk.stranger_device()
+        operation = _operation(desk, writer_device, wg)
+    refused = _device_put(desk, writer_device, record_id, operation)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+    refused = _device_use(desk, writer_device, record_id, operation)
+    assert (refused.status_code, refused.json()) == (403, {"error": "forbidden"})
+
+
+def test_a_device_write_names_a_record_id(desk: Desk) -> None:
+    device = desk.scene.device
+    response = desk.client(device).put(
+        "/v1/device/mailboxes/not-a-uuid",
+        json={"owner_id": uuid7(), "record": {}, "expected_version": 1, "operation_id": uuid7()},
+        extensions={"contract": False},
+    )
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
+    response = desk.client(device).post(
+        "/v1/device/mailboxes/not-a-uuid/use",
+        json={"owner_id": uuid7(), "operation_id": uuid7()},
+        extensions={"contract": False},
+    )
+    assert (response.status_code, response.json()) == (403, {"error": "forbidden"})
 
 
 def test_the_device_list_is_bounded(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:

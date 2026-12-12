@@ -8,6 +8,10 @@
 // latest activity, newest, or most urgent first. The closed "More filters and figures" card contains the counters per
 // situation, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
 // records a task without an agent in a writable workgroup of the route's organization (E-41).
+// While the hub has work management on, the list and the table group also by responsible person (06-web.md section
+// 5.1a: the person, else the signed opener; each header with the hub's open tasks of the person and those active now,
+// `usePeopleCounts`), and "Only open tasks" narrows to the statuses todo and inProgress; the start page's link opens
+// both at once (`?group=person`, read once when the page opens).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
 // The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
 // the list shows exactly the tasks of that situation, as the hub's
@@ -19,9 +23,11 @@ import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
-import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
+import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
-import { readableWorkgroups } from '../../../core/tasks/overview';
+import { clientFiltered, readableWorkgroups } from '../../../core/tasks/overview';
+import { PERSON } from '../../../core/tasks/people';
+import { workManagementOn } from '../../../core/work/features';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import {
   type ColumnFilter,
@@ -60,7 +66,8 @@ import {
 } from './TicketFilters';
 import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
-import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
+import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, PeopleStatus, useGroupName } from './Grouping';
+import { usePeopleCounts } from './usePeopleCounts';
 import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import { useViews, ViewsBar } from './ViewsBar';
@@ -219,13 +226,18 @@ export function OverviewScreen() {
   const [filter, setFilter] = useState<string | null>(null);
   const [chosen, setChosen] = useState<readonly string[]>([]);
   const [mine, setMine] = useState(false);
+  // the grouping by responsible person and "only open tasks" (06-web.md section 5.1a): only while the hub has work
+  // management on; the dashboard's link opens the page with both (`?group=person`, read once when the page opens)
+  const personOn = useStore(workManagementOn, app.store);
+  const [personAsked] = useState(() => params.get('group') === PERSON);
+  const [open, setOpen] = useState(personAsked);
   const [search, setSearch] = useState('');
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
   const [order, setOrder] = useState<Order>('activity');
   const [mode, setMode] = useState<ViewMode>('list');
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
-  const [grouping, setGrouping] = useState<Grouping>(NO_GROUPING);
+  const [grouping, setGrouping] = useState<Grouping>(personAsked ? { by: PERSON, collapsed: [] } : NO_GROUPING);
   // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
   const activeView = params.get('view');
   const [appliedId, setAppliedId] = useState<string | null>(null);
@@ -275,7 +287,8 @@ export function OverviewScreen() {
   const listOrder = mode === 'table' ? ((hubOrder(table.sort) as Order | null) ?? 'activity') : order;
   // The board columns use each row's overview: suspend the stored situation filter so every column shows its tasks.
   const activeTickets = mode === 'board' ? { ...tickets, overview: '' } : tickets;
-  const key = hubKey(filter, activeTickets, listOrder);
+  const openOnly = open && personOn;
+  const key = withOpen(hubKey(filter, activeTickets, listOrder), openOnly);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
   // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
   // shows them with a button to clear each (`ActiveFilters`)
@@ -298,9 +311,30 @@ export function OverviewScreen() {
   const loaded = useTaskCounts(countOrgs, key, scope.picked, wgs, scope.excluded);
   // the grouping of the list and the table (ADR-455 section 5a)
   // a field grouping applies only by a single-choice field of the topic filter (a stored view's other one groups nothing)
-  const groupBy = groupingFor(grouping.by, fields);
+  // the grouping by responsible person applies only while the hub has work management on
+  const groupBy = grouping.by === PERSON ? (personOn ? PERSON : null) : groupingFor(grouping.by, fields);
   const applied: Grouping = groupBy === grouping.by ? grouping : NO_GROUPING;
   const groupName = useGroupName(listOrgs, groupBy ?? '', fields, labelsBy);
+  // by person the hub's open tasks per person over the counters' organizations and workgroups (`usePeopleCounts`)
+  // the board shows no groups: it reads no figures
+  const people = usePeopleCounts(
+    mode !== 'board' && groupBy === PERSON,
+    countOrgs,
+    key,
+    scope.picked.map((item) => item.wg),
+    wgs,
+    scope.excluded,
+  );
+  // a filter of the browser ("Only my tasks", the search, GitHub, labels, the table's filters, "Only not unique")
+  // narrows the rows but not the hub's figures: no group by person without rows then, and the page says so
+  const narrowed =
+    clientFiltered({
+      mine: mine ? userId : null,
+      search,
+      githubOrg: tickets.githubOrg,
+      githubRepo: tickets.githubRepo,
+      columns: listFilters,
+    }) || table.notUnique;
   const group: GroupProps | null =
     groupBy === null
       ? null
@@ -309,6 +343,8 @@ export function OverviewScreen() {
           collapsed: grouping.collapsed,
           name: groupName,
           onToggle: (item) => setGrouping({ ...grouping, collapsed: toggleCollapsed(grouping.collapsed, item) }),
+          people: people.people,
+          narrowed,
         };
   // a saved view's settings applied: its filters, mode, columns, order and grouping (ADR-455 section 6)
   const applySettings = (view: SavedView) => {
@@ -391,6 +427,7 @@ export function OverviewScreen() {
     filter !== null ||
     picked.length > 0 ||
     mine ||
+    openOnly ||
     search.trim() !== '' ||
     labels.length > 0 ||
     table.filters.length > 0 ||
@@ -401,6 +438,7 @@ export function OverviewScreen() {
     setFilter(null);
     setChosen([]);
     setMine(false);
+    setOpen(false);
     setSearch('');
     setTickets(NO_FILTERS);
     setLabels([]);
@@ -438,8 +476,9 @@ export function OverviewScreen() {
     sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
     widths: table.widths,
     titles: table.titles,
-    // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`
-    groupBy: grouping.by,
+    // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`;
+    // the grouping by responsible person is no `view_group_by` and is not kept (06-web.md section 5.1a)
+    groupBy: grouping.by === PERSON ? null : grouping.by,
     collapsed: grouping.collapsed,
   };
   const allLabels = [...labelsBy.values()].flat();
@@ -639,6 +678,18 @@ export function OverviewScreen() {
           />
           {t('tasks.filter.mine')}
         </label>
+        {personOn && (
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            <input
+              type="checkbox"
+              className="h-5 w-5"
+              checked={open}
+              onChange={(event) => setOpen(event.target.checked)}
+              data-testid="tasks.filter.open"
+            />
+            {t('tasks.filter.open')}
+          </label>
+        )}
         {filtered && (
           <button
             type="button"
@@ -714,7 +765,7 @@ export function OverviewScreen() {
       </details>
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
         <ViewSwitch value={mode} onChange={setMode} />
-        {mode !== 'board' && <GroupControl value={applied} onChange={setGrouping} fields={fields} />}
+        {mode !== 'board' && <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />}
         <ViewsBar
           org={org}
           userId={userId}
@@ -736,6 +787,9 @@ export function OverviewScreen() {
         )}
       </div>
       {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
+      {mode !== 'board' && groupBy === PERSON && (
+        <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+      )}
       {/* the list shows every browser filter here; the table those of a column it does not show (hidden, or a field of
           another topic), which apply all the same */}
       <ActiveFilters

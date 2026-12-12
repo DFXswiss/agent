@@ -1,0 +1,5 @@
+{
+  "name": "My open bugs",
+  "shared": false,
+  "query": "assignee = currentUser() AND status != completed ORDER BY priority DESC, created ASC"
+}

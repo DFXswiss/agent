@@ -223,24 +223,26 @@ def test_the_app_form_is_read_as_the_contract_states_it() -> None:
 META = {"metadata": "read"}
 SCOPES = {
     # exactly the endpoints each type's path calls, pre-check included (ADR-681 section 2): `GET /repos/{r}` needs
-    # `metadata`; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; pulls, their
-    # files, commits and reviews `pull_requests`; issues and their comments `issues`; check runs `checks`; the combined
-    # status `statuses`; `PUT /pulls/{n}/merge` `contents: write`; labels of a pull request `pull_requests: write`
+    # `metadata`; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; a pull, its
+    # files, commits and reviews `pull_requests`; issues and their comments `issues` (a pull request's number
+    # `pull_requests`); check runs `checks`; the combined status `statuses`; `PUT /pulls/{n}/merge` `contents: write`;
+    # labels of a pull request `pull_requests: write`
     "github.create_branch": {**META, "contents": "write"},
     "github.commit": {**META, "contents": "write"},
     "github.push": {**META, "contents": "write"},
     "github.rebase": {**META, "contents": "write"},
-    "github.merge_base": {**META, "contents": "write"},
-    "github.merge": {**META, "contents": "write"},
+    # the pull request first (`GET /pulls/{n}`), then git objects
+    "github.merge_base": {**META, "contents": "write", "pull_requests": "read"},
+    "github.merge": {**META, "contents": "write", "pull_requests": "read"},
     "github.create_pull_request": {**META, "pull_requests": "write"},
     "github.update_pull_request": {**META, "pull_requests": "write"},
-    # a comment on a number GitHub decides by `issues` (an issue) or `pull_requests` (a pull request); an issue update
-    # refuses a pull request's number before it writes
+    # a comment on a number GitHub decides by `issues` (an issue) or `pull_requests` (a pull request), and so the state
+    # of a pull request's number an issue update changes
     "github.comment": {**META, "issues": "write", "pull_requests": "write"},
     "github.create_issue": {**META, "issues": "write"},
-    "github.update_issue": {**META, "issues": "write"},
+    "github.update_issue": {**META, "issues": "write", "pull_requests": "write"},
     "github.list_issues": {**META, "issues": "read"},
-    "github.get_issue": {**META, "issues": "read"},
+    "github.get_issue": {**META, "issues": "read", "pull_requests": "read"},
     "github.get_pull_request": {**META, "pull_requests": "read"},
     "github.list_pull_requests": {**META, "pull_requests": "read"},
     "github.list_reviews": {**META, "pull_requests": "read"},
@@ -260,7 +262,9 @@ SCOPES = {
 READERS = {
     ops.READ_PULL_STATUS: {**META, "contents": "read", "pull_requests": "read"},  # the pull and its migration check
     ops.READ_PULLS: {**META, "pull_requests": "read"},  # `GET /pulls/{n}`: outcomes, the moved-target check
-    ops.READ_CONTENTS: {**META, "contents": "read"},  # `GET /pulls/{n}` and a git ref: the fork watch, an upstream
+    # `GET /pulls/{n}` and a git ref: the fork watch, the conflict watch
+    ops.READ_CONTENTS: {**META, "contents": "read", "pull_requests": "read"},
+    ops.READ_REFS: {**META, "contents": "read"},  # a git ref alone: an upstream's tip
 }
 REVIEW = "EN:\nA review.\n\n<!-- A38-REVIEW:v1 -->\n```json\n{}\n```\n<!-- /A38-REVIEW:v1 -->\n"
 VARIANTS: list[tuple[str, dict[str, Any], frozenset[str]]] = [
@@ -296,6 +300,10 @@ def test_the_permissions_of_each_type_narrowed_to_the_installation() -> None:
     for op_type, params, reads in VARIANTS:  # what the parameters add to read
         found = app.scope_of(SimpleNamespace(type=op_type, params={"repo": REPO, **params}))
         assert found.reads == reads, (op_type, params)
+    for params in ({"draft": False}, {"draft": True}, {"title": "A change"}):  # what the parameters add to write
+        found = app.scope_of(SimpleNamespace(type="github.update_pull_request", params={"repo": REPO, **params}))
+        assert found.extra == (app.DRAFT if "draft" in params else frozenset()), params
+    assert app.writes_of("github.comment", {"draft": False}) == frozenset()  # only a pull request's draft change
     with app.reading("checks"):  # what the running block adds (the gates of `github.merge`)
         assert app.scope_of(SimpleNamespace(type="github.merge", params={"repo": REPO})).reads == {"checks"}
     granted = {"contents": "read", "pull_requests": "write", "metadata": "read", "issues": 5}
@@ -473,7 +481,7 @@ def test_a_token_is_minted_narrowed_kept_renewed_and_dropped(start_github: Calla
     minted = [r["body"] for r in github.double.journal.records() if r["path"] == "/app/installations/41/access_tokens"]
     assert minted[:2] == [
         {"repositories": ["hello"], "permissions": {"contents": "write", "metadata": "read"}},
-        {"repositories": ["hello"], "permissions": {"issues": "read", "metadata": "read"}},
+        {"repositories": ["hello"], "permissions": {"issues": "read", "metadata": "read", "pull_requests": "read"}},
     ]
     # no repository (`GET /installation/repositories`): `metadata` alone, not narrowed to a repository
     assert minted[-1] == {"permissions": {"metadata": "read"}}

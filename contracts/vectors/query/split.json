@@ -1,0 +1,4360 @@
+{
+  "description": "Shared vectors of resolving and splitting a query (ADR-906 section 6): with the names of one organization (per table ID -> name, and the custom field definitions per topic ID) a query text gives its resolved tree, the hub's tree (IDs, codes, numbers and dates only - the form of the query parameter `query`), the client's condition and the order the client applies; or a refusal with its code and the field or function it concerns. `not_evaluable` is the refusal of a query that cannot be split and holds a predicate over a hub value the rows do not carry. `values` hold every kind of place - a field of each kind of the field lists, a custom field of each type - against every kind of value the grammar can put there (`place`, `value`, the text): `taken` for a value the resolver takes, else the refusal. The rule they state: where a name, a code or a text stands, every value that is no function is the text it was written as (`#12`, `2026-12-11`, `-7d`, `5`), and a text that names nothing is `value_unknown` (a text that is no yes or no for a boolean: `value`); where a number, a task or a time stands, a value of another form is `value`; a function is asked in this order - a name that is no function is `function_unknown` with the name as written, a function that stands where its form or kind is not taken is `function_form` with the field of the clause (never the function), arguments the function does not take, also a function among them, are `function_args` with the function. The rows `list:`, `in:` and `argument:` are a function inside a bracketed list, after `IN` without brackets and among the arguments; the rows `list` are a bracketed list of two values the place takes - `operator` where the field lists give the place no `IN` - and `list:decimal` one with a value of another form, refused like that value alone. Hand-maintained data, consumed by the agent tool (agent_platform.queryplan) and, with work package WM-11, the web client.",
+  "names": {
+    "tables": {
+      "workgroups": {
+        "0193a000-0000-7000-8000-0000000000a1": "Research"
+      },
+      "topics": {
+        "0193a000-0000-7000-8000-0000000000c1": "Security",
+        "0193a000-0000-7000-8000-0000000000c2": "Ops"
+      },
+      "people": {
+        "0193a000-0000-7000-8000-0000000000b1": "Ada",
+        "0193a000-0000-7000-8000-0000000000b2": "Bob"
+      },
+      "labels": {
+        "0193a000-0000-7000-8000-0000000000d1": "security",
+        "0193a000-0000-7000-8000-0000000000d2": "ops",
+        "0193a000-0000-7000-8000-0000000000d3": "Twin",
+        "0193a000-0000-7000-8000-0000000000d4": "twin"
+      }
+    },
+    "fields": {
+      "0193a000-0000-7000-8000-0000000000c1": [
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e1",
+          "name": "Score",
+          "type": "integer"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e2",
+          "name": "Due",
+          "type": "date"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e3",
+          "name": "Ref",
+          "type": "text"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e4",
+          "name": "Phase",
+          "type": "single",
+          "options": [
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f1",
+              "label": "Analysis"
+            },
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f2",
+              "label": "Fix"
+            }
+          ]
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e5",
+          "name": "Tags",
+          "type": "multi",
+          "options": [
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f3",
+              "label": "red"
+            },
+            {
+              "id": "0193a000-0000-7000-8000-0000000000f4",
+              "label": "blue"
+            }
+          ]
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e6",
+          "name": "Active",
+          "type": "bool"
+        },
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e7",
+          "name": "Twin",
+          "type": "text"
+        }
+      ],
+      "0193a000-0000-7000-8000-0000000000c2": [
+        {
+          "id": "0193a000-0000-7000-8000-0000000000e8",
+          "name": "twin",
+          "type": "integer"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "text": "status = todo",
+      "resolved": {
+        "where": {
+          "field": "status",
+          "op": "=",
+          "value": "todo"
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "status",
+          "op": "=",
+          "value": "todo"
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "status = TODO AND assignee = ada AND title ~ login ORDER BY priority DESC",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            },
+            {
+              "field": "assignee",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000b1"
+            },
+            {
+              "field": "title",
+              "op": "~",
+              "value": "login"
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": "priority",
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            },
+            {
+              "field": "assignee",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000b1"
+            }
+          ]
+        }
+      },
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "login"
+      },
+      "client_order": [
+        {
+          "field": "priority",
+          "dir": "desc"
+        }
+      ]
+    },
+    {
+      "text": "assignee = currentUser() AND created >= startOfDay(-7d) ORDER BY created ASC, number DESC",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "=",
+              "value": {
+                "fn": "currentUser",
+                "args": []
+              }
+            },
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "fn": "startOfDay",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": "created",
+            "dir": "asc"
+          },
+          {
+            "field": "number",
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "=",
+              "value": {
+                "fn": "currentUser",
+                "args": []
+              }
+            },
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "fn": "startOfDay",
+                "args": [
+                  {
+                    "duration": "-7d"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": "created",
+            "dir": "asc"
+          },
+          {
+            "field": "number",
+            "dir": "desc"
+          }
+        ]
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "project = security AND urgency >= high",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c1"
+            },
+            {
+              "field": "priority",
+              "op": ">=",
+              "value": "high"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c1"
+            },
+            {
+              "field": "priority",
+              "op": ">=",
+              "value": "high"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "topic = Security OR topic = Ops",
+      "resolved": {
+        "where": {
+          "or": [
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c1"
+            },
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c2"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "or": [
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c1"
+            },
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c2"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "label = security OR status = todo",
+      "resolved": {
+        "where": {
+          "or": [
+            {
+              "field": "label",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000d1"
+            },
+            {
+              "field": "status",
+              "op": "=",
+              "value": "todo"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "or": [
+          {
+            "field": "label",
+            "op": "=",
+            "value": "0193a000-0000-7000-8000-0000000000d1"
+          },
+          {
+            "field": "status",
+            "op": "=",
+            "value": "todo"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "NOT (title ~ x AND priority = low) AND state = idle",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "not": {
+                "and": [
+                  {
+                    "field": "title",
+                    "op": "~",
+                    "value": "x"
+                  },
+                  {
+                    "field": "priority",
+                    "op": "=",
+                    "value": "low"
+                  }
+                ]
+              }
+            },
+            {
+              "field": "state",
+              "op": "=",
+              "value": "idle"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "state",
+          "op": "=",
+          "value": "idle"
+        }
+      },
+      "client": {
+        "not": {
+          "and": [
+            {
+              "field": "title",
+              "op": "~",
+              "value": "x"
+            },
+            {
+              "field": "priority",
+              "op": "=",
+              "value": "low"
+            }
+          ]
+        }
+      },
+      "client_order": []
+    },
+    {
+      "text": "task IN linkedTasks(#12) AND title ~ x",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "linkedTasks",
+                "args": [
+                  {
+                    "number": 12
+                  }
+                ]
+              }
+            },
+            {
+              "field": "title",
+              "op": "~",
+              "value": "x"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "linkedTasks",
+            "args": [
+              {
+                "number": 12
+              }
+            ]
+          }
+        }
+      },
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "x"
+      },
+      "client_order": []
+    },
+    {
+      "text": "task IN linkedTasks(#12) OR title ~ x",
+      "error": {
+        "code": "not_evaluable",
+        "name": "task"
+      }
+    },
+    {
+      "text": "NOT task IN linkedTasks(#12, blocks)",
+      "resolved": {
+        "where": {
+          "not": {
+            "field": "task",
+            "op": "in",
+            "list": {
+              "fn": "linkedTasks",
+              "args": [
+                {
+                  "number": 12
+                },
+                "blocks"
+              ]
+            }
+          }
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "not": {
+            "field": "task",
+            "op": "in",
+            "list": {
+              "fn": "linkedTasks",
+              "args": [
+                {
+                  "number": 12
+                },
+                "blocks"
+              ]
+            }
+          }
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "task IN linkedTasks(0193a000-0000-7000-8000-000000000101, relates)",
+      "resolved": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "linkedTasks",
+            "args": [
+              "0193a000-0000-7000-8000-000000000101",
+              "relates"
+            ]
+          }
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "linkedTasks",
+            "args": [
+              "0193a000-0000-7000-8000-000000000101",
+              "relates"
+            ]
+          }
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "cf[\"Phase\"] = fix AND topic = security ORDER BY title",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e4",
+                "type": "single"
+              },
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000f2"
+            },
+            {
+              "field": "topic",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000c1"
+            }
+          ]
+        },
+        "order": [
+          {
+            "field": "title",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": {
+        "where": {
+          "field": "topic",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000c1"
+        }
+      },
+      "client": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000f2"
+      },
+      "client_order": [
+        {
+          "field": "title",
+          "dir": "asc"
+        }
+      ]
+    },
+    {
+      "text": "cf[\"phase\"] IN (Analysis, Fix) AND cf[\"Score\"] >= 5 AND cf[\"Active\"] = yes",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e4",
+                "type": "single"
+              },
+              "op": "in",
+              "values": [
+                "0193a000-0000-7000-8000-0000000000f1",
+                "0193a000-0000-7000-8000-0000000000f2"
+              ]
+            },
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e1",
+                "type": "integer"
+              },
+              "op": ">=",
+              "value": 5
+            },
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e6",
+                "type": "bool"
+              },
+              "op": "=",
+              "value": true
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e4",
+              "type": "single"
+            },
+            "op": "in",
+            "values": [
+              "0193a000-0000-7000-8000-0000000000f1",
+              "0193a000-0000-7000-8000-0000000000f2"
+            ]
+          },
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e1",
+              "type": "integer"
+            },
+            "op": ">=",
+            "value": 5
+          },
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e6",
+              "type": "bool"
+            },
+            "op": "=",
+            "value": true
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "cf[\"Due\"] <= endOfDay(+1w) AND cf[\"Tags\"] = red AND cf[\"Ref\"] ~ sec",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e2",
+                "type": "date"
+              },
+              "op": "<=",
+              "value": {
+                "fn": "endOfDay",
+                "args": [
+                  {
+                    "duration": "+1w"
+                  }
+                ]
+              }
+            },
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e5",
+                "type": "multi"
+              },
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000f3"
+            },
+            {
+              "field": {
+                "cf": "0193a000-0000-7000-8000-0000000000e3",
+                "type": "text"
+              },
+              "op": "~",
+              "value": "sec"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e2",
+              "type": "date"
+            },
+            "op": "<=",
+            "value": {
+              "fn": "endOfDay",
+              "args": [
+                {
+                  "duration": "+1w"
+                }
+              ]
+            }
+          },
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e5",
+              "type": "multi"
+            },
+            "op": "=",
+            "value": "0193a000-0000-7000-8000-0000000000f3"
+          },
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e3",
+              "type": "text"
+            },
+            "op": "~",
+            "value": "sec"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "ORDER BY title",
+      "resolved": {
+        "where": null,
+        "order": [
+          {
+            "field": "title",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": {},
+      "client": null,
+      "client_order": [
+        {
+          "field": "title",
+          "dir": "asc"
+        }
+      ]
+    },
+    {
+      "text": "ORDER BY priority DESC, title",
+      "resolved": {
+        "where": null,
+        "order": [
+          {
+            "field": "priority",
+            "dir": "desc"
+          },
+          {
+            "field": "title",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": {},
+      "client": null,
+      "client_order": [
+        {
+          "field": "priority",
+          "dir": "desc"
+        },
+        {
+          "field": "title",
+          "dir": "asc"
+        }
+      ]
+    },
+    {
+      "text": "ORDER BY cf[\"Score\"] DESC",
+      "resolved": {
+        "where": null,
+        "order": [
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e1",
+              "type": "integer"
+            },
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": {},
+      "client": null,
+      "client_order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e1",
+            "type": "integer"
+          },
+          "dir": "desc"
+        }
+      ]
+    },
+    {
+      "text": "ORDER BY closed",
+      "resolved": {
+        "where": null,
+        "order": [
+          {
+            "field": "closed",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": {
+        "order": [
+          {
+            "field": "closed",
+            "dir": "asc"
+          }
+        ]
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "number = #12 AND task = #3 AND number IN (1, 2)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 12
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 3
+              }
+            },
+            {
+              "field": "number",
+              "op": "in",
+              "values": [
+                1,
+                2
+              ]
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 12
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 3
+              }
+            },
+            {
+              "field": "number",
+              "op": "in",
+              "values": [
+                1,
+                2
+              ]
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "workgroup = research AND reporter = bob AND assignee IN (ada, bob, currentUser())",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "workgroup",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000a1"
+            },
+            {
+              "field": "reporter",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000b2"
+            },
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                "0193a000-0000-7000-8000-0000000000b1",
+                "0193a000-0000-7000-8000-0000000000b2",
+                {
+                  "fn": "currentUser",
+                  "args": []
+                }
+              ]
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "workgroup",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000a1"
+            },
+            {
+              "field": "reporter",
+              "op": "=",
+              "value": "0193a000-0000-7000-8000-0000000000b2"
+            },
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                "0193a000-0000-7000-8000-0000000000b1",
+                "0193a000-0000-7000-8000-0000000000b2",
+                {
+                  "fn": "currentUser",
+                  "args": []
+                }
+              ]
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "created = 2026-12-11 AND updated >= -2h AND closed < now() AND created = \"2026-12-11T10:00:00.000Z\"",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2026-12-11"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": {
+                "duration": "-2h"
+              }
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": {
+                "fn": "now",
+                "args": []
+              }
+            },
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2026-12-11T10:00:00.000Z"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2026-12-11"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": {
+                "duration": "-2h"
+              }
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": {
+                "fn": "now",
+                "args": []
+              }
+            },
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2026-12-11T10:00:00.000Z"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "overview = no_agent AND situation IN (todo, person) AND state != closed",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "overview",
+              "op": "=",
+              "value": "no_agent"
+            },
+            {
+              "field": "situation",
+              "op": "in",
+              "values": [
+                "todo",
+                "person"
+              ]
+            },
+            {
+              "field": "state",
+              "op": "!=",
+              "value": "closed"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "overview",
+              "op": "=",
+              "value": "no_agent"
+            },
+            {
+              "field": "situation",
+              "op": "in",
+              "values": [
+                "todo",
+                "person"
+              ]
+            },
+            {
+              "field": "state",
+              "op": "!=",
+              "value": "closed"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "topic = 0193a000-0000-7000-8000-0000000000c9",
+      "resolved": {
+        "where": {
+          "field": "topic",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000c9"
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "field": "topic",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000c9"
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "text ~ login AND repository = \"acme/web\" AND github_org = acme AND description IS EMPTY AND summary != x",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "text",
+              "op": "~",
+              "value": "login"
+            },
+            {
+              "field": "repository",
+              "op": "=",
+              "value": "acme/web"
+            },
+            {
+              "field": "github_org",
+              "op": "=",
+              "value": "acme"
+            },
+            {
+              "field": "description",
+              "op": "empty"
+            },
+            {
+              "field": "title",
+              "op": "!=",
+              "value": "x"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": "text",
+            "op": "~",
+            "value": "login"
+          },
+          {
+            "field": "repository",
+            "op": "=",
+            "value": "acme/web"
+          },
+          {
+            "field": "github_org",
+            "op": "=",
+            "value": "acme"
+          },
+          {
+            "field": "description",
+            "op": "empty"
+          },
+          {
+            "field": "title",
+            "op": "!=",
+            "value": "x"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "labels IS NOT EMPTY AND label NOT IN (ops)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "label",
+              "op": "not_empty"
+            },
+            {
+              "field": "label",
+              "op": "not_in",
+              "values": [
+                "0193a000-0000-7000-8000-0000000000d2"
+              ]
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": "label",
+            "op": "not_empty"
+          },
+          {
+            "field": "label",
+            "op": "not_in",
+            "values": [
+              "0193a000-0000-7000-8000-0000000000d2"
+            ]
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "title = #12 AND description ~ 2026-12-01 AND text ~ 7d AND repository = ABC-12 AND github_org = 5",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "title",
+              "op": "=",
+              "value": "#12"
+            },
+            {
+              "field": "description",
+              "op": "~",
+              "value": "2026-12-01"
+            },
+            {
+              "field": "text",
+              "op": "~",
+              "value": "7d"
+            },
+            {
+              "field": "repository",
+              "op": "=",
+              "value": "ABC-12"
+            },
+            {
+              "field": "github_org",
+              "op": "=",
+              "value": "5"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": "title",
+            "op": "=",
+            "value": "#12"
+          },
+          {
+            "field": "description",
+            "op": "~",
+            "value": "2026-12-01"
+          },
+          {
+            "field": "text",
+            "op": "~",
+            "value": "7d"
+          },
+          {
+            "field": "repository",
+            "op": "=",
+            "value": "ABC-12"
+          },
+          {
+            "field": "github_org",
+            "op": "=",
+            "value": "5"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "activity >= -1d ORDER BY activity",
+      "resolved": {
+        "where": {
+          "field": "updated",
+          "op": ">=",
+          "value": {
+            "duration": "-1d"
+          }
+        },
+        "order": [
+          {
+            "field": "updated",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": {
+        "where": {
+          "field": "updated",
+          "op": ">=",
+          "value": {
+            "duration": "-1d"
+          }
+        },
+        "order": [
+          {
+            "field": "updated",
+            "dir": "asc"
+          }
+        ]
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "",
+      "resolved": {
+        "where": null,
+        "order": []
+      },
+      "hub": {},
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "nope = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "text": "cf[\"Nope\"] = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "Nope"
+      }
+    },
+    {
+      "text": "status ~ todo",
+      "error": {
+        "code": "operator",
+        "name": "status"
+      }
+    },
+    {
+      "text": "title > x",
+      "error": {
+        "code": "operator",
+        "name": "title"
+      }
+    },
+    {
+      "text": "created IN (2026-12-11)",
+      "error": {
+        "code": "operator",
+        "name": "created"
+      }
+    },
+    {
+      "text": "priority = extreme",
+      "error": {
+        "code": "value_unknown",
+        "name": "priority"
+      }
+    },
+    {
+      "text": "status = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "text": "assignee = carl",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "text": "topic = nope",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "text": "label = nope",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "text": "number = 1.5",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "text": "number = abc",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "text": "number = #0",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "text": "points = #3",
+      "error": {
+        "code": "field_unknown",
+        "name": "points"
+      }
+    },
+    {
+      "text": "task = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "task = abc",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "created = soon",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created = -9999999d",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created = startOfDay(5)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "text": "created = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "text": "created = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "created"
+      }
+    },
+    {
+      "text": "assignee = now()",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "text": "assignee = unknownFn()",
+      "error": {
+        "code": "function_unknown",
+        "name": "unknownfn"
+      }
+    },
+    {
+      "text": "assignee IN currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "text": "assignee = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "text": "task IN linkedTasks()",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "text": "task IN linkedTasks(#1, nope)",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "text": "title IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "text": "cf[\"Phase\"] = nope",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "text": "cf[\"twin\"] = 1",
+      "error": {
+        "code": "field_ambiguous",
+        "name": "twin"
+      }
+    },
+    {
+      "text": "label = TWIN",
+      "error": {
+        "code": "value_ambiguous",
+        "name": "label"
+      }
+    },
+    {
+      "text": "ORDER BY cf[\"Twin\"]",
+      "error": {
+        "code": "field_ambiguous",
+        "name": "Twin"
+      }
+    },
+    {
+      "text": "cf[\"0193a000-0000-7000-8000-0000000000e8\"] >= 1",
+      "resolved": {
+        "where": {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e8",
+            "type": "integer"
+          },
+          "op": ">=",
+          "value": 1
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e8",
+          "type": "integer"
+        },
+        "op": ">=",
+        "value": 1
+      },
+      "client_order": []
+    },
+    {
+      "text": "label = 0193a000-0000-7000-8000-0000000000d4",
+      "resolved": {
+        "where": {
+          "field": "label",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000d4"
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "field": "label",
+        "op": "=",
+        "value": "0193a000-0000-7000-8000-0000000000d4"
+      },
+      "client_order": []
+    },
+    {
+      "text": "cf[\"Active\"] = maybe",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "text": "cf[\"Score\"] = high",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "text": "cf[\"Score\"] ~ 5",
+      "error": {
+        "code": "operator",
+        "name": "Score"
+      }
+    },
+    {
+      "text": "cf[\"Due\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "text": "cf[\"Active\"] > yes",
+      "error": {
+        "code": "operator",
+        "name": "Active"
+      }
+    },
+    {
+      "text": "status = todo ORDER BY status",
+      "error": {
+        "code": "order",
+        "name": "status"
+      }
+    },
+    {
+      "text": "ORDER BY topic",
+      "error": {
+        "code": "order",
+        "name": "topic"
+      }
+    },
+    {
+      "text": "ORDER BY nope",
+      "error": {
+        "code": "field_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "text": "ORDER BY cf[\"Phase\"]",
+      "error": {
+        "code": "order",
+        "name": "Phase"
+      }
+    },
+    {
+      "text": "ORDER BY created, created DESC",
+      "error": {
+        "code": "order",
+        "name": "created"
+      }
+    },
+    {
+      "text": "ORDER BY cf[\"Score\"], cf[\"score\"] DESC",
+      "error": {
+        "code": "order",
+        "name": "Score"
+      }
+    },
+    {
+      "text": "created = \"2999-12-31T23:59:59.999Z\" AND updated >= \"1900-01-01T00:00:00.000Z\" AND closed < 2999-12-31",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2999-12-31T23:59:59.999Z"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": "1900-01-01T00:00:00.000Z"
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": "2999-12-31"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": "=",
+              "value": "2999-12-31T23:59:59.999Z"
+            },
+            {
+              "field": "updated",
+              "op": ">=",
+              "value": "1900-01-01T00:00:00.000Z"
+            },
+            {
+              "field": "closed",
+              "op": "<",
+              "value": "2999-12-31"
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "created < \"9999-12-31T23:59:59.999Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created < \"3000-01-01T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created = \"1899-12-31T23:59:59.999Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "created > \"2026-02-31T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "title ~ zz OR created > \"2026-02-31T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "closed != \"0001-01-01T00:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "closed"
+      }
+    },
+    {
+      "text": "updated >= \"2026-12-11T24:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "updated"
+      }
+    },
+    {
+      "text": "created = \"2024-02-29T12:00:00.000Z\" OR created = \"2026-02-29T12:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "number = 9007199254740991 AND number != -9007199254740991 AND task = #9007199254740991",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 9007199254740991
+            },
+            {
+              "field": "number",
+              "op": "!=",
+              "value": -9007199254740991
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 9007199254740991
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "number",
+              "op": "=",
+              "value": 9007199254740991
+            },
+            {
+              "field": "number",
+              "op": "!=",
+              "value": -9007199254740991
+            },
+            {
+              "field": "task",
+              "op": "=",
+              "value": {
+                "number": 9007199254740991
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "number = 9007199254740992",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "text": "task = #9007199254740992",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "task = #0",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "text": "created >= -99999w AND updated <= +99999w AND closed > endOfWeek(+99999w)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "duration": "-99999w"
+              }
+            },
+            {
+              "field": "updated",
+              "op": "<=",
+              "value": {
+                "duration": "+99999w"
+              }
+            },
+            {
+              "field": "closed",
+              "op": ">",
+              "value": {
+                "fn": "endOfWeek",
+                "args": [
+                  {
+                    "duration": "+99999w"
+                  }
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "created",
+              "op": ">=",
+              "value": {
+                "duration": "-99999w"
+              }
+            },
+            {
+              "field": "updated",
+              "op": "<=",
+              "value": {
+                "duration": "+99999w"
+              }
+            },
+            {
+              "field": "closed",
+              "op": ">",
+              "value": {
+                "fn": "endOfWeek",
+                "args": [
+                  {
+                    "duration": "+99999w"
+                  }
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "created >= 100000d",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "text": "cf[Phase] = Fix AND cf[\"Phase\"] != red",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "text": "cf[Nope] = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "Nope"
+      }
+    },
+    {
+      "text": "cf[phase] IS EMPTY ORDER BY cf[Score] DESC",
+      "resolved": {
+        "where": {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e4",
+            "type": "single"
+          },
+          "op": "empty"
+        },
+        "order": [
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e1",
+              "type": "integer"
+            },
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": {},
+      "client": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "empty"
+      },
+      "client_order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e1",
+            "type": "integer"
+          },
+          "dir": "desc"
+        }
+      ]
+    },
+    {
+      "text": "title ~ 12 AND description !~ 2026-12-01",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "title",
+              "op": "~",
+              "value": "12"
+            },
+            {
+              "field": "description",
+              "op": "!~",
+              "value": "2026-12-01"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": "title",
+            "op": "~",
+            "value": "12"
+          },
+          {
+            "field": "description",
+            "op": "!~",
+            "value": "2026-12-01"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "task IN linkedTasks(linkedTasks(#1))",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "text": "assignee = currentUser(currentUser())",
+      "error": {
+        "code": "function_args",
+        "name": "currentUser"
+      }
+    },
+    {
+      "text": "created > now(now())",
+      "error": {
+        "code": "function_args",
+        "name": "now"
+      }
+    },
+    {
+      "text": "created > startOfDay(startOfDay(-1d))",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "text": "assignee IN (currentUser(), Ada) AND task IN linkedTasks(#1, blocks)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                {
+                  "fn": "currentUser",
+                  "args": []
+                },
+                "0193a000-0000-7000-8000-0000000000b1"
+              ]
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "linkedTasks",
+                "args": [
+                  {
+                    "number": 1
+                  },
+                  "blocks"
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                {
+                  "fn": "currentUser",
+                  "args": []
+                },
+                "0193a000-0000-7000-8000-0000000000b1"
+              ]
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "linkedTasks",
+                "args": [
+                  {
+                    "number": 1
+                  },
+                  "blocks"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "Stra\u00dfe = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "stra\u00dfe"
+      }
+    },
+    {
+      "text": "title ~ J\u00f6rg",
+      "resolved": {
+        "where": {
+          "field": "title",
+          "op": "~",
+          "value": "J\u00f6rg"
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "J\u00f6rg"
+      },
+      "client_order": []
+    }
+  ],
+  "values": [
+    {
+      "place": "id",
+      "value": "handle",
+      "text": "topic = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "date",
+      "text": "topic = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "duration",
+      "text": "topic = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "integer",
+      "text": "topic = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "decimal",
+      "text": "topic = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "key",
+      "text": "topic = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "word",
+      "text": "topic = Security",
+      "taken": true
+    },
+    {
+      "place": "id",
+      "value": "quoted",
+      "text": "topic = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "instant",
+      "text": "topic = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "id",
+      "text": "topic = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "id",
+      "value": "function_user",
+      "text": "topic = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "function_time",
+      "text": "topic = now()",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "function_list",
+      "text": "topic = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "id",
+      "value": "function_unknown",
+      "text": "topic = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "id",
+      "value": "function_args",
+      "text": "topic = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "user",
+      "value": "handle",
+      "text": "assignee = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "date",
+      "text": "assignee = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "duration",
+      "text": "assignee = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "integer",
+      "text": "assignee = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "decimal",
+      "text": "assignee = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "key",
+      "text": "assignee = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "word",
+      "text": "assignee = Ada",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "quoted",
+      "text": "assignee = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "instant",
+      "text": "assignee = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "id",
+      "text": "assignee = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "function_user",
+      "text": "assignee = currentUser()",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "function_time",
+      "text": "assignee = now()",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "function_list",
+      "text": "assignee = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "function_unknown",
+      "text": "assignee = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "user",
+      "value": "function_args",
+      "text": "assignee = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "task",
+      "value": "handle",
+      "text": "task = #12",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "date",
+      "text": "task = 2026-12-11",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "duration",
+      "text": "task = -7d",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "integer",
+      "text": "task = 5",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "decimal",
+      "text": "task = 1.5",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "key",
+      "text": "task = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "word",
+      "text": "task = zzz",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "quoted",
+      "text": "task = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "instant",
+      "text": "task = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "id",
+      "text": "task = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "function_user",
+      "text": "task = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "function_time",
+      "text": "task = now()",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "function_list",
+      "text": "task = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "function_unknown",
+      "text": "task = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "task",
+      "value": "function_args",
+      "text": "task = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "code",
+      "value": "handle",
+      "text": "status = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "date",
+      "text": "status = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "duration",
+      "text": "status = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "integer",
+      "text": "status = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "decimal",
+      "text": "status = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "key",
+      "text": "status = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "word",
+      "text": "status = todo",
+      "taken": true
+    },
+    {
+      "place": "code",
+      "value": "quoted",
+      "text": "status = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "instant",
+      "text": "status = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "id",
+      "text": "status = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "function_user",
+      "text": "status = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "function_time",
+      "text": "status = now()",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "function_list",
+      "text": "status = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "code",
+      "value": "function_unknown",
+      "text": "status = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "code",
+      "value": "function_args",
+      "text": "status = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "number",
+      "value": "handle",
+      "text": "number = #12",
+      "taken": true
+    },
+    {
+      "place": "number",
+      "value": "date",
+      "text": "number = 2026-12-11",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "duration",
+      "text": "number = -7d",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "integer",
+      "text": "number = 5",
+      "taken": true
+    },
+    {
+      "place": "number",
+      "value": "decimal",
+      "text": "number = 1.5",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "key",
+      "text": "number = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "word",
+      "text": "number = zzz",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "quoted",
+      "text": "number = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "instant",
+      "text": "number = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "id",
+      "text": "number = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "function_user",
+      "text": "number = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "function_time",
+      "text": "number = now()",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "function_list",
+      "text": "number = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "number",
+      "value": "function_unknown",
+      "text": "number = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "number",
+      "value": "function_args",
+      "text": "number = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "time",
+      "value": "handle",
+      "text": "created = #12",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "date",
+      "text": "created = 2026-12-11",
+      "taken": true
+    },
+    {
+      "place": "time",
+      "value": "duration",
+      "text": "created = -7d",
+      "taken": true
+    },
+    {
+      "place": "time",
+      "value": "integer",
+      "text": "created = 5",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "decimal",
+      "text": "created = 1.5",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "key",
+      "text": "created = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "word",
+      "text": "created = zzz",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "quoted",
+      "text": "created = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "instant",
+      "text": "created = \"2026-12-11T10:00:00.000Z\"",
+      "taken": true
+    },
+    {
+      "place": "time",
+      "value": "id",
+      "text": "created = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "function_user",
+      "text": "created = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "function_time",
+      "text": "created = now()",
+      "taken": true
+    },
+    {
+      "place": "time",
+      "value": "function_list",
+      "text": "created = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "function_unknown",
+      "text": "created = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "time",
+      "value": "function_args",
+      "text": "created = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "place": "text",
+      "value": "handle",
+      "text": "title = #12",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "date",
+      "text": "title = 2026-12-11",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "duration",
+      "text": "title = -7d",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "integer",
+      "text": "title = 5",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "decimal",
+      "text": "title = 1.5",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "key",
+      "text": "title = ABC-12",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "word",
+      "text": "title = x",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "quoted",
+      "text": "title = \"zz top\"",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "instant",
+      "text": "title = \"2026-12-11T10:00:00.000Z\"",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "id",
+      "text": "title = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "function_user",
+      "text": "title = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "text",
+      "value": "function_time",
+      "text": "title = now()",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "text",
+      "value": "function_list",
+      "text": "title = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "text",
+      "value": "function_unknown",
+      "text": "title = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "text",
+      "value": "function_args",
+      "text": "title = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "handle",
+      "text": "label = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "date",
+      "text": "label = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "duration",
+      "text": "label = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "integer",
+      "text": "label = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "decimal",
+      "text": "label = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "key",
+      "text": "label = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "word",
+      "text": "label = security",
+      "taken": true
+    },
+    {
+      "place": "labels",
+      "value": "quoted",
+      "text": "label = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "instant",
+      "text": "label = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "id",
+      "text": "label = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "labels",
+      "value": "function_user",
+      "text": "label = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "function_time",
+      "text": "label = now()",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "function_list",
+      "text": "label = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "function_unknown",
+      "text": "label = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "function_args",
+      "text": "label = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "handle",
+      "text": "cf[\"Score\"] = #12",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "date",
+      "text": "cf[\"Score\"] = 2026-12-11",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "duration",
+      "text": "cf[\"Score\"] = -7d",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "integer",
+      "text": "cf[\"Score\"] = 5",
+      "taken": true
+    },
+    {
+      "place": "cf:integer",
+      "value": "decimal",
+      "text": "cf[\"Score\"] = 1.5",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "key",
+      "text": "cf[\"Score\"] = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "word",
+      "text": "cf[\"Score\"] = zzz",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "quoted",
+      "text": "cf[\"Score\"] = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "instant",
+      "text": "cf[\"Score\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "id",
+      "text": "cf[\"Score\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "function_user",
+      "text": "cf[\"Score\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "function_time",
+      "text": "cf[\"Score\"] = now()",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "function_list",
+      "text": "cf[\"Score\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "function_unknown",
+      "text": "cf[\"Score\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "function_args",
+      "text": "cf[\"Score\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "handle",
+      "text": "cf[\"Due\"] = #12",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "date",
+      "text": "cf[\"Due\"] = 2026-12-11",
+      "taken": true
+    },
+    {
+      "place": "cf:date",
+      "value": "duration",
+      "text": "cf[\"Due\"] = -7d",
+      "taken": true
+    },
+    {
+      "place": "cf:date",
+      "value": "integer",
+      "text": "cf[\"Due\"] = 5",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "decimal",
+      "text": "cf[\"Due\"] = 1.5",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "key",
+      "text": "cf[\"Due\"] = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "word",
+      "text": "cf[\"Due\"] = zzz",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "quoted",
+      "text": "cf[\"Due\"] = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "instant",
+      "text": "cf[\"Due\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "id",
+      "text": "cf[\"Due\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "function_user",
+      "text": "cf[\"Due\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "function_time",
+      "text": "cf[\"Due\"] = now()",
+      "taken": true
+    },
+    {
+      "place": "cf:date",
+      "value": "function_list",
+      "text": "cf[\"Due\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "function_unknown",
+      "text": "cf[\"Due\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "function_args",
+      "text": "cf[\"Due\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "handle",
+      "text": "cf[\"Ref\"] = #12",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "date",
+      "text": "cf[\"Ref\"] = 2026-12-11",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "duration",
+      "text": "cf[\"Ref\"] = -7d",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "integer",
+      "text": "cf[\"Ref\"] = 5",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "decimal",
+      "text": "cf[\"Ref\"] = 1.5",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "key",
+      "text": "cf[\"Ref\"] = ABC-12",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "word",
+      "text": "cf[\"Ref\"] = x",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "quoted",
+      "text": "cf[\"Ref\"] = \"zz top\"",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "instant",
+      "text": "cf[\"Ref\"] = \"2026-12-11T10:00:00.000Z\"",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "id",
+      "text": "cf[\"Ref\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "function_user",
+      "text": "cf[\"Ref\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Ref"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "function_time",
+      "text": "cf[\"Ref\"] = now()",
+      "error": {
+        "code": "function_form",
+        "name": "Ref"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "function_list",
+      "text": "cf[\"Ref\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Ref"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "function_unknown",
+      "text": "cf[\"Ref\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "function_args",
+      "text": "cf[\"Ref\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "Ref"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "handle",
+      "text": "cf[\"Phase\"] = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "date",
+      "text": "cf[\"Phase\"] = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "duration",
+      "text": "cf[\"Phase\"] = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "integer",
+      "text": "cf[\"Phase\"] = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "decimal",
+      "text": "cf[\"Phase\"] = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "key",
+      "text": "cf[\"Phase\"] = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "word",
+      "text": "cf[\"Phase\"] = Fix",
+      "taken": true
+    },
+    {
+      "place": "cf:single",
+      "value": "quoted",
+      "text": "cf[\"Phase\"] = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "instant",
+      "text": "cf[\"Phase\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "id",
+      "text": "cf[\"Phase\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "function_user",
+      "text": "cf[\"Phase\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "function_time",
+      "text": "cf[\"Phase\"] = now()",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "function_list",
+      "text": "cf[\"Phase\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "function_unknown",
+      "text": "cf[\"Phase\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "function_args",
+      "text": "cf[\"Phase\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "handle",
+      "text": "cf[\"Tags\"] = #12",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "date",
+      "text": "cf[\"Tags\"] = 2026-12-11",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "duration",
+      "text": "cf[\"Tags\"] = -7d",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "integer",
+      "text": "cf[\"Tags\"] = 5",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "decimal",
+      "text": "cf[\"Tags\"] = 1.5",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "key",
+      "text": "cf[\"Tags\"] = ABC-12",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "word",
+      "text": "cf[\"Tags\"] = red",
+      "taken": true
+    },
+    {
+      "place": "cf:multi",
+      "value": "quoted",
+      "text": "cf[\"Tags\"] = \"zz top\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "instant",
+      "text": "cf[\"Tags\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "id",
+      "text": "cf[\"Tags\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "function_user",
+      "text": "cf[\"Tags\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "function_time",
+      "text": "cf[\"Tags\"] = now()",
+      "error": {
+        "code": "function_form",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "function_list",
+      "text": "cf[\"Tags\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "function_unknown",
+      "text": "cf[\"Tags\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "function_args",
+      "text": "cf[\"Tags\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "handle",
+      "text": "cf[\"Active\"] = #12",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "date",
+      "text": "cf[\"Active\"] = 2026-12-11",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "duration",
+      "text": "cf[\"Active\"] = -7d",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "integer",
+      "text": "cf[\"Active\"] = 5",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "decimal",
+      "text": "cf[\"Active\"] = 1.5",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "key",
+      "text": "cf[\"Active\"] = ABC-12",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "word",
+      "text": "cf[\"Active\"] = yes",
+      "taken": true
+    },
+    {
+      "place": "cf:bool",
+      "value": "quoted",
+      "text": "cf[\"Active\"] = \"zz top\"",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "instant",
+      "text": "cf[\"Active\"] = \"2026-12-11T10:00:00.000Z\"",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "id",
+      "text": "cf[\"Active\"] = \"0193a000-0000-7000-8000-0000000000ff\"",
+      "error": {
+        "code": "value",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "function_user",
+      "text": "cf[\"Active\"] = currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "function_time",
+      "text": "cf[\"Active\"] = now()",
+      "error": {
+        "code": "function_form",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "function_list",
+      "text": "cf[\"Active\"] = linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "function_unknown",
+      "text": "cf[\"Active\"] = nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "function_args",
+      "text": "cf[\"Active\"] = startOfDay(-1d, -2d)",
+      "error": {
+        "code": "function_form",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "id",
+      "value": "list:function_time",
+      "text": "topic IN (Security, now())",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "user",
+      "value": "list:function_user",
+      "text": "assignee IN (Ada, currentUser())",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "list:function_time",
+      "text": "assignee IN (currentUser(), now())",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "task",
+      "value": "list:function_time",
+      "text": "task IN (#1, now())",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "code",
+      "value": "list:function_user",
+      "text": "status IN (todo, currentUser())",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "number",
+      "value": "list:function_time",
+      "text": "number IN (1, now())",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "text",
+      "value": "list:function_time",
+      "text": "title IN (x, now())",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "list:function_user",
+      "text": "label IN (security, currentUser())",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "list:function_time",
+      "text": "cf[\"Score\"] IN (1, now())",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "list:function_time",
+      "text": "cf[\"Phase\"] IN (Fix, now())",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "list:function_unknown",
+      "text": "cf[\"Tags\"] IN (red, nope())",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "task",
+      "value": "in:function_list",
+      "text": "task IN linkedTasks(#1)",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "in:function_user",
+      "text": "task IN currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "task"
+      }
+    },
+    {
+      "place": "task",
+      "value": "in:function_unknown",
+      "text": "task IN nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "id",
+      "value": "in:function_list",
+      "text": "topic IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "user",
+      "value": "in:function_user",
+      "text": "assignee NOT IN currentUser()",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "number",
+      "value": "in:function_list",
+      "text": "number IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "number"
+      }
+    },
+    {
+      "place": "code",
+      "value": "in:function_list",
+      "text": "status IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "status"
+      }
+    },
+    {
+      "place": "text",
+      "value": "in:function_list",
+      "text": "title IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "title"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "in:function_list",
+      "text": "label IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "label"
+      }
+    },
+    {
+      "place": "labels",
+      "value": "in:function_unknown",
+      "text": "label IN nope()",
+      "error": {
+        "code": "function_unknown",
+        "name": "nope"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "in:function_list",
+      "text": "cf[\"Score\"] IN linkedTasks(#1)",
+      "error": {
+        "code": "function_form",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:single",
+      "value": "in:function_time",
+      "text": "cf[\"Phase\"] IN now()",
+      "error": {
+        "code": "function_form",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_time",
+      "text": "task IN linkedTasks(now())",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_unknown",
+      "text": "task IN linkedTasks(nope())",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "place": "task",
+      "value": "argument:function_list",
+      "text": "task IN linkedTasks(linkedTasks(#1))",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "place": "time",
+      "value": "argument:function_user",
+      "text": "created >= startOfDay(currentUser())",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "place": "time",
+      "value": "argument:word",
+      "text": "created >= startOfDay(x)",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "place": "user",
+      "value": "argument:word",
+      "text": "assignee = startOfDay(x)",
+      "error": {
+        "code": "function_form",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "user",
+      "value": "argument:integer",
+      "text": "assignee = currentUser(1)",
+      "error": {
+        "code": "function_args",
+        "name": "currentUser"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "argument:function_time",
+      "text": "cf[\"Due\"] = endOfWeek(now())",
+      "error": {
+        "code": "function_args",
+        "name": "endOfWeek"
+      }
+    },
+    {
+      "place": "id",
+      "value": "list",
+      "text": "topic IN (Security, Ops)",
+      "taken": true
+    },
+    {
+      "place": "id",
+      "value": "list:decimal",
+      "text": "topic IN (Security, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "topic"
+      }
+    },
+    {
+      "place": "user",
+      "value": "list",
+      "text": "assignee IN (Ada, Bob)",
+      "taken": true
+    },
+    {
+      "place": "user",
+      "value": "list:decimal",
+      "text": "assignee IN (Ada, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "assignee"
+      }
+    },
+    {
+      "place": "task",
+      "value": "list",
+      "text": "task IN (#1, #2)",
+      "taken": true
+    },
+    {
+      "place": "task",
+      "value": "list:decimal",
+      "text": "task IN (#1, 1.5)",
+      "error": {
+        "code": "value",
+        "name": "task"
+      }
+    },
+    {
+      "place": "code",
+      "value": "list",
+      "text": "status IN (todo, completed)",
+      "taken": true
+    },
+    {
+      "place": "code",
+      "value": "list:decimal",
+      "text": "status IN (todo, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "status"
+      }
+    },
+    {
+      "place": "number",
+      "value": "list",
+      "text": "number IN (5, 6)",
+      "taken": true
+    },
+    {
+      "place": "number",
+      "value": "list:decimal",
+      "text": "number IN (5, 1.5)",
+      "error": {
+        "code": "value",
+        "name": "number"
+      }
+    },
+    {
+      "place": "time",
+      "value": "list",
+      "text": "created IN (2026-12-11, 2026-12-12)",
+      "error": {
+        "code": "operator",
+        "name": "created"
+      }
+    },
+    {
+      "place": "time",
+      "value": "list:decimal",
+      "text": "created IN (2026-12-11, 1.5)",
+      "error": {
+        "code": "operator",
+        "name": "created"
+      }
+    },
+    {
+      "place": "text",
+      "value": "list",
+      "text": "title IN (x, y)",
+      "taken": true
+    },
+    {
+      "place": "text",
+      "value": "list:decimal",
+      "text": "title IN (x, 1.5)",
+      "taken": true
+    },
+    {
+      "place": "labels",
+      "value": "list",
+      "text": "label IN (security, ops)",
+      "taken": true
+    },
+    {
+      "place": "labels",
+      "value": "list:decimal",
+      "text": "label IN (security, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "label"
+      }
+    },
+    {
+      "place": "cf:integer",
+      "value": "list",
+      "text": "cf[\"Score\"] IN (5, 6)",
+      "taken": true
+    },
+    {
+      "place": "cf:integer",
+      "value": "list:decimal",
+      "text": "cf[\"Score\"] IN (5, 1.5)",
+      "error": {
+        "code": "value",
+        "name": "Score"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "list",
+      "text": "cf[\"Due\"] IN (2026-12-11, 2026-12-12)",
+      "error": {
+        "code": "operator",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:date",
+      "value": "list:decimal",
+      "text": "cf[\"Due\"] IN (2026-12-11, 1.5)",
+      "error": {
+        "code": "operator",
+        "name": "Due"
+      }
+    },
+    {
+      "place": "cf:text",
+      "value": "list",
+      "text": "cf[\"Ref\"] IN (x, y)",
+      "taken": true
+    },
+    {
+      "place": "cf:text",
+      "value": "list:decimal",
+      "text": "cf[\"Ref\"] IN (x, 1.5)",
+      "taken": true
+    },
+    {
+      "place": "cf:single",
+      "value": "list",
+      "text": "cf[\"Phase\"] IN (Fix, Analysis)",
+      "taken": true
+    },
+    {
+      "place": "cf:single",
+      "value": "list:decimal",
+      "text": "cf[\"Phase\"] IN (Fix, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "place": "cf:multi",
+      "value": "list",
+      "text": "cf[\"Tags\"] IN (red, blue)",
+      "taken": true
+    },
+    {
+      "place": "cf:multi",
+      "value": "list:decimal",
+      "text": "cf[\"Tags\"] IN (red, 1.5)",
+      "error": {
+        "code": "value_unknown",
+        "name": "Tags"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "list",
+      "text": "cf[\"Active\"] IN (yes, no)",
+      "error": {
+        "code": "operator",
+        "name": "Active"
+      }
+    },
+    {
+      "place": "cf:bool",
+      "value": "list:decimal",
+      "text": "cf[\"Active\"] IN (yes, 1.5)",
+      "error": {
+        "code": "operator",
+        "name": "Active"
+      }
+    }
+  ]
+}

@@ -10,8 +10,13 @@ of all folders, newest first. With `body` (or for one mail named by `uid`) it re
 its distinct `http(s)` links; a larger mail keeps its headers and gets `text_truncated`. Nothing is marked read,
 moved, deleted or sent: every fetch is a peek of a read-only selection, and it always logs out.
 
+A mailbox with the provider's own sign-in (ADR-904 stage S2c) comes with a short-lived access token (`Server.token`)
+and the checked public address of its host (`Server.address`): the connection goes to that address with the host as
+the TLS server name (`PinnedIMAP4_SSL`, no second resolution), and the sign-in is `AUTHENTICATE XOAUTH2` (the user and
+the token as the provider's documented SASL mechanism has them) instead of `LOGIN`.
+
 Failures: `Refused` (the server refused the sign-in or a command), `TimeoutError`/`OSError` (the network). The
-password is used for `LOGIN` only and never appears in a message of this module.
+password and the token are used for the sign-in only and never appear in a message of this module.
 """
 
 from __future__ import annotations
@@ -19,6 +24,7 @@ from __future__ import annotations
 import contextlib
 import imaplib
 import re
+import socket
 import ssl
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
@@ -61,6 +67,11 @@ class Server:
     port: int
     user: str
     password: str = field(repr=False)
+    token: str | None = field(default=None, repr=False)
+    """A short-lived access token of the provider's own sign-in (ADR-904 stage S2c): `AUTHENTICATE XOAUTH2` instead of
+    `LOGIN` with `password`."""
+    address: str | None = None
+    """The checked public address to connect to (the provider's own sign-in; `PinnedIMAP4_SSL`), None: the host."""
 
 
 @dataclass(frozen=True)
@@ -304,12 +315,53 @@ def _look(conn: Any, query: Query) -> list[Message]:
     return answer
 
 
-def find(server: Server, query: Query, *, imap_factory: ImapFactory = imaplib.IMAP4_SSL) -> list[Message]:
+class PinnedIMAP4_SSL(imaplib.IMAP4_SSL):
+    """IMAP over implicit TLS to the checked `address`, with `host` as the TLS server name whose certificate is
+    verified (ADR-904 stage S2c: the address was checked against the public-address rule, no second resolution)."""
+
+    def __init__(self, host: str, port: int, *, address: str, ssl_context: ssl.SSLContext, timeout: float) -> None:
+        self.pinned = address
+        super().__init__(host, port, ssl_context=ssl_context, timeout=timeout)
+
+    def _create_socket(self, timeout: float | None) -> socket.socket:
+        sock = socket.create_connection((self.pinned, self.port), timeout)
+        context: ssl.SSLContext = self.ssl_context
+        return context.wrap_socket(sock, server_hostname=self.host)
+
+
+def xoauth2(user: str, token: str) -> bytes:
+    """The initial client response of `AUTHENTICATE XOAUTH2` (imaplib encodes it in Base64)."""
+    return f"user={user}\x01auth=Bearer {token}\x01\x01".encode()
+
+
+def _sign_in(conn: Any, server: Server) -> None:
+    if server.token is None:
+        conn.login(server.user, server.password)
+        return
+    token = server.token
+    conn.authenticate("XOAUTH2", lambda _challenge: xoauth2(server.user, token))
+
+
+def _connect(server: Server, imap_factory: ImapFactory, pinned_factory: ImapFactory) -> Any:
+    context = ssl.create_default_context()
+    if server.address is None:
+        return imap_factory(server.host, server.port, ssl_context=context, timeout=TIMEOUT_SECONDS)
+    address = server.address
+    return pinned_factory(server.host, server.port, address=address, ssl_context=context, timeout=TIMEOUT_SECONDS)
+
+
+def find(
+    server: Server,
+    query: Query,
+    *,
+    imap_factory: ImapFactory = imaplib.IMAP4_SSL,
+    pinned_factory: ImapFactory = PinnedIMAP4_SSL,
+) -> list[Message]:
     """One look (module docstring)."""
-    conn = imap_factory(server.host, server.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
+    conn = _connect(server, imap_factory, pinned_factory)
     try:
         try:
-            conn.login(server.user, server.password)
+            _sign_in(conn, server)
         except imaplib.IMAP4.error:
             raise Refused(login=True) from None
         try:

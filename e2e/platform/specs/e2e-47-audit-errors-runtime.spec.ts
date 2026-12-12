@@ -19,7 +19,7 @@ const scenario: unknown = JSON.parse(
   readFileSync(new URL('../scenarios/e2e-47-audit-errors-runtime.json', import.meta.url), 'utf8'),
 );
 // the kinds the audit job summarises (`agent_hub.audit.eventbatch.BATCHED_KINDS`)
-const BATCHED = ['session.output', 'session.tool', 'session.hook', 'session.file'];
+const BATCHED = ['session.output', 'session.tool', 'session.hook', 'session.file', 'platform.read'];
 const FIRST = 'E2E46-FIRST kz46-prompt-a4c9e2v7: answer briefly';
 const SECOND = 'E2E46-SECOND kz46-prompt-f1h5k8n3: answer again';
 

@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/audit/event.append_batch.json",
   "title": "audit detail event.append_batch",
-  "description": "detail of audit rows with action event.append_batch: stored events of the session's own output kinds (session.output, session.tool, session.hook, session.file; before E-46 also the removed terminal recording) of one session and scope, summarised by the hub's audit job instead of one event.append row each (ADR-063 section 4): their number, the scope sequence numbers of the first and the last of them and their ciphertext bytes. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "description": "detail of audit rows with action event.append_batch: stored events of the session's own output kinds (session.output, session.tool, session.hook, session.file, and since 2026-12-12 platform.read, whose read is audited as read.session.<tool>; before E-46 also the removed terminal recording) of one session and scope, summarised by the hub's audit job instead of one event.append row each (ADR-063 section 4): their number, the scope sequence numbers of the first and the last of them and their ciphertext bytes. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
   "type": "object",
   "properties": {
     "scope": {
