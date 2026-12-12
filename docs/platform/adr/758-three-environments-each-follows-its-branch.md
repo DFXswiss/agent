@@ -7,7 +7,8 @@ Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a 
 label `CI` before its heavy suites run, and a push to `develop`, `staging` or `main` runs only the
 light checks (`platform-static`, `platform-web`), not `test.yml` or `platform-runner.yml` (section 3).
 Amended on 2026-12-12 (decision of the owner, [Amendment](#amendment-2026-12-12-production-only-after-two-device-approvals)):
-production is released only after two SSH approvals from two different approver devices; DEV and STG stay as decided.
+production is released only after two SSH approvals from two different approver devices; DEV and STG stay as decided
+today, and a two-key gate for all environments is planned.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -217,7 +218,8 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
 The owner, 2026-12-12 (in translation): production may only be rolled out after two SSH approvals from two different
 approver devices. This replaces, for production only, the parts of this decision that make a merge into `main` the
 release of production (the summary, sections 2 and 3 and the Consequences, as far as they speak of production). DEV
-(`develop`) and STG (`staging`) keep following their branch by themselves, without approval.
+(`develop`) and STG (`staging`) follow their branch by themselves today, without approval; a two-key gate for all
+environments is planned (owner decision 2026-12-12, designed and built in a task of its own).
 
 - A merge into `main` by a person is not the release of production. `main` stays the branch of production: production
   runs commits of `main` only, and they reach `main` only through the release pull request `staging` -> `main`.

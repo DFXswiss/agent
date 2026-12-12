@@ -6,9 +6,10 @@ There are three environments, one branch each: `develop` → DEV (`dev-agent.dfx
 (`stg-agent.dfx.swiss`), `main` → production (`agent.dfx.swiss`). An environment runs commits of its branch only. The
 hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
 
-**In DEV and STG a merge is the release.** Nobody starts one: on the host of each of the two a timer reads the head of
-the environment's branch and, when the hub runs another commit, builds the hub image of that commit and switches to it
-(§0). Nothing waits for a person or an approval after the merge.
+**In DEV and STG a merge is the release today.** Nobody starts one: on the host of each of the two a timer reads the
+head of the environment's branch and, when the hub runs another commit, builds the hub image of that commit and
+switches to it (§0). Today nothing waits for a person or an approval after the merge. Planned: a two-key gate for all
+environments (owner decision 2026-12-12).
 
 **Production is released only after two SSH approvals** from two different approver devices (owner decision of
 2026-12-12, [ADR-758 amendment](../adr/758-three-environments-each-follows-its-branch.md#amendment-2026-12-12-production-only-after-two-device-approvals)).
