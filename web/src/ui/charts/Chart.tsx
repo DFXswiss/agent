@@ -1,7 +1,7 @@
 // One chart of the monitoring screen (06-web.md section 9.1): the uPlot chart (lazy chunk) on wide screens, a sparkline
 // on phones (section 12.1), "No data" for a series without values, and the "Data table" toggle with the accessible
 // table of all buckets. With a preview (`ChartPreview`, ADR-091 section 3d) all three show it.
-import { lazy, Suspense, useId, useState } from 'react';
+import { lazy, type ReactNode, Suspense, useId, useState } from 'react';
 import { hasData } from '../../core/monitoring/series';
 import { useI18n } from '../i18n';
 import { ChunkBoundary } from '../lazy/ChunkBoundary';
@@ -12,7 +12,14 @@ import { useWide } from './useWide';
 
 const UPlotChart = lazy(() => import('./UPlotChart'));
 
-export function Chart(props: ChartProps & { readonly id: string }) {
+export function Chart({
+  info,
+  ...props
+}: ChartProps & {
+  readonly id: string;
+  /** The (i) of the chart beside its title. */
+  readonly info?: ReactNode;
+}) {
   const { t } = useI18n();
   const wide = useWide();
   const [table, setTable] = useState(false);
@@ -26,12 +33,15 @@ export function Chart(props: ChartProps & { readonly id: string }) {
       data-chart={props.id}
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <h3 id={titleId} className="font-medium">
-          {props.title}
-        </h3>
+        <span className="flex min-w-0 items-center gap-1">
+          <h3 id={titleId} className="font-medium">
+            {props.title}
+          </h3>
+          {info}
+        </span>
         <button
           type="button"
-          className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+          className="min-h-11 rounded px-2 text-sm text-blue-800 underline"
           aria-pressed={table}
           onClick={() => setTable((shown) => !shown)}
           data-testid="monitoring.chart.table-toggle"

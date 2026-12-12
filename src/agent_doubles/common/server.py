@@ -2,14 +2,15 @@
 
 `DoubleServer` binds only to the address it is given (no wildcard default; ``127.0.0.1`` is the usual choice and
 the E2E orchestrator passes the Lima host address explicitly), serves in a background thread or in the calling
-thread and stops cleanly. `DoubleHandler` reads bodies within a size limit and writes JSON, plain and chunked
-responses with HTTP/1.1 keep-alive.
+thread and stops cleanly; with `tls` (a server context, e.g. of `agent_doubles.mail.testca.DoubleCA`) it serves HTTPS.
+`DoubleHandler` reads bodies within a size limit and writes JSON, plain and chunked responses with HTTP/1.1 keep-alive.
 """
 
 from __future__ import annotations
 
 import json
 import socket
+import ssl
 import threading
 from collections.abc import Iterable
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -51,11 +52,16 @@ class _Server6(_Server):
 class DoubleServer:
     """An HTTP server for one double, bound to `host`:`port` (port 0 picks a free port)."""
 
-    def __init__(self, handler: type[BaseHTTPRequestHandler], host: str, port: int) -> None:
+    def __init__(
+        self, handler: type[BaseHTTPRequestHandler], host: str, port: int, *, tls: ssl.SSLContext | None = None
+    ) -> None:
         if not 0 <= port <= 65535:
             raise ValueError(f"invalid port {port}")
         server = _Server6 if ":" in validate_host(host) else _Server
         self._httpd = server((host, port), handler)
+        self._tls = tls is not None
+        if tls is not None:  # HTTPS: every accepted connection does its TLS handshake in its own handler thread
+            self._httpd.socket = tls.wrap_socket(self._httpd.socket, server_side=True, do_handshake_on_connect=False)
         self._thread: threading.Thread | None = None
         self._serving = False
 
@@ -73,7 +79,7 @@ class DoubleServer:
     def url(self) -> str:
         """The base URL of the server (IPv6 addresses in brackets)."""
         host = f"[{self.host}]" if ":" in self.host else self.host
-        return f"http://{host}:{self.port}"
+        return f"{'https' if self._tls else 'http'}://{host}:{self.port}"
 
     def start(self) -> Self:
         """Serve in a background thread."""

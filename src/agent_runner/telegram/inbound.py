@@ -23,9 +23,17 @@ voice message of a linked account (`media.voice_of`, ADR-835) is a prompt too, w
 (`VOICE`); a document, a photo or an audio file (`FILES`, ADR-908: the owner's decision of D-835-2, option F1) is a
 prompt too, whose text is its caption and to which the guest's tool attaches the file (`media.file_of`) - a guest
 without the change `ADR-908` (`FILES_GUEST`) answers it with the fixed text that files are not accepted yet, once per
-album (`media_group_id`, `_once_per_album`). An authorized private message
-of another kind (sticker, video, an `edited_message`, any other message without text, and a forwarded
-message - one with `forward_origin`, whose text another person wrote) gets the fixed text-only answer, also once per
+album (`media_group_id`, `_once_per_album`). A forwarded message of a linked
+account (`forward_origin`: another person wrote it, ADR-911) is a prompt too, whose text is made by
+`telegram.forwarded` - its text or caption in a marked block with its origin, and what is not passed on named there -
+together with the account's own texts and other forwarded messages of the same group (`group`): the messages of one
+chat that follow each other within the hub's `gap_s` by their Telegram `date` become one prompt, which the bridge hands
+over only once the hub's `wait_s` passed after the newest one (`gather_wait`); without the hub's values
+(`take_group`) nothing is grouped. A forwarded `/start` is a forwarded message, never a link; a forwarded picture or
+file is a forwarded message too (its caption in its block, the file named as not passed on), never an attachment. An
+authorized private message
+of another kind (sticker, video, an `edited_message` - also of a forwarded message -, any other message without
+text) gets the fixed text-only answer, also once per
 album (an album of videos); a service
 message in that chat (`SERVICE_FIELDS`: a message pinned, a setting changed) is settled without an answer and not
 counted `refused`. Everything
@@ -39,9 +47,11 @@ linked account are answered with a fixed text (`texts.HELP`; `_status`: the sess
 and never handed over; with more text, or for another bot, they are prompts like any other text. The text of a text
 prompt that replies to a message carries the part quoted, or that message's text or caption, in one line before it
 (`with_reply`) - not of a forwarded message, which another person wrote, and not the caption of a picture or a file,
-which goes as it is (ADR-908). A prompt, a voice message or a picture or file (each message of an album on its own) the
-orchestrator took (`accepted`) gets the receipt reaction on its message (`receipts.mark`), which the mirror takes off
-once the next answer reached the chat.
+which goes as it is (ADR-908); an own text of a group (ADR-911) keeps that line before it in the group's text. A
+prompt, a voice message or a picture or file (each message of an album on its own) the orchestrator took (`accepted`,
+or the hub's `prompt_taken`) gets the receipt reaction on its message (`receipts.mark`), a group's prompt on every
+message of the group, the first one first (`_receipts`); the mirror takes them off once the next answer reached the
+chat.
 
 `handle(context, poll, bot, client, update)` - `SETTLED` when the update is settled (the poller confirms its offset),
 `LINKED` when it is settled and linked an account (the poller confirms it and ends the batch: the rest is judged at the
@@ -50,11 +60,27 @@ offers it again):
 
 - **prompt**: the orchestrator's session (`telegram_poll.session_id`) ended - stopped, failed, stopping, no longer known
   on this device, or running with its orchestrator revoked (`runner.orchestrator` `ended`) - : the fixed "not running"
-  text, nothing is started. Paused (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
+  text, nothing is started. Paused or running without a `runner.orchestrator` row, or with a row whose keys are only
+  `registered`: the hub is asked how its orchestrator's connection stands (`_connection`,
+  `GET /v1/device/sessions/{id}/orchestrator`: a request of the owner's browser that waits for keys, or the session's
+  live pairing with its state) - only the owner's browser connects one (the page "Orchestrator", ADR-082 section 6),
+  so a main session started without that page has none. Where waiting cannot connect it (`_judge`) the fixed text
+  goes at once and the session is not resumed for it (production 2026-12-11: such a session was woken for every text
+  and each text ended "not delivered" after `MAX_HOLDS` silent passes): `texts.NOT_CONNECTED` when the hub names
+  neither (nobody connected it, or the row's pairing expired), and for a live pairing this device has no row of or
+  another one than the row's (it never hands that pairing over); `texts.NOT_APPROVED` for the row's own pairing still
+  `open` (only the owner's browser approves it). A running one whose connection runs (keys on their way, the row's
+  pairing `confirmed` with its handover to come), or whose answer did not come, is kept with a `held ... reason=` line;
+  the row's pairing `active` goes on to the hand-over. A session waiting in its terminal (`prompt_delivering` without
+  a prompt on its way, KONZEPT E-56) gets `texts.FIRST_MESSAGE` at once: its orchestrator cannot be connected before a
+  prompt of the web client makes it run (`_first_prompt`); one whose first prompt is on its way - open in the runner's
+  queue, or stored for its task within `deliver.HOLD_S` and not routed yet (`_prompt_open`) - is kept with its
+  reason. Each such text is logged once settled (`not_connected`, `not_approved`, `first_message` with `reason=`).
+  Paused
+  (`deliver.RESUMABLE`): resumed by the existing path (`prompts.resume` under the
   delivery's lock, as `prompts.deliver` resumes; read again under that lock, resumed only while still resumable and not
   `pause.deferred`, not during its backoff after a `retry`, and a `resuming` session only while the resumer counts a
-  failed attempt for it, `_resume`) and kept. Starting, or running while its orchestrator's keys are
-  not registered yet (no `runner.orchestrator` row; the orchestrator is starting): kept. Running on a guest without the
+  failed attempt for it, `_resume`) and kept. Starting: kept. Running on a guest without the
   change `ADR-706` (`GUEST`: an older golden has no Telegram route): kept. Running: the update is stored `delivering`
   with its event ID, then the guest's agent tool signs the text as a prompt of its own task with that event ID
   (`guestlink.orchestrator_telegram`, ADR-706 section 4) - `prompt_id(bot, update)` at the first hand-over, the stored
@@ -65,10 +91,13 @@ offers it again):
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
-  at once; any other `state_conflict` or `not_found` keeps it; `request_invalid` (nothing was sent, and this text never
-  will be) gets the fixed "not delivered" text; anything else - a timeout, an unreachable guest, `unavailable`, an
-  outcome nobody can tell - keeps it too, and it is handed over again with the same event ID: the hub refuses a repeat
-  (`prompt_taken`, then `accepted`), so the text arrives at most once (but for the residual risk above).
+  at once; a `state_conflict` without a cause (the orchestrator is not claimed in the VM) asks the hub as above
+  (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired unclaimed,
+  or a live pairing that is not the row's -; any other `state_conflict` or `not_found` keeps it; `request_invalid`
+  (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
+  unreachable guest, `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the
+  same event ID: the hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once (but for
+  the residual risk above).
 - **voice** (ADR-835): the same path as a prompt, with three differences. A voice message longer than
   `media.VOICE_MAX_SECONDS` or larger than Telegram's download bound by its named size gets its fixed text at once ("too
   long", "too large"). Only a guest with the change `ADR-835` (`VOICE_GUEST`, the route
@@ -114,6 +143,12 @@ offers it again):
   an ended or not relaying session, `not_orchestrator` and `request_invalid` settle it `uncertain` with "may not have
   arrived" and nothing else; an account no longer linked settles it `uncertain` with no text (the chat is no longer
   linked), never counted `refused`.
+- **group** (ADR-911): the prompt of a group is the update of its first message (the lead): its event ID, its holds,
+  its passes and its fixed texts are the lead's. The other messages (the members) are marked `delivering` with the
+  lead's event ID at its first hand-over, which freezes the group: from then on only those members belong to it
+  (`group`), so a message that came later becomes a prompt of its own and is never refused as `prompt_taken` with a
+  text that does not carry it. Once the lead is settled, every member is settled with the lead's state and event ID
+  (`_settle_members`), and the poller confirms the offset after the last member.
 - **file** (ADR-908): the voice message's path, with these differences. Only the size Telegram names is checked before
   the download (`texts.ATTACHMENT_TOO_LARGE`); its texts for a file too large or not fetched are
   `texts.ATTACHMENT_TOO_LARGE` and `texts.ATTACHMENT_NOT_FETCHED`; only a guest with the change `ADR-908` takes it (the
@@ -130,6 +165,9 @@ offers it again):
   for a pause the mirror set meanwhile, was not delivered - the update goes back to `held` and gets its text at a pass
   after the pause.
 
+Every hand-over is logged with its outcome: `handed_over ... event_id=` once the guest took it, `handover_refused ...
+error= cause=` with the guest's checked codes when it refused it (`_handover_ids`).
+
 The text of an update is never stored or logged; the rows hold IDs and states only.
 """
 
@@ -140,7 +178,7 @@ import hmac
 import math
 import re
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, cast
 
@@ -151,12 +189,16 @@ from agent_runner.guestlink.client import VOICE_TIMEOUT_S
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.orchestrator import store as orchestrator_store
 from agent_runner.orgs.db import session
+from agent_runner.prompts import queue
+from agent_runner.prompts.deliver import HOLD_S as PROMPT_HOLD_S
 from agent_runner.prompts.deliver import RESUMABLE, Deliverer, deliverer_for
 from agent_runner.prompts.resume import RETRY, vm_running
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.subagents import guest_features
-from agent_runner.telegram import linking, media, receipts, store, texts
+from agent_runner.sync.http import HubRefusal, HubTransportError
+from agent_runner.sync.runtime import runtime
+from agent_runner.telegram import forwarded, linking, media, receipts, store, texts
 from agent_runner.telegram.bot import Bot, Revoked
 from agent_runner.telegram.client import (
     TEXT_MAX_UNITS,
@@ -293,6 +335,49 @@ VOICE_GUEST = guest_features.Change("ADR-835")
 (`contract_changes/ADR-835.json`): an older golden gets no voice message."""
 RUNNING = frozenset({"working", "idle"})
 ENDED = frozenset({*records.FINAL, "stopping"})
+CONNECTING, NOT_CONNECTED = "orchestrator_connecting", "orchestrator_not_connected"
+"""What the hub says of the connection of an orchestrator not handed over here (`_connection`): a request of the
+owner's browser waits for keys, or nothing is on its way and no pairing of the session is live (no person connected
+it - a main session the page "Orchestrator" never opened -, or its pairing expired or was revoked)."""
+LIVE = {"open": "pairing_open", "confirmed": "pairing_confirmed", "active": "pairing_active"}
+"""The word of each state of a live pairing the hub names in its device view (`_connection`,
+`contracts/api/device-session-orchestrator-get.response.json`)."""
+OPEN, CONFIRMED, ACTIVE = LIVE["open"], LIVE["confirmed"], LIVE["active"]
+NO_ROW, OTHER_PAIRING, EXPIRED = "pairing_without_row", "pairing_mismatch", "pairing_expired"
+"""The reasons of `texts.NOT_CONNECTED` beside `NOT_CONNECTED` (`_judge`): a live pairing at the hub without a
+`runner.orchestrator` row here, one that is not the row's, and a row whose pairing is no longer live at the hub."""
+REGISTERED = "registered"
+"""The state of a `runner.orchestrator` row whose keys are registered and not handed over yet."""
+TERMINAL = "prompt_delivering"
+"""The session state of a start whose agent is up and waits for its first prompt: in its terminal when no prompt is
+open for it (KONZEPT E-56, `_first_prompt`)."""
+FIRST_PROMPT, NO_PROMPT = "first_prompt_delivering", "waiting_in_terminal"
+"""The reasons of a session in `TERMINAL` (`_first_prompt`): its first prompt is on its way, or none is."""
+OUTCOMES = {
+    texts.NOT_CONNECTED: "not_connected",
+    texts.NOT_APPROVED: "not_approved",
+    texts.FIRST_MESSAGE: "first_message",
+}
+"""The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`)."""
+GATHERS = "telegram_gathers"
+"""The attribute of the daemon's context that holds, per owner, the newest update the bridge waits behind
+(`gather_wait`) and since when, on the host's monotonic clock."""
+GROUPS = "telegram_forwarded_groups"
+"""The attribute of the daemon's context that holds, per owner, the hub's `forwarded_group` of its last taken status
+(`take_group`), or None once a taken status came without a well-formed one."""
+GROUP_FIELD = "forwarded_group"
+"""The field of the hub's answer to a status that names how the bridge groups forwarded messages (ADR-911 §2)."""
+
+
+@dataclass(frozen=True)
+class GroupOrder:
+    """The hub's `forwarded_group` (ADR-911 §2, E-76: the hub decides both values, the device carries them out)."""
+
+    gap_s: int
+    """The most seconds between two messages of one chat, by their Telegram `date`, that still join one group."""
+    wait_s: int
+    """How long after the `date` of the newest message of a group, or of a text of the user at the end of a batch, the
+    bridge waits for more before it hands it over (`gather_wait`)."""
 
 
 @dataclass(frozen=True)
@@ -308,9 +393,14 @@ class Verdict:
     """The `media_group_id` of a `FILES` or `TEXT_ONLY` verdict's message, when it belongs to an album (photos and
     files, or videos): its fixed text goes once per album (`_once_per_album`), and a handed-over file names it, so the
     orchestrator keeps the files of one album together (ADR-908)."""
+    forwarded: bool = False
+    """A `PROMPT` whose text carries forwarded messages (`telegram.forwarded`, ADR-911)."""
     message_id: int = 0
     """The Telegram message of a `PROMPT`, `VOICE` or `FILES` verdict (0 when it names none): it gets the receipt
     reaction once the orchestrator took it (`receipts.mark`)."""
+    member_messages: tuple[int, ...] = ()
+    """The Telegram messages of the other members of a `PROMPT`'s group (`group`, ADR-911): the orchestrator took them
+    with it, so each gets the receipt reaction as well (`_receipts`)."""
     file: media.File | None = None
     """The picture or file of a `FILES` verdict (its caption is `text`, never in a `repr`)."""
 
@@ -426,6 +516,9 @@ class _Item:
     counted: bool = False
     """Whether this pass was counted in the stored `attempts` before its work started (`_count_pass`, before a voice
     message's download and hand-over): a hold after it (`_keep`) counts no second attempt."""
+    members: tuple[int, ...] = ()
+    """The update IDs of the other messages of the update's group (`group`, ADR-911), marked with it when it is handed
+    over."""
 
     @property
     def owner(self) -> str:
@@ -470,20 +563,30 @@ def _private_person(message: Mapping[str, Any]) -> tuple[int, int] | None:
     return user_id, chat_id
 
 
-def classify(update: Mapping[str, Any], bot: Bot) -> Verdict:
-    """What the update is (module docstring)."""
+def classify(update: Mapping[str, Any], bot: Bot, members: Sequence[Mapping[str, Any]] = ()) -> Verdict:
+    """What the update is (module docstring); `members` - the other messages of its group (`group`), whose prompt is
+    this update's: its text carries all of them (`telegram.forwarded`)."""
     found = _message(update)
     ids = _private_person(found[0]) if found is not None else None
     if found is None or ids is None:  # another update kind, or no person in a private chat
         return Verdict(REFUSE)
     message, text = found
     user_id, chat_id = ids
-    if isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
+    # a forwarded `/start` was written by someone else: never a link, and never a wrong code of the user (ADR-911)
+    own = not forwarded.is_forward(message)
+    if own and isinstance(text, str) and linking.start_argument(text, bot.username) is not None:
         return Verdict(START, user_id, chat_id, text)
     account = bot.account(user_id)
     if account is None or account.chat_id != chat_id:
         return Verdict(REFUSE)
-    return _of_account(update, message, text, (user_id, chat_id), bot.username)
+    verdict = _of_account(update, message, text, (user_id, chat_id), bot.username)
+    if verdict.action != PROMPT or not (verdict.forwarded or members):
+        return verdict
+    others = [_message_of(member) for member in members]
+    key = forwarded.nonce(bot.prompt_key, bot.bot_id, int(update["update_id"]))
+    marks = tuple(found for found in (integer(other.get("message_id")) for other in others) if found)
+    composed = forwarded.compose([message, *others], key, with_reply)  # an own text keeps its reply line
+    return replace(verdict, text=composed, forwarded=True, member_messages=marks)
 
 
 def command(text: object, username: str | None) -> str | None:
@@ -533,9 +636,12 @@ def _of_account(
         return Verdict(IGNORE, user_id, chat_id)
     found = message.get("media_group_id")
     album = found if isinstance(found, str) and found else None
-    # an edit never carries a prompt, and a forwarded message was written or spoken by another person
-    if not isinstance(update.get("message"), Mapping) or "forward_origin" in message:
-        return Verdict(TEXT_ONLY, user_id, chat_id, album=album)
+    edited = not isinstance(update.get("message"), Mapping)
+    if edited or forwarded.is_forward(message):
+        # an edit never carries a prompt; a forwarded message, which another person wrote, is a marked block of a
+        # prompt (`classify`, ADR-911)
+        forward = Verdict(PROMPT, user_id, chat_id, forwarded=True, message_id=message_id)
+        return Verdict(TEXT_ONLY, user_id, chat_id, album=album) if edited else forward
     voice = media.voice_of(message)
     if voice is not None:
         return Verdict(VOICE, user_id, chat_id, voice=voice, message_id=message_id)
@@ -559,6 +665,168 @@ def _as_start(update: Mapping[str, Any]) -> Verdict:
     message, text = cast(tuple[Mapping[str, Any], object], _message(update))
     user_id, chat_id = cast(tuple[int, int], _private_person(message))
     return Verdict(START, user_id, chat_id, text if isinstance(text, str) else "")
+
+
+def _date_of(update: Mapping[str, Any]) -> int | None:
+    """The Telegram `date` (Unix seconds) of the update's message, None without one."""
+    found = _message(update)
+    return integer(found[0].get("date")) if found is not None else None
+
+
+async def group(
+    context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[str, Any]], start: int
+) -> list[Mapping[str, Any]]:
+    """The other messages of the group whose first message is `updates[start]` (ADR-911 §2), in order; empty when the
+    update is handled alone. A group is a run of `PROMPT` messages of one linked account in its chat - its own texts and
+    forwarded messages -, each with a higher update ID than the one before and sent at most the hub's `gap_s` after it,
+    whose text fits a prompt (`forwarded.fits`), with at least one forwarded message: a run of own texts alone stays one
+    prompt per text, as before. Without the hub's `forwarded_group` (`take_group`) no group is formed. A lead handed
+    over before (its row holds its event ID) is frozen: it keeps exactly the members marked with that ID at its
+    hand-over (`_mark_handed`), whatever the hub's values are now - its text never changes, so no member is ever taken
+    out of a prompt that may have arrived (`_frozen`); a lead not handed over yet takes no message another hand-over
+    marked. A `/start` kept with an owed text (`store.Update.owed`, handled by `_as_start`) is never part of a group,
+    neither its lead nor a member, even when it reads as a prompt now (the bot got another username)."""
+    lead = updates[start]
+    first = classify(lead, bot)
+    if first.action != PROMPT:
+        return []
+    async with session(context.pool) as conn:
+        found = await store.update(conn, owner, int(lead["update_id"]))
+        if found is not None and found.owed is not None:  # a kept `/start` (`_as_start`), whatever it reads as now
+            return []
+        if found is not None and found.event_id is not None:
+            return await _frozen(conn, owner, updates[start + 1 :], found.event_id)
+        order = _orders(context).get(owner)
+        if order is None:
+            return []
+        members: list[Mapping[str, Any]] = []
+        previous = lead
+        for candidate in updates[start + 1 :]:
+            if not _follows(bot, (first, order), previous, candidate) or not forwarded.fits(
+                [_message_of(update) for update in (lead, *members, candidate)], with_reply
+            ):
+                break
+            row = await store.update(conn, owner, int(candidate["update_id"]))
+            if row is not None and (row.event_id is not None or row.owed is not None):  # marked, or a kept `/start`
+                break
+            members.append(candidate)
+            previous = candidate
+    if first.forwarded or any(classify(member, bot).forwarded for member in members):
+        return members
+    return []
+
+
+async def _frozen(
+    conn: Any, owner: str, following: Sequence[Mapping[str, Any]], event_id: str
+) -> list[Mapping[str, Any]]:
+    """The members of a lead handed over before with `event_id` (`group`): the updates right after it whose rows carry
+    that event ID (`_mark_handed`), up to the first that does not."""
+    members: list[Mapping[str, Any]] = []
+    for candidate in following:
+        row = await store.update(conn, owner, int(candidate["update_id"]))
+        if row is None or row.event_id != event_id:
+            break
+        members.append(candidate)
+    return members
+
+
+def _message_of(update: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The message of an update `classify` judged a `PROMPT` (it has one)."""
+    return cast(tuple[Mapping[str, Any], object], _message(update))[0]
+
+
+def _follows(
+    bot: Bot, of: tuple[Verdict, GroupOrder], previous: Mapping[str, Any], candidate: Mapping[str, Any]
+) -> bool:
+    """Whether `candidate` may follow `previous` in the group of the verdict `of[0]` (`group`): a `PROMPT` of the same
+    account (and so of its chat: `classify` takes only the account's own chat), a higher update ID, sent within the
+    hub's `gap_s` (`of[1]`; both dates known)."""
+    first, order = of
+    if int(candidate["update_id"]) <= int(previous["update_id"]):
+        return False
+    verdict = classify(candidate, bot)
+    if verdict.action != PROMPT or verdict.user_id != first.user_id:
+        return False
+    before, after = _date_of(previous), _date_of(candidate)
+    return before is not None and after is not None and 0 <= after - before <= order.gap_s
+
+
+def gather_wait(context: Any, owner: str, bot: Bot, updates: Sequence[Mapping[str, Any]], last: int) -> float:
+    """The seconds the bridge waits before it handles the group (or text) that ends at `updates[last]` (ADR-911 §2):
+    while that is the newest update of the batch and a `PROMPT` - a forwarded message or a text of the user, which a
+    forwarded message may still follow - until the hub's `wait_s` passed since its Telegram `date` by the device's wall
+    clock (the sync runtime's, as `linking` reads it), and at most `wait_s` since the bridge first waited behind it (on
+    the monotonic clock, so a wall clock behind Telegram's never holds it longer); 0 for anything else, and without the
+    hub's `forwarded_group`. The update it waits behind is kept per owner in this daemon's memory (`GATHERS`), dropped
+    when the wait ends and by `forget`; a restart waits at most once more."""
+    order = _orders(context).get(owner)
+    if order is None or last != len(updates) - 1:  # no group, or a later update of the batch ends it
+        return 0.0
+    gathers, tail = _gathers(context), updates[last]
+    if classify(tail, bot).action != PROMPT:
+        gathers.pop(owner, None)
+        return 0.0
+    key, now = (bot.bot_id, int(tail["update_id"])), float(context.host.clock())
+    seen = gathers.get(owner)
+    if seen is None or seen[0] != key:
+        seen = (key, now)
+        gathers[owner] = seen
+    date = _date_of(tail)
+    # an order comes only with a status the hub took (`take_group`), which needs the sync runtime
+    wall = float(cast(Any, runtime(context)).wall())
+    by_date = order.wait_s if date is None else date + order.wait_s - wall
+    wait = min(seen[1] + order.wait_s - now, by_date)
+    if wait <= 0:
+        gathers.pop(owner, None)
+        return 0.0
+    return float(wait)
+
+
+def take_group(context: Any, owner: str, answer: object) -> None:
+    """Keep the hub's `forwarded_group` of a status it took (`bridge._send_locked`, ADR-911 §2, E-76): the hub decides
+    the gap and the wait, the device carries them out. Without a well-formed one - an older hub, a value of another
+    form - nothing is grouped and nothing waits (`group`, `gather_wait`: every message is a prompt of its own, a
+    forwarded one still in its marked block), and the bridge logs `decision_missing` once, until a well-formed one
+    comes again."""
+    found = answer.get(GROUP_FIELD) if isinstance(answer, Mapping) else None
+    gap = integer(found.get("gap_s")) if isinstance(found, Mapping) else None
+    wait = integer(found.get("wait_s")) if isinstance(found, Mapping) else None
+    orders = _orders(context)
+    if gap is not None and wait is not None and gap >= 0 and wait >= 1:
+        orders[owner] = GroupOrder(gap, wait)
+        return
+    if orders.get(owner, ...) is not None:  # never logged for this owner since the last well-formed one
+        log_line(context, f"decision_missing owner={owner} field={GROUP_FIELD}")
+    orders[owner] = None
+
+
+def _orders(context: Any) -> dict[str, GroupOrder | None]:
+    """Per owner the hub's `forwarded_group` (`GROUPS`)."""
+    found = getattr(context, GROUPS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, GROUPS, found)
+    return cast(dict[str, GroupOrder | None], found)
+
+
+def _gathers(context: Any) -> dict[str, tuple[tuple[int, int], float]]:
+    """Per owner the update the bridge waits behind (`gather_wait`) and since when (`GATHERS`)."""
+    found = getattr(context, GATHERS, None)
+    if not isinstance(found, dict):
+        found = {}
+        setattr(context, GATHERS, found)
+    return cast(dict[str, tuple[tuple[int, int], float]], found)
+
+
+async def _settle_members(context: Any, owner: str, update_id: int, members: Sequence[Mapping[str, Any]]) -> None:
+    """Settle the members of a group with the state and event ID of its lead, which is settled (`handle`)."""
+    async with session(context.pool) as conn:
+        lead = await store.update(conn, owner, update_id)
+        assert lead is not None  # `handle` settles the lead first
+        assert lead.state in store.SETTLED
+        for member in members:
+            await store.mark(conn, owner, int(member["update_id"]), lead.state, event_id=lead.event_id)
+    log_line(context, f"forwarded owner={owner} update_id={update_id} members={len(members)} state={lead.state}")
 
 
 def log_line(context: Any, text: str) -> None:
@@ -763,18 +1031,189 @@ def _change(verdict: Verdict) -> guest_features.Change:
 async def _not_ready(
     item: _Item, deliverer: Deliverer, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
 ) -> bool | None:
-    """The outcome for a session that cannot take the prompt now (paused, starting, not relaying), else None.
+    """The outcome for a session that cannot take the prompt now (not connected, paused, starting, not relaying), else
+    None.
 
-    A paused session (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept
-    meanwhile."""
+    A session waiting in its terminal is answered or kept by `_first_prompt`. A paused or running session without a
+    `runner.orchestrator` row, or with a row whose keys are only `registered`, first asks the hub how its
+    orchestrator's connection stands (`_hub_word`, `_judge`): one that waiting cannot connect - nothing on its way, a
+    pairing that expired, a live pairing that is not this device's, or one that waits for the owner's approval - gets
+    its fixed text at once and is not resumed for it; one whose connection runs (keys on their way, a confirmed
+    pairing whose handover comes), or whose answer did not come, is kept with that reason in the log (a paused one is
+    resumed); a pairing the hub names `active` for the row goes on to the hand-over. A paused session
+    (`deliver.RESUMABLE`) is resumed as `prompts.deliver` resumes one (`_resume`); the update is kept meanwhile."""
+    if current.state == TERMINAL and pairing is None:
+        return await _first_prompt(item, current)
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        judged, pairing = await _judged(item, current, pairing)
+        if judged is not None:
+            return judged
     if current.state in RESUMABLE:
         await _resume(item, deliverer)
         return await _hold(item)
-    if current.state not in RUNNING or pairing is None:  # starting: its orchestrator's keys are not registered yet
+    if current.state not in RUNNING or pairing is None:  # starting (a running one without a row was asked above)
         return await _hold(item)
     if pairing.state not in orchestrator_store.RELAYING:  # the orchestrator was revoked while the session goes on
         return await _final(item, texts.NOT_RUNNING)
     return None
+
+
+async def _connection(context: Any, session_id: str) -> tuple[str, str | None]:
+    """What the hub says of the connection of the session's orchestrator, which only the owner's browser makes (ADR-082
+    section 6: the request, the keys, the approval and the handover of the page "Orchestrator"; ADR-320 section 2), with
+    the ID of the live pairing it names (`GET /v1/device/sessions/{id}/orchestrator`): `CONNECTING` while it names a
+    request the device has to answer with keys (`requested`), the word of the state of the session's live pairing
+    (`LIVE`: `open`, `confirmed`, `active`) with its `pairing_id`, `NOT_CONNECTED` when its view of this session names
+    neither; or why it could not tell (`hub_unreachable`, `hub_<code>` of its refusal, `hub_response_invalid` for an
+    answer that is no view of this session - another `session_id`, `requested` no boolean, no `pairing`, a pairing
+    without its ID or with another state -, `no_runtime` without an enrolled device): only the hub's own word settles
+    a text."""
+    sync = runtime(context)
+    if sync is None:
+        return "no_runtime", None
+    try:
+        view = await sync.client.request("GET", f"/v1/device/sessions/{session_id}/orchestrator")
+    except HubRefusal as refusal:
+        return f"hub_{refusal.code}", None
+    except HubTransportError:
+        return "hub_unreachable", None
+    return _word_of(view, session_id)
+
+
+def _word_of(view: Mapping[str, Any], session_id: str) -> tuple[str, str | None]:
+    """The hub's word in its device view of the session (`_connection`); `hub_response_invalid` for an answer that is
+    no view of this session: kept, never taken for "not connected"."""
+    requested, live = view.get("requested"), view.get("pairing")
+    if view.get("session_id") != session_id or not isinstance(requested, bool) or "pairing" not in view:
+        return "hub_response_invalid", None
+    if requested:
+        return CONNECTING, None
+    if live is None:
+        return NOT_CONNECTED, None
+    found = live.get("pairing_id") if isinstance(live, Mapping) else None
+    state = live.get("state") if isinstance(live, Mapping) else None
+    word = LIVE.get(state) if isinstance(state, str) else None
+    if not isinstance(found, str) or word is None:
+        return "hub_response_invalid", None
+    return word, found
+
+
+Row = orchestrator_store.Pairing | None
+"""The session's `runner.orchestrator` row (None without one)."""
+
+
+async def _hub_word(item: _Item, row: Row) -> tuple[str | None, str, Row]:
+    """The fixed text and the reason for the session's orchestrator by the hub's word (`_connection`, `_judge`) and the
+    session's `runner.orchestrator` row, with the row judged - read again when the hub names a live pairing that is not
+    the row's, because a registration whose answer came while the hub was asked writes its row only then
+    (`orchestrator.work._register`)."""
+    word, live = await _connection(item.context, item.poll.session_id)
+    if live is not None and (row is None or row.pairing_id != live):
+        async with session(item.context.pool) as conn:
+            row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason = _judge(word, live, row)
+    return text, reason, row
+
+
+async def _judged(item: _Item, current: records.LocalSession, row: Row) -> tuple[bool | None, Row]:
+    """The outcome by the hub's word (`_hub_word`) for a paused or running session whose orchestrator is not handed over
+    here, with the row judged: its fixed text at once where waiting cannot connect it (`_unconnected`), a running one
+    kept with the reason in the log while its connection runs or the hub could not tell; None to go on (`_not_ready`:
+    the row's pairing `active` is handed over, a paused session resumed)."""
+    text, reason, row = await _hub_word(item, row)
+    if text is not None:
+        return await _unconnected(item, text, reason), row
+    if reason == ACTIVE or current.state not in RUNNING:
+        return None, row
+    _hold_line(item, reason)
+    return await _hold(item), row
+
+
+def _judge(word: str, live: str | None, row: orchestrator_store.Pairing | None) -> tuple[str | None, str]:
+    """`(text, reason)` for a text to a session whose orchestrator is not handed over here, by the hub's word on its
+    connection (`_connection`: `word`, and `live`, the ID of the live pairing it names) and the session's
+    `runner.orchestrator` row; `text` None when waiting can still connect it (the reason is logged with the hold) or,
+    for `ACTIVE` of the row's own pairing, when the hand-over may go on:
+
+    - nothing on its way and no live pairing (`NOT_CONNECTED`): `texts.NOT_CONNECTED` - nobody connected it, or the
+      row's pairing expired unapproved or unclaimed (`EXPIRED`): only the page "Orchestrator" asks for new keys;
+    - a request that waits for keys (`CONNECTING`), or no word of the hub: kept;
+    - a live pairing without a row here (`NO_ROW`) or another than the row's (`OTHER_PAIRING`): `texts.NOT_CONNECTED`
+      - this device registered no such keys, so it never hands that pairing over (`orchestrator.work.handover`,
+      `not_ours`) and never relays for it; the row is not restored from the hub's word (the hub is untrusted, and its
+      device view carries no proof that this device registered the pairing), and the page connects the orchestrator
+      anew once that pairing is no longer live;
+    - the row's own pairing `open` (`OPEN`): `texts.NOT_APPROVED` - only the owner's browser approves it;
+    - `confirmed` (`CONFIRMED`): kept - the owner approved it and its handover comes (claimed within
+      `ORCHESTRATOR_CLAIM_SECONDS` of the hub, else it is closed and answered `EXPIRED`);
+    - `active` (`ACTIVE`): the hand-over goes on (the guest is the judge)."""
+    if word == NOT_CONNECTED:
+        return texts.NOT_CONNECTED, NOT_CONNECTED if row is None else EXPIRED
+    if live is None:  # keys on their way, or the hub could not tell
+        return None, word
+    if row is None:
+        return texts.NOT_CONNECTED, NO_ROW
+    if row.pairing_id != live:
+        return texts.NOT_CONNECTED, OTHER_PAIRING
+    return (texts.NOT_APPROVED, OPEN) if word == OPEN else (None, word)
+
+
+async def _prompt_open(item: _Item, current: records.LocalSession) -> bool:
+    """Whether a first prompt is on its way to the session: a prompt of the runner's queue open for it (`queue.OPEN`),
+    or one of its task stored within `deliver.HOLD_S` whose routing is still on its way (`queue.unrouted_recent`, as a
+    wake and the platform's notices give way to it)."""
+    async with session(item.context.pool) as conn:
+        if item.poll.session_id in await queue.sessions_with_open_rows(conn):
+            return True
+        return await queue.unrouted_recent(conn, current.task_id, PROMPT_HOLD_S)
+
+
+async def _first_prompt(item: _Item, current: records.LocalSession) -> bool:
+    """A session in `TERMINAL` without a row: kept while its first prompt is on its way (`FIRST_PROMPT`, a short step of
+    its start, logged; `_prompt_open`); without one it waits in its terminal (`NO_PROMPT`, KONZEPT E-56) - its
+    orchestrator cannot be connected before it runs (`orchestrator.work.fit`, the hub's `not_running`), nothing makes it
+    run but a prompt of the web client, and no Telegram text can become one: `texts.FIRST_MESSAGE` at once instead of
+    "not delivered" after `MAX_HOLDS` silent passes."""
+    if await _prompt_open(item, current):
+        _hold_line(item, FIRST_PROMPT)
+        return await _hold(item)
+    return await _unconnected(item, texts.FIRST_MESSAGE, NO_PROMPT)
+
+
+async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = False) -> bool:
+    """The orchestrator of the session cannot take a text and waiting cannot change that (`_judge`, `_first_prompt`): no
+    text can become a prompt (only its tool signs one, ADR-706 section 4), so the chat gets `text` at once - what to do
+    - instead of "not delivered" after `MAX_HOLDS` passes, and the session is not woken for it ("may not have arrived"
+    after an unknown outcome, `_final`, which logs its own `uncertain` line; `handed`: after a hand-over,
+    `_final_handed`). Logged once settled with that text (`OUTCOMES`) and the reason; a voice message's or a file's
+    text kept for the bot's pause goes at a later pass as its owed text (`_voice_text`), without this line."""
+    settled = await (_final_handed(item, text) if handed else _final(item, text))
+    if settled and not item.unknown:
+        log_line(
+            item.context,
+            f"{OUTCOMES[text]} owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+            f" attempts={item.attempts + 1} reason={reason}",
+        )
+    return settled
+
+
+async def _unclaimed(item: _Item) -> bool | None:
+    """The guest refused a hand-over with `state_conflict` and no cause (its orchestrator is not claimed): the outcome
+    when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's row expired or is not
+    this device's), else None (kept as before, `KEEP`)."""
+    async with session(item.context.pool) as conn:
+        row = await orchestrator_store.get(conn, item.poll.session_id)
+    text, reason, _row = await _hub_word(item, row)
+    return None if text is None else await _unconnected(item, text, reason, handed=True)
+
+
+def _hold_line(item: _Item, reason: str) -> None:
+    """The log line of a text kept because its orchestrator is not connected yet (`_not_ready`), with the reason."""
+    log_line(
+        item.context,
+        f"held owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id}"
+        f" attempt={item.attempts + 1} reason={reason}",
+    )
 
 
 async def _resume(item: _Item, deliverer: Deliverer) -> None:
@@ -822,12 +1261,14 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
             return fetched
         audio = fetched
     # the event ID is stored with the first hand-over and reused by every later one (`handle`)
-    await _mark(item.context, item.owner, item.update_id, store.DELIVERING, item.prompt_id)
+    await _mark_handed(item)
     session_id = item.poll.session_id
     try:
         async with await env.client(row) as guest:
             answer = await _send(guest, item, session_id, audio)
     except GuestRefused as refused:
+        cause = "" if refused.cause is None else f" cause={refused.cause}"
+        log_line(item.context, f"handover_refused {_handover_ids(item)} error={refused.error}{cause}")
         busy = refused.error == "state_conflict" and refused.cause in (VOICE_IN_PROGRESS, TRANSCRIBER_BUSY)
         if voice is not None and busy:
             return await _voice_busy(item, waiting, unknown=refused.cause == VOICE_IN_PROGRESS)
@@ -839,8 +1280,32 @@ async def _hand_over(item: _Item, env: SessionEnv, row: vm_records.VmRow) -> boo
         log_line(item.context, f"deliver_error owner={item.owner} error={type(exc).__name__}")
         return await _hold_handed(item, unknown=True)
     await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, _event_id(answer))
-    await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
+    log_line(item.context, f"handed_over {_handover_ids(item)} event_id={_event_id(answer)}")
+    await _receipts(item)
     return True
+
+
+def _handover_ids(item: _Item) -> str:
+    """The IDs of a hand-over's log lines (`handed_over`, `handover_refused`): owner, update, session and pass - the
+    guest's refusal adds its checked codes (`GuestRefused`), never a text."""
+    return (
+        f"owner={item.owner} update_id={item.update_id} session_id={item.poll.session_id} attempt={item.attempts + 1}"
+    )
+
+
+async def _receipts(item: _Item) -> None:
+    """The receipt reaction on the update's message and on every member of its group (`Verdict.member_messages`): the
+    orchestrator took all of them in one prompt (`receipts.mark`)."""
+    for message_id in (item.verdict.message_id, *item.verdict.member_messages):
+        await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, message_id)
+
+
+async def _mark_handed(item: _Item) -> None:
+    """Store the update `delivering` with its event ID, and so the members of its group (`_Item.members`), which
+    freezes the group (`group`)."""
+    async with session(item.context.pool) as conn:
+        for update_id in (item.update_id, *item.members):
+            await store.mark(conn, item.owner, update_id, store.DELIVERING, event_id=item.prompt_id)
 
 
 async def _send(guest: Any, item: _Item, session_id: str, data: bytes) -> dict[str, Any]:
@@ -1015,10 +1480,12 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
     # handed over before: by this device after a lost answer, or by another device that served the bot
     if refused.error == "id_conflict" and refused.cause == PROMPT_TAKEN:
         await _mark(item.context, item.owner, item.update_id, store.ACCEPTED, item.prompt_id)
-        await receipts.mark(item.context, item.owner, item.client, item.verdict.chat_id, item.verdict.message_id)
+        await _receipts(item)
         return True
     if refused.error in KEEP:
-        return await _hold_handed(item)
+        # not claimed in the VM (`state_conflict` without a cause): the hub's word tells whether it still can be
+        unclaimed = await _unclaimed(item) if refused.error == "state_conflict" and refused.cause is None else None
+        return unclaimed if unclaimed is not None else await _hold_handed(item)
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
         return await _unavailable(item, former)
@@ -1110,6 +1577,8 @@ def forget(context: Any, owner: str) -> None:
     hand-over that still runs keeps nothing afterwards (`_current`) and cannot undo this."""
     epochs = _epochs(context)
     epochs[owner] = epochs.get(owner, 0) + 1
+    _gathers(context).pop(owner, None)
+    _orders(context).pop(owner, None)
     waits, albums = _voice_waits(context), _albums(context)
     for key in [key for key in waits if key[0] == owner]:
         del waits[key]
@@ -1152,9 +1621,13 @@ def _early(verdict: Verdict) -> str | None:
 
 
 async def _status(item: _Item) -> str:
-    """The text of `/status`: the state of the orchestrator's session as this device holds it (no hub request) - not
+    """The text of `/status`: the state of the orchestrator's session as this device holds it - not
     running (ended, unknown here, or its orchestrator revoked), working on a turn, waiting for a message, paused (a
-    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting."""
+    message wakes it when `_prompt` can resume it; not during a credit or model pause or its backoff) or starting. As a
+    text to it would be answered: a session waiting in its terminal without a prompt on its way is `texts.FIRST_MESSAGE`
+    (`_first_prompt`), and a paused or running session without a `runner.orchestrator` row, or with a `registered`
+    one, whose orchestrator the hub's word says waiting cannot connect (`_hub_word`, the only hub request of
+    `/status`) gets that text (`texts.NOT_CONNECTED`, `texts.NOT_APPROVED`)."""
     async with session(item.context.pool) as conn:
         current = await records.get(conn, item.poll.session_id)
         pairing = await orchestrator_store.get(conn, item.poll.session_id)
@@ -1162,11 +1635,28 @@ async def _status(item: _Item) -> str:
         return texts.NOT_RUNNING
     if pairing is not None and pairing.state not in orchestrator_store.RELAYING:
         return texts.NOT_RUNNING
+    unconnected = await _status_unconnected(item, current, pairing)
+    if unconnected is not None:
+        return unconnected
     if current.state in RESUMABLE:
         return texts.STATUS_PAUSED
     if pairing is None or current.state not in RUNNING | WORKING:
         return texts.STATUS_STARTING
     return texts.STATUS_WORKING if current.state in WORKING else texts.STATUS_WAITING
+
+
+async def _status_unconnected(
+    item: _Item, current: records.LocalSession, pairing: orchestrator_store.Pairing | None
+) -> str | None:
+    """The text `/status` shares with a text to the session (`_status`): `texts.FIRST_MESSAGE` for a session waiting in
+    its terminal without a prompt on its way (`_prompt_open`), the text of the hub's word for a paused or running one
+    whose orchestrator is not handed over here (`_hub_word`); else None."""
+    if current.state == TERMINAL and pairing is None:
+        return None if await _prompt_open(item, current) else texts.FIRST_MESSAGE
+    if (pairing is None or pairing.state == REGISTERED) and current.state in RESUMABLE | RUNNING:
+        text, _reason, _row = await _hub_word(item, pairing)
+        return text
+    return None
 
 
 async def _voice_prompt(item: _Item, early: str | None) -> bool:
@@ -1188,22 +1678,41 @@ async def _voice_prompt(item: _Item, early: str | None) -> bool:
     return await _prompt(item)
 
 
-async def handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
-    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`. The voice waits of the owner's former bots
+async def handle(
+    context: Any,
+    poll: Poll,
+    bot: Bot,
+    client: TelegramClient,
+    update: Mapping[str, Any],
+    *,
+    members: Sequence[Mapping[str, Any]] = (),
+) -> str:
+    """Handle one update (module docstring): `SETTLED`, `LINKED` or `WAIT`; with `members` (`group`, ADR-911) the
+    update is the lead of a group, and its members are settled with it. The voice waits of the owner's former bots
     are dropped first (their updates are not polled any more), and once the update settled - whatever its verdict now,
     also an account unlinked during the bot's pause - its own wait, owed text or not, has no use any more."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     waits = _voice_waits(context)
     for key in [key for key in waits if key[0] == owner and key[1] != poll.bot_id]:
         del waits[key]
-    outcome = await _handle(context, poll, bot, client, update)
+    outcome = await _handle(context, poll, bot, client, update, members=members)
     if outcome != WAIT:
         waits.pop((owner, poll.bot_id, update_id), None)
+        if members:
+            await _settle_members(context, owner, update_id, members)
     return outcome
 
 
-async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, update: Mapping[str, Any]) -> str:
-    """`handle` without the voice waits."""
+async def _handle(
+    context: Any,
+    poll: Poll,
+    bot: Bot,
+    client: TelegramClient,
+    update: Mapping[str, Any],
+    *,
+    members: Sequence[Mapping[str, Any]],
+) -> str:
+    """`handle` without the voice waits and the members' settling."""
     owner, update_id = poll.owner_id, int(update["update_id"])
     epoch = _epochs(context).get(owner, 0)  # before any wait: a `forget` during the handling moves it on
     async with session(context.pool) as conn:
@@ -1214,7 +1723,7 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     # an update found `delivering` was handed over when the daemon stopped: its outcome is unknown
     unknown = found is not None and (found.unknown or found.state == store.DELIVERING)
     owed = found.owed if found is not None else None
-    verdict = classify(update, bot)
+    verdict = classify(update, bot, members)
     if owed is not None and verdict.action != START:
         # a `/start` kept with the text it is owed takes that path whatever it reads as now (a new username of the bot
         # makes it no `/start` of this bot any more, `linking.start_argument`): the owed text goes to its sender
@@ -1224,7 +1733,8 @@ async def _handle(context: Any, poll: Poll, bot: Bot, client: TelegramClient, up
     event_id = found.event_id if found is not None and found.event_id is not None else None
     if event_id is None:
         event_id = prompt_id(bot, update) if verdict.action in HANDED else ""  # a text or a voice message
-    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch)
+    ids = tuple(int(member["update_id"]) for member in members)
+    item = _Item(context, poll, client, update_id, attempts, verdict, event_id, unknown, owed, epoch, members=ids)
     if item.unknown and item.verdict.action not in HANDED:
         # it may have arrived (handed over before the daemon stopped, or a hand-over with an unknown outcome while it
         # was kept), and its account is no longer linked: `uncertain`, not counted `refused`, and no text to a chat

@@ -6,7 +6,7 @@
 // (ADR-082 section 9.14) and can only be revoked. No value of the item is ever in this card.
 import { useState } from 'react';
 import { requestErrorCode } from '../../../../core/requests/client';
-import { CRED, revokeItem, type VaultEntry, VM_KINDS } from '../../../../core/vault/items';
+import { CRED, FORM_KINDS, revokeItem, type VaultEntry, VM_KINDS } from '../../../../core/vault/items';
 import { ActionGroup, type Action } from '../../../calm/ActionGroup';
 import { Disclosure } from '../../../calm/Disclosure';
 import { TimeLabel } from '../../../calm/TimeLabel';
@@ -75,7 +75,7 @@ export function VaultItem({
           </p>
         </div>
         <ActionGroup
-          {...(changes && verified && { primary: action('edit', true)[0]! })}
+          {...(changes && verified && FORM_KINDS.includes(meta.kind) && { primary: action('edit', true)[0]! })}
           more={more}
           destructive={action('revoke', changes)}
           label={t('vault-view.actions', { name: item.name ?? t('vault-view.unverifiable.name') })}

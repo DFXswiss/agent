@@ -62,6 +62,22 @@
         "working"
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
+    },
+    "query": {
+      "type": "string",
+      "minLength": 2,
+      "maxLength": 8192,
+      "description": "query parameter text: the hub part of a query of the query language (ADR-906 section 6) as the JSON text of a query_tree (objects.json#/$defs/query_tree), one more filter beside the others; only while the feature work_management is on (refused like an unknown parameter otherwise); a tree with an order is refused (a count has none)"
+    },
+    "tz": {
+      "type": "string",
+      "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+      "description": "query parameter text: the reader's time zone - UTC, or the name of a zone of a region of the zone database (Europe/Zurich, Etc/GMT+2); beyond this pattern the hub checks that the zone database lists the name (400 request_invalid /tz otherwise); the days of a query are the days of this zone, UTC without it (ADR-906 section 12, invariant 15); only while the feature work_management is on"
+    },
+    "group": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]{0,31}$",
+      "description": "query parameter text: a hub field of the query language that counts are grouped by (contracts/query/fields.json, group true: workgroup, topic, status, priority, assignee, reporter, state); the answer then holds groups; only while the feature work_management is on"
     }
   },
   "additionalProperties": false

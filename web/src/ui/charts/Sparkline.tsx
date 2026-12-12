@@ -8,7 +8,8 @@
 import { type ChartData, lastValue } from '../../core/monitoring/series';
 import { sparkBars, stacked } from './bars';
 import { nowValues, topPoints } from './preview';
-import { colorOf, type ChartPreview, type ChartProps, NOW_STROKE, PREVIEW_FILL } from './types';
+import { seriesColor, useChartColors } from './colors';
+import type { ChartPreview, ChartProps } from './types';
 
 const WIDTH = 120;
 const HEIGHT = 32;
@@ -90,6 +91,8 @@ export function sparkAhead(
 
 export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
   const { series } = props.data;
+  // the colours of the page's theme (`colors.ts`)
+  const colors = useChartColors();
   const max = props.yMax ?? sparkMax(series.map((item) => item.values));
   // labelled with the newest value of each line; with a preview its value at now (never an older or a foreseen one),
   // named as now, and the preview by its caption, so the dashes are not its only sign
@@ -111,7 +114,7 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
             <path
               key={item.metric}
               d={sparkBars(tops[index]!, top, WIDTH, HEIGHT)}
-              fill={colorOf(index)}
+              fill={seriesColor(colors, index)}
               data-part="bars"
             />
           ))}
@@ -130,33 +133,46 @@ export function Sparkline(props: ChartProps & { readonly emptyLabel: string }) {
                 key={item.metric}
                 d={sparkPath(item.values, max)}
                 fill="none"
-                stroke={colorOf(index)}
+                stroke={seriesColor(colors, index)}
                 strokeWidth="2"
               />
             ))
           : [
-              <rect key="ahead" x={ahead.now} y={0} width={WIDTH - ahead.now} height={HEIGHT} fill={PREVIEW_FILL} />,
+              <rect
+                key="ahead"
+                x={ahead.now}
+                y={0}
+                width={WIDTH - ahead.now}
+                height={HEIGHT}
+                fill={colors.previewFill}
+              />,
               ...series.flatMap((item, index) => [
                 <path
                   key={item.metric}
                   d={ahead.measured[index]}
                   fill="none"
-                  stroke={colorOf(index)}
+                  stroke={seriesColor(colors, index)}
                   strokeWidth="2"
                 />,
                 <path
                   key={`${item.metric}:ahead`}
                   d={ahead.foreseen[index]}
                   fill="none"
-                  stroke={colorOf(index)}
+                  stroke={seriesColor(colors, index)}
                   strokeWidth="2"
                   strokeDasharray="4 3"
                   data-part="preview"
                 />,
               ]),
-              <line key="now" x1={ahead.now} x2={ahead.now} y1={0} y2={HEIGHT} stroke={NOW_STROKE} />,
+              <line key="now" x1={ahead.now} x2={ahead.now} y1={0} y2={HEIGHT} stroke={colors.now} />,
               ...ahead.dots.map((dot) => (
-                <circle key={`dot:${dot.position}`} cx={dot.x} cy={dot.y} r={2.5} fill={colorOf(dot.position)} />
+                <circle
+                  key={`dot:${dot.position}`}
+                  cx={dot.x}
+                  cy={dot.y}
+                  r={2.5}
+                  fill={seriesColor(colors, dot.position)}
+                />
               )),
             ]}
       </svg>

@@ -24,6 +24,7 @@ from agent_cli.a38_review import REVIEW_BEGIN, REVIEW_END, render_review_record
 from agent_doubles.github.repos import CheckRun, CommitStatus, Review, WorkflowJob, WorkflowRun, WorkflowStep
 from agent_runner.github import app, issues, keeper, merge_base, migration_numbers, ops, pulls, push
 from agent_runner.github.client import GitHubClient, GitHubError
+from agent_runner.queries import device_api
 
 from ..credentials.identity_kit import ORG_A, choose, operation_of
 from ..credentials.kit import ALICE
@@ -31,7 +32,7 @@ from ..operations.kit import TASK, WG
 from .conftest import REPO
 from .run10_kit import R10, run10
 from .run10_kit import world as run10_world
-from .test_a38 import review_body
+from .test_a38_models import OPUS, real, record
 from .test_app_pipeline import Kit, app_world
 from .test_app_refs import WORKFLOW, agent_ci_green, gated, with_app, with_base_checks
 from .test_keeper import IDS, MINE, OWN_ID, guest, item, ready
@@ -66,9 +67,10 @@ def dropping(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
 def needed(
     op_type: str, params: dict[str, Any], gates: frozenset[str] = frozenset(), extra: frozenset[str] = frozenset()
 ) -> list[str]:
-    """The permissions of the type's tokens (`app.WANTED`, what the parameters and the gates add to read, what a ref
-    move that brings a workflow change widens them by: `extra`), `metadata` aside."""
-    found = app.wanted(op_type, extra, reads=app.reads_of(op_type, params) | gates)
+    """The permissions of the type's tokens (`app.WANTED`, what the parameters and the gates add to read, what the
+    parameters add to write and a ref move that brings a workflow change widens them by: `extra`), `metadata`
+    aside."""
+    found = app.wanted(op_type, extra | app.writes_of(op_type, params), reads=app.reads_of(op_type, params) | gates)
     return sorted(name for name in found if name != "metadata")
 
 
@@ -147,14 +149,22 @@ async def either(r: R10, sid: str, company: str, op_type: str, variants: list[di
 
 
 async def no_issue_update_of_a_pull_request(r: R10, sid: str, company: str, params: dict[str, Any]) -> None:
-    """`github.update_issue` refuses a pull request's number before it writes (`issues.PULL_REQUEST`), so `issues`
-    alone serves it: GitHub refuses nothing and nothing is changed."""
+    """`github.update_issue` refuses any field but `state` on a pull request's number before it writes
+    (`issues.PULL_REQUEST`): GitHub refuses nothing and nothing is changed."""
     since = len(r.github.double.journal.records())
     on_pull = await r.run(sid, "github.update_issue", {**params, "github_identity": company})
     assert on_pull.state == "failed"
     assert issues.PULL_REQUEST in str(on_pull.answer)
     assert not refusals(r, since)
     assert not [record for record in r.github.double.journal.records()[since:] if record["method"] == "PATCH"]
+
+
+async def drafts(r: R10, sid: str, company: str, pull: dict[str, Any]) -> None:
+    """A draft change and back to ready for review: the GraphQL mutation also needs `contents: write`."""
+    drafted = await exact(r, sid, company, "github.update_pull_request", {**pull, "draft": True})
+    assert drafted["draft"] is True
+    readied = await exact(r, sid, company, "github.update_pull_request", {**pull, "draft": False})
+    assert readied["draft"] is False
 
 
 def na_review(*, head: str, earlier: str) -> str:
@@ -177,8 +187,18 @@ def na_review(*, head: str, earlier: str) -> str:
 # --- every type and parameter variant through the pipeline --------------------------------------------------
 
 
-def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_github: Any, tmp_path: Path) -> None:
+async def review_hub(_context: object, target: str) -> dict[str, object]:
+    """The platform's record of the task's review subagent (KONZEPT E-80): the model the review record names."""
+    task = target.rsplit("/", 1)[-1]
+    sessions = [{"session_id": "01a26690-0000-7000-8000-000000000001", "depth": 1, "model_id": OPUS}]
+    return {"task": {"task_id": task}, "sessions": sessions}
+
+
+def test_every_type_needs_each_permission_of_its_set(
+    store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     github = start_github(world=world_with())
+    monkeypatch.setattr(device_api, "_get", review_hub)
     head = repo(github).refs["refs/heads/feature"]
     repo(github).check_runs.append(CheckRun(902, "ci", head, "completed", "success"))
 
@@ -197,15 +217,16 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
         await exact(r, sid, company, "github.bundle", {"repo": REPO, "ref": "feature", "base": "main"})
         await exact(r, sid, company, "github.list_issues", {"repo": REPO})
         created = await exact(r, sid, company, "github.create_issue", {"repo": REPO, "title": "A bug"})
-        await exact(r, sid, company, "github.get_issue", {"repo": REPO, "number": created["number"]})
-        closed = {"repo": REPO, "number": created["number"], "state": "closed"}
-        await exact(r, sid, company, "github.update_issue", closed)
+        # an issue's number needs `issues`, a pull request's `pull_requests`
+        issue = {"repo": REPO, "number": created["number"]}
+        await either(r, sid, company, "github.get_issue", [issue, pull])
         await no_issue_update_of_a_pull_request(r, sid, company, {**pull, "labels": ["ready"]})
         # a comment on an issue needs `issues: write`, on a pull request `pull_requests: write`
         on_issue = {"repo": REPO, "number": created["number"], "body": "Noted."}
         await either(r, sid, company, "github.comment", [{**pull, "body": "Done."}, on_issue])
         await exact(r, sid, company, "github.update_pull_request", {**pull, "title": "Change", "labels": ["ready"]})
         await exact(r, sid, company, "github.update_pull_request", {**pull, "body": "Closes #17."})
+        await drafts(r, sid, company, pull)
         opened = {"repo": REPO, "head": "feature", "base": "main", "title": "Change", "body": "Closes #17."}
         await exact(r, sid, company, "github.create_pull_request", opened)  # #1 exists: found, not opened again
         # the branch writes: a new branch, a commit on it, its push, the merge of the base into the workspace
@@ -219,7 +240,7 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
         mine = {"repo": REPO, "head": "work", "base": "main", "title": "Work", "body": "Closes #17."}
         number = (await exact(r, sid, company, "github.create_pull_request", mine))["number"]
         reviewed = made["commit_sha"]
-        first = {"repo": REPO, "number": number, "body": review_body(head=reviewed)}
+        first = {"repo": REPO, "number": number, "body": record(real(OPUS), head=reviewed)}
         await exact(r, sid, company, "github.comment", first)
         # a markdown-only rebase reviewed `n_a`: counted only when the guard reads the pull request's files and finds it
         # markdown-only (`pull_requests`); without them it is refused as not markdown-only
@@ -230,6 +251,12 @@ def test_every_type_needs_each_permission_of_its_set(store_dsn: str, start_githu
         await exact(r, sid, company, "github.comment", {"repo": REPO, "number": number, "body": body})
         await exact(r, sid, company, "github.checkout", {"repo": REPO, "ref": "feature"})
         await exact(r, sid, company, "github.merge_base", pull)
+        # the state of an issue's number needs `issues: write`, of a pull request's `pull_requests: write` (last: it
+        # closes pull request #1)
+        await either(
+            r, sid, company, "github.update_issue", [{**issue, "state": "closed"}, {**pull, "state": "closed"}]
+        )
+        assert repo(github).pulls[1].state == "closed"
 
     run10(store_dsn, github, tmp_path, body)
 
@@ -469,7 +496,7 @@ READERS: list[tuple[str, str, Reader]] = [
     (ops.READ_PULLS, REPO, outcome),
     (ops.READ_PULLS, REPO, moved_target),
     (ops.READ_CONTENTS, REPO, fork_watch),
-    (ops.READ_CONTENTS, REPO, upstream_tip),
+    (ops.READ_REFS, REPO, upstream_tip),
 ]
 
 
@@ -498,4 +525,5 @@ def test_every_background_reader_needs_each_permission_of_its_type(
 
     run10(store_dsn, github, tmp_path, body, allowed=(REPO, MIGRATE))
     # every background reader's type ran
-    assert {reader for reader, _target, _read in READERS} == {ops.READ_PULL_STATUS, ops.READ_PULLS, ops.READ_CONTENTS}
+    readers = {ops.READ_PULL_STATUS, ops.READ_PULLS, ops.READ_CONTENTS, ops.READ_REFS}
+    assert {reader for reader, _target, _read in READERS} == readers

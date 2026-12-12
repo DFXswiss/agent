@@ -23,7 +23,7 @@ from typing import Any, cast
 from uuid import UUID
 
 from agent_hub.db.pool import transaction
-from agent_hub.scheduler import load
+from agent_hub.scheduler import health, load
 from agent_hub.scheduler.core import Candidate, NoPlacement, Placement, choose
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import place
@@ -74,7 +74,11 @@ def reschedule(context: Any, wg_ids: Iterable[UUID]) -> int:
                 if task.state == "closed" or session.device_id is not None or session.state != "requested":
                     continue
                 pick, pinned = load.pinned(load.with_owner(connection, found, task.owner_id), pins[str(task_id)])
-                decision = choose(pick, now=now, pinned=pinned) if pick else load.without_device(connection, wg)
+                # the platform's attempt after a failed start avoids the device it failed on (rule E-78 point 6)
+                avoid = health.avoided(connection, session_id)
+                decision = (
+                    choose(pick, now=now, pinned=pinned, avoid=avoid) if pick else load.without_device(connection, wg)
+                )
                 if isinstance(decision, NoPlacement) and decision.reason == task.state_reason:
                     continue
                 place(connection, task, session_id, decision, now, actor=HUB, effects=effects)

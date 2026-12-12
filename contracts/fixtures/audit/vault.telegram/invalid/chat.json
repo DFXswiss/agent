@@ -1,0 +1,8 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000ba",
+  "scope": "cred",
+  "action": "send",
+  "count": 1,
+  "result": "ok",
+  "chat": "@alice_example"
+}

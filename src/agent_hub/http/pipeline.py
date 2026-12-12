@@ -56,11 +56,19 @@ from agent_hub.auth.gate import PendingSignature, SignedHeaders, response_header
 from agent_hub.auth.keys import AGENT_PREFIX, ANONYMOUS, DEVICE_PREFIX, SESSION_PREFIX, Principal
 from agent_hub.clock import epoch_seconds
 from agent_hub.errors import INTERNAL_ERROR, HubError, error_bytes
+from agent_hub.features import OFF, Switches
 from agent_hub.http.context import PENDING_KEY, PRINCIPAL_KEY, SIGNED_KEY, HubContext
 from agent_hub.http.forwarded import client_address
 from agent_hub.http.headers import json_response_messages
 from agent_hub.http.readlog import query_key, read_row
-from agent_hub.http.routing import API_PREFIX, REQUEST_BODY_BYTES, RouteMatch, RouteSpec, match_route
+from agent_hub.http.routing import (
+    API_PREFIX,
+    REQUEST_BODY_BYTES,
+    RouteMatch,
+    RouteSpec,
+    match_route,
+    off_parameters,
+)
 from agent_hub.http.writelog import WRITE_METHODS, error_code, guard_row, settle
 
 LOG = logging.getLogger("agent_hub.http")
@@ -142,18 +150,20 @@ def query_names(route: BaseRoute) -> frozenset[str]:
     return names
 
 
-def check_query(route: BaseRoute | None, scope: Scope) -> None:
+def check_query(route: BaseRoute | None, scope: Scope, switches: Switches = OFF) -> None:
     """03-api.md section 1: an unknown query parameter of an API request is `400 request_invalid`. Only an API route
     declares parameters: an API path that no API route serves is matched by the catch-all of the web build
     (`agent_hub.static_routes.not_found_page`), which answers `404 not_found` whatever the query says - an unknown
     route has no parameters a request could get wrong, and a route of a feature that is switched off (ADR-906
-    section 11) answers exactly like a route that never existed."""
+    section 11) answers exactly like a route that never existed. A parameter a route declares for a feature
+    (`RouteSpec.query_features`) is no parameter of the route while that feature is off for `switches` (by default
+    every feature is off): it is refused here, before the route runs, like any name the route does not have."""
     if route is None or not scope["path"].startswith(API_PREFIX):
         return
     if not str(route_path(route)).startswith(API_PREFIX):
         return
     sent = {name for name, _ in parse_qsl(scope.get("query_string", b"").decode("latin-1"), keep_blank_values=True)}
-    if not sent <= query_names(route):
+    if not sent <= query_names(route) - off_parameters(route, switches):
         raise HubError("request_invalid")
 
 
@@ -334,7 +344,7 @@ class HubPipeline:
             body = await read_body(scope, receive, spec.max_body)
             principal = await self._authenticate(context, scope, spec, signed, body, path=route_path(match.route))
             scope[PRINCIPAL_KEY] = principal
-            check_query(match.route, scope)
+            check_query(match.route, scope, context.config.features)
         except ClientGone:
             return
         except HubError as error:

@@ -7,7 +7,8 @@ import { Chart } from '../../src/ui/charts/Chart';
 import { DataTable, TABLE_ROWS } from '../../src/ui/charts/DataTable';
 import { fitting, nowValues, pointKind, pointTime, splitAt, stepIndex, topPoints } from '../../src/ui/charts/preview';
 import { Sparkline, sparkAhead, sparkMax, sparkPath } from '../../src/ui/charts/Sparkline';
-import { colorOf, PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
+import { LIGHT, seriesColor } from '../../src/ui/charts/colors';
+import { PREVIEW_FILL, SERIES_COLORS } from '../../src/ui/charts/types';
 import { I18nProvider } from '../../src/ui/i18n';
 
 vi.mock('../../src/ui/charts/UPlotChart', () => ({
@@ -92,7 +93,10 @@ describe('sparkline', () => {
     const view = render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" />));
     const paths = view.container.querySelectorAll('path');
     expect([...paths].map((path) => path.getAttribute('d'))).toEqual(['M0.0 16.0 L120.0 24.0', 'M0.0 0.0']);
-    expect([...paths].map((path) => path.getAttribute('stroke'))).toEqual([colorOf(0), colorOf(1)]);
+    expect([...paths].map((path) => path.getAttribute('stroke'))).toEqual([
+      seriesColor(LIGHT, 0),
+      seriesColor(LIGHT, 1),
+    ]);
     expect(screen.getByTestId('monitoring.chart.sparkline')).toHaveTextContent('Claude: 25 c · ChatGPT: 100 c');
     view.unmount();
     render(wrap(<Sparkline {...props} data={two} labels={['Claude', 'ChatGPT']} emptyLabel="none" yMax={200} />));
@@ -100,8 +104,8 @@ describe('sparkline', () => {
   });
 
   it('cycles the series colors', () => {
-    expect(colorOf(0)).toBe(SERIES_COLORS[0]);
-    expect(colorOf(SERIES_COLORS.length + 1)).toBe(SERIES_COLORS[1]);
+    expect(seriesColor(LIGHT, 0)).toBe(SERIES_COLORS[0]);
+    expect(seriesColor(LIGHT, SERIES_COLORS.length + 1)).toBe(SERIES_COLORS[1]);
   });
 });
 
@@ -179,7 +183,11 @@ describe('a chart with a preview', () => {
       dots: [{ x: 105, y: 0, position: 0 }],
     });
     const dot = view.container.querySelector('svg circle')!;
-    expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual(['60', '0', colorOf(0)]);
+    expect([dot.getAttribute('cx'), dot.getAttribute('cy'), dot.getAttribute('fill')]).toEqual([
+      '60',
+      '0',
+      seriesColor(LIGHT, 0),
+    ]);
     const paths = [...view.container.querySelectorAll('svg path')];
     expect(paths.map((path) => [path.getAttribute('d'), path.getAttribute('data-part')])).toEqual([
       ['M0.0 19.2 L15.0 16.0', null],

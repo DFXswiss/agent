@@ -1,11 +1,11 @@
 # ADR-796: Calm pages: every page opens with a compact overview, the full list only on request on its own sub-page
 
 Status: Accepted (2026-12-08); amended 2026-12-11 by the owner for `/subscriptions` (section 8: the charts open at
-the top, the list closed; C6 and the row of section 5)
+the top, the list closed; C6, C2 and the row of section 5)
 
 - [KONZEPT](../KONZEPT.md): [E-70](../KONZEPT.md#e-70)
 - Deviates from DESIGN.md: no
-- Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route, with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
+- Summary: A page of the web client opens with a compact overview that answers its main question: at most six figures, then lists of at most ten items, within one and a half screens on a desktop and three on a phone. A full list exists only on request, on a sub-page with its own address, search, sort and discreet filters. Nothing is removed: details, IDs and commands move behind a disclosure, a sub-page or a copy control. Fourteen measurable criteria (C1–C14) define it; shared building blocks in `web/src/ui/calm/` implement it; a guard in the volume suite enforces six of the criteria on every route (C2 not on `/subscriptions`, section 8), with an allow-list that only shrinks. Four pages are converted here, every other route is planned in eight work packages.
 
 The owner, 2026-12-08 (quoted in [E-70](../KONZEPT.md#e-70)): "Jede Seite soll grundsätzlich, wenn man sie aufruft, nur
 Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz
@@ -102,7 +102,7 @@ and every control the page had and the place each has afterwards.
 
 ### 2. The criteria
 
-Each criterion is a rule a test or a reviewer can measure. The guard of section 4 enforces C2, C3, C7, C8, C9 and C12;
+Each criterion is a rule a test or a reviewer can measure. The guard of section 4 enforces C2 (not on `/subscriptions`, section 8 point 6), C3, C7, C8, C9 and C12;
 the review enforces the others (REVIEW.md "Calm pages"). `REVIEW.md` is a file of the legacy side, so the check that the
 platform work leaves legacy files alone names it as a file that may change (`ORDERED_RULE_FILES` in
 `tests/platform/test_legacy_untouched.py`).
@@ -115,7 +115,8 @@ platform work leaves legacy files alone names it as a file that may change (`ORD
   with nothing expanded, is at most 1385 px on the desktop size (1.5 screens) and at most 2532 px on the phone size
   (3 screens). *Reason:* a person sees the whole page with at most one scroll gesture, so "what is here?" is answered
   before anything is searched for. The phone gets three screens because the same content stacks into one column. The
-  value includes the shell, because that is what a person scrolls.
+  value includes the shell, because that is what a person scrolls. *Exception (owner, 2026-12-11, section 8 point 6):*
+  `/subscriptions` may be higher, its two charts stand one below the other in the full width.
 - **C3 – At most 10 items per list on a landing page.** Counted are the direct items of each `ul`, `ol`, `tbody`,
   `[role=list]` and `[role=rowgroup]` inside `main`. A list with more shows its first ten in the page's main order and
   the link "Alle {n} anzeigen" / "Show all {n}" to its sub-page. *Reason:* ten rows can be read without losing one's
@@ -217,7 +218,8 @@ They use the design of 06-web.md §12.3a as it is and the accessibility rules of
 ### 4. The guard
 
 A Playwright spec of the volume suite (`web/e2e/volume/`, the suite of ADR-086 §4 with its large data set) opens every
-route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible. It runs with the large data set
+route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible; C2 not for the landing pages of
+`C2_ACCEPTED` in `web/e2e/volume/calm.ts` (`/subscriptions`, section 8 point 6). It runs with the large data set
 because the defects of the review appeared only with real amounts: with five rows every page is calm.
 
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet. The list only shrinks:
@@ -244,13 +246,14 @@ The routes of their sub-pages follow `<landing>/<name>`; the change that builds 
 | Landing page | Sub-page | What it is |
 |---|---|---|
 | `/subscriptions` | `/subscriptions/all` | every subscription in its category on three levels (the presentation of ADR-091 §3) as the body of the sub-page shell, with "Fable", the order "Sort by" and a search over the names of the subscriptions; its levels are closed when it opens and stand open while a search is set, which narrows the lines of the subscriptions and never a total; the subscriptions of other owners, every one and never cut ([ADR-788](788-one-rule-for-the-subscription-list-and-placement.md) §2 l), are a windowed list per group inside their category (`subscriptions.shared`), so the landing page stays at its ten rows however many are shared |
-| `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters) |
+| `/subscriptions/usage` | `/subscriptions/usage/people` | the full list of the people of the period (search, order); since the owner's decision of 2026-12-11 the landing page lists people, the subscriptions are a detail ([ADR-103](103-subscription-usage-per-person.md) §7) |
+| `/subscriptions/usage` | `/subscriptions/usage/all` | the full list of the subscriptions of the period (search, order, filters); since 2026-12-11 the view per subscription, reached through a secondary link |
 | `/subscriptions/usage` | `/subscriptions/usage/:subscription` | one subscription: its people, the tokens by kind and the sessions on request |
 | `/subscriptions/manage` | `/subscriptions/manage/all` | the full list of the user's subscriptions (search, order, filters by use and state) |
 | `/platform/fleet` | `/platform/fleet/all` | the full list of the devices (search, order, filters by state, kind and "needs attention") |
 | `/platform/fleet` | `/platform/fleet/:device` | one device: its values and its VMs in the hub's six groups, closed unless they need attention, with a search and a filter by state; each group a windowed list |
 
-The period of "Who used how much" stands in the address of all three pages (`?period=`, a chosen span as
+The period of "Who used how much" stands in the address of all its pages (`?period=`, a chosen span as
 `&from=&to=`), so the sub-pages show the period of the page they were opened from. A sub-page whose list belongs to
 one thing (one subscription, one device) says what it knows about that thing above its filters (the introduction of
 the sub-page shell) and shows the caller's loading or failure state instead of a count while its items are not read.
@@ -326,9 +329,8 @@ For this page only, therefore:
 
 1. The figures (C14) stay first. Directly below them stand the two charts of
    [ADR-091](091-subscriptions-at-a-glance.md) §3c and SUB-HOURS ("net free" over time and the token use per hour)
-   with their range switch, open, without a click and without a parameter: side by side on a wide screen, so both
-   stand in the first screen and the page keeps C2 (stacked it measured 1817 px at 1470 × 923), one below the other
-   on a phone, there with a sparkline per line, as before. This is an exception to C6 for these two charts: on this
+   with their range switch, open, without a click and without a parameter, one below the other (point 6), on a phone
+   with a sparkline per line, as before. This is an exception to C6 for these two charts: on this
    page they are the main content, not a detail.
 2. The list of the ten least free subscriptions is closed behind one line "Show subscriptions (n)" (a disclosure,
    C6; its open state in the address, `?list=1`). The way to the full list `/subscriptions/all` ("Show all {n}", or
@@ -338,8 +340,7 @@ For this page only, therefore:
    a record with its button, an unreadable token file of the operator without one (the operator replaces it on the
    device), and the closed line then reads "Show the other subscriptions (n)" and holds the others (a
    fourth one that asks among them, and a further subscription that holds no token yet, with its "Log in now"), so
-   no row is shown twice. Three, not ten: the two open charts take most of the height of C2, and the page keeps C2
-   with all three open (point 5).
+   no row is shown twice. Three, not ten: the two open charts take most of the height of C2 (point 6).
 4. `?charts=1`, the address of the opened charts since section 5, is no longer read and nothing replaces it: the
    charts are always open, so an older link shows the page as it is.
 5. The owner's decision of 2026-12-11 on the height (asked because three open rows of point 3 made the desktop page
@@ -347,14 +348,20 @@ For this page only, therefore:
    owner's choice „C". The table "When free again – without further use" (the milestones of ADR-091 §3d) below the
    course of "net free" is folded behind its line (a disclosure, C6), and the switch "Fable" moves up into the head
    of the page, on the row of "Who used how much". These two alone left the page at 1 421 px with three open rows,
-   so "Add subscription" moved onto the row of the closed list as well (nothing is removed). C2 holds with and
-   without rows that need an action; no overrun is accepted. Measured 2026-12-11 with the volume data set: 1 116 px
+   so "Add subscription" moved onto the row of the closed list as well (nothing is removed). C2 held with and
+   without rows that need an action until point 6. Measured 2026-12-11 with the volume data set: 1 116 px
    at 1470 × 923 and 1 446 px at 390 × 844 without such a row (the guard, no finding); with three of them open
    1 361 px and 1 859 px (the page plus the open section with the three tallest real rows of the data set, 65 px and
    121 px each, its heading and gaps).
+6. The owner's decision of 2026-12-11 on the two charts side by side („dieses neue design und anordnung der diagramme
+   ist unfassbar hässlich"): they stand one below the other in the full width and share one time axis; the range and
+   the switch "Preview" stand in one row above both; the legend is one line of colours and names, without values (the
+   tooltip has them); the sentences that explain a chart stand behind the (i) beside its title. The owner accepted
+   that this page may exceed C2 for it: the guard skips C2 for this route (`C2_ACCEPTED` of `web/e2e/volume/calm.ts`)
+   and checks every other criterion. Not measured with the volume data set yet.
 
-Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged. C2
-and C3 still hold and the guard still checks the route; its measurement now waits for the course of "net free".
+Nothing is removed (section 1, rule 3): every row is one click away or in the open, the full list is unchanged. C3
+holds and the guard still checks the route, C2 aside (point 6); its measurement waits for the course of "net free".
 
 ## Consequences
 

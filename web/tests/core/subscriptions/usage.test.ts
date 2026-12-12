@@ -49,9 +49,121 @@ const entry = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
+const PEOPLE_TOTAL = {
+  people: 0,
+  requests: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_read_tokens: 0,
+  cache_write_tokens: 0,
+  tokens: 0,
+  sessions: 0,
+  quota_percent: null,
+};
+
+/** An answer with its subscriptions and the people across them (none unless given). */
+const body = (period: string, subscriptions: unknown, people: unknown = [], total: unknown = PEOPLE_TOTAL) => ({
+  period,
+  subscriptions,
+  people,
+  people_total: total,
+});
+
+/** One person across subscriptions as the hub sends it. */
+const overall = (user: string, overrides: Record<string, unknown> = {}) => ({
+  ...person(user),
+  quota_percent: 60,
+  quota_share: 0.6,
+  token_share: 0.7,
+  subscriptions: [
+    { subscription_id: SUB, tokens: 1000, token_share: 0.75, estimated_percent: 30 },
+    { subscription_id: OTHER, tokens: 150, token_share: 0.5, estimated_percent: null },
+  ],
+  ...overrides,
+});
+
+describe('parseUsage: the people across subscriptions', () => {
+  it('reads every person with the consumption, the shares and the subscriptions, in the hub order', () => {
+    const total = { ...PEOPLE_TOTAL, people: 2, tokens: 2300, sessions: 2, quota_percent: 80 };
+    const found = parseUsage(
+      body('five_hour', [entry()], [overall(ME), overall(ADA, { quota_percent: 20, quota_share: 0.2 })], total),
+    );
+    expect(found.people.map((p) => [p.userId, p.quotaPercent, p.quotaShare, p.tokenShare, p.tokens])).toEqual([
+      [ME, 60, 0.6, 0.7, 1150],
+      [ADA, 20, 0.2, 0.7, 1150],
+    ]);
+    expect(found.people[0]!.subscriptions).toEqual([
+      { subscriptionId: SUB, tokens: 1000, tokenShare: 0.75, estimatedPercent: 30 },
+      { subscriptionId: OTHER, tokens: 150, tokenShare: 0.5, estimatedPercent: null },
+    ]);
+    expect(found.peopleTotal).toMatchObject({ people: 2, tokens: 2300, sessions: 2, quotaPercent: 80 });
+  });
+
+  it('reads a person without a measured window, above one full subscription and a total without consumption', () => {
+    const found = parseUsage(
+      body(
+        'range',
+        [],
+        [overall(ME, { quota_percent: null, quota_share: null }), overall(ADA, { quota_percent: 250 })],
+      ),
+    );
+    expect(found.people.map((p) => [p.quotaPercent, p.quotaShare])).toEqual([
+      [null, null],
+      [250, 0.6],
+    ]);
+    expect(found.peopleTotal.quotaPercent).toBeNull();
+  });
+
+  it('leaves out a malformed person or subscription of a person, and a person twice', () => {
+    const found = parseUsage(
+      body(
+        'week',
+        [],
+        [
+          overall(ME, {
+            subscriptions: [
+              { subscription_id: SUB, tokens: 1, token_share: 1, estimated_percent: 1 },
+              { subscription_id: 1, tokens: 1, token_share: 1, estimated_percent: 1 },
+              { subscription_id: SUB, tokens: -1, token_share: 1, estimated_percent: 1 },
+              { subscription_id: SUB, tokens: 1, token_share: 2, estimated_percent: 1 },
+              { subscription_id: SUB, tokens: 1, token_share: 1, estimated_percent: 'a' },
+              'x',
+            ],
+          }),
+          overall(ME),
+          overall(ADA, { quota_percent: -1 }),
+          overall(ADA, { quota_percent: 'a' }),
+          overall(ADA, { quota_share: 2 }),
+          overall(ADA, { quota_share: 'a' }),
+          overall(ADA, { token_share: 2 }),
+          overall(ADA, { tokens: -1 }),
+          overall(ADA, { subscriptions: null }),
+          { ...overall(ADA), user_id: 1 },
+          'x',
+        ],
+      ),
+    );
+    expect(found.people.map((p) => p.userId)).toEqual([ME]);
+    expect(found.people[0]!.subscriptions).toHaveLength(1);
+  });
+
+  it('refuses an answer without the people or with a malformed total', () => {
+    const malformed = [
+      { period: 'week', subscriptions: [] },
+      { period: 'week', subscriptions: [], people: {}, people_total: PEOPLE_TOTAL },
+      { period: 'week', subscriptions: [], people: [] },
+      body('week', [], [], null),
+      body('week', [], [], { ...PEOPLE_TOTAL, people: -1 }),
+      body('week', [], [], { ...PEOPLE_TOTAL, quota_percent: 'a' }),
+      body('week', [], [], { ...PEOPLE_TOTAL, tokens: undefined }),
+    ];
+    for (const item of malformed) expect(() => parseUsage(item)).toThrow(HubError);
+  });
+});
+
 describe('parseUsage', () => {
   it('reads every subscription and person', () => {
-    const found = parseUsage({ period: 'five_hour', subscriptions: [entry()] });
+    const found = parseUsage(body('five_hour', [entry()]));
     expect(found.period).toBe('five_hour');
     const [first] = found.subscriptions;
     expect(first).toMatchObject({
@@ -73,6 +185,8 @@ describe('parseUsage', () => {
     const OTHER = '0190f000-0000-7000-8000-000000000509';
     const found = parseUsage({
       period: 'week',
+      people: [],
+      people_total: PEOPLE_TOTAL,
       subscriptions: [
         entry({ workspace: false }),
         entry({ subscription_id: OTHER, owner_id: ADA, own: false, workspace: true }),
@@ -95,6 +209,8 @@ describe('parseUsage', () => {
   it('leaves out what is malformed and never shows anything twice', () => {
     const found = parseUsage({
       period: 'week',
+      people: [],
+      people_total: PEOPLE_TOTAL,
       subscriptions: [
         entry({
           people: [
@@ -174,11 +290,26 @@ describe('periods and days', () => {
       client: {
         request: async (_method: string, target: string) => {
           calls.push(target);
-          return { period: 'week', subscriptions: [] };
+          return body('week', []);
         },
       },
     } as unknown as RequestsContext;
-    expect(await loadUsage(context, 'week')).toEqual({ period: 'week', subscriptions: [] });
+    expect(await loadUsage(context, 'week')).toEqual({
+      period: 'week',
+      subscriptions: [],
+      people: [],
+      peopleTotal: {
+        people: 0,
+        requests: 0,
+        inputTokens: 0,
+        outputTokens: 0,
+        cacheReadTokens: 0,
+        cacheWriteTokens: 0,
+        tokens: 0,
+        sessions: 0,
+        quotaPercent: null,
+      },
+    });
     expect(calls).toEqual(['/v1/me/subscriptions/usage?period=week']);
   });
 });

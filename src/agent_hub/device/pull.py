@@ -65,6 +65,7 @@ from agent_hub.device.access import DeviceView, OrgView
 from agent_hub.errors import HubError
 from agent_hub.events import watched
 from agent_hub.events.read import PAGE_BYTES, EventPage, first_older_seq, first_seq, read_events
+from agent_hub.events.store import served
 from agent_hub.log.events import KIND_RULES
 from agent_hub.log.state import ORG
 from agent_hub.log.verify import VerifiedLog
@@ -129,8 +130,9 @@ def allowed_kinds(scope: str, kinds: Collection[str] | None) -> list[str]:
 
 
 def check_kinds(kinds: Collection[str] | None) -> None:
-    """Every requested kind is a kind of the event matrix (04-crypto.md section 4.3)."""
-    if kinds is not None and not set(kinds) <= KNOWN_KINDS:
+    """Every requested kind is a kind of the event matrix (04-crypto.md section 4.3) that this hub serves: a kind
+    of a feature that is off here is refused exactly like a name that is no kind (ADR-906 section 11)."""
+    if kinds is not None and not set(kinds) <= served(KNOWN_KINDS):
         raise HubError("request_invalid", detail={"pointers": ["/kinds"]})
 
 

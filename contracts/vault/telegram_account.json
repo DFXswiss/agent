@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/vault/telegram_account.json",
+  "title": "vault item body telegram_account",
+  "description": "Plaintext body of a vault item of kind telegram_account inside the record ciphertext (04-crypto.md section 4.4a, ADR-101 decision 1, ADR-904 stage S2b): the owner's Telegram account as the MTProto API serves it - the app's api_id and api_hash (my.telegram.org) and a signed-in session in the StringSession form of the pinned client (version 1, data centre, address, port and the 256-byte authorization key). The agent tool signs in once on the owner's computer (agent-platform vault telegram, a code and the two-step password if the account has one) and stores the session; no session ever sees a field. name, purpose and tags describe the item; fields hold its values, which no output of the agent tool, the hub or a log shows (ADR-101 decision 5).",
+  "type": "object",
+  "properties": {
+    "name": {
+      "type": "string",
+      "pattern": "^ *[!-~][ -~]*$",
+      "maxLength": 120
+    },
+    "purpose": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 500
+    },
+    "tags": {
+      "type": "array",
+      "description": "each tag at most once (the agent tool refuses a repeated one)",
+      "items": {
+        "type": "string",
+        "pattern": "^[a-z0-9][a-z0-9_-]{0,31}$"
+      },
+      "maxItems": 20,
+      "uniqueItems": true
+    },
+    "fields": {
+      "type": "object",
+      "properties": {
+        "api_id": {
+          "type": "string",
+          "description": "the app's api_id, decimal",
+          "pattern": "^[1-9][0-9]{0,9}$"
+        },
+        "api_hash": {
+          "type": "string",
+          "description": "the app's api_hash, 32 lower-case hex digits",
+          "pattern": "^[0-9a-f]{32}$"
+        },
+        "session": {
+          "type": "string",
+          "description": "the signed-in session: '1' and the URL-safe Base64 of data centre, IPv4 or IPv6 address, port and authorization key",
+          "pattern": "^1[A-Za-z0-9_-]{340,380}={0,2}$"
+        }
+      },
+      "required": [
+        "api_id",
+        "api_hash",
+        "session"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "name",
+    "fields"
+  ],
+  "additionalProperties": false
+}
