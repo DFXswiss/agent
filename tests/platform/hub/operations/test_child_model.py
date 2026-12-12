@@ -187,6 +187,45 @@ def test_the_refusal_is_an_answer_the_parents_older_runner_reads() -> None:
         parse_decision({**answer, "child_elsewhere": True})
 
 
+def _ended(ops: Ops, session: str) -> tuple[Any, ...]:
+    """The session's state and the reason of its newest transition."""
+    rows = ops.desk.rows(
+        "SELECT s.state, (SELECT t.reason FROM hub.session_transition t WHERE t.session_id = s.id ORDER BY t.seq DESC"
+        " LIMIT 1) FROM hub.session s WHERE s.id = %s",
+        session,
+    )
+    return tuple(rows[0])
+
+
+def test_choosing_the_model_ends_a_child_still_waiting_to_start_on_an_outdated_device(ops: Ops) -> None:
+    """Two children accepted on OLD before the model is chosen: the one still `requested` is ended `model_outdated` by
+    the choice and nothing continues it (no new session), the one that started keeps running, and so does the parent;
+    the parent's next subagent is refused by the rule of the registration."""
+    task, parent = _parent_on_old(ops, model=False)
+    waiting_op, waiting_answer = ops.decide(parent, SUBAGENT)
+    started_op, started_answer = ops.decide(parent, SUBAGENT)
+    waiting, started = waiting_answer["child_session_id"], started_answer["child_session_id"]
+    assert _children(ops, waiting_op) == _children(ops, started_op) == [(ops.device.id,)]
+    ops.outbox.ok(ops.outbox.transition(ops.outbox.position() + 1, started, "vm_assigning"))
+    before = ops.desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task)
+    _choose_model(ops, task)
+    assert _ended(ops, waiting) == ("failed", "model_outdated")
+    assert _ended(ops, started)[0] == "vm_assigning"
+    assert _ended(ops, parent)[0] == "working"
+    assert ops.desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == before
+    refused, answer = ops.decide(parent, SUBAGENT)
+    _assert_refused(ops, refused, answer)
+
+
+def test_choosing_the_model_keeps_a_waiting_child_on_a_device_that_runs_it(ops: Ops) -> None:
+    """A child still `requested` on a device that announced `task.model` is not ended by the choice."""
+    task, parent = ops.session()
+    _announce(ops, ops.device)
+    _operation, answer = ops.decide(parent, SUBAGENT)
+    _choose_model(ops, task)
+    assert _ended(ops, answer["child_session_id"])[0] == "requested"
+
+
 def test_a_child_of_a_task_without_a_model_stays_with_its_parent(ops: Ops) -> None:
     """Without a chosen model nothing changes: with the switch off the child starts on its parent's device, OLD."""
     _task, parent = _parent_on_old(ops, model=False)

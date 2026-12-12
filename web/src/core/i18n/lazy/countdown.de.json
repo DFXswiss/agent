@@ -27,7 +27,7 @@
   "reason.placement_offline": "Das gewählte Gerät {device} ist offline – die Aufgabe startet, sobald es wieder da ist.",
   "reason.keys_pending": "Das Gerät mit freiem Platz erhält noch die Schlüssel dieser Workgroup – die Aufgabe startet, sobald sie da sind.",
   "reason.load_unknown": "Kein Gerät meldet seine Auslastung – die Aufgabe startet, sobald eines eine aktuelle Messung sendet.",
-  "reason.device_outdated": "Noch kein Gerät, auf dem diese Aufgabe laufen darf, führt das gewählte Modell aus – die Aufgabe startet, sobald eines aktualisiert ist.",
+  "reason.device_outdated": "Noch kein Gerät der Workgroup führt das gewählte Modell aus – die Aufgabe startet, sobald eines aktualisiert ist.",
   "reason.platform_access_required": "Diese Organisation hat noch kein Ausführungsgerät – DFX wurde benachrichtigt.",
   "reason.device_failed": "Unterbrochen: Gerät ausgefallen – die Aufgabe läuft weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
   "chosen-device": "Gerät",

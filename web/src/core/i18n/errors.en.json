@@ -180,7 +180,7 @@
     "action": "No action needed."
   },
   "device_outdated": {
-    "title": "No device this task may run on runs the chosen model yet",
+    "title": "No device of the workgroup runs the chosen model yet",
     "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
     "action": "Update a device of the workgroup, or set the task's model back to the default."
   },
@@ -472,7 +472,7 @@
   "model_outdated": {
     "title": "Moved for the chosen model",
     "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there. The task continues in a new session on a device that runs the model – by itself when an instruction was waiting, otherwise with your next prompt.",
-    "action": "No action needed. If no device this task may run on runs the model yet, update one, or set the task's model back to the default."
+    "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
   },
   "model_quota_exhausted": {
     "title": "Model quota used up",

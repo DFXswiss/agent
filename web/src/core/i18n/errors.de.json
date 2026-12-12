@@ -180,7 +180,7 @@
     "action": "Keine Aktion nötig."
   },
   "device_outdated": {
-    "title": "Noch kein Gerät, auf dem diese Aufgabe laufen darf, führt das gewählte Modell aus",
+    "title": "Noch kein Gerät der Workgroup führt das gewählte Modell aus",
     "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt. Die Aufgabe startet, sobald eines das tut.",
     "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
   },
@@ -472,7 +472,7 @@
   "model_outdated": {
     "title": "Für das gewählte Modell verschoben",
     "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt.",
-    "action": "Keine Aktion nötig. Führt noch kein Gerät, auf dem die Aufgabe laufen darf, das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",

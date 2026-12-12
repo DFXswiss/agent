@@ -7,7 +7,7 @@
   nothing: the task's sessions go only to a device that announced it, `agent_hub.scheduler.load.with_model`),
   the audit row `task.model {model_id}` (none for an unchanged value), for a chosen model every main session placed
   on a device without `task.model` whose start the hub has not seen begin ended and continued by a successor placed
-  for the model (`replace_outdated`),
+  for the model, and every such subagent ended without a successor (`replace_outdated`),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
   task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
@@ -137,6 +137,13 @@ OUTDATED_STARTS = (
     " ORDER BY s.created_at, s.id FOR UPDATE OF s"
 )
 """The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet."""
+OUTDATED_CHILDREN = (
+    "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.task_id = %s AND s.depth > 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
+    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+)
+"""The task's subagents the hub accepted before the model was chosen, on a device that has not announced `task.model`,
+that have not reported a start yet."""
 TAKEN_BACK = MODEL_OUTDATED
 """The end reason of such a session (`contracts/enums/session-failure-reasons.json`), the hub's own: no start failure of
 the device (not in `agent_hub.scheduler.health.START_CAUSES`) and no failure the platform answers with an automatic
@@ -155,7 +162,24 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     was sent (`session.start`) before the hub sees it leave `requested`: that start may still run there briefly on the
     access default until the device reconciles; its later reports are refused (the session ended). A session that
     started keeps running on the model it is bound to (ADR-791); the model serves the task's next session, which the
-    placement sends to a device that runs it. The caller holds the task row (`lock_task`)."""
+    placement sends to a device that runs it. The caller holds the task row (`lock_task`).
+
+    A subagent the hub accepted before the model was chosen and that still waits to start (`requested`) on a device
+    without `task.model` is ended the same way (`OUTDATED_CHILDREN`), but nothing continues it: a child is no task of
+    its own and has no instruction queue to carry over - its parent reads the ended child's state (`failed`) and may
+    ask again, and its next `subagent.request` follows the rule of the registration (refused while the parent's own
+    device does not run the model, `agent_hub.operations.children.child_device`). A child that started keeps running
+    on the model it is bound to, like a main session."""
+    ended_children = connection.execute(OUTDATED_CHILDREN, (task.id, TASK_MODEL)).fetchall()
+    for session_id, device in ended_children:
+        row = transitions.SessionRow(session_id, task.id, device, WAS)
+        transitions.record(
+            connection, task, row, FAILED, TAKEN_BACK, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+        )
+        effects.hint(device, "reconcile", {})
+        LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model child=yes", session_id, device)
+    if ended_children:
+        refresh_task(connection, task, now, HUB, effects)
     for session_id, device in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
         row = transitions.SessionRow(session_id, task.id, device, WAS)
         # the task is derived once, with the successor (as the watchdog does when an attempt follows)

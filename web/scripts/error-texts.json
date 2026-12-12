@@ -397,12 +397,12 @@
   },
   "device_outdated": {
     "en": {
-      "title": "No device this task may run on runs the chosen model yet",
+      "title": "No device of the workgroup runs the chosen model yet",
       "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
       "action": "Update a device of the workgroup, or set the task's model back to the default."
     },
     "de": {
-      "title": "Noch kein Gerät, auf dem diese Aufgabe laufen darf, führt das gewählte Modell aus",
+      "title": "Noch kein Gerät der Workgroup führt das gewählte Modell aus",
       "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt. Die Aufgabe startet, sobald eines das tut.",
       "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
     }
@@ -1059,12 +1059,12 @@
     "en": {
       "title": "Moved for the chosen model",
       "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there. The task continues in a new session on a device that runs the model – by itself when an instruction was waiting, otherwise with your next prompt.",
-      "action": "No action needed. If no device this task may run on runs the model yet, update one, or set the task's model back to the default."
+      "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
     },
     "de": {
       "title": "Für das gewählte Modell verschoben",
       "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt.",
-      "action": "Keine Aktion nötig. Führt noch kein Gerät, auf dem die Aufgabe laufen darf, das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+      "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
     }
   },
   "access_order_missing": {

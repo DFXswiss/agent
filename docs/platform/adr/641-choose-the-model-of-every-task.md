@@ -148,13 +148,18 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   (ADR-087, ADR-631) and a child a parent whose device runs the model places on another device
   (`agent_hub.scheduler.load.with_model`; a device that did not announce it is not eligible, `outdated` in the
   placement log). A task without a chosen model is placed as before. A device a platform operator chose for the task
-  is a preference (KONZEPT E-78 point 6): one that does not run the model is left like any device that is not
+  is a preference ([E-78](../KONZEPT.md#e-78) point 6): one that does not run the model is left like any device that is not
   eligible.
 - While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
   (category `waiting_for_device`, no waiting action); it starts by itself once such a device announces the feature on
-  its next connection, or once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
-- **A subagent** of a task whose model is chosen never starts on a device that does not run the model, whatever
-  `AGENT_HUB_CAPACITY_MOVE` says. When the parent runs on such a device (it started there before the model was chosen
+  its next connection, or once its model is cleared. The hub decides; the device decides nothing ([E-76](../KONZEPT.md#e-76)).
+- **A subagent** requested while the task's model is chosen never starts on a device that does not run the model,
+  whatever `AGENT_HUB_CAPACITY_MOVE` says. A subagent the hub accepted before the model was chosen on such a device
+  and that still waits to start (`requested`) is ended by the choice like a main session below (`model_outdated`),
+  but nothing continues it: a child has no instruction queue of its own to carry over, its parent reads the ended
+  child's state (`failed`) and may ask again under this rule; one that started keeps its device and the model it is
+  bound to, and one whose start the device already began may run there briefly on the access default, as for a main
+  session. When the parent runs on such a device (it started there before the model was chosen
   and keeps running, ADR-791), a subagent of such a parent is refused until the device is updated or the model
   cleared: the registration denies the `subagent.request` with `model_not_allowed` - an existing code, which that
   parent's older runner reads - and creates no child (`agent_hub.operations.children.child_device`,

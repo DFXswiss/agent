@@ -21,7 +21,8 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   ended a main session that still waited to start (`requested`) on a device without `task.model` when the task's model
   was chosen (`agent_hub.models.choice.replace_outdated`); the task continues in a new session on a device that runs
   the model - by itself when an instruction was waiting (a successor with a new session ID), otherwise with the next
-  prompt. It is no start failure of the device (`agent_hub.scheduler.health` does not count it)
+  prompt. A subagent accepted before the model was chosen that still waits to start on such a device is ended with the
+  same reason and not continued: its parent reads its state `failed`. It is no start failure of the device (`agent_hub.scheduler.health` does not count it)
   and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). The guest's contracts
   reference the list, so the guest gets a contract change file (`src/agent_guest/contract_changes/MODEL-OUTDATED.json`);
   the guest never writes the reason.
