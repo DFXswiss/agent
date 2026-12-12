@@ -321,6 +321,24 @@ the contract changes `contracts/changes/WM-03.md`).
   writer and repairs what follows: a sub-task stays on its parent's topic and a colour stays only on an epic; the
   trigger `task_subtask_topic` takes the sub-tasks of a moved task along, and the route audits each (`task.fields`,
   `cause` `parent_moved`) and sends its frame. Invariant 3 needs no exception.
+- **Concurrent writes.** A tree lives in one workgroup, so one advisory lock per workgroup (`TREE_LOCK` of
+  `agent_hub.workitems.store`) serializes every change of a parent, a level or a topic: the trigger `task_tree` takes it
+  for every writer before it reads the parent and the children, and the fields route takes it before the task's row
+  (`lock_tree`), and for a request that names `topic_id` or `parent_id` then the organization's lock of its keys - the
+  order the triggers take them in. So the route's checks (levels, children, the bound of children, the parent's topic)
+  and the trigger read what every earlier change committed, and two concurrent changes cannot together build a cycle, a
+  fourth level, a story under a story or a sub-task on another topic than its parent. A type change of a parent with
+  children, a parent's topic move with its sub-tasks and a re-parenting are changes of this kind; archiving an own type
+  and closing a task change no column the hierarchy judges. A deadlock or a serialization failure - possible only beside
+  a writer that takes the locks in another order, such as the previous hub code - and a refusal of the trigger after
+  the route's checks are answered `409 conflict`, `hierarchy` (`agent_hub.workitems.store.concurrent`). The tests make
+  each race deterministic: the first writer holds the lock in an open transaction, the second - a statement on another
+  connection, or a request of the route - is started and seen waiting for the advisory lock before the first commits
+  (`tests/platform/hub/workitems/test_concurrency.py`: a cycle, a fourth level in both orders, a story under a story, a
+  sub-task's topic, the bound of children, and the answer to a deadlock and to the trigger's refusal).
+- **Switched off,** the integrity of a tree stays on (invariant 10): the route refuses to move a sub-task made while
+  the feature was on to another topic (`409`, `hierarchy`), as it does while on, instead of answering and auditing a
+  move the trigger would not store (invariant 5); a parent's move takes its sub-tasks along and audits each as stored.
 - **Watchers** (section 9, WM-16a's rule that the field registry says which changes notify): `issue_type`,
   `type_id`, `parent_id` and `color` are `notifies` without a `notify_kind`, so a change of any of them tells the
   watchers `task.changed`, once per request. What the triggers change on other tasks (a sub-task following its parent's
@@ -336,20 +354,25 @@ the contract changes `contracts/changes/WM-03.md`).
   writes it and whatever the switch says, and ends the key of a task that leaves, which keeps resolving to it
   (`GET …/topics/{topic}/keys/{number}`, for a reader of the task, else `404`). A start and an insert or a move are
   serialized by the organization's advisory lock of its keys, so no task of a started topic is left without a key; a
-  test races starts, inserts, route moves and moves of the previous code. The answer of a start names no last number.
+  test runs a start, route moves and moves of the previous code in threads at once and checks that every task of the
+  topic ends with exactly one open key and no number twice (it races them, it does not force an order; the order of
+  the locks is the one of "Concurrent writes"). The answer of a start names no last number. A key is written as the
+  grammar of section 6 writes it: leading zeros of the number are taken (`SEC-012` names 12).
 - **What the hub holds about a key** is the topic and the number; the prefix is the sealed `topic.key` `{key,
-  former_keys}` (the key of the grammar of section 6, at most ten letters or digits, at most ten former prefixes),
-  whose form and uniqueness in the organization the agent tool checks before it seals (`agent_platform.taskkeys`).
+  former_keys}` (the key of the grammar of section 6, at most ten letters or digits, at most ten former prefixes - a
+  rename beyond that drops the oldest, whose keys in old texts then resolve no more), whose form and uniqueness in the organization the agent tool checks before it seals (`agent_platform.taskkeys`).
 - **The query.** Fields `type`, `own_type`, `parent`, `epic` and `key` (the number of the current key; a key written
   for `key` names its task) and the list function `childrenOf(task)`; the condition `children_done` joins the catalog
   of section 1.
 - **The agent tool.** Commands `type list|save|archive|unarchive`, `topic types`, `topic key`, `topic keys-start`
   (`--adopt <field>` reads the field's values in the workgroups the caller reads, answers a dry run unless `--apply`,
   always with the notice of the tasks it cannot read), `task hierarchy`, `task children`, `task key`
-  (`agent_platform.issuetypes`). Every command takes a key wherever it names a task (`--task`, `--parent`;
-  `agent_platform.taskkeys.accept`, called once in `agent_platform.commands.with_account`), and every object the tool
-  answers for a task carries `key` beside its handle while the hub serves work management (`taskkeys.Keys`, in the
-  modules that form the handle: `tasks`, `attention`, `mainagents`, `prwho`).
+  (`agent_platform.issuetypes`). Every command takes a key wherever it names a task (`--task` and `--parent` everywhere,
+  `--to` of `task link`, also as a repeated option; `agent_platform.taskkeys.accept`, called once in
+  `agent_platform.commands.with_account`; a test walks every option of the tool and fails for one that names a task
+  and is not taken), and every object the tool answers for a task carries the handle `#<number>` and `key` beside it
+  while the hub serves work management (`taskkeys.Keys`, in the modules that form the handle: `tasks`, `attention`,
+  `mainagents`, `prwho`, `issuetypes`).
 - **Bounds:** 50 live and 100 stored own types per organization; 105 entries per topic's list; 500 children per parent;
   2000 named items per start of keys; ten former prefixes per topic.
 - **Not built here, with the package that owns it:** the type icon drawings, the key link and the shared part that

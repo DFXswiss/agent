@@ -996,7 +996,7 @@ holds IDs, codes, positions and times; the names are the sealed events `workflow
 | `PUT /v1/orgs/{org}/resolutions/{resolution}` | org:admin | `{position}` (0-9999) → `{resolution}`: a new resolution under the client-chosen UUIDv7, or the new position of a stored one |
 | `POST /v1/orgs/{org}/resolutions/{resolution}/archive`, `…/unarchive` | org:admin | `{}` → `{resolution}`: an archived resolution stays on the tasks that hold it and is offered no more |
 | `GET /v1/orgs/{org}/topics/work` | org:member | `?workflow=<id>&before=<topic_id>&limit=` (1-200, default 50) → `{topics:[topic_work], total}`: the topics that use an own workflow, newest first (`topic_id` descending), with `workflow` only those that use it; `total` is the hub's number of the topics the filter selects. A topic the list does not name uses the built-in default workflow |
-| `GET /v1/orgs/{org}/topics/{topic}/work` | org:member | → `{topic}`: `topic_work {topic_id, workflow_id\|null}`, what the hub holds about a topic (`404` for an unknown topic) |
+| `GET /v1/orgs/{org}/topics/{topic}/work` | org:member | → `{topic}`: `topic_work {topic_id, workflow_id\|null, keys}`, what the hub holds about a topic (`404` for an unknown topic); `keys {started_by, started_at, adopted}\|null` is the start of the topic's keys (§4.6.8, WM-03) |
 | `PUT /v1/orgs/{org}/topics/{topic}/workflow` | org:admin | `{workflow_id:uuid\|null, mapping?:{<status of the old workflow>: <status of the new one>}}` → `{topic}`: the topic uses a live workflow of the organization (`400` at `/workflow_id` otherwise) or, with null, the built-in default workflow. A `mapping` entry leads to a live status of the same category of the new workflow (`400` at `/mapping` otherwise) |
 | `GET /v1/tasks/{task}/transitions` | task:read | → `{task_id, workflow_id\|null, category, status_id\|null, transitions:[{transition_id\|null, to_status_id\|null, category, blocked_by:[{condition, field\|null}]}]}`: the moves the task may take now, from its final status (`status_id`; a task whose move waits for the job is answered in the status the move takes it to) |
 
@@ -1080,7 +1080,7 @@ fields. The hub holds IDs, codes, numbers and times; the name of an own type and
 | `GET /v1/orgs/{org}/issue-types` | org:member | `?archived=true` → `{built_in:[{issue_type, level, icon}], types:[issue_type_own], icons:[code], colors:[name]}`: the five built-in types, the live own types (with `archived` the archived ones as well) newest first, at most 100, the stored bound; `icons` and `colors` are the closed lists a type takes. `issue_type_own {type_id, level, icon, color\|null, created_by, created_at, archived_at\|null}` |
 | `PUT /v1/orgs/{org}/issue-types/{type_id}` | org:admin | `{level, icon, color?}` → `{type}`: a new own type under the client-chosen UUIDv7, or the new icon and colour of a stored one; its level never changes (`400` at `/level`); a code outside the closed lists is `400` at its pointer; beyond 50 live or 100 stored types `413 quota_exceeded`, scope `org` |
 | `POST /v1/orgs/{org}/issue-types/{type_id}/archive`, `…/unarchive` | org:admin | `{}` → `{type}`: an archived type stays on its tasks and is offered no more; restoring needs room among the live types |
-| `GET /v1/orgs/{org}/topics/{topic}/types` | org:member | → `{topic: {topic_id, listed, types:[{issue_type, type_id\|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries |
+| `GET /v1/orgs/{org}/topics/{topic}/types` | org:member | → `{topic: {topic_id, listed, types:[{issue_type, type_id\|null, hidden}], offered, hidden}}`: the types the topic offers in their order (`listed` false: no list, the five built-in types); `offered` and `hidden` are the hub's numbers; at most 105 entries (the query's LIMIT). A route of its own beside `GET …/topics/{topic}/work`: the list is read and written whole by admins and grows to 105 entries, while `topic_work` is the small summary of a topic that `GET …/topics/work` pages through |
 | `PUT /v1/orgs/{org}/topics/{topic}/types` | org:admin | `{types:[{issue_type, type_id?, hidden?}]}` → the same: the full list, each built-in code or own type once (`400` at `/types/<i>`), a stored entry never left out and at least one not hidden (`400` at `/types`), a new own type only a live one (`400` at `/types/<i>/type_id`) |
 | `POST /v1/orgs/{org}/topics/{topic}/keys/start` | org:admin | `{items?:[{task_id, number}]}` (at most 2000) → `{keys: {topic_id, started_by, started_at, adopted}}`: starts the topic's keys once (`409 conflict`, `detail.reason` `started`, for a second start); every task of the topic, in every workgroup, gets a number - first the named ones with theirs (each a task of the topic the admin reads, each task and number once, else `400` at the item and nothing is written), then the others by creation from the highest named number on. It names no last number |
 | `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` | org:member | → `{task_id, current}`: the task the key names, by its current key or one it had before it left the topic (`current` false), for a caller who reads the task; anything else, also a number out of form, `404 not_found` |
@@ -1107,9 +1107,25 @@ inProgress, completed}`, the hub's count of the task's children. The children ar
 (`{started_by, started_at, adopted}|null`). The condition `children_done` (every child completed) joins the condition
 catalog of §4.6.7.
 
+**Concurrent writes.** Every change of a parent, a level or a topic of a task takes the workgroup's advisory lock of its
+trees (a tree lives in one workgroup): the trigger `task_tree` for every writer, and the fields route before the task's
+row, then - for a request that names `topic_id` or `parent_id` - the organization's lock of its keys, so its checks
+(levels, children, the bound of children, the parent's topic) read what every earlier change committed. Two concurrent
+changes are judged one after the other: no cycle, fourth level, story under a story or sub-task on another topic than
+its parent can come of them. Where the database still ends a transaction for a deadlock or a serialization failure
+(only beside a writer that takes the locks in another order, such as the previous hub code), and where the trigger
+refuses what the route's check missed, the route answers `409 conflict` with `detail.reason` `hierarchy`, never a
+failure; the request may be sent again. **Switched off**, a sub-task (made while the feature was on) keeps its parent's
+topic: `topic_id` for it is refused with that same `409` (integrity stays on, invariant 10, and no request is answered
+or audited as a change the database did not store, invariant 5); every other request is taken as before the feature,
+and a parent's move takes its sub-tasks along, each audited with `cause` `parent_moved`.
+
 **Keys for every writer.** A task that enters a topic with started keys gets its next number from the trigger
 `task_key_assign`, whoever writes it; one that leaves ends its key, which keeps resolving to it; a number is never
-given twice. A start and an insert or move run one wholly before the other (the organization's lock of its keys).
+given twice. A start and an insert or move run one wholly before the other (the organization's lock of its keys). A
+key is written `<prefix>-<number>` as the grammar of ADR-906 §6 has it: leading zeros of the number are taken
+(`SEC-012` names the number 12). A topic keeps at most ten former prefixes: a rename beyond that drops the oldest, whose
+keys in old texts then resolve no more.
 
 **Audit:** `issue_type.put`, `issue_type.archive`, `issue_type.unarchive`, `topic.types`, `topic.keys_start` on the
 organization, target the type or topic; the reads append `read.org.issue_types`, `read.org.topic.types` and
