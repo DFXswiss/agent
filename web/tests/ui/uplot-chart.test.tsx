@@ -397,24 +397,49 @@ describe('what the chart draws and names', () => {
     ]);
     const root = document.createElement('div');
     root.innerHTML = `<table class="u-legend">${['a', 'a · preview', 'b', 'b · preview'].map((name) => `<tr class="u-series"><td>${name}</td></tr>`).join('')}</table>`;
-    hooks(2).ready!({ root });
-    expect([...root.querySelectorAll('.u-series')].map((entry) => entry.textContent)).toEqual(['a', 'b']);
     const set: unknown[] = [];
-    // the shown state of each series after the change (uPlot sets it before it calls the hook)
-    const series = [{}, { show: false }, { show: false }, { show: true }, { show: true }];
-    const plot = { series, setSeries: (index: number, options: unknown) => set.push([index, options]) };
+    // the shown state of each series (uPlot sets it before it calls the hook)
+    const series = [{}, { show: true }, { show: true }, { show: true }, { show: true }];
+    const plot = {
+      root,
+      series,
+      batch: (run: () => void) => run(),
+      setSeries: (index: number, options: { show?: boolean }) => {
+        set.push([index, options]);
+        Object.assign(series[index]!, options);
+      },
+    };
+    hooks(2).ready!(plot as never);
+    expect([...root.querySelectorAll('.u-series')].map((entry) => entry.textContent)).toEqual(['a', 'b']);
     const changed = hooks(2).setSeries as unknown as (plot: unknown, index: number | null, options: object) => void;
     changed(plot, 1, { show: false });
-    // the foreseen part set as its series is, a focus and no series change nothing further
+    // the foreseen part itself, a focus and no series change nothing further
     changed(plot, 2, { show: false });
     changed(plot, 3, { focus: true });
     changed(plot, null, { show: true });
     expect(set).toEqual([[2, { show: false }]]);
-    // uPlot's isolation (Ctrl or Cmd and a click) sets every series in turn: a foreseen part set apart from its series
-    // follows it again, so the isolated line keeps its preview
+    // Ctrl or Cmd and a click: the line alone (its foreseen part follows through the hook above), then every line
+    // again; a plain click and a click beside the entries are left to uPlot
+    Object.assign(series[1]!, { show: true });
+    Object.assign(series[2]!, { show: true });
     set.length = 0;
-    changed(plot, 4, { show: false });
-    expect(set).toEqual([[4, { show: true }]]);
+    const entries = root.querySelectorAll('.u-series');
+    const click = (target: Element, keys: MouseEventInit = {}) =>
+      target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ...keys }));
+    expect(click(entries[1]!)).toBe(true);
+    expect(click(root.querySelector('.u-legend')!, { ctrlKey: true })).toBe(true);
+    expect(set).toEqual([]);
+    expect(click(entries[1]!, { ctrlKey: true })).toBe(false);
+    expect(set).toEqual([
+      [1, { show: false }],
+      [3, { show: true }],
+    ]);
+    set.length = 0;
+    click(entries[1]!, { metaKey: true });
+    expect(set).toEqual([
+      [1, { show: true }],
+      [3, { show: true }],
+    ]);
     // without a preview every entry is a series of its own
     view.rerender(<UPlotChart {...props(data([0, 60]))} />);
     const plain = plots.at(-1)!.options as unknown as Options;

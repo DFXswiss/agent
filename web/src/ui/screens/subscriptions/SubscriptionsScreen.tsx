@@ -76,8 +76,8 @@ import '../../../core/i18n/lazy/subscription-login';
 
 const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 const LINK = 'inline-flex min-h-11 items-center self-start text-blue-800 underline';
-/** The most subscriptions that need an action standing in the open below the charts: the page stays within its
- *  height (ADR-796 C2, section 8); further ones are in the closed list, the hub's order. */
+/** The most subscriptions that need an action standing in the open below the charts, to keep the page short (ADR-796
+ *  section 8 point 5); further ones are in the closed list, the hub's order. */
 const ACTING_LIMIT = 3;
 /** The key of the switch "Fable" in the address. */
 const FABLE_KEY = 'fable';
@@ -356,8 +356,7 @@ function Rows({
           </Disclosure>
         )}
         {way}
-        {/* "Add subscription" on the same row: with three open rows that need an action the page keeps ADR-796 C2
-            (measured 2026-12-11: 1421 px with it on a line of its own, above 1385) */}
+        {/* "Add subscription" on the same row, to keep the page short (ADR-796 section 8 point 5) */}
         <AddLink />
       </div>
     </OwnerNames.Provider>

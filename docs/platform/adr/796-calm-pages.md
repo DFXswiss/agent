@@ -102,7 +102,7 @@ and every control the page had and the place each has afterwards.
 
 ### 2. The criteria
 
-Each criterion is a rule a test or a reviewer can measure. The guard of section 4 enforces C2, C3, C7, C8, C9 and C12;
+Each criterion is a rule a test or a reviewer can measure. The guard of section 4 enforces C2 (not on `/subscriptions`, section 8 point 6), C3, C7, C8, C9 and C12;
 the review enforces the others (REVIEW.md "Calm pages"). `REVIEW.md` is a file of the legacy side, so the check that the
 platform work leaves legacy files alone names it as a file that may change (`ORDERED_RULE_FILES` in
 `tests/platform/test_legacy_untouched.py`).
@@ -218,7 +218,8 @@ They use the design of 06-web.md §12.3a as it is and the accessibility rules of
 ### 4. The guard
 
 A Playwright spec of the volume suite (`web/e2e/volume/`, the suite of ADR-086 §4 with its large data set) opens every
-route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible. It runs with the large data set
+route at both sizes of C1 and checks C2, C3, C7, C8, C9 and C12 on what is visible; C2 not for the landing pages of
+`C2_ACCEPTED` in `web/e2e/volume/calm.ts` (`/subscriptions`, section 8 point 6). It runs with the large data set
 because the defects of the review appeared only with real amounts: with five rows every page is calm.
 
 `web/e2e/volume/calm-allow.ts` lists the routes that do not pass yet. The list only shrinks:

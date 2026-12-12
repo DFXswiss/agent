@@ -214,7 +214,8 @@ test('the token use per hour: a bar per hour below "net free", its value under t
   expect(below).toBeTruthy();
   await expect(hours).toHaveAttribute('data-range', '24h');
   if (!info.project.name.startsWith('mobile')) {
-    // the uPlot chart: the newest bar under the mouse and on the keyboard, with its hour and its exact value
+    // the uPlot chart on the time axis of the course with its preview ("now" in the middle): the bar of the hour that
+    // holds now under the mouse and on the keyboard, with its hour and its exact value; right of it no bar, no tooltip
     const canvas = hours.getByTestId('monitoring.chart.canvas');
     const over = canvas.locator('.u-over');
     // this chart stands below the course, possibly under the fold of the desktop viewport: the mouse reaches only
@@ -223,6 +224,10 @@ test('the token use per hour: a bar per hour below "net free", its value under t
     const box = (await over.boundingBox())!;
     const tooltip = hours.getByTestId('monitoring.chart.tooltip');
     await page.mouse.move(box.x + box.width - 3, box.y + box.height - 3);
+    await expect(tooltip).toBeHidden();
+    // a few minutes beside now, towards the middle of its hour, so the cursor stays in that hour's bar
+    const minute = await page.evaluate(() => new Date().getMinutes());
+    await page.mouse.move(box.x + box.width / 2 + (minute < 30 ? 2 : -2), box.y + box.height - 3);
     await expect(tooltip).toContainText('DFX Workspace · Claude: 17,000');
     await page.mouse.move(box.x - 20, box.y - 20);
     await canvas.focus();

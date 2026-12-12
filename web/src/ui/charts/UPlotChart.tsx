@@ -124,6 +124,22 @@ function aheadPlugin(current: { readonly current: ChartProps }): uPlot.Plugin {
   };
 }
 
+/** Ctrl or Cmd and a click on the legend entry of a line (`legendPlugin`): only that line and its foreseen part are
+ *  shown, or every line when no other one is; a click without them is left to uPlot. */
+export function isolate(plot: uPlot, event: Event): void {
+  const { ctrlKey, metaKey, target } = event as MouseEvent;
+  const entry = (target as Element | null)?.closest('.u-series');
+  if (!(ctrlKey || metaKey) || !entry) return;
+  event.stopPropagation();
+  event.preventDefault();
+  const chosen = [...plot.root.querySelectorAll('.u-legend .u-series')].indexOf(entry) * 2 + 1;
+  const others = plot.series.some((series, index) => index % 2 === 1 && index !== chosen && series.show);
+  plot.batch(() => {
+    for (let index = 1; index < plot.series.length; index += 2)
+      plot.setSeries(index, { show: !others || index === chosen });
+  });
+}
+
 /** The legend of a chart with a preview names every series once: the entry of its foreseen part (every second one) is
  *  taken out, and the part is hidden and shown with its series. */
 const legendPlugin: uPlot.Plugin = {
@@ -132,12 +148,12 @@ const legendPlugin: uPlot.Plugin = {
       plot.root.querySelectorAll('.u-legend .u-series').forEach((entry, position) => {
         if (position % 2 === 1) entry.remove();
       });
+      // Ctrl or Cmd and a click isolate a line with its foreseen part, or show every line again when it stands alone;
+      // uPlot's own isolation would count the hidden entries' parts as lines of their own
+      plot.root.querySelector('.u-legend')?.addEventListener('click', (event) => isolate(plot, event), true);
     },
     setSeries: (plot, index, { show }) => {
-      if (index === null || show === undefined) return;
-      if (index % 2 === 1) plot.setSeries(index + 1, { show });
-      // a foreseen part set on its own (uPlot's isolation sets every series in turn) follows its series again
-      else if (index > 0 && plot.series[index - 1]!.show !== show) plot.setSeries(index, { show: !show });
+      if (index !== null && index % 2 === 1 && show !== undefined) plot.setSeries(index + 1, { show });
     },
   },
 };
