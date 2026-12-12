@@ -601,6 +601,15 @@ def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
     cache.chmod(0o600)
     cache.write_text(json.dumps({"titles": ["x"]}))
     assert tool.run("pr", "list", "--wg", wg)[0] == 0
+    # a listed task the hub names no title event for has no title, and nothing is verified for it
+    hub.events[wg] = [
+        item
+        for item in hub.events[wg]
+        if not (item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task)
+    ]
+    opened.clear()
+    found = {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found[5], task in opened) == (None, False)
 
 
 def test_a_cache_that_cannot_be_written_never_fails_the_list(

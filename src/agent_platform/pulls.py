@@ -342,8 +342,8 @@ def _pages(
     account: Account,
     wg: str,
     task: str | None,
-    open_only: bool = False,
-    titles: dict[str, Any] | None = None,
+    open_only: bool,
+    titles: dict[str, Any],
 ) -> Iterator[dict[str, Any]]:
     """The rows of the workgroup's list, page by page; `open_only`: only the links the hub keeps as open
     (`state=open`, PR-LIST-OPEN), or every link from a hub before it. `titles` collects the hub's `titles` of every
@@ -360,12 +360,11 @@ def _pages(
                 raise
             state = {}
             continue
-        if titles is not None:
-            sent = answer.get("titles")
-            if isinstance(sent, dict):
-                titles.update(sent)
-            else:
-                titles[OLDER] = None
+        sent = answer.get("titles")
+        if isinstance(sent, dict):
+            titles.update(sent)
+        else:
+            titles[OLDER] = None
         yield from rows_of(answer, "items")
         following = answer.get("next_cursor")
         if not isinstance(following, str) or not following or following == cursor:
