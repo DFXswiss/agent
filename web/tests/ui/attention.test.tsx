@@ -1318,6 +1318,238 @@ describe('the one overview of all tasks', () => {
   });
 });
 
+describe('a calm landing page and the sub-page of a situation (ADR-796)', () => {
+  const ids = (n: number) => Array.from({ length: n }, (_, index) => `t${String(index).padStart(3, '0')}`);
+  const shown = () => screen.getAllByTestId('attention.item').map((node) => node.dataset.task);
+  const group = () => screen.getByTestId('attention.group.situation:answer');
+  /** A hub that pages `tasks` of "Waiting for an answer" by `page`, the longest waiting first (the order of `tasks`),
+   *  and answers no other situation. */
+  function paged(t: TaskWorld, tasks: readonly string[], page: number): void {
+    const all = tasks.map((task, index) => item(t, task, { since: at(index) }));
+    t.client.on(`GET /v1/orgs/${t.org}/attention`, (_body, target) => {
+      const params = new URLSearchParams(target.split('?')[1]);
+      if (params.get('situation') !== 'answer') return { items: [], next_before: null };
+      const start = Number(params.get('before') ?? 0);
+      const end = start + page;
+      return { items: all.slice(start, end), next_before: end < all.length ? String(end) : null };
+    });
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+  }
+  const title = (t: TaskWorld, seq: number, task: string, text: string) =>
+    verified(t, seq, { kind: 'task.meta', task, author: t.me.id }, { title: text });
+
+  it('shows the first ten entries with "Show all {n}" to the sub-page and no window', async () => {
+    const t = await taskWorld();
+    paged(t, ids(12), 50);
+    // the hub counts twelve tasks of this organization in the tile
+    serve(t, () => ({ ...SUMMARY, open_answer: 12 }));
+    const observers = vi.fn();
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor() {
+          observers();
+        }
+        observe() {}
+        disconnect() {}
+      },
+    );
+    const router = mount(t);
+    await waitFor(() => expect(shown()).toEqual(ids(10)));
+    expect(group()).toHaveAttribute('data-total', '12');
+    expect(group()).toHaveAttribute('data-from', '0');
+    const overview = within(group()).getByTestId('attention.overview');
+    const list = within(overview).getByTestId('attention.list');
+    expect(list).toHaveAttribute('data-calm-list');
+    expect(within(list).getAllByTestId('attention.item')).toHaveLength(10);
+    // no window on a landing page: no buttons, no end marker and nothing that watches the end of the list
+    for (const control of ['attention.earlier', 'attention.more', 'attention.end'])
+      expect(screen.queryByTestId(control)).toBeNull();
+    expect(observers).not.toHaveBeenCalled();
+    const all = await within(overview).findByTestId('attention.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all 12$/);
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/situation?show=answer`);
+    expect(within(overview).queryByTestId('attention.overview.remainder')).toBeNull();
+    // the link leads to the sub-page of the situation: every entry, the way back to the same situation
+    fireEvent.click(all);
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/situation`);
+    expect(router.state.location.search).toBe('?show=answer');
+    const page = screen.getByTestId('home.situation');
+    expect(page).toHaveAttribute('data-calm-page', 'full-list');
+    expect(within(page).getByTestId('home.situation.title')).toHaveTextContent(/^Waiting for an answer$/);
+    expect(within(page).getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}?show=answer`);
+    expect(within(page).getByTestId('home.situation.back')).toHaveTextContent('Home');
+    expect(group()).toHaveTextContent('All tasks of this situation');
+    await waitFor(() => expect(shown()).toEqual(ids(12)));
+    expect(within(page).queryByTestId('attention.overview')).toBeNull();
+    expect(within(page).queryByTestId('attention.group.scope')).toBeNull();
+  });
+
+  it('names no number of its own: "Show all" while the hub has more, the delivered number once it has no more', async () => {
+    const counters = (t: TaskWorld) =>
+      t.client.on('GET /v1/me/attention/summary', () => {
+        throw new HubError('unavailable', 503);
+      });
+    // the hub's counters are unknown and the hub has more entries than it delivered: the way on without a number
+    const more = await taskWorld();
+    paged(more, ids(12), 11);
+    counters(more);
+    mount(more);
+    await waitFor(() => expect(shown()).toEqual(ids(10)));
+    const remainder = screen.getByTestId('attention.overview.remainder');
+    expect(remainder).toHaveTextContent(/^Show all$/);
+    expect(remainder).toHaveAttribute('href', `/o/${more.org}/situation?show=answer`);
+    expect(screen.queryByTestId('attention.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('attention.more')).toBeNull();
+    // the hub delivered every entry: their number is the list's
+    cleanupAll();
+    const whole = await taskWorld();
+    paged(whole, ids(12), 50);
+    counters(whole);
+    mount(whole);
+    await waitFor(() => expect(shown()).toEqual(ids(10)));
+    expect(screen.getByTestId('attention.overview.show-all')).toHaveTextContent(/^Show all 12$/);
+    expect(screen.queryByTestId('attention.overview.remainder')).toBeNull();
+    // a list of at most ten entries needs no way on
+    cleanupAll();
+    const few = await taskWorld();
+    paged(few, ids(10), 50);
+    counters(few);
+    mount(few);
+    await waitFor(() => expect(shown()).toEqual(ids(10)));
+    expect(screen.getByTestId('attention.overview')).toBeInTheDocument();
+    expect(screen.queryByTestId('attention.overview.more')).toBeNull();
+  });
+
+  it('searches the titles of the loaded entries and orders them by title on the sub-page', async () => {
+    const t = await taskWorld();
+    paged(t, ['c', 'a', 'b', 'y', 'x'], 50);
+    serve(t, () => SUMMARY);
+    // "x" and "y" have no readable title: they match no search text and stand first by title, in the order of their IDs
+    putEvents(t.store, t.wg, [
+      title(t, 1, 'c', 'Charlie reviews'),
+      title(t, 2, 'a', 'alpha release'),
+      title(t, 3, 'b', 'Bravo release'),
+    ]);
+    const router = mount(t, `/o/${t.org}/situation?show=answer`);
+    await waitFor(() => expect(shown()).toEqual(['c', 'a', 'b', 'y', 'x']));
+    // the order: the hub's by default, by title on request, kept in the address
+    const sort = screen.getByTestId('home.situation.sort') as HTMLSelectElement;
+    expect([...sort.options].map((option) => [option.value, option.textContent])).toEqual([
+      ['hub', 'Order of the situation'],
+      ['title', 'Title'],
+    ]);
+    expect(sort).toHaveValue('hub');
+    fireEvent.change(sort, { target: { value: 'title' } });
+    expect(router.state.location.search).toBe('?show=answer&sort=title');
+    await waitFor(() => expect(shown()).toEqual(['x', 'y', 'a', 'b', 'c']));
+    // the search: over the titles of the loaded entries, without case, the text in the fragment of the address (it
+    // never reaches the hub)
+    const search = screen.getByTestId('calm.filter.search');
+    expect(search).toHaveAccessibleName('Search title');
+    const requests = t.client.of(`GET /v1/orgs/${t.org}/attention`).length;
+    fireEvent.change(search, { target: { value: ' RELEASE ' } });
+    expect(router.state.location.hash).toBe('#q=+RELEASE+');
+    expect(router.state.location.search).toBe('?show=answer&sort=title');
+    expect(shown()).toEqual(['a', 'b']);
+    expect(group()).toHaveAttribute('data-total', '5');
+    fireEvent.change(sort, { target: { value: 'hub' } });
+    expect(router.state.location.search).toBe('?show=answer');
+    expect(shown()).toEqual(['a', 'b']);
+    fireEvent.change(search, { target: { value: 'charlie' } });
+    expect(shown()).toEqual(['c']);
+    // nothing matches: the page says so and shows no list; the list itself is not empty
+    fireEvent.change(search, { target: { value: 'zulu' } });
+    expect(screen.getByTestId('attention.none')).toHaveTextContent(/^No loaded task matches the search\.$/);
+    expect(screen.queryByTestId('attention.list')).toBeNull();
+    expect(screen.queryByTestId('attention.empty')).toBeNull();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(router.state.location.hash).toBe('');
+    expect(shown()).toEqual(['c', 'a', 'b', 'y', 'x']);
+    expect(screen.queryByTestId('attention.none')).toBeNull();
+    expect(t.client.of(`GET /v1/orgs/${t.org}/attention`)).toHaveLength(requests);
+    expect(t.client.calls.every((call) => !/release|charlie|zulu/i.test(call.target))).toBe(true);
+  });
+
+  it('keeps the window of the sub-page and loads the next page of the hub while ordered by title', async () => {
+    const t = await taskWorld();
+    paged(t, ids(60), 50);
+    serve(t, () => SUMMARY);
+    mount(t, `/o/${t.org}/situation?sort=title`);
+    await waitFor(() => expect(shown()).toEqual(ids(50)));
+    expect(group()).toHaveAttribute('data-total', '50');
+    expect(within(group()).getByTestId('attention.more')).toHaveTextContent('Load more');
+    // the loaded entries run out: the next page of the hub joins the list
+    fireEvent.click(within(group()).getByTestId('attention.more'));
+    await waitFor(() => expect(group()).toHaveAttribute('data-total', '60'));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/attention`).map((call) => call.target)).toContainEqual(
+      expect.stringContaining('before=50'),
+    );
+    expect(shown()).toHaveLength(50);
+    fireEvent.click(await within(group()).findByTestId('attention.more'));
+    await waitFor(() => expect(group()).toHaveAttribute('data-from', '10'));
+    expect(shown()).toEqual(ids(60).slice(10));
+    expect(within(group()).queryByTestId('attention.more')).toBeNull();
+    fireEvent.click(within(group()).getByTestId('attention.earlier'));
+    expect(group()).toHaveAttribute('data-from', '0');
+  });
+
+  it('waits on the sub-page for the verified log and the signed-in user, and opens the first tile for an unknown one', async () => {
+    const t = await taskWorld();
+    paged(t, ['q'], 50);
+    serve(t, () => SUMMARY);
+    const log = t.world.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mount(t, `/o/${t.org}/situation?show=closed`);
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.situation')).toBeNull();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    act(() => setLog(t.store, t.org, log));
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.situation')).toBeNull();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    expect(screen.getByTestId('home.situation.title')).toHaveTextContent(/^Waiting for an answer$/);
+    expect(screen.getByTestId('home.situation.back')).toHaveAttribute('href', `/o/${t.org}?show=answer`);
+    await waitFor(() => expect(shown()).toEqual(['q']));
+  });
+
+  it('links the subscriptions and, with work management, the open tasks by person in the head of the overview', async () => {
+    const t = await world();
+    mount(t);
+    const overview = await screen.findByTestId('overview');
+    expect(within(overview).getByTestId('home.subscriptions')).toHaveAttribute('href', '/subscriptions');
+    expect(within(overview).getByTestId('home.subscriptions')).toHaveTextContent('AI subscriptions');
+    expect(screen.getAllByTestId('home.subscriptions')).toHaveLength(1);
+    // the hub has work management switched off: no link to its view
+    expect(screen.queryByTestId('home.dashboard.people')).toBeNull();
+    act(() =>
+      t.store.update('config', (config) => ({
+        ...config,
+        config: { ...config.config, features: { work_management: true } } as never,
+      })),
+    );
+    const people = within(overview).getByTestId('home.dashboard.people');
+    expect(people).toHaveAttribute('href', `/o/${t.org}/tasks/all?group=person`);
+    expect(people).toHaveTextContent('Open tasks by responsible person');
+  });
+
+  it('lets a writer of a private organization assign a computer without being an administrator', async () => {
+    const t = await world(
+      (w) => ({ needs_decision: [item(w, 'd', { reason: 'device_missing', ref_id: null, ref_kind: null })] }),
+      { member: true },
+    );
+    mount(t, `/o/${t.org}?show=decision`);
+    await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
+    expect(within(opened('d')).getByTestId('attention.assign')).toHaveAttribute('href', `/o/${t.org}/devices`);
+    expect(within(entry('d')).queryByTestId('attention.assign.hint')).toBeNull();
+  });
+});
+
 describe('badge and notifications', () => {
   it('shows the decisions waiting for the user next to Home (sidebar, row and bottom bar)', async () => {
     const t = await taskWorld();
