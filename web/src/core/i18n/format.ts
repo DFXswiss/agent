@@ -17,12 +17,12 @@ export function formatNumber(value: number, locale: Locale): string {
   return numberFormat(locale, () => new Intl.NumberFormat(locale)).format(value);
 }
 
-/** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.", "1.25B" – three significant digits, so a tick
- *  at a step of 2.5 reads as the value it stands at. */
+/** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.", "1.25B" – two decimals, so a tick at a step
+ *  of 2.5 reads as the value it stands at, and a number the locale does not shorten ("1234" in German) stays whole. */
 export function formatCompact(value: number, locale: Locale): string {
   return numberFormat(
     `${locale} compact`,
-    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumSignificantDigits: 3 }),
+    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }),
   ).format(value);
 }
 

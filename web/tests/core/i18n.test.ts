@@ -112,6 +112,10 @@ describe('formats', () => {
     // a tick at a step of 250 M stands at 1.25 B, not 1.3 B
     expect(formatCompact(1_250_000_000, 'en')).toBe('1.25B');
     expect(formatCompact(125_000_000, 'en')).toBe('125M');
+    expect(formatCompact(1_250_000_000, 'de').replace(/\s/g, ' ')).toBe('1,25 Mrd.');
+    // German does not shorten thousands: such a number is printed whole, not rounded
+    expect(formatCompact(1234, 'de')).toBe('1234');
+    expect(formatCompact(10_250, 'de')).toBe('10.250');
   });
 
   it('formats money with four decimals below one dollar', () => {
