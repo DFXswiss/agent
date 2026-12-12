@@ -1,5 +1,8 @@
-// Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
-// tasks, then the composer, then the link to the user's AI subscriptions.
+// Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
+// (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, "New task"
+// (the composer behind one control, reachable without scrolling; open while the organization has no task yet), then
+// the first ten entries of the shown situation with "Show all {n}" to its sub-page (`/o/:org/situation?show=…`,
+// `HomeSituationScreen`).
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -9,7 +12,8 @@
 //   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
 //   a windowed list paged by the hub
 //   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
-//   `?by=person`) shows one row per person with their main agents instead of the list (`people/PeopleView.tsx`).
+//   `?by=person`) shows the first ten people with their main agents instead of the list (`people/PeopleView.tsx`),
+//   with "Show all {n}" to the sub-page of every person (`/o/:org/people`, `people/PeopleScreen.tsx`).
 // - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
 //   humans (`SubscriptionRequests`, 2026-12-01), counted in the number of that tile (not in the sum of the open tasks:
 //   they are no task); they stay until the hub no longer names the need.
@@ -30,6 +34,9 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Disclosure } from '../../calm/Disclosure';
+import { FullListPage } from '../../calm/FullListPage';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -115,14 +122,19 @@ export function HomeScreen() {
   // the tile counts every org, the list only this one: where they differ the list names the split right at its head
   // (the subscriptions stand in both, so they count on both sides)
   const split = tileSplit(show, org, across, show === 'decision' ? requests : 0);
-  const scope =
-    split !== null && split.total > split.here
-      ? t('attention.overview.list.scope', {
-          here: formatNumber(split.here, locale),
-          other: formatNumber(split.total - split.here, locale),
-          total: formatNumber(split.total, locale),
-        })
-      : undefined;
+  // below the heading of the list: what the shown situation means (its hint), and the split where it differs
+  const scope = [
+    t(`attention.overview.hint.${show}`),
+    ...(split !== null && split.total > split.here
+      ? [
+          t('attention.overview.list.scope', {
+            here: formatNumber(split.here, locale),
+            other: formatNumber(split.total - split.here, locale),
+            total: formatNumber(split.total, locale),
+          }),
+        ]
+      : []),
+  ].join(' · ');
   const allTasks = (
     <Link
       className="flex min-h-11 items-center text-sm underline"
@@ -132,11 +144,88 @@ export function HomeScreen() {
       {t('attention.all-tasks', { wg: wgName(state.defaultWg) })}
     </Link>
   );
+  const compose = (
+    <section className="flex flex-col gap-2" data-testid="attention.compose">
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
+        <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
+        <span aria-hidden="true">/</span>
+        {wg !== undefined && (
+          <>
+            <label htmlFor={selectId} className="sr-only">
+              {t('home.wg.label')}
+            </label>
+            <select
+              id={selectId}
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={wg}
+              onChange={(event) => setChosen(event.target.value)}
+              data-testid="home.wg"
+            >
+              {writable.map((id) => (
+                <option key={id} value={id}>
+                  {wgName(id)}
+                </option>
+              ))}
+            </select>
+            {!empty && (
+              <button
+                type="button"
+                className="min-h-11 px-2 text-blue-800 underline"
+                aria-expanded={chips}
+                onClick={() => setChips(!chips)}
+                data-testid="home.suggestions"
+              >
+                {t('attention.suggestions')}
+              </button>
+            )}
+            <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
+          </>
+        )}
+      </div>
+      {wg === undefined ? (
+        <p className="text-gray-700" data-testid="home.read-only">
+          {t('home.read-only')}
+        </p>
+      ) : (
+        <Composer org={org} wg={wg} suggestions={empty || chips} />
+      )}
+    </section>
+  );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="home.screen">
-      <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
+    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="home.screen">
+      <Overview
+        org={org}
+        show={show}
+        onShow={choose}
+        by={by}
+        onBy={group}
+        requests={requests}
+        links={
+          <Link
+            className="flex min-h-11 items-center text-sm text-blue-800 underline"
+            to="/subscriptions"
+            data-testid="home.subscriptions"
+          >
+            {t('shell.link.subscriptions')}
+          </Link>
+        }
+      />
+      {/* "New task" right below the summary, reachable without scrolling (ADR-796 C2: the composer with its model,
+          device and attachment controls is a third of a screen): one control that opens it; it stands open while the
+          organization has no task yet, and `?new=1` names it in the address */}
+      <Disclosure summary={t('attention.new')} defaultOpen={empty} urlKey="new" testId="home.new">
+        {compose}
+      </Disclosure>
       {by === 'person' ? (
-        <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
+        // the first ten people; all of them on their sub-page (C3, C4)
+        <PeopleView
+          org={org}
+          state={state}
+          userId={userId}
+          directory={directory}
+          now={now}
+          allTo={`/o/${encodeURIComponent(org)}/people`}
+        />
       ) : (
         <AttentionGroup
           key={show}
@@ -150,6 +239,10 @@ export function HomeScreen() {
           directory={directory}
           now={now}
           scope={scope}
+          // the first ten entries of the shown situation; all of them on its sub-page (C3, C4)
+          limit={OVERVIEW_LIMIT}
+          allTo={`/o/${encodeURIComponent(org)}/situation?show=${show}`}
+          total={split?.here ?? null}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'decision' && {
             lead: <SubscriptionRequests rows={owned} now={now} />,
@@ -157,58 +250,60 @@ export function HomeScreen() {
           })}
         />
       )}
-      <section className="flex flex-col gap-2" data-testid="attention.compose">
-        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
-          <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
-          <span aria-hidden="true">/</span>
-          {wg !== undefined && (
-            <>
-              <label htmlFor={selectId} className="sr-only">
-                {t('home.wg.label')}
-              </label>
-              <select
-                id={selectId}
-                className="min-h-11 rounded border border-gray-300 px-2"
-                value={wg}
-                onChange={(event) => setChosen(event.target.value)}
-                data-testid="home.wg"
-              >
-                {writable.map((id) => (
-                  <option key={id} value={id}>
-                    {wgName(id)}
-                  </option>
-                ))}
-              </select>
-              {!empty && (
-                <button
-                  type="button"
-                  className="min-h-11 px-2 text-blue-800 underline"
-                  aria-expanded={chips}
-                  onClick={() => setChips(!chips)}
-                  data-testid="home.suggestions"
-                >
-                  {t('attention.suggestions')}
-                </button>
-              )}
-              <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
-            </>
-          )}
-        </div>
-        {wg === undefined ? (
-          <p className="text-gray-700" data-testid="home.read-only">
-            {t('home.read-only')}
-          </p>
-        ) : (
-          <Composer org={org} wg={wg} suggestions={empty || chips} />
-        )}
-      </section>
-      <Link
-        className="flex min-h-11 items-center self-start text-sm underline"
-        to="/subscriptions"
-        data-testid="home.subscriptions"
-      >
-        {t('shell.link.subscriptions')}
-      </Link>
     </main>
+  );
+}
+
+/** The orders of the full list of a situation: the hub's (the default) and by title. */
+const SITUATION_SORTS = ['hub', 'title'] as const;
+
+/**
+ * Every task of one situation of the start page (the sub-page `/o/:org/situation?show=…`, ADR-796 C4): the list the
+ * start page shows the first ten entries of, in the sub-page shell with the way back, a search over the titles of the
+ * loaded entries (sealed, so the browser searches them) and the order – the hub's or by title. The list keeps its
+ * window and loads the hub's next page on request.
+ */
+export function HomeSituationScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const now = useNow(true, 30_000);
+  const [search] = useSearchParams();
+  const show = shownTile(search.get('show'));
+  const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
+  const loading = (
+    <p className="p-4" data-testid="home.loading">
+      {t('home.loading')}
+    </p>
+  );
+  if (state === null) return loading;
+  if (userId === null) return loading;
+  const list = tileList(show, userId, now);
+  return (
+    <FullListPage
+      title={t(`attention.overview.list.${show}`)}
+      back={{ to: `/o/${encodeURIComponent(org)}?show=${show}`, label: t('home.nav') }}
+      search
+      searchLabel={t('attention.search')}
+      sorts={sorts}
+      testId="home.situation"
+      body={(view) => (
+        <AttentionGroup
+          key={show}
+          org={org}
+          category={list.category}
+          filter={list.filter}
+          title={t('attention.list.all')}
+          empty={t(`attention.overview.empty.${show}`)}
+          state={state}
+          userId={userId}
+          directory={directory}
+          now={now}
+          query={view.query}
+          byTitle={view.sort === 'title'}
+        />
+      )}
+    />
   );
 }

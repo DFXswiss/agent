@@ -25,7 +25,9 @@ import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
 import { useWide } from '../../charts/useWide';
-import { WindowedList } from '../../lists/WindowedList';
+import type { Figure } from '../../../core/consumption/figures';
+import { OverviewList } from '../../calm/Overview';
+import { type RowAttributes, WindowedList } from '../../lists/WindowedList';
 import { knownPersonName, personName } from '../../names/names';
 import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { topicLabel, useTopicsOf } from './tickets';
@@ -80,6 +82,9 @@ export interface TaskTableProps {
   readonly empty: ReactNode;
   /** Compact workgroup list, organization list, or organization board. */
   readonly layout?: TaskLayout;
+  /** A landing page (ADR-796 C3): only the first `limit` rows, in the overview list of the calm building blocks, with
+   *  no window, no "Load more" and no search status; the full list is the sub-page's. */
+  readonly limit?: number;
 }
 
 /**
@@ -168,6 +173,7 @@ export function TaskTable({
   group = null,
   empty,
   layout = 'compact',
+  limit,
 }: TaskTableProps) {
   const { app } = useAppEnv();
   const { t, error } = useI18n();
@@ -224,8 +230,9 @@ export function TaskTable({
   const unnamed = t('tasks.wg.unnamed');
   const unnamedOrg = t('home.org.unnamed');
   const filter = parseFilter(state);
-  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them)
-  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '');
+  // the consumption figures show only in a list ordered by one of them (ADR-477 section 4; the store keeps them): the
+  // row names that one, the others on request
+  const figures = (FIGURE_ORDERS as readonly string[]).includes(filter.order ?? '') ? (filter.order as Figure) : null;
   const items = useMemo(
     () =>
       rows.map((row): TaskItemData => {
@@ -295,7 +302,20 @@ export function TaskTable({
       {view.status === 'ready' && view.code === null && rows.length === 0 && !scan.loading && (
         <div data-testid="tasks.empty">{empty}</div>
       )}
-      {layout === 'board' ? (
+      {limit !== undefined ? (
+        // the first rows of the list on a landing page (ADR-796 C3): no window and no paging, the rest is the sub-page's
+        items.length > 0 && (
+          <OverviewList
+            items={items}
+            getKey={taskKey}
+            Row={TaskItem}
+            label={t('tasks.list.label')}
+            limit={limit}
+            rowAttributes={overviewRowAttributes}
+            testId="tasks.list"
+          />
+        )
+      ) : layout === 'board' ? (
         <WindowedList
           listId={listId}
           items={items}
@@ -370,10 +390,16 @@ export function TaskTable({
           />
         </div>
       )}
-      {filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
+      {limit === undefined && filtering && view.status === 'ready' && view.code === null && <ScanStatus scan={scan} />}
     </div>
   );
 }
+
+/** The attributes of a row of the first rows on a landing page (the list building block draws the separators). */
+const overviewRowAttributes = (item: TaskItemData): RowAttributes => ({
+  'data-testid': 'tasks.row',
+  'data-task': item.row.task_id,
+});
 
 const BOARD_COLUMNS: readonly BoardColumn[] = ['waiting', 'working', 'no_agent', 'closed'];
 

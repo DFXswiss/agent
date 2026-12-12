@@ -64,5 +64,7 @@
   "overview.stuck": "Steckt fest",
   "overview.result": "Ergebnis liegt vor",
   "overview.todo": "Kein Agent gestartet",
-  "overview.paused": "Pausiert"
+  "overview.paused": "Pausiert",
+  "filter.unknown-person": "Unbekannte Person",
+  "filter.unknown-topic": "Unbekanntes Thema"
 }

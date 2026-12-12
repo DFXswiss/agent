@@ -10,6 +10,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import { mainSession, walk } from '../helpers/director.ts';
+import { openDetail, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
 import { answerRequest, operation } from '../helpers/operations.ts';
 import { freshUser, openChat, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
@@ -108,10 +109,12 @@ test('a linked pull request in conflict is fixed by the task and reported as fix
   expect(await layoutProblems(page)).toEqual([]);
   await row.getByTestId('pulls.fix').click();
   await expect(row.getByTestId('pulls.fix.sent')).toBeVisible();
-  // the start page offers the same button on the task's entry (the task runs: the list of the tile "Running")
+  // the start page offers the same button on the task's entry (the task runs: the list of the tile "Running", behind
+  // "More situations"), in the entry's detail with the task's linked pull requests
   await openNav(page, 'home');
-  await page.getByTestId('overview.count.working').click();
+  await showTile(page, 'working');
   const entry = page.getByTestId('attention.item').filter({ hasText: 'Write the release notes' }).first();
+  await openDetail(entry);
   const line = entry.getByTestId('attention.pull');
   await expect(line).toHaveAttribute('data-conflict', 'conflict');
   await expect(entry.getByTestId('attention.fix-conflicts')).toBeVisible();

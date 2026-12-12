@@ -1,15 +1,18 @@
 // The situation view by person (06-web.md section 4.0a, ADR-095 section 5): one row per person with open main agents
 // in the workgroups the user reads (`GET /v1/orgs/{org}/people/agents`, 50 at a time, again after a reconnect) – the
 // person's name (the signed directory), main agents, waiting for a decision, stuck, running, active subagents – the
-// user's own row first ("You"), the others of the loaded pages by name; at most 50 rows in the DOM. A row opens the
-// person's agents (`AgentList.tsx`). Works on a phone: one column, controls at least 44 px.
+// user's own row first ("You"), the others of the loaded pages by name. The start page shows the first ten rows and
+// "Show all {n}" (`PeopleView`, ADR-796 C3); every person stands on the sub-page `/o/:org/people`
+// (`PeopleScreen.tsx`), which shares the rows and the reading of the people with this file. A row opens the person's
+// agents (`AgentList.tsx`). Works on a phone: one column, controls at least 44 px.
 import { memo, useEffect, useMemo } from 'react';
 import { loadPeople, orderPeople } from '../../../../core/agents/people';
 import { formatNumber } from '../../../../core/i18n';
 import type { OrgState } from '../../../../core/log/state';
 import { peopleList, personOpen, setPersonOpen } from '../../../../core/agents/state';
-import type { PersonRow as Person } from '../../../../core/store/slices/mainAgents';
+import type { ListStatus, PersonRow as Person } from '../../../../core/store/slices/mainAgents';
 import type { Directory } from '../../../../core/tasks/directory';
+import { Overview as CalmOverview, OVERVIEW_LIMIT } from '../../../calm/Overview';
 import { useLiveReload } from '../../../hooks/useLiveReload';
 import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
@@ -17,9 +20,6 @@ import { personName } from '../../../names/names';
 import { useIdentities } from '../../../settings/sections/github/identities';
 import { useAppEnv } from '../../../shell/context';
 import { AgentList } from './AgentList';
-import { useWindowList } from './useWindowList';
-
-const LINK = 'min-h-11 self-start py-2 text-sm text-blue-800 underline';
 
 /** The counters of a person row: test ID suffix and field. */
 const COUNTS: readonly [string, keyof Person][] = [
@@ -30,7 +30,10 @@ const COUNTS: readonly [string, keyof Person][] = [
   ['subagents', 'subagents_active'],
 ];
 
-interface RowProps {
+export interface PersonRowProps {
+  /** The row's element: an item of a list of its own (the default), or the content of a row the shared windowed
+   *  list renders (`div`). */
+  readonly as?: 'li' | 'div';
   readonly org: string;
   readonly person: Person;
   readonly name: string;
@@ -40,14 +43,14 @@ interface RowProps {
   readonly now: number;
 }
 
-function Row({ org, person, name, state, userId, directory, now }: RowProps) {
+function Row({ org, person, name, state, userId, directory, now, as: Tag = 'li' }: PersonRowProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   // in the store: a refresh, a moved window or a remount of the view keeps the row open
   const open = useStore((store) => personOpen(store.mainAgents, org, person.owner_id), app.store);
   const setOpen = (next: boolean) => setPersonOpen(app.store, org, person.owner_id, next);
   return (
-    <li
+    <Tag
       className="flex flex-col gap-2 border-b border-gray-100 px-2 py-2"
       data-testid="agents.person"
       data-owner={person.owner_id}
@@ -87,24 +90,20 @@ function Row({ org, person, name, state, userId, directory, now }: RowProps) {
           now={now}
         />
       )}
-    </li>
+    </Tag>
   );
 }
 
 /** A row renders again only when its own props change. */
-const PersonRow = memo(Row);
+export const PersonRow = memo(Row);
 
-export interface PeopleViewProps {
-  readonly org: string;
-  readonly state: OrgState;
-  readonly userId: string;
-  readonly directory: Directory;
-  readonly now: number;
-}
-
-export function PeopleView({ org, state, userId, directory, now }: PeopleViewProps) {
+/**
+ * The person rows of `org`, kept current (loaded when shown and again after a reconnect), in the order of the page:
+ * the user's own row first, the others of the loaded pages by name.
+ */
+export function usePeople(org: string, userId: string, directory: Directory) {
   const { app } = useAppEnv();
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   // the GitHub identities the agents act as are named from the user's identity records
   useIdentities();
   const people = useStore((store) => peopleList(store.mainAgents, org), app.store);
@@ -117,73 +116,115 @@ export function PeopleView({ org, state, userId, directory, now }: PeopleViewPro
     [t, directory, userId],
   );
   const order = useMemo(() => orderPeople(people.owners, userId, nameOf), [people.owners, userId, nameOf]);
-  const { span, end, later, more, earlier } = useWindowList(
-    order,
-    people.nextAfter !== null,
-    () => loadPeople(app.tasks, org, true),
-    () => orderPeople(peopleList(app.store.getState().mainAgents, org).owners, userId, nameOf),
+  return { people, order, nameOf };
+}
+
+/** A failed read of the people, with "Try again" (`more`: the next page failed, the loaded rows stay). */
+export function PeopleError({
+  org,
+  code,
+  more,
+}: {
+  readonly org: string;
+  readonly code: string;
+  readonly more: boolean;
+}) {
+  const { app } = useAppEnv();
+  const { t, error } = useI18n();
+  return (
+    <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="agents.people.error">
+      <span>{error(code).title}</span>
+      <button
+        type="button"
+        className="min-h-11 underline"
+        onClick={() => void loadPeople(app.tasks, org, more)}
+        data-testid="agents.people.reload"
+      >
+        {t('attention.reload')}
+      </button>
+    </div>
   );
+}
+
+/** What stands in place of the rows while there are none: "Loading …", or that nobody has an open agent. */
+export function PeopleWaiting({ status, rows }: { readonly status: ListStatus; readonly rows: number }) {
+  const { t } = useI18n();
+  return (
+    <>
+      {(status === 'idle' || (status === 'loading' && rows === 0)) && (
+        <p className="text-sm text-gray-600" data-testid="agents.people.loading">
+          {t('mainagent.people.loading')}
+        </p>
+      )}
+      {status === 'ready' && rows === 0 && (
+        <p className="text-sm text-gray-600" data-testid="agents.people.empty">
+          {t('mainagent.people.empty')}
+        </p>
+      )}
+    </>
+  );
+}
+
+export interface PeopleViewProps {
+  readonly org: string;
+  readonly state: OrgState;
+  readonly userId: string;
+  readonly directory: Directory;
+  readonly now: number;
+  /** The sub-page with every person (`/o/:org/people`). */
+  readonly allTo: string;
+}
+
+/**
+ * The people on the start page (ADR-796 C3): the first ten rows in the page's order and the way to the sub-page with
+ * all of them. "Show all {n}" names the number of people only once the hub delivered them all – the plain number of
+ * its rows (rule E-58); while it has a further page the link names no number.
+ */
+export function PeopleView({ org, state, userId, directory, now, allTo }: PeopleViewProps) {
+  const { t } = useI18n();
+  const { people, order, nameOf } = usePeople(org, userId, directory);
   return (
     <section
       className="flex flex-col gap-2"
       aria-labelledby="agents-people"
       data-testid="agents.people"
       data-total={order.length}
-      data-from={span.from}
     >
       <h2 id="agents-people" className="font-semibold">
         {t('mainagent.people.title')}
       </h2>
-      {people.code !== null && (
-        <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="agents.people.error">
-          <span>{error(people.code).title}</span>
-          <button
-            type="button"
-            className="min-h-11 underline"
-            onClick={() => void loadPeople(app.tasks, org, order.length > 0)}
-            data-testid="agents.people.reload"
+      {people.code !== null && <PeopleError org={org} code={people.code} more={order.length > 0} />}
+      <PeopleWaiting status={people.status} rows={order.length} />
+      <CalmOverview
+        testId="agents.people.overview"
+        limit={OVERVIEW_LIMIT}
+        allTo={allTo}
+        {...(people.nextAfter === null
+          ? { total: order.length }
+          : { remainder: { label: t('mainagent.people.show-all'), to: allTo } })}
+      >
+        {order.length > 0 && (
+          <ul
+            className="flex flex-col"
+            data-testid="agents.people.list"
+            aria-busy={people.status === 'loading'}
+            data-calm-list=""
           >
-            {t('attention.reload')}
-          </button>
-        </div>
-      )}
-      {(people.status === 'idle' || (people.status === 'loading' && order.length === 0)) && (
-        <p className="text-sm text-gray-600" data-testid="agents.people.loading">
-          {t('mainagent.people.loading')}
-        </p>
-      )}
-      {people.status === 'ready' && order.length === 0 && (
-        <p className="text-sm text-gray-600" data-testid="agents.people.empty">
-          {t('mainagent.people.empty')}
-        </p>
-      )}
-      {span.from > 0 && (
-        <button type="button" className={LINK} onClick={earlier} data-testid="agents.people.earlier">
-          {t('mainagent.people.earlier')}
-        </button>
-      )}
-      {order.length > 0 && (
-        <ul className="flex flex-col" data-testid="agents.people.list" aria-busy={people.status === 'loading'}>
-          {order.slice(span.from, span.to).map((owner) => (
-            <PersonRow
-              key={owner}
-              org={org}
-              person={people.rows[owner]!}
-              name={nameOf(owner)}
-              state={state}
-              userId={userId}
-              directory={directory}
-              now={now}
-            />
-          ))}
-          {later && <li ref={end} aria-hidden="true" data-testid="agents.people.end" />}
-        </ul>
-      )}
-      {later && (
-        <button type="button" className={LINK} onClick={() => void more()} data-testid="agents.people.more">
-          {span.to < order.length ? t('mainagent.people.later') : t('mainagent.people.more')}
-        </button>
-      )}
+            {order.slice(0, OVERVIEW_LIMIT).map((owner) => (
+              <PersonRow
+                key={owner}
+                org={org}
+                person={people.rows[owner]!}
+                name={nameOf(owner)}
+                state={state}
+                userId={userId}
+                directory={directory}
+                now={now}
+              />
+            ))}
+          </ul>
+        )}
+      </CalmOverview>
     </section>
   );
 }

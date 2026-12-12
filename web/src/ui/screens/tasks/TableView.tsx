@@ -22,8 +22,9 @@
 //   collapses or expands it); the rows keep the table's order inside their group.
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
+import { relativeTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, formatNumber, localTimeZone } from '../../../core/i18n';
+import { formatNumber, localTimeZone } from '../../../core/i18n';
 import type { OrgState } from '../../../core/log/state';
 import {
   type FieldDef,
@@ -108,6 +109,7 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
 import { useOpenerPulls } from './usePeopleCounts';
 import { PERSON } from '../../../core/tasks/people';
@@ -1059,7 +1061,7 @@ export function TableView(props: TableViewProps) {
           )
           .join(', '),
       workgroup: (row) => directories.get(row.org_id)!.workgroups.get(row.wg_id) ?? t('tasks.wg.unnamed'),
-      time: (value) => formatEventTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
+      time: (value) => relativeTime(parseTime(value), { locale, timeZone: localTimeZone(), now }),
       field: (column) => defs.get(column) ?? null,
     };
   }, [defs, t, directories, topicsBy, props.labels, locale, now, displayNames]);
@@ -1231,6 +1233,9 @@ export function TableView(props: TableViewProps) {
                     >
                       {text}
                     </Link>
+                  ) : (column === 'created' || column === 'activity') && value !== null ? (
+                    // a time for people (ADR-796 C7): relative, the exact local time on request
+                    <TimeLabel at={parseTime(value as string)} now={now} testId="table.value" />
                   ) : (
                     <span
                       data-testid="table.value"

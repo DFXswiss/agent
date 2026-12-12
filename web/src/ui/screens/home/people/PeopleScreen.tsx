@@ -1,0 +1,111 @@
+// Every person with open main agents (the sub-page `/o/:org/people`, right `org:member`; 06-web.md section 4.0a,
+// calm pages ADR-796 C4): the full list the start page shows the first ten rows of ("By person"), in the sub-page
+// shell – the way back to the start page by person, a search over the names (sealed, so the browser searches the
+// loaded rows; `#q=`), the order (the user first and the others by name, or the people with the most open agents
+// first; `?sort=`) and the shared windowed list (`home.people`), whose "Load more" reads the hub's next page on
+// request. A row is the row of the start page (`PersonRow`): it opens the person's agents.
+import { useMemo } from 'react';
+import { useParams } from 'react-router-dom';
+import { loadPeople } from '../../../../core/agents/people';
+import { STEP, WINDOW } from '../../../../core/attention/view';
+import type { OrgState } from '../../../../core/log/state';
+import type { Directory } from '../../../../core/tasks/directory';
+import { FullListPage, type SortDef } from '../../../calm/FullListPage';
+import { useNow } from '../../../countdown/useNow';
+import { useI18n } from '../../../i18n';
+import type { RowProps } from '../../../lists/WindowedList';
+import { useAppEnv } from '../../../shell/context';
+import { useDirectory, useOrgView } from '../../tasks/hooks';
+import { PeopleError, PeopleWaiting, PersonRow, type PersonRowProps, usePeople } from './PeopleView';
+import '../../../../core/i18n/lazy/mainagent';
+
+/** One person of the full list: the row's content and its place in the page's order. */
+interface Entry extends PersonRowProps {
+  readonly place: number;
+}
+
+function EntryRow({ item }: RowProps<Entry>) {
+  return <PersonRow {...item} as="div" />;
+}
+
+const entryKey = (entry: Entry): string => entry.person.owner_id;
+const entryName = (entry: Entry): string => entry.name;
+/** The page's order: the user first, the others by name. */
+const byPlace = (a: Entry, b: Entry): number => a.place - b.place;
+/** The people with the most open main agents first (the hub's number), equal ones in the page's order. */
+const byAgents = (a: Entry, b: Entry): number => b.person.agents - a.person.agents || byPlace(a, b);
+
+function People(props: {
+  readonly org: string;
+  readonly state: OrgState;
+  readonly userId: string;
+  readonly directory: Directory;
+}) {
+  const { org, state, userId, directory } = props;
+  const { app } = useAppEnv();
+  const { t } = useI18n();
+  const now = useNow(true, 30_000);
+  const { people, order, nameOf } = usePeople(org, userId, directory);
+  const items = useMemo(
+    (): readonly Entry[] =>
+      order.map((owner, place) => ({
+        org,
+        person: people.rows[owner]!,
+        name: nameOf(owner),
+        state,
+        userId,
+        directory,
+        now,
+        place,
+      })),
+    [order, people.rows, nameOf, org, state, userId, directory, now],
+  );
+  const sorts = useMemo(
+    (): SortDef<Entry>[] => [
+      { id: 'name', label: t('mainagent.people.sort.name'), compare: byPlace },
+      { id: 'agents', label: t('mainagent.people.sort.agents'), compare: byAgents },
+    ],
+    [t],
+  );
+  return (
+    <FullListPage<Entry>
+      title={t('mainagent.people.title')}
+      back={{ to: `/o/${encodeURIComponent(org)}?by=person`, label: t('home.nav') }}
+      testId="home.people"
+      searchLabel={t('mainagent.people.search')}
+      // a failed read is said above the list: the loaded rows stay, "Try again" reads the page again
+      {...(people.code !== null && { intro: <PeopleError org={org} code={people.code} more={order.length > 0} /> })}
+      listId="home.people"
+      items={items}
+      getKey={entryKey}
+      Row={EntryRow}
+      text={entryName}
+      sorts={sorts}
+      // until the first page is read the page says so instead of counting people it does not know
+      ready={order.length > 0 || people.status === 'ready'}
+      empty={<PeopleWaiting status={people.status} rows={order.length} />}
+      // a person's row may hold its opened agents: at most `WINDOW` rows in the DOM, moved by `STEP` (HOT-05)
+      page={STEP}
+      maxRows={WINDOW}
+      hasMore={people.nextAfter !== null}
+      loading={people.status === 'loading'}
+      onLoadMore={() => void loadPeople(app.tasks, org, true)}
+    />
+  );
+}
+
+export function HomePeopleScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const loading = (
+    <p className="p-4" data-testid="home.loading">
+      {t('home.loading')}
+    </p>
+  );
+  // two checks (KOR-32): each condition on its own
+  if (state === null) return loading;
+  if (userId === null) return loading;
+  return <People org={org} state={state} userId={userId} directory={directory} />;
+}

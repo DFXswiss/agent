@@ -2,7 +2,7 @@
 // fields, a topic created inline, the workgroup choice, the retry with the same request, refusals), the ticket filters
 // (hub query and browser filters), the row badges, and the task page's fields panel (edit, status, "Start agent").
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
-import type { ReactNode } from 'react';
+import { type ReactNode, useState } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { openEvent } from '../../src/core/crypto/event';
@@ -19,8 +19,16 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { TaskFields } from '../../src/ui/screens/task/TaskFields';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { EMPTY_VALUES, TicketForm } from '../../src/ui/screens/tasks/TicketForm';
+import { FilterBar } from '../../src/ui/calm/FilterBar';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
-import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import {
+  NO_FILTERS,
+  ticketFiltered,
+  type TicketFilterValues,
+  TicketFilters,
+  useTicketChips,
+} from '../../src/ui/screens/tasks/TicketFilters';
+import { TaskListAllScreen, TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
@@ -218,7 +226,10 @@ describe('ticket filters and rows', () => {
       event(t, t.wg, 2, { kind: 'task.meta', task: 'a' }, { title: 'Alpha', github_org: 'acme' }),
       event(t, t.wg, 3, { kind: 'task.meta', task: 'b' }, { title: 'Beta' }),
     ]);
-    mount(t, `/o/${t.org}/w/${t.wg}`, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }]);
+    const router = mount(t, `/o/${t.org}/w/${t.wg}`, [
+      { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+      { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+    ]);
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     // newest first: the same activity time, then the higher task ID ("b" before "a")
     const [beta, alpha] = screen.getAllByTestId('tasks.row');
@@ -235,9 +246,27 @@ describe('ticket filters and rows', () => {
     expect(t.store.getState().tasks.tasks.b).not.toHaveProperty('attention');
     expect(t.store.getState().attention.rows.b!.agent_state).toBe('working');
     expect(within(beta!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Topic');
-    expect(screen.getByTestId('tickets.capture.open')).toBeInTheDocument();
+    // "Capture task" stands with the composer behind the one control "New task" of the landing page, which has no
+    // filters: they are the sub-page's
+    expect(screen.queryByTestId('tickets.capture.open')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.new.toggle'));
+    expect(within(screen.getByTestId('tasks.new.panel')).getByTestId('tickets.capture.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('calm.filter')).toBeNull();
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/all`));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
+    // every other filter than the state stands behind "More filters" of the one bar: the ticket status as a filter
+    // of the bar, the other ticket filters with their own controls
+    const status = () =>
+      screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+    const more = () => screen.getByTestId('calm.filter.more');
+    expect(screen.getAllByTestId('calm.filter.select').map((node) => node.dataset.key)).toEqual(['state']);
+    expect(more()).toHaveTextContent(/^More filters$/);
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
+    fireEvent.click(more());
+    expect(router.state.location.search).toBe('?filters=1');
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
+    fireEvent.change(status(), { target: { value: 'todo' } });
     for (const [name, value] of [
-      ['status', 'todo'],
       ['urgency', 'high'],
       ['assignee', 'none'],
       ['topic', TOPIC],
@@ -247,26 +276,145 @@ describe('ticket filters and rows', () => {
     await waitFor(() =>
       expect(listed.at(-1)).toContain(`status=todo&urgency=high&assignee=none&topic=${TOPIC}&limit=50`),
     );
-    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
+    // every active filter is a chip of the one bar, and "More filters" names how many of them it holds
+    expect(more()).toHaveTextContent(/^More filters \(4 active\)$/);
+    const chips = () => screen.queryAllByTestId('calm.filter.chip');
+    expect(chips().map((node) => [node.dataset.key, node.textContent])).toEqual([
+      ['status', 'Ticket status: To do'],
+      ['urgency', 'Urgency: High'],
+      ['assignee', 'Person: Nobody'],
+      ['topic', 'Topic: Billing'],
+    ]);
+    // every filter stands in the query of the address, one parameter each
+    expect(router.state.location.search).toBe(`?filters=1&status=todo&urgency=high&assignee=none&topic=${TOPIC}`);
+    // a chip clears its filter and its parameter
+    fireEvent.click(chips()[1]!);
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(chips().map((node) => node.dataset.key)).toEqual(['status', 'assignee', 'topic']);
+    expect(router.state.location.search).toBe(`?filters=1&status=todo&assignee=none&topic=${TOPIC}`);
+    // the one "Reset" clears every filter of the list
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(status()).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('');
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(router.state.location.search).toBe('?filters=1');
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'ACME' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.title').map((n) => n.textContent)).toEqual(['Alpha']));
     fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'acme/web' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    // only sealed free texts are set, which the address never holds: they are chips, and "Reset" clears them
+    expect(chips().map((node) => node.dataset.key)).toEqual(['githubOrg', 'githubRepo']);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
+    // "More filters" closes again: the address names it no more
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
   });
 
   it('offers capture on the overview with the writable workgroups and filters there too', async () => {
     const { t, research, listed } = await world();
-    mount(t, `/o/${t.org}/tasks`, [{ path: '/o/:org/tasks', element: <OverviewScreen /> }]);
+    // the full list, with "More filters" opened by the address
+    mount(t, `/o/${t.org}/tasks/all?filters=1`, [{ path: '/o/:org/tasks/all', element: <OverviewScreen /> }]);
     fireEvent.click(await screen.findByTestId('tickets.capture.open'));
     const options = within(screen.getByTestId('tickets.capture.wg')).getAllByRole('option');
     expect(options.map((node) => node.getAttribute('value'))).toEqual([t.wg, research]);
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'low' } });
     await waitFor(() => expect(listed.some((target) => target.includes('urgency=low'))).toBe(true));
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    // the urgency stands behind "More filters": it is a chip of the bar, whose "Reset" clears it
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'urgency');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Urgency: Low');
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+  });
+});
+
+describe('the ticket filters and their chips', () => {
+  function Harness({ org, skip }: { readonly org: string; readonly skip?: ReadonlySet<string> }) {
+    const [values, setValues] = useState<TicketFilterValues>(NO_FILTERS);
+    const chips = useTicketChips(org, values, setValues, skip);
+    return (
+      <>
+        <TicketFilters org={org} values={values} onChange={setValues} />
+        <FilterBar
+          filters={[]}
+          values={{}}
+          onChange={() => undefined}
+          onReset={() => undefined}
+          custom={{ controls: null, chips }}
+          testId="chips"
+        />
+        <output data-testid="filtered">{String(ticketFiltered(values))}</output>
+      </>
+    );
+  }
+  const chips = () => screen.queryAllByTestId('chips.chip').map((node) => [node.dataset.key, node.textContent]);
+  const set = (name: string, value: string) =>
+    fireEvent.change(screen.getByTestId(`tickets.filter.${name}`), { target: { value } });
+
+  it('offers the people and topics of the one organization and names every set filter as a chip', async () => {
+    const { t } = await world();
+    mount(t, '/x', [{ path: '/x', element: <Harness org={t.org} /> }]);
+    const options = (name: string) =>
+      within(screen.getByTestId(`tickets.filter.${name}`))
+        .getAllByRole('option')
+        .map((node) => node.textContent);
+    await waitFor(() => expect(options('assignee')).toEqual(['All', 'Nobody', 'Ada']));
+    expect(options('topic')).toEqual(['All', 'No topic', 'Billing']);
+    // without the hub's counts the situations of the open tasks carry no number
+    expect(options('overview')).toContain('Waiting for an answer');
+    expect(screen.queryByTestId('chips.chips')).toBeNull();
+    expect(screen.getByTestId('filtered').textContent).toBe('false');
+    set('overview', 'answer');
+    set('status', 'todo');
+    set('urgency', 'high');
+    set('assignee', t.me.id);
+    set('topic', TOPIC);
+    set('github-org', ' acme ');
+    set('github-repo', 'acme/web');
+    expect(chips()).toEqual([
+      ['overview', 'Open tasks: Waiting for an answer'],
+      ['status', 'Ticket status: To do'],
+      ['urgency', 'Urgency: High'],
+      ['assignee', 'Person: Ada'],
+      ['topic', 'Topic: Billing'],
+      ['githubOrg', 'GitHub organisation: acme'],
+      ['githubRepo', 'Repository: acme/web'],
+    ]);
+    expect(screen.getByTestId('chips')).toHaveAttribute('data-active', '7');
+    expect(screen.getByTestId('filtered').textContent).toBe('true');
+    // "nobody" and "no topic" in the words of their controls
+    set('assignee', 'none');
+    set('topic', 'none');
+    expect(chips().slice(3, 5)).toEqual([
+      ['assignee', 'Person: Nobody'],
+      ['topic', 'Topic: No topic'],
+    ]);
+    // a text of blanks alone is no filter
+    set('github-org', '   ');
+    expect(chips().map(([key]) => key)).not.toContain('githubOrg');
+    // a chip removes exactly its filter
+    const chip = (key: string) => screen.getAllByTestId('chips.chip').find((node) => node.dataset.key === key)!;
+    expect(chip('assignee')).toHaveAccessibleName('Remove the filter Person: Nobody');
+    fireEvent.click(chip('assignee'));
+    expect(screen.getByTestId('tickets.filter.assignee')).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('none');
+    for (const key of ['overview', 'status', 'urgency', 'topic', 'githubRepo']) fireEvent.click(chip(key));
+    expect(screen.queryByTestId('chips.chips')).toBeNull();
+    expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+    expect(screen.getByTestId('filtered').textContent).toBe('false');
+  });
+
+  it('leaves out the chips of the filters another control names', async () => {
+    const { t } = await world();
+    mount(t, '/x', [{ path: '/x', element: <Harness org={t.org} skip={new Set(['status'])} /> }]);
+    set('status', 'todo');
+    set('urgency', 'low');
+    expect(chips()).toEqual([['urgency', 'Urgency: Low']]);
   });
 });
 

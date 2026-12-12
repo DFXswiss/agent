@@ -1,11 +1,14 @@
 // U-WEB-ui-tasks (screens): composer, countdown panel, task list, home and task page in jsdom against the core test
 // world (verified org, keys, platform log, scriptable client). The Playwright specs run the same screens against the
 // real hub; these tests cover the states that are slow or impossible to produce there.
-import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createI18n } from '../../src/core/i18n';
+import { exactTime, relativeTime } from '../../src/core/calm/time';
+import { createI18n, localTimeZone } from '../../src/core/i18n';
+import { TASK_STATES } from '../../src/core/tasks/countdown';
+import { EMPTY_DIRECTORY } from '../../src/core/tasks/directory';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setOnline } from '../../src/core/store/slices/connection';
@@ -17,8 +20,8 @@ import { CountdownPanel } from '../../src/ui/countdown/CountdownPanel';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeScreen } from '../../src/ui/screens/home/HomeScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import { relativeLabel } from '../../src/ui/screens/tasks/TaskItem';
-import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { TaskEntry } from '../../src/ui/screens/tasks/TaskItem';
+import { TaskListAllScreen, TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
@@ -646,16 +649,46 @@ describe('task list and home', () => {
         body: { title: 'Second' },
       },
     ]);
-    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], `/o/${t.org}/w/${t.wg}`);
+    const base_ = `/o/${t.org}/w/${t.wg}`;
+    const router = mount(
+      t,
+      [
+        { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+        { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+      ],
+      base_,
+    );
     expect(await screen.findByTestId('tasks.error')).toHaveTextContent(createI18n('en').error('unavailable').title);
     fail = false;
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    expect(screen.getByTestId('tasks.title')).toHaveTextContent('Default');
+    expect(screen.getByTestId('tasks.title')).toHaveTextContent(/^Tasks of Default$/);
     // the hub names Ada as owner of both: only the task with her signed task.meta shows her, the other has none yet
     expect(screen.getAllByTestId('tasks.row.owner')[0]).toHaveTextContent('Ada');
     expect(screen.getAllByTestId('tasks.row.owner')[1]).toHaveTextContent('Member');
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
+    // the last activity is a relative time without milliseconds, never a control inside the row's link
+    const activity = screen.getAllByTestId('tasks.row.activity')[0]!;
+    expect(activity.tagName).toBe('TIME');
+    expect(activity).toHaveAttribute('datetime', '2026-11-21T12:00:00.000Z');
+    expect(activity).toHaveTextContent(
+      relativeTime(Date.parse('2026-11-21T12:00:00.000Z'), {
+        locale: 'en',
+        timeZone: localTimeZone(),
+        now: Date.now(),
+      }),
+    );
+    expect(activity.querySelector('button')).toBeNull();
+    // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
+    expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
+    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
+    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('calm.filter')).toBeNull();
+    await act(() => router.navigate(`${base_}/all`));
+    expect(screen.getByTestId('tasks.all.title')).toHaveTextContent(/^All tasks of Default$/);
+    expect(screen.getByTestId('tasks.all.back')).toHaveAttribute('href', base_);
+    expect(screen.getByTestId('tasks.all.back')).toHaveTextContent('Tasks of Default');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
@@ -670,19 +703,438 @@ describe('task list and home', () => {
       ]),
     );
     expect(screen.getAllByTestId('tasks.row.title')[0]).toHaveTextContent('Unverifiable title (signature_invalid)');
-    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'failed' } });
+    // the state filter of the bar: the hub filters, the chosen value is a chip
+    const stateFilter = () =>
+      screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'state') as HTMLSelectElement;
+    expect([...stateFilter().options].map((option) => option.value)).toEqual(['', ...TASK_STATES]);
+    fireEvent.change(stateFilter(), { target: { value: 'failed' } });
     await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('state=failed'))).toBe(true));
+    expect(stateFilter()).toHaveValue('failed');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'state');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('State: Failed');
     // "All" again: the filter is cleared
-    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: '' } });
-    expect(screen.getByTestId('tasks.filter')).toHaveValue('');
+    fireEvent.change(stateFilter(), { target: { value: '' } });
+    expect(stateFilter()).toHaveValue('');
+    expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
   });
 
   it('formats relative activity labels', () => {
-    expect(relativeLabel('en', 3 * 86_400_000)).toBe('3 days ago');
-    expect(relativeLabel('en', 2 * 3_600_000)).toBe('2 hr. ago');
-    expect(relativeLabel('en', 5 * 60_000)).toBe('5 min. ago');
-    expect(relativeLabel('en', 12_000)).toBe('12 sec. ago');
-    expect(relativeLabel('en', -5)).toBe('now');
+    const now = Date.UTC(2026, 11, 8, 12, 0, 0);
+    const ago = (ms: number) => relativeTime(now - ms, { locale: 'en', timeZone: 'UTC', now });
+    expect(ago(3 * 86_400_000)).toBe('3 days ago');
+    expect(ago(2 * 3_600_000)).toBe('2 hr. ago');
+    expect(ago(5 * 60_000)).toBe('5 min. ago');
+    // never seconds: within a minute, and for a time just ahead of the clock, the label reads "now"
+    expect(ago(12_000)).toBe('now');
+    expect(ago(-5)).toBe('now');
+  });
+
+  it('summarizes the workgroup with the counters of the hub, links its pages and opens "New task" on request', async () => {
+    const t = await taskWorld();
+    const base = `/o/${t.org}/w/${t.wg}`;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => ({ devices: [{}] }));
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    let answer: (() => void) | null = null;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, async () => {
+      await new Promise<void>((resolve) => (answer = resolve));
+      return {
+        total: 1234,
+        by_status: { todo: 3, inProgress: 2, completed: 1229 },
+        by_urgency: { low: 0, normal: 1234, high: 0, urgent: 0 },
+        by_situation: {
+          answer: 0,
+          person: 0,
+          merge: 0,
+          decision: 0,
+          stuck: 0,
+          paused: 0,
+          result: 0,
+          todo: 3,
+          working: 2,
+        },
+      };
+    });
+    const router = mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], base);
+    const figure = (id: string) => screen.getByTestId(`tasks.summary.figure.${id}`);
+    const figures = () =>
+      within(screen.getByTestId('tasks.summary.figures'))
+        .getAllByTestId(/^tasks\.summary\.figure\./)
+        .map((node) => node.textContent);
+    // until the hub answered, a figure is a dash: never a number of the browser's own
+    expect(figures()).toEqual(['All tasks–', 'To do–', 'Begun–', 'Completed–']);
+    // … and the way to the full list is the plain link, without a number, while the counters are not read
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    const plain = screen.getByTestId('tasks.summary.remainder');
+    expect(plain).toHaveTextContent(/^Show all tasks$/);
+    expect(plain).toHaveAttribute('href', `${base}/all`);
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    await waitFor(() => expect(answer).not.toBeNull());
+    // the counters are this workgroup's
+    expect(t.client.of(`GET /v1/orgs/${t.org}/tasks/counts`)[0]!.target).toContain(`wg=${t.wg}`);
+    await act(async () => answer!());
+    await waitFor(() => expect(figure('total')).toHaveTextContent(/^All tasks1,234$/));
+    expect(figures()).toEqual(['All tasks1,234', 'To do3', 'Begun2', 'Completed1,229']);
+    // the first ten rows, and the way to all of them with the number of the hub
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(10));
+    const all = screen.getByTestId('tasks.summary.show-all');
+    expect(all).toHaveTextContent(/^Show all 1,234$/);
+    expect(all).toHaveAttribute('href', `${base}/all`);
+    expect(all).toHaveAttribute('data-total', '1234');
+    // one way to the full list: the plain link gave way to the one with the number
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    // the pages of the workgroup
+    expect(screen.getByTestId('tasks.pulls')).toHaveAttribute('href', `${base}/pulls`);
+    expect(screen.getByTestId('tasks.pulls')).toHaveTextContent(/^Pull requests$/);
+    expect(screen.getByTestId('tasks.whiteboard')).toHaveAttribute('href', `${base}/whiteboard`);
+    expect(screen.getByTestId('tasks.whiteboard')).toHaveTextContent(/^Whiteboard$/);
+    expect(screen.getByTestId('tasks.settings')).toHaveAttribute('href', `${base}/settings`);
+    expect(screen.getByTestId('tasks.settings')).toHaveTextContent(/^Settings$/);
+    expect(screen.getByRole('navigation', { name: 'Pages of the workgroup' })).toContainElement(
+      screen.getByTestId('tasks.settings'),
+    );
+    // "New task": one control that opens the composer and "Capture task", named in the address
+    const fresh = screen.getByTestId('tasks.new');
+    expect(fresh).toHaveAttribute('data-open', 'false');
+    expect(within(fresh).getByTestId('tasks.new.toggle')).toHaveTextContent(/^New task$/);
+    expect(screen.queryByTestId('composer.prompt')).toBeNull();
+    fireEvent.click(within(fresh).getByTestId('tasks.new.toggle'));
+    expect(router.state.location.search).toBe('?new=1');
+    const panel = within(screen.getByTestId('tasks.new.panel'));
+    expect(panel.getByTestId('composer.prompt')).toBeInTheDocument();
+    expect(panel.getByTestId('tickets.capture.open')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('tasks.new.toggle'));
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('composer.prompt')).toBeNull();
+    // the analysis under its own labelled control, after "New task" and before the rows
+    const analysis = screen.getByTestId('tasks.analysis');
+    expect(within(analysis).getByTestId('tasks.analysis.toggle')).toHaveTextContent(/^Process analysis$/);
+    expect(fresh.compareDocumentPosition(analysis) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(
+      analysis.compareDocumentPosition(screen.getByTestId('tasks.list')) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy();
+  });
+
+  it('needs no way to the full list for ten tasks or fewer, and keeps one and says so when the counters fail', async () => {
+    const t = await taskWorld();
+    const base = `/o/${t.org}/w/${t.wg}`;
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 12), next_before: null }));
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const none = { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 0, working: 0 };
+    let total: number | null = 10;
+    t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, () => {
+      if (total === null) throw new HubError('unavailable', 503);
+      return {
+        total,
+        by_status: { todo: total, inProgress: 0, completed: 0 },
+        by_urgency: { low: 0, normal: total, high: 0, urgent: 0 },
+        by_situation: none,
+      };
+    });
+    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], base);
+    const total_ = () => screen.getByTestId('tasks.summary.figure.total');
+    const reread = () =>
+      act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    // the hub counts ten tasks: the landing page shows them all, so no "Show all {n}" – but the plain way to the full
+    // list stays, which holds the search and the filters
+    await waitFor(() => expect(total_()).toHaveTextContent(/^All tasks10$/));
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `${base}/all`);
+    expect(screen.queryByTestId('tasks.summary.error')).toBeNull();
+    // one more: the link with the number of the hub
+    total = 11;
+    reread();
+    await waitFor(() => expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 11$/));
+    expect(screen.queryByTestId('tasks.summary.remainder')).toBeNull();
+    // the read of the counters fails: the page says so, the figures are dashes again (never the numbers of an earlier
+    // read) and the way to the full list stays, without a number
+    total = null;
+    reread();
+    const failed = await screen.findByTestId('tasks.summary.error');
+    expect(failed).toHaveAttribute('role', 'alert');
+    expect(failed).toHaveTextContent(/^The counts could not be loaded\.$/);
+    expect(total_()).toHaveTextContent(/^All tasks–$/);
+    expect(screen.queryByTestId('tasks.summary.show-all')).toBeNull();
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveTextContent(/^Show all tasks$/);
+    expect(screen.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', `${base}/all`);
+    // the counters are read again: the failure is gone
+    total = 11;
+    reread();
+    await waitFor(() => expect(screen.queryByTestId('tasks.summary.error')).toBeNull());
+    expect(screen.getByTestId('tasks.summary.show-all')).toHaveTextContent(/^Show all 11$/);
+  });
+
+  it('searches the titles on the sub-page of all tasks and clears the search with "Reset"', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows(t, 2), next_before: null }));
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    putEvents(
+      t.store,
+      t.wg,
+      ['First draft', 'Second opinion'].map((title, index) => ({
+        org: t.org,
+        scopeId: t.wg,
+        scopeSeq: index + 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified' as const,
+        code: null,
+        header: {
+          kind: 'task.meta',
+          id: `meta-${index}`,
+          task: `0190f000-0000-7000-8000-00000000010${index}`,
+          author: t.me.id,
+          ts: '2026-11-21T12:00:00.000Z',
+        },
+        body: { title },
+      })),
+    );
+    const router = mount(
+      t,
+      [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }],
+      `/o/${t.org}/w/${t.wg}/all`,
+    );
+    const titles = () => screen.getAllByTestId('tasks.row.title').map((node) => node.textContent);
+    await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
+    expect(screen.getByTestId('tasks.all')).toHaveAttribute('data-calm-page', 'full-list');
+    const search = screen.getByTestId('calm.filter.search');
+    expect(search).toHaveAccessibleName('Search title');
+    expect(search).toHaveAttribute('placeholder', 'Words from the title');
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    fireEvent.change(search, { target: { value: 'opinion' } });
+    expect(search).toHaveValue('opinion');
+    await waitFor(() => expect(titles()).toEqual(['Second opinion']));
+    fireEvent.change(search, { target: { value: 'nothing like it' } });
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
+    // the page has one filter bar and one "Reset"
+    expect(screen.getAllByTestId('calm.filter')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(search).toHaveValue('');
+    await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    // three controls are visible (C5): the search, the state and "More filters", which holds every other filter
+    const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => call.target);
+    const selects = () => screen.getAllByTestId('calm.filter.select');
+    const status = () => selects().find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+    const more = () => screen.getByTestId('calm.filter.more');
+    const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent]);
+    expect(selects().map((node) => node.dataset.key)).toEqual(['state']);
+    expect(more()).toHaveTextContent(/^More filters$/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
+    fireEvent.click(more());
+    // the opened filters stand in the address (C6)
+    expect(router.state.location.search).toBe('?filters=1');
+    const sheet = screen.getByRole('dialog', { name: 'More filters' });
+    // the ticket status is a filter of the bar: the hub filters by it, and it is a chip
+    expect(within(sheet).getByTestId('calm.filter.select')).toBe(status());
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
+    fireEvent.change(status(), { target: { value: 'inProgress' } });
+    await waitFor(() => expect(targets().some((target) => target.includes('status=inProgress'))).toBe(true));
+    expect(status()).toHaveValue('inProgress');
+    expect(chips()).toEqual([['status', 'Ticket status: Begun']]);
+    expect(more()).toHaveTextContent(/^More filters \(1 active\)$/);
+    // the other ticket filters keep their own controls in the same sheet; each one set is counted and is a chip
+    expect(sheet).toContainElement(screen.getByTestId('tickets.filters'));
+    fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
+    await waitFor(() =>
+      expect(targets().some((target) => target.includes('status=inProgress&urgency=high'))).toBe(true),
+    );
+    expect(more()).toHaveTextContent(/^More filters \(2 active\)$/);
+    expect(chips()).toEqual([
+      ['status', 'Ticket status: Begun'],
+      ['urgency', 'Urgency: High'],
+    ]);
+    // the order of the list (C4): the orders of the task list of the organization, the latest activity first
+    const sort = () => screen.getByTestId('tasks.all.sort');
+    expect(within(sort()).getAllByRole('option')).toHaveLength(9);
+    expect(sort()).toHaveValue('activity');
+    fireEvent.change(sort(), { target: { value: 'created' } });
+    await waitFor(() =>
+      expect(targets().some((target) => target.includes('status=inProgress&urgency=high&order=created'))).toBe(true),
+    );
+    // the state of the list stands in its address (C4): filters and order in the query, the search in the fragment
+    fireEvent.change(search, { target: { value: 'opinion' } });
+    fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'acme' } });
+    expect(router.state.location.search).toBe('?filters=1&status=inProgress&urgency=high&sort=created');
+    expect(router.state.location.hash).toBe('#q=opinion');
+    // a sealed free text is a chip as well, and is counted
+    expect(chips().at(-1)).toEqual(['githubOrg', 'GitHub organisation: acme']);
+    expect(more()).toHaveTextContent(/^More filters \(3 active\)$/);
+    // a reload restores them: the same address shows the same view (a sealed free text is not part of it)
+    const address = `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
+    cleanup();
+    const again = mount(t, [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }], address);
+    await waitFor(() => expect(screen.getByTestId('calm.filter.search')).toHaveValue('opinion'));
+    // the link opens "More filters"
+    expect(screen.getByRole('dialog', { name: 'More filters' })).toBeInTheDocument();
+    expect(status()).toHaveValue('inProgress');
+    expect(sort()).toHaveValue('created');
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('high');
+    expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
+    expect(chips()).toEqual([
+      ['status', 'Ticket status: Begun'],
+      ['urgency', 'Urgency: High'],
+    ]);
+    expect(targets().at(-1)).toContain('status=inProgress&urgency=high&order=created');
+    // the first order is the default and leaves the address without the parameter
+    fireEvent.change(sort(), { target: { value: 'activity' } });
+    expect(again.state.location.search).toBe('?filters=1&status=inProgress&urgency=high');
+    // a removed chip removes its parameter
+    fireEvent.click(screen.getAllByTestId('calm.filter.chip')[1]!);
+    expect(again.state.location.search).toBe('?filters=1&status=inProgress');
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
+    expect(again.state.location.search).toBe('?filters=1');
+    expect(again.state.location.hash).toBe('#q=opinion');
+    // the one "Reset" clears every filter: the search, the ones of the address and the sealed free text
+    fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
+    fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'web' } });
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
+    expect(chips()).toEqual([]);
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    expect(more()).toHaveTextContent(/^More filters$/);
+    expect(again.state.location.search).toBe('?filters=1');
+    expect(again.state.location.hash).toBe('');
+    // "Done" closes the filters and takes them out of the address
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(again.state.location.search).toBe('');
+    // a value that is no choice is no filter of the list; the bar shows the ones of its own keys to remove them
+    cleanup();
+    mount(
+      t,
+      [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }],
+      `/o/${t.org}/w/${t.wg}/all?state=sleeping&status=later&urgency=now&overview=none&sort=random&filters=0`,
+    );
+    await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(sort()).toHaveValue('activity');
+    expect(chips().map(([key]) => key)).toEqual(['state', 'status']);
+  });
+
+  it('waits on the sub-page of all tasks for the verified log and hides an unreadable workgroup', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: [], next_before: null }));
+    const log = t.world.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mount(t, [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }], `/o/${t.org}/w/${t.wg}/all`);
+    expect(screen.getByTestId('tasks.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.all')).toBeNull();
+    act(() => setLog(t.store, t.org, log));
+    expect(screen.getByTestId('tasks.all.title')).toHaveTextContent(/^All tasks of Workgroup$/);
+    expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No tasks yet.');
+    act(() => t.store.update('me', (me) => ({ ...me, userId: 'someone-else' })));
+    expect(screen.getByTestId('tasks.not-found')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.all')).toBeNull();
+  });
+
+  it('shows a task outside a list as one line with its detail closed until it is asked for', async () => {
+    const t = await taskWorld();
+    const row = taskRow(t, { task_id: 'e', number: 7, last_activity_at: '2026-12-08T10:00:00.000Z' }) as TaskRow;
+    putEvents(t.store, t.wg, [
+      {
+        org: t.org,
+        scopeId: t.wg,
+        scopeSeq: 1,
+        receivedAt: null,
+        event: {},
+        status: 'verified',
+        code: null,
+        header: { kind: 'task.meta', id: 'meta-e', task: 'e', author: t.me.id, ts: '2026-11-21T12:00:00.000Z' },
+        body: { title: 'Entry' },
+      },
+    ]);
+    for (const scope of [t.org, t.wg])
+      t.client.on(`GET /v1/scopes/${scope}/events`, () => ({ events: [], next_after: null, head: 0 }));
+    const zone = { locale: 'en' as const, timeZone: localTimeZone() };
+    const Entries = () => (
+      <ul>
+        {/* the defaults: the test IDs of a task row, the control "Details" */}
+        <TaskEntry
+          org={t.org}
+          row={row}
+          directory={EMPTY_DIRECTORY}
+          now={NOON}
+          workgroup="Research"
+          summary={<span data-testid="entry.summary">Now</span>}
+        >
+          <p data-testid="entry.child">More</p>
+        </TaskEntry>
+        {/* the caller's test IDs and words */}
+        <TaskEntry
+          org={t.org}
+          row={row}
+          directory={EMPTY_DIRECTORY}
+          now={NOON}
+          workgroup="Research"
+          testId="custom.item"
+          agentIds={{ root: 'custom.agent', name: 'custom.agent.name', handle: 'custom.agent.handle' }}
+          detail="Next step"
+          summary={null}
+        >
+          {null}
+        </TaskEntry>
+      </ul>
+    );
+    mount(t, [{ path: '/x', element: <Entries /> }], '/x');
+    const entry = screen.getByTestId('tasks.row');
+    expect(entry.tagName).toBe('LI');
+    expect(entry).toHaveAttribute('data-task', 'e');
+    // the title once, as the link to the task, with what the caller says about it beside it
+    const open = within(entry).getByTestId('tasks.row.open');
+    expect(open).toHaveAttribute('href', `/o/${t.org}/t/e`);
+    expect(within(open).getByTestId('tasks.row.title')).toHaveTextContent(/^Entry$/);
+    expect(within(entry).getByTestId('entry.summary')).toBeInTheDocument();
+    // the detail is closed and not built
+    const detail = within(entry).getByTestId('tasks.row.detail');
+    expect(detail).toHaveAttribute('data-open', 'false');
+    expect(within(detail).getByTestId('tasks.row.detail.toggle')).toHaveTextContent(/^Details$/);
+    for (const hidden of ['tasks.row.agent', 'tasks.row.wg', 'tasks.row.owner', 'tasks.row.activity', 'entry.child'])
+      expect(within(entry).queryByTestId(hidden)).toBeNull();
+    fireEvent.click(within(detail).getByTestId('tasks.row.detail.toggle'));
+    expect(detail).toHaveAttribute('data-open', 'true');
+    const panel = within(within(detail).getByTestId('tasks.row.detail.panel'));
+    // the other columns of a task row: the handle of the agent (its automatic name is the title again and left out),
+    // the workgroup, the owner and the last activity; never the title a second time, no ticket status, no status mark
+    expect(panel.getByTestId('tasks.row.agent')).toHaveTextContent(/^#7$/);
+    expect(panel.getByTestId('tasks.row.agent.name')).toHaveAttribute('data-status', 'automatic');
+    expect(panel.getByTestId('tasks.row.wg')).toHaveTextContent(/^Research$/);
+    expect(panel.getByTestId('tasks.row.wg')).toHaveAttribute('data-wg', t.wg);
+    expect(panel.getByTestId('tasks.row.owner')).toHaveTextContent(/^Member$/);
+    expect(within(entry).getAllByTestId('tasks.row.title')).toHaveLength(1);
+    expect(panel.queryByTestId('tasks.row.status')).toBeNull();
+    expect(panel.queryByTestId('tasks.row.state')).toBeNull();
+    expect(panel.getByTestId('entry.child')).toHaveTextContent('More');
+    // outside a link the relative time is a control that shows the exact local time on request
+    const at = Date.parse('2026-12-08T10:00:00.000Z');
+    const activity = panel.getByTestId('tasks.row.activity');
+    expect(within(activity).getByTestId('tasks.row.activity.toggle')).toHaveTextContent(
+      relativeTime(at, { ...zone, now: NOON }),
+    );
+    expect(within(activity).getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
+    fireEvent.click(within(activity).getByTestId('tasks.row.activity.toggle'));
+    expect(within(activity).getByTestId('tasks.row.activity.exact')).toHaveTextContent(exactTime(at, zone));
+    // the caller's test IDs: the link is `<testId>.open`, the detail `<testId>.detail`, with the caller's words
+    const custom = screen.getByTestId('custom.item');
+    expect(within(custom).getByTestId('custom.item.open')).toHaveAttribute('href', `/o/${t.org}/t/e`);
+    expect(within(custom).getByTestId('custom.item.detail.toggle')).toHaveTextContent(/^Next step$/);
+    fireEvent.click(within(custom).getByTestId('custom.item.detail.toggle'));
+    expect(within(custom).getByTestId('custom.agent.handle')).toHaveTextContent(/^#7$/);
+    expect(within(custom).queryByTestId('tasks.row.agent')).toBeNull();
   });
 
   it('waits for the verified log and hides unknown or unreadable workgroups', async () => {
@@ -707,8 +1159,9 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    // "Finished today" links the default workgroup's tasks
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done`);
+    // "Finished today" links the default workgroup's tasks; "New task" (the composer and its context line) is opened
+    // by the address
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done&new=1`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));

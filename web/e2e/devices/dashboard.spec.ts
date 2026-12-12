@@ -1,27 +1,25 @@
 // The task dashboard (ADR-108) against the real hub, on the desktop and on the phones: one click from Home and
 // from the menu; the tasks of two organizations of the user in one list with "organization · workgroup"; the counters
-// of the start page's hub situations, then per status and urgency in "More filters and figures" (a click filters, a
+// of the start page's hub situations, then per status and urgency behind "More filters" (a click filters, a
 // second click clears; the hub counts); the filters by
 // organization, person (Zuständig), urgency (Prio) and status; the order "most urgent first" and the title search.
 import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { freshUser } from '../helpers/tasks.ts';
+import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
-/** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
+/**
+ * Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. The entry "Tasks" is the
+ * calm landing page (ADR-796); its figure "All tasks" leads to the full list, which is the dashboard.
+ */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await page.getByTestId('tasks.summary.link.total').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
-}
-
-/** Opens the card that owns the counters and the secondary task filters. */
-async function openMoreFilters(page: Page): Promise<void> {
-  const more = page.getByTestId('tasks.filters.more');
-  await more.locator('summary').click();
-  await expect(more).toHaveAttribute('open', '');
 }
 
 /** Captures a task without an agent on the dashboard (E-41). */
@@ -46,9 +44,14 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   // one click from Home
   await expect(page.getByTestId('home.dashboard')).toBeVisible();
   await page.getByTestId('home.dashboard').click();
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await expect(page.getByTestId('tasks.landing.title')).toBeVisible();
+  // "Capture task" of the landing page opens the capture form of the full list (`?capture=1`)
+  await page.getByTestId('tasks.landing.capture').click();
+  await expect(page).toHaveURL(/\/tasks\/all\?capture=1$/);
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await expect(page.getByTestId('tasks.overview.title')).toHaveText('All tasks');
   // a refused capture says why (E-41): a field that is no GitHub login, then a hub that cannot be reached
-  await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill('Not captured');
   await form.getByTestId('tickets.capture.github-org').fill('-bad');
@@ -128,18 +131,21 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await page.getByTestId('tasks.filter.org').selectOption(user.org);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report', 'Fix the payments']);
   await page.getByTestId('tasks.filter.org').selectOption('');
+  await closeMoreFilters(page);
 
   // most urgent first, and the title search
-  await page.getByTestId('tasks.order').selectOption('urgency');
+  await page.getByTestId('tasks.overview.sort').selectOption('urgency');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments', 'Write the docs', 'Weekly report']);
-  await page.getByTestId('tasks.search').fill('REPORT');
+  await page.getByTestId('calm.filter.search').fill('REPORT');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
-  await page.getByTestId('tasks.search').fill('');
+  await page.getByTestId('calm.filter.search').fill('');
+  await openMoreFilters(page);
   await page.getByTestId('tickets.filter.status').selectOption('todo');
   await expect(rows).toHaveCount(3);
 
   // a changed status moves the counters (the row frame reaches the dashboard)
   await page.getByTestId('tickets.filter.status').selectOption('');
+  await closeMoreFilters(page);
   // the row's link, as a person taps it: a row below the fold renders its content (`content-visibility: auto`) only
   // once scrolled into view, and a click on the bare row before that follows no link (the views, grouping and labels
   // controls of ADR-455 put this row below the fold of a phone)
@@ -148,7 +154,21 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');
   await expect(page.getByTestId('task.fields.status')).toHaveValue('inProgress');
-  await openTasks(page);
+  // the landing page's summary counts the same (the hub's figures over both organizations); a figure leads to the
+  // full list with its filter set
+  const bottom = page.getByTestId('shell.bottom.tasks');
+  if (await bottom.isVisible()) await bottom.click();
+  else await openPage(page, 'tasks');
+  await expect(page.getByTestId('tasks.summary.link.total')).toHaveText('3');
+  await expect(page.getByTestId('tasks.summary.link.todo')).toHaveText('2');
+  await expect(page.getByTestId('tasks.summary.link.urgent')).toHaveText('1');
+  await expect(page.getByTestId('tasks.list').getByTestId('tasks.row')).toHaveCount(3);
+  await page.getByTestId('tasks.summary.link.inProgress').click();
+  await expect(page).toHaveURL(/\/tasks\/all\?status=inProgress$/);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
+  await expect(page.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'status');
+  await page.getByTestId('calm.filter.chip').click();
+  await expect(rows).toHaveCount(3);
   await openMoreFilters(page);
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '2');

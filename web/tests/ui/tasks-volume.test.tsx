@@ -15,7 +15,7 @@ import { sameTitle, selectRowInfo } from '../../src/ui/screens/tasks/hooks';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import { SCAN_PAGES } from '../../src/ui/screens/tasks/scan';
 import { sameTaskItem, type TaskItemData } from '../../src/ui/screens/tasks/TaskItem';
-import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { TaskListAllScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { MAX_ROWS, ScanStatus } from '../../src/ui/screens/tasks/TaskTable';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record as attention } from '../core/attention/rows';
@@ -66,7 +66,8 @@ describe('task list window', () => {
         ? { tasks: rowsOf(t, 0, 500), next_before: 'next' }
         : { tasks: rowsOf(t, 500, 50), next_before: null },
     );
-    mount(t, `/o/${t.org}/w/${t.wg}`, <TaskListScreen />, '/o/:org/w/:wg');
+    // the full list of the workgroup: its landing page shows only the first rows
+    mount(t, `/o/${t.org}/w/${t.wg}/all`, <TaskListAllScreen />, '/o/:org/w/:wg/all');
     await waitFor(() => expect(shown()).toHaveLength(100));
     expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-total', '500');
     expect(screen.getByTestId('tasks.list.older')).toHaveTextContent('400 more entries – show');
@@ -107,7 +108,7 @@ describe('task list window', () => {
       })),
       next_before: null,
     }));
-    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     fireEvent.click(screen.getByTestId('tasks.mode.board'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.board.card')).toHaveLength(100));
     while (screen.queryByTestId('tasks.board.window.older') !== null) {
@@ -141,10 +142,10 @@ describe('bounded title search', () => {
       t.wg,
       Array.from({ length: total }, (_, n) => meta(t, n + 1, id(n), n === 25 ? 'Match 25' : `Other ${n}`)),
     );
-    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(titles()).toEqual(['Other 0']));
     expect(screen.getByTestId('tasks.more')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'match' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match' } });
     expect(screen.getByTestId('tasks.list-loading')).toBeInTheDocument();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     const status = await screen.findByTestId('tasks.search.status');
@@ -177,9 +178,9 @@ describe('bounded title search', () => {
       t.wg,
       Array.from({ length: 61 }, (_, n) => meta(t, n + 1, id(n), `Match ${n}`)),
     );
-    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(60));
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'match' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match' } });
     // 60 matches are more than a page: nothing is loaded, the status offers to search further
     expect(await screen.findByTestId('tasks.search.status')).toHaveTextContent('Searched the 60 most recent tasks.');
     expect(pages(t)).toBe(0);
@@ -189,7 +190,7 @@ describe('bounded title search', () => {
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     // a new search text replaces the request while its page is loading: the new one waits for that load
-    fireEvent.change(screen.getByTestId('tasks.search'), { target: { value: 'match 6' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match 6' } });
     expect(titles()).toEqual(['Match 6']);
     await act(async () => release({ tasks: rowsOf(t, 60, 1), next_before: null }));
     await waitFor(() => expect(titles()).toEqual(['Match 6', 'Match 60']));
@@ -203,9 +204,13 @@ describe('bounded title search', () => {
       if (before(target) !== null) throw new HubError('unavailable', 503);
       return { tasks: rowsOf(t, 0, 1), next_before: 'next' };
     });
-    mount(t, `/o/${t.org}/tasks`, <OverviewScreen />, '/o/:org/tasks');
+    mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(1));
-    fireEvent.click(screen.getByTestId('tasks.filter.mine'));
+    // "My tasks" stands behind "More filters" of the bar
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
+    fireEvent.change(document.querySelector('[data-testid="calm.filter.select"][data-key="mine"]')!, {
+      target: { value: '1' },
+    });
     expect(await screen.findByTestId('tasks.error')).toBeInTheDocument();
     expect(pages(t)).toBe(1);
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
@@ -278,7 +283,7 @@ describe('rows', () => {
       { attention: attention('a', { overview: 'working', situation: 'working' }) },
       { assignee: 'person' },
       { topic: 'topic' },
-      { figures: true },
+      { figures: 'tokens' as const },
       { overview: true },
       { title: missing },
     ]) {

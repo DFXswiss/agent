@@ -22,6 +22,7 @@ import { putSession, putTasks, type SessionRow, type TaskRow } from '../../src/c
 import { AgentName } from '../../src/ui/agents/AgentName';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeScreen } from '../../src/ui/screens/home/HomeScreen';
+import { HomePeopleScreen } from '../../src/ui/screens/home/people/PeopleScreen';
 import { TaskAgent } from '../../src/ui/screens/task/TaskAgent';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { SessionsTab } from '../../src/ui/task-tabs/sessions/SessionsTab';
@@ -64,6 +65,7 @@ function mountHome(t: TaskWorld, query = '?by=person') {
   const router = createMemoryRouter(
     [
       { path: '/o/:org', element: <HomeScreen /> },
+      { path: '/o/:org/people', element: <HomePeopleScreen /> },
       { path: '*', element: <p data-testid="elsewhere">elsewhere</p> },
     ],
     { initialEntries: [`/o/${t.org}${query}`] },
@@ -133,6 +135,13 @@ const personRow = (owner: string) =>
   screen.getAllByTestId('agents.person').find((node) => node.dataset.owner === owner)!;
 const agentRow = (task: string) => screen.getAllByTestId('agents.item').find((node) => node.dataset.task === task)!;
 
+/** Opens the detail of an agent: the other columns of its task row, its GitHub identity, its helpers, "Rename" and the
+ *  agent tree exist only while it is open (ADR-796 C6). */
+function openDetail(row: HTMLElement): void {
+  fireEvent.click(within(row).getByTestId('agents.item.detail.toggle'));
+  expect(within(row).getByTestId('agents.item.detail')).toHaveAttribute('data-open', 'true');
+}
+
 describe('switch', () => {
   it('groups the situation by situation or by person and keeps the choice in the URL', async () => {
     const t = await world((w) => [person(w.me.id)]);
@@ -181,7 +190,9 @@ describe('people', () => {
     expect(within(anna).getByTestId('agents.person.count.working')).toHaveTextContent('1');
     expect(within(anna).getByTestId('agents.person.count.subagents')).toHaveTextContent('3');
     expect(anna).toHaveTextContent('2 agents1 waiting for a decision0 stuck1 running3 helpers active');
-    expect(screen.queryByTestId('agents.people.more')).toBeNull();
+    // four people: all of them are shown, so nothing leads on
+    expect(screen.getByTestId('agents.people.list')).toHaveAttribute('data-calm-list');
+    expect(screen.queryByTestId('agents.people.overview.more')).toBeNull();
   });
 
   it('says when nobody has an open agent, reports a failed load and loads again after a reconnect', async () => {
@@ -271,8 +282,22 @@ describe("a person's agents", () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/main-agents`)[0]!.target).toContain(`owner=${t.me.id}`);
     expect(screen.getAllByTestId('agents.item').map((node) => node.dataset.task)).toEqual([T1, T2]);
     const first = agentRow(T1);
-    expect(within(first).getByTestId('agents.item.name')).toHaveTextContent('Fix the login bug in');
+    // a calm line: the task's title once, as the link to the task; everything else is the agent's detail, closed
+    // until it is asked for and built only then
+    expect(within(within(first).getByTestId('agents.item.open')).getByTestId('tasks.row.title')).toHaveTextContent(
+      /^Fix the login bug in the portal$/,
+    );
+    expect(within(first).getAllByTestId('tasks.row.title')).toHaveLength(1);
+    expect(within(first).getByTestId('agents.item.detail')).toHaveAttribute('data-open', 'false');
+    expect(within(first).getByTestId('agents.item.detail.toggle')).toHaveTextContent(/^Details$/);
+    for (const hidden of ['agents.item.name', 'agents.item.identity', 'agents.item.toggle', 'agents.item.rename'])
+      expect(within(first).queryByTestId(hidden)).toBeNull();
+    openDetail(first);
+    // the automatic name is the title again: it is left out beside the title, the handle stays (rule E-70)
+    expect(within(first).getByTestId('agents.item.name')).toBeEmptyDOMElement();
     expect(within(first).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'automatic');
+    expect(within(first).getByTestId('agents.item.agent')).toHaveTextContent(/^#1$/);
+    expect(within(first).getAllByTestId('tasks.row.title')).toHaveLength(1);
     expect(within(first).getByTestId('agents.item.handle')).toHaveTextContent('#1');
     // one state per card (06-web.md section 4.0): the state word, the reason only where it says more
     expect(within(first).getByTestId('agents.item.state')).toHaveTextContent(
@@ -285,7 +310,11 @@ describe("a person's agents", () => {
     expect(within(first).getByTestId('agents.item.subagents')).toHaveTextContent('1 of 2 helpers active');
     expect(within(first).getByTestId('agents.item.open')).toHaveAttribute('href', `/o/${t.org}/t/${T1}`);
     const second = agentRow(T2);
-    expect(within(second).getByTestId('agents.item.name')).toHaveTextContent('Login doctor');
+    // the role stands on the line, the name a person gave in the detail
+    expect(within(second).getByTestId('session.role')).toBeInTheDocument();
+    openDetail(second);
+    expect(within(second).getByTestId('agents.item.name')).toHaveTextContent(/^Login doctor$/);
+    expect(within(second).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'given');
     expect(within(second).getByTestId('agents.item.handle')).toHaveTextContent('#2');
     // no attention record yet (the hub derives one for every task): no word the client would have to guess
     expect(within(second).queryByTestId('agents.item.state')).toBeNull();
@@ -353,6 +382,8 @@ describe("a person's agents", () => {
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(2));
     fireEvent.click(within(personRow(t.me.id)).getByTestId('agents.person.toggle'));
     await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(1));
+    openDetail(agentRow(T1));
+    expect(within(agentRow(T1)).getByTestId('agents.item.toggle')).toBeInTheDocument();
     expect(within(agentRow(T1)).queryByTestId('agents.item.rename')).toBeNull();
     fireEvent.click(within(personRow(ANNA)).getByTestId('agents.person.toggle'));
     expect(await within(personRow(ANNA)).findByTestId('agents.empty')).toHaveTextContent('No open agent.');
@@ -420,51 +451,180 @@ describe('windows', () => {
     return observed;
   }
 
-  it('keep at most 50 people in the DOM, page from the hub and move by 25', async () => {
-    const t = await world();
-    const owners = Array.from(
-      { length: 120 },
-      (_, index) => `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
-    );
+  const owners = Array.from(
+    { length: 120 },
+    (_, index) => `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
+  );
+  /** The hub pages `count` people, 50 at a time. */
+  function paged(t: TaskWorld, count: number): void {
+    const all = owners.slice(0, count);
     t.client.on(`GET /v1/orgs/${t.org}/people/agents`, (_body, target) => {
       const after = new URLSearchParams(target.split('?')[1]).get('after');
-      const start = after === null ? 0 : owners.indexOf(after) + 1;
-      const page = owners.slice(start, start + 50);
+      const start = after === null ? 0 : all.indexOf(after) + 1;
+      const page = all.slice(start, start + 50);
       return {
-        people: page.map((owner) => person(owner)),
-        next_after: start + 50 < owners.length ? page.at(-1) : null,
+        people: page.map((owner, index) => person(owner, { agents: start + index })),
+        next_after: start + 50 < all.length ? page.at(-1) : null,
       };
     });
-    const observed = observe();
+  }
+  const shownOwners = () => screen.getAllByTestId('agents.person').map((node) => node.dataset.owner);
+
+  it('show the first ten people on the start page and "Show all {n}" once the hub delivered them all', async () => {
+    const t = await world();
+    paged(t, 12);
+    const router = mountHome(t);
+    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(10));
+    expect(shownOwners()).toEqual(owners.slice(0, 10));
+    expect(screen.getByTestId('agents.people')).toHaveAttribute('data-total', '12');
+    // a landing page: a plain list of at most ten rows, without a window, paging or a control of a windowed list
+    const list = screen.getByTestId('agents.people.list');
+    expect(list).toHaveAttribute('data-calm-list');
+    expect(list.parentElement).not.toHaveAttribute('data-list');
+    expect(screen.getAllByTestId('agents.person')[0]!.tagName).toBe('LI');
+    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
+    // the hub delivered every person: the link names their number (rule E-58: the plain number of its rows)
+    const all = screen.getByTestId('agents.people.overview.show-all');
+    expect(all).toHaveTextContent(/^Show all 12$/);
+    expect(all).toHaveAttribute('data-total', '12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/people`);
+    expect(screen.queryByTestId('agents.people.overview.remainder')).toBeNull();
+    // the sub-page: every person in the shell of a full list, with the way back to the start page by person
+    fireEvent.click(all);
+    expect(router.state.location.pathname).toBe(`/o/${t.org}/people`);
+    const page = await screen.findByTestId('home.people');
+    expect(page).toHaveAttribute('data-calm-page', 'full-list');
+    expect(within(page).getByTestId('home.people.title')).toHaveTextContent(/^People and their agents$/);
+    expect(within(page).getByTestId('home.people.back')).toHaveAttribute('href', `/o/${t.org}?by=person`);
+    expect(within(page).getByTestId('home.people.back')).toHaveTextContent('Home');
+    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(12));
+    expect(within(page).getByTestId('home.people.count')).toHaveTextContent('12 entries');
+    // the rows are the rows of the start page, in the shared windowed list
+    const rows = within(page).getByTestId('home.people.rows');
+    expect(rows.parentElement).toHaveAttribute('data-list', 'home.people');
+    expect(screen.getAllByTestId('agents.person')[0]!.tagName).toBe('DIV');
+    expect(screen.getAllByTestId('agents.person')[0]!.parentElement).toHaveAttribute('data-key', owners[0]);
+    expect(within(page).queryByTestId('home.people.rows.load-more')).toBeNull();
+    expect(within(page).queryByTestId('agents.people.overview')).toBeNull();
+  });
+
+  it('name no number of their own on the start page while the hub has a further page', async () => {
+    const t = await world();
+    paged(t, 120);
     mountHome(t);
-    const view = () => screen.getByTestId('agents.people');
-    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(50));
-    expect(view()).toHaveAttribute('data-total', '50');
-    expect(screen.getByTestId('agents.people.more')).toHaveTextContent('Load more people');
-    await act(async () =>
-      observed.callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver),
+    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(10));
+    expect(screen.getByTestId('agents.people')).toHaveAttribute('data-total', '50');
+    expect(screen.queryByTestId('agents.people.overview.show-all')).toBeNull();
+    const all = screen.getByTestId('agents.people.overview.remainder');
+    expect(all).toHaveTextContent(/^Show all people$/);
+    expect(all).toHaveAttribute('href', `/o/${t.org}/people`);
+  });
+
+  it('list every person on the sub-page: pages of the hub on request, the search by name and the order', async () => {
+    const t = await world((w) => [
+      person(ZOE, { agents: 7 }),
+      person(NOBODY, { agents: 1 }),
+      person(w.me.id, { agents: 3 }),
+      person(ANNA, { agents: 7 }),
+    ]);
+    const router = mountHome(t, '/people');
+    await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(4));
+    // the page's order: the user first, the others by name
+    expect(shownOwners()).toEqual([t.me.id, ANNA, NOBODY, ZOE]);
+    expect(within(personRow(t.me.id)).getByTestId('agents.person.name')).toHaveTextContent('You');
+    // the search by name stands in the fragment of the address (names are sealed), the order in the query
+    const search = screen.getByTestId('calm.filter.search');
+    expect(search).toHaveAccessibleName('Search name');
+    fireEvent.change(search, { target: { value: 'ann' } });
+    expect(shownOwners()).toEqual([ANNA]);
+    expect(router.state.location.hash).toBe('#q=ann');
+    expect(router.state.location.search).toBe('');
+    expect(screen.getByTestId('home.people.count')).toHaveTextContent('1 of 4 entries');
+    fireEvent.change(search, { target: { value: 'nobody like this' } });
+    expect(screen.getByTestId('home.people.none')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(shownOwners()).toHaveLength(4);
+    const sort = screen.getByTestId('home.people.sort');
+    expect(
+      within(sort)
+        .getAllByRole('option')
+        .map((node) => node.textContent),
+    ).toEqual(['You first, then by name', 'Most agents first']);
+    // the most open agents first (the hub's number), equal ones in the page's order
+    fireEvent.change(sort, { target: { value: 'agents' } });
+    expect(router.state.location.search).toBe('?sort=agents');
+    expect(shownOwners()).toEqual([ANNA, ZOE, t.me.id, NOBODY]);
+    fireEvent.change(sort, { target: { value: 'name' } });
+    expect(router.state.location.search).toBe('');
+    expect(shownOwners()).toEqual([t.me.id, ANNA, NOBODY, ZOE]);
+    // a row opens the person's agents, as on the start page
+    fireEvent.click(within(personRow(ANNA)).getByTestId('agents.person.toggle'));
+    expect(await within(personRow(ANNA)).findByTestId('agents.empty')).toBeInTheDocument();
+  });
+
+  it('page the people of the sub-page from the hub with "Load more" and report a failed read', async () => {
+    const t = await world();
+    paged(t, 120);
+    mountHome(t, '/people');
+    const control = (name: string) => screen.queryByTestId(`home.people.rows.${name}`);
+    const total = () => screen.getByTestId('home.people.rows').getAttribute('data-total');
+    await waitFor(() => expect(total()).toBe('50'));
+    expect(screen.getByTestId('home.people.count')).toHaveTextContent('50 entries');
+    // the window of the shared list first, then the next page of the hub – on request only
+    while (control('older') !== null) fireEvent.click(control('older')!);
+    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`)).toHaveLength(1);
+    expect(control('load-more')).toHaveTextContent('Load more');
+    fireEvent.click(control('load-more')!);
+    await waitFor(() => expect(total()).toBe('100'));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/people/agents`).at(-1)!.target).toContain(`after=${owners[49]}`);
+    // the next page fails: the loaded rows stay, the failure is said above the list with "Try again"
+    const pages = t.client.routes.get(`GET /v1/orgs/${t.org}/people/agents`)!;
+    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    while (control('older') !== null) fireEvent.click(control('older')!);
+    fireEvent.click(control('load-more')!);
+    expect(await screen.findByTestId('agents.people.error')).toBeInTheDocument();
+    expect(screen.getByTestId('home.people.intro')).toContainElement(screen.getByTestId('agents.people.error'));
+    expect(total()).toBe('100');
+    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, pages);
+    fireEvent.click(screen.getByTestId('agents.people.reload'));
+    await waitFor(() => expect(total()).toBe('120'));
+    expect(screen.queryByTestId('agents.people.error')).toBeNull();
+    expect(screen.queryByTestId('home.people.intro')).toBeNull();
+  });
+
+  it('wait on the sub-page for the verified log, say "Loading …" and that nobody has an open agent', async () => {
+    const t = await world();
+    let answer: (value: unknown) => void = () => undefined;
+    t.client.on(`GET /v1/orgs/${t.org}/people/agents`, () => new Promise((resolve) => (answer = resolve)));
+    const log = t.world.log!;
+    t.store.update('orgs', (orgs) => ({
+      ...orgs,
+      byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
+    }));
+    mountHome(t, '/people');
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    expect(screen.queryByTestId('home.people')).toBeNull();
+    // the verified log alone is not enough: the user must be known as well
+    act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
+    act(() => setLog(t.store, t.org, log));
+    expect(screen.getByTestId('home.loading')).toBeInTheDocument();
+    act(() => t.store.update('me', (me) => ({ ...me, userId: t.me.id })));
+    // until the first page is read the page says so instead of counting people it does not know
+    expect(await screen.findByTestId('agents.people.loading')).toHaveTextContent('Loading the people…');
+    expect(screen.queryByTestId('home.people.count')).toBeNull();
+    await act(async () => answer({ people: [], next_after: null }));
+    expect(await screen.findByTestId('agents.people.empty')).toHaveTextContent(
+      'Nobody has an open agent in the workgroups you can read.',
     );
-    await waitFor(() => expect(view()).toHaveAttribute('data-from', '25'));
-    expect(view()).toHaveAttribute('data-total', '100');
-    expect(screen.getAllByTestId('agents.person')).toHaveLength(50);
-    expect(screen.getByTestId('agents.people.more')).toHaveTextContent('Show later people');
-    await act(async () =>
-      observed.callback!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver),
-    );
-    fireEvent.click(screen.getByTestId('agents.people.more'));
-    await waitFor(() => expect(view()).toHaveAttribute('data-from', '50'));
-    fireEvent.click(screen.getByTestId('agents.people.more'));
-    await waitFor(() => expect(view()).toHaveAttribute('data-total', '120'));
-    await waitFor(() => expect(view()).toHaveAttribute('data-from', '70'));
-    expect(screen.queryByTestId('agents.people.more')).toBeNull();
-    fireEvent.click(screen.getByTestId('agents.people.earlier'));
-    expect(view()).toHaveAttribute('data-from', '45');
+    expect(screen.getByTestId('home.people.count')).toHaveTextContent('0 entries');
   });
 
   it("keep at most 50 of a person's agents in the DOM and page from the hub", async () => {
     const t = await world((w) => [person(w.me.id)]);
     const tasks = Array.from(
-      { length: 80 },
+      { length: 120 },
       (_, index) => `0190f000-0000-7000-8000-${String(index).padStart(12, '0')}`,
     );
     t.client.on(`GET /v1/orgs/${t.org}/main-agents`, (_body, target) => {
@@ -485,14 +645,26 @@ describe('windows', () => {
     await act(async () =>
       observed.callback!([{ isIntersecting: true } as IntersectionObserverEntry], {} as IntersectionObserver),
     );
-    await waitFor(() => expect(list()).toHaveAttribute('data-total', '80'));
+    await waitFor(() => expect(list()).toHaveAttribute('data-total', '100'));
     await waitFor(() => expect(list()).toHaveAttribute('data-from', '25'));
     expect(screen.getAllByTestId('agents.item')).toHaveLength(50);
+    expect(screen.getByTestId('agents.more')).toHaveTextContent('Show later agents');
+    // the end of the list out of view again: nothing moves by itself
+    await act(async () =>
+      observed.callback!([{ isIntersecting: false } as IntersectionObserverEntry], {} as IntersectionObserver),
+    );
+    expect(list()).toHaveAttribute('data-from', '25');
+    // enough agents loaded: the window moves without a request
+    const requests = t.client.of(`GET /v1/orgs/${t.org}/main-agents`).length;
     fireEvent.click(screen.getByTestId('agents.more'));
-    await waitFor(() => expect(list()).toHaveAttribute('data-from', '30'));
+    await waitFor(() => expect(list()).toHaveAttribute('data-from', '50'));
+    expect(t.client.of(`GET /v1/orgs/${t.org}/main-agents`)).toHaveLength(requests);
+    fireEvent.click(screen.getByTestId('agents.more'));
+    await waitFor(() => expect(list()).toHaveAttribute('data-total', '120'));
+    await waitFor(() => expect(list()).toHaveAttribute('data-from', '70'));
     expect(screen.queryByTestId('agents.more')).toBeNull();
     fireEvent.click(screen.getByTestId('agents.earlier'));
-    expect(list()).toHaveAttribute('data-from', '5');
+    expect(list()).toHaveAttribute('data-from', '45');
     expect(screen.getByTestId('agents.more')).toHaveTextContent('Show later agents');
     // the first agent of the moved window closes: the window stays at its place
     const first = screen.getAllByTestId('agents.item')[0]!.dataset.task!;
@@ -501,8 +673,8 @@ describe('windows', () => {
         taskRow(t, { task_id: first, state: 'closed', last_activity_at: '2026-11-21T13:00:00.000Z' }) as TaskRow,
       ]),
     );
-    expect(list()).toHaveAttribute('data-total', '79');
-    expect(list()).toHaveAttribute('data-from', '5');
+    expect(list()).toHaveAttribute('data-total', '119');
+    expect(list()).toHaveAttribute('data-from', '45');
     expect(screen.getAllByTestId('agents.item')[0]!.dataset.task).not.toBe(first);
     // the shown agents' titles are pulled once the window rests
     await waitFor(() =>

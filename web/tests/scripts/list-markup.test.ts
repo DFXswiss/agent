@@ -412,8 +412,9 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   'src/ui/screens/home/Overview.tsx': {
     count: 2,
     reason:
-      'the three tiles of the open tasks (closed list) and the other organisations of the user with tasks in the ' +
-      'shown tile (a handful); the two groupings are a ToggleGroup',
+      'the four situations behind "More situations" (closed list; the six of the summary are figures of the calm ' +
+      'overview) and the other organisations of the user with tasks in the shown tile (a handful, behind a ' +
+      'disclosure); the two groupings are a ToggleGroup',
   },
   'src/ui/screens/home/HomeScreen.tsx': {
     count: 1,
@@ -421,13 +422,15 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
   },
   'src/ui/screens/home/AttentionGroup.tsx': {
     count: 1,
-    reason: 'a group of the situation view renders its own window of at most WINDOW entries, paged by the hub (HOT-05)',
+    reason:
+      'the first ten entries of a situation on a landing page (ADR-796 C3, never more than OVERVIEW_LIMIT); the full ' +
+      'list of the sub-page is the shared WindowedList',
   },
   'src/ui/screens/home/people/PeopleView.tsx': {
     count: 2,
     reason:
-      'the person rows render their own window of at most WINDOW rows, paged by the hub (ADR-095 section 5, like ' +
-      'AttentionGroup), and the five counters of one person row (closed list)',
+      'the first ten person rows of the start page (ADR-796 C3, never more than OVERVIEW_LIMIT; the full list of the ' +
+      'sub-page is the shared WindowedList) and the five counters of one person row (closed list)',
   },
   'src/ui/screens/home/people/AgentList.tsx': {
     count: 1,
@@ -444,12 +447,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'the agents of one task, at most TREE_MAX shown and the rest counted (GET /v1/tasks/{task}: 100 sessions)',
   },
   'src/ui/screens/tasks/OverviewScreen.tsx': {
-    count: 5,
+    count: 2,
     reason:
-      'native <option>s of the dashboard filters: the four situations (closed list), the organizations of the user, ' +
-      'the readable workgroups and the orders (closed list) – the labels are a Picker (LabelFilter), the three modes ' +
-      'of the view switch a ToggleGroup –, and the active filters of the table in the list (at most one per column: ' +
-      'the twelve built-ins and the fields of one topic, at most 50)',
+      'native <option>s of the dashboard filters: the organizations of the user and the readable workgroups – the ' +
+      'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
+      'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
   },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
@@ -586,10 +588,11 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'and the cells of its columns (a closed list of its caller) and the rows',
   },
   'src/ui/calm/FilterBar.tsx': {
-    count: 3,
+    count: 4,
     reason:
       'the filters of one sub-page (a closed list of its caller): the visible selects (at most three) and those of ' +
-      'the sheet "More filters", the chips of the active ones, and the native <option>s of one filter',
+      'the sheet "More filters", the chips of the active ones (the same four lists as before: the chips are one ' +
+      'component per chip now, which the scan counts), and the native <option>s of one filter',
   },
   'src/ui/calm/FullListPage.tsx': {
     count: 1,

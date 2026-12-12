@@ -1,18 +1,21 @@
-// One entry of the situation view (06-web.md section 4.0): the row building block of the task lists (`TaskItem`:
-// title, workgroup, the signed owner, last activity) extended by the attention line – the card's one state
+// One entry of the situation view (06-web.md section 4.0), a calm line (ADR-796): the task's title once, as the link
+// to the task, and beside it the attention line – the card's one state
 // (`AgentStateLine`: "Agent is working", "Result ready – waiting for you", "Question for you", …, with the reason in
 // plain words only where it says more; a wait for model quota names when it continues, ADR-081 section 5), how long
-// the task is in that state (in the words of the state, the hub's `since_kind`), while an agent works the active
-// subagents – the next step (the hub's `next_action`, `Actions.tsx`, for users who may write in the workgroup), the task's linked pull requests with "Fix
-// conflicts" (`PullLine.tsx`, KOR-48), "Open task", and the agent tree on demand.
+// the task is in that state (in the words of the state, the hub's `since_kind`; a relative time, never milliseconds)
+// and, while an agent works, the active subagents. Everything else is the entry's detail, closed until it is asked for
+// (`TaskEntry`; its control reads "Next step" when the entry has one): the other columns of a task row (workgroup, the
+// signed owner, last activity, the ticket fields), the exact time, the next step (the hub's `next_action`,
+// `Actions.tsx`, for users who may write in the workgroup), the task's linked pull requests with "Fix
+// conflicts" (`PullLine.tsx`, KOR-48), and the agent tree on demand.
 //
 // A record whose task row is not known yet (a live frame of a new task) loads the row first; a task of a workgroup the
 // verified log does not let the user read is never shown (the hub does not send one; this is the second check).
 import { memo, useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
 import { ensureTask } from '../../../core/attention/load';
+import { exactTime, relativeTime } from '../../../core/calm/time';
 import { parseTime } from '../../../core/encoding/time';
-import { formatEventTime, localTimeZone } from '../../../core/i18n';
+import { localTimeZone } from '../../../core/i18n';
 import { type OrgState, WG } from '../../../core/log/state';
 import type { Directory } from '../../../core/tasks/directory';
 import { useStore } from '../../hooks/useStore';
@@ -33,9 +36,12 @@ export interface AttentionItemProps {
   readonly userId: string;
   readonly directory: Directory;
   readonly now: number;
+  /** The entry's element: an item of a list of its own (the default), or the content of a row the shared windowed
+   *  list renders (`div`). */
+  readonly as?: 'li' | 'div';
 }
 
-function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
+function Item({ org, id, state, userId, directory, now, as: Tag = 'li' }: AttentionItemProps) {
   const { app } = useAppEnv();
   const { t, locale } = useI18n();
   const row = useStore((store) => store.attention.rows[id]!, app.store);
@@ -49,52 +55,61 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
   }, [app, id, task]);
   if (task === undefined)
     return (
-      <li
+      <Tag
         className="border-b border-gray-100 px-2 py-3 text-sm text-gray-600"
         data-testid="attention.item"
         data-task={id}
         data-loading="true"
       >
         {t('attention.task.loading')}
-      </li>
+      </Tag>
     );
   if (!state.canRead(userId, WG, task.wg_id)) return null;
   const since = parseTime(row.since);
   const action = row.next_action;
   const writer = state.canWriteWg(userId, task.wg_id);
   const assign = state.isAdmin(userId) || (state.private && writer);
-  const target = `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(id)}`;
+  const zone = { locale, timeZone: localTimeZone() };
+  const next = writer && action !== null;
   return (
     <TaskEntry
+      as={Tag}
       org={org}
       row={task}
       directory={directory}
       now={now}
       workgroup={directory.workgroups.get(task.wg_id) ?? t('tasks.wg.unnamed')}
       testId="attention.item"
-    >
-      <div className="flex flex-col gap-1 px-2 pb-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:gap-x-3">
-        <AgentStateLine
-          attention={row}
-          now={now}
-          testId="attention.item"
-          person={row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined}
-        />
-        <span className="text-gray-700" data-testid="attention.item.since">
-          {row.since_kind === 'done' || row.since_kind === 'none'
-            ? t(`attention.since.${row.since_kind}`, {
-                time: formatEventTime(since, { locale, timeZone: localTimeZone(), now }),
-              })
-            : t(`attention.since.${row.since_kind}`, { duration: durationLabel(locale, now - since) })}
-        </span>
-        {agent === 'working' && row.subagents_total > 0 && (
-          <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>
-            {t('attention.subagents', { active: row.subagents_active, total: row.subagents_total })}
+      openId="attention.open"
+      // the detail holds the next step of an entry that has one: its control says so
+      {...(next && { detail: t('attention.item.next') })}
+      summary={
+        <>
+          <AgentStateLine
+            attention={row}
+            now={now}
+            testId="attention.item"
+            person={row.reason === 'assigned' ? knownPersonName(t, directory, row.ref_id) : undefined}
+          />
+          {/* since when, for people (C7): a relative time or a duration, the exact local time in the detail */}
+          <span className="text-gray-700" data-testid="attention.item.since">
+            {row.since_kind === 'done' || row.since_kind === 'none'
+              ? t(`attention.since.${row.since_kind}`, { time: relativeTime(since, { ...zone, now }) })
+              : t(`attention.since.${row.since_kind}`, { duration: durationLabel(locale, now - since) })}
           </span>
-        )}
-      </div>
+          {agent === 'working' && row.subagents_total > 0 && (
+            <span className="text-gray-700" data-testid="attention.item.subagents" data-active={row.subagents_active}>
+              {t('attention.subagents', { active: row.subagents_active, total: row.subagents_total })}
+            </span>
+          )}
+        </>
+      }
+    >
+      <p className="px-2 text-sm text-gray-700" data-testid="attention.item.since.exact">
+        {t('attention.item.since', { time: exactTime(since, zone) })}
+      </p>
       <PullLine org={org} task={task} writer={writer} />
-      {writer && action !== null && (
+      {next && (
         <Actions
           key={row.seq}
           org={org}
@@ -106,13 +121,6 @@ function Item({ org, id, state, userId, directory, now }: AttentionItemProps) {
         />
       )}
       <div className="flex flex-wrap gap-2 px-2 pb-2">
-        <Link
-          className="flex min-h-11 items-center rounded border border-gray-300 px-4"
-          to={target}
-          data-testid="attention.open"
-        >
-          {t('attention.open')}
-        </Link>
         <button
           type="button"
           className="min-h-11 rounded px-3 text-blue-800 underline"
