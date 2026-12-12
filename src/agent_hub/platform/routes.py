@@ -39,7 +39,7 @@ from agent_hub import signals
 from agent_hub.agents import orchestrator
 from agent_hub.agents.keys import key_id_of as agent_key_id
 from agent_hub.agents.notify import account_change
-from agent_hub.auth.fields import B64u64
+from agent_hub.auth.fields import B64u64, Uuid7
 from agent_hub.db.pool import transaction
 from agent_hub.errors import HubError
 from agent_hub.events import paging
@@ -64,8 +64,6 @@ TIME_PATTERN = (
 )
 REASON_PATTERN = r"^[^\x00-\x1f\x7f]*[^\x00-\x20\x7f][^\x00-\x1f\x7f]*$"
 """One line with at least one character that is not a space (`common.json#/$defs/placement_pause_reason`)."""
-UUID_PATTERN = r"^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
-"""A UUIDv7 in lower case (`common.json#/$defs/uuid`)."""
 Q_SEQ_PATTERN = r"^(0|[1-9][0-9]{0,15})$"
 Q_LIMIT_LOG_PATTERN = r"^([1-9][0-9]{0,2}|1000)$"
 DEFAULT_LOG_LIMIT = 200
@@ -108,7 +106,7 @@ class RetireRequest(Closed):
     (`agent_hub.platform.retire`)."""
 
     reason: StrictStr = Field(min_length=1, max_length=pause.REASON_MAX, pattern=REASON_PATTERN)
-    confirm: StrictStr = Field(pattern=UUID_PATTERN)
+    confirm: Uuid7
 
 
 class LookupRequest(Closed):

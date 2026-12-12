@@ -479,7 +479,9 @@ Reused:
 
 - The right of the pause: `OPERATOR_ROLES` (`src/agent_hub/platform/pause.py:40`) checked with `is_admin`
   (`src/agent_hub/platform/fleet.py:84`); the route pattern of `put_device_pause`
-  (`src/agent_hub/platform/routes.py:267`) and the path ID `path_id` (`src/agent_hub/workgroups/routes.py:26`).
+  (`src/agent_hub/platform/routes.py:265`) and the path ID `path_id` (`src/agent_hub/workgroups/routes.py:26`).
+- The lower-case UUIDv7 of `common.json#/$defs/uuid`: `Uuid7` (`src/agent_hub/auth/fields.py:19`), the field type of
+  `confirm` (`src/agent_hub/platform/routes.py:109`).
 - The reason rule of the pause: `REASON_PATTERN` (`src/agent_hub/platform/routes.py:65`), `REASON_MAX`
   (`src/agent_hub/platform/pause.py:41`), `common.json#/$defs/placement_pause_reason`; in the CLI the pause's rule,
   now the function `reason_ok` (`src/agent_platform/devicepause.py:29`), which the pause and the retirement share.
@@ -497,7 +499,7 @@ Reused:
   (`src/agent_hub/sessions/prompts.py:559`).
 - The DFX revocation: `_REVOKE` (`src/agent_hub/models/dfx.py:67`), now run through `revoke` (`:98`), which `plan`
   uses as well; the issuer `issuer` (`:77`) and the hints of `keys_pass` (`src/agent_hub/models/jobs.py:28`).
-- The hint `decertified` (`src/agent_hub/platform/routes.py:144`, the decertification of the platform log) that ends a
+- The hint `decertified` (`src/agent_hub/platform/routes.py:142`, the decertification of the platform log) that ends a
   socket (`src/agent_hub/stream/ws.py:183`).
 - The scheduler re-run of the signal `device.pause`: `on_device` (`src/agent_hub/scheduler/signals.py:61`).
 - The org's removal: "Unpair" `unpairPlan` (`web/src/core/org/devices.ts:546`) and `agent-platform member remove`
@@ -519,8 +521,8 @@ Reused:
 
 Added, each because nothing does its job:
 
-- The route `POST /v1/platform/devices/{device}/retire`: `post_device_retire` (`src/agent_hub/platform/routes.py:285`)
-  with `RetireRequest` (`:106`), `UUID_PATTERN` (`:67`) and the `reconcile` hints of the revoked DFX keys (`:303`);
+- The route `POST /v1/platform/devices/{device}/retire`: `post_device_retire` (`src/agent_hub/platform/routes.py:283`)
+  with `RetireRequest` (`:104`) and the `reconcile` hints of the revoked DFX keys (`:301`);
   in `src/agent_hub/platform/retire.py`: `RETIRE`, `ONLINE` and `NOT_ELIGIBLE` (`:66`, `:67`, `:68`), `Retired`
   (`:74`), `owed` (`:82`), `_answer` (`:96`), `retire` (`:108`; the device row locked at `:125`, the requests failed at
   `:149`, the audit row at `:154` and the rows of the failed requests at `:176`) and `_key_hints` (`:183`) - no
