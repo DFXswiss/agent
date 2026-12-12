@@ -66,6 +66,13 @@ const VIEWS: Readonly<Record<string, string>> = {
   // a device once, as its card on the page "Devices", with its VMs below it (ADR-760); the monitoring page links there
   DeviceList: 'src/ui/screens/devices/DevicesScreen.tsx',
   DeviceCard: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // ADR-1006: the removals the admins of an organization owe for retired org devices, above the device list only
+  RetiredNotices: 'src/ui/screens/devices/DevicesScreen.tsx',
+  // ADR-1006 C9: the one place of the retirement is the page of one device of the platform overview, at its end, with
+  // its confirmation; the landing page of the overview shows what the retirement left owed, once, after it
+  RetireSection: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetireDialog: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
+  RetiredNotice: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
   TreeList: 'src/ui/screens/monitoring/UnassignedScreen.tsx',
   GithubRelease: 'src/ui/settings/sections/github/index.tsx',
   // the agent vault (ADR-904 S1e): an item with its metadata and actions, only in the section "Agent vault"
