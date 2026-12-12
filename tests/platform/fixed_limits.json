@@ -559,7 +559,8 @@
    "LIST_MAX": "page"
   },
   "src/agent_hub/me/routes.py": {
-   "MAX_HOLDERS": "time"
+   "MAX_HOLDERS": "time",
+   "PREFERENCES_MAX": "answer"
   },
   "src/agent_hub/monitoring/read.py": {
    "MAX_POINTS": "page",
@@ -735,6 +736,16 @@
   },
   "src/agent_hub/vnc/relay.py": {
    "RECORD_MAX": "size"
+  },
+  "src/agent_hub/watchers/mentions.py": {
+   "USERS_MAX": "answer"
+  },
+  "src/agent_hub/watchers/notification_kinds.py": {
+   "FIELDS_MAX": "answer"
+  },
+  "src/agent_hub/watchers/store.py": {
+   "LIST_MAX": "page",
+   "OPEN_MAX": "open"
   },
   "src/agent_hub/whiteboards/read.py": {
    "HISTORY_MAX": "page",
@@ -2248,6 +2259,7 @@
    "/$defs/creation_options/properties/pubKeyCredParams/maxItems": "answer",
    "/$defs/device_ref/properties/vms/maxItems": "answer",
    "/$defs/mailbox_use/properties/wgs/maxItems": "answer",
+   "/$defs/notification_detail/anyOf/18/properties/fields/maxItems": "answer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/default/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/large/anyOf/0/maximum": "integer",
    "/$defs/price_list_body/properties/runtime/properties/per_hour/properties/session/anyOf/0/maximum": "integer",
@@ -2473,12 +2485,23 @@
   "contracts/api/task-links.response.json": {
    "/properties/links/maxItems": "open"
   },
+  "contracts/api/task-mentions-post.request.json": {
+   "/properties/user_ids/maxItems": "answer"
+  },
+  "contracts/api/task-mentions-post.response.json": {
+   "/properties/mentioned/maxItems": "answer",
+   "/properties/skipped/maxItems": "answer"
+  },
   "contracts/api/task-operations.response.json": {
    "/properties/operations/maxItems": "answer"
   },
   "contracts/api/task-queue.response.json": {
    "/properties/prompts/maxItems": "answer",
    "/properties/withdrawals/maxItems": "answer"
+  },
+  "contracts/api/task-watchers.response.json": {
+   "/properties/total/maximum": "open",
+   "/properties/watchers/maxItems": "page"
   },
   "contracts/api/tasks-create.request.json": {
    "/properties/events/maxItems": "answer",
