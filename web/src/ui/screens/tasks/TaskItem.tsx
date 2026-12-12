@@ -66,6 +66,17 @@ export function durationLabel(locale: string, ms: number): string {
 }
 
 const ROW = 'flex min-h-11 flex-col gap-1 px-2 py-2 sm:flex-row sm:items-center sm:gap-3';
+/**
+ * A list row on a phone: a grid of two columns and two lines. The row's link spans all of it and takes its tracks
+ * (a subgrid): the title and the ticket fields use the full width, the other facts the first column of the second
+ * line, and the last activity - a control of its own, beside the link in the document, never inside it - stands in
+ * the second column of that line. So the time costs no width of the title (ADR-796 C2). From `sm` the row is the
+ * line of columns it was.
+ */
+const ROW_FRAME = 'grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 pr-2 sm:flex';
+const ROW_LINK =
+  'max-sm:col-span-2 max-sm:col-start-1 max-sm:row-span-2 max-sm:row-start-1 max-sm:grid max-sm:grid-cols-subgrid max-sm:grid-rows-subgrid';
+const ROW_ACTIVITY = 'shrink-0 max-sm:relative max-sm:col-start-2 max-sm:row-start-2';
 const OVERVIEW_CELL =
   'flex min-h-11 min-w-0 items-center gap-2 text-right before:mr-auto before:shrink-0 before:text-left before:text-xs before:font-normal before:text-gray-600 before:content-[attr(data-label)] md:block md:min-h-0 md:text-left md:before:content-none';
 
@@ -220,7 +231,7 @@ function Activity({ item }: { readonly item: TaskItemData }) {
   const { t } = useI18n();
   return (
     <span
-      className={`${item.overview === true ? OVERVIEW_CELL : 'shrink-0'} text-xs text-gray-600`}
+      className={`${item.overview === true ? OVERVIEW_CELL : ROW_ACTIVITY} text-xs text-gray-600`}
       data-label={item.overview === true ? t('tasks.column.activity') : undefined}
     >
       <TimeLabel at={parseTime(item.row.last_activity_at)} now={item.now} testId="tasks.row.activity" />
@@ -322,9 +333,9 @@ function Columns({
   }
   return (
     <>
-      <span className="flex min-w-0 flex-1 flex-col">{titleFacts}</span>
+      <span className="flex min-w-0 flex-1 flex-col max-sm:col-span-2">{titleFacts}</span>
       {/* on a phone the other facts share one wrapping line below the title; from `sm` they are the row's columns */}
-      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 sm:contents">
+      <span className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1 max-sm:col-start-1 sm:contents">
         {workgroup !== null && (
           <span
             className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
@@ -373,8 +384,8 @@ export function TaskItem({ item }: RowProps<TaskItemData>) {
         <Activity item={item} />
       </div>
     ) : (
-      <div className="flex min-w-0 items-center gap-x-3 pr-2">
-        <Link className={`${ROW} min-w-0 flex-1`} to={to}>
+      <div className={ROW_FRAME}>
+        <Link className={`${ROW} ${ROW_LINK} min-w-0 flex-1`} to={to}>
           <Columns item={item} link />
         </Link>
         <Activity item={item} />
