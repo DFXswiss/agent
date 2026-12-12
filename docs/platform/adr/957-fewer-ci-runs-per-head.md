@@ -111,9 +111,13 @@ the merge, before the next release pull request `staging` -> `main` can pass.
 ## Addendum: this repository's guard workflow is gone (ADR-871 phase 3)
 
 [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) phase 3 deletes `.github/workflows/a38-guard.yml` and
-`.github/workflows/a38-pr-event.yml` from this repository; the approval gate of agent.dfx.swiss judges A38 for it. Point
-2 above, the guard runs in the table and the guard sentences of the Consequences described that workflow and no longer
-apply here: no completed run of this repository starts a guard run, and a release pull request runs only
-`release source branch` on `pull_request`. Points 1, 3 and 4 stand unchanged. The consumer example
+`.github/workflows/a38-pr-event.yml` from this repository; the approval gate of agent.dfx.swiss judges A38 for it. The
+guard's rule in the Summary, point 2 above, the guard runs in the table and the guard sentences of the Consequences
+described that workflow and no longer apply here: no completed run of this repository starts a guard run, and on a
+release pull request `release source branch` is the only `pull_request` run that takes a runner. The first reason of
+"Why no gate becomes weaker" named the guard's lifecycle, which this repository no longer runs or pins; here the push
+run of the head's commit is read by branch protection, which matches the required check by its name on that commit,
+and by auto-merge, which reads the runs of the head's commit (`/actions/runs?head_sha=`). Points 1, 3 and 4 stand
+unchanged. The consumer example
 `examples/a38-guard.yml`, which the other repositories of the rule install, keeps taking the signal's `pull_request`
 run alone and has no `branches-ignore`; an adopter that wants point 2 adapts its own copy.
