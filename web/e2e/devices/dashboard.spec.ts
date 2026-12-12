@@ -9,19 +9,24 @@ import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
-/** Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. */
+/**
+ * Opens the dashboard from the menu: the bottom bar on a phone, else the main navigation. The entry "Tasks" is the
+ * calm landing page (ADR-796); its figure "All tasks" leads to the full list, which is the dashboard.
+ */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await page.getByTestId('tasks.summary.link.total').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
-/** Opens the card that owns the counters and the secondary task filters. */
+/** Opens the disclosure that owns the counters and the secondary task filters. */
 async function openMoreFilters(page: Page): Promise<void> {
   const more = page.getByTestId('tasks.filters.more');
-  await more.locator('summary').click();
-  await expect(more).toHaveAttribute('open', '');
+  await page.getByTestId('tasks.filters.more.toggle').click();
+  await expect(more).toHaveAttribute('data-open', 'true');
 }
 
 /** Captures a task without an agent on the dashboard (E-41). */
@@ -46,9 +51,14 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   // one click from Home
   await expect(page.getByTestId('home.dashboard')).toBeVisible();
   await page.getByTestId('home.dashboard').click();
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await expect(page.getByTestId('tasks.landing.title')).toBeVisible();
+  // "Capture task" of the landing page opens the capture form of the full list (`?capture=1`)
+  await page.getByTestId('tasks.landing.capture').click();
+  await expect(page).toHaveURL(/\/tasks\/all\?capture=1$/);
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
+  await expect(page.getByTestId('tasks.overview.title')).toHaveText('All tasks');
   // a refused capture says why (E-41): a field that is no GitHub login, then a hub that cannot be reached
-  await page.getByTestId('tickets.capture.open').click();
   const form = page.getByTestId('tickets.capture');
   await form.getByTestId('tickets.capture.title').fill('Not captured');
   await form.getByTestId('tickets.capture.github-org').fill('-bad');
@@ -132,9 +142,9 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   // most urgent first, and the title search
   await page.getByTestId('tasks.order').selectOption('urgency');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments', 'Write the docs', 'Weekly report']);
-  await page.getByTestId('tasks.search').fill('REPORT');
+  await page.getByTestId('tasks.bar.search').fill('REPORT');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
-  await page.getByTestId('tasks.search').fill('');
+  await page.getByTestId('tasks.bar.search').fill('');
   await page.getByTestId('tickets.filter.status').selectOption('todo');
   await expect(rows).toHaveCount(3);
 
@@ -148,7 +158,21 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await page.getByTestId('task.tabs.chat').click();
   await page.getByTestId('task.fields.status').selectOption('inProgress');
   await expect(page.getByTestId('task.fields.status')).toHaveValue('inProgress');
-  await openTasks(page);
+  // the landing page's summary counts the same (the hub's figures over both organizations); a figure leads to the
+  // full list with its filter set
+  const bottom = page.getByTestId('shell.bottom.tasks');
+  if (await bottom.isVisible()) await bottom.click();
+  else await openPage(page, 'tasks');
+  await expect(page.getByTestId('tasks.summary.link.total')).toHaveText('3');
+  await expect(page.getByTestId('tasks.summary.link.todo')).toHaveText('2');
+  await expect(page.getByTestId('tasks.summary.link.urgent')).toHaveText('1');
+  await expect(page.getByTestId('tasks.list').getByTestId('tasks.row')).toHaveCount(3);
+  await page.getByTestId('tasks.summary.link.inProgress').click();
+  await expect(page).toHaveURL(/\/tasks\/all\?status=inProgress$/);
+  await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
+  await expect(page.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'status');
+  await page.getByTestId('tasks.active-filters.item').click();
+  await expect(rows).toHaveCount(3);
   await openMoreFilters(page);
   await expect(count(page, 'status.inProgress')).toHaveAttribute('data-count', '1');
   await expect(count(page, 'status.todo')).toHaveAttribute('data-count', '2');

@@ -1,10 +1,24 @@
 // Task list of a workgroup (06-web.md section 5.1) against the real hub: newest first with decrypted titles, state,
 // owner and last activity; the state filter; endless scrolling over more than one page; a reader sees no composer;
 // an unknown workgroup is "not found".
+import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
+
+/**
+ * Opens "New task" of the start page unless the composer is shown: it stands open only while the organization has no
+ * task yet (ADR-796).
+ */
+async function openNewTask(page: Page): Promise<void> {
+  const composer = page.getByTestId('composer.prompt');
+  await expect(page.getByTestId('home.new')).toBeVisible();
+  await expect(async () => {
+    if (!(await composer.isVisible())) await page.getByTestId('home.new.toggle').click();
+    await expect(composer).toBeVisible({ timeout: 1000 });
+  }).toPass();
+}
 
 test('lists the tasks newest first with title, state, owner and activity, filters by state', async ({
   page,
@@ -15,14 +29,30 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   const session = await mainSession(first);
   await walk(session.session_id, [...START_STEPS, 'working']);
   await page.getByTestId('shell.nav.home').click();
+  // the organization has a task now: the composer stands behind "New task"
+  await expect(page.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+  await openNewTask(page);
   await sendPrompt(page, 'Second question');
   await page.getByTestId('shell.nav.home').click();
-  // "Finished today" of the start page links the default workgroup's task list
+  // "Finished today" of the start page (behind "More situations") links the default workgroup's task list
+  await page.getByTestId('overview.more.toggle').click();
   await page.getByTestId('overview.count.done').click();
   await page.getByTestId('home.all-tasks').click();
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/[0-9a-f-]{36}$`));
-  await expect(page.getByTestId('tasks.title')).toHaveText('Privat Ada Lovelace');
+  const landing = page.url();
+  await expect(page.getByTestId('tasks.screen')).toBeVisible();
+  await expect(page.getByTestId('tasks.title')).toHaveText('Tasks of Privat Ada Lovelace');
+  // the summary of the hub's counters: both tasks
+  await expect(page.getByTestId('tasks.summary.figure.total')).toContainText('2');
+  // "New task" is one control that opens the composer and "Capture task" (`?new=1` names it in the address)
+  await expect(page.getByTestId('tasks.new')).toHaveAttribute('data-open', 'false');
+  await expect(page.getByTestId('composer')).toHaveCount(0);
+  await page.getByTestId('tasks.new.toggle').click();
+  await expect(page).toHaveURL(/\?new=1$/);
   await expect(page.getByTestId('composer')).toBeVisible();
+  await expect(page.getByTestId('tickets.capture.open')).toBeVisible();
+  await page.getByTestId('tasks.new.toggle').click();
+  await expect(page.getByTestId('composer')).toHaveCount(0);
   const rows = page.getByTestId('tasks.row');
   // newest activity first (KOR-32): the working session of the first task may still report activity after the second
   // task was created, so the rows are checked by their title, not by their place (the order has its own tests)
@@ -32,12 +62,36 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
-  await expect(secondRow.getByTestId('tasks.row.activity')).toHaveText(/^\d{2}:\d{2}:\d{2}\.\d{3}$/);
-  await page.getByTestId('tasks.filter').selectOption('working');
+  // the last activity is a relative time without milliseconds; the exact local time is the title of its cell
+  const activity = secondRow.getByTestId('tasks.row.activity');
+  await expect(activity).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(activity).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(activity.locator('xpath=..')).toHaveAttribute('title', /: \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
+  // the title stands once in a row: the agent's automatic name is not repeated beside its handle
+  await expect(secondRow.getByTestId('tasks.row.title')).toHaveText('Second question');
+  await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveText('');
+  await expect(secondRow.getByTestId('tasks.row.agent.handle')).not.toHaveText('');
+  // ten tasks or fewer: the landing page shows them all and offers no "Show all"
+  await expect(page.getByTestId('tasks.summary.show-all')).toHaveCount(0);
+  // the full list of the workgroup (a link of its own: a reload unlocks again) holds the filters
+  await page.goto(`${new URL(landing).pathname}/all`);
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.all')).toBeVisible();
+  await expect(page.getByTestId('tasks.all.title')).toHaveText('All tasks of Privat Ada Lovelace');
+  await expect(rows).toHaveCount(2);
+  const state = page.locator('[data-testid="tasks.bar.select"][data-key="state"]');
+  await state.selectOption('working');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['First question']);
-  await page.getByTestId('tasks.filter').selectOption('closed');
+  await state.selectOption('closed');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
-  await page.getByTestId('tasks.filter').selectOption('');
+  // "Reset" of the bar clears the state filter
+  await page.getByTestId('tasks.bar.reset').click();
+  await expect(state).toHaveValue('');
+  await expect(rows).toHaveCount(2);
+  // back to the landing page of the workgroup
+  await page.getByTestId('tasks.all.back').click();
+  await expect(page).toHaveURL(landing);
+  await expect(page.getByTestId('tasks.screen')).toBeVisible();
   await secondRow.getByRole('link').click();
   await expect(page.getByTestId('task.title')).toHaveText('Second question');
 });
@@ -56,6 +110,16 @@ test('loads the next page when the end of the list becomes visible', async ({ pa
   await page.goto(`/o/${user.org}/w/${wg}`);
   await page.getByTestId('login.submit').click();
   const rows = page.getByTestId('tasks.row');
+  // the landing page: the ten tasks with the newest activity, no paging, and the way to all of them with the hub's
+  // number
+  await expect(rows).toHaveCount(10);
+  await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Task 55');
+  await expect(page.getByTestId('tasks.more')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.summary.show-all')).toHaveAttribute('data-total', '56');
+  await expect(page.getByTestId('tasks.summary.show-all')).toHaveText('Show all 56');
+  await page.getByTestId('tasks.summary.show-all').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}/w/${wg}/all$`));
+  await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(rows).toHaveCount(50);
   await expect(rows.first().getByTestId('tasks.row.title')).toHaveText('Task 55');
   // no infinite scroll (ADR-086 section 1): the next page loads on "Load more"
@@ -74,8 +138,11 @@ test('a reader of a workgroup sees its tasks but no composer; an unknown workgro
   const readOnly = await api.createWorkgroup(user.org, 'Readers', 'read');
   await page.goto(`/o/${user.org}/w/${readOnly}`);
   await page.getByTestId('login.submit').click();
-  await expect(page.getByTestId('tasks.title')).toHaveText('Readers');
+  await expect(page.getByTestId('tasks.title')).toHaveText('Tasks of Readers');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
+  // no "New task" (the composer and "Capture task") and no "Optimize processes" for a reader
+  await expect(page.getByTestId('tasks.new')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.analysis')).toHaveCount(0);
   await expect(page.getByTestId('composer')).toHaveCount(0);
   await page.goto(`/o/${user.org}/w/0190f000-0000-7000-8000-000000000000`);
   await page.getByTestId('login.submit').click();

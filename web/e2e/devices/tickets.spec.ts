@@ -10,20 +10,26 @@ import { layoutProblems } from '../helpers/layout-checks.ts';
 import { freshUser } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
-/** Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. */
+/**
+ * Opens the overview the way a user does: the bottom bar on a phone, else the main navigation. "Tasks" is the calm
+ * landing page (ADR-796); its figure "All tasks" leads to the full list with the capture form and every filter.
+ */
 async function openTasks(page: Page): Promise<void> {
   const bottom = page.getByTestId('shell.bottom.tasks');
   if (await bottom.isVisible()) await bottom.click();
   else await openPage(page, 'tasks');
+  await expect(page.getByTestId('tasks.landing')).toBeVisible();
+  await page.getByTestId('tasks.summary.link.total').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
 }
 
-/** Opens the card that owns the secondary task filters. */
+/** Opens the disclosure "More filters" that owns the secondary task filters, unless it is open. */
 async function openMoreFilters(page: Page): Promise<void> {
   const more = page.getByTestId('tasks.filters.more');
-  if ((await more.count()) === 0 || (await more.getAttribute('open')) !== null) return;
-  await more.locator('summary').click();
-  await expect(more).toHaveAttribute('open', '');
+  await expect(more).toBeVisible();
+  if ((await more.getAttribute('data-open')) === 'true') return;
+  await page.getByTestId('tasks.filters.more.toggle').click();
+  await expect(more).toHaveAttribute('data-open', 'true');
 }
 
 /** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
@@ -128,7 +134,15 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tickets.filter.github-org').fill('');
   await page.getByTestId('tickets.filter.github-repo').fill('acme/web');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
-  await page.getByTestId('tasks.filter.reset').click();
+  // the filters behind "More filters" that are set are chips above the list; "Reset" clears them all
+  await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(2);
+  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="status"]')).toContainText('To do');
+  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="githubRepo"]')).toContainText(
+    'acme/web',
+  );
+  await page.getByTestId('tasks.active-filters.reset').click();
+  await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(0);
+  await expect(page.getByTestId('tickets.filter.github-repo')).toHaveValue('');
   await expect(rows).toHaveCount(2);
 
   // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
@@ -190,12 +204,33 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.goto(`/o/${user.org}/w/${wg}`);
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.screen')).toBeVisible();
+  // "New task" of the workgroup's landing page holds the composer and "Capture task"
+  await page.getByTestId('tasks.new.toggle').click();
+  await expect(page.getByTestId('composer.prompt')).toBeVisible();
   await capture(page, { title: 'Write the release notes', topic: 'Billing' });
   const listRows = page.getByTestId('tasks.row');
   await expect(listRows.filter({ hasText: 'Write the release notes' }).getByTestId('tasks.row.topic')).toHaveText(
     'Topic: Billing',
   );
-  await openMoreFilters(page);
-  await page.getByTestId('tickets.filter.status').selectOption('completed');
+  // the summary of the workgroup: the hub's counters per ticket status
+  await expect(page.getByTestId('tasks.summary.figure.total')).toContainText('3');
+  await expect(page.getByTestId('tasks.summary.figure.completed')).toContainText('1');
+  // the workgroup's full list filters by the ticket status in its bar, the other ticket filters behind "More filters"
+  await page.goto(`/o/${user.org}/w/${wg}/all`);
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('tasks.all')).toBeVisible();
+  await expect(listRows).toHaveCount(3);
+  await page.locator('[data-testid="tasks.bar.select"][data-key="status"]').selectOption('completed');
   await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices of October']);
+  await page.getByTestId('tasks.bar.reset').click();
+  await expect(listRows).toHaveCount(3);
+  await openMoreFilters(page);
+  await expect(page.getByTestId('tickets.filter.status')).toHaveCount(0);
+  await page.getByTestId('tickets.filter.urgency').selectOption('low');
+  await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
+  const chip = page.locator('[data-testid="tasks.active-filters.item"][data-key="urgency"]');
+  await expect(chip).toContainText('Low');
+  await chip.click();
+  await expect(listRows).toHaveCount(3);
+  expect(await layoutProblems(page)).toEqual([]);
 });

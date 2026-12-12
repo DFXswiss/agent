@@ -65,8 +65,14 @@ test('one click from Home groups the open tasks by responsible person with the h
   // one click from Home: grouped by person, only the open tasks
   await openPage(page, 'home');
   await page.getByTestId('home.dashboard.people').click();
-  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/tasks\\?group=person$`));
+  // the link names the full list of the tasks (the landing page of "Tasks" shows no grouping, ADR-796)
+  await expect(page).toHaveURL(new RegExp(`/o/${ada.org}/tasks/all\\?group=person$`));
+  await expect(page.getByTestId('tasks.overview')).toBeVisible();
   await expect(page.getByTestId('tasks.group.by')).toHaveValue('person');
+  // "Only open tasks" is set: named as a chip above the list, its control stands behind "More filters"
+  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="open"]')).toBeVisible();
+  await page.getByTestId('tasks.filters.more.toggle').click();
+  await expect(page.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'true');
   await expect(page.getByTestId('tasks.filter.open')).toBeChecked();
   // the hub's figures: every open task of Ada (the captured ones and the agent task), Bob's one; the agent works now
   const adas = header(page, adaUser.userId);
@@ -90,20 +96,22 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   // a filter of the browser narrows the rows, never the hub's figures, and the page says so; a person without a
   // passing row is no group then
-  await page.getByTestId('tasks.filter.mine').check();
+  const mine = page.locator('[data-testid="tasks.bar.select"][data-key="mine"]');
+  await mine.selectOption('1');
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
-  await page.getByTestId('tasks.filter.mine').uncheck();
-  await page.getByTestId('tasks.search').fill('Captured idea 1');
+  await mine.selectOption('');
+  await page.getByTestId('tasks.bar.search').fill('Captured idea 1');
   await expect(bobs).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
-  await page.getByTestId('tasks.search').fill('');
+  await page.getByTestId('tasks.bar.search').fill('');
   await expect(bobs).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toHaveCount(0);
   // no task here lacks a known opener: no alert (the hub refuses a task.meta of an author it does not know)
   await expect(page.getByTestId('tasks.group.person.unresolved')).toHaveCount(0);
   // every task again: the completed one stands under its opener, the figures still count the open ones
   await page.getByTestId('tasks.filter.open').uncheck();
+  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="open"]')).toHaveCount(0);
   const adaSection = page.locator(`[data-testid="tasks.group.section"][data-group="${adaUser.userId}"]`);
   await expect(adaSection.getByTestId('tasks.row.title').filter({ hasText: 'Already done' })).toHaveCount(1, {
     timeout: 20_000,
