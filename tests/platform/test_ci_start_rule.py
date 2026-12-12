@@ -74,7 +74,10 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
     return str(canceller_job(workflows, target)["concurrency"]["group"])
 
 
-CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml"})
+RELEASE_GATE_FILE = "platform-release-gate.yml"
+"""A38 stage 3 (ADR-1065): the release gate of the release pull request staging -> main; it reads the runs and the
+records of the head through the API and posts the commit status `a38/release-gate`, which main's protection requires."""
+CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml", RELEASE_GATE_FILE})
 """Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
 (`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
 gate of agent.dfx.swiss judges A38 itself (ADR-871 section 7, phase 3), so a guard workflow added again starts on an
@@ -85,6 +88,7 @@ GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
 CONTROL_PINS = {
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
+    RELEASE_GATE_FILE: "PIN_GATE_JOBS",
 }
 """SHA-256 of the triggers and the jobs of each control workflow (`pin`): a new trigger, a new step, command, action,
 runner or job fails until the owner's rule covers it and the pin is updated here."""
@@ -104,6 +108,7 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
+    f"{WF}{RELEASE_GATE_FILE}": "PIN_GATE_FILE",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
 }
@@ -221,7 +226,15 @@ RELEASE_GATE = (
     "(github.head_ref == 'staging' && github.base_ref == 'main'))"
 )
 """The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
-RELEASE_GATED: dict[tuple[str, str], str] = {}
+RELEASE_GATE_CONDITION = (
+    "github.event_name == 'workflow_dispatch' || "
+    "(github.event.pull_request.head.repo.full_name == github.repository && "
+    "github.head_ref == 'staging' && github.base_ref == 'main')"
+)
+"""The exact job condition of the release gate: a person's dispatch, or the release pull request staging -> main of this
+repository. Any other pull request into main gets a skipped job, which posts no status, so the status main requires
+stays missing (fail closed)."""
+RELEASE_GATED: dict[tuple[str, str], str] = {(RELEASE_GATE_FILE, "gate"): RELEASE_GATE_CONDITION}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
 """Stated deviation: the refusal of a pull request into staging or main that is no release pull request runs on every
@@ -332,6 +345,10 @@ TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
     "platform-guest-linux.yml": {"workflow_call": {}, "workflow_dispatch": {}},
     "platform-pr-check.yml": LIGHT_TRIGGER_SET,
     "platform-release-source.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
+    RELEASE_GATE_FILE: {
+        "pull_request": {"branches": ["main"], "types": SIGNAL_TYPES},
+        "workflow_dispatch": {"inputs": ["pr"]},
+    },
     "platform-runner.yml": MANUAL_ONLY,
     "platform-static.yml": LIGHT_TRIGGER_SET,
     "platform-web-e2e.yml": MANUAL_ONLY,
@@ -540,7 +557,7 @@ def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
     return found
 
 
-RELEASE_WORKFLOWS = ("platform-release-source.yml",)
+RELEASE_WORKFLOWS = ("platform-release-source.yml", RELEASE_GATE_FILE)
 """Every workflow with a `pull_request` trigger for the release pull requests (the canceller's `closed` aside). The
 light workflows have none: a release pull request takes the result of its head's push run (ADR-957)."""
 RELEASE_COMMIT_RULE = (
@@ -1034,6 +1051,7 @@ PADDED_TARGETS: tuple[tuple[str, str | None], ...] = (
     (CANCEL_NOTHING, None),
     (GATE_FILE, "dispatch"),
     ("platform-release-source.yml", "source"),
+    (RELEASE_GATE_FILE, "gate"),
 )
 """Every pinned job condition (None: the one job of `ci-cancel-nothing.yml`)."""
 
@@ -1232,7 +1250,7 @@ def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
     required = (
         {f"{WF}{GATE_FILE}"}
         | {f"{WF}{name}" for name in CANCELLERS}
-        | {f"{WF}platform-release-source.yml"}
+        | {f"{WF}platform-release-source.yml", f"{WF}{RELEASE_GATE_FILE}"}
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
@@ -5169,6 +5187,7 @@ TOUCHED_WORKFLOWS = (
     f".github/workflows/{GATE_FILE}",
     *(f".github/workflows/{name}" for name in sorted(CANCELLERS)),
     ".github/workflows/platform-release-source.yml",
+    f".github/workflows/{RELEASE_GATE_FILE}",
     "examples/a38-guard.yml",
     "examples/a38-pr-event.yml",
 )

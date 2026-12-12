@@ -1,0 +1,244 @@
+# A38 stage 3 (docs/a38.md, "Test and review protocol"; ADR-1065): the release gate of the release pull request
+# staging -> main. Before every merge into main the exact head of that pull request has a green run of each light
+# check and of each heavy suite, a release review record and a Cloudflare security review record. This workflow judges
+# that and posts the result as the commit status `a38/release-gate` on the head; the branch protection of main requires
+# that status. Nothing else posts it: no other workflow of this repository may write statuses.
+#
+# It starts nothing. It reads the pull request, the workflow runs of the head and the comments through the API, checks
+# out nothing and runs no code of the pull request. The heavy suites stay manual (ADR-863, ADR-902): a person starts
+# each by hand on staging (Actions -> <suite> -> Run workflow, branch staging). Each suite runs as its own workflow
+# run, in its own concurrency group `<suite>-refs/heads/staging`; the gate calls none of them, so no two suites share
+# a group and none cancels another. A push to staging cancels them (ci-cancel.yml) and moves the head, which then needs
+# its own runs.
+#
+# When it runs: on the release pull request staging -> main (opened, reopened, synchronize, edited, ready for review),
+# and by hand for a pull request number (Actions -> platform-release-gate -> Run workflow, input pr) once the suites
+# ended and the records are posted. Every run first sets the status of the head it reads to `pending`, then to
+# `success` or `failure`; a run that breaks leaves `pending`, which blocks the merge (fail closed). The status belongs
+# to the commit, so a newer head starts without one: a missing required status blocks the merge as well. The job runs
+# only for the release pull request or a dispatch; a skipped job posts no status, so a pull request into main that is
+# no release pull request stays blocked (and `release source branch` fails it).
+#
+# Passed means, for the head SHA the run read: (1) the pull request is open, comes from staging of this repository
+# and targets main; (2) for each light workflow (platform-static, platform-pr-check) and each heavy suite (test,
+# platform-runner with platform-guest-linux, platform-web, platform-web-e2e) the newest run of the workflow file at
+# that head SHA completed with `success` and every job of its latest attempt ended `success` (a skipped job counts only
+# where the suite's own final job judges it: guest-linux of platform-runner, judged by `combine`); (3) the newest valid
+# record of each kind for that head says `pass`. A record is a comment on the pull request that holds exactly one
+# `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review"|"cloudflare-security-review","head":"<40-char sha>",
+# "result":"pass"|"fail"} -->` with exactly these keys, posted by a person with write, maintain or admin permission
+# (checked through the permission API) or by the platform App `dfx-agent[bot]`; the newest such record of a kind
+# decides, so a later `fail` withdraws an earlier `pass`. The platform checks of .agent/ci.json do not replace a heavy
+# suite here: they test a selection of the change and skip a change outside their paths, and there is no platform
+# check of the end-to-end suite.
+name: platform-release-gate
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, reopened, synchronize, edited, ready_for_review]
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: Pull request number of the release pull request staging -> main
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: read
+  issues: read
+  pull-requests: read
+  statuses: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    name: release gate
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+      github.head_ref == 'staging' && github.base_ref == 'main')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Judge stage 3 of the head and post the status a38/release-gate
+        shell: python3 -I {0}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number || inputs.pr }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          import json, os, re, subprocess, sys
+
+          CONTEXT = "a38/release-gate"
+          # Every light workflow and every heavy suite of the agent row of stage 3, with the jobs that may end skipped.
+          LIGHT = ("platform-static.yml", "platform-pr-check.yml")
+          HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
+          MAY_SKIP = {"platform-runner.yml": ("guest-linux",)}
+          KINDS = ("release-review", "cloudflare-security-review")
+          RESULTS = ("pass", "fail")
+          MARKER = "<!-- A38-RELEASE-RECORD:v1 "
+          RECORD = re.compile(r"<!-- A38-RELEASE-RECORD:v1 (\{[^\n]*?\}) -->")
+          SHA = re.compile(r"[0-9a-f]{40}")
+          WRITERS = {"write", "maintain", "admin"}
+          PLATFORM_APPS = {"dfx-agent[bot]"}
+
+
+          def gh(*args):
+              return subprocess.run(["gh", *args], check=True, capture_output=True, text=True).stdout
+
+
+          def api(path):
+              return json.loads(gh("api", path))
+
+
+          def lines(path, jq):
+              return [json.loads(line) for line in gh("api", "--paginate", path, "--jq", jq).splitlines() if line]
+
+
+          def post(repo, sha, state, description):
+              """The commit status of the head; GitHub keeps the newest status per context."""
+              gh(
+                  "api", "-X", "POST", f"repos/{repo}/statuses/{sha}",
+                  "-f", f"state={state}", "-f", f"context={CONTEXT}",
+                  "-f", f"description={description[:140]}", "-f", f"target_url={os.environ.get('RUN_URL', '')}",
+              )
+
+
+          def strict(pairs):
+              out = {}
+              for key, value in pairs:
+                  if key in out:
+                      raise ValueError(f"duplicate key {key}")
+                  out[key] = value
+              return out
+
+
+          def no_constant(name):
+              raise ValueError(f"non-finite number {name}")
+
+
+          def record(body):
+              """The record a comment holds as (kind, head, result), else None: exactly one marker, strict JSON with
+              exactly the keys kind, head and result and their allowed values."""
+              if not isinstance(body, str) or body.count(MARKER) != 1:
+                  return None
+              found = RECORD.findall(body)
+              if len(found) != 1:
+                  return None
+              try:
+                  data = json.loads(found[0], object_pairs_hook=strict, parse_constant=no_constant)
+              except ValueError:
+                  return None
+              if not isinstance(data, dict) or set(data) != {"kind", "head", "result"}:
+                  return None
+              kind, head, result = data["kind"], data["head"], data["result"]
+              if kind not in KINDS or result not in RESULTS or not isinstance(head, str) or not SHA.fullmatch(head):
+                  return None
+              return kind, head, result
+
+
+          def may_write(repo, comment, known):
+              """A person with write, maintain or admin permission, or the platform App; a poster who is no
+              collaborator (404) has none; any other read error fails the run (and leaves the status pending)."""
+              user = comment.get("user") or {}
+              login, kind = user.get("login"), user.get("type")
+              if kind == "Bot":
+                  return login in PLATFORM_APPS
+              if not isinstance(login, str) or not login:
+                  return False
+              if login not in known:
+                  try:
+                      answer = api(f"repos/{repo}/collaborators/{login}/permission")
+                  except subprocess.CalledProcessError as error:
+                      if "404" not in f"{error.stdout or ''}{error.stderr or ''}":
+                          raise
+                      answer = {}
+                  known[login] = answer.get("permission") in WRITERS
+              return known[login]
+
+
+          def suite_problem(repo, workflow, head):
+              """Why the newest run of `workflow` at `head` does not count, else None."""
+              runs = api(f"repos/{repo}/actions/workflows/{workflow}/runs?head_sha={head}&per_page=100")
+              runs = [run for run in runs.get("workflow_runs") or [] if run.get("head_sha") == head]
+              if not runs:
+                  return f"{workflow}: no run at {head[:12]}"
+              run = max(runs, key=lambda item: item["id"])
+              if run.get("status") != "completed":
+                  return f"{workflow}: run {run['id']} is {run.get('status')}"
+              if run.get("conclusion") != "success":
+                  return f"{workflow}: run {run['id']} ended {run.get('conclusion')}"
+              jobs = lines(f"repos/{repo}/actions/runs/{run['id']}/jobs?filter=latest&per_page=100", ".jobs[] | tojson")
+              if not jobs:
+                  return f"{workflow}: run {run['id']} has no job"
+              allowed = MAY_SKIP.get(workflow, ())
+              for job in jobs:
+                  name, conclusion = str(job.get("name") or ""), job.get("conclusion")
+                  if conclusion == "success":
+                      continue
+                  if conclusion == "skipped" and allowed and name.startswith(allowed):
+                      continue
+                  return f"{workflow}: job {name!r} of run {run['id']} ended {conclusion}"
+              return None
+
+
+          def judge(repo, number, pull):
+              """Every reason why stage 3 is not complete for the head of the pull request (empty: passed)."""
+              head = pull["head"]["sha"]
+              reasons = []
+              if (pull.get("base") or {}).get("ref") != "main":
+                  reasons.append(f"the base is {(pull.get('base') or {}).get('ref')}, not main")
+              if pull["head"].get("ref") != "staging" or (pull["head"].get("repo") or {}).get("full_name") != repo:
+                  reasons.append("the head is not staging of this repository")
+              for workflow in (*LIGHT, *HEAVY):
+                  problem = suite_problem(repo, workflow, head)
+                  if problem:
+                      reasons.append(problem)
+              newest, known = {}, {}
+              comments = lines(f"repos/{repo}/issues/{number}/comments?per_page=100", ".[] | tojson")
+              for comment in sorted(comments, key=lambda item: item["id"]):
+                  found = record(comment.get("body"))
+                  if found is None or found[1] != head:
+                      continue
+                  if not may_write(repo, comment, known):
+                      print(f"release gate: comment {comment['id']}: the poster has no write access; ignored")
+                      continue
+                  newest[found[0]] = (comment["id"], found[2])
+              for kind in KINDS:
+                  if kind not in newest:
+                      reasons.append(f"no {kind} record for {head[:12]}")
+                  elif newest[kind][1] != "pass":
+                      reasons.append(f"the {kind} record (comment {newest[kind][0]}) says {newest[kind][1]}")
+              return reasons
+
+
+          def main():
+              repo, number = os.environ["REPO"], os.environ.get("PR", "")
+              if not number.isdigit():
+                  print(f"release gate: {number!r} is no pull request number; nothing posted")
+                  sys.exit(1)
+              pull = api(f"repos/{repo}/pulls/{number}")
+              head = pull["head"]["sha"]
+              if pull.get("state") != "open":
+                  print(f"release gate: pull request {number} is not open; nothing posted")
+                  return
+              post(repo, head, "pending", "A38 stage 3: judging this head")
+              reasons = judge(repo, number, pull)
+              for reason in reasons:
+                  print(f"release gate: {reason}")
+              if reasons:
+                  post(repo, head, "failure", f"A38 stage 3 incomplete: {reasons[0]}")
+                  print(f"release gate: {head} failure ({len(reasons)} open)")
+              else:
+                  post(repo, head, "success", "A38 stage 3 complete: suites, release review, Cloudflare review")
+                  print(f"release gate: {head} success")
+
+
+          if __name__ == "__main__":
+              main()
