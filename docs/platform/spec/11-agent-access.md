@@ -574,6 +574,18 @@ the milestone holds under another link row is `invalid_argument` with `reason` `
 `milestone_ended` and `milestone_field` (with `field`). The state, its reasons and the figures are the hub's; the tool
 computes none.
 
+The commands of the watchers (ADR-906 §9, work package WM-16a, `agent_platform.watchers`; 03-api.md §4.6 and
+§4.9): `task watch` and `task unwatch` (the user watches a task or
+stops), `task watchers` (the watchers page by page with the hub's total; `--add USER` adds another person),
+`task mention` (names to the hub whom a text of the task mentions: `--text` sends the text as a prompt first, `--event`
+names a prompt or whiteboard entry the user wrote before) and `notifications settings` (the user's switch per
+notification kind of work management, `--set KEY=on|off`, sent with `PUT /v1/me/settings` beside the other settings as
+they are stored). The hub's refusals keep their code; three get a reason with a next step: `watcher_limit` (a task's
+200 open watches), `watcher_not_reader` (the person does not read the task) and `mention_event` (the event is no text
+of the task written by the user). In `task search` the list function `watchedBy(<person>)` - a person by name or
+ID, or `currentUser()` - selects after `IN` and `NOT IN` of `task` the tasks a person watches; the hub evaluates it,
+so a client part that holds it is `not_evaluable` (03-api.md §4.6).
+
 Codes (closed list in `agent_platform/errors.py`): `not_paired`, `agent_revoked`, `hub_unreachable`, `hub_refused`,
 `pairing_timeout`, `pairing_failed`, `claude_login_missing`, `claude_login_expired`, `claude_cli_missing`,
 `setup_token_failed`, `no_org`, `no_device`, `not_admin`, `invalid_argument`, `state_damaged`, `internal`, `no_write_access`, `not_inviter`,

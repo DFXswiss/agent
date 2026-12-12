@@ -1,6 +1,7 @@
 -- 20261212151830_milestones: milestones: dated goals of an organization decided by pull requests and checklist items (ADR-1049)
 -- requires: 20261212134333_host_bridge_history_polls
 -- requires: 20261211141501_monitor
+-- requires: 20261211180947_work_watchers
 -- requires: 20261210092540_row_history
 --
 -- ADR-1049 section 1 (02-data-model.md section 2.17). A milestone is a dated goal of an organization (optionally of one
@@ -124,10 +125,22 @@ CREATE TRIGGER milestone_transition_no_truncate BEFORE TRUNCATE ON hub.milestone
 ALTER TABLE hub.milestone_transition ENABLE ALWAYS TRIGGER milestone_transition_no_change;
 ALTER TABLE hub.milestone_transition ENABLE ALWAYS TRIGGER milestone_transition_no_truncate;
 
-ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
-ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (
-  'whiteboard.entry', 'task.idle', 'task.failed', 'task.attention', 'invite.accepted', 'rotation.required',
-  'agent.account_change', 'org.admitted', 'operator.request', 'device.needed', 'model.switched',
-  'prompt.waiting_for_device', 'support.release', 'support.access', 'support.people', 'subscription.attention', 'task.reply',
-  'skills.failed', 'monitor.alert', 'milestone.at_risk', 'milestone.overdue', 'milestone.reached'))
-  NOT VALID;
+-- `notification_kind_check` gains the three kinds of ADR-1049 section 4. As in 20261211180947_work_watchers, the list
+-- is read from the check in the database this runs on and the three are added to it, so a kind another migration
+-- admitted (whatever its ID) stays; NOT VALID as before: the existing rows are not scanned.
+DO $kinds$
+DECLARE
+  admitted text;
+BEGIN
+  SELECT string_agg(quote_literal(kind), ', ' ORDER BY kind) INTO STRICT admitted FROM (
+    SELECT named[1] AS kind
+      FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_.]+)''::text', 'g') AS named
+     WHERE c.conrelid = 'hub.notification'::regclass AND c.conname = 'notification_kind_check'
+    UNION
+    SELECT unnest(ARRAY['milestone.at_risk', 'milestone.overdue', 'milestone.reached'])
+  ) kinds;
+  ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
+  EXECUTE 'ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (' || admitted
+    || ')) NOT VALID';
+END
+$kinds$;

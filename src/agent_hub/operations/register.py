@@ -662,14 +662,16 @@ def register(
     online_seconds: int = DEFAULT_DEVICE_ONLINE_SECONDS,
     capacity_move: bool = False,
     handover: runs.Gate = runs.OFF,
-    features: Switches = OFF,
+    switches: Switches = OFF,
 ) -> Outcome:
     """Register and decide one operation in the caller's transaction (module docstring); `online_seconds` is the
     presence window of a central executor (routing, step 4); `capacity_move` is the gate
     of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): only with it on does a moving task refuse a registration, and may a child
     start on another device (`agent_hub.operations.children`); `handover` is the same gate with the scheduler's
     presence window, under which a `test.run` with `workspace_copy` may be handed to a device with room
-    (`agent_hub.handover.runs`); `features` the hub's switches (the types of a feature that is off are unknown, H3)."""
+    (`agent_hub.handover.runs`). `switches` are the hub's features: the types of a feature that is off are unknown (H3),
+    and with `work_management` on, the task an accepted `person.request` captures gets its watchers
+    (`agent_hub.tasks.requests.create`)."""
     request.check_form()
     requested_at = moment(request.requested_at)
     if requested_at > now + FUTURE_SKEW:
@@ -742,7 +744,7 @@ def register(
         parent=parent,
         now=now,
         subagent_limits=subagent_limits,
-        features=features,
+        features=switches,
     )
     duplicate_of = None if held is None else held.operation_id
     executor = _write_decision(
@@ -832,6 +834,7 @@ def register(
             owner=_asker(task),
             now=now,
             effects=outcome.effects,
+            switches=switches,
         )
         outcome.body["request_task_id"] = str(captured)
     _answer_milestone(
