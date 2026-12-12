@@ -532,12 +532,14 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     assert index(hub).list_queries[before:] == [{"limit": "200"}]
     index(hub).older_list = False
     path = f"/v1/workgroups/{wg}/pr-links"
+    # a hub that refuses `state` with a pointer is no older hub: nothing is read without it
     hub.hooks[("GET", path)] = lambda body, request: (
-        400,
-        {"error": "request_invalid", "detail": {"pointers": ["/state"]}},
+        (400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}})
+        if "state" in request.query
+        else (200, {"items": [], "next_cursor": None})
     )
     assert tool.run("pr", "list", "--wg", wg)[1]["hub_error"] == "request_invalid"
-    assert tool.run("pr", "list", "--wg", wg, "--all")[1]["hub_error"] == "request_invalid"
+    assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"] == []
 
 
 def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:

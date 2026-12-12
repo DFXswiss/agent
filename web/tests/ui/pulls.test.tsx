@@ -399,6 +399,11 @@ describe('row variants', () => {
     await waitFor(() => expect(marked(B, 'pulls.kept-failed')).toBe(true));
     expect(shown(B)).toEqual(['open', 'clean', 'platform']);
     expect(marked(C, 'pulls.kept-updating')).toBe(false);
+    // a device without GitHub: the kept state stays, with "Connect GitHub"
+    act(() => statuses(t, [[B, { status: 'failed', code: 'github_not_connected' }]]));
+    await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
+    expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
     // the device's answer replaces the kept state in the row, live
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
     await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));

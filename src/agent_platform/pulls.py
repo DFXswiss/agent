@@ -332,7 +332,7 @@ def _page(account: Account, wg: str, query: dict[str, Any]) -> dict[str, Any]:
 def _older_hub(error: PlatformError) -> bool:
     """A hub before PR-LIST-OPEN refuses the unknown query parameter `state` without a pointer (03-api.md section 1);
     the hub of PR-LIST-OPEN never refuses `state=open`."""
-    return error.fields.get("hub_error") == "request_invalid" and not error.fields.get("detail")
+    return error.fields.get("hub_error") == "request_invalid" and not error.detail
 
 
 def _pages(account: Account, wg: str, task: str | None, open_only: bool = False) -> Iterator[dict[str, Any]]:
