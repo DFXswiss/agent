@@ -21,9 +21,14 @@ ADR-477 answers "what did this one task consume" (`GET /v1/tasks/{task}/consumpt
 usage`). Nothing answers it for an organization over a period, per person or per cost type. Three facts of the stored
 data decide the design:
 
-1. The token counters (`usage_counter`, `usage_model_counter`) and the reservations (`reservation_counter`) are
-   **running totals per session without a time**: they say how much a session consumed, never when. A course per hour
-   or day, and a period of "the last 7 days" of a long session, cannot be read from them.
+1. The reservations (`reservation_counter`: vCPU, memory, disk, dedicated Mac) and the egress totals are **running
+   totals per session without a time**: they say how much a session consumed, never when. A course per hour or day,
+   and a period of "the last 7 days" of a long session, cannot be read from them. The token counters
+   (`usage_counter`, `usage_model_counter`) are such totals too; a timed record of the tokens and their value exists
+   only since `hub.token_usage` (hub migration `20261212095519_token_usage`, ADR-896 §8): per five-minute slot,
+   session, person, access kind and model, at the request time (`at`, never after the receive time), complete from
+   that migration on - its history before it holds only the requests a Claude subscription record served
+   (`hub.subscription_usage`), with `cost_micro_usd` 0 (Alternatives considered).
 2. The real charges (`hub.charge`) carry their time (`at`), organization, workgroup, task and session, and are indexed
    by `(org_id, at)`: they can be summed per period and bucket as they are.
 3. The person a task belongs to is stored: `task.assignee_id`, the author of the task's first `task.meta` event
@@ -259,6 +264,15 @@ Three decisions of the owner; the hub, the page and the tool are built as descri
 - **Sum the per-session counters at read time and place them at the session's start or end.** No new table, but a
   session that runs for days lands on one day, and "today" misses the consumption of sessions started yesterday. The
   owner asked for a real course; rejected.
+- **Read the token rows from `hub.token_usage` (ADR-896 §8) instead of booking them into `cost_hour`.** The same
+  `usage` item writes both, but `token_usage` serves a different job (the token use per hour of a workspace by person
+  and access kind) and does not fit this one: its slot is the request time clamped to the receive time only, while the
+  real token charge (`agent_hub.billing.outbox.book_tokens`) and `cost_hour` also clamp it to the session's start, so
+  only `cost_hour` puts the computed and the real costs of every request into the same hour; its history before its
+  migration holds only subscription-served requests, with no value (`cost_micro_usd` 0), whereas `cost_hour`
+  back-fills every session's complete token totals with their value (§4); and it holds no resources, so the
+  overview would read two tables of different grains (five minutes by person, hour by session with task and
+  workgroup) instead of one indexed query over `(org_id, hour)`. Kept: `cost_hour` books its own token rows.
 - **Use `metric_rollup` for vCPU and memory.** The rollups hold the measured use, not the reservation the equivalent
   prices, they are not per task beyond 7 hours and leave the live tables after 90 days.
 - **Sum in the browser from `task overview` pages.** Forbidden by CONTRIBUTING and E-58, and page-capped.

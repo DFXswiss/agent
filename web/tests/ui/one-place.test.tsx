@@ -295,7 +295,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the hosted orchestrator's page: the bottom bar, and the link of the section "Telegram" when linking needs it
   '/orchestrator': ['src/ui/responsive/BottomNav.tsx', 'src/ui/settings/sections/telegram/TelegramLink.tsx'],
   '/o/:org/devices': ['src/ui/screens/home/Actions.tsx', 'src/ui/screens/monitoring/MonitoringScreen.tsx'],
-  '/o/:org/billing': ['src/ui/shell/header/billing.tsx', 'src/ui/subscriptions/UsageOverview.tsx'],
+  '/o/:org/billing': [
+    'src/ui/shell/header/billing.tsx',
+    'src/ui/subscriptions/UsageOverview.tsx',
+    // the cost monitoring links an admin to the market prices of the span in the section "Credit and usage", their one
+    // place with its sources (ADR-1010, ADR-477 section 7)
+    'src/ui/screens/costs/parts.tsx',
+  ],
   // the notification skills.failed leads to the organization's skill source (ADR-433 section 6)
   '/o/:org/skills': ['src/ui/screens/notifications/useOpen.ts'],
   // the starts of the organization skills are the audit's session.skills rows (ADR-433 section 6)

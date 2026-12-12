@@ -328,6 +328,9 @@
   "src/agent_hub/billing/fx.py": {
    "MAX_RATE": "rate"
   },
+  "src/agent_hub/billing/outbox.py": {
+   "MAX_INTERVAL": "time"
+  },
   "src/agent_hub/billing/prices.py": {
    "MAX_FACTOR": "integer",
    "MAX_MODELS": "answer",
