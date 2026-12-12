@@ -406,7 +406,7 @@
 - risk: medium
 
 ### GU-21  Housekeeping thresholds of the guest journal and stagings
-- where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (766)
+- where: `src/agent_guest/journal.py` `Journal.prune` (353), `Journal.prune_pending` (361); `src/agent_guest/control.py` `ControlService._prune_loop` (363); `src/agent_guest/contexts.py` `prune` (773)
 - names: `agent_guest.journal:RETENTION_SECONDS`, `agent_guest.journal:PENDING_SECONDS`, `agent_guest.journal:Journal.prune_pending`, `agent_guest.control:PRUNE_SECONDS`, `agent_guest.contexts:STAGE_TTL_SECONDS`, `agent_guest.contexts:MAX_STAGE_BYTES`
 - kind: schedule, threshold
 - decides: acknowledged journal records leave after 24 h; a pending call unanswered for 1 h is expired (`pending_expired`, a later answer is refused `not_found`); a staged context unused for 6 h is deleted.
