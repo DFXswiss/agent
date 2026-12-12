@@ -473,6 +473,7 @@ agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
 agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
 agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
 # --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+# names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
@@ -534,10 +535,13 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
 # current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
-# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state|workflow_status|resolution:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
-#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation, and with work
+#   management workflow_status (a task's own status by name or ID; empty in the default status of its category,
+#   which is asked as status = todo AND workflow_status IS EMPTY), resolution (empty also for the built-in one) and
+#   status_changed (the time of the last status change)
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
 #   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)

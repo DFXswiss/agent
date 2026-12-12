@@ -6,7 +6,12 @@ The hub holds the structure in IDs and codes and enforces it; every name is seal
 (`workflow.profile` `{name, statuses, transitions}` with the workflow ID as `ref`, `resolution.profile` `{name}` with
 the resolution ID as `ref`; the newest verified event of a ref wins). The tool writes the structure to the hub and the
 names to the event, opens the names for its answers and judges nothing: which moves a task may take and why one is
-refused is the hub's answer.
+refused is the hub's answer. Names whose newest profile the reader cannot open are locked, never empty or older:
+every answer that carries names says so (`names_locked`), and `workflow save --workflow` does not overwrite them
+(`names_locked`); a profile that does not fit its contract is no profile.
+
+The query language reads the names of statuses and resolutions through `status_names` and `resolution_names` (the
+fields `workflow_status` and `resolution`, ADR-906 section 6; `agent_platform.tasksearch`).
 
 - **`workflow save`** takes the whole workflow as a JSON file: `{name, statuses: [{name, category, default?, id?,
   archived?, move_to?}], transitions: [{from, to, name?, conditions?, id?, archived?}]}`. A status is named in `from`,
@@ -42,6 +47,7 @@ from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, post_event, rows_of, seal, uuid_argument
 from agent_platform.hub import may_have_taken_effect, segment
 from agent_platform.orgs import find_org
+from agent_platform.queryplan import UUID_RE
 from agent_platform.reader import scope_events
 from agent_platform.sessions import task_row
 from agent_runner.crypto.ids import is_uuid7, uuid7
@@ -53,6 +59,8 @@ NAME_RE = re.compile("[^\r\n]{1,60}")
 DEFAULT = "default"
 NONE = "none"
 FILE_MAX = 1024 * 1024
+LIVE_WORKFLOWS = 50
+"""The live workflows of an organization at most (`agent_hub.workflows.store.LIVE_WORKFLOWS`)."""
 """The largest workflow file read (a workflow of the hub's bounds is far below)."""
 STATUS_KEYS = frozenset({"id", "name", "category", "default", "archived", "move_to"})
 TRANSITION_KEYS = frozenset({"id", "name", "from", "to", "conditions", "archived"})
@@ -79,17 +87,57 @@ def _path(org: str, *parts: str) -> str:
 # --- the sealed names ---
 
 
-def _newest(account: Account, org: str, kind: str) -> dict[str, dict[str, Any]]:
-    """Ref -> body of the newest verified event of `kind` in the organization's scope (scope order: the last wins);
-    an event that did not verify, is locked or has no name is skipped."""
+PROFILE_KEYS = {WORKFLOW_KIND: frozenset({"name", "statuses", "transitions"}), RESOLUTION_KIND: frozenset({"name"})}
+PROFILE_BOUNDS = {"statuses": 100, "transitions": 400}
+"""The keys of the two bodies and the most entries of their maps (`body_workflow_profile`, `body_resolution_profile`
+of `contracts/events/objects.json`)."""
+LOCKED: None = None
+"""What `_newest` holds for a ref whose newest profile the reader cannot open: its names are locked."""
+
+
+def _fits(kind: str, body: object) -> bool:
+    """Whether an opened body fits the contract of its kind: a member wrote it, and the hub cannot check a sealed
+    body, so one that does not fit is no profile."""
+    if not isinstance(body, dict) or not set(body) <= PROFILE_KEYS[kind] or not _is_name(body.get("name")):
+        return False
+    if kind == RESOLUTION_KIND:
+        return True
+    if "statuses" not in body:
+        return False
+    for key, bound in PROFILE_BOUNDS.items():
+        found = body.get(key, {})
+        if not isinstance(found, dict) or len(found) > bound:
+            return False
+        if not all(UUID_RE.fullmatch(ref) and _is_name(name) for ref, name in found.items()):
+            return False
+    return True
+
+
+def _is_name(value: object) -> bool:
+    return isinstance(value, str) and NAME_RE.fullmatch(value) is not None
+
+
+def _newest(account: Account, org: str, kind: str) -> dict[str, dict[str, Any] | None]:
+    """Ref -> body of the newest event of `kind` in the organization's scope (scope order: the last wins), or
+    `LOCKED` when that newest event is sealed under a key the reader does not hold: what it names is locked, never
+    an older name. An event that does not verify and a body that does not fit the contract of its kind are no
+    profile and are passed over (ADR-906 section 6, "What the reader cannot open is locked, never empty")."""
     ring = account.keys(org)
-    found: dict[str, dict[str, Any]] = {}
+    found: dict[str, dict[str, Any] | None] = {}
     for item in scope_events(account, org, {"kinds": kind}):
         opened = open_item(account, org, (ORG, org), item, ring=ring)
-        body = opened.get("body") if opened is not None else None
-        if opened is not None and isinstance(body, dict) and isinstance(body.get("name"), str):
-            found[str(opened["ref"])] = body
+        if opened is None:
+            continue
+        if opened.get("locked") is True:
+            found[str(opened["ref"])] = LOCKED
+        elif _fits(kind, opened.get("body")):
+            found[str(opened["ref"])] = dict(opened["body"])
     return found
+
+
+def _readable(names: Mapping[str, dict[str, Any] | None]) -> dict[str, str]:
+    """Ref -> name of the profiles the reader opened."""
+    return {ref: str(body["name"]) for ref, body in names.items() if body is not None}
 
 
 def _names(body: Mapping[str, Any] | None, key: str) -> dict[str, str]:
@@ -97,10 +145,17 @@ def _names(body: Mapping[str, Any] | None, key: str) -> dict[str, str]:
     return {ref: name for ref, name in found.items() if isinstance(name, str)} if isinstance(found, dict) else {}
 
 
-def _named(workflow: Mapping[str, Any], body: Mapping[str, Any] | None) -> dict[str, Any]:
-    """A workflow of the hub with the names of its newest profile (null where the profile names none)."""
+def _named(workflow: Mapping[str, Any], names: Mapping[str, dict[str, Any] | None]) -> dict[str, Any]:
+    """A workflow of the hub with the names of its newest profile (null where the profile names none) and
+    `names_locked`: true when that profile cannot be opened here, so every name is unknown, not missing."""
+    ref = str(workflow.get("workflow_id"))
+    body = names.get(ref)
     statuses, transitions = _names(body, "statuses"), _names(body, "transitions")
-    found = {**workflow, "name": body.get("name") if body is not None else None}
+    found = {
+        **workflow,
+        "name": body.get("name") if body is not None else None,
+        "names_locked": ref in names and body is LOCKED,
+    }
     if isinstance(workflow.get("statuses"), list):
         found["statuses"] = [{**row, "name": statuses.get(str(row.get("status_id")))} for row in workflow["statuses"]]
     if isinstance(workflow.get("transitions"), list):
@@ -126,13 +181,48 @@ def workflow_list(account: Account, org: str, archived: bool = False) -> dict[st
     query = "?archived=true" if archived else ""
     rows = rows_of(account.call("GET", _path(org, "workflows") + query), "workflows")
     names = _newest(account, org, WORKFLOW_KIND) if rows else {}
-    return {"org_id": org, "workflows": [_named(row, names.get(str(row.get("workflow_id")))) for row in rows]}
+    return {"org_id": org, "workflows": [_named(row, names) for row in rows]}
+
+
+def status_names(account: Account, org: str) -> dict[str, str]:
+    """Status ID -> name of every status a query can name by its name (`workflow_status`, ADR-906 section 6): the
+    stored statuses of the live workflows that are no default status of their category, with the names of the
+    newest profiles. A task in a default status holds no own status (its one stored form), so the name of a default
+    status names none: it is left out, and a query that names it is refused as naming nothing. A status whose name
+    the reader cannot open, and a status of an archived workflow, is named by its ID. At most `LIVE_WORKFLOWS`
+    workflows are read, one request each."""
+    rows = rows_of(account.call("GET", _path(org, "workflows")), "workflows")[:LIVE_WORKFLOWS]
+    if not rows:
+        return {}
+    names = _newest(account, org, WORKFLOW_KIND)
+    found: dict[str, str] = {}
+    for row in rows:
+        workflow = str(row.get("workflow_id"))
+        if not is_uuid7(workflow):
+            raise unverified("response_invalid")
+        statuses = _stored(account, org, workflow).get("statuses")
+        if not isinstance(statuses, list):
+            raise unverified("response_invalid")
+        named = _names(names.get(workflow), "statuses")
+        for status in statuses:
+            ref = status.get("status_id") if isinstance(status, dict) else None
+            if not isinstance(ref, str) or status.get("category_default") is not False:
+                continue
+            if ref in named:
+                found[ref] = named[ref]
+    return found
+
+
+def resolution_names(account: Account, org: str) -> dict[str, str]:
+    """Resolution ID -> name of every resolution of the organization whose name the reader opens (`resolution`,
+    ADR-906 section 6); the built-in resolution has no ID and is asked as the empty resolution of a completed task."""
+    return _readable(_newest(account, org, RESOLUTION_KIND))
 
 
 def workflow_show(account: Account, org: str, workflow: str) -> dict[str, Any]:
     """`workflow show`: one workflow with every stored status and transition and their names."""
     found = _stored(account, org, workflow)
-    return {"org_id": org, "workflow": _named(found, _newest(account, org, WORKFLOW_KIND).get(workflow))}
+    return {"org_id": org, "workflow": _named(found, _newest(account, org, WORKFLOW_KIND))}
 
 
 def read_spec(path: str) -> dict[str, Any]:
@@ -144,7 +234,7 @@ def read_spec(path: str) -> dict[str, Any]:
             raise invalid("file_invalid")
         data = json.loads(file.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError):
-        raise invalid("file_unreadable") from None
+        raise PlatformError("invalid_argument", reason="file_unreadable", file=path) from None
     except json.JSONDecodeError:
         raise invalid("file_invalid") from None
     if not isinstance(data, dict):
@@ -242,7 +332,11 @@ def workflow_save(account: Account, org: str, path: str, workflow: str | None = 
     stored = names = None
     if workflow is not None:
         stored = _stored(account, org, workflow)
-        names = _newest(account, org, WORKFLOW_KIND).get(workflow)
+        newest = _newest(account, org, WORKFLOW_KIND)
+        if workflow in newest and newest[workflow] is LOCKED:
+            # the names of the stored statuses and transitions cannot be read here: a new profile would drop them
+            raise invalid("names_locked")
+        names = newest.get(workflow)
     body, profile = plan(spec, stored, names)
     ref = workflow or uuid7()
     event = seal(account, org, (ORG, org), WORKFLOW_KIND, profile, ref=ref)
@@ -260,7 +354,7 @@ def workflow_save(account: Account, org: str, path: str, workflow: str | None = 
     except PlatformError as error:
         error.fields.setdefault("workflow_id", ref)
         raise
-    return {"org_id": org, "workflow": _named(found, profile)}
+    return {"org_id": org, "workflow": _named(found, {ref: profile})}
 
 
 def workflow_archive(account: Account, org: str, workflow: str, archived: bool = True) -> dict[str, Any]:
@@ -277,15 +371,21 @@ def workflow_archive(account: Account, org: str, workflow: str, archived: bool =
     found = answer.get("workflow")
     if not isinstance(found, dict) or found.get("workflow_id") != workflow:
         raise unverified("response_invalid")
-    return {"org_id": org, "workflow": _named(found, _newest(account, org, WORKFLOW_KIND).get(workflow))}
+    return {"org_id": org, "workflow": _named(found, _newest(account, org, WORKFLOW_KIND))}
 
 
 # --- resolutions ---
 
 
-def _resolution(row: Mapping[str, Any], names: Mapping[str, Mapping[str, Any]]) -> dict[str, Any]:
-    body = names.get(str(row.get("resolution_id")))
-    return {**row, "name": body.get("name") if body is not None else None}
+def _resolution(row: Mapping[str, Any], names: Mapping[str, dict[str, Any] | None]) -> dict[str, Any]:
+    """A resolution with the name of its newest profile and `names_locked` (`_named`)."""
+    ref = str(row.get("resolution_id"))
+    body = names.get(ref)
+    return {
+        **row,
+        "name": body.get("name") if body is not None else None,
+        "names_locked": ref in names and body is None,
+    }
 
 
 def resolution_list(account: Account, org: str, archived: bool = False) -> dict[str, Any]:
@@ -328,7 +428,9 @@ def resolution_save(
             error.fields.setdefault("resolution_id", ref)
             raise
     shown = {"resolution_id": ref} if row is None else row
-    names = {ref: {"name": text}} if text is not None else _newest(account, org, RESOLUTION_KIND)
+    names: dict[str, dict[str, Any] | None] = (
+        {ref: {"name": text}} if text is not None else _newest(account, org, RESOLUTION_KIND)
+    )
     return {"org_id": org, "resolution": _resolution(shown, names)}
 
 
@@ -390,7 +492,7 @@ def topic_workflow(
     path = _path(org, "topics", segment(uuid_argument(topic)))
     pairs = [item.partition("=") for item in mapping or []]
     if any(not old.strip() or not sep or not new.strip() for old, sep, new in pairs):
-        raise invalid("map_invalid")
+        raise invalid("status_map_invalid")
     resolved: dict[str, str] = {}
     if pairs:
         current = _topic_row(account.call("GET", f"{path}/work"), topic).get("workflow_id")
@@ -398,8 +500,8 @@ def topic_workflow(
         old_names = _names(names.get(str(current)), "statuses")
         new_names = _names(names.get(str(target)), "statuses")
         for old, _sep, new in pairs:
-            source = _status_ref(old.strip(), old_names, "map_invalid")
-            resolved[source] = _status_ref(new.strip(), new_names, "map_invalid")
+            source = _status_ref(old.strip(), old_names, "status_map_invalid")
+            resolved[source] = _status_ref(new.strip(), new_names, "status_map_invalid")
     answer = account.call("PUT", f"{path}/workflow", {"workflow_id": target, "mapping": resolved})
     return {"org_id": org, "topic": _topic_row(answer, topic)}
 
@@ -407,24 +509,28 @@ def topic_workflow(
 # --- the status of a task ---
 
 
-def _task_place(account: Account, task: str) -> tuple[str, dict[str, Any], dict[str, str]]:
-    """The task's organization, the hub's answer of its moves and the status names of the workflow of its topic."""
+def _task_place(account: Account, task: str) -> tuple[str, dict[str, Any], dict[str, str], bool]:
+    """The task's organization, the hub's answer of its moves, the status names of the workflow of its topic and
+    whether those names are locked for the reader (`_named`)."""
     row = task_row(account, uuid_argument(task))
     org = find_org(account, str(row["wg_id"]))
     moves = account.call("GET", f"/v1/tasks/{segment(task)}/transitions")
     if moves.get("task_id") != task:
         raise unverified("response_invalid")
     workflow = moves.get("workflow_id")
-    body = _newest(account, org, WORKFLOW_KIND).get(str(workflow)) if workflow is not None else None
-    return org, moves, _names(body, "statuses")
+    names = _newest(account, org, WORKFLOW_KIND) if workflow is not None else {}
+    locked = str(workflow) in names and names[str(workflow)] is LOCKED
+    return org, moves, _names(names.get(str(workflow)), "statuses"), locked
 
 
 def task_transitions(account: Account, task: str) -> dict[str, Any]:
     """`task transitions`: the moves the task may take now, as the hub answers them, with the names of the target
-    statuses (null under the built-in default workflow, whose statuses are the three categories)."""
-    _org, moves, names = _task_place(account, task)
+    statuses (null under the built-in default workflow, whose statuses are the three categories, and where the names
+    are locked: `names_locked`)."""
+    _org, moves, names, locked = _task_place(account, task)
     listed = [{**row, "name": names.get(str(row.get("to_status_id")))} for row in rows_of(moves, "transitions")]
-    return {**moves, "status_name": names.get(str(moves.get("status_id"))), "transitions": listed}
+    shown = {"status_name": names.get(str(moves.get("status_id"))), "names_locked": locked}
+    return {**moves, **shown, "transitions": listed}
 
 
 def refused_move(error: PlatformError) -> PlatformError:
@@ -443,12 +549,12 @@ def refused_move(error: PlatformError) -> PlatformError:
 def task_move(account: Account, task: str, to: str, resolution: str | None = None) -> dict[str, Any]:
     """`task move`: the task's status becomes `to`, a status of the workflow of its topic by name or ID;
     `--resolution` names a resolution by name or ID (`none`: the built-in one)."""
-    org, _moves, names = _task_place(account, task)
+    org, _moves, names, locked = _task_place(account, task)
     body: dict[str, Any] = {"status_id": _status_ref(to, names, "status_unknown")}
     if resolution == NONE:
         body["resolution_id"] = None
     elif resolution is not None:
-        found = {ref: str(row["name"]) for ref, row in _newest(account, org, RESOLUTION_KIND).items()}
+        found = _readable(_newest(account, org, RESOLUTION_KIND))
         body["resolution_id"] = _status_ref(resolution, found, "resolution_unknown")
     try:
         answer = account.call("PUT", f"/v1/tasks/{segment(task)}/fields", body)
@@ -458,7 +564,7 @@ def task_move(account: Account, task: str, to: str, resolution: str | None = Non
     if not isinstance(row, dict) or row.get("task_id") != task:
         raise unverified("response_invalid")
     shown = {key: row.get(key) for key in ("task_id", "status", "status_id", "resolution_id", "status_at", "state")}
-    return {**shown, "status_name": names.get(str(row.get("status_id")))}
+    return {**shown, "status_name": names.get(str(row.get("status_id"))), "names_locked": locked}
 
 
 # --- commands ---

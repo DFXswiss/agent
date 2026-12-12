@@ -115,7 +115,7 @@ def test_a_workflow_from_a_file_to_a_moved_task(real: RealHub, tmp_path: Path) -
     renamed = run_ok(
         tool, "resolution", "save", "--org", org, "--resolution", fixed["resolution_id"], "--name", "Solved"
     )
-    assert renamed["resolution"] == {"resolution_id": fixed["resolution_id"], "name": "Solved"}
+    assert renamed["resolution"] == {"resolution_id": fixed["resolution_id"], "name": "Solved", "names_locked": False}
     moved = run_ok(tool, "resolution", "save", "--org", org, "--resolution", wont["resolution_id"], "--position", "5")
     assert (moved["resolution"]["position"], moved["resolution"]["name"]) == (5, "Won't do")
     assert [row["name"] for row in run_ok(tool, "resolution", "list", "--org", org)["resolutions"]] == [
@@ -200,13 +200,13 @@ def test_a_workflow_from_a_file_to_a_moved_task(real: RealHub, tmp_path: Path) -
         _refused(ada, "topic", "workflow", "--org", org, "--topic", topic, "--workflow", "default", "--map", "Waiting")[
             "reason"
         ]
-        == "map_invalid"
+        == "status_map_invalid"
     )
     assert (
         _refused(
             ada, "topic", "workflow", "--org", org, "--topic", topic, "--workflow", "default", "--map", "Nowhere=Open"
         )["reason"]
-        == "map_invalid"
+        == "status_map_invalid"
     )
     other = run_ok(tool, "workflow", "save", "--org", org, "--file", _file(tmp_path, {**SPEC, "name": "Other"}))
     target = str(other["workflow"]["workflow_id"])
@@ -233,6 +233,78 @@ def test_a_workflow_from_a_file_to_a_moved_task(real: RealHub, tmp_path: Path) -
     assert len(run_ok(tool, "workflow", "list", "--org", org, "--archived")["workflows"]) == 2
     restored = run_ok(tool, "workflow", "unarchive", "--org", org, "--workflow", flow)["workflow"]
     assert restored["archived_at"] is None
+
+
+def _search(ada: Person, org: str, query: str, *more: str) -> dict[str, Any]:
+    return run_ok(ada.tool, "task", "search", "--org", org, "--query", query, *more)
+
+
+def _found(answer: dict[str, Any]) -> list[str]:
+    return [str(row["task_id"]) for row in answer["tasks"]]
+
+
+def test_a_search_names_statuses_and_resolutions_by_their_names(
+    real: RealHub, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The query fields of this package (ADR-906 sections 1 and 6) through `task search` and the real hub: a status
+    and a resolution named by their sealed names, the own status of a task in a default status empty, the time of the
+    last status change, a count per own status - and the names of statuses and resolutions read only for a query
+    that names one of them."""
+    ada, org, wg = setup(real)
+    tool = ada.tool
+    saved = run_ok(tool, "workflow", "save", "--org", org, "--file", _file(tmp_path, SPEC))["workflow"]
+    ids = {row["name"]: row["status_id"] for row in saved["statuses"]}
+    topic = str(run_ok(tool, "topic", "create", "--org", org, "--name", "Security")["topic_id"])
+    run_ok(tool, "topic", "workflow", "--org", org, "--topic", topic, "--workflow", str(saved["workflow_id"]))
+    fixed = run_ok(tool, "resolution", "save", "--org", org, "--name", "Fixed")["resolution"]["resolution_id"]
+    reviewed, parked, loose = (
+        str(run_ok(tool, "task", "capture", "--wg", wg, "--title", title, *more)["task_id"])
+        for title, more in (("Review", ("--topic", topic)), ("Parked", ("--topic", topic)), ("Loose", ()))
+    )
+    run_ok(tool, "task", "edit", "--task", reviewed, "--assignee", "me")
+    run_ok(tool, "task", "move", "--task", reviewed, "--to", "In review")
+
+    in_review = _search(ada, org, 'workflow_status = "in review"')
+    assert _found(in_review) == [reviewed]
+    assert in_review["plan"]["hub"] == {"where": {"field": "workflow_status", "op": "=", "value": ids["In review"]}}
+    assert in_review["count"] == {"source": "hub", "total": 1}
+    # a task in a default status holds no own status: the default status is asked by its category
+    assert sorted(_found(_search(ada, org, "status = todo AND workflow_status IS EMPTY"))) == sorted([parked, loose])
+    code, document = tool.run("task", "search", "--org", org, "--query", "workflow_status = Open")
+    assert (code, document["reason"], document["problem"], document["field"]) == (
+        1,
+        "query_invalid",
+        "value_unknown",
+        "workflow_status",
+    )
+    grouped = _search(ada, org, "topic = Security", "--group-by", "workflow_status")
+    assert grouped["count"]["groups"]["values"] == [
+        {"value": None, "count": 1},
+        {"value": ids["In review"], "count": 1},
+    ] or grouped["count"]["groups"]["values"] == [
+        {"value": ids["In review"], "count": 1},
+        {"value": None, "count": 1},
+    ]
+    # a resolution by its name, and the client part over the rows reads the same columns
+    run_ok(tool, "task", "move", "--task", reviewed, "--to", "Done", "--resolution", "Fixed")
+    assert _found(_search(ada, org, "resolution = fixed")) == [reviewed]
+    assert _found(_search(ada, org, f"resolution IN ({fixed}) OR title ~ zzz")) == [reviewed]
+    assert _found(_search(ada, org, "status = completed AND resolution IS NOT EMPTY")) == [reviewed]
+    assert set(_found(_search(ada, org, "status_changed >= startOfDay(-1d)"))) == {reviewed, parked, loose}
+    assert _found(_search(ada, org, "status_changed > now()")) == []
+    ordered = _search(ada, org, "ORDER BY status_changed DESC")
+    assert _found(ordered)[0] == reviewed
+    assert ordered["plan"]["client_order"] is False
+
+    # the names of statuses and resolutions are read only for a query that names one
+    def unread(*_args: object) -> dict[str, str]:
+        raise AssertionError("not read")
+
+    from agent_platform import workflows  # noqa: PLC0415 - the module whose readers are replaced
+
+    monkeypatch.setattr(workflows, "status_names", unread)
+    monkeypatch.setattr(workflows, "resolution_names", unread)
+    assert len(_found(_search(ada, org, f"workflow_status = {ids['In review']} OR topic = Security"))) == 2
 
 
 def test_switched_off_every_command_ends_with_the_sentence(real_off: RealHub, tmp_path: Path) -> None:

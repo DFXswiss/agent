@@ -158,10 +158,16 @@ def _count(connection: Connection, statement: str, params: Sequence[Any]) -> int
 
 _HEAD = (
     "w.id, w.version, w.created_by, w.created_at, w.archived_at,"
-    " (SELECT count(*) FROM hub.workflow_status s WHERE s.workflow_id = w.id AND s.archived_at IS NULL),"
-    " (SELECT count(*) FROM hub.workflow_transition t WHERE t.workflow_id = w.id AND t.archived_at IS NULL),"
-    " (SELECT count(*) FROM hub.topic_workflow u WHERE u.org_id = w.org_id AND u.workflow_id = w.id)"
+    " COALESCE(s.live, 0), COALESCE(r.live, 0), COALESCE(u.topics, 0) FROM hub.workflow w"
+    " LEFT JOIN (SELECT workflow_id, count(*) AS live FROM hub.workflow_status WHERE org_id = %s"
+    " AND archived_at IS NULL GROUP BY workflow_id) s ON s.workflow_id = w.id"
+    " LEFT JOIN (SELECT workflow_id, count(*) AS live FROM hub.workflow_transition WHERE org_id = %s"
+    " AND archived_at IS NULL GROUP BY workflow_id) r ON r.workflow_id = w.id"
+    " LEFT JOIN (SELECT workflow_id, count(*) AS topics FROM hub.topic_workflow WHERE org_id = %s"
+    " AND workflow_id IS NOT NULL GROUP BY workflow_id) u ON u.workflow_id = w.id"
 )
+"""The columns of a workflow's head with its three numbers, each counted once per organization and joined - no
+sub-select is run per workflow (ADR-086). Its three parameters are the organization."""
 
 
 def _head_json(row: tuple[Any, ...]) -> dict[str, Any]:
@@ -185,8 +191,8 @@ def list_workflows(connection: Connection, user: UUID, org: UUID, *, archived: b
     rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
     live = "" if archived else " AND w.archived_at IS NULL"
     found = connection.execute(
-        f"SELECT {_HEAD} FROM hub.workflow w WHERE w.org_id = %s{live} ORDER BY w.id DESC LIMIT %s",
-        (org, STORED_WORKFLOWS),
+        f"SELECT {_HEAD} WHERE w.org_id = %s{live} ORDER BY w.id DESC LIMIT %s",
+        (org, org, org, org, STORED_WORKFLOWS),
     ).fetchall()
     return {"workflows": [_head_json(row) for row in found]}
 
@@ -211,7 +217,7 @@ def workflow_json(connection: Connection, org: UUID, workflow: UUID) -> dict[str
     """A workflow of the organization with every stored status and transition in their order, archived ones with
     their `archived_at`; None for an unknown one."""
     head = connection.execute(
-        f"SELECT {_HEAD} FROM hub.workflow w WHERE w.id = %s AND w.org_id = %s", (workflow, org)
+        f"SELECT {_HEAD} WHERE w.id = %s AND w.org_id = %s", (org, org, org, workflow, org)
     ).fetchone()
     if head is None:
         return None
@@ -849,13 +855,15 @@ def put_topic_workflow(
             now,
         ),
     )
-    # the request moves its share of the tasks; `continue_moves` moves the rest by the stored mapping
+    # the request moves its share of the tasks; `continue_moves` moves the rest by the stored mapping - also the
+    # tasks of statuses beyond the first `STORED_STATUSES` this read names (a bounded read, ADR-086)
     budget = MOVE_MAX
     held_statuses = [
         row[0]
         for row in connection.execute(
-            "SELECT DISTINCT status_id FROM hub.task WHERE org_id = %s AND topic_id = %s AND status_id IS NOT NULL",
-            (org, topic),
+            "SELECT DISTINCT status_id FROM hub.task WHERE org_id = %s AND topic_id = %s AND status_id IS NOT NULL"
+            " ORDER BY status_id LIMIT %s",
+            (org, topic, STORED_STATUSES),
         ).fetchall()
     ]
     for status in sorted(held_statuses):

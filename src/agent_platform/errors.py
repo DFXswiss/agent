@@ -441,6 +441,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--resolution`); nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks "
         "each move."
     ),
+    ("invalid_argument", "status_map_invalid"): (
+        "A `--map OLD=NEW` of `topic workflow` is not two statuses joined by `=`, or names a status by a name that no "
+        "status, or more than one, of the topic's current workflow (OLD) or of the new one (NEW) has: name the "
+        "statuses by their IDs (`agent-platform workflow show --org <org_id> --workflow <workflow_id>`); nothing was "
+        "changed."
+    ),
+    ("invalid_argument", "names_locked"): (
+        "The newest names of this workflow cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from here; nothing was changed. A member who holds that key (or that "
+        "member's agent) can save the workflow."
+    ),
     ("hub_refused", "workflow_in_use"): (
         "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
         "workflow first: `agent-platform topic work --org <org_id> --workflow <workflow_id>` lists them, "

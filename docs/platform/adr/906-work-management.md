@@ -199,9 +199,24 @@ the contract changes `contracts/changes/WM-02.md`).
 - **Not built here, with the row of the package list that owns it:** the workflow editor and the resolutions page
   (WM-19), the status control of the task page (WM-08), the lozenge (WM-06), table columns, groups, history entries
   and import columns of the new fields (WM-25), a board's and a rule's own handling of a status that goes (WM-05,
-  WM-14, which extend the path this package owns). The query fields of `status_id`, `resolution_id` and `status_at`
-  are registered with WM-10's mechanism (section 3 of the package list: WM-02 depends on WM-10); this package adds
-  them in its own pull request once WM-10 is on the base, and is not complete before that.
+  WM-14, which extend the path this package owns).
+- **The query fields of the three columns** (section 6; section 3 of the package list: WM-02 depends on WM-10),
+  entered at WM-10's three places - the hub's registry `agent_hub/workflows/query_fields.py`, the shared list
+  `contracts/query/fields.json` and the tables of `agent_platform.queryplan` - with their shared vectors:
+  `workflow_status` (`task.status_id`, an ID; grouped by), `resolution` (`task.resolution_id`, an ID; grouped by)
+  and `status_changed` (`task.status_at`, a time; the list is ordered by it). The language's own field `status`
+  stays the category, as WM-10 built it; the field names follow WM-10's writing of a field (lower case and
+  underscores, `github_org`). The rows carry all three, so a client evaluates them as the hub does. Each is the
+  column as it is stored, because the rows carry it so: `workflow_status` is empty while a task stands in the
+  default status of its category - its one stored form - so such a task is asked by its category
+  (`status = todo AND workflow_status IS EMPTY`), and `resolution` is empty on a completed task with the built-in
+  resolution. A client resolves the name of a status through the newest `workflow.profile` of each live workflow
+  and only for a status that is no default status (the name of a default status names nothing: `value_unknown`),
+  the name of a resolution through `resolution.profile`, and reads those names only for a query that names a value
+  of the field (`agent_platform.tasksearch.names_of`).
+- **Names the reader cannot open** are locked, never empty or older (section 6): the agent tool answers
+  `names_locked` with every workflow, resolution and move it names, and does not write a new version of a workflow
+  over names it cannot open; a profile that does not fit its contract is no profile.
 - **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
   list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
   (`agent_platform.workflows`).

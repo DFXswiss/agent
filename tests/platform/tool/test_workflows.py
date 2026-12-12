@@ -11,7 +11,7 @@ from typing import Any
 
 import pytest
 
-from agent_platform import workflows
+from agent_platform import customfields, labels, queryplan, tasksearch, tickets, workflows
 from agent_platform.errors import PlatformError
 
 ORG = "01930000-0000-7000-8000-0000000000a1"
@@ -99,7 +99,9 @@ def test_the_file_is_a_json_object(tmp_path: Path) -> None:
     good = tmp_path / "workflow.json"
     good.write_text(json.dumps(SPEC), encoding="utf-8")
     assert workflows.read_spec(str(good)) == SPEC
-    _refused("file_unreadable", workflows.read_spec, str(tmp_path / "missing.json"))
+    missing = _refused("file_unreadable", workflows.read_spec, str(tmp_path / "missing.json"))
+    # the refusal names the file, which the next step of `file_unreadable` speaks of
+    assert missing.fields["file"] == str(tmp_path / "missing.json")
     for name, content in (("text.json", b"{name"), ("list.json", b"[]")):
         (tmp_path / name).write_bytes(content)
         _refused("file_invalid", workflows.read_spec, str(tmp_path / name))
@@ -260,7 +262,7 @@ def test_a_resolution_is_saved_whole_or_named(sealed: list[Any], monkeypatch: py
     # a new one stands at the end of the list
     row = {"resolution_id": RESOLUTION, "position": 2}
     hub = Hub({listing: {"resolutions": [{}, {}]}, ("PUT", path): {"resolution": row}})
-    assert workflows.resolution_save(hub, ORG, "Fixed")["resolution"] == {**row, "name": "Fixed"}
+    assert workflows.resolution_save(hub, ORG, "Fixed")["resolution"] == {**row, "name": "Fixed", "names_locked": False}
     assert hub.calls[1] == ("PUT", path, {"position": 2})
     assert [event["body"] for event in sealed] == [{"name": "Fixed"}]
     # a stored one moved without a name: its name is read from the events
@@ -349,18 +351,159 @@ def test_the_moves_and_the_moved_task_must_be_the_tasks(sealed: list[Any], monke
     assert (moved["status_id"], moved["status_name"], moved["resolution_id"]) == (REVIEW, None, None)
 
 
-def test_only_a_verified_event_with_a_name_names_something(monkeypatch: pytest.MonkeyPatch) -> None:
-    class Keys:
-        def keys(self, org: str) -> str:
-            return "ring"
+class _Keys:
+    def keys(self, org: str) -> str:
+        return "ring"
 
-    opened: dict[str, Any] = {
-        "locked": None,
-        "nameless": {"ref": OPEN, "body": {"statuses": {}}},
-        "older": {"ref": FLOW, "body": {"name": "Old"}},
-        "newest": {"ref": FLOW, "body": {"name": "Support"}},
-        "no-object": {"ref": DONE, "body": "Support"},
-    }
-    monkeypatch.setattr(workflows, "scope_events", lambda account, org, query: list(opened))
+
+def _events(monkeypatch: pytest.MonkeyPatch, opened: list[Any]) -> None:
+    """The scope's events of a kind, already opened: `None` for one that does not verify."""
+    monkeypatch.setattr(workflows, "scope_events", lambda account, org, query: list(range(len(opened))))
     monkeypatch.setattr(workflows, "open_item", lambda account, org, scope, item, ring: opened[item])
-    assert workflows._newest(Keys(), ORG, workflows.WORKFLOW_KIND) == {FLOW: {"name": "Support"}}  # type: ignore[arg-type]
+
+
+def test_only_a_verified_body_of_the_contract_names_something(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A profile that does not verify or does not fit the contract of its kind is no profile; the newest that does
+    wins, and a locked newest one locks the names - an older readable one is no answer for it."""
+    flow = {"name": "Support", "statuses": {OPEN: "Open"}}
+    bad_bodies: list[Any] = [
+        "Support",
+        {"statuses": {}},
+        {"name": "Support"},
+        {"name": "", "statuses": {}},
+        {"name": "a\nb", "statuses": {}},
+        {"name": "x" * 61, "statuses": {}},
+        {"name": 5, "statuses": {}},
+        {**flow, "color": "red"},
+        {**flow, "statuses": []},
+        {**flow, "statuses": {"open": "Open"}},
+        {**flow, "statuses": {OPEN: ""}},
+        {**flow, "statuses": {f"01930000-0000-7000-8000-{index:012x}": "S" for index in range(101)}},
+        {**flow, "transitions": {EDGE: 5}},
+    ]
+    opened: list[Any] = [
+        None,
+        {"ref": FLOW, "body": {**flow, "name": "Old"}},
+        {"ref": FLOW, "body": flow},
+        *({"ref": FLOW, "body": body} for body in bad_bodies),
+        {"ref": DONE, "body": {"name": "Done", "statuses": {}}},
+        {"ref": DONE, "locked": True},
+        {"ref": REVIEW, "locked": True},
+        {"ref": REVIEW, "body": {"name": "Review", "statuses": {}, "transitions": {EDGE: "Go"}}},
+    ]
+    _events(monkeypatch, opened)
+    found = workflows._newest(_Keys(), ORG, workflows.WORKFLOW_KIND)  # type: ignore[arg-type]
+    assert found == {FLOW: flow, DONE: None, REVIEW: {"name": "Review", "statuses": {}, "transitions": {EDGE: "Go"}}}
+    _events(monkeypatch, [{"ref": RESOLUTION, "body": {"name": "Fixed"}}, {"ref": OPEN, "body": {"name": "x", "y": 1}}])
+    assert workflows._newest(_Keys(), ORG, workflows.RESOLUTION_KIND) == {RESOLUTION: {"name": "Fixed"}}  # type: ignore[arg-type]
+
+
+def test_names_that_cannot_be_opened_are_locked_never_empty(
+    sealed: list[Any], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-906 section 6: a workflow or a resolution whose newest profile is locked says so (`names_locked`), its
+    names are unknown, and the next version of such a workflow is not written over them."""
+    newest: dict[str, Any] = {FLOW: None, RESOLUTION: None}
+    monkeypatch.setattr(workflows, "_newest", lambda account, org, kind: newest)
+    stored = {"workflow_id": FLOW, "version": 2, "statuses": [{"status_id": OPEN}], "transitions": []}
+    path = f"/v1/orgs/{ORG}/workflows/{FLOW}"
+    shown = workflows.workflow_show(Hub({("GET", path): {"workflow": stored}}), ORG, FLOW)["workflow"]
+    assert (shown["name"], shown["names_locked"], shown["statuses"][0]["name"]) == (None, True, None)
+    listed = workflows.workflow_list(Hub({("GET", f"/v1/orgs/{ORG}/workflows"): {"workflows": [stored]}}), ORG)
+    assert listed["workflows"][0]["names_locked"] is True
+    _refused(
+        "names_locked",
+        workflows.workflow_save,
+        Hub({("GET", path): {"workflow": stored}}),
+        ORG,
+        _spec_file(tmp_path),
+        FLOW,
+    )
+    assert sealed == []
+    rows = {"resolutions": [{"resolution_id": RESOLUTION}, {"resolution_id": OPEN}]}
+    resolutions = workflows.resolution_list(Hub({("GET", f"/v1/orgs/{ORG}/resolutions"): rows}), ORG)["resolutions"]
+    assert [(row["name"], row["names_locked"]) for row in resolutions] == [(None, True), (None, False)]
+    assert workflows.resolution_names(Hub({}), ORG) == {}
+    # the moves of a task in a workflow with locked names
+    monkeypatch.setattr(workflows, "task_row", lambda account, task: {"task_id": task, "wg_id": TOPIC})
+    monkeypatch.setattr(workflows, "find_org", lambda account, wg: ORG)
+    moves = {"task_id": TASK, "workflow_id": FLOW, "status_id": OPEN, "transitions": [{"to_status_id": DOING}]}
+    answer = workflows.task_transitions(Hub({("GET", f"/v1/tasks/{TASK}/transitions"): moves}), TASK)
+    assert (answer["status_name"], answer["names_locked"], answer["transitions"][0]["name"]) == (None, True, None)
+
+
+def test_the_names_a_query_resolves(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`status_names`: the statuses of the live workflows that are no default status, named by their newest
+    profiles; a default status, a status without a readable name and an entry out of form name nothing. An answer
+    of the hub that is not of its form is not taken. `resolution_names`: every readable resolution."""
+    second = "01930000-0000-7000-8000-0000000000b2"
+    newest: dict[str, Any] = {
+        FLOW: {"name": "Support", "statuses": {OPEN: "Open", REVIEW: "In review", DONE: "Done"}},
+        second: None,
+        RESOLUTION: {"name": "Fixed"},
+    }
+    monkeypatch.setattr(workflows, "_newest", lambda account, org, kind: newest)
+    listing = ("GET", f"/v1/orgs/{ORG}/workflows")
+    statuses = [
+        {"status_id": OPEN, "category_default": True},
+        {"status_id": REVIEW, "category_default": False},
+        {"status_id": DONE},
+        {"status_id": DOING, "category_default": False},
+        "junk",
+        {"status_id": 5, "category_default": False},
+    ]
+    hub = Hub(
+        {
+            listing: {"workflows": [{"workflow_id": FLOW}, {"workflow_id": second}]},
+            ("GET", f"/v1/orgs/{ORG}/workflows/{FLOW}"): {"workflow": {"workflow_id": FLOW, "statuses": statuses}},
+            ("GET", f"/v1/orgs/{ORG}/workflows/{second}"): {
+                "workflow": {"workflow_id": second, "statuses": [{"status_id": EDGE, "category_default": False}]}
+            },
+        }
+    )
+    assert workflows.status_names(hub, ORG) == {REVIEW: "In review"}
+    assert workflows.status_names(Hub({listing: {"workflows": []}}), ORG) == {}
+    odd: list[dict[str, Any]] = [{"workflows": [{"workflow_id": "x"}]}, {"workflows": [{}]}]
+    for answer in odd:
+        _refused("response_invalid", workflows.status_names, Hub({listing: answer}), ORG)
+    no_list = Hub(
+        {
+            listing: {"workflows": [{"workflow_id": FLOW}]},
+            ("GET", f"/v1/orgs/{ORG}/workflows/{FLOW}"): {"workflow": {"workflow_id": FLOW, "statuses": {}}},
+        }
+    )
+    _refused("response_invalid", workflows.status_names, no_list, ORG)
+    assert workflows.resolution_names(Hub({}), ORG) == {RESOLUTION: "Fixed", FLOW: "Support"}
+
+
+def test_a_search_reads_the_names_of_statuses_and_resolutions_only_when_asked(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`tasksearch.names_of`: the tables of statuses and resolutions are read on the first look into them, once."""
+    asked: list[str] = []
+
+    class Account:
+        def names(self, org: str) -> Any:
+            return type("Names", (), {"workgroups": {}})()
+
+    def reader(table: str, found: dict[str, str]) -> Any:
+        def read(account: Any, org: str) -> dict[str, str]:
+            asked.append(table)
+            return found
+
+        return read
+
+    monkeypatch.setattr(tickets, "topics", lambda account, org: {})
+    monkeypatch.setattr(tickets, "person_names", lambda account, org: {})
+    monkeypatch.setattr(labels, "labels", lambda account, org: {})
+    monkeypatch.setattr(customfields, "definitions", lambda account, org: {})
+    monkeypatch.setattr(workflows, "status_names", reader("statuses", {REVIEW: "Review"}))
+    monkeypatch.setattr(workflows, "resolution_names", reader("resolutions", {}))
+    names = tasksearch.names_of(Account(), ORG)  # type: ignore[arg-type]
+    tables = names.tables
+    assert (len(tables), sorted(tables), asked) == (6, sorted(tables), [])
+    assert names.id_of("statuses", "review", "workflow_status") == REVIEW
+    assert names.id_of("statuses", REVIEW, "workflow_status") == REVIEW
+    assert tables.get("nothing") is None
+    assert asked == ["statuses"]
+    with pytest.raises(queryplan.PlanError):
+        names.id_of("resolutions", "Fixed", "resolution")
+    assert asked == ["statuses", "resolutions"]
