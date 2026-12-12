@@ -2,16 +2,18 @@
 -- requires: 20261210092540_row_history
 --
 -- `hub.keep_row()` takes an optional seventh argument: the bump columns of the table, comma-separated - a time the
--- writer sets anew with every write, also when nothing else changed (`vm.state_at` of a repeated VM state,
--- `dfx_issuer.announced_at` of a repeated announcement, `set_at` of a use mirror set again to the same value). An
+-- writer sets anew with every write, also when nothing else changed (`dfx_issuer.announced_at` of a repeated
+-- announcement, `set_at` of a use mirror set again to the same value). An
 -- update whose changed kept columns are all bump columns writes no `hub.row_history` row: the old time says only that
 -- the same values were written again. An update that changes any other kept column keeps the old values of every
 -- changed kept column as before, the bump columns included (the time the replaced values were set). Without the
 -- argument (every other trigger, six arguments) nothing changes. `agent_hub.storage.history.Kept.bumped` names the
 -- columns; the catalog test compares them with the triggers.
 --
--- The function body is that of `20261210092540_row_history` with the bump columns added; the triggers of the five
+-- The function body is that of `20261210092540_row_history` with the bump columns added; the triggers of the four
 -- tables are created again with the seventh argument, with their events, timing and arguments otherwise unchanged.
+-- `vm.state_at` is no bump column: a repeated VM state moves it, and the version of that update is the only place
+-- that keeps the time the VM entered its state once a later update replaces the row (rule E-66).
 -- The previous hub code writes the same rows to these tables, so it runs on this schema unchanged.
 
 CREATE OR REPLACE FUNCTION hub.keep_row() RETURNS trigger
@@ -130,6 +132,3 @@ CREATE TRIGGER personal_rules_use_history AFTER UPDATE OR DELETE ON hub.personal
 DROP TRIGGER subscription_use_history ON hub.subscription_use;
 CREATE TRIGGER subscription_use_history AFTER UPDATE OR DELETE ON hub.subscription_use
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('user', 'owner_id', 'credential_id', '', '', '', 'set_at');
-DROP TRIGGER vm_history ON hub.vm;
-CREATE TRIGGER vm_history AFTER UPDATE OR DELETE ON hub.vm
-  FOR EACH ROW EXECUTE FUNCTION hub.keep_row('wg,device', 'wg_id,device_id', 'id', '', '', '', 'state_at');

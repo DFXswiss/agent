@@ -625,21 +625,28 @@ LATER = FIXED_NOW + timedelta(seconds=15)
 LATEST = FIXED_NOW + timedelta(seconds=30)
 
 
-def _bump_vm(connection: Connection) -> tuple[str, dict[str, Any]]:
-    """A VM reported again with the same state (outbox/handlers_vm.py), then in another state."""
-    device = _principal(connection, "device")
+def test_a_repeated_vm_state_keeps_the_time_the_vm_entered_its_state(writer: Connection) -> None:
+    """Review 1 of #1022: `vm.state_at` is no bump column. A repeated `vm_state` (the golden switch reports the
+    running VM again with a new `at`, vm/golden_switch.py via vm/pool.py `emit`) moves only `state_at`; its version is
+    the only place that keeps the time the VM entered its state (T0) once a later update replaces the row (E-66)."""
+    device = _principal(writer, "device")
     upsert = (
         "INSERT INTO hub.vm (id, device_id, wg_id, state, golden_version, cpus, memory_mib, disk_gib, created_at,"
         " state_at) VALUES ('vm-0000000d', %s, NULL, %s, 'g1', 2, 2048, 20, %s, %s) ON CONFLICT (id) DO UPDATE SET"
         " wg_id = EXCLUDED.wg_id, state = EXCLUDED.state, golden_version = EXCLUDED.golden_version,"
         " cpus = EXCLUDED.cpus, memory_mib = EXCLUDED.memory_mib, disk_gib = EXCLUDED.disk_gib,"
         " state_at = EXCLUDED.state_at WHERE hub.vm.device_id = EXCLUDED.device_id"
-    )
-    connection.execute(upsert, (device, "pool", FIXED_NOW, FIXED_NOW))
-    connection.execute(upsert, (device, "pool", FIXED_NOW, LATER))
-    assert _history(connection, "vm") == []
-    connection.execute(upsert, (device, "running", FIXED_NOW, LATEST))
-    return "vm", {"state": "pool", "state_at": "2026-11-21T12:00:15.123+00:00"}
+    )  # outbox/handlers_vm.py
+    writer.execute(upsert, (device, "running", FIXED_NOW, FIXED_NOW))  # running at T0
+    writer.execute(upsert, (device, "running", FIXED_NOW, LATER))  # reported again at T1
+    writer.execute("UPDATE hub.vm SET upgrade = %s", (Jsonb({"golden_version": "g2"}),))  # vmswitch apply_report
+    writer.execute(upsert, (device, "stopped", FIXED_NOW, LATEST))  # stopped at T2
+    assert [values for _op, _key, values, _kind, _sel in _history(writer, "vm")] == [
+        {"state_at": "2026-11-21T12:00:00.123+00:00"},  # T0
+        {"upgrade": None},
+        {"state": "running", "state_at": "2026-11-21T12:00:15.123+00:00"},  # T1
+    ]
+    assert all(not kept.bumped for kept in HISTORY["vm"])
 
 
 def _bump_dfx_issuer(connection: Connection) -> tuple[str, dict[str, Any]]:
@@ -700,7 +707,7 @@ def _bump_personal_rules_use(connection: Connection) -> tuple[str, dict[str, Any
 
 
 @pytest.mark.parametrize(
-    "bump", [_bump_vm, _bump_dfx_issuer, _bump_subscription_use, _bump_mailbox_use, _bump_personal_rules_use]
+    "bump", [_bump_dfx_issuer, _bump_subscription_use, _bump_mailbox_use, _bump_personal_rules_use]
 )
 def test_a_new_bump_time_alone_keeps_nothing_and_a_real_change_keeps_it_too(writer: Connection, bump: Any) -> None:
     """Task 01a2699c (`20261212095639_row_history_bumps`): the same values written again with a new time keep no
@@ -718,7 +725,6 @@ def test_the_bump_columns_are_a_seventh_argument_only_where_a_table_has_some() -
     assert bumped.arguments() == (*plain.arguments(), "announced_at,seen_at")
     assert bumped.columns() == {"device_id", "announced_at", "seen_at"}
     assert {table for table, found in HISTORY.items() for kept in found if kept.bumped} == {
-        "vm",
         "dfx_issuer",
         "subscription_use",
         "mailbox_use",

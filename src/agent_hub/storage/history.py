@@ -316,8 +316,9 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
                 suffix="history_platform",
             ),
         ),
-        # a repeated `vm_state` of the same VM only moves `state_at` (outbox/handlers_vm.py)
-        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",), bumped=("state_at",)),),
+        # no bump column: a repeated `vm_state` moves `state_at` (outbox/handlers_vm.py), and its version keeps the time
+        # the VM entered its state, which no other place holds once a later update replaces the row (task 01a2699c)
+        "vm": (Kept((("wg", "wg_id"), ("device", "device_id")), ("id",)),),
         "session": (
             Kept((("session", "id"),), ("id",), watched=SESSION_PLACEMENT + SESSION_RELEASE + SESSION_OUTSIDE_CLAIM),
         ),
