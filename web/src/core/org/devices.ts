@@ -195,6 +195,30 @@ export async function loadOrgDevices(
   return { rows: page.items.map(hubDevice), nextBefore: page.nextBefore, truncated: page.truncated };
 }
 
+/** Pages of the hub's device list `retiredDeviceIds` reads at most: the hub's cap of the list (10 000) in pages of
+ *  `LIMIT_MAX`. */
+export const RETIRED_MAX_PAGES = 10_000 / LIMIT_MAX;
+
+/**
+ * The IDs of the org's devices whose hub row carries a retirement mark (ADR-1006 C6), read page by page until the list
+ * ends or `RETIRED_MAX_PAGES` were read: the screens that build device choices or counts from the verified log (the
+ * workgroups) leave them out. Display only: the key recipients still come from the log.
+ */
+export async function retiredDeviceIds(
+  context: Pick<TasksContext, 'client'>,
+  org: string,
+): Promise<ReadonlySet<string>> {
+  const found = new Set<string>();
+  let before: string | null = null;
+  for (let pages = 0; pages < RETIRED_MAX_PAGES; pages += 1) {
+    const page = await loadOrgDevices(context, org, before);
+    for (const row of page.rows) if ((row.retired ?? null) !== null) found.add(row.device_id);
+    if (page.nextBefore === null) break;
+    before = page.nextBefore;
+  }
+  return found;
+}
+
 /** The memory figures of the device card beside the measured use (CAPACITY-STATE), in MiB, each null while the runner
  *  does not report it: the RAM really free, the one free figure of a runner before CAPACITY-STATE (the room less its
  *  queue, `roomFree`, only without `measuredFree`), the memory promised to the VMs and how much may be promised with the

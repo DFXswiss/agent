@@ -8,7 +8,9 @@
 // render a bounded number of choices (`lists/Picker.tsx`). A VM of the workgroup that its device reports outdated
 // shows why it waits (or that it moves when its sessions are paused) and offers "Switch now" with a preview of the
 // paused sessions that move along (`POST /v1/workgroups/{wg}/vms/{vm}/switch`, ADR-093; the hub refuses members without
-// administration rights).
+// administration rights). A device a platform operator retired (ADR-1006 C6, marked in the hub's device list) is in no
+// device count of a row and no device choice of the create dialog; the default device and the composer read the
+// workgroup's devices from the hub, which lists only active devices.
 import { type ReactNode, useId, useMemo, useState } from 'react';
 import { actionErrorCode } from '../../../core/org/batch';
 import { type Placement, setWorkgroupPlacement, type WorkgroupDevices } from '../../../core/tasks/placement';
@@ -44,6 +46,7 @@ import { MAX_ROWS, PAGE, sameValue } from '../members/lists';
 import { memberName } from '../members/MembersScreen';
 import { NoName } from '../../names/names';
 import { useDeviceNames } from '../devices/labels';
+import { useRetiredDevices } from '../devices/retired';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import '../../../core/i18n/lazy/names';
 import '../../../core/i18n/lazy/workgroups';
@@ -116,10 +119,12 @@ interface CreateProps {
   readonly state: OrgState;
   readonly userId: string;
   readonly directory: Directory;
+  /** The devices a platform operator retired: no choice (ADR-1006 C6). */
+  readonly retired: ReadonlySet<string>;
   readonly onClose: () => void;
 }
 
-function CreateDialog({ org, state, userId, directory, onClose }: CreateProps) {
+function CreateDialog({ org, state, userId, directory, retired, onClose }: CreateProps) {
   const { app } = useAppEnv();
   const { t } = useI18n();
   const nameId = useId();
@@ -133,7 +138,7 @@ function CreateDialog({ org, state, userId, directory, onClose }: CreateProps) {
     () => memberRows(state, userId, directory).filter((row) => !row.isMe),
     [state, userId, directory],
   );
-  const choices = useMemo(() => assignableDevices(state, platform), [state, platform]);
+  const choices = useMemo(() => assignableDevices(state, platform, retired), [state, platform, retired]);
   // devices by their label (`device.profile`, read with the org's profiles), else a sentence – never an ID (ADR-073)
   useDeviceNames([org]); // pulls the org's device labels once
   const labels = useStore(selectDeviceLabels(org), app.store);
@@ -652,10 +657,12 @@ export function WorkgroupsScreen() {
   const [open, setOpen] = useState<Open | null>(null);
   const [version, setVersion] = useState(0);
   const [requested, setRequested] = useState<Readonly<Record<string, string>>>(NONE_REQUESTED);
-  // rebuilt only when the verified log, the user or the names change, not on every render
+  // the devices a platform operator retired are in no count and no choice (ADR-1006 C6)
+  const retired = useRetiredDevices(org, state === null ? null : state.head);
+  // rebuilt only when the verified log, the user, the names or the retired devices change, not on every render
   const rows = useMemo(
-    () => (state === null || userId === null ? [] : workgroupRows(state, userId, directory)),
-    [state, userId, directory],
+    () => (state === null || userId === null ? [] : workgroupRows(state, userId, directory, retired)),
+    [state, userId, directory, retired],
   );
   if (state === null) {
     return (
@@ -706,7 +713,7 @@ export function WorkgroupsScreen() {
         onOpen={setOpen}
       />
       {open?.kind === 'create' && (
-        <CreateDialog org={org} state={state} userId={userId} directory={directory} onClose={close} />
+        <CreateDialog org={org} state={state} userId={userId} directory={directory} retired={retired} onClose={close} />
       )}
       {open?.kind === 'placement' && (
         <PlacementDialog

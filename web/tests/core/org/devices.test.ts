@@ -26,6 +26,8 @@ import {
   loadOrgDevices,
   memoryFigures,
   renameDevice,
+  RETIRED_MAX_PAGES,
+  retiredDeviceIds,
   retiredOrgDevices,
   selectDeviceLabels,
   unassignOrgPlan,
@@ -363,6 +365,29 @@ describe('the hub list', () => {
     expect(read.map((row) => row.retired)).toEqual([retiredFixture.devices[0]!.retired, null]);
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => retiredWithoutReason);
     expect(await refusal(loadOrgDevices(w.context, w.org))).toBe('unavailable');
+  });
+
+  it('collects the retired devices over every page, at most the pages of the hub cap (ADR-1006 C6)', async () => {
+    const { w } = await setup();
+    const pages: Record<string, unknown> = {
+      first: { devices: [hubRow('d1', { retired: RETIRED }), hubRow('d2', { retired: null })], next_before: 'c1' },
+      c1: { devices: [hubRow('d3'), hubRow('d4', { retired: RETIRED })] },
+    };
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      const before = new URL(target, 'https://hub.example').searchParams.get('before');
+      return pages[before ?? 'first'];
+    });
+    expect([...(await retiredDeviceIds(w.context, w.org))]).toEqual(['d1', 'd4']);
+    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2);
+    // a list that never ends: the reads stop at the hub's cap
+    const endless = await setup();
+    endless.w.client.on(`GET /v1/orgs/${endless.w.org}/devices`, () => ({
+      devices: [hubRow('d1', { retired: RETIRED })],
+      next_before: 'again',
+    }));
+    expect([...(await retiredDeviceIds(endless.w.context, endless.w.org))]).toEqual(['d1']);
+    expect(endless.w.client.of(`GET /v1/orgs/${endless.w.org}/devices`)).toHaveLength(RETIRED_MAX_PAGES);
+    expect(RETIRED_MAX_PAGES).toBe(50);
   });
 
   it('reads pages of 200 below a cursor', async () => {

@@ -387,6 +387,63 @@ describe('workgroup screen', () => {
     expect(w.world.state.writable(created)).toBe(false);
   });
 
+  it('leaves a retired device out of the device counts and the device choices (ADR-1006 C6)', async () => {
+    const { w, one } = await wgWorld({ private: true });
+    const { dev1, pdev } = w.others;
+    const retired = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
+    const device = (id: string, mark: unknown) => ({
+      device_id: id,
+      kind: 'org',
+      state: mark === null ? 'active' : 'removed',
+      online: false,
+      last_seen_at: null,
+      agent_version: '0.1.0',
+      capacity: { vm_memory_budget_mib: 1, vm_memory_used_mib: 0, vm_slots_total: 1, vm_slots_free: 1, pool_ready: 0 },
+      capacity_low: false,
+      capacity_reasons: [],
+      memory_use: { used_mib: 0, budget_mib: 1, share: 0, short: false, low_below_mib: 0.1 },
+      load: null,
+      session_limit: null,
+      assigned_wgs: [],
+      retired: mark,
+    });
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({
+      devices: [device(dev1.id, retired), device(pdev.id, null)],
+    }));
+    mount(w, at, `/o/${w.org}/workgroups`);
+    const row = (wg: string) => screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === wg)!;
+    await waitFor(() =>
+      expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0'),
+    );
+    expect(within(row(w.world.defaultWg)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.queryByTestId(`workgroups.create.device.${dev1.id}`)).toBeNull();
+    expect(screen.getByTestId(`workgroups.create.device.${pdev.id}`)).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('workgroups.create.cancel'));
+    // a log change reads the list again; a failed read keeps what was read before
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await w.world.batch(w.me, [{ type: 'wg_create', wg: await idOf('wg later'), epoch: 1 }]);
+    act(() => setLog(w.store, w.org, w.world.log!));
+    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2));
+    await act(async () => undefined);
+    expect(within(row(one)).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 0');
+  });
+
+  it('hides nothing while the device list cannot be read', async () => {
+    const { w, one } = await wgWorld();
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    mount(w, at, `/o/${w.org}/workgroups`);
+    await waitFor(() => expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(1));
+    const row = screen.getAllByTestId('workgroups.item').find((item) => item.dataset.wg === one)!;
+    expect(within(row).getByTestId('workgroups.item.devices')).toHaveTextContent('Devices: 1');
+    fireEvent.click(screen.getByTestId('workgroups.create.open'));
+    expect(screen.getByTestId(`workgroups.create.device.${w.others.dev1.id}`)).toBeInTheDocument();
+  });
+
   it('searches the member choices of the create dialog by name once there are more than fit (ADR-086)', async () => {
     const { w } = await wgWorld();
     const { bob } = w.others;
