@@ -147,6 +147,7 @@ AUDIT_ACTIONS = frozenset(
         "device.enroll",
         "device.pause",
         "device.resume",
+        "device.retire",
         "device_request.answered",
         "device_request.delivered",
         "device_request.expired",

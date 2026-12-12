@@ -338,6 +338,10 @@
       "group": "device"
     },
     {
+      "action": "device.retire",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
