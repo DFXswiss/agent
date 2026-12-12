@@ -166,10 +166,10 @@ def test_the_double_merges_a_squash_only_base_by_squash(store_dsn: str, start_gi
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[])
         sid = await r.session()
-        named = await r.run(sid, "github.merge", {**wanted, "method": "merge"})
+        named: Any = await r.run(sid, "github.merge", {**wanted, "method": "merge"})
         assert named.answer["error"]["code"] == "rights_denied"
         assert "ruleset 12266556" in named.answer["error"]["message"]
-        op = await r.run(sid, "github.merge", wanted, key="squash")
+        op: Any = await r.run(sid, "github.merge", wanted, key="squash")
         assert op.state == "succeeded", op.answer
         assert hello.pulls[1].merged_sha == op.result["sha"]
 
@@ -191,7 +191,7 @@ def test_the_double_refuses_a_method_its_rules_do_not_allow(store_dsn: str, star
 
     async def body(r: R10) -> None:
         await r.ok.settings([REPO], protected=[])
-        op = await r.run(await r.session(), "github.merge", {"repo": REPO, "number": 1, "head_sha": head})
+        op: Any = await r.run(await r.session(), "github.merge", {"repo": REPO, "number": 1, "head_sha": head})
         assert op.answer["error"]["code"] == "rights_denied"
         assert op.answer["error"]["message"].startswith(
             "GitHub refused the merge (merge) by its own rules: Repository rule violations found Merge method merge is"
