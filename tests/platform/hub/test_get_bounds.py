@@ -179,6 +179,10 @@ BOUNDS: dict[str, str] = {
     "/v1/orgs/{org}/resolutions": "capped:100",  # STORED_RESOLUTIONS, the query's LIMIT
     "/v1/orgs/{org}/topics/work": "paged",  # `before` and `limit` (TOPICS_MAX 200)
     "/v1/orgs/{org}/topics/{topic}/work": ONE,
+    # ADR-1049 section 7, agent_hub.milestones.service: `cursor` and `limit` 1..50 (PAGE_MAX)
+    "/v1/orgs/{org}/milestones": "paged",
+    # one milestone with its live scope: PRS_MAX 100 pull requests, TASKS_MAX 100 tasks, ITEMS_MAX 50 items
+    "/v1/orgs/{org}/milestones/{milestone}": "capped:100",
     "/v1/tasks/{task}/transitions": "capped:30",  # one move per live target status, LIVE_STATUSES
     # ADR-906 section 9 (WM-16a), agent_hub.watchers.store: `before` and `limit` (LIST_MAX 200)
     "/v1/tasks/{task}/watchers": "paged",

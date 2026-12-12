@@ -238,6 +238,32 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
         ),
         "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
+        # milestones (ADR-1049 section 1): a person creates them; links and items are ended, never deleted (E-66)
+        "milestone": (
+            "entity",
+            "one per milestone of an organization; at most 500 neither reached nor cancelled per organization",
+        ),
+        "milestone_pr": (
+            "entity",
+            "one per pull request linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
+        ),
+        "milestone_task": (
+            "entity",
+            "one per task linked to a milestone, an ended link kept (E-66); at most 100 live per milestone",
+        ),
+        "milestone_item": (
+            "entity",
+            "one per checklist item of a milestone, a removed item kept (E-66); at most 50 live per milestone",
+        ),
+        "milestone_transition": (
+            "record",
+            "one per change of a milestone's state, kept by decision (E-66, ADR-1049 section 4), append-only",
+        ),
+        "milestone_operation": (
+            "record",
+            "the kept answer of a session's link to a milestone, one per accepted milestone.link_pr or link_task,"
+            " kept by decision (E-66, ADR-1049 section 8), append-only",
+        ),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
