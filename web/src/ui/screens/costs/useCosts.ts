@@ -225,12 +225,18 @@ export function useCostPerson(
   const target = query === null ? null : personTarget(org, user, query, null, sort, modelsSort);
   const [pages, setPages] = useState<Keyed<Pages> | null>(null);
   const [error, setError] = useState<Keyed<Failure> | null>(null);
-  const [loadingMore, setLoadingMore] = useState(false);
+  // the further page on its way: its request and the round of the first page it was asked for (`epoch`)
+  const [busy, setBusy] = useState<Keyed<object> | null>(null);
   const [round, setRound] = useState(0);
+  // a request and its "Reload": what a further page and its busy state belong to
+  const epoch = target === null ? null : `${round} ${target}`;
   const current = ofKey(pages, target);
   const paged = current !== null && current.tasks.length > current.first.tasks.length;
   // the read of the first page of the current request, for `useFreshReload`; none after the page was left
   const again = useRef<(() => void) | null>(null);
+  // whether the first page's read of `epoch` is still the current one (false after a change of the period, "Reload"
+  // or leaving the page), for a further page that answers late
+  const alive = useRef<(() => boolean) | null>(null);
   // the first page: on every visit, change of the period and "Reload", then as `useFreshReload` says while it is the
   // only one
   useEffect(() => {
@@ -239,6 +245,7 @@ export function useCostPerson(
     const read = () => readFirst(app.tasks, target, () => live, setPages, setError);
     read();
     again.current = read;
+    alive.current = () => live;
     return () => {
       live = false;
       again.current = null;
@@ -259,7 +266,12 @@ export function useCostPerson(
   // period's `target` are set then
   const loadMore = () => {
     const key = target!;
-    setLoadingMore(true);
+    // "Load more" is offered only once the first page was read: its read set `alive`
+    const live = alive.current!;
+    const request = {};
+    setBusy({ key: epoch!, value: request });
+    // the busy state ends with its own request only: a later "Load more" keeps its own
+    const done = () => setBusy((old) => (old?.value === request ? null : old));
     void readPerson(app.tasks, more!).then(
       (value) => {
         // a page of another period, or one whose place was already filled, is dropped
@@ -268,11 +280,13 @@ export function useCostPerson(
             ? old
             : { key, value: { ...old.value, tasks: [...old.value.tasks, ...value.tasks], next: value.next } },
         );
-        setLoadingMore(false);
+        done();
       },
       (failure: unknown) => {
-        setError({ key, value: failureOf(failure) });
-        setLoadingMore(false);
+        // a failure after a change of the period or "Reload" neither shows over the new first page nor replaces the
+        // failure of the current request
+        if (live()) setError({ key, value: failureOf(failure) });
+        done();
       },
     );
   };
@@ -285,7 +299,7 @@ export function useCostPerson(
     answer: current?.first ?? null,
     tasks: current?.tasks ?? [],
     hasMore: before !== null,
-    loadingMore,
+    loadingMore: ofKey(busy, epoch) !== null,
     loadMore,
     ...failed(ofKey(error, target)),
     reload,

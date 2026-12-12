@@ -502,6 +502,22 @@ describe('the overview of the costs', () => {
     expect(screen.queryByTestId('costs.failed')).toBeNull();
   });
 
+  it('drops the failure once the automatic re-read of the same period succeeds', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    let fail = true;
+    const { targets } = open(COSTS, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return overview();
+    });
+    await waitFor(() => expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'unavailable'));
+    fail = false;
+    // the interval of the credit badge reads again, without "Reload"
+    act(() => void vi.advanceTimersByTime(CREDIT_REFRESH_MS));
+    await waitFor(() => expect(text('costs.real.value')).toBe('$12.34'));
+    expect(screen.queryByTestId('costs.failed')).toBeNull();
+    expect(targets()).toHaveLength(2);
+  });
+
   it('says so when the hub has the cost monitoring off (its path answers as unknown)', async () => {
     open(COSTS, () => {
       throw new HubError('not_found', 404);
