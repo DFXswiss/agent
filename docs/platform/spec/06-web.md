@@ -428,7 +428,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the chosen tile is named with its number (the hub's count of that organization) as a link to the same tile there.
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations. The navigation entry Home (sidebar,
-  navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
+  icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
@@ -941,7 +941,7 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 ### 5.1a Task overview (`/o/:org/tasks`, KOR-32)
 
-Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
+Navigation entry "Tasks" directly below Home (sidebar, icon rail, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
 has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
@@ -2782,11 +2782,16 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
   Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
-  header account entry. From `md` to `lg` the main navigation is a white row with icons. From `lg` it is a 240 px
-  full-height white sidebar with a 64 px brand row, 20 px icons, the top level and then the active org's workgroups;
-  the content column has its own exactly 64 px white header with the discovered header items right-aligned and its
-  bottom border directly below the action bar. Notices never sit in that bar: they take a full-width row below it,
-  across the shell below `lg` and across the content column from `lg`. Below `sm`, every header action stays reachable
+  header account entry. From `md` to `lg` the main navigation is a 72 px full-height white icon rail at the left, below
+  the header, that never wraps: one column with one entry per row, each its 20 px icon centred in a target of at least
+  44 × 44 px, the label as the link's accessible name (visually hidden) and as its tooltip (`title`, as the account
+  entry of the header), a badge as its count on the icon's corner, the current item marked (`aria-current="page"`);
+  the workgroups are left out there. The content column (notices, banners, the sub-navigation of a category and the
+  screen) stands next to the rail. From `lg` the same column is a 240 px full-height white sidebar with a 64 px brand
+  row, 20 px icons with their labels, the top level and then the active org's workgroups; the content column has its
+  own exactly 64 px white header with the discovered header items right-aligned and its bottom border directly below
+  the action bar. Notices never sit in that bar: they take a full-width row below it, across the shell below `md` and
+  across the content column from `md`. Below `sm`, every header action stays reachable
   as a 44 px icon control; its full accessible name remains, while textual labels are hidden to keep the bar bounded.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
