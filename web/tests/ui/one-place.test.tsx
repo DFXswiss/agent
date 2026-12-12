@@ -295,6 +295,10 @@ const SUB_PAGES: Readonly<
     // the shared shell around a body of its own: the three levels of `SectionList` (ADR-091 section 3)
     module: 'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
   },
+  '/subscriptions/usage/people': {
+    landing: '/subscriptions/usage',
+    module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
+  },
   '/subscriptions/usage/all': {
     landing: '/subscriptions/usage',
     module: 'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',

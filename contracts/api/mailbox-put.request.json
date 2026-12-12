@@ -13,6 +13,10 @@
     },
     "use": {
       "$ref": "objects.json#/$defs/mailbox_use"
+    },
+    "login": {
+      "type": "boolean",
+      "description": "false: the mailbox signs in with the provider's own sign-in (ADR-904 stage S2c) and is never the mailbox of the automatic login (never primary; the primary record is refused with false, 400 request_invalid). Absent or true: as before."
     }
   },
   "required": [

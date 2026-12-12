@@ -1422,6 +1422,10 @@
       "group": "credential"
     },
     {
+      "action": "mailbox.use",
+      "group": "credential"
+    },
+    {
       "action": "vault.web_request",
       "group": "credential"
     },

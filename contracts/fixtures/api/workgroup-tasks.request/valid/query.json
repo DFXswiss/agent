@@ -1,0 +1,5 @@
+{
+  "query": "{\"where\":{\"and\":[{\"field\":\"status\",\"op\":\"!=\",\"value\":\"completed\"},{\"field\":\"created\",\"op\":\">=\",\"value\":{\"fn\":\"startOfDay\",\"args\":[{\"duration\":\"-7d\"}]}}]},\"order\":[{\"field\":\"priority\",\"dir\":\"desc\"}]}",
+  "tz": "Europe/Zurich",
+  "limit": "50"
+}

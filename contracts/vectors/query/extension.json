@@ -1,0 +1,1291 @@
+{
+  "description": "Shared vectors of what a later package registers in the query language (ADR-906 section 6): a field of every kind of value and functions with an argument of every kind, named with an x so that they are no names of the language. fields and functions state them as contracts/query/fields.json states the hub's own (row: the place of the value in the task row). Each side registers them in its tests - the hub in its registry (agent_hub.tasks.query), the agent tool in its tables (agent_platform.queryplan) - and is tested against the cases: tree is what a client sends to the hub; hub says whether the hub's check takes it, schema whether query_tree of contracts/api/objects.json does (the schema takes everything the hub takes; what it cannot say - whether a function exists, the kind of an argument - only the hub refuses). A case with text is a query a client resolves to exactly that tree; same_as is a query over the hub's own fields that selects the same tasks, in the same order when it orders. A function is written {fn, args}, as a value and as an argument alike. Hand-maintained data, consumed by tests/platform/hub/tasks/test_query_vectors.py.",
+  "fields": [
+    {
+      "name": "x_space",
+      "kind": "id",
+      "row": "wg_id",
+      "codes": [],
+      "nullable": false,
+      "order": false,
+      "names": "workgroups"
+    },
+    {
+      "name": "x_holder",
+      "kind": "user",
+      "row": "assignee_id",
+      "codes": [],
+      "nullable": true,
+      "order": false,
+      "names": "people"
+    },
+    {
+      "name": "x_self",
+      "kind": "task",
+      "row": "task_id",
+      "codes": [],
+      "nullable": false,
+      "order": false,
+      "names": null
+    },
+    {
+      "name": "x_phase",
+      "kind": "code",
+      "row": "status",
+      "codes": [
+        "todo",
+        "inProgress",
+        "completed"
+      ],
+      "nullable": false,
+      "order": false,
+      "names": null
+    },
+    {
+      "name": "x_seq",
+      "kind": "number",
+      "row": "number",
+      "codes": [],
+      "nullable": false,
+      "order": true,
+      "names": null
+    },
+    {
+      "name": "x_born",
+      "kind": "time",
+      "row": "created_at",
+      "codes": [],
+      "nullable": false,
+      "order": true,
+      "names": null
+    }
+  ],
+  "functions": [
+    {
+      "name": "xWatchedBy",
+      "list": true,
+      "result": "task",
+      "args": [
+        "user"
+      ],
+      "optional": 0,
+      "codes": [],
+      "reader": false
+    },
+    {
+      "name": "xBornSince",
+      "list": true,
+      "result": "task",
+      "args": [
+        "duration"
+      ],
+      "optional": 0,
+      "codes": [],
+      "reader": false
+    },
+    {
+      "name": "xNear",
+      "list": true,
+      "result": "task",
+      "args": [
+        "task"
+      ],
+      "optional": 0,
+      "codes": [],
+      "reader": false
+    },
+    {
+      "name": "xInPhase",
+      "list": true,
+      "result": "task",
+      "args": [
+        "code"
+      ],
+      "optional": 0,
+      "codes": [
+        "todo",
+        "inProgress",
+        "completed"
+      ],
+      "reader": false
+    },
+    {
+      "name": "xAfter",
+      "list": false,
+      "result": "time",
+      "args": [
+        "duration"
+      ],
+      "optional": 1,
+      "codes": [],
+      "reader": true
+    }
+  ],
+  "cases": [
+    {
+      "text": "task IN xWatchedBy(Ada)",
+      "same_as": "assignee = Ada",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b1"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xWatchedBy(currentUser())",
+      "same_as": "assignee = currentUser()",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": []
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task NOT IN xWatchedBy(bob)",
+      "same_as": "NOT assignee = bob",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "not_in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b2"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xWatchedBy(0193a000-0000-7000-8000-0000000000b2)",
+      "same_as": "assignee = bob",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b2"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xWatchedBy(0193a000-0000-7000-8000-00000000ffff)",
+      "same_as": "number = 0",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-00000000ffff"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xBornSince(-1d)",
+      "same_as": "created >= -1d",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "-1d"
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xBornSince(+99999w)",
+      "same_as": "number = 0",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "+99999w"
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task NOT IN xBornSince(-99999w)",
+      "same_as": "number = 0",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "not_in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "-99999w"
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xNear(#3)",
+      "same_as": "task = #3",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              {
+                "number": 3
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xNear(0193a000-0000-7000-8000-000000000101)",
+      "same_as": "number = 1",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              "0193a000-0000-7000-8000-000000000101"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xNear(#9007199254740991)",
+      "same_as": "number = 0",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              {
+                "number": 9007199254740991
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task IN xInPhase(TODO)",
+      "same_as": "status = todo",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xInPhase",
+            "args": [
+              "todo"
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "task NOT IN xInPhase(completed) AND status != todo",
+      "same_as": "status = inProgress",
+      "tree": {
+        "where": {
+          "and": [
+            {
+              "field": "task",
+              "op": "not_in",
+              "list": {
+                "fn": "xInPhase",
+                "args": [
+                  "completed"
+                ]
+              }
+            },
+            {
+              "field": "status",
+              "op": "!=",
+              "value": "todo"
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_space = Research",
+      "same_as": "workgroup = Research",
+      "tree": {
+        "where": {
+          "field": "x_space",
+          "op": "=",
+          "value": "0193a000-0000-7000-8000-0000000000a1"
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_holder = currentUser()",
+      "same_as": "assignee = currentUser()",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "=",
+          "value": {
+            "fn": "currentUser",
+            "args": []
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_holder IN (ada, bob)",
+      "same_as": "assignee IN (ada, bob)",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "in",
+          "values": [
+            "0193a000-0000-7000-8000-0000000000b1",
+            "0193a000-0000-7000-8000-0000000000b2"
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_holder != Ada",
+      "same_as": "assignee != Ada",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "!=",
+          "value": "0193a000-0000-7000-8000-0000000000b1"
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_holder IS EMPTY",
+      "same_as": "assignee IS EMPTY",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "empty"
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_self = #2",
+      "same_as": "task = #2",
+      "tree": {
+        "where": {
+          "field": "x_self",
+          "op": "=",
+          "value": {
+            "number": 2
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_self NOT IN (#1, #2)",
+      "same_as": "task NOT IN (#1, #2)",
+      "tree": {
+        "where": {
+          "field": "x_self",
+          "op": "not_in",
+          "values": [
+            {
+              "number": 1
+            },
+            {
+              "number": 2
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_phase != completed",
+      "same_as": "status != completed",
+      "tree": {
+        "where": {
+          "field": "x_phase",
+          "op": "!=",
+          "value": "completed"
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_phase IN (todo, inProgress)",
+      "same_as": "status IN (todo, inProgress)",
+      "tree": {
+        "where": {
+          "field": "x_phase",
+          "op": "in",
+          "values": [
+            "todo",
+            "inProgress"
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_seq >= 3 ORDER BY x_seq DESC",
+      "same_as": "number >= 3 ORDER BY number DESC",
+      "tree": {
+        "where": {
+          "field": "x_seq",
+          "op": ">=",
+          "value": 3
+        },
+        "order": [
+          {
+            "field": "x_seq",
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_seq IN (1, 9007199254740991)",
+      "same_as": "number = 1",
+      "tree": {
+        "where": {
+          "field": "x_seq",
+          "op": "in",
+          "values": [
+            1,
+            9007199254740991
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_born < 2026-11-21 ORDER BY x_born",
+      "same_as": "created < 2026-11-21 ORDER BY created",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": "<",
+          "value": "2026-11-21"
+        },
+        "order": [
+          {
+            "field": "x_born",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_born = \"2026-11-20T23:30:00.000Z\"",
+      "same_as": "created = \"2026-11-20T23:30:00.000Z\"",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": "=",
+          "value": "2026-11-20T23:30:00.000Z"
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_born >= xAfter(-1d)",
+      "same_as": "created >= -1d",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": ">=",
+          "value": {
+            "fn": "xAfter",
+            "args": [
+              {
+                "duration": "-1d"
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "x_born <= xAfter()",
+      "same_as": "created <= now()",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": "<=",
+          "value": {
+            "fn": "xAfter",
+            "args": []
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "text": "created > xAfter(+99999w) OR x_born >= startOfDay()",
+      "same_as": "created >= startOfDay()",
+      "tree": {
+        "where": {
+          "or": [
+            {
+              "field": "created",
+              "op": ">",
+              "value": {
+                "fn": "xAfter",
+                "args": [
+                  {
+                    "duration": "+99999w"
+                  }
+                ]
+              }
+            },
+            {
+              "field": "x_born",
+              "op": ">=",
+              "value": {
+                "fn": "startOfDay",
+                "args": []
+              }
+            }
+          ]
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "a person as a function, args left out",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "currentUser"
+              }
+            ]
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "a person as a function with an argument",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": [
+                  {
+                    "duration": "-1d"
+                  }
+                ]
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a person as a function with another key",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": [],
+                "x": 1
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a person as a function of a time",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "now",
+                "args": []
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as a list function",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "xWatchedBy",
+                "args": []
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as an unknown function",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "fn": "nope"
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as a number",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              5
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a person as null",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              null
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a person as a name",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "ada"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as an ID in upper case",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193A000-0000-7000-8000-0000000000B1"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person missing",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": []
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "two persons",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              "0193a000-0000-7000-8000-0000000000b1",
+              "0193a000-0000-7000-8000-0000000000b1"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as a duration",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "duration": "-7d"
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a person as a task number",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xWatchedBy",
+            "args": [
+              {
+                "number": 3
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a duration out of form",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "7"
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a duration as a text",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              "-7d"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a duration of six digits",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "100000d"
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "two durations",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xBornSince",
+            "args": [
+              {
+                "duration": "-7d"
+              },
+              {
+                "duration": "-7d"
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a task number zero",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              {
+                "number": 0
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a task number over the bound",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              {
+                "number": 9007199254740992
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a task as a name",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              "first"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a code outside the list",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xInPhase",
+            "args": [
+              "done"
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a code as a number",
+      "tree": {
+        "where": {
+          "field": "task",
+          "op": "in",
+          "list": {
+            "fn": "xInPhase",
+            "args": [
+              5
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a list function of another kind for the field",
+      "tree": {
+        "where": {
+          "field": "x_seq",
+          "op": "in",
+          "list": {
+            "fn": "xNear",
+            "args": [
+              {
+                "number": 1
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a function of a time, args empty",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": ">=",
+          "value": {
+            "fn": "xAfter",
+            "args": []
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "a function of a time, args left out",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": ">=",
+          "value": {
+            "fn": "xAfter"
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "a function of a time with a person",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": ">=",
+          "value": {
+            "fn": "xAfter",
+            "args": [
+              {
+                "fn": "currentUser",
+                "args": []
+              }
+            ]
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a function of a time for a person field",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "=",
+          "value": {
+            "fn": "xAfter",
+            "args": []
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a number field with a text",
+      "tree": {
+        "where": {
+          "field": "x_seq",
+          "op": "=",
+          "value": "3"
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a number field over the bound",
+      "tree": {
+        "where": {
+          "field": "x_seq",
+          "op": "=",
+          "value": 9007199254740992
+        }
+      },
+      "hub": false,
+      "schema": false
+    },
+    {
+      "note": "a code field with another code",
+      "tree": {
+        "where": {
+          "field": "x_phase",
+          "op": "=",
+          "value": "nope"
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a task field with a number",
+      "tree": {
+        "where": {
+          "field": "x_self",
+          "op": "=",
+          "value": {
+            "number": 2
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "a person field with the current user",
+      "tree": {
+        "where": {
+          "field": "x_holder",
+          "op": "=",
+          "value": {
+            "fn": "currentUser",
+            "args": []
+          }
+        }
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "an ID field with a function",
+      "tree": {
+        "where": {
+          "field": "x_space",
+          "op": "=",
+          "value": {
+            "fn": "currentUser"
+          }
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a time field with an instant outside the years",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": "<",
+          "value": "9999-12-31T23:59:59.999Z"
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "a time field with a day outside the years",
+      "tree": {
+        "where": {
+          "field": "x_born",
+          "op": "<",
+          "value": "3000-01-01"
+        }
+      },
+      "hub": false,
+      "schema": true
+    },
+    {
+      "note": "an order by a registered field that orders",
+      "tree": {
+        "order": [
+          {
+            "field": "x_born",
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": true,
+      "schema": true
+    },
+    {
+      "note": "an order by a registered field that does not",
+      "tree": {
+        "order": [
+          {
+            "field": "x_phase",
+            "dir": "asc"
+          }
+        ]
+      },
+      "hub": false,
+      "schema": true
+    }
+  ]
+}

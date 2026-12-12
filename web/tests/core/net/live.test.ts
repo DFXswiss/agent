@@ -7,6 +7,11 @@ import type { StoredEvent } from '../../../src/core/net/sse';
 import { createStore } from '../../../src/core/store';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import type { VerifiedLog } from '../../../src/core/log/verify';
+import { setConfig } from '../../../src/core/store/slices/config';
+import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
+import off from '../../../../contracts/fixtures/api/config.response/valid/features-off.json';
+import on from '../../../../contracts/fixtures/api/config.response/valid/features-on.json';
+import kinds from '../../../../contracts/vectors/features/kinds.json';
 import { FakeLiveClient, ManualTimers, settle, stored } from './stream';
 
 const ORG = '01930000-0000-7000-8000-0000000000aa';
@@ -76,6 +81,35 @@ describe('live wiring', () => {
     ]);
     channel.stop();
     expect(t.store.getState().connection.status).toBe('stopped');
+  });
+
+  it('pulls after resync only the kinds the hub serves: none of a feature it has switched off', async () => {
+    // the hub refuses a read that names a kind of a switched-off feature like one that names an unknown kind
+    const t = setup({ [SCOPE]: 1 });
+    await connectLive(t.wiring);
+    await settle();
+    const c = t.client.last;
+    c.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    await settle();
+    const pulled = async (): Promise<string> => {
+      t.client.pulls.length = 0;
+      c.frame('resync', { reason: 'buffer_overflow' });
+      await settle();
+      expect(t.client.pulls).toHaveLength(1);
+      return t.client.pulls[0]!;
+    };
+    // before the configuration is read, with a hub that publishes no features, and with the feature off
+    expect(await pulled()).toBe(`${SCOPE}:1:${kinds.resync.off.join(',')}`);
+    for (const config of [older, off]) {
+      setConfig(t.store, config);
+      expect(await pulled()).toBe(`${SCOPE}:1:${kinds.resync.off.join(',')}`);
+    }
+    // the list is asked at every resync: once the hub publishes the feature as on, its kinds are named
+    setConfig(t.store, on);
+    expect(await pulled()).toBe(`${SCOPE}:1:${kinds.resync.on.join(',')}`);
+    expect(kinds.resync.on).toContain('filter.profile');
+    expect(kinds.resync.off).not.toContain('filter.profile');
+    expect(t.store.getState().connection.status).toBe('live');
   });
 
   it('saves cursors at most every SAVE_INTERVAL_MS and survives a failed save', async () => {

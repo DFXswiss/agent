@@ -2,7 +2,8 @@
 // set, once it shows its data (`loaded`) and before anything is expanded, at the desktop size and at the phone size - in both
 // volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
 //
-// - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone);
+// - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
+//   the landing pages of `C2_ACCEPTED`;
 // - C3 rows: no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
 //   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`),
 //   and no more than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list
@@ -43,6 +44,11 @@ export const CALM: Readonly<
 > = {
   desktop: { width: 1470, height: 923, max: 1385 },
   phone: { width: 390, height: 844, max: 2532 },
+};
+/** The landing pages that may be taller than C2 allows, each with the decision that accepts it; every other criterion
+ *  still applies to them. */
+export const C2_ACCEPTED: Readonly<Record<string, string>> = {
+  'route:/subscriptions': 'ADR-796 section 8 point 6: the two charts stand one below the other in the full width',
 };
 /** The most rows a list of a landing page shows (C3). */
 export const MAX_ROWS = 10;
@@ -210,12 +216,14 @@ function read(input: {
 }
 
 /** The readable problems of what a page showed at `size` (`sideways`: the document's `horizontalOverflow`): C2, C3,
- *  C12, C7, C8 and C9 of a landing page; a full-list sub-page (C4) may be long and list every item, so only C12, C7, C8
+ *  C12, C7, C8 and C9 of a landing page (C2 not for the view `id` of `C2_ACCEPTED`); a full-list sub-page (C4) may be long and list every item, so only C12, C7, C8
  *  and C9 of it. */
-export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null): string[] {
+export function problemsOf(size: CalmSize, raw: Raw, sideways: readonly string[] | null, id = ''): string[] {
   const { width, height, max } = CALM[size];
   return [
-    ...(!raw.fullList && raw.height > max ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`] : []),
+    ...(!raw.fullList && !(id in C2_ACCEPTED) && raw.height > max
+      ? [`C2 height ${raw.height} px > ${max} at ${width} × ${height}`]
+      : []),
     ...(raw.fullList ? [] : raw.long.map((item) => `C3 list ${item} > ${MAX_ROWS}`)),
     ...(sideways === null ? [] : [`C12 the document scrolls sideways at ${width} px: ${sideways.join(', ')}`]),
     ...raw.boxes.map((item) => `C12 box scrolls sideways: ${item}`),
@@ -249,7 +257,11 @@ async function loaded(page: Page): Promise<void> {
 }
 
 /** The figures of the page at one size (the viewport stays at that size) and whether it is a full-list sub-page. */
-async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures & { readonly fullList: boolean }> {
+async function figuresAt(
+  page: Page,
+  size: CalmSize,
+  id: string,
+): Promise<CalmFigures & { readonly fullList: boolean }> {
   await page.setViewportSize({ width: CALM[size].width, height: CALM[size].height });
   await settled(page);
   const raw = await page.evaluate(read, {
@@ -267,7 +279,7 @@ async function figuresAt(page: Page, size: CalmSize): Promise<CalmFigures & { re
     rows: raw.rows,
     list: raw.list,
     overflow: [...(sideways ?? []), ...raw.boxes],
-    findings: problemsOf(size, raw, sideways),
+    findings: problemsOf(size, raw, sideways, id),
   };
 }
 
@@ -287,7 +299,7 @@ export async function calmCheck(page: Page, info: Pick<TestInfo, 'project'>, id:
   // counts as a landing page
   let kind: CalmKind = 'landing';
   const at = async (size: CalmSize) => {
-    const { fullList, ...figures } = await figuresAt(page, size);
+    const { fullList, ...figures } = await figuresAt(page, size, id);
     if (fullList) kind = 'full-list';
     sizes[size] = figures;
   };

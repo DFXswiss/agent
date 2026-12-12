@@ -180,10 +180,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # platform overview of devices and VMs, and the way into the app next to the landing page (06-web.md section 2.4a),
     # and the pages of the categories (ADR-642): two of the account, two of "AI subscriptions", the organization credit;
     # "Who started whom" (ADR-715); "Organization skills" (ADR-433 section 6); and the sub-pages of the calm pages
-    # (ADR-796): the full list and one subscription of "Who used how much", the full list of "Manage subscriptions",
-    # the full list of "My subscriptions", every device and one device of the platform overview, and the full list of
-    # one collection of the agent vault (ADR-904 S1e)
-    assert len(SPA_ROUTES) == 49
+    # (ADR-796): the full list of the people (ADR-103 section 7), the full list and one subscription of "Who used how
+    # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
+    # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e)
+    assert len(SPA_ROUTES) == 50
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES
@@ -193,7 +193,11 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     assert "/o/{org}/monitoring/unassigned" in SPA_ROUTES
     assert "/subscriptions" in SPA_ROUTES
     assert "/subscriptions/usage" in SPA_ROUTES
-    assert {"/subscriptions/usage/all", "/subscriptions/usage/{subscription}"} <= set(SPA_ROUTES)
+    assert {
+        "/subscriptions/usage/people",
+        "/subscriptions/usage/all",
+        "/subscriptions/usage/{subscription}",
+    } <= set(SPA_ROUTES)
     assert {"/subscriptions/manage/all", "/subscriptions/all"} <= set(SPA_ROUTES)
     assert {"/platform/fleet/all", "/platform/fleet/{device}"} <= set(SPA_ROUTES)
     assert {"/settings/preferences", "/settings/connections", "/subscriptions/manage", "/subscriptions/access"} <= set(
