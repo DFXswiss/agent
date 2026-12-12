@@ -107,10 +107,11 @@ differently on the same tip was never told.
    reported as told in the link's own item once the session's agent took it (the hub keeps it until then).
 
 7. **Auto-merge** (ADR-695 section 10, `automerge`): an assignment item that carries `auto_merge` is a link the hub
-   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for such a link that is no
-   candidate the hub orders nothing: `attempt` null with the attempt's ID in `pending_attempt`, and `identity_id` null
-   while the workgroup holds it; nothing is read or carried out, the stored outcome is reported, and an attempt this
-   device has no row for is recorded and reported `outdated`, `automerge.unbegun`). Its report item carries
+   made an auto-merge candidate, or one whose attempt's outcome the hub has not taken yet (for such a link that may not
+   carry it out - no candidate, or restarted by a person's setting - the hub orders nothing: `attempt` null with the
+   attempt's ID in `pending_attempt`, and `identity_id` null while the workgroup holds it; nothing is read or carried
+   out, the stored outcome is reported, and an attempt this device has no row for is recorded and reported `outdated`,
+   `automerge.unbegun`). Its report item carries
    `auto_merge {facts, attempt}`: an attempt the assignment orders is carried out first (the facts read again right
    before the merge call; merged only on the same head key and facts key, with the merge account the hub names, and an
    attempt ID at most once), then the facts of the head as it is now are read with the merge account (null when they

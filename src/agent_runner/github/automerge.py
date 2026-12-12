@@ -14,10 +14,11 @@ default of the device's own, and its attempt is not carried out. An `identity_id
 link whose attempt's outcome it has not taken while the workgroup holds the link (switch off, no valid merge account),
 names no account: the device reads nothing and carries nothing out (with an `attempt` such an order is out of form).
 
-**Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that is no candidate any
-more the hub sends `attempt` null and only the attempt's ID. The device carries nothing out for it and reads no facts;
-an ID it has no row for it never began, so it writes the row as `outdated` - the fact of its records, written as
-`begin` writes a row, so a later order of the same ID is never carried out either - and a row it has stays as it is.
+**Pending attempt** (`pending_attempt`, `unbegun`): for a link whose outcome is pending and that may not carry it out
+(no candidate any more, or restarted by a person's setting) the hub sends `attempt` null and only the attempt's ID.
+The device carries nothing out for it and reads no facts; an ID it has no row for it never began, so it writes the
+row as `outdated` - the fact of its records, written as `begin` writes a row, so a later order of the same ID is never
+carried out either - and a row it has stays as it is.
 The oldest outcome the hub has not taken is reported as always (`outcome_of`), also without facts.
 
 **Facts** (`read_facts`), every one a flag, a state word, a count or a time - no name, path or text of the repository
@@ -102,7 +103,10 @@ call `PUT /repos/{r}/pulls/{n}/merge` with `sha` = that head and `merge_method` 
 the lock's bounded wait ran out, the base or a check did not read - is `outdated` and nothing is called (no refusal of
 the head). The outcome is kept until the hub took the
 report that carried it (`outcome_of`, `acknowledge`); a row the daemon stopped in during the merge call is settled by
-the pull request itself: `merged` when GitHub reports it merged, else `outdated`.
+the pull request itself, read with the merge account: `merged` when GitHub reports it merged, else `outdated` - so
+while the order names no merge account (`identity_id` null) it is reported only once the account is valid again, and
+nothing merges meanwhile. The wipe of a closed task keeps the task's rows until the hub took every outcome
+(`agent_runner.taskwipe.wipe`, gate `auto_merge`).
 
 Nothing is logged with a repository, branch or path.
 """

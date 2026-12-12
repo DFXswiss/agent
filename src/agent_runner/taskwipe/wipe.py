@@ -36,10 +36,14 @@ or not uploaded, while the hub does not hold its newest checkpoint (a checkpoint
 or a hub without the route, is the only copy: `upload` holds, it is never deleted silently), while usage of its
 sessions is not written to the outbox, while the outbox still holds an item of the task (`outbox`: by its `task_tag`;
 also an item the hub acknowledged, until the retention prunes it after `outbox.RETAIN_S`, and one held for a newer key
-epoch - the item is sealed with the task's key, and a restored hub may ask for it again), and while a pull-request
-link or involvement of its operations is not registered at the hub. Ending those is the work of the existing paths
-(the reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint and its upload run, the
-registrations retry, the retention prunes the outbox); the wipe only waits for them. It also waits (`guest`, step 2)
+epoch - the item is sealed with the task's key, and a restored hub may ask for it again), while a pull-request link or
+involvement of its operations is not registered at the hub, and while an auto-merge attempt of the task
+(`runner.auto_merge_attempt`) has an outcome the hub has not taken, or none yet (`auto_merge`: the watch reports it
+with the link's next report, ADR-695 section 10; an attempt the hub no longer asks for - its link no longer assigned to
+this device - holds the wipe until `HOLD_MAX_S` makes it a failed attempt `held_auto_merge`). Ending those is the work
+of the existing paths (the reconcile step `workvm` deletes the task's VMs at once, the sessions stop, the checkpoint
+and its upload run, the registrations retry, the retention prunes the outbox, the watch reports the auto-merge
+outcomes); the wipe only waits for them. It also waits (`guest`, step 2)
 while a guest still holds a session of the task: its workgroup VM is stopped, its guest does not know the purge yet,
 the guest asks to be asked again, or it did not answer within the control timeout. A precondition that still holds
 `HOLD_MAX_S` after the device first saw the task closed counts as a failed attempt (`held_<gate>`), retried like any
@@ -219,6 +223,9 @@ GATES: tuple[tuple[str, str], ...] = (
         "pr_involvement",
         f"SELECT 1 FROM runner.context_pr_involvement WHERE state = 'pending' AND operation_id IN {_OPERATIONS}",
     ),
+    # an auto-merge attempt whose outcome the hub has not taken (`github.automerge`, ADR-695 section 10): the row is
+    # the only record of a merge the device may have made, and the watch reports it only while the row is there
+    ("auto_merge", "SELECT 1 FROM runner.auto_merge_attempt WHERE task_id = %(task)s AND reported_at IS NULL"),
 )
 """The preconditions of a wipe: each query finds a row while its precondition holds (module docstring)."""
 GUEST_GATE = "guest"

@@ -499,7 +499,9 @@ async def store_task(rig: Rig, ids: TaskIds, home: Path) -> None:
             (ids.main,),
         ),
         (
-            "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, 't')",
+            # its outcome taken by the hub (`reported_at`): an unreported one holds the wipe (gate `auto_merge`)
+            "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at, reported_at)"
+            " VALUES (%s, %s, %s, 1, 't', 'merged', now(), now())",
             (uuid7(), ids.task, ids.wg),
         ),
         ("INSERT INTO runner.github_selection (session_id, task_id) VALUES (%s, %s)", (ids.main, ids.task)),
@@ -1142,6 +1144,8 @@ LIVE: dict[str, str] = {
     f" VALUES ('wg', %(wg)s, 'event', %(read)s, '\\x00'::bytea, now(), {wipe._TAG})",
     "pr_link": "UPDATE runner.context_pr_link SET state = 'pending' WHERE operation_id = %(op_pull)s",
     "pr_involvement": "UPDATE runner.context_pr_involvement SET state = 'pending' WHERE operation_id = %(op_pull)s",
+    # an auto-merge outcome the hub has not taken yet (ADR-695 section 10)
+    "auto_merge": "UPDATE runner.auto_merge_attempt SET reported_at = NULL WHERE task_id = %(task)s",
 }
 
 
@@ -1184,6 +1188,42 @@ def test_a_wipe_waits_while_a_precondition_holds_and_fails_loudly_after_the_hold
         assert f"runner.alert task_wipe_failed task_id={ids.task} attempts=1 reason=held_{gate}\n" in (
             rig.log.getvalue()
         )
+
+    run(store_dsn, home, body)
+
+
+def test_only_an_auto_merge_attempt_of_the_task_the_hub_has_not_taken_holds_the_wipe(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Gate `auto_merge` (ADR-695 section 10): an attempt of the task without an outcome yet (its daemon stopped during
+    the merge call) holds the wipe like one whose outcome is not reported; an unreported attempt of another task and a
+    reported one of the task hold nothing, and once the hub took the outcome the wipe ends with the row gone."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    other, unsettled = uuid7(), uuid7()
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        insert = "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag) VALUES (%s, %s, %s, 1, %s)"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (uuid7(), other, ids.wg, "o"))
+        async with rig.pool.connection() as conn:
+            assert await wiper(rig).gate(conn, ids.task) is None
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(insert, (unsettled, ids.task, ids.wg, "t"))
+        await wiper(rig).note([ids.task], [])
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "waiting"
+        assert (await rig.row(ids.task)).reason == "auto_merge"
+        async with rig.pool.connection() as conn, conn.transaction():
+            await conn.execute(
+                "UPDATE runner.auto_merge_attempt SET outcome = 'merged', done_at = now(), reported_at = now()"
+                " WHERE id = %s",
+                (unsettled,),
+            )
+        assert await wiper(rig).attempt(await rig.row(ids.task), frozenset()) == "done"
+        async with rig.pool.connection() as conn:
+            cursor = await conn.execute("SELECT task_id::text FROM runner.auto_merge_attempt")
+            assert [row[0] for row in await cursor.fetchall()] == [other]
 
     run(store_dsn, home, body)
 
