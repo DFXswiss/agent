@@ -11,9 +11,12 @@
 //   list's order or the table's sort).
 // - A saved view keeps the grouping (`group_by`, contract `view_group_by`) and the collapsed groups (`collapsed`, at
 //   most 200 keys of `view_group_key`: a status or urgency code, a UUIDv7 or `none`).
+// - The grouping by responsible person (`PERSON`, `people.ts`) is no grouping of the contract: a row's key is its
+//   responsible person, the groups follow the hub's counts (`personGroups`), and a saved view does not keep it.
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { byCodePoints, type FieldDef, folded } from './fields';
+import { type PeopleCounts, PERSON, responsibleOf } from './people';
 import { cellValue, fieldOf, sealedColumn, valuesKnown, valuesLocked } from './table';
 import { STATUSES, URGENCIES } from './tickets';
 
@@ -62,6 +65,8 @@ export const LOCKED = 'locked';
  * values are locked, `unknown` while they are not read yet).
  */
 export function groupKeys(state: StoreState, row: TaskRow, by: string): readonly string[] {
+  // by responsible person (`people.ts`): one person for every task, `unknown` only while its opener is not read yet
+  if (by === PERSON) return [responsibleOf(state, row) ?? UNKNOWN];
   if (sealedColumn(by) && !valuesKnown(state, row)) return [valuesLocked(state, row) ? LOCKED : UNKNOWN];
   // a status or urgency code this client does not know (a newer hub's) is a group of its own, after the known ones –
   // never taken for a known code (ADR-455 section 2, the agent tool's rule)
@@ -132,6 +137,19 @@ export function groupRows<T>(
   return [...found]
     .map(([key, list]) => ({ key, rows: list }))
     .sort((a, b) => rank(a.key) - rank(b.key) || compare(a.key, b.key));
+}
+
+/**
+ * The groups by responsible person in their order (06-web.md section 5.1a): every person the hub counts open tasks for,
+ * most open tasks first as the hub orders them - also one whose rows are not loaded yet (no rows then) -, then the
+ * people of loaded rows the hub names none for (only closed tasks under the filters), by name, then `unknown` last.
+ * Without the hub's counts (`people` null: not read yet or failed) the groups of the rows as they are.
+ */
+export function personGroups<T>(groups: readonly Group<T>[], people: PeopleCounts | null): Group<T>[] {
+  if (people === null) return [...groups];
+  const found = new Map(groups.map((group) => [group.key, group]));
+  const counted = people.order.map((key) => found.get(key) ?? { key, rows: [] });
+  return [...counted, ...groups.filter((group) => !people.counts.has(group.key))];
 }
 
 /** Whether collapsing `key` is refused: it is not collapsed yet and `COLLAPSED_MAX` groups already are. */

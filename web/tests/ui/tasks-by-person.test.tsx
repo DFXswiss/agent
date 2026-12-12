@@ -1,0 +1,323 @@
+// U-WEB-ui-tasks (the dashboard by responsible person, 06-web.md section 5.1a): the start page's one-click link, the
+// grouping "Responsible person" with the hub's open and active figures in every header (also for a person none of
+// whose rows is loaded, and the loaded share), the person before the opener, a captured task under its opener, a row
+// whose opener is not read yet under "Loading …" and never a group "without a person", "Only open tasks" as the hub's
+// query of list, counters and figures, the failed and incomplete figures, the table, the saved view that does not
+// keep it, and nothing of it while the hub has work management off - in jsdom against the core test world.
+import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import type { ReactNode } from 'react';
+import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
+import { describe, expect, it } from 'vitest';
+import { b64uDecode } from '../../src/core/encoding/b64u';
+import { fromUtf8 } from '../../src/core/encoding/bytes';
+import { openEvent } from '../../src/core/crypto/event';
+import { createI18n } from '../../src/core/i18n';
+import { epochKey, ORG } from '../../src/core/log/state';
+import { setConfig } from '../../src/core/store/slices/config';
+import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
+import type { TaskRow } from '../../src/core/store/slices/tasks';
+import { OPEN_QUERY } from '../../src/core/tasks/filters';
+import { WORK_MANAGEMENT } from '../../src/core/work/features';
+import { I18nProvider } from '../../src/ui/i18n';
+import { Overview } from '../../src/ui/screens/home/Overview';
+import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
+import { usePeopleCounts } from '../../src/ui/screens/tasks/usePeopleCounts';
+import { AppEnvProvider } from '../../src/ui/shell/context';
+import { CONFIG } from '../core/account/hub';
+import { taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
+
+const A = '0190f000-0000-7000-8000-00000000000a';
+const C = '0190f000-0000-7000-8000-00000000000c';
+const D = '0190f000-0000-7000-8000-00000000000d';
+const E = '0190f000-0000-7000-8000-00000000000e';
+const OTHER = '0190f000-0000-7000-8000-0000000000ee';
+const THIRD = '0190f000-0000-7000-8000-0000000000ef';
+
+let seq = 100;
+function event(t: TaskWorld, scope: string, header: Record<string, unknown>, body: unknown): EventEntry {
+  seq += 1;
+  return {
+    org: t.org,
+    scopeId: scope,
+    scopeSeq: seq,
+    receivedAt: null,
+    event: {},
+    status: 'verified',
+    code: null,
+    header: { id: `${scope}-${seq}`, ts: '2026-12-12T09:00:00.000Z', author: t.me.id, ...header },
+    body,
+  };
+}
+
+async function opened(t: TaskWorld, sealed: unknown): Promise<Record<string, unknown>> {
+  const key = t.world.held.get(t.me.id)!.get(epochKey(ORG, t.org, t.world.state.epoch(ORG, t.org)))!;
+  return JSON.parse(fromUtf8(await openEvent(key, sealed, b64uDecode(t.me.identity.public().sig))));
+}
+
+interface Options {
+  /** The hub has work management on (default). */
+  readonly on?: boolean;
+  /** `people` of the counters' answer (default: the figures below). */
+  readonly people?: unknown;
+}
+
+const PEOPLE = {
+  items: [
+    { person_id: '', open: 5, active: 2 },
+    { person_id: THIRD, open: 3, active: 0 },
+    { person_id: OTHER, open: 1, active: 0 },
+  ],
+  complete: true,
+};
+
+/**
+ * Ada's org: A assigned to Ada, C captured by Ada without a person or an agent, D opened by Ada but assigned to
+ * another person, E whose opener is not read yet; the hub counts open tasks for Ada, for the other person and for a
+ * third person none of whose rows is loaded.
+ */
+async function world(options: Options = {}) {
+  const t = await taskWorld();
+  setConfig(t.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: options.on ?? true } });
+  t.store.update('me', (me) => ({
+    ...me,
+    profile: { orgs: [{ org_id: t.org, role: 'admin', private: true, default_wg: t.wg }] },
+  }));
+  const row = (task: string, overrides: Record<string, unknown> = {}) =>
+    taskRow(t, { task_id: task, status: 'todo', main_session_id: null, state: 'idle', ...overrides }) as TaskRow;
+  const rows = [row(A, { assignee_id: t.me.id }), row(C), row(D, { assignee_id: OTHER }), row(E)];
+  putEvents(t.store, t.org, [
+    event(t, t.org, { kind: 'org.profile' }, { name: 'Acme' }),
+    event(t, t.org, { kind: 'wg.profile', wg: t.wg }, { name: 'Default' }),
+    event(t, t.org, { kind: 'member.profile', ref: t.me.id }, { display_name: 'Ada' }),
+  ]);
+  putEvents(t.store, t.wg, [
+    event(t, t.wg, { kind: 'task.meta', task: A }, { title: 'Rotate keys' }),
+    event(t, t.wg, { kind: 'task.meta', task: C }, { title: 'Captured idea' }),
+    event(t, t.wg, { kind: 'task.meta', task: D }, { title: 'Handed over' }),
+  ]);
+  t.client.on(`GET /v1/workgroups/${t.wg}/tasks`, () => ({ tasks: rows, next_before: null }));
+  const people = options.people === undefined ? PEOPLE : options.people;
+  t.client.on(`GET /v1/orgs/${t.org}/tasks/counts`, (_body, target) => ({
+    by_status: { todo: 9, inProgress: 0, completed: 0 },
+    by_urgency: { low: 0, normal: 9, high: 0, urgent: 0 },
+    by_overview: { working: 0, waiting: 0, no_agent: 9 },
+    by_situation: { answer: 0, person: 0, merge: 0, decision: 0, stuck: 0, paused: 0, result: 0, todo: 9, working: 0 },
+    total: 9,
+    ...(target.includes('people=1') && people !== null && { people: withMe(people, t.me.id) }),
+  }));
+  t.client.on(`GET /v1/scopes/${t.org}/events`, () => ({ events: [], next_before: null }));
+  t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+  t.client.on('POST /v1/events', () => ({ results: [{ id: 'x', scope_id: t.org, scope_seq: 900 }] }));
+  return t;
+}
+
+/** The figures with the empty person ID of the first entry replaced by the user's. */
+function withMe(people: unknown, me: string): unknown {
+  if (typeof people !== 'object' || people === null || !Array.isArray((people as typeof PEOPLE).items)) return people;
+  const found = people as typeof PEOPLE;
+  return { ...found, items: found.items.map((item) => (item.person_id === '' ? { ...item, person_id: me } : item)) };
+}
+
+function mount(t: TaskWorld, search = '') {
+  const router = createMemoryRouter([{ path: '/o/:org/tasks', element: <OverviewScreen /> }], {
+    initialEntries: [`/o/${t.org}/tasks${search}`],
+  });
+  const app = { store: t.store, tasks: t.context } as never;
+  render(
+    <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+      <I18nProvider value={createI18n('en')}>
+        <RouterProvider router={router} />
+      </I18nProvider>
+    </AppEnvProvider>,
+  );
+}
+
+const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
+const header = (group: string) =>
+  screen.getAllByTestId('tasks.group.header').find((item) => item.getAttribute('data-group') === group)!;
+const titlesOf = (group: string) =>
+  within(
+    screen.getAllByTestId('tasks.group.section').find((item) => item.getAttribute('data-group') === group)!,
+  )
+    .queryAllByTestId('tasks.row.title')
+    .map((item) => item.textContent);
+const targets = (t: TaskWorld, route: string) => t.client.of(route).map((call) => call.target);
+
+describe('the dashboard by responsible person', () => {
+  it('opens from the link grouped by person with only the open tasks and the hub figures in every header', async () => {
+    const t = await world();
+    mount(t, '?group=person');
+    await waitFor(() =>
+      expect(headers()).toEqual([
+        '▾Ada: 5 open, 2 active now2 shown',
+        '▾Name not known yet: 3 open, 0 active now0 shown',
+        '▾Name not known yet: 1 open, 0 active now',
+        '▾Loading … (1)',
+      ]),
+    );
+    expect(screen.getByTestId('tasks.group.by')).toHaveValue('person');
+    expect(screen.getByTestId('tasks.filter.open')).toBeChecked();
+    // the person wins over the opener; a captured task without an agent counts for its opener
+    expect(titlesOf(t.me.id).sort()).toEqual(['Captured idea', 'Rotate keys']);
+    expect(titlesOf(OTHER)).toEqual(['Handed over']);
+    expect(titlesOf(THIRD)).toEqual([]);
+    // the opener of E is not read yet: it waits under "Loading …", never in a group without a person
+    expect(header('unknown')).toBeInTheDocument();
+    expect(screen.queryByText(/No person/)).toBeNull();
+    expect(header(t.me.id)).toHaveAttribute('data-open', '5');
+    expect(header(t.me.id)).toHaveAttribute('data-active', '2');
+    // list, counters and figures take "Only open tasks" as the hub's query; the figures are the counters' people
+    const list = targets(t, `GET /v1/workgroups/${t.wg}/tasks`);
+    expect(list.every((target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY)).toBe(true);
+    const counts = targets(t, `GET /v1/orgs/${t.org}/tasks/counts`);
+    expect(counts.some((target) => target.includes('people=1'))).toBe(true);
+    expect(counts.every((target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY)).toBe(
+      true,
+    );
+    // the opener of E arrives: it joins its person
+    putEvents(t.store, t.wg, [event(t, t.wg, { kind: 'task.meta', task: E }, { title: 'Late opener' })]);
+    await waitFor(() => expect(titlesOf(t.me.id).sort()).toEqual(['Captured idea', 'Late opener', 'Rotate keys']));
+    expect(screen.queryAllByTestId('tasks.group.header').find((item) => item.dataset.group === 'unknown')).toBe(
+      undefined,
+    );
+  });
+
+  it('chooses the grouping and the open filter by hand, and clears the filter with the reset', async () => {
+    const t = await world();
+    mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(4));
+    expect(screen.queryByTestId('tasks.groups')).toBeNull();
+    expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
+    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(
+      false,
+    );
+    fireEvent.change(screen.getByTestId('tasks.group.by'), { target: { value: 'person' } });
+    await waitFor(() => expect(header(t.me.id)).toHaveTextContent('Ada: 5 open, 2 active now'));
+    fireEvent.click(screen.getByTestId('tasks.filter.open'));
+    await waitFor(() =>
+      expect(
+        targets(t, `GET /v1/workgroups/${t.wg}/tasks`).some(
+          (target) => new URLSearchParams(target.split('?')[1]).get('query') === OPEN_QUERY,
+        ),
+      ).toBe(true),
+    );
+    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
+    // the table groups the same way, with the same figures
+    fireEvent.click(screen.getByTestId('tasks.mode.table'));
+    await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));
+    expect(header(THIRD)).toHaveTextContent('Name not known yet: 3 open, 0 active now');
+    // the board does not group
+    fireEvent.click(screen.getByTestId('tasks.mode.board'));
+    await waitFor(() => expect(screen.queryByTestId('tasks.group.by')).toBeNull());
+    expect(screen.queryByTestId('tasks.group.person.failed')).toBeNull();
+  });
+
+  it('says when the figures fail or name not every person, and forms no group of a broken answer', async () => {
+    const failed = await world({ people: { items: [{ person_id: null, open: 1, active: 0 }], complete: true } });
+    mount(failed, '?group=person');
+    await waitFor(() => expect(screen.getByTestId('tasks.group.person.failed')).toBeInTheDocument());
+    // without figures the groups are the loaded rows' own: no figure, no group without a person
+    await waitFor(() => expect(headers()).toEqual(['▾Ada (2)', '▾Name not known yet (1)', '▾Loading … (1)']));
+  });
+
+  it('says when the figures name only the people with the most open tasks', async () => {
+    const t = await world({ people: { ...PEOPLE, complete: false } });
+    mount(t, '?group=person');
+    await waitFor(() =>
+      expect(screen.getByTestId('tasks.group.person.incomplete')).toHaveTextContent(
+        'The figures name the 3 people with the most open tasks.',
+      ),
+    );
+  });
+
+  it('keeps no grouping by person in a saved view', async () => {
+    const t = await world();
+    mount(t, '?group=person');
+    await waitFor(() => expect(header(t.me.id)).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('views.save-as'));
+    fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'People' } });
+    fireEvent.click(screen.getByTestId('views.submit'));
+    await waitFor(() => expect(t.client.of('POST /v1/events')).toHaveLength(1));
+    const sealed = (t.client.of('POST /v1/events')[0]!.body as { events: { event: unknown }[] }).events[0]!.event;
+    const body = await opened(t, sealed);
+    expect(body.group_by).toBeUndefined();
+  });
+
+  it('offers nothing of it while the hub has work management off', async () => {
+    const t = await world({ on: false });
+    mount(t, '?group=person');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(4));
+    expect(screen.queryByTestId('tasks.groups')).toBeNull();
+    expect(screen.queryByTestId('tasks.filter.open')).toBeNull();
+    expect(within(screen.getByTestId('tasks.group.by')).queryByText('Responsible person')).toBeNull();
+    expect(targets(t, `GET /v1/orgs/${t.org}/tasks/counts`).some((target) => target.includes('people=1'))).toBe(
+      false,
+    );
+    expect(targets(t, `GET /v1/workgroups/${t.wg}/tasks`).some((target) => target.includes('query='))).toBe(false);
+  });
+});
+
+describe('the figures of chosen workgroups and of several organizations', () => {
+  it('asks the counters of the same scope as the dashboard counters, and nothing while one address cannot carry it', async () => {
+    const t = await world();
+    const asked: string[] = [];
+    t.client.on('GET /v1/me/tasks/counts', (_body, target) => (asked.push(target), { people: withMe(PEOPLE, t.me.id) }));
+    const app = { store: t.store, tasks: t.context } as never;
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>{children}</AppEnvProvider>
+    );
+    const chosen = renderHook(() => usePeopleCounts(true, ['a', 'b'], null, ['w1', 'w2'], ['w1', 'w2'], []), {
+      wrapper,
+    });
+    await waitFor(() => expect(chosen.result.current.people?.order).toEqual([t.me.id, THIRD, OTHER]));
+    const left = renderHook(() => usePeopleCounts(true, ['a', 'b'], null, [], ['w1'], ['c']), { wrapper });
+    await waitFor(() => expect(left.result.current.people?.complete).toBe(true));
+    expect(asked).toHaveLength(2);
+    chosen.unmount();
+    // a reconnect reads the figures again (nothing stays stale)
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(asked).toHaveLength(3));
+    expect(asked[2]).toBe('/v1/me/tasks/counts?exclude_org=c&people=1');
+    left.unmount();
+    asked.length = 2;
+    expect(asked).toEqual(['/v1/me/tasks/counts?wg=w1&wg=w2&people=1', '/v1/me/tasks/counts?exclude_org=c&people=1']);
+    // more workgroups than one address carries: pending, no request
+    const many = Array.from({ length: 101 }, (_, index) => `w${index}`);
+    const pending = renderHook(() => usePeopleCounts(true, ['a'], null, many, many, []), { wrapper });
+    expect(pending.result.current).toEqual({ people: null, failed: false });
+    expect(asked).toHaveLength(2);
+  });
+});
+
+describe('the start page link', () => {
+  async function home(on: boolean) {
+    const t = await taskWorld();
+    setConfig(t.store, { ...CONFIG, features: { [WORK_MANAGEMENT]: on } });
+    const app = { store: t.store, tasks: t.context } as never;
+    render(
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        <I18nProvider value={createI18n('en')}>
+          <MemoryRouter>
+            <Overview org={t.org} show="answer" onShow={() => undefined} by="situation" onBy={() => undefined} />
+          </MemoryRouter>
+        </I18nProvider>
+      </AppEnvProvider>,
+    );
+    return t;
+  }
+
+  it('opens the dashboard by responsible person with one click', async () => {
+    const t = await home(true);
+    const link = screen.getByTestId('home.dashboard.people');
+    expect(link).toHaveAttribute('href', `/o/${t.org}/tasks?group=person`);
+    expect(link).toHaveTextContent('Open tasks by responsible person');
+    expect(screen.getByTestId('home.dashboard')).toHaveAttribute('href', `/o/${t.org}/tasks`);
+  });
+
+  it('has no such link while the hub has work management off', async () => {
+    await home(false);
+    expect(screen.queryByTestId('home.dashboard.people')).toBeNull();
+    expect(screen.getByTestId('home.dashboard')).toBeInTheDocument();
+  });
+});

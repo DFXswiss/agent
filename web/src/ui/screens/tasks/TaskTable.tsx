@@ -33,7 +33,7 @@ import { useAppEnv } from '../../shell/context';
 import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
-import { type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader } from './Grouping';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
@@ -100,7 +100,10 @@ function GroupedRows({
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
-  const groups = groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name);
+  const groups = arranged(
+    groupRows(items, group.by, (item) => keys.get(item.row.task_id)!, group.name),
+    group,
+  );
   // the entries in the order shown (collapsed groups have none): one per group and task
   const entries = groups
     .filter((item) => !group.collapsed.includes(item.key))
@@ -119,6 +122,7 @@ function GroupedRows({
               count={members.length}
               collapsed={collapsed}
               onToggle={() => group.onToggle(key)}
+              person={group.people?.counts.get(key) ?? null}
             />
             {!collapsed && (
               <ul className="flex flex-col">

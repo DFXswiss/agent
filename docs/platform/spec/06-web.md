@@ -1115,6 +1115,27 @@ a collapsed group renders none, the window moves back when the rows become fewer
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group. A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
 
+**By responsible person (owner order of 2026-12-12; only while the hub has `work_management` on).** "Group by" also
+offers "Responsible person" (`tasks.group.by` value `person`), and the first card "Only open tasks"
+(`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
+figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
+`/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with
+only the open tasks - one click. The responsible person of a task is its person when it has one, else the person who
+opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
+rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
+row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. Each header names the person, the
+number of open tasks and how many of them are active now (agent state starting or working) - `people` of the hub's
+counters (`people=1`, `agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same
+organizations, workgroups and hub filters as the counters, so only readable workgroups count and never a page-capped
+list) - and, when not all of them are loaded, how many are shown (`tasks.group.header.shown`). The groups follow the
+hub: most open tasks first, also a person none of whose rows is loaded yet; then the people of loaded rows the hub
+names no open task for, by name; then "Loading …". An answer without `people` or with an entry without a person is no
+figure: the dashboard says "The figures per person could not be read." (`tasks.group.person.failed`) and forms no
+group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so,
+the board does not group; a saved view keeps neither (no `view_group_by` value names it). This is not the start page's
+"By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
+this one every open task by its responsible person.
+
 "Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters (every organization
 and workgroup it names; with several the choices read "N chosen"), mode, columns, column names, order and widths; for

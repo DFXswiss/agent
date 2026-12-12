@@ -108,7 +108,7 @@ import { LabelPicker } from './LabelsDialog';
 import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
-import { type GroupProps, GroupHeader } from './Grouping';
+import { arranged, type GroupProps, GroupHeader } from './Grouping';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
@@ -1122,7 +1122,12 @@ export function TableView(props: TableViewProps) {
     app.store,
   );
   const groups =
-    group === null ? null : groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name);
+    group === null
+      ? null
+      : arranged(
+          groupRows(filtered, group.by, (row) => groupKeys.get(row.task_id)!, group.name),
+          group,
+        );
   // the entries in the order shown – one per group and task (a task with two labels is two entries), collapsed groups
   // have none – and the window of them rendered
   const entries = (
@@ -1381,6 +1386,7 @@ export function TableView(props: TableViewProps) {
                         count={members.length}
                         collapsed={collapsed}
                         onToggle={() => group!.onToggle(key)}
+                        person={group!.people?.counts.get(key) ?? null}
                       />
                     </th>
                   </tr>
