@@ -765,6 +765,18 @@ def test_a_required_check_on_the_merge_commit_counts() -> None:
         ([wf(conclusion="failure", ident=1), wf(ident=2)], "success"),
         ([wf(conclusion="failure", ident="x"), wf(ident=2)], "success"),
         ([wf(conclusion="failure", at=None, ident=9), wf(ident=2)], "success"),
+        # an exact tie (same time, no numeric ID): the run GitHub listed first
+        ([wf(conclusion="failure", ident="x"), wf(ident="y")], "failure"),
+        ([wf(ident="x"), wf(conclusion="failure", ident="y")], "success"),
+        # a skipped newest run: the newest run that did work decides, not an older one
+        (
+            [
+                wf(conclusion="skipped", at="2026-12-11T12:00:00Z"),
+                wf(at="2026-12-11T11:00:00Z", ident=2),
+                wf(conclusion="failure", ident=3),
+            ],
+            "success",
+        ),
         # a run linked only to another pull request is no evidence for this one
         ([wf(links=[{"number": 6}])], "pending"),
         ([wf(links=[{"number": 6}, {"number": 5}])], "success"),

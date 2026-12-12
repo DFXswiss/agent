@@ -483,23 +483,29 @@ def required_state(names: tuple[str, ...], runs: list[dict[str, Any]], statuses:
 def workflows_state(paths: tuple[str, ...], runs: list[dict[str, Any]]) -> str:
     """The required workflows over the workflow runs of the head and the merge commit (`_workflow_runs`): the newest run
     of each (`created_at`, then ID) decides, except a skipped one while an older run of it did work; only `success`
-    passes, another conclusion is `failure`, a workflow without a run or whose run still goes `pending`."""
+    passes, another conclusion is `failure`, a workflow without a run or whose run still goes `pending`. So the newest
+    run that did work decides, and only without one the newest skipped run (`_newest`; of two runs at the same time the
+    one GitHub listed first)."""
     states: list[str] = []
     for path in paths:
-        own = sorted((run for run in runs if run["path"] == path), key=lambda run: run["order"], reverse=True)
-        deciding = next(
-            (
-                run
-                for index, run in enumerate(own)
-                if not (_skipped(run) and any(not _skipped(older) for older in own[index + 1 :]))
-            ),
-            None,
-        )
+        own = [run for run in runs if run["path"] == path]
+        worked = [run for run in own if not _skipped(run)]
+        deciding = _newest(worked or own)
         if deciding is None or deciding["status"] != "completed":
             states.append("pending")
         else:
             states.append(str(deciding["conclusion"]))
     return _worst(states)
+
+
+def _newest(runs: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The run with the latest `created_at`, then the highest ID (`_workflow_runs`), read in GitHub's listing; None
+    without a run."""
+    found: dict[str, Any] | None = None
+    for run in runs:
+        if found is None or run["order"] > found["order"]:
+            found = run
+    return found
 
 
 def _skipped(run: Mapping[str, Any]) -> bool:
