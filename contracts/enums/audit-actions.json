@@ -1346,6 +1346,22 @@
       "group": "runner"
     },
     {
+      "action": "mail.write",
+      "group": "runner"
+    },
+    {
+      "action": "mail.settings",
+      "group": "credential"
+    },
+    {
+      "action": "mail.use",
+      "group": "credential"
+    },
+    {
+      "action": "mail.confirm",
+      "group": "credential"
+    },
+    {
       "action": "vnc.connect",
       "group": "device_request"
     },

@@ -135,7 +135,7 @@ def imap_session(mail: Mail, wire: Callable[..., Wire]) -> Callable[..., Wire]:
 
     def open_session(select: str | None = None, *, examine: bool = False) -> Wire:
         client = wire(mail.double.imap.host, mail.double.imap.port)
-        assert client.line().startswith("* OK [CAPABILITY IMAP4rev1]")
+        assert client.line().startswith("* OK [CAPABILITY IMAP4rev1 MOVE]")
         assert client.imap(f"a LOGIN {USER} {PASSWORD}")[-1].startswith("a OK")
         if select is not None:
             verb = "EXAMINE" if examine else "SELECT"

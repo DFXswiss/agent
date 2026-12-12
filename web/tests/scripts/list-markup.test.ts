@@ -568,6 +568,12 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'the five kinds of a token count (input, output, cache read, cache write, total: a closed set, ADR-103); the ' +
       'people of a subscription and the sessions of a person are WindowedLists',
   },
+  'src/ui/subscriptions/UsagePersons.tsx': {
+    count: 1,
+    reason:
+      "the subscriptions one person used, inside the closed detail of that person's row (the subscriptions of the " +
+      'workspace: a small set); the people themselves are an OverviewList and a WindowedList on their sub-page',
+  },
   // the shared building blocks of calm pages (ADR-796)
   'src/ui/calm/Overview.tsx': {
     count: 2,

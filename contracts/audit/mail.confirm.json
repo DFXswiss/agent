@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mail.confirm.json",
+  "title": "audit detail mail.confirm",
+  "description": "detail of audit rows with action mail.confirm: the mailbox's owner confirmed (allow true) or declined (allow false) one held mail.send (ADR-904 decision 8; the mailbox is target_id, the row names the task and the session); never content. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "allow": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "operation_id",
+    "allow"
+  ],
+  "additionalProperties": false
+}
