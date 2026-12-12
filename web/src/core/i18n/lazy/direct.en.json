@@ -2,7 +2,6 @@
   "title": "Messages",
   "intro": "Direct messages between you and one other member of this organization. Only the two of you and your agents can read them.",
   "loading": "Loading…",
-  "retry": "Try again",
   "figure.unread": "Unread",
   "figure.conversations": "Conversations",
   "figure.last": "Last message",

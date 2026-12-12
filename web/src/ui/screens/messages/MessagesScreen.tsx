@@ -17,6 +17,7 @@ import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { LoadError } from '../errors/pages';
 import { memberName } from '../members/MembersScreen';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
@@ -80,9 +81,10 @@ function ConversationRow({ item }: RowProps<Item>) {
   );
 }
 
-/** The state of a load that is not ready: loading, or the failure with "Try again". */
+/** The state of a load that is not ready: loading, or the failure as the shared error page (`LoadError`: "Try again",
+ *  a fresh sign-in on an expired session, the neutral page for "not found" and "forbidden"). */
 export function LoadState({ load, retry }: { readonly load: Load<unknown>; readonly retry: () => void }) {
-  const { t, error } = useI18n();
+  const { t } = useI18n();
   if (load.status === 'loading') {
     return (
       <p role="status" className="text-sm text-gray-600" data-testid="direct.loading">
@@ -91,14 +93,7 @@ export function LoadState({ load, retry }: { readonly load: Load<unknown>; reado
     );
   }
   if (load.status === 'ready') return null;
-  return (
-    <div role="alert" className="flex flex-wrap items-center gap-2 text-red-800" data-testid="direct.error">
-      <span>{error(load.code).title}</span>
-      <button type="button" className="min-h-11 underline" onClick={retry} data-testid="direct.retry">
-        {t('direct.retry')}
-      </button>
-    </div>
-  );
+  return <LoadError code={load.code} testId="direct.error" retry={retry} />;
 }
 
 /** The loaded conversations of `org` with the names of the other persons (`all`: the full list's pages). */

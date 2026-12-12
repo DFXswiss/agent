@@ -180,10 +180,12 @@ describe('the landing page of the conversations', () => {
       return page('unknown-org', [conversation(w.bob.id)], { unread: 0 });
     });
     open(w, '/o/unknown-org/messages');
-    expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
+    // the shared error page of a load (LoadError): the catalog's text, the code and "Try again"
+    const failure = await screen.findByTestId('direct.error');
+    expect(within(failure).getByTestId('load-error.code')).toHaveTextContent('unavailable');
     // without the log of the org there is nothing to write to yet
     expect(screen.queryByTestId('direct.start')).toBeNull();
-    fireEvent.click(screen.getByTestId('direct.retry'));
+    fireEvent.click(screen.getByTestId('load-error.retry'));
     expect(await screen.findByTestId('direct.conversation')).toBeInTheDocument();
     const reads = () => w.client.of('GET /v1/direct-messages/conversations').length;
     expect(reads()).toBe(2);
@@ -245,7 +247,9 @@ describe('the full list of the conversations', () => {
     });
     open(w, `/o/${w.org}/messages/all`);
     expect(screen.getByTestId('direct.loading')).toBeInTheDocument();
+    // "forbidden" is the neutral page that never says whether something exists
     expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
+    expect(screen.getByTestId('not-available.title')).toBeInTheDocument();
     cleanup();
     const empty = await setup();
     conversations(empty, []);
@@ -407,7 +411,8 @@ describe('a conversation', () => {
     w.client.on('GET /v1/direct-messages/conversations', () => conversationsBasic);
     w.client.on('GET /v1/direct-messages', () => textInClear);
     open(w, `/o/${w.org}/messages/${textInClear.with}`);
-    expect(await screen.findByTestId('direct.message.unverifiable')).toBeInTheDocument();
+    // a page with a text in the clear is out of form: the failure, never the text
+    expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
     expect(screen.getByTestId('direct.conversation.screen')).not.toHaveTextContent(/\bhi\b/);
     cleanup();
     const reply = await setup();
@@ -415,6 +420,7 @@ describe('a conversation', () => {
     reply.client.on('GET /v1/direct-messages', () => listReply);
     open(reply, `/o/${reply.org}/messages/${listReply.with}`);
     expect(await screen.findAllByTestId('direct.message')).toHaveLength(listReply.messages.length);
+    expect(screen.getAllByTestId('direct.message.unverifiable')).toHaveLength(listReply.messages.length);
     expect(screen.getByTestId('direct.thread.figure.unread')).toHaveTextContent(String(listReply.unread));
     cleanup();
     const list = await setup();
@@ -535,6 +541,40 @@ describe('a conversation', () => {
     expect(ids).toHaveLength(5);
   });
 
+  it('starts afresh in another conversation: no kept seal, text or answer of the one before reaches it', async () => {
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    conversations(w, []);
+    const { first } = await bobThread(w);
+    const posts: { header: Record<string, unknown> }[] = [];
+    let fail = true;
+    w.client.on('POST /v1/direct-messages', (body) => {
+      posts.push((body as { message: { header: Record<string, unknown> } }).message);
+      if (fail) throw new HubError('unavailable', 503);
+      return { id: 'm1', replayed: false };
+    });
+    const { router } = open(w, `/o/${w.org}/messages/${w.bob.id}`);
+    // an answer to bob, refused with an unknown outcome: its sealed bytes are kept for a repeat to bob
+    fireEvent.click(within((await screen.findAllByTestId('direct.message'))[0]!).getByTestId('direct.message.reply'));
+    fireEvent.change(screen.getByTestId('direct.composer.text'), { target: { value: 'Hallo' } });
+    fireEvent.click(screen.getByTestId('direct.composer.send'));
+    expect(await screen.findByTestId('direct.composer.error')).toHaveAttribute('data-code', 'unavailable');
+    expect(posts[0]!.header).toMatchObject({ to: w.bob.id, reply_to: first.id });
+    // the same route, another person: a new page without the text, the answer or the refusal of bob's
+    await act(() => router.navigate(`/o/${w.org}/messages/${w.carol.id}`));
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Conversation with Carol'));
+    expect(screen.getByTestId('direct.composer.text')).toHaveValue('');
+    expect(screen.queryByTestId('direct.composer.replying')).toBeNull();
+    expect(screen.queryByTestId('direct.composer.error')).toBeNull();
+    // the same text to carol is sealed anew, for carol
+    fail = false;
+    fireEvent.change(screen.getByTestId('direct.composer.text'), { target: { value: 'Hallo' } });
+    fireEvent.click(screen.getByTestId('direct.composer.send'));
+    await waitFor(() => expect(posts).toHaveLength(2));
+    expect(posts[1]!.header).toMatchObject({ to: w.carol.id, reply_to: '' });
+    expect(posts[1]!.header.id).not.toBe(posts[0]!.header.id);
+  });
+
   it('counts down near the limit, refuses a text over it and says offline', async () => {
     const w = await setup();
     vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
@@ -589,12 +629,21 @@ describe('a conversation', () => {
     const w = await setup();
     conversations(w, []);
     w.client.on('GET /v1/direct-messages', () => {
-      throw new HubError('forbidden', 403);
+      throw new HubError('unavailable', 503);
     });
     open(w, `/o/${w.org}/messages/${w.bob.id}`);
     expect(await screen.findByTestId('direct.error')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('direct.retry'));
+    fireEvent.click(screen.getByTestId('load-error.retry'));
     await waitFor(() => expect(w.client.of('GET /v1/direct-messages')).toHaveLength(2));
+    cleanup();
+    // an expired session offers a fresh sign-in in place of the conversation
+    const expired = await setup();
+    conversations(expired, []);
+    expired.client.on('GET /v1/direct-messages', () => {
+      throw new HubError('session_expired', 401);
+    });
+    open(expired, `/o/${expired.org}/messages/${expired.bob.id}`);
+    expect(await screen.findByTestId('session-expired.renew')).toBeInTheDocument();
   });
 });
 

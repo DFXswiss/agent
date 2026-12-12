@@ -2,7 +2,6 @@
   "title": "Nachrichten",
   "intro": "Direkte Nachrichten zwischen dir und einem anderen Mitglied dieser Organisation. Nur ihr beide und eure Agenten könnt sie lesen.",
   "loading": "Wird geladen…",
-  "retry": "Erneut versuchen",
   "figure.unread": "Ungelesen",
   "figure.conversations": "Unterhaltungen",
   "figure.last": "Letzte Nachricht",

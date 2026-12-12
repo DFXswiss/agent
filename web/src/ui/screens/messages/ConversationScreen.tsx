@@ -12,7 +12,7 @@
 // outcome is unknown sends the same sealed message again.
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { exactTime } from '../../../core/calm/time';
 import { MAX_TEXT_CHARS } from '../../../core/crypto/community';
@@ -159,11 +159,15 @@ const TEXTS: ComposerTexts = {
   rateShort: 'direct.rate.short',
 };
 
+/** A sealed message whose send failed with an unknown outcome, with the draft it was sealed from. */
 interface Kept {
-  readonly text: string;
-  readonly replyTo: string | null;
+  readonly draft: Draft;
   readonly sealed: Sealed;
 }
+
+/** Whether a kept message was sealed from exactly this draft: the same organization, recipient, text and answer. */
+const sameDraft = (a: Draft, b: Draft): boolean =>
+  a.org === b.org && a.to === b.to && a.text === b.text && a.replyTo === b.replyTo;
 
 function Composer(props: {
   readonly org: string;
@@ -182,13 +186,10 @@ function Composer(props: {
     const draft: Draft = { org, to, text, replyTo: replyTo?.id ?? null };
     const last = kept.current;
     const remember = (sealed: Sealed) => {
-      kept.current = { text, replyTo: draft.replyTo, sealed };
+      kept.current = { draft, sealed };
     };
     try {
-      const sealed =
-        last !== null && last.text === text && last.replyTo === draft.replyTo
-          ? last.sealed
-          : await sealDraft(app.tasks, draft);
+      const sealed = last !== null && sameDraft(last.draft, draft) ? last.sealed : await sealDraft(app.tasks, draft);
       remember(sealed);
       await sendSealed(app.tasks, draft, sealed, remember);
     } catch (failure) {
@@ -247,7 +248,19 @@ function useMarkRead(org: string, other: string, shown: readonly DirectMessage[]
 const byId = (messages: readonly DirectMessage[]): ReadonlyMap<string, DirectMessage> =>
   new Map(messages.map((message) => [message.id, message]));
 
-export function ConversationScreen() {
+/**
+ * The route keeps its element when it moves from one conversation to another (`/o/:org/messages/A` to `…/B`): the key
+ * of the organization and the other person mounts a new page per conversation, so nothing of A - the typed text, the
+ * message answered, a sealed message kept for a repeat, the loaded pages - reaches B.
+ */
+function perConversation(Page: () => ReactElement) {
+  return function Keyed() {
+    const { org, member } = useParams() as { readonly org: string; readonly member: string };
+    return <Page key={`${org}/${member}`} />;
+  };
+}
+
+function Conversation() {
   const { org, member, me, name, writable, known, thread } = useConversation();
   const { t, locale } = useI18n();
   const [replyTo, setReplyTo] = useState<DirectMessage | null>(null);
@@ -334,7 +347,9 @@ export function ConversationScreen() {
   );
 }
 
-export function ThreadScreen() {
+export const ConversationScreen = perConversation(Conversation);
+
+function ThreadPage() {
   const { org, member, me, name, thread } = useConversation();
   const { t } = useI18n();
   const { load, reload, more, busy } = thread;
@@ -379,3 +394,5 @@ export function ThreadScreen() {
     />
   );
 }
+
+export const ThreadScreen = perConversation(ThreadPage);

@@ -196,9 +196,24 @@ interface Row {
   readonly message: unknown;
 }
 
+/** The fields of a row of `GET /v1/direct-messages` (`objects.json#/$defs/direct_message_row`, no other field). */
+const ROW_KEYS = new Set([
+  'id',
+  'org',
+  'from',
+  'author',
+  'to',
+  'reply_to',
+  'thread',
+  'created_at',
+  'read_at',
+  'message',
+]);
+
 function parseRow(value: unknown): Row {
   if (
     !isRecord(value) ||
+    !onlyKeys(value, ROW_KEYS) ||
     !isText(value.id) ||
     !isText(value.org) ||
     !isText(value.from) ||

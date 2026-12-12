@@ -234,7 +234,8 @@ describe('the messages of a conversation', () => {
       expect(await codeOf(() => loadThread(w.context, w.org, w.bob.id))).toBe('request_invalid');
     }
     const base = { id: 'i', org: 'o', from: 'f', author: 'a', to: 't', reply_to: null, created_at: 'c', read_at: null };
-    for (const patch of [{ reply_to: 5 }, { read_at: 5 }, { from: '' }]) {
+    // a field the hub never sends (like a text in the clear) makes the row out of form, as in the list of conversations
+    for (const patch of [{ reply_to: 5 }, { read_at: 5 }, { from: '' }, { text: 'hi' }, { extra: null }]) {
       w.client.on('GET /v1/direct-messages', () => ({
         unread: 0,
         total: 1,
@@ -302,12 +303,14 @@ describe('the shared fixtures of the hub (contracts/fixtures/api/direct-messages
     expect(await codeOf(async () => parseConversations(page, page.org))).toBe('request_invalid');
   });
 
-  it('reads a page of a conversation with its total, and never shows a text the hub sends in the clear', async () => {
+  it('reads a page of a conversation with its total, and refuses a page with a text the hub sends in the clear', async () => {
+    // a row with a field besides those of `direct_message_row` (here the text in the clear) is out of form
+    w.client.on('GET /v1/direct-messages', () => textInClear);
+    expect(await codeOf(() => loadThread(w.context, w.org, textInClear.with))).toBe('request_invalid');
     // the persons of the fixtures are not in this org's log: their messages are read, but none is verified
     for (const [body, total, next] of [
       [listBasic, 1, null],
       [listReply, 2, listReply.next_before],
-      [textInClear, 1, null],
     ] as const) {
       w.client.on('GET /v1/direct-messages', () => body);
       const thread = await loadThread(w.context, w.org, body.with);
