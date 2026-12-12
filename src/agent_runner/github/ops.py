@@ -35,7 +35,7 @@ from typing import Any
 
 from agent_runner.credentials import acting, identities
 from agent_runner.credentials.cache import CredentialUnavailable, RecordRefused
-from agent_runner.github import app, gitobj, reach
+from agent_runner.github import app, gitobj, quota, reach
 from agent_runner.github.client import TOKEN_RE, GitHubClient, GitHubError, TextRefused, settings_for
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.operations.records import Operation
@@ -119,7 +119,8 @@ async def jwt_client(context: Any, found: app.App) -> AsyncIterator[GitHubClient
         jwt = app.jwt_of(found, settings.wall())
     except app.AppKeyInvalid:
         raise NotConnected from None
-    async with settings.client(jwt, f"app:{found.app_id}") as client:
+    settings.apps[found.app_id] = found  # its webhook events are read and reported (`budgets.read_apps`, ADR-1051)
+    async with settings.client(jwt, quota.app_gate(found.app_id)) as client:
         yield client
 
 
@@ -136,7 +137,9 @@ async def app_client(context: Any, found: app.App, scope: app.Scope) -> AsyncIte
         grant = await tokens.grant(signer, found, scope, settings.wall())
         reader = await tokens.reader(signer, found, scope, settings.wall())
     # its kept answers are the installation's, repository's and permission set's, not the hourly token's (ADR-809)
-    client = settings.client(grant.token, f"installation:{grant.installation_id}", cache_key=grant.cache_key)
+    # the read token is of the same installation: its requests count on this client's gate (`installation:<id>`) and
+    # in the shared budget the hub merges for it (ADR-1051)
+    client = settings.client(grant.token, quota.installation_gate(grant.installation_id), cache_key=grant.cache_key)
     if reader is not None and reader.cache_key is not None:
         client.read_with(reader.token, reader.cache_key)
     client.source, client.company_app, client.bot_id = app.SOURCE, found.slug, found.user_id
@@ -168,7 +171,8 @@ async def app_installation_lists(
         async with jwt_client(context, found) as signer:
             for number in await tokens.every(signer, found):
                 grant = await tokens.grant(signer, found, app.Scope(None, None), settings.wall(), installation=number)
-                async with settings.client(grant.token, f"installation:{number}", cache_key=grant.cache_key) as client:
+                gate = quota.installation_gate(number)
+                async with settings.client(grant.token, gate, cache_key=grant.cache_key) as client:
                     lists.append(await client.items(path, key=key))
     return lists
 
