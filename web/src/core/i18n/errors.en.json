@@ -167,7 +167,7 @@
   "device_failed": {
     "title": "Cancelled because the device failed",
     "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
-    "action": "Nothing to do – the task continues by itself. If it is tied to that device, let the platform choose one automatically."
+    "action": "Nothing to do – the task continues by itself."
   },
   "device_not_assigned": {
     "title": "Device not assigned",
@@ -328,6 +328,11 @@
     "title": "Action not allowed here",
     "body": "This kind of entry is not allowed for this author or place.",
     "action": "If it happens again, contact support with the error code."
+  },
+  "label_forbidden": {
+    "title": "The label ci is set only after Review 1",
+    "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+    "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
   },
   "last_admin": {
     "title": "Last administrator",
@@ -566,8 +571,8 @@
   },
   "placement_forbidden": {
     "title": "Device not available",
-    "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
-    "action": "Choose another device or “Automatic”."
+    "body": "Only a platform operator chooses a device for a task, a workgroup has no default device, and only a device assigned to the workgroup that runs tasks (no central executor of the platform) can be chosen.",
+    "action": "Let the platform choose (“Automatic”)."
   },
   "placement_full": {
     "title": "Chosen device is full",

@@ -167,7 +167,7 @@
   "device_failed": {
     "title": "Wegen Geräteausfall abgebrochen",
     "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
-    "action": "Nichts zu tun – die Aufgabe geht von selbst weiter. Ist sie an dieses Gerät gebunden, lass die Plattform automatisch eines wählen."
+    "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
   },
   "device_not_assigned": {
     "title": "Gerät nicht zugewiesen",
@@ -328,6 +328,11 @@
     "title": "Aktion hier nicht erlaubt",
     "body": "Diese Art von Eintrag ist für diesen Autor oder an diesem Ort nicht erlaubt.",
     "action": "Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
+  },
+  "label_forbidden": {
+    "title": "Das Label ci erst nach Review 1",
+    "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+    "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
   },
   "last_admin": {
     "title": "Letzte Administration",
@@ -566,8 +571,8 @@
   },
   "placement_forbidden": {
     "title": "Gerät nicht verfügbar",
-    "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
-    "action": "Wähle ein anderes Gerät oder „Automatisch“."
+    "body": "Nur ein Betreiber der Plattform wählt ein Gerät für eine Aufgabe, eine Workgroup hat kein Standardgerät, und wählbar ist nur ein Gerät, das der Workgroup zugewiesen ist und Aufgaben ausführt (kein zentraler Ausführungsdienst der Plattform).",
+    "action": "Lass die Plattform wählen („Automatisch“)."
   },
   "placement_full": {
     "title": "Gewähltes Gerät ist voll",

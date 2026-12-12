@@ -1,0 +1,17 @@
+# The workflow every job of ci-cancel.yml calls (ADR-957): it does nothing. Its one job is skipped by `if: false`, so it
+# takes no runner, and its name is no required check. A job that calls it holds the concurrency group of its target for
+# the moment the call lasts, which is what cancels the target's older run. It runs only when called.
+name: ci cancel nothing
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  nothing:
+    name: nothing to run
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - run: "true"

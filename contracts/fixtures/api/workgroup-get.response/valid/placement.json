@@ -46,9 +46,6 @@
     "device_id": "0193000d-0000-7000-8000-00000000000d",
     "vm_id": null
   },
-  "effective_placement": {
-    "device_id": "0193000d-0000-7000-8000-00000000000d",
-    "vm_id": null
-  },
-  "default_stale": false
+  "effective_placement": null,
+  "default_stale": true
 }
