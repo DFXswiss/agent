@@ -59,9 +59,10 @@ eligible device it is judged as always. Avoiding a device never makes a strained
 
 Nothing eligible: `device_outdated` when no candidate runs the task's model (a device must be updated or the task's
 model cleared; the devices that do not run it count for no other reason, and a chosen device that does not run it is
-left like any other that is not eligible, below); `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
-the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
-have no fresh score; `keys_pending` when only devices without the key had room; else `capacity_exhausted`.
+left like any other that is not eligible, below); `device_offline` without an online device; `credit_exhausted` when
+an online device was skipped for the credit (the task waits and is placed once credit is added); `load_unknown` when
+the online devices with the keys have no fresh score; `keys_pending` when only devices without the key had room; else
+`capacity_exhausted`.
 
 **A chosen device is a preference, never a bond** (rule E-78 point 6: a platform operator may place a single piece of
 work by hand, and when it fails there the hub gives it to another device). A chosen device (`preferred`, with a chosen

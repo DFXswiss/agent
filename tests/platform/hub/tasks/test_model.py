@@ -24,6 +24,7 @@ from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.sessions.test_device_state import org_desk, state
 from tests.platform.hub.sessions.test_recovery import placed
 from tests.platform.hub.sessions.test_recovery_restore import entry as recovery_entry
@@ -414,32 +415,29 @@ def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: De
     assert (desk.session(bare)["state"], desk.task(alone)["state"]) == ("failed", "failed")
 
 
-def test_a_task_chosen_onto_an_outdated_device_offers_to_let_the_platform_choose(desk: Desk) -> None:
-    """A task pinned to OLD with a model while NEW runs it: it waits `device_outdated` - the texts hold for a chosen
-    device as well - with the waiting action `automatic`; once the platform may choose (`PUT
-    /v1/tasks/{task}/placement` with nulls) the session goes to NEW."""
+def test_an_operators_choice_of_an_outdated_device_is_left_for_one_that_runs_the_model(
+    desk: Desk, fleet: Fleet
+) -> None:
+    """A platform operator chooses OLD for a task with a model while NEW runs it: the choice is a preference (rule
+    E-78 point 6), so the session starts on NEW at once and the task never waits for OLD. Without a device that runs
+    the model the task waits `device_outdated` with no waiting action, also with the operator's choice."""
     writer, old, new = desk.scene.writer, desk.scene.other_device, desk.scene.device
-    _announce(desk, new)
+    grant_operator(desk, fleet, writer)  # only a platform operator names a device (rule E-78)
+    desk.execute("UPDATE hub.device SET features = array_append(features, 'task.model') WHERE id = %s", new.id)
     desk.online(old, load=(1, 1))
     desk.online(new, load=(90, 20))
     response, body = _create(desk, writer, OPUS_48, placement={"device_id": old.id})
     assert response.status_code == 200, response.text
-    task, session = body["task_id"], response.json()["session"]["session_id"]
-    detail = desk.task(task)
+    assert desk.session(response.json()["session"]["session_id"])["device_id"] == new.id
+    desk.execute("UPDATE hub.device SET features = array_remove(features, 'task.model')")
+    response, body = _create(desk, writer, OPUS_48, placement={"device_id": old.id})
+    assert response.status_code == 200, response.text
+    detail = desk.task(body["task_id"])
     assert (detail["state"], detail["state_reason"], detail.get("waiting_action")) == (
         "scheduling",
         "device_outdated",
-        "automatic",
+        None,
     )
-    automatic = writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
-    assert automatic.status_code == 200, automatic.text
-    jobs.sweep(desk.hub.app.state.hub)
-    assert desk.session(session)["device_id"] == new.id
-    # a task that is not pinned and finds no device that runs the model has no step to offer
-    desk.execute("UPDATE hub.device SET features = '{}'")
-    response, body = _create(desk, writer, OPUS_48)
-    detail = desk.task(body["task_id"])
-    assert (detail["state_reason"], detail.get("waiting_action")) == ("device_outdated", None)
 
 
 def test_the_texts_of_model_outdated_name_both_outcomes() -> None:

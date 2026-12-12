@@ -64,12 +64,11 @@ registration runs in one transaction:
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2) and answers its ID, and when the registration
    named a `child_profile` the child's effective profile (`child_profile`); `child_elsewhere: true` when the hub placed
-   the child on another device than the requesting one (ADR-631 section 7, behind `AGENT_HUB_CAPACITY_MOVE`, and -
-   whatever the switch - for a task whose chosen model the requesting device does not run, ADR-641 section 2 as
-   amended). The child's device is decided before the decision is written (`children.child_device`): when the task's
-   model is chosen, the requesting device has not announced `task.model` and no device that runs the model can take
-   the child (or the child is bound to its parent's device), the request is `denied` with `model_not_allowed`
-   (`CHILD_MODEL_REFUSAL`) and no child is created. The
+   the child on another device than the requesting one (ADR-631 section 7, only behind `AGENT_HUB_CAPACITY_MOVE`).
+   The child's device is decided before the decision is written (`children.child_device`): when the task's model is
+   chosen and the requesting device has not announced `task.model`, a subagent of such a parent is refused until the
+   device is updated or the model cleared - the request is `denied` with `model_not_allowed` (`CHILD_MODEL_REFUSAL`),
+   no child is created and none is placed on another device, whatever the switch (ADR-641 section 2 as amended). The
    hub decides the model access of the child in the same transaction, for the model the registration names
    (`child_model`, ADR-818 section 5), and answers the order as `child_access` - only to a device whose runner
    announced `model.access_order`, because the parser of an older runner refuses unknown fields of this answer (null
@@ -142,9 +141,10 @@ IDENTITY_FREE = frozenset({"github.request_connection", "github.list_identities"
 FUTURE_SKEW = timedelta(seconds=120)
 """How far `requested_at` may lie ahead of the hub clock (the signature window of 03-api.md section 1)."""
 CHILD_MODEL_REFUSAL = "model_not_allowed"
-"""The error code of a `subagent.request` denied because no device that runs the task's chosen model can take the child
-(module docstring, step 5; ADR-641 section 2 as amended): an existing code of the closed list, so the runner of the
-parent's outdated device reads the answer - its copy of the list refuses a code it does not know."""
+"""The error code of a `subagent.request` denied because the task's model is chosen and the parent's device has not
+announced `task.model` (module docstring, step 5; ADR-641 section 2 as amended): an existing code of the closed list,
+so the runner of the parent's outdated device reads the answer - its copy of the list refuses a code it does not know,
+and its decision parser takes a denied answer only with `state`, `replayed` and `error_code`."""
 
 
 class DedupeRequest(Strict):
@@ -524,8 +524,8 @@ def _child_placement(
     capacity_move: bool,
 ) -> tuple[str, str | None, UUID | None]:
     """The decision with the device of the child of an accepted `subagent.request`, decided before the decision is
-    written (module docstring, step 5): a child the task's chosen model keeps off every device that could take it
-    denies the request (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
+    written (module docstring, step 5): a subagent of a parent whose device does not run the task's chosen model is
+    refused (`CHILD_MODEL_REFUSAL`); every other decision unchanged, without a device."""
     state, error_code = decision
     if state != "accepted" or request.type != SUBAGENT_REQUEST:
         return state, error_code, None

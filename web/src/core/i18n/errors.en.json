@@ -181,8 +181,8 @@
   },
   "device_outdated": {
     "title": "No device this task may run on runs the chosen model yet",
-    "body": "A model is chosen for this task, and no device this task may run on – the device chosen for it, else every device of the workgroup – has a runner version that knows chosen models. The task starts as soon as one does.",
-    "action": "Update such a device, set the task's model back to the default, or – when a device is chosen for the task – let the platform choose."
+    "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
+    "action": "Update a device of the workgroup, or set the task's model back to the default."
   },
   "device_short": {
     "title": "Ended for a move to a device with room",
@@ -466,8 +466,8 @@
   },
   "model_not_allowed": {
     "title": "Model not allowed",
-    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with. A subagent is refused with it as well when no device that could take it runs the task's chosen model.",
-    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session. For a refused subagent: update a device of the workgroup, or set the task's model back to the default."
+    "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with. A subagent is refused with it as well while the device its parent runs on does not run the task's chosen model – until the device is updated or the model cleared.",
+    "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session. For a refused subagent: update the device its parent runs on, or set the task's model back to the default."
   },
   "model_outdated": {
     "title": "Moved for the chosen model",

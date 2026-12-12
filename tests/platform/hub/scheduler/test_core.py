@@ -889,11 +889,17 @@ def test_without_a_device_that_runs_the_model_the_task_waits_device_outdated(
     assert choose([], now=NOW) == NoPlacement("device_offline")
 
 
-def test_a_chosen_device_that_does_not_run_the_model_waits_device_outdated() -> None:
-    """A task pinned to a device that does not run its model waits with the same reason - also when another device
-    of the workgroup would run it (the chosen device is the only candidate)."""
-    assert choose([outdated(A)], now=NOW, pinned=True) == NoPlacement(DEVICE_OUTDATED)
-    assert choose([outdated(A, online=False)], now=NOW, pinned=True) == NoPlacement(DEVICE_OUTDATED)
+def test_a_chosen_device_that_does_not_run_the_model_is_left_for_one_that_does() -> None:
+    """A chosen device is a preference (rule E-78 point 6): one that does not run the task's model is left like any
+    device that is not eligible, and the log names it; with no device that runs it the task waits `device_outdated`."""
+    decision = choose([outdated(A, load=1), dev(B, load=90)], now=NOW, preferred=A)
+    assert decision == Placement(B, 8000)
+    assert isinstance(decision, Placement)
+    assert decision.detail == (
+        f"score=90 new_vm=yes pinned=no preferred={A}:outdated candidates={B}:90 not_eligible={A}:outdated"
+    )
+    assert choose([outdated(A)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)
+    assert choose([outdated(A, online=False), outdated(B)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)
 
 
 def test_device_outdated_is_a_reason_of_the_contract() -> None:

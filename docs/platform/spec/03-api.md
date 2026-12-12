@@ -596,13 +596,12 @@ and `cause.former {access, why, until}` of the order: what the session ran on, w
 `removed`, `unusable`, `released`, `model`) and until when it is used up.
 A task whose model is chosen (`task.model_id`, ADR-641 §2 as amended 2026-12-12) is placed - new, as a follow-up, a
 resume, a move off a failed or full device, a child elsewhere - only on a device that announced the feature
-`task.model`; a device that did not is not eligible (`outdated` in the placement log), and while no device the task
-may run on runs the model - none of the workgroup, or the device chosen for the task (`placement`) - the task waits
-`device_outdated`; a task chosen onto such a device gets the waiting action `automatic` (let the platform choose).
-A child of a `subagent.request` whose parent runs on a device without `task.model` goes - whatever
-`AGENT_HUB_CAPACITY_MOVE` says - only to a device that runs the model and has room; with none, or for a child bound to
-its parent's device (a test workgroup, a dedicated Mac), the request is `denied` with `model_not_allowed` and no child
-is created (never on the parent's device).
+`task.model`; a device that did not is not eligible (`outdated` in the placement log; a chosen device that did not is
+left like any other that is not eligible), and while no device of the workgroup runs the model the task waits
+`device_outdated` (no waiting action). A subagent of a parent whose device has not announced `task.model` is refused
+until the device is updated or the model cleared: whatever `AGENT_HUB_CAPACITY_MOVE` says, the `subagent.request` is
+`denied` with `model_not_allowed` and no child is created, neither on the parent's device nor on another one (such a
+runner predates the remote children of ADR-631 §7).
 No candidate: task stays `scheduling` with reason `device_offline`, `load_unknown` (devices are online, hold the keys
 and are paid, but none of them has a fresh score; the hub also logs `scheduler.waiting session= reason=load_unknown
 not_eligible=…` once per change of the reason) or `capacity_exhausted`; the hub re-runs the
@@ -637,9 +636,8 @@ of ADR-538 §4a, step P7: a runner device of the platform is judged by the seale
 announces and by a central executor holding the workgroup's current key, not by holding the workgroup key itself),
 `no_device` (no active device assigned), `platform_access_required` (no device assigned, the org has no device of
 its own and no platform access) and `load_unknown` (no device reports its load: the online devices with the keys have
-no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is chosen and no device the task may
-run on - the chosen device, else every device of the workgroup - announced `task.model`: a device must be updated, the
-model cleared, or for a chosen device the platform let choose) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
+no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is chosen and no device of the workgroup
+announced `task.model`: a device must be updated or the model cleared) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`. A new VM also needs, when the device reports
 `disk_free_mib`, at least 20480 MiB free. The device state no longer sends `vm_new_allowed` (absent = a new VM is
 allowed; the runner reads an older hub's value past). The hub re-runs the scheduler also after a placement change. Tasks waiting

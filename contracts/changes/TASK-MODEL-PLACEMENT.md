@@ -4,18 +4,18 @@ ADR-641 section 2 as amended on 2026-12-12 (bug fix ordered by the owner): choos
 (`POST /v1/tasks` `model_id`, `PUT /v1/tasks/{task}/model`) no longer answers `409 peer_outdated` while an active
 device of the organization has not announced the device feature `task.model`. One outdated device held back the choice
 of a model for the whole organization. Instead the hub places a task whose model is chosen - its new main session, a
-follow-up, a resume after a failure, a move off a failed or full device and a child placed elsewhere - only on a
-device that announced `task.model` (`agent_hub.scheduler.load.with_model`). No vector changes and no device feature
+follow-up, a resume after a failure, a move off a failed or full device and a child placed on another device than its
+parent (only for a parent whose device runs the model) - only on a device that announced `task.model` (`agent_hub.scheduler.load.with_model`). No vector changes and no device feature
 changes; the runner's behaviour is unchanged (its copy of the closed list of session failure reasons gains the new
 code, which it never meets: the hub sets it and lists no ended session in a device state).
 
 ## Added
 
 - `enums/task-states.json`: the scheduling reason `device_outdated`, category `waiting_for_device` - the task's model
-  is chosen and no device the task may run on (the device chosen for it, else every device of the workgroup) announced
-  `task.model`, so none of them runs it. The task starts by itself once such a device announces it (its next
-  connection after the update), once its model is cleared, or - for a chosen device, whose task row then names the
-  waiting action `automatic` - once the platform may choose.
+  is chosen and no device of the workgroup announced `task.model`, so none of them runs it (a device a platform
+  operator chose for the task is only a preference, KONZEPT E-78 point 6). The task starts by itself once such a
+  device announces it (its next connection after the update) or once its model is cleared; it names no waiting
+  action.
 - `common.json#/$defs/task_waiting_reason`: the value `device_outdated`.
 - `enums/session-failure-reasons.json` and `common.json#/$defs/session_failure_reason`: `model_outdated` - the hub
   ended a main session that still waited to start (`requested`) on a device without `task.model` when the task's model
@@ -41,10 +41,12 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
 ## Unchanged codes, a new use
 
 - `enums/operation-error-codes.json` `model_not_allowed`: a `subagent.request` is also `denied` with it when the task's
-  model is chosen, the requesting session's device has not announced `task.model` and no device that runs the model
-  can take the child (or the child is bound to its parent's device: a test workgroup, a dedicated Mac); no child is
-  created, never one on the parent's device, whatever `AGENT_HUB_CAPACITY_MOVE` says. An existing code, so the older
-  runner of that device reads the answer (its copy of the list refuses a code it does not know).
+  model is chosen and the requesting session's device has not announced `task.model`: a subagent of such a parent is
+  refused until the device is updated or the model cleared. No child is created - not on the parent's device and not
+  on another one -, whatever `AGENT_HUB_CAPACITY_MOVE` says: such a runner predates the remote-child machinery of
+  ADR-631 section 7 (its decision parser refuses `child_elsewhere`). An existing code, and the answer is
+  `{state: "denied", error_code}` alone, so the older runner of that device reads it (its copy of the list refuses a
+  code it does not know, its parser a field it does not know).
 
 ## Old data
 

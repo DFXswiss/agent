@@ -29,9 +29,12 @@ its parent's, whose device state lists it in `remote_children`; the audit row ke
 reported the request.
 
 The task's model (ADR-641 section 2 as amended 2026-12-12), whatever the switch: when the task's model is chosen and the
-parent's device has not announced `task.model`, the child goes only to a device that runs the model
-(`child_device`, `agent_hub.operations.placement.device_for`); when none can take it, or the child is bound to its
-parent's device, the registration denies the `subagent.request` with `model_not_allowed` and no child is created.
+parent's device has not announced `task.model`, a subagent of such a parent is refused until the device is updated or
+the model cleared - the registration denies the `subagent.request` with `model_not_allowed` and no child is created
+(`child_device`). It is never placed on another device: the runner of such a device predates the remote-child
+machinery of ADR-631 section 7 (its decision parser refuses `child_elsewhere`), and the other device starts a child
+whose parent is elsewhere only while the switch is on. With a parent whose device runs the model, the switch decides
+as above, and `agent_hub.operations.placement.device_for` places the child only on a device that runs the model.
 """
 
 from __future__ import annotations
@@ -78,9 +81,12 @@ def child_device(
     connection: Connection, task: TaskRow, parent: Parent, now: datetime, *, capacity_move: bool = False
 ) -> UUID | None:
     """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
-    before the decision is written; None: no device that runs the task's chosen model can take it, and the registration
-    denies the request (`agent_hub.operations.placement.device_for`)."""
-    if capacity_move or placement.outdated_parent(connection, task, parent.device_id):
+    before the decision is written; None while the task's model is chosen and the parent's device has not announced
+    `task.model` (`agent_hub.operations.placement.outdated_parent`): the registration denies the request, whatever the
+    switch. Else the parent's device, or with the switch on `agent_hub.operations.placement.device_for`."""
+    if placement.outdated_parent(connection, task, parent.device_id):
+        return None
+    if capacity_move:
         return placement.device_for(connection, task, parent.device_id, now, binding.online_window())
     return parent.device_id
 

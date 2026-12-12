@@ -145,22 +145,24 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   `PUT /v1/tasks/{task}/model` keep only their other checks.
 - The hub places a task whose model is chosen only on a device that announced `task.model`: its new main session, a
   follow-up, the successor after a failure or a failed start, a move off a failed device or a device short of room
-  (ADR-087, ADR-631) and a child placed on another device than its parent (`agent_hub.scheduler.load.with_model`; a
-  device that did not announce it is not eligible, `outdated` in the placement log). A task without a chosen model is
-  placed as before.
-- While no device the task may run on runs the model - none of the workgroup, or the device chosen for the task - the
-  task waits `scheduling` with the reason `device_outdated` (category `waiting_for_device`); it starts by itself once
-  such a device announces the feature on its next connection, or once its model is cleared. A task chosen onto a
-  device that does not run the model gets the waiting action `automatic` (let the platform choose,
-  `agent_hub.attention.derive.waiting_action`), as for a chosen device that failed. The hub decides; the device decides
-  nothing (KONZEPT E-76).
+  (ADR-087, ADR-631) and a child a parent whose device runs the model places on another device
+  (`agent_hub.scheduler.load.with_model`; a device that did not announce it is not eligible, `outdated` in the
+  placement log). A task without a chosen model is placed as before. A device a platform operator chose for the task
+  is a preference (KONZEPT E-78 point 6): one that does not run the model is left like any device that is not
+  eligible.
+- While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
+  (category `waiting_for_device`, no waiting action); it starts by itself once such a device announces the feature on
+  its next connection, or once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
 - **A subagent** of a task whose model is chosen never starts on a device that does not run the model, whatever
-  `AGENT_HUB_CAPACITY_MOVE` says: when the parent runs on such a device (it started there before the model was chosen
-  and keeps running, ADR-791), the hub places the child on a device that runs the model and has room
-  (`agent_hub.operations.placement.device_for`, `agent_hub.operations.children.child_device`); with none, or for a
-  child bound to its parent's device (a test workgroup, a dedicated Mac), the registration denies the
-  `subagent.request` with `model_not_allowed` - an existing code, which that parent's older runner reads - and creates
-  no child. It never falls back to the parent's device.
+  `AGENT_HUB_CAPACITY_MOVE` says. When the parent runs on such a device (it started there before the model was chosen
+  and keeps running, ADR-791), a subagent of such a parent is refused until the device is updated or the model
+  cleared: the registration denies the `subagent.request` with `model_not_allowed` - an existing code, which that
+  parent's older runner reads - and creates no child (`agent_hub.operations.children.child_device`,
+  `agent_hub.operations.placement.device_for`). The hub never places that child on another device: every runner
+  without `task.model` predates the remote-child machinery of ADR-631 section 7 (its decision parser refuses the field
+  `child_elsewhere`, so the parent would never learn of its child), and the other device starts a child whose parent
+  runs elsewhere only while `AGENT_HUB_CAPACITY_MOVE` is on. A parent whose device runs the model keeps the rules of
+  ADR-631 section 7, its child placed only on a device that runs the model.
 - When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
   device without `task.model` and whose start the hub has not seen begin (`requested`) is ended by the hub - `failed`
   with the hub's own reason `model_outdated` - and its device gets the hint `reconcile`. The reason is no start failure
