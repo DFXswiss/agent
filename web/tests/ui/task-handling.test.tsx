@@ -958,6 +958,11 @@ describe('the page "Task handling"', () => {
     expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
       'The model a task handled by one session prefers, when nobody chose one for it.',
     );
+    // the preselection of both forms and the hub's handling of a task with a prompt that names none (`for_new_task`)
+    expect(screen.getByTestId('task-handling.defaultHandling.where')).toHaveTextContent(
+      'What the forms “New task” and “Capture task” preselect, and how the hub handles a new task with a prompt ' +
+        'that names no handling (also from the agent tool); with “To-do only” such a task runs as one session.',
+    );
     expect(screen.getByTestId('task-handling.defaultHandling.default')).toHaveTextContent('Default: One session');
     expect(screen.getByTestId('task-handling.defaultHandling.choice')).toHaveAttribute('data-value', 'session');
     expect(screen.getByRole('group', { name: 'Preselected handling' })).toBe(
@@ -1073,5 +1078,10 @@ describe('the page "Task handling"', () => {
     expect(screen.getByLabelText('Orchestrator-Modell')).toBe(select('orchestratorModel'));
     expect(screen.getByTestId('task-handling.save')).toHaveTextContent('Speichern');
     expect(screen.getByTestId('task-handling.reset')).toHaveTextContent('Zurück zu den Standardwerten');
+    expect(screen.getByTestId('task-handling.defaultHandling.where')).toHaveTextContent(
+      'Was die Formulare „Neuer Task“ und „Task erfassen“ vorauswählen, und wie der Hub einen neuen Task mit Prompt ' +
+        'bearbeitet, der keine Bearbeitung nennt (auch aus dem Agent-Tool); bei „Nur To-do“ läuft ein solcher Task ' +
+        'als eine Session.',
+    );
   });
 });

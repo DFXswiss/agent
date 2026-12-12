@@ -148,8 +148,9 @@ orchestrator session delegates to a subagent.
   - `orchestrator_model`: the same for a task handled by `orchestrator`, so the no-code profile never runs on a model
     the organization did not choose for that role.
   - `executor_model`: the model of a subagent that an orchestrator session requests without a `model_id`: the hub
-    stores it as the child's requested model (`session.requested_model`, ADR-818 §5), so the child runs on it as a
-    required model; a `model_id` of the request wins. A child of an executing subagent inherits as before.
+    stores it as the child's requested model (`session.requested_model`, ADR-818 §5) marked `requested_by_role`, so
+    the child prefers it - not required, like a role model (see "A preference, not a choice" below); a `model_id` of
+    the request wins and is required. A child of an executing subagent inherits as before.
   - `default_handling`: the choice the web dialog preselects once it has read the setting, and the hub's handling of
     a task with a prompt that names none (`todo` preselects to-do in the web; the hub then takes `session`). A client
     that has not read it, and the agent tool without `--handling`, send no handling and leave the choice to the hub.

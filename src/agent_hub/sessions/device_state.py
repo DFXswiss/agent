@@ -7,8 +7,10 @@
   owner's model preference (`user_settings`, default `auto`). `model_id_pref` is the model a child's
   `subagent.request` asked for - or the hub chose for it, the executor model of an orchestrator session's child
   (`session.requested_model`, ADR-818 section 5, ADR-1012 section 4) -, else the task's model when one is chosen
-  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2), both with `model_required: true` (the session runs
-  only on an access whose catalog allows it), else - for a child whose parent runs on another device - the model its
+  for the task (`task.model_id`, KONZEPT E-65, ADR-641 section 2); `model_required: true` (the session runs only on an
+  access whose catalog allows it) only for a model a person chose - the request's `model_id` or a person's model of
+  the task -, never for the executor model or a role model, which the hub chose (`access.REQUIRED_MODEL`, ADR-1012
+  section 4: a preference); else - for a child whose parent runs on another device - the model its
   parent runs on (`hub.session.model_id`, as the parent's device reported it; not required, ADR-631 section 7), else
   the owner's default model. `binding` `{family, model_id}` once the session is bound (ADR-791:
   `bound_family`/`bound_model_id`, set by the hub with its first order of a model access that a runner carries out,

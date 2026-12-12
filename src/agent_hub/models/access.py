@@ -776,11 +776,15 @@ CHOSEN_MODEL = "s.requested_model IS NOT NULL OR t.model_id IS NOT NULL"
 an orchestrator session's child, or the task has one (a person's or a role model); such a session takes no binding
 of its parent's."""
 REQUIRED_MODEL = (
-    "(s.requested_model IS NOT NULL AND NOT s.requested_by_role) OR (t.model_id IS NOT NULL AND NOT t.model_by_role)"
+    "CASE WHEN s.requested_model IS NOT NULL THEN NOT s.requested_by_role"
+    " ELSE t.model_id IS NOT NULL AND NOT t.model_by_role END"
 )
-"""A person chose the session's model, so it is required (ADR-641 section 2): its `subagent.request` asked for one, or
-a person chose the task's. A role model or an executor model the hub chose (ADR-1012 section 4) is a preference, like
-the owner's default: the access fallback still applies and an older device may run the session."""
+"""A person chose the model the session runs on, so it is required (ADR-641 section 2) - judged for the model
+`COALESCE(s.requested_model, t.model_id, ...)` picks: the request's model when there is one (required unless it is the
+executor model the hub chose, `requested_by_role`), else the task's (required unless it is a role model,
+`model_by_role`). A role model or an executor model the hub chose (ADR-1012 section 4) is a preference, like the
+owner's default, also on a task whose model a person chose: the access fallback still applies and an older device may
+run the session."""
 BOUND_FAMILY = "COALESCE(s.bound_family, f.bound_family, CASE WHEN NOT (" + CHOSEN_MODEL + ") THEN p.bound_family END)"
 """The provider family a session is bound to (ADR-791; `f` the session it continues, `p` its parent): its own binding,
 else the binding of the session it continues after a device failure or a failed attempt (`failover_of`), else - for a

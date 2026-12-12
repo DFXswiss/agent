@@ -15,7 +15,7 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.models import access
 from agent_hub.scheduler import settings
 from tests.platform.hub.models.support import Keys
-from tests.platform.hub.models.test_access import DEEPSEEK, T0, _decide, _obeys, _session, _task
+from tests.platform.hub.models.test_access import DEEPSEEK, OPUS, T0, _decide, _obeys, _session, _task
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_orders import _features
 
@@ -86,3 +86,33 @@ def test_the_executor_model_of_an_orchestrator_child_is_a_preference(keys: Keys)
     ]
     assert named["child_access"]["kind"] is None
     assert named["child_model"] == {"model_id": DEEPSEEK, "required": True}
+
+
+def test_the_executor_model_stays_a_preference_on_a_task_whose_model_a_person_chose(keys: Keys) -> None:
+    """The flag follows the model the session runs on (`access.REQUIRED_MODEL`): a child that names no model runs on
+    the executor model, not on the task's, so the person's model of the task does not make the executor model
+    required - the owner's subscription serves the child, and its device state names no `model_required`."""
+    ops = keys.bill.meter.ops
+    _record(keys, keys.bill.scene.writer.id, "claude_subscription")
+    parent = _session(keys)
+    _obeys(keys, parent)
+    _features(keys, parent, MODEL_ACCESS_ORDER, TASK_MODEL)
+    _task(keys, parent, handling="orchestrator", model_id=OPUS, model_by_role=False)  # the person's model
+    keys.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) SELECT org_id, 'claude-fable-5-2', %s, 'claude-opus-5-5', 'session',"
+        " owner_id, now() FROM hub.session WHERE id = %s",
+        DEEPSEEK,
+        parent,
+    )
+    answer = ops.register(ops.request(parent, "subagent.request")).json()
+    child = answer["child_session_id"]
+    assert keys.rows("SELECT requested_model, requested_by_role FROM hub.session WHERE id = %s", child) == [
+        (DEEPSEEK, True)
+    ]
+    assert answer["child_access"]["kind"] == "subscription"
+    assert answer["child_model"]["required"] is False
+    assert _required(keys, child)[1] is False
+    entry = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}[child]
+    assert entry["model_id_pref"] == DEEPSEEK
+    assert "model_required" not in entry
