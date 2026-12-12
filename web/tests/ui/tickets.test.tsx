@@ -20,7 +20,7 @@ import { TaskFields } from '../../src/ui/screens/task/TaskFields';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { EMPTY_VALUES, TicketForm } from '../../src/ui/screens/tasks/TicketForm';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
-import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { TaskListAllScreen, TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { record } from '../core/attention/rows';
 import { idOf } from '../core/log/world';
@@ -218,7 +218,10 @@ describe('ticket filters and rows', () => {
       event(t, t.wg, 2, { kind: 'task.meta', task: 'a' }, { title: 'Alpha', github_org: 'acme' }),
       event(t, t.wg, 3, { kind: 'task.meta', task: 'b' }, { title: 'Beta' }),
     ]);
-    mount(t, `/o/${t.org}/w/${t.wg}`, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }]);
+    const router = mount(t, `/o/${t.org}/w/${t.wg}`, [
+      { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+      { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+    ]);
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     // newest first: the same activity time, then the higher task ID ("b" before "a")
     const [beta, alpha] = screen.getAllByTestId('tasks.row');
@@ -235,9 +238,26 @@ describe('ticket filters and rows', () => {
     expect(t.store.getState().tasks.tasks.b).not.toHaveProperty('attention');
     expect(t.store.getState().attention.rows.b!.agent_state).toBe('working');
     expect(within(beta!).getByTestId('tasks.row.topic')).toHaveTextContent('Topic: Topic');
-    expect(screen.getByTestId('tickets.capture.open')).toBeInTheDocument();
+    // "Capture task" stands with the composer behind the one control "New task" of the landing page, which has no
+    // filters: they are the sub-page's
+    expect(screen.queryByTestId('tickets.capture.open')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.new.toggle'));
+    expect(within(screen.getByTestId('tasks.new.panel')).getByTestId('tickets.capture.open')).toBeInTheDocument();
+    expect(screen.queryByTestId('tasks.bar')).toBeNull();
+    expect(screen.queryByTestId('tasks.filters.more')).toBeNull();
+    await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/all`));
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
+    // the ticket status is a control of the bar, the other ticket filters stand behind "More filters"
+    const status = () =>
+      screen.getAllByTestId('tasks.bar.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
+    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    expect(router.state.location.search).toBe('?filters=1');
+    fireEvent.change(status(), { target: { value: 'todo' } });
     for (const [name, value] of [
-      ['status', 'todo'],
       ['urgency', 'high'],
       ['assignee', 'none'],
       ['topic', TOPIC],
@@ -247,13 +267,39 @@ describe('ticket filters and rows', () => {
     await waitFor(() =>
       expect(listed.at(-1)).toContain(`status=todo&urgency=high&assignee=none&topic=${TOPIC}&limit=50`),
     );
-    fireEvent.click(await screen.findByTestId('tasks.filter.reset'));
+    // every active filter is a chip: the status in the bar, the ones behind "More filters" below it with their number
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveAttribute('data-key', 'status');
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('Ticket status: To do');
+    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters3 active$/);
+    const chips = () => screen.getAllByTestId('tasks.active-filters.item');
+    expect(chips().map((node) => [node.dataset.key, node.textContent])).toEqual([
+      ['urgency', 'Urgency: High'],
+      ['assignee', 'Person: Nobody'],
+      ['topic', 'Topic: Billing'],
+    ]);
+    // one "Reset" per job: the bar offers it while one of its own controls is set
+    expect(screen.queryByTestId('tasks.active-filters.reset')).toBeNull();
+    // a chip clears its filter
+    fireEvent.click(chips()[0]!);
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(chips().map((node) => node.dataset.key)).toEqual(['assignee', 'topic']);
+    fireEvent.click(await screen.findByTestId('tasks.bar.reset'));
+    expect(status()).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('');
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'ACME' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.title').map((n) => n.textContent)).toEqual(['Alpha']));
     fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'acme/web' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    fireEvent.click(screen.getByTestId('tasks.filter.reset'));
+    // only filters behind "More filters" are set: their line of chips offers "Reset"
+    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
+    // "More filters" closes again: the address names the default no more
+    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    expect(router.state.location.search).toBe('');
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
   });
 
   it('offers capture on the overview with the writable workgroups and filters there too', async () => {

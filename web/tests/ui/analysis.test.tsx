@@ -64,6 +64,11 @@ describe('the button', () => {
   it('starts an analysis of the organization from the situation view in the default workgroup', async () => {
     const t = await world();
     const { router } = mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    // the button stands with the composer behind "New task" of the start page
+    const fresh = await screen.findByTestId('home.new.toggle');
+    expect(screen.queryByTestId('analysis.open')).toBeNull();
+    fireEvent.click(fresh);
+    expect(router.state.location.search).toBe('?new=1');
     const open = await screen.findByTestId('analysis.open');
     expect(open).toHaveTextContent('Optimize processes');
     expect(open).toHaveAttribute('data-scope', 'org');
@@ -116,7 +121,14 @@ describe('the button', () => {
       `/o/${t.org}/w/${OTHER}`,
       'de',
     );
-    fireEvent.click(await screen.findByTestId('analysis.open'));
+    // the analysis stands under its labelled disclosure of the workgroup's landing page, closed until it is asked for
+    const analysis = await screen.findByTestId('tasks.analysis');
+    expect(analysis).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('analysis.open')).toBeNull();
+    expect(within(analysis).getByTestId('tasks.analysis.toggle')).toHaveTextContent(/^Prozessanalyse$/);
+    fireEvent.click(within(analysis).getByTestId('tasks.analysis.toggle'));
+    expect(within(analysis).getByTestId('tasks.analysis.panel')).toHaveTextContent(/^Eine Analyse-Aufgabe liest/);
+    fireEvent.click(within(analysis).getByTestId('analysis.open'));
     expect(screen.getByTestId('analysis.open')).toHaveTextContent('Prozesse optimieren');
     expect(screen.getByTestId('analysis.wg')).toHaveValue(OTHER);
     expect(screen.getByTestId('analysis.visibility')).toHaveAttribute('data-scope', 'wg');
@@ -140,9 +152,13 @@ describe('the button', () => {
     const t = await world({ member: true });
     mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], `/o/${t.org}/w/${READ_ONLY}`);
     await screen.findByTestId('tasks.screen');
+    // a reader of the workgroup gets neither "New task" nor the analysis
+    expect(screen.queryByTestId('tasks.new')).toBeNull();
+    expect(screen.queryByTestId('tasks.analysis')).toBeNull();
     expect(screen.queryByTestId('analysis.open')).toBeNull();
     document.body.innerHTML = '';
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    // "New task" of the start page, opened by the address
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?new=1`);
     await screen.findByTestId('analysis.open');
     act(() => t.store.update('me', (me) => ({ ...me, userId: 'someone-else' })));
     expect(screen.getByTestId('home.read-only')).toBeInTheDocument();
@@ -151,7 +167,7 @@ describe('the button', () => {
 
   it('shows failures, retries the same request after a passing one, and closes', async () => {
     const t = await world();
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}`);
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?new=1`);
     fireEvent.click(await screen.findByTestId('analysis.open'));
     const failures = [
       new HubError('peer_outdated', 409, { devices: ['d1'] }),

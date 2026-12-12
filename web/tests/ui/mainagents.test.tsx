@@ -133,6 +133,13 @@ const personRow = (owner: string) =>
   screen.getAllByTestId('agents.person').find((node) => node.dataset.owner === owner)!;
 const agentRow = (task: string) => screen.getAllByTestId('agents.item').find((node) => node.dataset.task === task)!;
 
+/** Opens the detail of an agent: the other columns of its task row, its GitHub identity, its helpers, "Rename" and the
+ *  agent tree exist only while it is open (ADR-796 C6). */
+function openDetail(row: HTMLElement): void {
+  fireEvent.click(within(row).getByTestId('agents.item.detail.toggle'));
+  expect(within(row).getByTestId('agents.item.detail')).toHaveAttribute('data-open', 'true');
+}
+
 describe('switch', () => {
   it('groups the situation by situation or by person and keeps the choice in the URL', async () => {
     const t = await world((w) => [person(w.me.id)]);
@@ -271,8 +278,22 @@ describe("a person's agents", () => {
     expect(t.client.of(`GET /v1/orgs/${t.org}/main-agents`)[0]!.target).toContain(`owner=${t.me.id}`);
     expect(screen.getAllByTestId('agents.item').map((node) => node.dataset.task)).toEqual([T1, T2]);
     const first = agentRow(T1);
-    expect(within(first).getByTestId('agents.item.name')).toHaveTextContent('Fix the login bug in');
+    // a calm line: the task's title once, as the link to the task; everything else is the agent's detail, closed
+    // until it is asked for and built only then
+    expect(within(within(first).getByTestId('agents.item.open')).getByTestId('tasks.row.title')).toHaveTextContent(
+      /^Fix the login bug in the portal$/,
+    );
+    expect(within(first).getAllByTestId('tasks.row.title')).toHaveLength(1);
+    expect(within(first).getByTestId('agents.item.detail')).toHaveAttribute('data-open', 'false');
+    expect(within(first).getByTestId('agents.item.detail.toggle')).toHaveTextContent(/^Details$/);
+    for (const hidden of ['agents.item.name', 'agents.item.identity', 'agents.item.toggle', 'agents.item.rename'])
+      expect(within(first).queryByTestId(hidden)).toBeNull();
+    openDetail(first);
+    // the automatic name is the title again: it is left out beside the title, the handle stays (rule E-70)
+    expect(within(first).getByTestId('agents.item.name')).toBeEmptyDOMElement();
     expect(within(first).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'automatic');
+    expect(within(first).getByTestId('agents.item.agent')).toHaveTextContent(/^#1$/);
+    expect(within(first).getAllByTestId('tasks.row.title')).toHaveLength(1);
     expect(within(first).getByTestId('agents.item.handle')).toHaveTextContent('#1');
     // one state per card (06-web.md section 4.0): the state word, the reason only where it says more
     expect(within(first).getByTestId('agents.item.state')).toHaveTextContent(
@@ -285,7 +306,11 @@ describe("a person's agents", () => {
     expect(within(first).getByTestId('agents.item.subagents')).toHaveTextContent('1 of 2 helpers active');
     expect(within(first).getByTestId('agents.item.open')).toHaveAttribute('href', `/o/${t.org}/t/${T1}`);
     const second = agentRow(T2);
-    expect(within(second).getByTestId('agents.item.name')).toHaveTextContent('Login doctor');
+    // the role stands on the line, the name a person gave in the detail
+    expect(within(second).getByTestId('session.role')).toBeInTheDocument();
+    openDetail(second);
+    expect(within(second).getByTestId('agents.item.name')).toHaveTextContent(/^Login doctor$/);
+    expect(within(second).getByTestId('agents.item.name')).toHaveAttribute('data-status', 'given');
     expect(within(second).getByTestId('agents.item.handle')).toHaveTextContent('#2');
     // no attention record yet (the hub derives one for every task): no word the client would have to guess
     expect(within(second).queryByTestId('agents.item.state')).toBeNull();
@@ -353,6 +378,8 @@ describe("a person's agents", () => {
     await waitFor(() => expect(screen.getAllByTestId('agents.person')).toHaveLength(2));
     fireEvent.click(within(personRow(t.me.id)).getByTestId('agents.person.toggle'));
     await waitFor(() => expect(screen.getAllByTestId('agents.item')).toHaveLength(1));
+    openDetail(agentRow(T1));
+    expect(within(agentRow(T1)).getByTestId('agents.item.toggle')).toBeInTheDocument();
     expect(within(agentRow(T1)).queryByTestId('agents.item.rename')).toBeNull();
     fireEvent.click(within(personRow(ANNA)).getByTestId('agents.person.toggle'));
     expect(await within(personRow(ANNA)).findByTestId('agents.empty')).toHaveTextContent('No open agent.');

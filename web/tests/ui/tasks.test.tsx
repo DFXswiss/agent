@@ -5,7 +5,9 @@ import { act, fireEvent, render, screen, waitFor, within } from '@testing-librar
 import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { createI18n } from '../../src/core/i18n';
+import { relativeTime } from '../../src/core/calm/time';
+import { createI18n, localTimeZone } from '../../src/core/i18n';
+import { TASK_STATES } from '../../src/core/tasks/countdown';
 import { applyFrame, frameHandlers } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setOnline } from '../../src/core/store/slices/connection';
@@ -17,8 +19,7 @@ import { CountdownPanel } from '../../src/ui/countdown/CountdownPanel';
 import { I18nProvider } from '../../src/ui/i18n';
 import { HomeScreen } from '../../src/ui/screens/home/HomeScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
-import { relativeLabel } from '../../src/ui/screens/tasks/TaskItem';
-import { TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
+import { TaskListAllScreen, TaskListScreen } from '../../src/ui/screens/tasks/TaskListScreen';
 import { AppEnvProvider } from '../../src/ui/shell/context';
 import { TerminalStart } from '../../src/ui/task-tabs/terminal/TerminalStart';
 import { ACCENT } from '../../src/ui/task-tabs/terminal/theme';
@@ -791,16 +792,46 @@ describe('task list and home', () => {
         body: { title: 'Second' },
       },
     ]);
-    mount(t, [{ path: '/o/:org/w/:wg', element: <TaskListScreen /> }], `/o/${t.org}/w/${t.wg}`);
+    const base_ = `/o/${t.org}/w/${t.wg}`;
+    const router = mount(
+      t,
+      [
+        { path: '/o/:org/w/:wg', element: <TaskListScreen /> },
+        { path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> },
+      ],
+      base_,
+    );
     expect(await screen.findByTestId('tasks.error')).toHaveTextContent(createI18n('en').error('unavailable').title);
     fail = false;
     fireEvent.click(screen.getByText('Try again'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    expect(screen.getByTestId('tasks.title')).toHaveTextContent('Default');
+    expect(screen.getByTestId('tasks.title')).toHaveTextContent(/^Tasks of Default$/);
     // the hub names Ada as owner of both: only the task with her signed task.meta shows her, the other has none yet
     expect(screen.getAllByTestId('tasks.row.owner')[0]).toHaveTextContent('Ada');
     expect(screen.getAllByTestId('tasks.row.owner')[1]).toHaveTextContent('Member');
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
+    // the last activity is a relative time without milliseconds, never a control inside the row's link
+    const activity = screen.getAllByTestId('tasks.row.activity')[0]!;
+    expect(activity.tagName).toBe('TIME');
+    expect(activity).toHaveAttribute('datetime', '2026-11-21T12:00:00.000Z');
+    expect(activity).toHaveTextContent(
+      relativeTime(Date.parse('2026-11-21T12:00:00.000Z'), {
+        locale: 'en',
+        timeZone: localTimeZone(),
+        now: Date.now(),
+      }),
+    );
+    expect(activity.querySelector('button')).toBeNull();
+    // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
+    expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
+    expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');
+    expect(screen.queryByTestId('tasks.more')).toBeNull();
+    expect(screen.queryByTestId('tasks.bar')).toBeNull();
+    await act(() => router.navigate(`${base_}/all`));
+    expect(screen.getByTestId('tasks.all.title')).toHaveTextContent(/^All tasks of Default$/);
+    expect(screen.getByTestId('tasks.all.back')).toHaveAttribute('href', base_);
+    expect(screen.getByTestId('tasks.all.back')).toHaveTextContent('Tasks of Default');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('tasks.more'));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(3));
     const last = screen.getAllByTestId('tasks.row')[2]!;
@@ -815,19 +846,31 @@ describe('task list and home', () => {
       ]),
     );
     expect(screen.getAllByTestId('tasks.row.title')[0]).toHaveTextContent('Unverifiable title (signature_invalid)');
-    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'failed' } });
+    // the state filter of the bar: the hub filters, the chosen value is a chip
+    const stateFilter = () =>
+      screen.getAllByTestId('tasks.bar.select').find((node) => node.dataset.key === 'state') as HTMLSelectElement;
+    expect([...stateFilter().options].map((option) => option.value)).toEqual(['', ...TASK_STATES]);
+    fireEvent.change(stateFilter(), { target: { value: 'failed' } });
     await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('state=failed'))).toBe(true));
+    expect(stateFilter()).toHaveValue('failed');
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveAttribute('data-key', 'state');
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('State: Failed');
     // "All" again: the filter is cleared
-    fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: '' } });
-    expect(screen.getByTestId('tasks.filter')).toHaveValue('');
+    fireEvent.change(stateFilter(), { target: { value: '' } });
+    expect(stateFilter()).toHaveValue('');
+    expect(screen.queryByTestId('tasks.bar.chip')).toBeNull();
+    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
   });
 
   it('formats relative activity labels', () => {
-    expect(relativeLabel('en', 3 * 86_400_000)).toBe('3 days ago');
-    expect(relativeLabel('en', 2 * 3_600_000)).toBe('2 hr. ago');
-    expect(relativeLabel('en', 5 * 60_000)).toBe('5 min. ago');
-    expect(relativeLabel('en', 12_000)).toBe('12 sec. ago');
-    expect(relativeLabel('en', -5)).toBe('now');
+    const now = Date.UTC(2026, 11, 8, 12, 0, 0);
+    const ago = (ms: number) => relativeTime(now - ms, { locale: 'en', timeZone: 'UTC', now });
+    expect(ago(3 * 86_400_000)).toBe('3 days ago');
+    expect(ago(2 * 3_600_000)).toBe('2 hr. ago');
+    expect(ago(5 * 60_000)).toBe('5 min. ago');
+    // never seconds: within a minute, and for a time just ahead of the clock, the label reads "now"
+    expect(ago(12_000)).toBe('now');
+    expect(ago(-5)).toBe('now');
   });
 
   it('waits for the verified log and hides unknown or unreadable workgroups', async () => {
@@ -852,8 +895,9 @@ describe('task list and home', () => {
       ...orgs,
       byId: { ...orgs.byId, [t.org]: { ...orgs.byId[t.org]!, log: null } },
     }));
-    // "Finished today" links the default workgroup's tasks
-    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done`);
+    // "Finished today" links the default workgroup's tasks; "New task" (the composer and its context line) is opened
+    // by the address
+    mount(t, [{ path: '/o/:org', element: <HomeScreen /> }], `/o/${t.org}?show=done&new=1`);
     expect(screen.getByTestId('home.loading')).toBeInTheDocument();
     await t.world.batch(t.ada, [{ type: 'wg_create', wg: '0190f000-0000-7000-8000-00000000000a', epoch: 1 }]);
     act(() => setLog(t.store, t.org, t.world.log!));
