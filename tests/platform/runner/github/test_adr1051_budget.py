@@ -252,6 +252,19 @@ def test_holds_and_counts_are_kept_for_the_next_report() -> None:
     assert budget.drained()[2] == {"read": 0.4}
 
 
+def test_a_gate_open_since_now_leaves_the_floors_and_an_even_part_spent_exactly_goes_on() -> None:
+    now = 100.0
+    reopened = local(100)  # below the read floor
+    reopened.blocked_until = now
+    assert reopened.hold("read", "s", now) == 3500.0
+    even = quota.Budget(limit=1000, remaining=300, reset=3600.0, window=3600.0)  # behind its window, below half
+    even.spent.update({"a": 425, "b": 1})  # 850 for two sessions: 425 each
+    assert even.fair(now) == 425.0
+    assert even.hold("read", "a", now) is None
+    even.spent["a"] = 426
+    assert even.hold("read", "a", now) is not None
+
+
 def test_a_single_session_s_even_part_is_the_limit_without_the_write_reserve() -> None:
     alone = local(4000)
     alone.spend("github.get_checks", "s", "read")
