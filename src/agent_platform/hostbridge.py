@@ -582,7 +582,7 @@ def _browser_lines(op_type: str, params: Mapping[str, Any]) -> list[str]:
     """The question of a `host.browser.*` operation: what it does and every parameter, escaped (`visible`); the
     expression of `evaluate` whole, line by line like a script."""
     lines = [BROWSER_ACTIONS[op_type]]
-    for name in ("url", "target", "wait_until", "clear", "submit", "full_page"):
+    for name in ("url", "target", "wait_until", "clear", "submit", "full_page", "snapshot"):
         if name in params:
             lines.append(f"{name.replace('_', ' ').capitalize()}: {visible(params[name])}")
     if "text" in params:

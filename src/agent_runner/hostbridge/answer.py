@@ -48,8 +48,13 @@ FILE_KEYS = frozenset({"action", "path", "bytes", "content", "encoding"})
 FILE_REQUIRED = frozenset({"action", "path", "bytes"})
 BROWSER_REQUIRED = frozenset({"ok", "url", "title", "snapshot", "truncated"})
 BROWSER_KEYS = BROWSER_REQUIRED | {"error", "value", "image"}
-URL_MAX, TITLE_MAX, SNAPSHOT_MAX, VALUE_MAX, ERROR_MAX, IMAGE_MAX = 4096, 1000, 60000, 24000, 500, 160000
-"""`contracts/ops/objects.json#/$defs/result_host_browser` (the agent tool's `hostchrome` bounds)."""
+# `contracts/ops/objects.json#/$defs/result_host_browser` (the agent tool's `hostchrome` bounds)
+URL_MAX = 4096
+TITLE_MAX = 1000
+SNAPSHOT_MAX = 60000
+VALUE_MAX = 24000
+ERROR_MAX = 500
+IMAGE_MAX = 160000
 BASE64_RE = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 
 

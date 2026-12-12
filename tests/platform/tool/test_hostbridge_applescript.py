@@ -12,7 +12,8 @@ from typing import Any
 
 import pytest
 
-from agent_platform import hostbridge, hostgate
+from agent_platform import eventio, hostbridge, hostgate
+from agent_platform.errors import PlatformError
 from agent_platform.hostbridge import Refusal
 from agent_platform.state import Home
 from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh
@@ -58,7 +59,7 @@ def _requested(monkeypatch: pytest.MonkeyPatch, params: dict[str, Any]) -> list[
         sealed.append(body)
         return {"sealed": kind}
 
-    monkeypatch.setattr(hostbridge.eventio, "seal", seal)
+    monkeypatch.setattr(eventio, "seal", seal)
     return sealed
 
 
@@ -131,7 +132,7 @@ def test_a_computer_without_osascript_answers_failed(
         'do shell script "SSH host"',  # case-folded, as the default macOS volume finds /usr/bin/ssh
         'do shell script "gh auth token"',
         'do shell script "git push origin main"',
-        'read POSIX file "/Users/someone/.SSH/id_ed25519"',
+        'read POSIX file ((POSIX path of (path to home folder)) & ".SSH/id_ed25519")',
         'read (POSIX path of (path to home folder)) & ".agent-platform/host.json"',
         'do shell script "ykman piv info"',
         'do shell script "gpg --decrypt secret.gpg"',
@@ -223,6 +224,6 @@ def test_the_categories_of_a_standing_permission(home: Home) -> None:
     for category in ("applescript", "browser"):
         assert hostgate.permit(home, TASK, category, 5, hostbridge._now())["category"] == category
     for refused in ("keychain", "hardware_key"):
-        with pytest.raises(hostbridge.PlatformError):
+        with pytest.raises(PlatformError):
             hostgate.permit(home, TASK, refused, 5, hostbridge._now())
     assert set(hostbridge.TYPES) == set(hostgate.CATEGORIES)

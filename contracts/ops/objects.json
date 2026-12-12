@@ -2004,7 +2004,25 @@
           "$ref": "#/$defs/result_host_file"
         },
         {
-          "$ref": "#/$defs/result_host_browser"
+          "$ref": "#/$defs/result_host_applescript"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_navigate"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_snapshot"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_click"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_type"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_evaluate"
+        },
+        {
+          "$ref": "#/$defs/result_host_browser_screenshot"
         },
         {
           "$ref": "#/$defs/result_telegram_find"
@@ -5505,6 +5523,34 @@
         "truncated"
       ],
       "additionalProperties": false
+    },
+    "result_host_applescript": {
+      "description": "the result of host.applescript (ADR-904 stage S4b): result_host_exec",
+      "$ref": "#/$defs/result_host_exec"
+    },
+    "result_host_browser_navigate": {
+      "description": "the result of host.browser.navigate (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
+    },
+    "result_host_browser_snapshot": {
+      "description": "the result of host.browser.snapshot (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
+    },
+    "result_host_browser_click": {
+      "description": "the result of host.browser.click (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
+    },
+    "result_host_browser_type": {
+      "description": "the result of host.browser.type (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
+    },
+    "result_host_browser_evaluate": {
+      "description": "the result of host.browser.evaluate (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
+    },
+    "result_host_browser_screenshot": {
+      "description": "the result of host.browser.screenshot (ADR-904 stage S4b): result_host_browser",
+      "$ref": "#/$defs/result_host_browser"
     },
     "telegram_chat_ref": {
       "type": "string",

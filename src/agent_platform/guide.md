@@ -1143,7 +1143,7 @@ agent-platform vault vm --id <item_id> --task <task_id> --confirm   # SSH only f
 agent-platform vault confirm --id <item_id> --session <session_id> # confirm one session of that task
 ```
 
-**The laptop bridge** (ADR-904 section 4, stage S4a; only on your own computer, only if you want it)
+**The laptop bridge** (ADR-904 section 4, stages S4a and S4b; only on your own computer, only if you want it)
 
 ```sh
 agent-platform host release --wg <wg_id>        # release the bridge to a workgroup of your private organization
@@ -1166,7 +1166,7 @@ output. The hub never sees them; it audits type, time, outcome and duration only
 Before anything runs, this computer asks you (on macOS a dialog with the command and Allow/Deny, which denies after
 3 minutes without an answer; elsewhere the program named in `AGENT_PLATFORM_HOST_CONFIRMER`, which gets the question
 on standard input and allows with exit code 0 - without one every operation is denied). A standing permission per task
-and category (`shell`, `files`) for at most 8 hours skips the question. These settings live only on this computer, on
+and category (`shell`, `files`, `applescript`, `browser`) for at most 8 hours skips the question. These settings live only on this computer, on
 purpose: nobody else - not the hub, not the platform - can open your computer. There is no keychain and no hardware-key
 category. The bridge refuses the credential tools it knows (the GitHub CLI, `git push`, the model CLIs, `ssh`,
 `security`, the password manager CLI, this tool) and their stores below your home directory - a best-effort list: a
@@ -1195,6 +1195,42 @@ and one whose request the session's device signed more than 15 minutes earlier i
 environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
 directory, so a session cannot change these settings through it; a command you allow runs as you and could still write
 them, like any file of your account - allow only what you would type yourself.
+
+**AppleScript and your Chrome through the bridge** (stage S4b). `host.applescript` runs one AppleScript in your
+account (`{script, timeout_seconds?, wait_seconds?}`; the answer of `host.exec`): `osascript` reads it from its standard
+input in your home directory. The question shows the whole script, line by line, each line after `  | ` with every
+invisible character written out, so a line of the script can never pose as part of the question. A script that names
+the keychain, the Security framework, your password manager or a hardware security key, or a credential tool or store
+of the list above, is refused before you are asked - best effort as well: a script can build such a name while it runs,
+which is why you see the whole script. macOS asks once whether the agent tool may control an app (Automation in System
+Settings, Privacy & Security); that is your decision there.
+
+`host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` drive your own Chrome with the
+shape of the platform browser's tools: every answer is the page after the action (address, title and a snapshot whose
+lines name elements as `[ref=e12]`), and a failed action is `ok: false` with the reason. The bridge works in a tab of
+its own (opened in the background on first use, kept in `host-browser.json` of this tool's state directory) and never
+drives or reads your other tabs. That tab has your sign-ins - it acts as you, which is its purpose; the question per
+operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
+password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
+`HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
+field's value.
+
+One-time setup of Chrome: open `chrome://inspect/#remote-debugging` and switch on "Allow remote debugging for this
+browser instance" (Chrome writes its port into `DevToolsActivePort` of your profile, where the bridge finds it; Chrome
+may ask you to allow a new connection). Or start a Chrome of its own profile with `--remote-debugging-port=<port>
+--user-data-dir=<a directory of its own>` and set `AGENT_PLATFORM_HOST_CHROME_PORT=<port>` in the LaunchAgent's
+`EnvironmentVariables` - Chrome does not open the port for your default profile itself. The bridge connects only to
+`127.0.0.1` of that port, never to another address, and without such a Chrome an operation answers `no_browser`.
+
+```sh
+agent-platform host allow --task <task_id> --category applescript --minutes 30   # no question for its AppleScripts
+agent-platform host allow --task <task_id> --category browser --minutes 30       # ... for its Chrome operations
+```
+
+While a session waits for this computer (`wait_seconds`), you get the notification "a session wants your laptop" in
+the app and, where you allowed push notifications, on your phone - without the command or any other content; it opens
+the task. The menu bar switch of ADR-904 section 4 has no app of its own in this tool (it has no macOS app build): the
+switch is `host off` and `host on` - in a terminal, or as a menu entry of any launcher you use.
 
 **Your Telegram account** (ADR-904 stage S2b): sessions read your own chats (`telegram.find`) and send plain-text
 messages as you (`telegram.send`) with your Telegram account from the vault, which they never see. Register an app once

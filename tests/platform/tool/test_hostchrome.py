@@ -1,0 +1,689 @@
+"""`host.browser.*` of the laptop bridge (ADR-904 section 4, stage S4b; `agent_platform.hostchrome`): the bridge reaches
+only a developer protocol the owner opened on this computer's loopback, works in a tab of its own, answers with the page
+after each action in the platform browser's tool shape and never reads more than the page's own script reads.
+
+Two doubles and one real browser: a fake protocol endpoint (`FakeChrome`, a WebSocket server on the loopback that
+answers the calls the bridge makes and can fail each of them), a fake `json/version` answer, and a real headless
+Chromium (the one the runner's login suites use) started with its own profile, whose `DevToolsActivePort` the bridge
+finds exactly as it finds the owner's Chrome."""
+
+from __future__ import annotations
+
+import base64
+import contextlib
+import http.server
+import json
+import re
+import socket
+import subprocess
+import threading
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any, cast
+
+import httpx
+import pytest
+from playwright.sync_api import sync_playwright  # the Chromium of the runner's login suites (the `test` extra)
+from websockets.sync.server import Server, ServerConnection, serve
+
+from agent_platform import eventio, hostbridge, hostchrome, hostgate
+from agent_platform.hostchrome import Unavailable
+from agent_platform.state import Home
+from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh
+
+Json = dict[str, Any]
+BROWSER_PATH = "/devtools/browser/0b7c6f3e-test"
+
+
+@pytest.fixture
+def home(tmp_path: Path) -> Home:
+    found = Home(tmp_path / "home", "/nonexistent/security", keychain=False)
+    found.ensure_dir()
+    return found
+
+
+@pytest.fixture
+def user_home(tmp_path: Path) -> Path:
+    found = tmp_path / "user"
+    found.mkdir()
+    return found
+
+
+class Watch:
+    """The off watch as `operate` uses it: off after `after` looks (never by default)."""
+
+    def __init__(self, after: int | None = None) -> None:
+        self.after = after
+        self.looks = 0
+
+    def off(self, *, now: bool = False) -> bool:
+        self.looks += 1
+        return self.after is not None and self.looks > self.after
+
+
+class FakeChrome:
+    """A developer-protocol endpoint on the loopback: answers `Target`, `Page`, `Runtime` and `Input` calls as Chrome
+    does, records every call, and fails a method with `errors[method]` (an error answer), `hang` (no answer) or
+    `close` (the connection ends)."""
+
+    def __init__(self) -> None:
+        self.calls: list[Json] = []
+        self.targets: list[Json] = [{"targetId": "OWNER", "type": "page", "url": "https://mail.example/"}]
+        self.page = ["https://example.com/", "Example"]
+        self.loaded = ["Page.frameStartedLoading", "[]", hostchrome.INTERACTIVE, hostchrome.LOADED]
+        """The events after a navigation (`[]` stands for a message that is no object)."""
+        self.located: Any = {"x": 10, "y": 20.5}
+        self.evaluated: Json = {"result": {"type": "number", "value": 3}}
+        self.snapshot: Any = {"text": '- link "More" [ref=e1]', "truncated": False}
+        self.navigated: Json = {"frameId": "F"}
+        self.images: list[str] = ["iVBORw0KGgo="]
+        self.errors: dict[str, Json] = {}
+        self.hang: set[str] = set()
+        self.close: set[str] = set()
+        self.server: Server = serve(self.handler, "127.0.0.1", 0)
+        self.port = self.server.socket.getsockname()[1]
+        threading.Thread(target=self.server.serve_forever, daemon=True).start()
+
+    @property
+    def url(self) -> str:
+        return f"ws://127.0.0.1:{self.port}{BROWSER_PATH}"
+
+    def methods(self) -> list[str]:
+        return [call["method"] for call in self.calls]
+
+    def handler(self, connection: ServerConnection) -> None:
+        for message in connection:
+            call = json.loads(message)
+            self.calls.append(call)
+            method = call["method"]
+            if method in self.close:
+                connection.close()
+                return
+            if method in self.hang:
+                continue
+            # an event and a message that is no object come before the answer, as Chrome sends events at any time
+            connection.send(json.dumps({"method": "Page.frameNavigated", "params": {}}))
+            connection.send("[]")
+            connection.send(json.dumps({"id": -1, "result": {}}))  # the answer to a call the bridge never made
+            if method in self.errors:
+                connection.send(json.dumps({"id": call["id"], "error": self.errors[method]}))
+                continue
+            connection.send(json.dumps({"id": call["id"], "result": self.result(method, call.get("params", {}))}))
+            if method == "Page.navigate":
+                for event in self.loaded:
+                    if event == "CLOSE":
+                        connection.close()
+                        return
+                    sent = {"method": event, "params": {}, "sessionId": call["sessionId"]}
+                    connection.send(event if event == "[]" else json.dumps(sent))
+
+    def result(self, method: str, params: Json) -> Any:
+        answers: dict[str, Callable[[], Any]] = {
+            "Target.getTargets": lambda: {"targetInfos": [*self.targets, "not an object"]},
+            "Target.createTarget": lambda: self.create(params["url"]),
+            "Target.attachToTarget": lambda: {"sessionId": "S-" + params["targetId"]},
+            "Page.navigate": lambda: self.navigated,
+            "Page.captureScreenshot": lambda: {"data": self.images.pop(0) if self.images else None},
+            "Runtime.evaluate": lambda: self.evaluate(params["expression"]),
+            "Input.insertText": lambda: [],  # an answer that is no object counts as empty
+        }
+        return answers.get(method, dict)()
+
+    def create(self, url: str) -> Json:
+        made = f"T{len(self.targets)}"
+        self.targets.append({"targetId": made, "type": "page", "url": url})
+        return {"targetId": made}
+
+    def evaluate(self, expression: str) -> Json:
+        if expression == hostchrome.PAGE_JS:
+            return {"result": {"value": self.page}}
+        if hostchrome.REFS in expression and "walk" in expression:
+            return {"result": {"value": self.snapshot}}
+        if hostchrome.REFS in expression:
+            return {"result": {"value": self.located}}
+        return self.evaluated
+
+
+@pytest.fixture
+def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChrome]:
+    """A fake Chrome whose port and path the bridge finds in `DevToolsActivePort`, as the owner's switch writes it."""
+    found = FakeChrome()
+    active = user_home / hostchrome.ACTIVE_PORT
+    active.parent.mkdir(parents=True)
+    active.write_text(f"{found.port}\n{BROWSER_PATH}\n")
+    monkeypatch.setattr(hostchrome, "SETTLE_SECONDS", 0.0)
+    monkeypatch.setattr(hostchrome, "STEP", 0.0)
+    yield found
+    found.server.shutdown()
+
+
+def operate(home: Home, user_home: Path, op_type: str, params: Json, watch: Any = None, **options: Any) -> Json:
+    return hostchrome.operate(
+        home,
+        op_type,
+        params,
+        environ=options.pop("environ", {}),
+        user_home=user_home,
+        watch=cast(Any, watch or Watch()),
+        **options,
+    )
+
+
+def refused(home: Home, user_home: Path, op_type: str, params: Json, **options: Any) -> str:
+    with pytest.raises(Unavailable) as found:
+        operate(home, user_home, op_type, params, **options)
+    return found.value.reason
+
+
+# --- where the bridge connects ---------------------------------------------------------------------------------------
+
+
+def _version(status: int, body: Any) -> Any:
+    return lambda url, **options: SimpleNamespace(status_code=status, json=lambda: body, url=url, options=options)
+
+
+def test_the_bridge_connects_only_to_a_loopback_endpoint_the_owner_opened(user_home: Path) -> None:
+    """The owner's switch on chrome://inspect writes `DevToolsActivePort` into the profile; a Chrome started with
+    `--remote-debugging-port` is named with `PORT_ENV`. Either way only `127.0.0.1` of that port, never a redirect or
+    an address the endpoint names."""
+    with pytest.raises(Unavailable) as missing:
+        hostchrome.endpoint({}, user_home)
+    assert missing.value.reason == "no_browser"
+    active = user_home / hostchrome.ACTIVE_PORT
+    active.parent.mkdir(parents=True)
+    for broken in ("", "9222\n", "port\n/devtools/browser/x\n", "0\n/devtools/browser/x\n", "9222\n/json/version\n"):
+        active.write_text(broken)
+        with pytest.raises(Unavailable):
+            hostchrome.endpoint({}, user_home)
+    active.write_bytes(b"\xff\xfe")
+    with pytest.raises(Unavailable):
+        hostchrome.endpoint({}, user_home)
+    active.write_text(f"9222\n{BROWSER_PATH}\n")
+    assert hostchrome.endpoint({}, user_home) == f"ws://127.0.0.1:9222{BROWSER_PATH}"
+    asked: list[Any] = []
+
+    def get(url: str, **options: Any) -> Any:
+        asked.append((url, options))
+        return SimpleNamespace(
+            status_code=200, json=lambda: {"webSocketDebuggerUrl": f"ws://127.0.0.1:9333{BROWSER_PATH}"}
+        )
+
+    environ = {hostchrome.PORT_ENV: "9333"}
+    assert hostchrome.endpoint(environ, user_home, get) == f"ws://127.0.0.1:9333{BROWSER_PATH}"
+    assert asked == [("http://127.0.0.1:9333/json/version", {"timeout": 3.0, "follow_redirects": False})]
+    for port in ("x", "0", "65536", "-1"):
+        with pytest.raises(Unavailable):
+            hostchrome.endpoint({hostchrome.PORT_ENV: port}, user_home, get)
+    for answer in (
+        _version(404, {}),
+        _version(200, ["not an object"]),
+        _version(200, {"webSocketDebuggerUrl": 5}),
+        _version(200, {"webSocketDebuggerUrl": f"ws://devtools.example:9333{BROWSER_PATH}"}),
+        _version(200, {"webSocketDebuggerUrl": f"ws://127.0.0.1:93330{BROWSER_PATH}"}),
+        _version(200, {"webSocketDebuggerUrl": f"ws://127.0.0.1:9333.evil.example{BROWSER_PATH}"}),
+        _version(200, {"webSocketDebuggerUrl": "ws://127.0.0.1:9333/devtools/page/x"}),
+    ):
+        with pytest.raises(Unavailable):
+            hostchrome.endpoint(environ, user_home, answer)
+
+    def unreachable(url: str, **options: Any) -> Any:
+        raise httpx.ConnectError("refused")
+
+    def not_json(url: str, **options: Any) -> Any:
+        return SimpleNamespace(status_code=200, json=lambda: json.loads("<html>"))
+
+    for get_failing in (unreachable, not_json):
+        with pytest.raises(Unavailable):
+            hostchrome.endpoint(environ, user_home, get_failing)
+
+
+def test_no_browser_listening_is_no_browser(home: Home, user_home: Path) -> None:
+    active = user_home / hostchrome.ACTIVE_PORT
+    active.parent.mkdir(parents=True)
+    with contextlib.closing(socket.socket()) as probe:
+        probe.bind(("127.0.0.1", 0))
+        port = probe.getsockname()[1]
+    active.write_text(f"{port}\n{BROWSER_PATH}\n")  # nobody listens there
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "no_browser"
+
+
+# --- the bridge's own tab --------------------------------------------------------------------------------------------
+
+
+def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    first = operate(home, user_home, "host.browser.snapshot", {})
+    assert first == {
+        "ok": True,
+        "url": "https://example.com/",
+        "title": "Example",
+        "snapshot": '- link "More" [ref=e1]',
+        "truncated": False,
+    }
+    created = [call for call in chrome.calls if call["method"] == "Target.createTarget"]
+    assert [call["params"] for call in created] == [{"url": "about:blank", "background": True}]
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}
+    # the owner's tab is never attached or driven
+    attached = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.attachToTarget"]
+    assert attached == ["T1"]
+    assert all(call.get("sessionId") in (None, "S-T1") for call in chrome.calls)
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert chrome.methods().count("Target.createTarget") == 1  # kept
+    # the kept tab closed by the owner, or a record that does not read: a new one
+    chrome.targets = [target for target in chrome.targets if target["targetId"] != "T1"]
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert chrome.methods().count("Target.createTarget") == 2
+    for broken in ("{", '["T9"]', '{"target": 5}'):
+        (home.path / hostchrome.TAB_FILE).write_text(broken)
+        operate(home, user_home, "host.browser.snapshot", {})
+    assert chrome.methods().count("Target.createTarget") == 5
+    # the protocol domains the bridge uses: never Network, Storage or Browser (cookies, passwords)
+    assert {method.split(".")[0] for method in chrome.methods()} <= {"Target", "Page", "Runtime", "Input"}
+
+
+# --- the actions -----------------------------------------------------------------------------------------------------
+
+
+def test_navigate_waits_for_the_page_and_answers_it(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    found = operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert (found["ok"], found["snapshot"]) == (True, '- link "More" [ref=e1]')
+    navigate = next(call for call in chrome.calls if call["method"] == "Page.navigate")
+    assert (navigate["params"], navigate["sessionId"]) == ({"url": "https://example.com/"}, "S-T1")
+    assert chrome.methods().index("Page.enable") < chrome.methods().index("Page.navigate")
+    chrome.loaded = [hostchrome.INTERACTIVE]  # the document is ready, its pictures still load
+    quick = operate(
+        home, user_home, "host.browser.navigate", {"url": "https://example.com/", "wait_until": "domcontentloaded"}
+    )
+    assert quick["ok"] is True
+    chrome.navigated = {"frameId": "F", "errorText": "net::ERR_NAME_NOT_RESOLVED"}
+    failed = operate(home, user_home, "host.browser.navigate", {"url": "https://nowhere.invalid/", "snapshot": False})
+    assert failed == {
+        "ok": False,
+        "error": "the page did not open: net::ERR_NAME_NOT_RESOLVED",
+        "url": "https://example.com/",
+        "title": "Example",
+        "snapshot": None,
+        "truncated": False,
+    }
+
+
+def test_a_page_that_never_loads_ends_at_the_operations_time_and_off_ends_it_at_once(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chrome.loaded = [hostchrome.INTERACTIVE]  # never loaded
+    monkeypatch.setattr(hostchrome, "OPERATION_SECONDS", 0.3)
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    monkeypatch.setattr(hostchrome, "OPERATION_SECONDS", 60.0)
+    watch = Watch(after=4)
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}, watch=watch) == "off"
+    # the browser ends the connection while the bridge waits for the page
+    chrome.loaded = ["CLOSE"]
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    # switched off before anything starts: no connection at all
+    before = len(chrome.calls)
+    assert refused(home, user_home, "host.browser.snapshot", {}, watch=Watch(after=0)) == "off"
+    assert len(chrome.calls) == before
+
+
+def test_click_presses_the_middle_of_the_target(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    found = operate(home, user_home, "host.browser.click", {"target": "e1", "snapshot": False})
+    assert found["ok"] is True
+    mouse = [call["params"] for call in chrome.calls if call["method"] == "Input.dispatchMouseEvent"]
+    assert [(event["type"], event["x"], event["y"], event["button"]) for event in mouse] == [
+        ("mouseMoved", 10.0, 20.5, "none"),
+        ("mousePressed", 10.0, 20.5, "left"),
+        ("mouseReleased", 10.0, 20.5, "left"),
+    ]
+    locate = next(call for call in chrome.calls if hostchrome.REFS in call["params"].get("expression", ""))
+    assert '("e1", false, true)' in locate["params"]["expression"]  # the target as JSON, never spliced as code
+    for located, error in (
+        (None, "no element of that target on the page: take a new snapshot"),
+        ({"x": "1", "y": 2}, "no element of that target on the page: take a new snapshot"),
+        ({"error": "selector"}, "the target is no ref of the last snapshot and no valid CSS selector"),
+    ):
+        chrome.located = located
+        assert operate(home, user_home, "host.browser.click", {"target": "e9"})["error"] == error
+    chrome.located = {"x": 1, "y": 1}
+    injected = '"); alert(1); ("'
+    operate(home, user_home, "host.browser.click", {"target": injected})
+    expressions = [call["params"]["expression"] for call in chrome.calls if call["method"] == "Runtime.evaluate"]
+    assert json.dumps(injected) in expressions[-3]
+
+
+def _located(chrome: FakeChrome) -> str:
+    """The first expression that located a target (it comes before the snapshot)."""
+    return str(
+        next(
+            call["params"]["expression"]
+            for call in chrome.calls
+            if hostchrome.REFS in call["params"].get("expression", "")
+        )
+    )
+
+
+def test_type_inserts_the_text_and_may_submit(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    operate(home, user_home, "host.browser.type", {"target": "e2", "text": "hello", "submit": True})
+    assert [call["params"] for call in chrome.calls if call["method"] == "Input.insertText"] == [{"text": "hello"}]
+    keys = [call["params"] for call in chrome.calls if call["method"] == "Input.dispatchKeyEvent"]
+    assert [(key["type"], key["key"]) for key in keys] == [("keyDown", "Enter"), ("keyUp", "Enter")]
+    assert '("e2", true, true)' in _located(chrome)  # focused and cleared
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.type", {"target": "e2", "text": "more", "clear": False})
+    assert "Input.dispatchKeyEvent" not in chrome.methods()
+    assert '("e2", true, false)' in _located(chrome)
+    chrome.located = None
+    chrome.calls.clear()
+    missing = operate(home, user_home, "host.browser.type", {"target": "e7", "text": "x"})
+    assert (missing["ok"], "Input.insertText" in chrome.methods()) == (False, False)
+
+
+def test_evaluate_answers_the_value_as_json_text_and_a_throw_as_a_failed_action(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    found = operate(home, user_home, "host.browser.evaluate", {"expression": "1 + 2", "snapshot": False})
+    assert (found["value"], found["truncated"]) == ("3", False)
+    call = next(call for call in chrome.calls if call["params"].get("expression") == "1 + 2")
+    assert call["params"] == {"expression": "1 + 2", "returnByValue": True, "awaitPromise": True, "userGesture": True}
+    chrome.evaluated = {"result": {"type": "string", "value": "x" * (hostchrome.MAX_VALUE + 10)}}
+    long = operate(home, user_home, "host.browser.evaluate", {"expression": "big()"})
+    assert (len(long["value"]), long["truncated"]) == (hostchrome.MAX_VALUE, True)
+    chrome.evaluated = {"result": {"type": "undefined"}}
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": "void 0"})["value"] == "null"
+    for details, error in (
+        ({"text": "Uncaught", "exception": {"description": "Error: boom\n    at <anonymous>:1:7"}}, "Error: boom"),
+        ({"text": "Uncaught"}, "Uncaught"),
+        ({}, "the expression threw"),
+    ):
+        chrome.evaluated = {"result": {}, "exceptionDetails": details}
+        failed = operate(home, user_home, "host.browser.evaluate", {"expression": "boom()"})
+        assert (failed["ok"], failed["error"].split("\n")[0]) == (False, error)
+
+
+def test_a_picture_is_bounded(home: Home, user_home: Path, chrome: FakeChrome) -> None:
+    found = operate(home, user_home, "host.browser.screenshot", {})
+    assert (found["image"], found["snapshot"]) == ({"format": "png", "data": "iVBORw0KGgo="}, None)
+    shot = next(call for call in chrome.calls if call["method"] == "Page.captureScreenshot")
+    assert shot["params"] == {"format": "png", "captureBeyondViewport": False}
+    big = "A" * (hostchrome.MAX_IMAGE + 4)
+    chrome.images = [big, big, "/9j/4AAQ"]
+    found = operate(home, user_home, "host.browser.screenshot", {"full_page": True, "snapshot": True})
+    assert found["image"] == {"format": "jpeg", "data": "/9j/4AAQ"}
+    assert found["snapshot"] == '- link "More" [ref=e1]'
+    tried = [call["params"] for call in chrome.calls if call["method"] == "Page.captureScreenshot"][-3:]
+    assert tried == [
+        {"format": "png", "captureBeyondViewport": True},
+        {"format": "jpeg", "quality": 80, "captureBeyondViewport": True},
+        {"format": "jpeg", "quality": 50, "captureBeyondViewport": True},
+    ]
+    chrome.images = [big] * 4
+    too_large = operate(home, user_home, "host.browser.screenshot", {"full_page": True})
+    assert (too_large["ok"], "image" in too_large) == (False, False)
+    chrome.images = []  # a browser that answers no picture
+    assert operate(home, user_home, "host.browser.screenshot", {})["ok"] is False
+
+
+def test_an_odd_page_answer_is_an_empty_page_and_an_odd_snapshot_is_empty(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    chrome.page = "not a pair"  # type: ignore[assignment]
+    chrome.snapshot = "not an object"
+    assert operate(home, user_home, "host.browser.snapshot", {}) == {
+        "ok": True,
+        "url": "",
+        "title": "",
+        "snapshot": "",
+        "truncated": False,
+    }
+    chrome.page = ["u" * (hostchrome.MAX_URL + 5), "t" * (hostchrome.MAX_TITLE + 5)]
+    chrome.snapshot = {"text": "s" * (hostchrome.MAX_SNAPSHOT + 5), "truncated": True}
+    found = operate(home, user_home, "host.browser.snapshot", {})
+    assert [len(found[name]) for name in ("url", "title", "snapshot")] == [
+        hostchrome.MAX_URL,
+        hostchrome.MAX_TITLE,
+        hostchrome.MAX_SNAPSHOT,
+    ]
+    assert found["truncated"] is True
+
+
+# --- failures --------------------------------------------------------------------------------------------------------
+
+
+def test_a_browser_that_refuses_hangs_or_drops_the_connection_fails_the_operation(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    chrome.errors["Page.navigate"] = {"code": -32000, "message": "Cannot navigate to invalid URL"}
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    chrome.errors = {"Runtime.evaluate": {"code": -32000}}
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+    chrome.errors = {}
+    # the bridge's own expression threw: nothing of the page is trusted
+    chrome.page = None  # type: ignore[assignment]
+    original = chrome.evaluate
+    chrome.evaluate = lambda expression: {"exceptionDetails": {"text": "x"}}  # type: ignore[method-assign]
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+    chrome.evaluate = original  # type: ignore[method-assign]
+    monkeypatch.setattr(hostchrome, "CALL_SECONDS", 0.2)
+    chrome.hang = {"Target.getTargets"}
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+    chrome.hang = set()
+    chrome.close = {"Target.attachToTarget"}
+    assert refused(home, user_home, "host.browser.snapshot", {}) == "failed"
+
+
+def test_a_connection_that_does_not_open_is_no_browser() -> None:
+    def opener(url: str, **options: Any) -> Any:
+        raise OSError("refused")
+
+    with pytest.raises(Unavailable) as found:
+        hostchrome.Browser("ws://127.0.0.1:1/devtools/browser/x", time.monotonic() + 5, opener)
+    assert found.value.reason == "no_browser"
+
+
+def test_a_call_past_the_operations_time_fails(chrome: FakeChrome) -> None:
+    browser = hostchrome.Browser(chrome.url, time.monotonic() - 1)
+    with pytest.raises(Unavailable) as found:
+        browser.call("Target.getTargets")
+    assert found.value.reason == "failed"
+    browser.close()
+    browser.close()  # closing twice is harmless
+
+
+@pytest.mark.parametrize(
+    ("op_type", "params"),
+    [
+        ("host.browser.navigate", {}),
+        ("host.browser.navigate", {"url": "file:///etc/passwd"}),
+        ("host.browser.navigate", {"url": "javascript:alert(1)"}),
+        ("host.browser.navigate", {"url": "https://a b/"}),
+        ("host.browser.navigate", {"url": "https://example.com/", "wait_until": "idle"}),
+        ("host.browser.navigate", {"url": "https://example.com/", "snapshot": "yes"}),
+        ("host.browser.snapshot", {"full_page": True}),
+        ("host.browser.click", {}),
+        ("host.browser.click", {"target": ""}),
+        ("host.browser.click", {"target": "x" * 257}),
+        ("host.browser.click", {"target": "e1\x00"}),
+        ("host.browser.type", {"target": "e1"}),
+        ("host.browser.type", {"target": "e1", "text": "x" * 2001}),
+        ("host.browser.type", {"target": "e1", "text": "x", "submit": 1}),
+        ("host.browser.evaluate", {"expression": 5}),
+        ("host.browser.evaluate", {}),
+        ("host.browser.screenshot", {"full_page": "yes"}),
+        ("host.browser.screenshot", {"cookies": True}),
+    ],
+)
+def test_parameters_outside_the_contract_are_refused_on_the_laptop(
+    home: Home, user_home: Path, op_type: str, params: Json
+) -> None:
+    assert refused(home, user_home, op_type, params) == "invalid"
+    hostchrome.check(op_type, {**_valid(op_type), "wait_seconds": 30})
+
+
+def _valid(op_type: str) -> Json:
+    return {
+        "host.browser.navigate": {"url": "https://example.com/"},
+        "host.browser.click": {"target": "e1"},
+        "host.browser.type": {"target": "e1", "text": "x"},
+        "host.browser.evaluate": {"expression": "1"},
+    }.get(op_type, {})
+
+
+# --- through the bridge ----------------------------------------------------------------------------------------------
+
+
+def test_a_browser_operation_through_the_gate(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The owner is asked with every parameter escaped and the whole expression; the category `browser` covers every
+    `host.browser.*`; a Chrome without the owner's switch is answered `no_browser`."""
+    account: Any = FakeAccount(home)
+    asked: list[str] = []
+    sealed: list[Any] = []
+    params: Json = {"expression": "document.title\n// \u202e", "snapshot": False}
+    monkeypatch.setattr(hostbridge, "params_of", lambda account, request, now=None: dict(params))
+
+    def seal(account: Any, org: str, scope: Any, kind: str, body: Any, **extra: str) -> Json:
+        sealed.append(body)
+        return {"sealed": kind}
+
+    def ask(home: Home, environ: Any, text: str, **options: Any) -> str:
+        asked.append(text)
+        return hostgate.ALLOW
+
+    monkeypatch.setattr(eventio, "seal", seal)
+    monkeypatch.setattr(hostgate, "ask", ask)
+    assert hostbridge.handle(account, {}, fresh(type="host.browser.evaluate"), user_home) == "ok"
+    assert asked[-1].split("\n")[1:] == [
+        "run JavaScript in the page of its tab in your Chrome (it reads what the page reads).",
+        "Snapshot: False",
+        "JavaScript (19 characters, 2 lines):",
+        "  | document.title",
+        "  | // \\u{202E}",
+        "Allow it?",
+    ]
+    assert sealed[-1]["value"] == "3"
+    params.clear()
+    params.update({"url": "https://example.com/\u200b", "wait_until": "load"})
+    hostbridge.handle(account, {}, fresh(type="host.browser.navigate"), user_home)
+    assert "Url: https://example.com/\\u{200B}" in asked[-1].split("\n")
+    params.clear()
+    params.update({"target": "e1", "text": "secret\u2028x", "submit": True})
+    hostbridge.handle(account, {}, fresh(type="host.browser.type"), user_home)
+    assert "Text (8 characters): secret\\u{2028}x" in asked[-1].split("\n")
+    assert "Submit: True" in asked[-1].split("\n")
+    count = len(asked)
+    hostgate.permit(home, TASK, "browser", 10, hostbridge._now())
+    params.clear()
+    assert hostbridge.handle(account, {}, fresh(type="host.browser.snapshot"), user_home) == "ok"
+    assert len(asked) == count  # the category browser: no question
+    (user_home / hostchrome.ACTIVE_PORT).unlink()
+    assert hostbridge.handle(account, {}, fresh(type="host.browser.snapshot"), user_home) == "no_browser"
+    reasons = [body.get("reason") for method, path, body in account.calls if path == "/v1/me/host/answer"]
+    assert reasons[-1] == "no_browser"
+
+
+# --- the real browser ------------------------------------------------------------------------------------------------
+
+PAGE = b"""<!doctype html><html><head><title>Start</title></head><body>
+<h1>Bridge test</h1>
+<a href="/next">Next page</a>
+<label for="q">Search</label><input id="q" value="old">
+<input type="password" id="pw" aria-label="Password" value="secret-value">
+<button onclick="document.title = 'Clicked ' + document.getElementById('q').value">Go</button>
+<form onsubmit="document.title = 'Submitted ' + document.getElementById('s').value; return false">
+<input id="s" placeholder="Name"></form>
+<p>Some text</p>
+<div style="display:none"><a href="/hidden">Hidden link</a></div>
+</body></html>"""
+
+
+class _Pages(http.server.BaseHTTPRequestHandler):
+    def do_GET(self) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(PAGE)
+
+    def log_message(self, *args: Any) -> None:
+        return None
+
+
+@pytest.fixture
+def real_chrome(user_home: Path) -> Iterator[str]:
+    """A headless Chromium with its own profile in the owner's place (`ACTIVE_PORT`), started with a debugging port of
+    its own choice: it writes `DevToolsActivePort` there as Chrome does; the address of a local test page."""
+    with sync_playwright() as driver:
+        executable = driver.chromium.executable_path
+    profile = (user_home / hostchrome.ACTIVE_PORT).parent
+    profile.mkdir(parents=True)
+    process = subprocess.Popen(
+        [
+            executable,
+            "--headless=new",
+            "--no-sandbox",
+            "--no-first-run",
+            "--disable-gpu",
+            "--remote-debugging-port=0",
+            f"--user-data-dir={profile}",
+            "about:blank",
+        ],
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+    pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
+    threading.Thread(target=pages.serve_forever, daemon=True).start()
+    try:
+        until = time.monotonic() + 30
+        while not (user_home / hostchrome.ACTIVE_PORT).exists():
+            assert time.monotonic() < until, "Chromium wrote no DevToolsActivePort"
+            time.sleep(0.1)
+        yield f"http://127.0.0.1:{pages.server_address[1]}/start"
+    finally:
+        pages.shutdown()
+        process.kill()
+        process.wait()
+
+
+def _ref(snapshot: str, line: str) -> str:
+    found = re.search(re.escape(line) + r".*?\[ref=(e\d+)\]", snapshot)
+    assert found is not None, snapshot
+    return found.group(1)
+
+
+def test_the_real_chrome_is_driven_through_its_developer_protocol(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """The real path end to end: the snapshot's refs, a typed text, a click, a submit, an evaluated value and a picture
+    in the bridge's own tab; the password field never shows its value, hidden elements are left out."""
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome})
+    assert (page["ok"], page["url"], page["title"]) == (True, real_chrome, "Start")
+    snapshot = page["snapshot"]
+    assert '- heading "Bridge test" [level=1]' in snapshot
+    assert '- link "Next page" [ref=e1]' in snapshot
+    assert '- textbox "Search" [ref=e2] [value="old"]' in snapshot
+    assert '- textbox "Password" [ref=e3] [password]' in snapshot
+    assert "secret-value" not in snapshot
+    assert "Hidden link" not in snapshot
+    assert '- text: "Some text"' in snapshot
+    typed = operate(home, user_home, "host.browser.type", {"target": "e2", "text": "new"})
+    assert '[value="new"]' in typed["snapshot"]
+    clicked = operate(home, user_home, "host.browser.click", {"target": _ref(typed["snapshot"], '- button "Go"')})
+    assert clicked["title"] == "Clicked new"
+    name = _ref(clicked["snapshot"], '- textbox "Name"')
+    submitted = operate(home, user_home, "host.browser.type", {"target": name, "text": "Ada", "submit": True})
+    assert submitted["title"] == "Submitted Ada"
+    selector = operate(home, user_home, "host.browser.click", {"target": "#nothing"})
+    assert selector["ok"] is False
+    bad = operate(home, user_home, "host.browser.click", {"target": "[[["})
+    assert bad["error"] == "the target is no ref of the last snapshot and no valid CSS selector"
+    counted = operate(home, user_home, "host.browser.evaluate", {"expression": "document.querySelectorAll('a').length"})
+    assert counted["value"] == "2"
+    thrown = operate(home, user_home, "host.browser.evaluate", {"expression": "(() => { throw new Error('boom') })()"})
+    assert (thrown["ok"], thrown["error"].split("\n")[0]) == (False, "Error: boom")
+    picture = operate(home, user_home, "host.browser.screenshot", {})
+    assert base64.b64decode(picture["image"]["data"])[:8] == b"\x89PNG\r\n\x1a\n"
+    # one tab of its own, kept across the operations; the tab Chromium opened stays as it was
+    stored = json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"]
+    again = operate(home, user_home, "host.browser.snapshot", {})
+    assert again["title"] == "Submitted Ada"
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"] == stored

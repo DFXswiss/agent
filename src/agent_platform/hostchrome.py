@@ -134,7 +134,8 @@ LOCATE_JS = r"""((target, focus, clear) => {
   return {x: r.left + r.width / 2, y: r.top + r.height / 2};
 })(%s, %s, %s)"""
 PAGE_JS = "[String(location.href), String(document.title)]"
-READY_JS = "document.readyState"
+LOADED, INTERACTIVE = "Page.loadEventFired", "Page.domContentEventFired"
+"""The events of the tab's new document that end a `navigate` (`wait_until` `load` or `domcontentloaded`)."""
 
 
 class Unavailable(Exception):
@@ -190,14 +191,15 @@ class Browser:
         self.deadline = deadline
         self.counter = 0
         self.events: list[str] = []
+        self.stack = contextlib.ExitStack()
         try:
-            self.socket = opener(url, open_timeout=5.0, max_size=MAX_MESSAGE, origin=None)
+            self.socket = self.stack.enter_context(opener(url, open_timeout=5.0, max_size=MAX_MESSAGE, origin=None))
         except (OSError, WebSocketException, TimeoutError):
             raise Unavailable("no_browser") from None
 
     def close(self) -> None:
         with contextlib.suppress(Exception):
-            self.socket.close()
+            self.stack.close()
 
     def call(self, method: str, params: Mapping[str, Any] | None = None, session: str | None = None) -> dict[str, Any]:
         """The result of one call; `ProtocolError` for the browser's error, `failed` when the connection or the time
@@ -226,6 +228,18 @@ class Browser:
             raise ProtocolError(str(error.get("message", "error"))[:MAX_ERROR])
         result = found.get("result")
         return result if isinstance(result, dict) else {}
+
+    def pump(self) -> None:
+        """Read what the browser sends within one `STEP` (its events, kept in `events`); `failed` when the connection
+        ends."""
+        try:
+            found = json.loads(self.socket.recv(timeout=STEP))
+        except TimeoutError:
+            return
+        except (OSError, WebSocketException, ValueError):
+            raise Unavailable("failed") from None
+        if isinstance(found, dict) and isinstance(found.get("method"), str) and len(self.events) < 1000:
+            self.events.append(found["method"])
 
 
 def _read_tab(home: Home) -> str | None:
@@ -313,15 +327,19 @@ class Operation:
         return {**self.page(snapshot), "ok": False, "error": error[:MAX_ERROR]}
 
     def navigate(self, params: Mapping[str, Any]) -> dict[str, Any]:
+        """Open the address and wait for the new document's event (`load`, or `domcontentloaded`), never past the
+        operation's time or a switch off."""
         self.step()
         self.browser.call("Page.enable", None, self.session)
+        self.browser.events.clear()
         found = self.browser.call("Page.navigate", {"url": params["url"]}, self.session)
         snapshot = params.get("snapshot", True) is True
         if found.get("errorText"):
             return self.failed(f"the page did not open: {found['errorText']}", snapshot)
-        ready = ("complete",) if params.get("wait_until", "load") == "load" else ("interactive", "complete")
-        while self.value(READY_JS) not in ready:
-            time.sleep(STEP)
+        wanted = LOADED if params.get("wait_until", "load") == "load" else INTERACTIVE
+        while wanted not in self.browser.events:
+            self.step()
+            self.browser.pump()
         return self.page(snapshot)
 
     def locate(self, params: Mapping[str, Any], *, focus: bool = False) -> tuple[float, float] | str:

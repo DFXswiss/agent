@@ -727,6 +727,8 @@ def test_deny_reason_file_matches_the_schema(deny: dict[str, Any], contracts: Co
 # ---------------------------------------------------------------------------------------------- operations (03 9)
 # 03-api.md section 9: type -> params | result fields | dedupe fields (as normalised by 04-crypto.md section 4.10 and
 # agent_hub.crypto.dedupe) | window in seconds.
+HOST_PAGE = "ok error url title snapshot truncated value image"
+"""The result of every `host.browser.*` (ADR-904 stage S4b): the page after the action."""
 SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "github.list_repositories": ("github_identity", "repositories", "", None),
     "github.checkout": ("repo ref github_identity", "repo commit_sha dir files bytes", "repo ref session", 600),
@@ -943,6 +945,19 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
         "",
         None,
     ),
+    # ADR-904 stage S4b: AppleScript (the result of host.exec) and the owner's Chrome (the page after the action)
+    "host.applescript": (
+        "script timeout_seconds wait_seconds",
+        "exit_code stdout stderr stdout_bytes stderr_bytes truncated timed_out duration_ms",
+        "",
+        None,
+    ),
+    "host.browser.navigate": ("url wait_until snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.snapshot": ("wait_seconds", HOST_PAGE, "", None),
+    "host.browser.click": ("target snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.type": ("target text clear submit snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.evaluate": ("expression snapshot wait_seconds", HOST_PAGE, "", None),
+    "host.browser.screenshot": ("full_page snapshot wait_seconds", HOST_PAGE, "", None),
     # ADR-904 stage S2b: the owner's Telegram account from the vault, no dedupe (telegram.send: an idempotency key)
     "telegram.find": ("item chat query before_id limit", "chat chats messages truncated", "", None),
     "telegram.send": ("item chat text reply_to", "chat message_id date", "", None),

@@ -222,6 +222,33 @@ that lists the row, or the question the row names); **no** – not possible, wit
   against a command the owner let run. Decisions 5 and 13 are enforced at the hub: with a standing permission, a
   compromised hub together with a platform device that holds the workgroup key could inject commands; the laptop's
   confirmation per operation is the gate that stops that.
+- **Built in stage S4b (2026-12-12): AppleScript, Chrome, the waiting notice and the switch.** On S4a's path - the
+  same hub decision (rule E-76, decisions 5 and 13), class `run`, sealed answer and content-free audit `host.use` -
+  the bridge answers `host.applescript` (a script run with `osascript` from its standard input in the owner's home,
+  the result of `host.exec`; the question shows the whole script, line by line after a mark, every invisible character
+  written out) and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` (the platform
+  browser's tool shape: the page after each action with a snapshot of `[ref=e12]` lines; `ok: false` with `error` for
+  a failed action). The standing permission gets the categories `applescript` and `browser`; there is still no
+  keychain or hardware-key category, and a script that names the keychain, the Security framework, the password manager
+  or a hardware security key, or a credential tool or store of `host.exec`'s list, is refused before the question
+  (decisions 6 and 4, best effort: a script can build a name at run time - the question shows it whole). The bridge
+  reaches only a developer protocol the owner opened on the laptop's loopback (Chrome's own switch
+  "Allow remote debugging for this browser instance", whose port it reads from `DevToolsActivePort`, or a Chrome the
+  owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
+  its own; it uses only the `Target`, `Page`, `Runtime` and `Input` domains, never a cookie or password store, and a
+  snapshot never shows a password field's value. Residual, accepted with this section: the tab has the owner's
+  sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
+  reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate. A session that waits
+  with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a
+  push notification (variant `laptop`), naming only the operation; the hub, not the laptop, sends it, from the
+  admission that starts the wait. The four writes of the bridge (`PUT /v1/me/host`, the poll, the answer and the
+  release) admit only the owner's personal agent tool: the agent a platform session holds (a hosted orchestrator or
+  hosted session, `hub.agent.session_id`) is refused (`personal_agent_only`), so no session can switch the bridge on
+  again, release it or answer in place of the laptop. Deviation: the menu bar switch is not built - this repository has
+  no macOS app build (the agent tool is a Python package), so a menu bar app would be an unsigned, untested binary
+  outside every gate; its job, switching at once, is `agent-platform host off` and `host on`, which a launcher's menu
+  entry can call. Contracts: `contracts/changes/ADR-904.md` (stage S4b); hub migration
+  `20261212145433_host_bridge_apps`.
 
 ### 5. Who can read what
 

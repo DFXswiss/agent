@@ -443,6 +443,23 @@ Operation types and parameter examples:
   known credential tools:
   `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`
   `{"type": "host.file", "params": {"action": "read", "path": "~/notes/todo.txt"}}`
+- `host.applescript` – run one AppleScript on the owner's laptop through the same bridge and under the same rules
+  (`script`, `timeout_seconds` up to 600; the result of `host.exec`); never the keychain or a hardware key, which the
+  bridge refuses:
+  `{"type": "host.applescript", "params": {"script": "tell application \"Finder\" to get name of front window"}}`
+- `host.browser.navigate`, `host.browser.snapshot`, `host.browser.click`, `host.browser.type`, `host.browser.evaluate`
+  and `host.browser.screenshot` – the owner's own, signed-in Chrome on the laptop through the same bridge and rules, in
+  a tab of its own, with the shape of the platform browser tools: every answer is the page after the action (`url`,
+  `title`, a `snapshot` whose lines name elements by `[ref=e12]`; `target` is such a ref or a CSS selector), a failed
+  action is `ok` false with `error`. It acts as the owner, so use it only for what needs the owner's sign-ins; for
+  everything else use the platform browser. `no_browser` (`upstream_error`): the owner has not opened Chrome's
+  developer connection for the bridge:
+  `{"type": "host.browser.navigate", "params": {"url": "https://example.com/", "wait_seconds": 60}}`
+  `{"type": "host.browser.snapshot", "params": {}}`
+  `{"type": "host.browser.click", "params": {"target": "e12"}}`
+  `{"type": "host.browser.type", "params": {"target": "e3", "text": "invoice 2026", "submit": true}}`
+  `{"type": "host.browser.evaluate", "params": {"expression": "document.querySelectorAll('tr').length"}}`
+  `{"type": "host.browser.screenshot", "params": {"full_page": true}}`
 - `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
   (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
   `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
@@ -779,7 +796,7 @@ capture tasks and manage other sessions, and you may look things up read only (p
    - is a task you capture and instruct.
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
    merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
-   `host.file`, subagents, questions as
+   `host.file`, `host.applescript`, `host.browser.*`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser, members, workgroups,
    devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

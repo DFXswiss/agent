@@ -3890,6 +3890,11 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   sees a work VM's jobs; ADR-904 decision 5 therefore admits the bridge only for sessions on an own device of the
   owner's private organization (the hub refuses every other device). Nothing of the parameters or the result is logged
   here; the hub audits `host.use` without content.
+- **Stage S4b** adds `host.applescript` (an AppleScript the bridge runs with `osascript`; the result of `host.exec`)
+  and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate`, `.screenshot` (a tab of its own in the
+  owner's Chrome; the result `result_host_browser`, the page after the action) on the same path: the same executor
+  (`hostbridge.executors.TYPES`), the same hub decision and the same opening of the answer, which `answer.fits`
+  checks against the type's result.
 
 ### 12.4 `cloudflare.pages_deploy` and `cloudflare.pages_rollback`: Cloudflare Pages (CFP-01, ADR-524)
 
