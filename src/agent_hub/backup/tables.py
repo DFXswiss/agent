@@ -251,6 +251,14 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_transition", TASK_ROWS, append_only=True),
     # the working modes of the org's tasks (ADR-098 section 3)
     TableRule("task_mode", TASK_ROWS),
+    # the monitors of the org's tasks (ADR-940, migration 20261211141501_monitor): the record, its sealed check
+    # versions and every telling of a hit (append-only), its runs, hits and wakes
+    TableRule("monitor", ORG_ROWS),
+    TableRule("monitor_check", TASK_ROWS, append_only=True),
+    TableRule("monitor_run", TASK_ROWS),
+    TableRule("monitor_hit", TASK_ROWS),
+    TableRule("monitor_wake", TASK_ROWS),
+    TableRule("monitor_tell", TASK_ROWS, append_only=True),
     # the links between the org's tasks (ADR-455 section 4): both tasks are the org's, after the task rows
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows

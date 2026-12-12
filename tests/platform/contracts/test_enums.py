@@ -93,6 +93,7 @@ SPEC_OPERATION_ERRORS = (
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
+    " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -268,6 +269,7 @@ ADR715_AUDIT = "task.pin task.unpin"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
+MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.

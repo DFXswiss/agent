@@ -294,7 +294,8 @@
         "mode_not_instructed",
         "mode_needs",
         "device_short",
-        "host_offline"
+        "host_offline",
+        "label_forbidden"
       ],
       "description": "enums/operation-error-codes.json"
     },
@@ -1266,13 +1267,14 @@
                 "rate",
                 "not_owner_only",
                 "agent_only",
+                "monitor_off",
                 "transition",
                 "condition",
                 "in_use",
                 "archived",
                 "moving"
               ],
-              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b; the one decision of a held send, also of a held mail.send with the mailbox as {id}, stage S2a); forbidden with `workgroup`, `owner`, `declined` or `unconfirmed` from POST /v1/device/mailboxes/{id}/write-use for writing to a mailbox (ADR-904 stage S2a): `workgroup` the mailbox is not released to the task's workgroup or its owner has no access there, `owner` a personal mailbox for another person's task or outside a workgroup of the owner's private organization where the owner alone writes (decision 13), `declined` or `unconfirmed` a held mail.send its owner declined or did not confirm in time (decision 8); POST /v1/device/mailboxes/{id}/use, the provider sign-in of mail.find (stage S2c), refuses with forbidden without a reason; forbidden with `not_owner_only`: PUT /v1/workgroups/{wg}/host releases the laptop bridge only to a workgroup of the caller's private organization in which the caller is the only writer (ADR-904 decision 13); forbidden with `agent_only`: the laptop bridge's switch, poll and answer (/v1/me/host) are the caller's agent tool's, never a browser's (ADR-904 section 4); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1); conflict with `moving`: PUT /v1/orgs/{org}/workflows/{workflow} takes back the archive of a status whose tasks still wait for their move, or PUT /v1/orgs/{org}/topics/{topic}/workflow gives a topic back a workflow some of its tasks still wait to leave - retried once the job workflows.moves has moved them (ADR-906 section 1)"
+              "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b; the one decision of a held send, also of a held mail.send with the mailbox as {id}, stage S2a); forbidden with `workgroup`, `owner`, `declined` or `unconfirmed` from POST /v1/device/mailboxes/{id}/write-use for writing to a mailbox (ADR-904 stage S2a): `workgroup` the mailbox is not released to the task's workgroup or its owner has no access there, `owner` a personal mailbox for another person's task or outside a workgroup of the owner's private organization where the owner alone writes (decision 13), `declined` or `unconfirmed` a held mail.send its owner declined or did not confirm in time (decision 8); POST /v1/device/mailboxes/{id}/use, the provider sign-in of mail.find (stage S2c), refuses with forbidden without a reason; forbidden with `not_owner_only`: PUT /v1/workgroups/{wg}/host releases the laptop bridge only to a workgroup of the caller's private organization in which the caller is the only writer (ADR-904 decision 13); forbidden with `agent_only`: the laptop bridge's switch, poll and answer (/v1/me/host) are the caller's agent tool's, never a browser's (ADR-904 section 4); conflict with `monitor_off`: PUT /v1/tasks/{task}/monitor while the task's mode monitor is off (ADR-940); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1); conflict with `moving`: PUT /v1/orgs/{org}/workflows/{workflow} takes back the archive of a status whose tasks still wait for their move, or PUT /v1/orgs/{org}/topics/{topic}/workflow gives a topic back a workflow some of its tasks still wait to leave - retried once the job workflows.moves has moved them (ADR-906 section 1)"
             },
             "conditions": {
               "type": "array",
@@ -5465,6 +5467,260 @@
       ],
       "additionalProperties": false,
       "description": "what a session ran on before an access order and why it leaves it (ADR-818 section 6): access is the access label (operator: a subscription of the organization), why one of exhausted (used up until until), removed (the owner's own record is gone), unusable (blocked, refused or no longer released), model (it does not cover the session's model) and released (it is free: the session moves back in the order of the kinds, or its wait ended); until is set only with exhausted. The runner renders the continuation sentence of ADR-081 section 5 from these fields"
+    },
+    "monitor": {
+      "type": "object",
+      "description": "a task's monitor (ADR-940 section 8) with the task's organization and workgroup: its state (off while the mode is off) with the reason, the interval and the bounds of the brakes, the check's version, the times of the last run, success and hit, the last run, the open hits by their digests (newest first, at most 50), the wakes ordered in the last hour and the cost of the task's sessions since the start of the UTC day; plaintext metadata only (ADR-940 section 5)",
+      "properties": {
+        "task_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "wg_id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ]
+        },
+        "reason": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "person",
+                "wake_cap",
+                "cost_cap",
+                "error",
+                "timeout"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state_at": {
+          "$ref": "#/$defs/time"
+        },
+        "interval_s": {
+          "type": "integer",
+          "minimum": 60,
+          "maximum": 86400
+        },
+        "wakes_per_hour": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "daily_cost_cap_micro_usd": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1000000000000
+        },
+        "check_version": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_started_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_ok_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_hit_at": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_error_code": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z][a-z0-9_]{0,63}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_run": {
+          "anyOf": [
+            {
+              "type": "object",
+              "properties": {
+                "run_id": {
+                  "$ref": "#/$defs/uuid"
+                },
+                "state": {
+                  "type": "string",
+                  "enum": [
+                    "ordered",
+                    "ok",
+                    "error",
+                    "timeout"
+                  ]
+                },
+                "error_code": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "ordered_at": {
+                  "$ref": "#/$defs/time"
+                },
+                "ended_at": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/time"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "hits": {
+                  "anyOf": [
+                    {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 50
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                }
+              },
+              "required": [
+                "run_id",
+                "state",
+                "error_code",
+                "ordered_at",
+                "ended_at",
+                "hits"
+              ],
+              "additionalProperties": false
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "open_hits": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "object",
+            "properties": {
+              "digest": {
+                "$ref": "#/$defs/b64u_32"
+              },
+              "severity": {
+                "type": "string",
+                "enum": [
+                  "info",
+                  "warn",
+                  "critical"
+                ]
+              },
+              "opened_at": {
+                "$ref": "#/$defs/time"
+              },
+              "acked": {
+                "type": "boolean"
+              },
+              "muted_until": {
+                "anyOf": [
+                  {
+                    "$ref": "#/$defs/time"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "digest",
+              "severity",
+              "opened_at",
+              "acked",
+              "muted_until"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "wakes_last_hour": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "cost_today_micro_usd": {
+          "type": "integer",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "task_id",
+        "org_id",
+        "wg_id",
+        "state",
+        "reason",
+        "state_at",
+        "interval_s",
+        "wakes_per_hour",
+        "daily_cost_cap_micro_usd",
+        "check_version",
+        "last_started_at",
+        "last_ok_at",
+        "last_hit_at",
+        "last_error_code",
+        "last_run",
+        "open_hits",
+        "wakes_last_hour",
+        "cost_today_micro_usd"
+      ],
+      "additionalProperties": false
     },
     "vault_vm_items": {
       "type": "array",

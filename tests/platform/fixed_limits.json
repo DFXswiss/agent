@@ -1832,6 +1832,18 @@
   },
   "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
+  },
+  "src/agent_hub/monitor/routes.py": {
+   "LIST_MAX": "page",
+   "SEALED_MAX": "size",
+   "STATE_MAX": "size"
+  },
+  "src/agent_hub/monitor/rules.py": {
+   "MAX_COST_CAP_MICRO_USD": "setting",
+   "MAX_HITS": "answer",
+   "MAX_INTERVAL_S": "setting",
+   "MAX_TIMEOUT_S": "time",
+   "MAX_WAKES_PER_HOUR": "setting"
   }
  },
  "slices": {
@@ -2153,7 +2165,13 @@
    "/oneOf/1/properties/task_modes/properties/tasks/additionalProperties/maxItems": "answer",
    "/oneOf/1/properties/vm_switch/maxItems": "answer",
    "/oneOf/1/properties/vm_switch_at/maxProperties": "answer",
-   "/oneOf/1/properties/vm_upgrade_version/maximum": "integer"
+   "/oneOf/1/properties/vm_upgrade_version/maximum": "integer",
+   "/oneOf/1/properties/monitor/properties/runs/items/properties/timeout_s/maximum": "time",
+   "/oneOf/1/properties/monitor/properties/runs/maxItems": "answer",
+   "/oneOf/1/properties/monitor/properties/wakes/items/properties/changed/maximum": "answer",
+   "/oneOf/1/properties/monitor/properties/wakes/items/properties/cleared/maximum": "answer",
+   "/oneOf/1/properties/monitor/properties/wakes/items/properties/new/maximum": "answer",
+   "/oneOf/1/properties/monitor/properties/wakes/maxItems": "answer"
   },
   "contracts/api/device-subscriptions-list.response.json": {
    "/properties/subscriptions/maxItems": "open"
@@ -2795,7 +2813,12 @@
    "/$defs/vault_vm_items/maxItems": "answer",
    "/$defs/vm_upgrade/properties/holds/maxItems": "answer",
    "/$defs/vm_upgrade/properties/sessions/maxItems": "answer",
-   "/$defs/vault_ssh_keys/maxItems": "answer"
+   "/$defs/vault_ssh_keys/maxItems": "answer",
+   "/$defs/monitor/properties/daily_cost_cap_micro_usd/maximum": "setting",
+   "/$defs/monitor/properties/interval_s/maximum": "setting",
+   "/$defs/monitor/properties/last_run/anyOf/0/properties/hits/anyOf/0/maximum": "answer",
+   "/$defs/monitor/properties/open_hits/maxItems": "answer",
+   "/$defs/monitor/properties/wakes_per_hour/maximum": "setting"
   },
   "contracts/credentials/claude_subscription.json": {
    "/$defs/mailbox/properties/imap_port/maximum": "integer",
@@ -3343,6 +3366,32 @@
   },
   "contracts/api/device-mailbox-write-use.response.json": {
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
+  },
+  "contracts/api/device-monitor-run-put.request.json": {
+   "/properties/hits/maxItems": "answer",
+   "/properties/operations/maximum": "integer"
+  },
+  "contracts/api/monitors-list.response.json": {
+   "/properties/monitors/maxItems": "page"
+  },
+  "contracts/api/task-monitor-put.request.json": {
+   "/properties/daily_cost_cap_micro_usd/maximum": "setting",
+   "/properties/interval_s/maximum": "setting",
+   "/properties/wakes_per_hour/maximum": "setting"
+  },
+  "contracts/audit/monitor.run.json": {
+   "/properties/hits/maximum": "answer",
+   "/properties/operations/maximum": "integer"
+  },
+  "contracts/audit/monitor.update.json": {
+   "/properties/daily_cost_cap_micro_usd/maximum": "setting",
+   "/properties/interval_s/maximum": "setting",
+   "/properties/wakes_per_hour/maximum": "setting"
+  },
+  "contracts/audit/monitor.wake.json": {
+   "/properties/changed/maximum": "answer",
+   "/properties/cleared/maximum": "answer",
+   "/properties/new/maximum": "answer"
   }
  }
 }

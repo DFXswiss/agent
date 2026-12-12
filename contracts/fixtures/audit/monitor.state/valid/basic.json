@@ -1,0 +1,6 @@
+{
+  "state": "paused",
+  "reason": "person",
+  "from_state": "running",
+  "from_reason": null
+}
