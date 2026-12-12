@@ -17,11 +17,9 @@
     "kind": {
       "type": "string",
       "enum": [
-        "context",
-        "log",
-        "workspace"
+        "context"
       ],
-      "description": "kind of the object, read with its first chunk (absent: context); a log is the output of a test run or a work VM job (ADR-080 section 3); a workspace is the copy of the workspace a test.run is handed to another device with (ADR-631 section 8: sealed with the task's scope key like a checkpoint and committed with a context manifest; only to a hub that sends capacity_move)"
+      "description": "kind of the object (absent: context). Only a checkpoint: the hub stores no copy of code, also not encrypted (owner decision of 2026-12-12; ADR-080 and ADR-631, addenda) - the kinds log (the output of a test run or a work VM job) and workspace (the copy of a workspace a test.run was handed over with) are refused"
     },
     "size": {
       "type": "integer",

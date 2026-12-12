@@ -11,5 +11,7 @@
   "download": "Herunterladen",
   "downloading": "Wird heruntergeladen…",
   "download-failed": "Herunterladen fehlgeschlagen: {reason}",
-  "truncated": "Gekürzt: nur die letzten {kept} MiB von {total} MiB sind gespeichert."
+  "truncated": "Gekürzt: nur die letzten {kept} MiB von {total} MiB sind gespeichert.",
+  "not-kept-machine": "Volles Log nicht im Hub gespeichert ({size} Ausgabe): es bleibt in der Arbeits-VM oder auf dem Mac, solange sie läuft.",
+  "not-kept-nowhere": "Volles Log nicht im Hub gespeichert ({size} Ausgabe): die vollständige Ausgabe endete mit ihrer VM."
 }

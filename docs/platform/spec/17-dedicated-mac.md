@@ -49,8 +49,9 @@ physical Mac mini of a stock of boxes the operator released for it. This chapter
   macOS needs: no systemd (a detached supervisor with its PID), the command runs as the allocation's account (home,
   `zsh`, Homebrew in `PATH`, passwordless `sudo`), jobs in `/var/db/agent-mac/jobs`, the mirror's files belong to the
   account. The runner reads every answer as untrusted (`agent_runner.workvm.jobs`).
-- Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; long output is kept as an
-  encrypted log like a work VM job's.
+- Every command is a `workvm.run` record (13-work-vm.md §8) with the `mac_id` as `workvm_id`; the final record of a long
+  output names its log `{bytes, kept: "machine"}`: the complete output stays on the Mac until it is released and
+  erased, the hub stores no full log (ADR-080, addendum of 2026-12-12).
 - `workvm_status` with `target: "mac"` answers `{mac, jobs}`: `mac` null or `{mac_id, state: "assigned"|"releasing",
   scope, box, model, chip, cpus, memory_gib, disk_gib, account, purpose, until, created_at, last_used_at}`.
 - `workvm_sync` mirrors into and out of `/workspace` on the Mac with the rules of 13-work-vm.md §3.

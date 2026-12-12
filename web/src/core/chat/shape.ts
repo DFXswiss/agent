@@ -56,8 +56,8 @@ export function matches(
   });
 }
 
-/** `log_ref` of `contracts/ops/objects.json`: the complete output as an encrypted log object (ADR-080 section 3). */
-export interface LogRef {
+/** A log the hub stored before 2026-12-12: the complete output as an encrypted log object (ADR-080 section 3). */
+export interface StoredLogRef {
   readonly object_id: string;
   /** The full output length. */
   readonly bytes: number;
@@ -66,15 +66,39 @@ export interface LogRef {
   readonly truncated: boolean;
 }
 
-const LOG_REF_SHAPE: Readonly<Record<keyof LogRef, Check>> = {
+/** Where the complete output stays when the hub keeps no log: on the job's machine while it lives, or nowhere. */
+export type LogKept = 'machine' | 'nowhere';
+
+/** The log since the ADR-080 addendum of 2026-12-12: the hub stores no full log, only its size and where it stays. */
+export interface UnkeptLogRef {
+  /** The full output length. */
+  readonly bytes: number;
+  readonly kept: LogKept;
+}
+
+/** `log_ref` of `contracts/ops/objects.json`. */
+export type LogRef = StoredLogRef | UnkeptLogRef;
+
+const STORED_LOG_SHAPE: Readonly<Record<keyof StoredLogRef, Check>> = {
   object_id: uuid,
   bytes: count,
   stored_bytes: count,
   truncated: flag,
 };
 
-/** A `log_ref` value: null or the object reference. */
-export const logRef: Check = (value) => value === null || matches(value, LOG_REF_SHAPE);
+const UNKEPT_LOG_SHAPE: Readonly<Record<keyof UnkeptLogRef, Check>> = {
+  bytes: count,
+  kept: (value) => value === 'machine' || value === 'nowhere',
+};
+
+/** A `log_ref` value: null, a stored log object or the size and place of a log the hub does not keep. */
+export const logRef: Check = (value) =>
+  value === null || matches(value, STORED_LOG_SHAPE) || matches(value, UNKEPT_LOG_SHAPE);
+
+/** The log is an object the hub stored (it can be opened), not only its size and place. */
+export function isStoredLog(log: LogRef): log is StoredLogRef {
+  return 'object_id' in log;
+}
 
 /** `workvm_need` of `contracts/ops/objects.json`: what the resource declarations of a job's scripts ask for (ADR-390). */
 export interface WorkvmNeed {

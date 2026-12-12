@@ -275,6 +275,26 @@ describe('log viewer', () => {
     expect(screen.queryByTestId('log.open')).toBeNull();
   });
 
+  it('says that the hub keeps no full log of a run since the ADR-080 addendum, without a viewer', async () => {
+    const w = await logWorld();
+    mountItem(w, testItem, 'test.run', testRun({ log: { bytes: 3 * 1024 * 1024, kept: 'nowhere' } }));
+    const note = screen.getByTestId('log.not-kept');
+    expect(note).toHaveAttribute('data-kept', 'nowhere');
+    expect(note).toHaveTextContent(
+      'Full log not kept by the hub (3 MiB of output): the complete output ended with its VM.',
+    );
+    expect(screen.queryByTestId('log.open')).toBeNull();
+    expect(screen.queryByTestId('log.viewer')).toBeNull();
+  });
+
+  it('says it in German too, also while the store does not hold the event', async () => {
+    const w = await logWorld();
+    mountItem(w, testItem, 'test.run', testRun({ log: { bytes: 512, kept: 'nowhere' } }), false, 'de');
+    expect(screen.getByTestId('log.not-kept')).toHaveTextContent(
+      'Volles Log nicht im Hub gespeichert (0,5 KiB Ausgabe)',
+    );
+  });
+
   it('saves a blob through a link', () => {
     const click = stubDownload();
     vi.useFakeTimers();
@@ -294,6 +314,14 @@ describe('workvm items with logs', () => {
     fireEvent.click(screen.getByTestId('log.open'));
     expect(screen.getByTestId('log.open')).toHaveTextContent('Open full log');
     await waitFor(() => expect(screen.getByTestId('log.viewer')).toHaveAttribute('data-status', 'ready'));
+  });
+
+  it('says where the full output of a long job stays: in its work VM, not at the hub', () => {
+    renderAlone(runItem, job({ log: { bytes: 70_000, kept: 'machine' } }));
+    const note = screen.getByTestId('log.not-kept');
+    expect(note).toHaveAttribute('data-kept', 'machine');
+    expect(note).toHaveTextContent('Full log not kept by the hub (68.4 KiB of output): it stays in the work VM');
+    expect(screen.queryByTestId('log.open')).toBeNull();
   });
 
   it('offers no log for a job without one', () => {

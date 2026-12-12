@@ -85,7 +85,6 @@
       "TICK_S": "CR-35"
     },
     "agent_runner.ci.area": {
-      "CAPTURE_TIMEOUT": "MQ-10",
       "POLL_S": "MQ-10"
     },
     "agent_runner.ci.install": {

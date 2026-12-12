@@ -873,9 +873,9 @@ machine-id at first boot (cloud-init new instance-id).
   `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
   comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
   never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).
-- `workvm.run` of a job whose output is longer than its tail (64 KiB) carries `log` `{object_id, bytes, stored_bytes,
-  truncated}`: the runner keeps the complete output (at most `LOG_MAX_MIB`, its last part) as an encrypted log object
-  (§12.3) and writes the final event once it is stored.
+- The final `workvm.run` of a job whose output is longer than its event keeps carries `log` `{bytes, kept:
+  "machine"}`: the complete output stays in the job's work VM (or on its Mac) while that lives, read with
+  `workvm_output` and an offset; the hub stores no full log (§12.3, ADR-080 addendum of 2026-12-12).
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
 
 ## 9. Harness
@@ -1003,92 +1003,54 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
 - The runner polls the job every 5 s. The time limit is enforced on the runner's clock (the job is killed with `KILL`,
   `timed_out`), additionally by `RuntimeMaxSec` in the VM. A session that ends (`session_ended`), a task that closes
   (`task_closed`) and credit that runs out (`credit_exhausted`) end the run `cancelled` within one poll.
-- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the log
+- Every poll mirrors the new output to the host (at most 1 MiB per poll, the last `LOG_MAX_MIB` kept), so the tail
   never needs the VM again (HOT-45). A poll without an answer (30 s) does not end the run: the runner asks again, the
   alarm of §7 rises after 2 minutes of silence, and only after 15 minutes without any answer the run ends `error`
-  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail and log. A
+  (`vm_lost`, log line `runner.testrun unresponsive run_id= silent_s=`), with what was mirrored as its tail. A
   job whose end was reported keeps its result when only the rest of its output does not come over. A job the VM no
   longer knows ends the run at once (`vm_lost`).
-- Always, in a `finally` shielded from cancellation: the tail is read, the complete output stored as a log (§12.3,
-  at most 300 s; from the host mirror when it holds all of it, else from the VM and, when the VM cannot deliver, from
-  the mirror), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+- Always, in a `finally` shielded from cancellation: the tail is read (from the VM when the mirror does not hold the
+  whole output, else or when the VM cannot answer from the mirror), the log reference taken (`{bytes, kept:
+  "nowhere"}`, §12.3), the VM deleted (`run_ended`, or the cancel reason), then the row and the final event written.
+  The complete output is kept nowhere: it goes with the run's VM and its scratch directory.
 - `runner.test_run` (migration 0022) keeps every run (`running` until it ended, then its result). After a restart every
   run still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found
   `executing` (`timeout`): a run is never executed twice. A run of this daemon (`active`) is never taken for such a
   leftover. While the volume of the slot homes is away (§6.1, HOT-25) `TestRuns.reconcile` judges nothing
   (`runner.testrun reconcile_held cause=volume_not_in_place`): the runs stay `running` and the daemon task asks again
-  every round. The log stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the runs,
-  and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained meanwhile
-  stays). For a run
-  whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and
-  complete output are kept as in a run's `finally` (log of kind `log`, `ref` = the run ID, at most 300 s), the result
-  and the final event carry `log`, `tail` and `summary`, and only then the VM is deleted (`restart`). A VM that is
-  gone or not running, a job that is not found and a failed capture leave the run without log, as before. Log line
-  `runner.testrun ended run_id= state=error reason=restart logged=`.
+  every round. The tail stays (ADR-087 §5): the daemon task `workvm` first takes the live VMs, then reconciles the
+  runs, and only after that reconciliation ran the work VM reconciliation deletes the VMs it took (a VM obtained
+  meanwhile stays). For a run whose VM is still `running`, the newest job of the VM with the run's command is killed
+  (`KILL`), its tail and log reference are taken as in a run's `finally`, the result and the final event carry `log`,
+  `tail` and `summary`, and only then the VM is deleted (`restart`). A VM that is gone or not running and a job that
+  is not found leave the run without tail and log, as before. Log line
+  `runner.testrun ended run_id= state=error reason=restart`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
   `failed` with the error code `device_failed`. The platform does not run it again; the successor session is told
   how many runs were cancelled (05-runner.md §6.6) and starts them again in a fresh VM when it needs their results.
 - Log line `runner.testrun ready run_id= ready_ms= workvm_id=` (the start time of a run VM, A9) and `runner.testrun
-  ended run_id= state= exit_code= output_bytes= logged=`.
+  ended run_id= state= exit_code= output_bytes=`.
 
-### 12.2a A test run on a device with room (ADR-631 §8)
-> Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
-> P7): the session's guest reads the size declaration and seals the workspace copy with the run's parameters to the
-> guest of the run's VM on the target device; neither runner seals or opens it with the workgroup key, and the
-> result takes the path of the other results of `test.run`. Until then this section describes today's state.
-
-Until ADR-631 a run always started on the device of its session and waited in that device's queue. Now, while the hub
-sends `capacity_move` (behind `AGENT_HUB_CAPACITY_MOVE=1`, off until implementation step 5 of ADR-631 is merged), a run
-whose device would not start its VM now may run on another device:
-- **Session's device** (`agent_runner.handover.runs`): before the registration of a `test.run` that passed its checks,
-  the runner exports the workspace exactly as the run would get it (every file with its content and execute bit) and
-  chooses the run's size as the run would (§2.1). When its admission would start that VM now, nothing is handed: the
-  run stays. Otherwise it packs the export with the run's parameters, seals it with the key of the task's workgroup
-  scope, uploads it as an object of kind `workspace` of the session (the object endpoints of the checkpoints, ADR-072)
-  and registers the run with `workspace_copy {object_id, memory_mib}` (03-api.md §8.3). Any failure on the way keeps
-  the run here.
-- **Hub** (`agent_hub.handover`): while the session's device is short it books the run on the first device with room
-  for `memory_mib` (03-api.md §4.6.2; `operation.handed_to`) and answers `handed_to`; otherwise it releases the copy and
-  the run starts on the session's device as before. The run stays booked on the target while it is `accepted` and,
-  once `executing`, until a capacity sample of the target came at least one heartbeat interval (15 s) after its start
-  (before, its VM is in no sample the hub has). The copy is released when the operation ends: the hub keeps it
-  (KONZEPT E-66), but nobody reads it any more.
-- **Target**: finds the run in `handed_runs` of its device state, records the operation once in its own table, fetches
-  and verifies the copy (the author device's signature, the IDs of the task, the chunks), runs the command in a fresh
-  run VM, stores the log for the task and writes the run's events and `operation.result` for the session - so the
-  result, the state and the log reach the session as for a local run. Once the job ended it sends the job's memory and
-  CPU timeline (`job_memory`, JOB-TIMELINE, §5) under the session's ID; the hub takes it from the device the run was
-  handed to, open or ended (`handover.runs.handled_for`). A handed run is never executed on the session's
-  device. A restart of the target while it runs ends it `failed` (`timeout`), as every operation found `executing`;
-  it is never started twice. The hub lists a run while it has not started, with `decided_at` (it expires the run 30
-  minutes after its acceptance while it has not started), and a started one while it must end, with `cancel`
-  (`task_closed`, `session_ended`): the target then ends it. A run the hub ended itself (the session's end on a
-  failed device, the expiry of an accepted run) or the session's device ended, without a final step of the target, is
-  listed with `cancel` for an hour after its end: `task_closed` or `session_ended` while that is so, else
-  `operation_ended`. Each entry names one operation, and the target ends only the run of that operation: another
-  handed run of the same session on the target keeps running (a run two operations joined ends once both are ended).
-- **Back on the session's device**: `handed_runs_out` of its device state lists every run it handed away that ended in
-  the last hour with the hub's final state, its error code and the `operation.result` event the target named; the
-  device ends such a run from it instead of reading the hub's operation and takes only that attested result. While
-  `handed_runs_out` lists nothing for the run yet, the device takes the first `operation.result` of the operation
-  signed by the device it handed the run to (the target), as soon as it reaches the device's inbox.
-- A CI check of a pull request (not an operation) is handed the same way, from the controller's head archive
-  (`ci.handover`, 16-ci-runners.md §18.1 step 5), but only to a device that announces a CI area (feature
-  `ci.checks`). A handed check the target never started comes back to its source and waits there queued at the
-  controller until the source's own admission would start its VM - never in the source's VM queue.
+### 12.2a A run stays on the device of its session (ADR-631, addendum of 2026-12-12)
+A run executes on the device of its session, where its workspace is, and waits there for room (the device's queue,
+§2). It is never handed to another device: the hub stores no copy of a workspace, also not encrypted (owner decision of
+2026-12-12; ADR-631 section 8 is withdrawn). The registration names no `workspace_copy` and the hub answers no
+`handed_to`. A `test.run` an older runner of the device marked handed to another device (`handed_to`) or taken from
+one (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason that the handover was withdrawn - it is
+never run and never waited for. The same holds for a CI check (16-ci-runners.md §18.1 step 5): it runs on the device
+whose controller holds its head archive.
 
 ### 12.3 Logs
-- The output is read from the VM as raw bytes (pieces of 1 MiB, `workvm-job wait` with offset) and sealed into the
-  context object cache as an object of kind `log` (04-crypto.md §4.12): chunks of 256 KiB uncompressed output under
-  `k_log` of the current epoch, manifest with `ref` = the run or job ID, signed by the device. `LOG_MAX_MIB` (default
-  256) per log; a longer output keeps its last part (`truncated`).
-- Upload with the context upload loop (`PUT /v1/device/contexts/{object}/chunks/{index}` with `kind: "log"`, then the
-  commit); a log may belong to a subagent session. A log the hub expired is uploaded again under the same ID; a log
-  the hub refuses for good leaves the cache; a log leaves the cache once the hub holds it and is never evicted before.
-- The hub keeps `AGENT_HUB_LOG_KEEP` (default 500) complete logs per task and `AGENT_HUB_LOG_ORG_BYTES` (default 100
-  GiB) of logs per organization apart from the checkpoints. Members with `task:read` read a log with `GET
-  /v1/tasks/{task}/logs/{object}` and `.../chunks/{index}` and open it in the browser or `agent-platform test log`.
-  The hub sees sizes, never content.
+- The hub stores no full log (ADR-080, addendum of 2026-12-12): the complete output of a run, a work VM job, a job on a
+  Mac or a CI check often holds file contents, a copy of code in the sense of the owner's decision. No output is sealed
+  or uploaded; a log an older runner sealed into its cache is never sent (`upload_skipped code=log_not_kept`).
+- A result names its log as `{bytes, kept}`: `bytes` the full length of the output, `kept` where the complete output
+  stays - `machine` (a work VM job or a job on a Mac: in that VM or on that Mac while it lives, read with
+  `workvm_output` and an offset) or `nowhere` (a `test.run` and a CI check: their VM goes with them; the result keeps
+  the `tail` and the counts). `null` without output.
+- A log the hub stored before 2026-12-12 (`{object_id, bytes, stored_bytes, truncated}`, an object of kind `log`,
+  04-crypto.md §4.12) stays (E-66): members with `task:read` read it with `GET /v1/tasks/{task}/logs/{object}` and
+  `.../chunks/{index}` and open it in the browser or `agent-platform test log`. The hub sees sizes, never content.
 
 ### 12.4 Event `test.run`
 Scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task` set: `{run_id,

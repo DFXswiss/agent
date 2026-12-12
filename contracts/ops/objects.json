@@ -1601,6 +1601,26 @@
         {
           "type": "object",
           "properties": {
+            "bytes": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "kept": {
+              "type": "string",
+              "enum": [
+                "machine",
+                "nowhere"
+              ]
+            }
+          },
+          "required": [
+            "bytes",
+            "kept"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
             "object_id": {
               "$ref": "../common.json#/$defs/uuid"
             },
@@ -1626,7 +1646,7 @@
           "type": "null"
         }
       ],
-      "description": "the complete output as an encrypted log object (GET /v1/tasks/{task}/logs/{object}); truncated: only the last stored_bytes of bytes are kept"
+      "description": "the log of a run or job (ADR-080, addendum of 2026-12-12): the hub stores no full log - bytes is the full length of the output and kept where the complete output stays: machine (on the job's work VM or dedicated Mac while it lives, read with workvm_output and an offset) or nowhere (a test run or CI check: its VM goes with it; the result keeps its tail and counts). The form {object_id, bytes, stored_bytes, truncated} names a log the hub stored before 2026-12-12 (GET /v1/tasks/{task}/logs/{object}; truncated: only the last stored_bytes of bytes are kept); no runner writes it any more"
     },
     "params_test_run": {
       "type": "object",
@@ -4567,7 +4587,7 @@
       "description": "a path below /workspace of the session's work VM, relative: no leading /, no control character or backslash; the runner also refuses an empty, . or .. segment and a .git segment (params_invalid)",
       "minLength": 1,
       "maxLength": 1024,
-      "pattern": "^[^/\u0000-\u001f\u007f\\\\][^\u0000-\u001f\u007f\\\\]{0,1023}$"
+      "pattern": "^[^/\u0000-\u001f\\\\][^\u0000-\u001f\\\\]{0,1023}$"
     },
     "params_cloudflare_pages_deploy": {
       "type": "object",
@@ -5521,7 +5541,7 @@
       "type": "string",
       "description": "the subject: one line of at most 998 characters (RFC 5322) without a character that ends a line - C0 controls, DEL, NEL (U+0085), LINE and PARAGRAPH SEPARATOR (U+2028, U+2029), which a mail header refuses",
       "maxLength": 998,
-      "pattern": "^[^\u0000-\u001f\u007f\u0085\u2028\u2029]*$"
+      "pattern": "^[^\u0000-\u001f  ]*$"
     },
     "mail_body": {
       "type": "string",

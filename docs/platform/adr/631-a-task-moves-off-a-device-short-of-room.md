@@ -466,6 +466,9 @@ what names a file is used as it is:
 
 ### 8. A test run on a device with room
 
+*Withdrawn by the addendum of 2026-12-12 (the hub stores no copy of code): a test run and a CI check stay on the device
+that holds their code. The text below records what was decided before.*
+
 A `test.run` whose device is short starts on a device with room for its VM. The session's device packs the copy of the
 workspace it would give the run, encrypts it with the key of the task's workgroup scope and uploads it as an object,
 as it uploads a checkpoint; the hub hands the operation to the target device, which fetches and decrypts the copy, runs
@@ -749,3 +752,59 @@ open, it is recorded here; the sections above stay as accepted.
       `SLOW_QUEUE_SECONDS` (60 s, the bound of the runner's alarm; `agent_hub.capacity.room.waited_long` - since
       ADR-819 the scheduler orders by the load score alone and judges no queue), aged at the time the device sampled
       the queue; an entry it cannot read proves no wait and never fails a round, a prompt or the device's push.
+
+## Addendum (2026-12-12): no workspace copy at the hub - section 8 is withdrawn
+
+Owner decision of 2026-12-12, binding, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The hub
+stores no copy of code or of repository or workspace files in any form, also not encrypted, without exception. Section
+8 handed a `test.run` and a CI check of a device short of room to a device with room by a sealed copy the hub stored -
+the session's exported workspace (`spec.json` with `workspace.tar`) or the controller's head archive (`head.tar.gz`), as
+an object of kind `workspace` of up to 8 GiB, kept after its release (E-66). That is exactly such a copy.
+
+**Decision.** Section 8 is withdrawn. A `test.run` runs on the device of its session, where its workspace is; a CI check
+runs on the device whose controller holds its head archive. A device short of room keeps them in its own admission (the
+work VM queue, the controller's queue) as before section 8. Sections 1 to 7 (a moved task, a child on another device)
+are unchanged.
+
+**Options weighed.**
+
+1. *The target fetches the code from git* (`{repo, sha}`). A `test.run` tests the session's workspace, including what
+   is not committed or pushed (its digest is the run's duplicate key); a run of a pushed commit only would change what
+   the operation tests. And `test.run` exists for private repositories, whose fetch needs a credential: a runner device
+   holds none (E-62, ADR-538), and the controller's GitHub credential is the one exception being removed (E-78). Not
+   reliable without a credential on the target; refused.
+2. *The session pushes first and the run names the commit.* The same credential problem on the target, and a run then
+   no longer tests the state the session asked for; a silent push of unfinished work is a side effect the instruction
+   did not ask for. Refused.
+3. *A relay device-to-device through the hub, never stored.* Fits the rule, but it is a new mechanism: both devices
+   online for the whole transfer of up to gigabytes, a streaming route the hub does not have (every device route
+   reads a bounded body), and a transfer that breaks halfway leaves a run that cannot get its code. Not built here; it
+   is the way to restore the move of test runs and CI checks should the owner want it (open point below).
+4. *No handover* (chosen): the code never leaves the device that has it; nothing fails silently, nothing can be lost
+   on the way, and the run or check waits for room where its code is. The price is that a short device does not pass
+   its test runs and CI checks on.
+
+**What changed.**
+
+- Runner: `agent_runner/handover` is gone (the copy, the upload, the take, the CI handover, the reconcile step
+  `handover`); the pipeline sends no `workspace_copy`; the CI area's `capacity` answers the admission only and `check`
+  never refuses `handover_deferred`. An operation an older runner of the device marked handed (`handed_to`) or taken
+  (`handed_in`) ends `failed` (`upstream_error`, retryable) with the reason "The handover of test runs to another device
+  was withdrawn ..." - never run, never waited for (`Pipeline._withdrawn`).
+- Hub: `agent_hub/handover` is gone; the registration takes no `workspace_copy` (`400 request_invalid`, like any
+  unknown field) and answers no `handed_to`; the device state lists no `handed_runs`, `handed_runs_out`,
+  `ci_handovers`, `ci_handovers_out` or `handover_room`; `/v1/device/ci-handovers` (post, room, report, cancel) is
+  gone (`404`); a chunk of kind `workspace` is refused (`400` at `/kind`), a chunk or commit of a workspace upload that
+  began before is refused, and no device reads a stored workspace copy. Nothing stored is deleted (E-66): the rows of
+  `hub.context_object` of kind `workspace`, `hub.ci_handover` and the columns `hub.operation.handed_*` stay as they
+  are; no job writes them any more.
+- A run or check booked as handed when the update arrives: the hub no longer lists it, the target never takes it, the
+  source ends it as above (test run) or the controller finds it `not_found` and marks the status `error`
+  (`runner_restarted`, CI check), as for a check lost in a restart. The gate `AGENT_HUB_CAPACITY_MOVE` is off by default and set
+  in no deployment file of this repository, so few or no such runs are expected.
+
+**Open point for the owner (E-78).** E-78 says that tests and CI checks run on any device and that no work is tied to a
+device. With section 8 withdrawn, a test run is bound to the device of its session (which may still move, sections 3
+to 6) and a CI check to the device of its controller. This change records that as a consequence of the decision of
+2026-12-12 and does not add a deviation to KONZEPT part D (another pull request changes KONZEPT); the owner decides
+whether a relay (option 3) restores the move or whether the binding is accepted.

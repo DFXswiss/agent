@@ -1,9 +1,0 @@
-{
-  "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://agent.dfx.swiss/contracts/api/device-ci-handover-cancel.response.json",
-  "title": "POST /v1/device/ci-handovers/{handover}/cancel response",
-  "description": "Empty body of a successful cancel.",
-  "type": "object",
-  "properties": {},
-  "additionalProperties": false
-}

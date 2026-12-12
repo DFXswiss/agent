@@ -564,7 +564,9 @@ The hub only compares them (an ordered merge is carried out only when the device
 > P7): the central executor seals the log under `k_log` and signs its manifest; the runner carries what the VM gives
 > it sealed to the central executor's key. This section describes today's state.
 
-A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM job: at most `LOG_MAX_MIB` (the last part
+No log is written in this format any more (ADR-080, addendum of 2026-12-12: the hub stores no full log); it is kept
+for reading the logs the hub stored before. A log (ADR-080 §3) is the kept output of one `test.run` or one long work VM
+job: at most `LOG_MAX_MIB` (the last part
 of a longer output), split into pieces of at most 256 KiB **uncompressed** bytes, so a reader can fetch any window:
 
 - chunk `i` = `nonce12‖AES-256-GCM(k_log, piece, AAD = P‖"run-log-chunk\0"‖canonical({"index":i,"object":object_id}))`

@@ -3,8 +3,9 @@
 // session checks out a repository through the platform, runs one command in its work VM (an implicit start that
 // announces itself), then runs the tests with the operation `test.run`: the first run fails and prints more than
 // 1 MiB, the session fixes the code, the second run passes in a fresh VM, and the session opens a draft pull request.
-// Both run VMs are gone right after their runs; the complete log is kept encrypted, opens in the browser and is the
-// same bytes the run printed; closing the task deletes the work VM at once (`task_closed`, or `session_ended` when the stop of the
+// Both run VMs are gone right after their runs; the hub stores no full log (ADR-080, addendum of 2026-12-12): the result
+// names the size of the output, kept nowhere, the hub holds no object of kind `log`, the chat card says "Full log not
+// kept by the hub" and the run's tail keeps its end; closing the task deletes the work VM at once (`task_closed`, or `session_ended` when the stop of the
 // session came first). The measured start times of the
 // run VMs go to the iteration's artefacts (`e2e-62/test-runs.json`). T1 only.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -55,7 +56,7 @@ interface RunResult {
   readonly exit_code: number | null;
   readonly ready_ms: number;
   readonly duration_ms: number;
-  readonly log: { object_id: string; bytes: number; stored_bytes: number; truncated: boolean } | null;
+  readonly log: { bytes: number; kept: 'machine' | 'nowhere' } | null;
   readonly tail: string;
 }
 
@@ -67,7 +68,7 @@ interface VmRow {
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, the log is kept and opens, the VMs go', async ({
+test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, no full log at the hub, the VMs go', async ({
   page,
   orchestrator,
   authenticator,
@@ -126,8 +127,14 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, the
   expect(red.log).not.toBeNull();
   expect(red.log!.bytes).toBeGreaterThan(1024 * 1024);
   expect(red.log!.bytes).toBeGreaterThan(expectedBytes);
-  expect(red.log!.truncated).toBe(false);
+  expect(red.log!.kept).toBe('nowhere');
   expect(red.tail).toContain('FAILED (failures=1)');
+  // no code path wrote a log or a workspace copy to the hub
+  expect(
+    await orchestrator.hubQuery<{ n: number }>(
+      `SELECT count(*)::int AS n FROM hub.context_object WHERE kind <> 'context' AND task_id = '${uuid(task)}'`,
+    ),
+  ).toEqual([{ n: 0 }]);
   const events = (await taskBodies(page, orchestrator, onboarded, task, 'test.run')).filter(
     (body) => body.state !== 'running',
   );
@@ -164,21 +171,13 @@ test('@E2E-62 @needs-vm @needs-workvm tests run red then green in fresh VMs, the
     ['created', true],
   ]);
 
-  // The chat shows both runs; the log of the red run opens in the browser with its last line, and downloads whole.
+  // The chat shows both runs; the red run says that the hub keeps no full log (no viewer, no error), its tail stays.
   await expect(page.getByTestId('chat.test.run')).toHaveCount(2, { timeout: 30_000 });
-  await page.getByTestId('chat.test.run').first().getByTestId('log.open').click();
-  const viewer = page.getByTestId('log.viewer');
-  await expect(viewer).toBeVisible();
-  await viewer.getByTestId('log.last').click();
-  await expect(viewer).toContainText(`${LOG_LINE}${LINES}`, { timeout: 60_000 });
-  const download = page.waitForEvent('download');
-  await viewer.getByTestId('log.download').click();
-  const file = await (await download).path();
-  const text = readFileSync(file, 'utf8');
-  expect(text.startsWith(`${LOG_LINE}1\n${LOG_LINE}2\n`)).toBe(true);
-  expect(text).toContain(`${LOG_LINE}${LINES}\n`);
-  expect(Buffer.byteLength(text)).toBe(red.log!.bytes);
-  await viewer.getByTestId('log.close').click();
+  const card = page.getByTestId('chat.test.run').first();
+  await expect(card.getByTestId('log.not-kept')).toHaveAttribute('data-kept', 'nowhere');
+  await expect(card.getByTestId('log.not-kept')).toContainText('Full log not kept by the hub');
+  await expect(card.getByTestId('log.open')).toHaveCount(0);
+  expect(red.tail).toContain('FAILED (failures=1)');
 
   // 2. Closing the task deletes its work VM at once.
   await page.getByTestId('task.close').click();
