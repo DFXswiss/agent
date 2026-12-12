@@ -29,6 +29,13 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
   of the turn asks for the release whatever the gate says and records it (`after_turn_moving`), or clears the flag
   without room (`rebalance.prepare_after_turn`, `after_turn`).
 
+Limit (ADR-953 decision 4 item 7): the hub sees a request only while it waits in the reported queue - it judges it in
+every round from `STUCK_QUEUE_SECONDS` until the runner's time-out (`QUEUE_TIMEOUT_SECONDS`), when the request leaves
+the queue and enters again only with the session's next request, up to about 1861 s after the first (`retry_after`
+961 s). A `no_room`, `held` or `moved_lately` between 600 s and 900 s with nothing changed before 900 s means the next
+look comes after about 31 minutes, also when room appeared meanwhile. A second look while the request is out of the
+queue is an open owner decision.
+
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
 the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
 """

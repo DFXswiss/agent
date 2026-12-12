@@ -30,6 +30,7 @@ answers of `agent-runner` per release. Every command the script runs goes throug
 
 from __future__ import annotations
 
+import dataclasses
 import importlib.util
 import json
 import os
@@ -1564,6 +1565,18 @@ def test_preflight_lets_a_busy_work_vm_queue_pass(device: FakeDevice, value: str
         assert line(device, "release.preflight active").startswith(f"release.preflight active={OLD[:12]} doctor_warn=1")
     else:
         assert "release.preflight doctor_fail=workvm_queue" in device.lines
+
+
+def test_the_queue_bounds_are_the_runners_default_queue_time_out() -> None:
+    """Review 2 of 1032fa5c: the preflight's `QUEUE_MOVES_S` and the hub's `stuck.QUEUE_TIMEOUT_SECONDS` (from which
+    the stuck bound of 600 s is derived) are the runner's default request time-out (`WORKVM_QUEUE_SECONDS`): a change
+    of the runner's default fails here until both follow it."""
+    from agent_hub.capacity import stuck  # noqa: PLC0415 - the hub's rule, for the check
+    from agent_runner import config  # noqa: PLC0415 - the runner's default, for the check
+
+    default = next(field.default for field in dataclasses.fields(config.Config) if field.name == "workvm_queue_seconds")
+    assert default == config._INTEGERS["WORKVM_QUEUE_SECONDS"][0] == 900
+    assert ru.QUEUE_MOVES_S == stuck.QUEUE_TIMEOUT_SECONDS == default
 
 
 def test_preflight_judges_only_a_stuck_work_vm_queue(device: FakeDevice) -> None:
