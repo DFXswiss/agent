@@ -49,7 +49,9 @@ so this session repeats it after a move, not after a device failure.
 `model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
 `model_outdated` - its start waited on a device that does not run the task's chosen model when the model was chosen
 (`agent_hub.models.choice.replace_outdated`) - so this session continues it on a device that does, not after a device
-failure.
+failure. When that ended start itself continued an earlier session (`failover_of` set: the successor of a session lost
+with its device, or an attempt of such a chain), its successor takes over the start's marks and names the earlier
+session: `model_outdated` is then false and `cut` is that session's, because it continues the earlier session.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:

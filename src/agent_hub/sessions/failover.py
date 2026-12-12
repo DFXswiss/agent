@@ -20,8 +20,10 @@ holds the task and the session) and decides:
   `model_outdated` when the hub itself ended a queued start on a device without the task's chosen model
   (`agent_hub.models.choice.replace_outdated`, ADR-641 section 2 as amended: no device failed, and its first transition
   and audit `session.requested` say so); both reasons are in `prompts.RETRY_REASONS`, so it takes over the prompts the
-  ended session did not deliver -, `failover_of` = the lost session, `restore_object` = the newest complete
-  checkpoint of the task now (pinned: a late upload of the lost device never changes what the successor restores,
+  ended session did not deliver -, `failover_of` = the lost session (the successor of a `model_outdated` start that
+  itself continued an earlier session takes over that start's marks instead, `carried`: it continues the earlier
+  session, from the checkpoint pinned for it), `restore_object` = the newest complete checkpoint of the task now
+  (pinned: a late upload of the lost device never changes what the successor restores,
   `agent_hub.sessions.device_state`), `triggered_by` = the author of the first prompt it takes, else the lost
   session's; placed by `decision`, created after every prompt it takes (one tick later, like the hub's other
   attempts; a session that takes none, a start without a prompt, one tick after now). The marks are part of its row
@@ -109,10 +111,14 @@ def successor(
     now: datetime,
     effects: Effects,
     reason: str = DEVICE_FAILED,
+    carried: Marks = (None, None),
 ) -> UUID | None:
     """Create the successor of the ended main session `lost`, which was in state `was` (module docstring); its ID,
     None when none is due. `reason` is the reason of its first transition: `device_failed`, or `model_outdated` for
-    the successor of a start the hub ended for the task's model (`agent_hub.models.choice.replace_outdated`)."""
+    the successor of a start the hub ended for the task's model (`agent_hub.models.choice.replace_outdated`).
+    `carried`: the marks of `lost` when that start itself continued an earlier session and ran no agent (`marks`,
+    `failover_of` set): the successor continues that earlier session from its pinned checkpoint instead of naming
+    `lost`, like the hub's attempts of such a chain (`agent_hub.sessions.retry`, `agent_hub.sessions.recovery`)."""
     stopped, interrupted = held(connection, lost)
     if stopped or was == STOPPING:
         return None
@@ -123,7 +129,11 @@ def successor(
         return None
     if again:
         connection.execute("UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (again[0].event_id, lost))
-    pinned = contexts.newest(connection, str(task.id))
+    if carried[0] is not None:
+        continues = Continues(failover_of=carried[0], restore_object=carried[1])
+    else:
+        pinned = contexts.newest(connection, str(task.id))
+        continues = Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"])
     # a list: a start without a prompt takes nothing, and `max` of one bare time would be no iterable
     created = max([now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes)])
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
@@ -138,6 +148,6 @@ def successor(
         reason=reason,
         triggered_by=prompts.first_author(connection, takes) if takes else triggered_by,
         # with its row: the decision of its model access reads the session it continues (ADR-791 section 2)
-        continues=Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"]),
+        continues=continues,
     )
     return session_id

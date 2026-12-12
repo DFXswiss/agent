@@ -16,7 +16,10 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   Not listed: the successor of a start the hub ended `model_outdated` (ADR-641 section 2 as amended,
   `agent_hub.models.choice.replace_outdated`): no device failed, that start ran no agent and accepted no instruction
   the runner could hand over, so a failover entry would only make the runner wait for a checkpoint that cannot come and
-  say the device failed. Its session row says how it continues (`model_outdated: true`).
+  say the device failed. Its session row says how it continues (`model_outdated: true`). Listed again when that start
+  itself continued an earlier session (the successor of a session lost with its device, `failover_of` set): its
+  successor takes over the start's marks and continues the earlier session (`failover_of` = it), so it is listed with
+  `from_session` = that session and its `cut`, and its row says `model_outdated: false`.
 """
 
 from __future__ import annotations

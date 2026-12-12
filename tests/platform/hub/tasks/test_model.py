@@ -23,6 +23,10 @@ from agent_hub.sessions.taskstate import TaskRow
 from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
+from tests.platform.hub.failover.test_sweep import context_object
+from tests.platform.hub.failover.test_sweep import fail as failover_fail
+from tests.platform.hub.failover.test_sweep import sweep as failover_sweep
+from tests.platform.hub.failover.test_sweep import working as failover_working
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.sessions.test_device_state import org_desk, state
@@ -512,6 +516,18 @@ def test_the_texts_of_model_outdated_name_both_outcomes() -> None:
         assert catalog["model_outdated"] == source[locale]
 
 
+def test_the_german_texts_call_the_models_default_standard() -> None:
+    """The German catalog calls the default `Standard` everywhere (REVIEW.md, calm pages C10): the actions that offer
+    to clear the task's model say so too, never `Voreinstellung`, in the source and the generated catalog."""
+    root = Path(__file__).resolve().parents[4]
+    source = json.loads((root / "web" / "scripts" / "error-texts.json").read_text(encoding="utf-8"))
+    catalog = json.loads((root / "web" / "src" / "core" / "i18n" / "errors.de.json").read_text(encoding="utf-8"))
+    for code in ("device_outdated", "model_not_allowed", "model_outdated"):
+        for action in (source[code]["de"]["action"], catalog[code]["action"]):
+            assert "setze das Modell der Aufgabe auf den Standard zurück" in action, code
+            assert "Voreinstellung" not in action, code
+
+
 def _outdated_scene(desk: Desk) -> tuple[Actor, Actor]:
     """`current` runs the model, `old` does not and is the idler one: a task without a model starts on `old`."""
     current, old = desk.scene.device, desk.scene.other_device
@@ -563,6 +579,56 @@ def test_the_successor_of_an_ended_follow_up_resumes_the_session_before_it(world
     found = state(fleet, current)
     assert _entry_of(found, successor)["resume_from"] == first
     assert [item for item in found["failovers"] if item["session_id"] == successor] == []
+
+
+def test_the_successor_of_an_ended_failover_start_continues_the_session_lost_with_its_device(
+    world: World, fleet: Fleet
+) -> None:
+    """Review 2 at c352049e: K works on the device that runs the model, that device fails, the sweep moves the task to
+    the outdated device (L, `failover_of` = K, with K's interrupted instruction) and the model is chosen while L still
+    waits there. L ran no agent: its successor takes over L's marks and continues K - listed in `failovers` of its
+    device with `from_session` = K (the runner reopens K's accepted delivery), `resume_from` K, the checkpoint pinned
+    for K (not a later upload), its row no `model_outdated`, K's instruction pending for it - while its first
+    transition and audit still say `model_outdated`."""
+    desk = org_desk(world)
+    writer = desk.scene.writer
+    current, old = _outdated_scene(desk)
+    task, lost = failover_working(desk, current)
+    pinned = context_object(desk, task, lost)
+    failover_fail(desk, current)
+    assert failover_sweep(desk) == 1
+    queued, device = _newest_main(desk, task)
+    assert (queued != lost, device) == (True, old.id)
+    marks = "SELECT failover_of::text, restore_object::text FROM hub.session WHERE id = %s"
+    assert desk.rows(marks, queued) == [(lost, pinned)]
+    desk.hub.clock.advance(1)
+    context_object(desk, task, lost)  # a late upload of the lost device never changes what is restored
+    with desk.hub.pool.connection() as connection:
+        interrupted = [prompt.event_id for prompt in prompts.routing(connection, [task])[lost].delivered[-1:]]
+    assert len(interrupted) == 1
+    desk.hub.clock.advance(1)
+    assert _put(writer, task, OPUS_48).status_code == 200
+    assert desk.session(queued)["state_reason"] == "model_outdated"
+    successor, device = _newest_main(desk, task)
+    assert (successor not in (lost, queued), device) == (True, None)  # the device that runs the model is away
+    desk.online(current)
+    jobs.sweep(desk.hub.app.state.hub)
+    assert _newest_main(desk, task) == (successor, current.id)
+    assert desk.rows(marks, successor) == [(lost, pinned)]  # L's marks: K and the checkpoint pinned for it
+    shown = desk.session(successor)
+    assert (shown["failover_of"], shown["model_outdated"], shown["cut"]) == (lost, False, False)
+    assert (_first_reason(desk, successor), _requested(desk, successor)) == (
+        "model_outdated",
+        [("hub", "model_outdated")],
+    )
+    found = state(fleet, current)
+    assert [item for item in found["failovers"] if item["session_id"] == successor] == [
+        {"session_id": successor, "from_session": lost, "cancelled_runs": 0}
+    ]
+    assert _entry_of(found, successor)["resume_from"] == lost
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])
+    assert [prompt.event_id for prompt in routed[successor].pending] == interrupted
 
 
 def test_an_ended_start_in_between_keeps_a_failed_checkpoint_left_out(desk: Desk) -> None:

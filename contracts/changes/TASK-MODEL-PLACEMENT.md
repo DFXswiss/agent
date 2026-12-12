@@ -40,7 +40,10 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   first transition `requested` and its audit `session.requested` carry the reason `model_outdated`, not
   `device_failed`; like the successor after a device failure it takes over the prompts the ended start did not
   deliver, and it acts for the author of the first prompt it takes, else for the person the ended start was for
-  (`triggered_by`). A start the device already began may still run there briefly on the access default until
+  (`triggered_by`). When the ended start itself continued an earlier session (the successor of a session lost with its
+  device, `failover_of` set), the successor takes over its `failover_of` and pinned checkpoint: it continues that
+  session, is listed in the device state's `failovers` with `from_session` = it, and its `session_row` says
+  `model_outdated: false` with that session's `cut`. A start the device already began may still run there briefly on the access default until
   the device reconciles; its later reports are refused.
 
 ## Unchanged codes, a new use

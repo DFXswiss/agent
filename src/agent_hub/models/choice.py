@@ -159,7 +159,10 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     `reconcile`, so it no longer finds the session in its desired state. Its successor
     (`agent_hub.sessions.failover.successor`, a new session ID carrying the undelivered prompts - its first transition
     `requested` and audit `session.requested` name `model_outdated`, no device failure, and it acts for the author of
-    the first prompt it takes, else for the person the ended start was for) is placed by the scheduler for the task's
+    the first prompt it takes, else for the person the ended start was for; when the ended start itself continued an
+    earlier session - the successor of a session lost with its device, or an attempt of such a chain, `failover_of`
+    set - it takes over that start's marks and continues the earlier session, so its device hands the interrupted
+    instruction over and restores from the checkpoint pinned for it) is placed by the scheduler for the task's
     model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
     never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
     the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
@@ -210,6 +213,9 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
             now=now,
             effects=effects,
             reason=TAKEN_BACK,
+            # a start that itself continued a session lost with its device ran no agent: its successor continues
+            # that session (`failovers` of its device, `resume_from`, its cut), not the ended start
+            carried=failover.marks(connection, session_id),
         )
         if found is None:  # a person stopped the session meanwhile: nothing follows
             refresh_task(connection, task, now, HUB, effects)

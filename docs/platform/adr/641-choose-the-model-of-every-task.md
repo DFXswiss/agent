@@ -184,7 +184,12 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   checkpoint is refused because of it (`agent_hub.sessions.derive.ran_no_agent_sql`, also for a session refused for
   lack of capacity or moved off a failed device before it ever worked); its session row
   names `failover_of` with `model_outdated: true`, so the task page and `task show` say it continues on a device that
-  runs the model, not after a device failure. The session ID never goes to a second device. The device may already
+  runs the model, not after a device failure. When the ended start itself continued an earlier session (the successor
+  of a session lost with its device, or an attempt of such a chain: `failover_of` set), the successor takes over the
+  start's marks (`failover_of` and the pinned checkpoint) and continues that earlier session, as the hub's attempts of
+  such a chain do: it is listed in `failovers` of its device with `from_session` = that session (the runner hands its
+  interrupted instruction over again), resumes from it, keeps its `cut`, and its row says `model_outdated: false`;
+  its first transition still names `model_outdated`. The session ID never goes to a second device. The device may already
   have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly
   on the access default until the device reconciles, and its later reports are refused (the session ended). This is
   the case the gate protected against: an older runner would start it on the access default. A session that started
