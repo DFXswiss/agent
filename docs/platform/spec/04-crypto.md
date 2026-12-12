@@ -188,7 +188,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 | `topic.profile` (`ref` = the topic ID, a UUIDv7; `wg`, `task` empty; a topic of captured tasks, ADR-107 §3) | org | user | org member |
 | `topic.fields` / `label.profile` / `view.profile` (`ref` = the topic, label or view ID, a UUIDv7; `wg`, `task` empty; custom fields of a topic, labels and saved views of the organization, ADR-455 §§2, 3, 6) | org | user | org member |
 | `filter.profile` (`ref` = the filter ID, a UUIDv7; `wg`, `task` empty; a saved filter of the organization, ADR-906 §6; taken by the hub only while the feature `work_management` is on) | org | user | org member |
-| `workflow.profile` / `resolution.profile` (`ref` = the workflow or resolution ID, a UUIDv7; `wg`, `task` empty; the names of a workflow with its statuses and transitions and of a resolution of the organization, ADR-906 §1) | org | user | org admin |
+| `workflow.profile` / `resolution.profile` (`ref` = the workflow or resolution ID, a UUIDv7; `wg`, `task` empty; the names of a workflow with its statuses and transitions and of a resolution of the organization, ADR-906 §1; taken by the hub only while the feature `work_management` is on) | org | user | org admin |
 | `whiteboard.entry` / `whiteboard.edit` / `whiteboard.delete` (org level, `ref` = entry) | org | user | org admin |
 | `whiteboard.entry` / `.edit` / `.delete` (wg level: `task=""`; task level: `task` set) | wg | user | wg write |
 | `settings.workgroup` | wg | user | wg write |

@@ -700,5 +700,5 @@ def test_the_row_carries_the_fields_only_while_the_hub_serves_the_feature(desk: 
     assert on is not None
     assert off is not None
     assert set(on) - set(off) == {"status_id", "resolution_id", "status_at"}
-    assert SWITCHED_OFF.off_kinds() == frozenset({"workflow.profile", "resolution.profile"})
+    assert SWITCHED_OFF.off_kinds() == frozenset({"filter.profile", "workflow.profile", "resolution.profile"})
     assert desk.hub.config.features.off_kinds() == frozenset()
