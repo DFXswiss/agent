@@ -1962,6 +1962,9 @@
   "src/agent_guest/journalseal.py": {
    "key[:32]": "size"
   },
+  "src/agent_guest/monitor.py": {
+   "hashlib.sha256(run_id.encode('utf-8')).hexdigest()[:28]": "integer"
+  },
   "src/agent_runner/vaultuse/telegram.py": {
    "(name or 'Deleted account')[:256]": "size",
    "str(getattr(entity, 'title', '') or '')[:256]": "size"
