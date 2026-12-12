@@ -516,6 +516,24 @@ def test_the_state_the_platform_keeps_needs_no_device(tool: Tool, hub: HubFake, 
         assert found[5]["state_source"] == "device", wrong
 
 
+def test_why_no_session_was_told_is_listed_as_the_hub_says(tool: Tool, hub: HubFake, account: User) -> None:
+    """ADR-608, amendment of 2026-12-12: `untold` of a link - since when and why no session of the task was told of its
+    current conflict, or nobody read it, past the bound - is listed as the hub sends it (the reason is the hub's, the
+    tool decides nothing, KONZEPT E-58); a link without it (within the bound, or an older hub) and one that does not
+    have the contract's shape list none."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    link = device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, task, "Octo/Other", 6)  # an older hub's row: no `untold` at all
+    shown = {"since": "2026-12-12T14:00:00.000Z", "reason": "device_away"}
+    link["untold"] = shown
+    found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found[5]["untold"], found[6]["untold"]) == (shown, None)
+    for wrong in (None, "x", {"since": "t"}, {**shown, "extra": 1}, {**shown, "since": 5}, {**shown, "reason": None}):
+        link["untold"] = wrong
+        found = {i["number"]: i for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+        assert found[5]["untold"] is None, wrong
+
+
 def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User) -> None:
     """PR-LIST-OPEN: `pr list` asks the hub for the open links alone (`state=open`) and `--task` reads only that task's
     titles; a hub before it refuses `state` without a pointer and answers every link, a refusal with a pointer fails
