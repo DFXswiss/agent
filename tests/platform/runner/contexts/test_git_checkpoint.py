@@ -232,6 +232,75 @@ def test_trees_over_the_guest_limits_leave_the_count_out_never_the_checkpoint(
     run(rig, body)
 
 
+def test_trees_with_long_paths_over_the_request_size_are_not_sent(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 of #1042 at d21021b9: few paths, but long ones, can pass the guest's body limit (`EXPORT_REQUEST_BYTES`)
+    - the guest would refuse the request `size_exceeded`. The runner bounds the encoded trees (`TREE_REQUEST_BYTES`)
+    and takes the checkpoint without a count."""
+    monkeypatch.setattr(checkpoint, "TREE_REQUEST_BYTES", 64 * 1024)
+    long_paths = {f"{'deeply/nested/' * 20}module_{n}.py": f"x = {n}\n".encode() for n in range(300)}
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        head_json = json.dumps(
+            context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+        ).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base(files=long_paths))
+        object_id = await checkpoint_object(ck, sid)
+        assert len(long_paths) < checkpoint.TREE_FILES_MAX
+        assert ck.guest.trees[sid] is None
+        assert "unsaved" not in json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=size" in line for line in ck.lines)
+
+    run(rig, body)
+
+
+def test_a_guest_that_refuses_the_trees_as_too_large_never_makes_the_session_impossible(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of #1042 at d21021b9: a `size_exceeded` of a request that carried trees may be the body, not the
+    conversation: the export is asked again without the trees and the checkpoint taken without a count - never the
+    state `impossible`. Only a refusal of the request without trees counts (the transcript over its limit)."""
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        head_json = json.dumps(
+            context_json(workspace="omitted_too_large", workspace_files=0, workspace_bytes=0)
+        ).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+        real = type(ck.guest).export_context
+        sent: list[bool] = []
+
+        async def export_context(self: Any, *args: Any, trees: Any = None, **kwargs: Any) -> None:
+            sent.append(trees is not None)
+            if trees is not None or always:
+                raise GuestRefused("context_export", 413, "size_exceeded")
+            await real(self, *args, trees=trees, **kwargs)
+
+        always = False
+        monkeypatch.setattr(type(ck.guest), "export_context", export_context)
+        object_id = await checkpoint_object(ck, sid)
+        assert sent == [True, False]
+        assert "unsaved" not in json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1 reason=refused" in line for line in ck.lines)
+        # the request without trees refused as well: the conversation itself is over the limit - as before
+        always = True
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript(), ("notes", b"x")])
+        assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "dropped"
+        assert await checkpoint_state(ck, sid) == "impossible"
+
+    run(rig, body)
+
+
 def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> None:
     """A commit made with `github.commit` and not pushed: the workspace equals its tree (nothing unsaved), the
     reference names it as `head` with the branch it was made for, and the note says to push it before the

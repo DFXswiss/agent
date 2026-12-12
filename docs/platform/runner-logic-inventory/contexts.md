@@ -384,13 +384,13 @@
 - risk: high
 
 ### CT-24  Device-local record of what git holds, and its retention
-- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (67), `record_commit` (73), `record_push` (103), `bases` (113), `prune` (129)
-- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`
+- where: `src/agent_runner/contexts/gittree.py` `record_checkout` (76), `record_commit` (82), `record_push` (112), `bases` (122), `tips` (146), `adopt_references` (172), `touch` (186), `prune` (201); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._trees` (368), `Checkpointer._readopt` (400); `src/agent_runner/contexts/store.py` `checkpoint_references` (228) (since the ADR-072 addendum of 2026-12-12)
+- names: `agent_runner.contexts.gittree:record_checkout`, `agent_runner.contexts.gittree:record_commit`, `agent_runner.contexts.gittree:record_push`, `agent_runner.contexts.gittree:bases`, `agent_runner.contexts.gittree:tips`, `agent_runner.contexts.gittree:adopt`, `agent_runner.contexts.gittree:adopt_references`, `agent_runner.contexts.gittree:touch`, `agent_runner.contexts.gittree:KEEP_DAYS`, `agent_runner.contexts.gittree:prune`, `agent_runner.contexts.checkpoint:Checkpointer._readopt`, `agent_runner.contexts.store:checkpoint_references`
 - kind: local-state, schedule
-- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded), and that the record is deleted after 30 days untouched.
-- inputs: results of `github.checkout`, `github.commit`, `github.push` executed on this device.
-- hub knows today: nothing.
-- two devices differ: a device without the record (after a move, after 30 days) stores the whole workspace again; size and restore result differ (CT-08, CT-09).
+- decides: which commit counts as the base of a repository directory (the newest pushed one this device recorded) and which unpushed commit after it a checkpoint names (`tips`, the reference a checkpoint carries instead of the workspace), and that the record of a session that ended or that the runner no longer has is deleted after 30 days untouched - never the record of a session that has not ended, however long it is idle or suspended; every checkpoint refreshes the rows it names (`touch`), and a session whose rows are still gone adopts the references of its newest checkpoint again (`Checkpointer._readopt`, `context_session.checkpoint_refs`).
+- inputs: results of `github.checkout`, `github.commit`, `github.push` executed on this device; the references of a restored checkpoint (`adopt_references`) and of the session's newest checkpoint (`checkpoint_refs`); the session's state (`runner.session`).
+- hub knows today: the references only inside the sealed checkpoint (`git.json` v2), which it cannot read.
+- two devices differ: since the ADR-072 addendum of 2026-12-12 no device stores any of the workspace; a device without the record (after a move to a device that did not restore the checkpoint) names no repository and counts the workspace's files as unsaved until the session checks its repositories out again; before it, such a device stored the whole workspace (CT-08, CT-09).
 - verdict: removed
 - why: from P4 the central executor builds and pushes the commits and knows the trees; from P7 the guest reduces the archive.
 - adr538: P4
