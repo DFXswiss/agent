@@ -99,6 +99,7 @@ AREAS: dict[ModuleType, list[str]] = {
         "assignments",
         "billing",
         "catchup",
+        "central",
         "cfpages",
         "ci",
         "contexts",

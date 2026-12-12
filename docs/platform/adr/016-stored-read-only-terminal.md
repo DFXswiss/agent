@@ -10,7 +10,7 @@ Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the ban on typing into a sessi
 > (tmux `pipe-pane`, asciicast `terminal.cast`, the event kind `session.terminal`, the xterm.js view and its history)
 > is removed in guest, runner, hub and web, and the stored recordings are deleted
 > (`contracts/changes/E-46.md`). The view of a session shows its **text protocol**
-> (prompts, outputs, tool calls with their results, hook decisions, file changes). What stays of this ADR: there is no
+> (prompts, outputs, tool calls - since 2026-12-12 only their facts, no result text -, hook decisions, file changes). What stays of this ADR: there is no
 > terminal input path - no hub endpoint, frame or guest endpoint accepts keystrokes; prompts are signed `prompt` events
 > delivered by the runner (the text messages of a local session, `session.input` of
 > [ADR-308](308-local-agent-desktop-launcher.md), are gone with the local session, [ADR-484](484-cloud-task-window.md));

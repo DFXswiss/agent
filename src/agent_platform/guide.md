@@ -1583,6 +1583,13 @@ Your user's hosted orchestrator never uses their own subscription: it runs on th
 your user (ADR-320); `api GET /v1/me/orchestrator` shows its `status` (phase, reason, since, until, resumable). Your
 user has exactly one hosted orchestrator, always the same one (ADR-763): the hub refuses a second one
 (`orchestrator_unavailable`, reason `exists`), so never try to create another.
+**When you are the orchestrator inside a session** (the hosted one, or a main orchestrator made from a session): the
+tool runs only capturing and managing tasks there (anything else is `not_in_session`, whose `next` lists the commands).
+You act across every organization your user may act in: `org list` and `wg list --org <org_id>` show where a task
+belongs, `task create`/`task capture --wg <wg_id>` capture it there, and `task list --org <org_id>`, `task list --wg
+<wg_id>` and `task show --task <task_id>` read the tasks of any of them. The platform tools `list_tasks` and `get_task`
+of the session read only the session's own workgroup: for a task of another workgroup or organization use these
+commands.
 `quotas --org` shows the subscriptions with their state, their release (`until`) and, where a quota cannot be read,
 the last time a limit was observed (`limited_at`); it gives no count (the one count is that of "My subscriptions"). Change `--fallback` only on your user's word.
 

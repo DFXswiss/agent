@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import dataclasses
 import json
 import os
 import plistlib
@@ -27,11 +28,15 @@ from agent_cli.pg import PgError
 from agent_runner import admission
 from agent_runner.cli import run_cli
 from agent_runner.config import load_config
+from agent_runner.crypto import central as central_crypto
+from agent_runner.crypto.encoding import canonical
+from agent_runner.crypto.log import vectors as v
+from agent_runner.crypto.log.platform import verify_platform_log
 from agent_runner.doctor import checks
 from agent_runner.doctor import cli as doctor_cli
 from agent_runner.encoding import b64u_encode
 from agent_runner.errors import RunnerError
-from agent_runner.identity import Device, ensure_private_dir, write_device, write_keys
+from agent_runner.identity import Device, ensure_private_dir, load_identity, write_device, write_keys
 from agent_runner.login.relay import login_env
 from agent_runner.store import cluster as cluster_module
 from agent_runner.store.cluster import device_tools, start_store, stop_store
@@ -42,8 +47,9 @@ from agent_runner.vm import golden as golden_module
 from agent_runner.workvm.records import GRANTED_KEY
 
 from ..assignments.orgkit import cluster_tools
-from ..conftest import runner_env
-from ..reconcile.rig import ROOT, device_keys, pid
+from ..conftest import ROOT_KEY, runner_env
+from ..reconcile.rig import DEVICE as DEVICE_LABEL
+from ..reconcile.rig import ROOT, device_keys, pid, platform_log
 from ..sync.fakehub import FakeHub, utc_ms
 
 WALL = 1_795_000_000.0
@@ -882,6 +888,109 @@ def test_every_credential_setting_is_named_without_its_value(case: Case, tmp_pat
     assert "double-token" not in out
     assert str(token) not in out
     assert "01a1ee56" not in out
+
+
+def central_state(case: Case, *certificates: dict[str, Any]) -> None:
+    """The signed device state names `certificates` in its section `central`."""
+    case.hub.device_state = {
+        **case.hub.active_state(),
+        "central": {
+            "api": 2,
+            "functions": ["measurement"],
+            "executor": True,
+            "certificates": list(certificates),
+            "operations": [],
+            "routed": [],
+        },
+    }
+
+
+def store_platform_log(case: Case, entries: list[dict[str, Any]]) -> None:
+    """The device's verified copy of the platform log, as the daemon stores it (`OrgBook.extend_platform`)."""
+    states = verify_platform_log(entries, ROOT).states
+    with psycopg.connect(case.dsn) as conn:
+        for entry, state in zip(entries, states, strict=True):
+            conn.execute(
+                "INSERT INTO runner.platform_log_entry (seq, entry_text, entry_hash) VALUES (%s, %s, %s)",
+                (state.seq, canonical(entry).decode("ascii"), state.head),
+            )
+
+
+def test_only_a_central_executor_the_signed_state_names_is_no_runner_device(case: Case) -> None:
+    """ADR-538 section 1, step P2 (rule E-62): `hardware_only` answers `central_executor` only when the signed device
+    state verifies and a central certificate in it names this device, which the platform log of the store certifies
+    with its own keys under the configured root key; else the normal listing. There is no setting of the role: the
+    retired `CENTRAL_EXECUTOR` is no runner setting at all (ADR-820 section 3)."""
+    leftover = [("warn", "credential_functions", "setting:CLAUDE_OAUTH_CLIENT_ID,program:claude")]
+    case.env["AGENT_RUNNER_CLAUDE_OAUTH_CLIENT_ID"] = "double-client"
+    case.env["AGENT_RUNNER_PLATFORM_ROOT_KEY"] = ROOT
+    case.enroll()
+    case.golden()
+    log = platform_log(DEVICE_LABEL)
+    other = v.secrets("sdev")
+    log.add("device_invite", invite_id=other.invite_id, pk_inv=other.pk_inv, expires=v.EXPIRES)
+    log.certify("sdev")
+    head = len(log.entries) - 1
+    mine = central_crypto.make_certificate(v.identity("root").sig, device=DEVICE_ID, seq=head)
+    # no certificate in the signed state, and no platform log in the store: a runner device
+    central_state(case)
+    assert hardware_only(case)[1] == leftover
+    central_state(case, mine)
+    assert hardware_only(case)[1] == leftover  # the store holds no verified platform log yet
+    store_platform_log(case, log.entries)
+    assert hardware_only(case)[1] == [("ok", "central_executor", None)]
+    # a certificate of another device, one signed by another key, one from before the device's certification
+    refused = [
+        central_crypto.make_certificate(v.identity("root").sig, device=pid("sdev"), seq=head),
+        central_crypto.make_certificate(v.identity("alice").sig, device=DEVICE_ID, seq=head),
+        central_crypto.make_certificate(v.identity("root").sig, device=DEVICE_ID, seq=1),
+    ]
+    for item in refused:
+        central_state(case, item)
+        assert hardware_only(case)[1] == leftover
+    # the hub's answer does not verify: no word of the hub at all
+    central_state(case, mine)
+    case.hub.tamper = ["other_key"]
+    assert hardware_only(case)[1] == leftover
+    # another root key than the one that signed the log and the certificate
+    case.env["AGENT_RUNNER_PLATFORM_ROOT_KEY"] = ROOT_KEY
+    assert hardware_only(case)[1] == leftover
+    case.env["AGENT_RUNNER_PLATFORM_ROOT_KEY"] = ROOT
+    # a stopped platform copy
+    case.sql("INSERT INTO runner.sync_state (key, value) VALUES ('platform_stopped', 'log_fork')")
+    assert hardware_only(case)[1] == leftover
+    case.sql("DELETE FROM runner.sync_state WHERE key = 'platform_stopped'")
+    assert hardware_only(case)[1] == [("ok", "central_executor", None)]
+    # the retired setting of the role is refused like every unknown setting
+    with pytest.raises(RunnerError, match="config_invalid"):
+        load_config({"AGENT_RUNNER_CENTRAL_EXECUTOR": "on"}, platform="darwin", require=frozenset())
+
+
+def test_central_named_needs_every_part_of_the_check(case: Case) -> None:
+    """`checks.central_named` without an identity, a root key, an answer, an organization's device or a log that no
+    longer verifies."""
+    case.enroll()
+    log = platform_log(DEVICE_LABEL)
+    answer = {
+        "central": {
+            "certificates": [
+                central_crypto.make_certificate(v.identity("root").sig, device=DEVICE_ID, seq=len(log.entries) - 1)
+            ]
+        }
+    }
+    identity = load_identity(case.home)
+    facts = checks.StoreFacts(reachable=True, platform_entries=list(log.entries))
+    read = checks.StateRead(answer=answer)
+    assert checks.central_named(ROOT, identity, read, facts) is True
+    assert checks.central_named(None, identity, read, facts) is False
+    assert checks.central_named(ROOT, None, read, facts) is False
+    assert checks.central_named(ROOT, identity, checks.StateRead(), facts) is False
+    assert checks.central_named(ROOT, identity, read, checks.StoreFacts(reachable=True)) is False
+    broken = checks.StoreFacts(reachable=True, platform_entries=list(log.entries[1:]))  # no root entry first
+    assert checks.central_named(ROOT, identity, read, broken) is False
+    assert identity is not None
+    org = dataclasses.replace(identity, device=dataclasses.replace(identity.device, kind="org"))
+    assert checks.central_named(ROOT, org, read, facts) is False
 
 
 def test_settings_of_the_installed_daemon_count_as_well(case: Case) -> None:
