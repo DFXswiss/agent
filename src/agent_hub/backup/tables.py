@@ -332,6 +332,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("vault_send", ORG_ROWS),
     # the bot of a user's hosted orchestrator and its status (metadata only; the token stays in the sealed record)
     TableRule("telegram_bot_use", "owner_id = ANY(%(users)s)"),
+    # the model-access records of the org's users sealed only to the central executor (ADR-1027): ciphertext and
+    # metadata, removed ones kept (E-66)
+    TableRule("central_credential", "owner_id = ANY(%(users)s)"),
     # the browsers of the org's users that get push notifications (ADR-456)
     TableRule("push_subscription", USER_ROWS),
     # model access with fallback (KOR-50, ADR-081): the limit of an owner, the snapshots and issuers of the devices,

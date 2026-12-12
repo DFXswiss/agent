@@ -602,6 +602,22 @@
       "group": "read"
     },
     {
+      "action": "central_credential.put",
+      "group": "credential"
+    },
+    {
+      "action": "central_credential.remove",
+      "group": "credential"
+    },
+    {
+      "action": "read.me.model_credentials",
+      "group": "read"
+    },
+    {
+      "action": "read.device.model_credential",
+      "group": "read"
+    },
+    {
       "action": "read.device.credential",
       "group": "read"
     },

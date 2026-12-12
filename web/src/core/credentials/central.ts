@@ -1,6 +1,6 @@
 // The model-access records only the central executor opens (ADR-1027; ADR-538 sections 1 to 4, rule E-62, owner
 // decision 1 of 2026-12-12): the API key and the subscription login of the families `openai` and `google`. Twin of
-// `agent_hub.model_credentials.sealed` (form) and the client of `agent_hub.model_credentials.routes`.
+// `agent_hub.crypto.central_credential` (form) and the client of `agent_hub.model_credentials.routes`.
 //
 // - Such a record is never sealed under the user's `CK` (every eligible device holds it) but to the device key of every
 //   valid central executor, one recipient entry each: `key = HPKE_seal(kem_device, info = P || "central-credential-key\0"

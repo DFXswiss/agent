@@ -19,7 +19,7 @@ consumer: the hub, the owner's clients (metadata only) and the central executors
   `{device, key}` sorted by device, `key = HPKE_seal(kem_device, info = P || "central-credential-key\0" ||
   canonical({device, id, kind, owner, version}), k)` (80 bytes), `ct = AES-GCM(HKDF(k, salt, P ||
   "central-credential"), body, AAD = canonical(header))`, `sig = Ed25519_author(P || "central-credential-sig\0" ||
-  canonical(header) || ct)` (`agent_hub.model_credentials.sealed`, the web twin `web/src/core/credentials/central.ts`).
+  canonical(header) || ct)` (`agent_hub.crypto.central_credential`, the web twin `web/src/core/credentials/central.ts`).
   ADR-538 section 1, "sealed to the central executor" before step P5: one entry per valid central executor.
 - `GET /v1/me/model-credentials` (user, read resource `me.model_credentials`): `{credentials, executors}` - the
   metadata of the caller's live records (`id, kind, version, recipients, usable, created_at, updated_at`; `usable`: sealed
@@ -65,3 +65,16 @@ consumer: the hub, the owner's clients (metadata only) and the central executors
 
 Hub first, behind `multi_agent`. Without a valid central executor every write and request is refused and nothing is
 stored. An older runner never sees a record, a notice or a request of these kinds.
+
+## The central executor's side (no contract change)
+
+- `agent_runner.central_models` runs only with `CENTRAL_EXECUTOR=on` (ADR-538 step P2) and refuses on any other device
+  before it reads: `records` fetches a record over `GET /v1/device/model-credentials/{owner}/{kind}` and opens it with
+  the executor's own X25519 key, `checks` asks the provider (`model.check`), `handlers` (`HANDLERS`, registered by the
+  executor's request service, never discovered on a runner device) answers `model.check` and `model.login` and stores a
+  login's result sealed to the central executors the executor verified itself. The form is copied into
+  `agent_runner.crypto.central_credential` (byte copy of `agent_hub.crypto.central_credential`, `ORIGIN.json`).
+- The central model relay (ADR-538 section 3) carries a session only on an API key of these families
+  (`agent_hub.model_credentials.store.relay_serves`): a subscription login cannot pass the relay without its token
+  entering the session's VM, an open point of the owner; until it is decided a session with access kind
+  `subscription` of `openai` or `google` fails with `combination_unavailable` detail `relay`.

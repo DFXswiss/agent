@@ -25,8 +25,11 @@ keys (`agent_hub.model_credentials.store`). Only the holder of a recipient's dev
 (`open_`); a runner device is never named in a central certificate (ADR-538 section 1), so it is never a recipient.
 From step P5 the records are re-sealed for the central platform key (ADR-538 section 5); this form is the one before.
 
-The module lives outside `agent_hub.crypto` on purpose: that package is copied into the runner
-(`tests/platform/runner/crypto/copy_tool.py`), and the runner holds no code of these kinds at all.
+The runner package carries a copy (`agent_runner.crypto.central_credential`, made by
+`tests/platform/runner/crypto/copy_tool.py`) because a central executor is a runner process with `CENTRAL_EXECUTOR=on`
+(ADR-538 step P2): only its central part (`agent_runner.central_models`, and the relay of step P3) opens a record with
+its device key; a runner device holds no key that opens one, and the net
+`tests/platform/runner/test_model_credentials_never.py` keeps every other module of the runner free of these kinds.
 """
 
 from __future__ import annotations

@@ -3,11 +3,16 @@ sections 1 to 4, rule E-62, owner decision 1 of 2026-12-12: no exception).
 
 The kinds `openai_api_key`, `openai_subscription`, `google_api_key` and `google_subscription` are sealed only to the
 central executors' device keys (`agent_hub.model_credentials`); their check (`model.check`) and subscription login
-(`model.login`) go to a central executor only. The runner therefore has no code of them at all - it cannot open, check,
-store, announce or provision one - and this net keeps it so:
+(`model.login`) go to a central executor only. A central executor is a runner process with `CENTRAL_EXECUTOR=on`
+(ADR-538 step P2), so the code that opens, checks and stores such a record lives in the runner package - but only in
+the modules of `CENTRAL_ONLY`, each of which refuses on any other device before it reads anything. A runner device
+cannot open, check, store, announce or provision one, and this net keeps it so:
 
-- no module of `agent_runner` (and of the guest agent, which a runner provisions) names one of the kinds, the request
-  kinds, the hub's routes or table of these records, or the announcement `credential.openai` an earlier draft added;
+- no other module of `agent_runner` (and none of the guest agent, which a runner provisions) names one of the kinds,
+  the request kinds, the hub's routes or table of these records, or the announcement `credential.openai` an earlier
+  draft added;
+- every handler of `central_models` refuses with `forbidden` on a device that is no central executor, before it
+  fetches, opens or calls anything, and none of them is discovered by a runner device's request service;
 - the runner's closed lists stay without them: the credential record kinds it opens (`crypto.credential.KINDS`), the
   kinds `credential.check` checks (`login.requests.CHECK_KINDS`), the kinds it provisions
   (`model.provision.CREDENTIAL_KINDS`, `SECRET_FIELDS`), the device requests it handles (every area's
@@ -28,6 +33,8 @@ import httpx
 import pytest
 
 import agent_runner
+from agent_runner.central_models import handlers as central_handlers
+from agent_runner.central_models import records as central_records
 from agent_runner.crypto import credential as runner_credential
 from agent_runner.login import requests as login_requests
 from agent_runner.model import provision
@@ -41,10 +48,20 @@ FORBIDDEN = re.compile(
     r"|model-credentials|central_credential|credential\.openai|credential\.google|model_credentials"
 )
 PACKAGES = ("agent_runner", "agent_guest")
+CENTRAL_ONLY = (
+    "src/agent_runner/central_models/",
+    "src/agent_runner/crypto/central_credential.py",
+    "src/agent_runner/relay/",
+)
+"""The modules that run only in a central executor (`CENTRAL_EXECUTOR=on`): the check, login and opening of these
+records (`central_models`), the copy of their form (`crypto.central_credential`, which holds no key) and the central
+model relay of ADR-538 step P3, into which ADR-1027 registers the families `openai` and `google`. Nothing else joins
+this list."""
 
 
 def _sources() -> list[Path]:
-    return sorted(path for package in PACKAGES for path in (ROOT / "src" / package).rglob("*.py"))
+    paths = (path for package in PACKAGES for path in (ROOT / "src" / package).rglob("*.py"))
+    return sorted(path for path in paths if not path.relative_to(ROOT).as_posix().startswith(CENTRAL_ONLY))
 
 
 def test_no_runner_or_guest_module_names_these_records() -> None:
@@ -140,3 +157,36 @@ def test_a_check_of_such_a_kind_is_refused_before_any_credential(kind: str, monk
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]
     assert touched == []
     assert not any(kind in line for line in flow.context.log.lines)
+
+
+class _Refused(_Flow):
+    """A flow on a runner device: its context has no `CENTRAL_EXECUTOR`."""
+
+    def __init__(self, body: dict[str, Any]) -> None:
+        super().__init__(body)
+        self.context.config = type("Config", (), {"central_executor": False})()
+        self.context.model_logins = None
+
+
+@pytest.mark.parametrize("request_kind", REQUEST_KINDS)
+def test_the_central_handlers_refuse_on_a_runner_device(request_kind: str, monkeypatch: Any) -> None:
+    """The central part of the runner package refuses on a runner device before it fetches, opens or calls."""
+    touched: list[str] = []
+
+    async def fetch(*_args: Any) -> None:
+        touched.append("fetch")
+
+    monkeypatch.setattr(central_records, "fetch", fetch)
+    flow = _Refused({"kind": "openai_subscription"})
+    asyncio.run(central_handlers.HANDLERS[request_kind](flow))  # type: ignore[arg-type]
+    assert flow.answers == [({"step": "failed", "code": "forbidden"}, True)]
+    assert touched == []
+    for work in (
+        lambda: asyncio.run(central_records.opened(flow.context, "o", "openai_api_key")),
+        lambda: central_records.open_record(flow.context, "o", "openai_api_key", {}),
+        lambda: central_records.executors(flow.context, []),
+    ):
+        with pytest.raises(central_records.NotCentral):
+            work()
+    assert set(central_handlers.HANDLERS) == set(REQUEST_KINDS)
+    assert not (ROOT / "src" / "agent_runner" / "central_models" / "requests.py").exists()

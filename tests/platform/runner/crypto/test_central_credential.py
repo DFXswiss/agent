@@ -1,4 +1,6 @@
-"""U-HUB-model-credentials, the record form (ADR-1027; ADR-538 section 1): a model-access record is sealed to the
+"""Copied from tests/platform/hub/crypto/test_central_credential.py.
+
+U-HUB-model-credentials, the record form (ADR-1027; ADR-538 section 1): a model-access record is sealed to the
 device key of every central executor and to nothing else; only such a key opens it, and nobody adds, drops or swaps
 a recipient without breaking the author's signature."""
 
@@ -11,10 +13,10 @@ import pytest
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_hub.crypto.encoding import b64u_encode
-from agent_hub.crypto.errors import CryptoError
-from agent_hub.crypto.ids import uuid7
-from agent_hub.model_credentials import sealed
+from agent_runner.crypto import central_credential as sealed
+from agent_runner.crypto.encoding import b64u_encode
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.ids import uuid7
 
 Json = dict[str, Any]
 BODY = b'{"key":"secret-value"}'
@@ -56,7 +58,8 @@ def test_every_recipient_opens_and_nobody_else(kind: str) -> None:
     record = seal({devices[1]: pub(second), devices[0]: pub(first)}, signer, kind=kind)
     author = signer.public_key().public_bytes_raw()
     header = sealed.verify(record, author)
-    assert header["kind"] == kind and sealed.recipients(header) == devices
+    assert header["kind"] == kind
+    assert sealed.recipients(header) == devices
     assert sealed.open_(record, author, device=devices[0], device_kem=first) == BODY
     assert sealed.open_(record, author, device=devices[1], device_kem=second) == BODY
     # a device that is no recipient, or the wrong key for a recipient, opens nothing

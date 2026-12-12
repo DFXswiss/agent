@@ -1,11 +1,11 @@
 """Model-access records that only the central executor opens (ADR-1027; ADR-538 sections 1 to 4, rule E-62).
 
 The kinds `openai_api_key`, `openai_subscription`, `google_api_key` and `google_subscription`
-(`agent_hub.model_credentials.sealed.KINDS`) are owner decision 1 of 2026-12-12: these keys and logins never go
+(`agent_hub.crypto.central_credential.KINDS`) are owner decision 1 of 2026-12-12: these keys and logins never go
 through a runner device - the runner never opens, checks, stores or provisions them, with no exception. They are
 therefore no records of `hub.credential` (sealed under the owner's `CK`, which every eligible device and every platform
 device holds) but rows of `hub.central_credential`, sealed to the device key of every valid central executor
-(`agent_hub.model_credentials.sealed`, "sealed to the central executor" of ADR-538 section 1 before step P5).
+(`agent_hub.crypto.central_credential`, "sealed to the central executor" of ADR-538 section 1 before step P5).
 
 **Recipients.** A write is taken only when the record is sealed to exactly the devices named in a valid central
 certificate now (`agent_hub.central.store.executors`, which never names a runner device): without one the write is
@@ -49,13 +49,20 @@ from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.audit.recorder import unchanged
 from agent_hub.central import store as central
 from agent_hub.credentials.records import Author, lock_owner
+from agent_hub.crypto import central_credential as fmt
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import ERROR_STATUSES, HubError
-from agent_hub.model_credentials import sealed as fmt
 
 Connection = psycopg.Connection[Any]
 KINDS = fmt.KINDS
+RELAY_KINDS = frozenset({fmt.OPENAI_API_KEY, fmt.GOOGLE_API_KEY})
+"""The kinds the central model relay injects for a session (ADR-538 section 3, ADR-1027): only the API keys. A
+subscription login of the families `openai` and `google` is stored and logged in centrally, but it cannot carry a
+session through the relay without its token reaching the session's VM (the agent program sends its own login from the
+VM, or talks to the provider directly) - an open point of the owner. Until it is decided a session with access kind
+`subscription` of these families fails with `combination_unavailable` detail `relay` (`relay_serves`); the token never
+goes into a VM or onto a runner device."""
 CENTRAL_UNAVAILABLE = "central_unavailable"
 RECIPIENTS_STALE = "recipients_stale"
 _LIVE = "removed_at IS NULL"
@@ -245,6 +252,13 @@ def list_meta(connection: Connection, owner: UUID, root_key: bytes) -> list[dict
         }
         for record_id, kind, version, recipients, created_at, updated_at in rows
     ]
+
+
+def relay_serves(kind: str) -> bool:
+    """The central model relay can carry a session on the owner's record of `kind` (`RELAY_KINDS`): the access order
+    names `relay` for an API key only; for a subscription kind it fails with `combination_unavailable` detail `relay`
+    until the owner decides how such a login reaches the provider without its token entering the VM (ADR-1027)."""
+    return kind in RELAY_KINDS
 
 
 def has_usable(connection: Connection, owner: UUID, kind: str, root_key: bytes) -> bool:

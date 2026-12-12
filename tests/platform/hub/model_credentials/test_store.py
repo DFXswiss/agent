@@ -13,10 +13,11 @@ import httpx
 import pytest
 
 from agent_hub.central import store as central_store
+from agent_hub.crypto import central_credential as sealed
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
-from agent_hub.model_credentials import sealed, store
+from agent_hub.model_credentials import store
 from agent_hub.requests import purposes
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
 from tests.platform.hub.credentials.support import CANARY, Desk
@@ -358,3 +359,13 @@ def test_the_model_access_purpose_names_central_executors_only() -> None:
     assert [item["device_id"] for item in ordered] == ["c-offline"]
     assert preferred is None
     assert purposes.choose(rows_in, purposes.MODEL_ACCESS, org=None, wg=None, first=None) == ([], None)
+
+
+def test_the_relay_serves_the_api_keys_only() -> None:
+    """A subscription login of these families cannot pass the relay without its token entering the VM (an open owner
+    point of ADR-1027): only the API keys are relay kinds."""
+    assert [kind for kind in sorted(sealed.KINDS) if store.relay_serves(kind)] == [
+        sealed.GOOGLE_API_KEY,
+        sealed.OPENAI_API_KEY,
+    ]
+    assert not store.relay_serves("anthropic_api_key")

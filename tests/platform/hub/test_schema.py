@@ -768,6 +768,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("created_at", TS),
         ("is_primary", BOOL),
     ],
+    # the model-access records sealed only to the central executor (ADR-1027, 20261212104023_central_credential)
+    "central_credential": [
+        ("id", U),
+        ("owner_id", U),
+        ("kind", T),
+        ("version", INT),
+        ("header_text", T),
+        ("ct", B),
+        ("sig", B),
+        ("recipients", A),
+        ("created_at", TS),
+        ("updated_at", TS),
+        ("removed_at", TS),
+    ],
     # default GitHub identities of orgs and workgroups (KOR-47, migration 0022)
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
     # the workgroups a company GitHub record is enabled for (ADR-113, migration 0060)
@@ -1696,6 +1710,7 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # bot: `test_partial_unique`)
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
+        ("central_credential", "owner_id, kind) WHERE (removed_at IS NULL"),  # ADR-1027, one live record per kind
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
@@ -1946,6 +1961,8 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "process.profile",
                 "terminal.attach",
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
+                "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
+                "model.login",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
@@ -1966,6 +1983,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "cloudflare_pages",
                 "telegram_bot",
             ],
+        ),
+        (
+            "central_credential",
+            "kind",
+            ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"],
         ),
         (
             "telegram_bot_use",
@@ -2063,6 +2085,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_counter",
             "event_pruned",
             "telegram_bot_use",
+            "central_credential",
             "child_prompt",
             "child_jobs",
             "log_query",
