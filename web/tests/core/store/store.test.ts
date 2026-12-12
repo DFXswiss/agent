@@ -13,6 +13,7 @@ import {
   selectOrgBlock,
   selectScopeEvents,
 } from '../../../src/core/store/selectors';
+import { STREAM_LIMITED } from '../../../src/core/net/sse';
 import { setConfig } from '../../../src/core/store/slices/config';
 import {
   banner,
@@ -164,6 +165,18 @@ describe('base slices', () => {
     expect(banner({ ...c, status: 'reconnecting', retryAt: 4500 }, 1000)).toEqual({ kind: 'reconnecting', seconds: 4 });
     expect(banner({ ...c, status: 'reconnecting', retryAt: 500 }, 1000)).toEqual({ kind: 'reconnecting', seconds: 0 });
     expect(banner({ ...c, status: 'reconnecting', retryAt: null }, 1000)).toEqual({ kind: 'reconnecting', seconds: 0 });
+    // refused for the bound of open streams (03-api.md section 5): the banner says why, with the hub's wait
+    const limited = { ...c, status: 'reconnecting' as const, error: STREAM_LIMITED };
+    expect(banner({ ...limited, retryAt: 16_000 }, 1000)).toEqual({ kind: 'limited', seconds: 15 });
+    // any other 429 (a pull's: the session key's request limit) is an ordinary reconnect
+    expect(banner({ ...limited, error: 'rate_limited', retryAt: 6000 }, 1000)).toEqual({
+      kind: 'reconnecting',
+      seconds: 5,
+    });
+    expect(banner({ ...c, status: 'reconnecting', retryAt: 3000, error: 'unavailable' }, 1000)).toEqual({
+      kind: 'reconnecting',
+      seconds: 2,
+    });
   });
 
   it('orgs: logs, blocks (first one stays), keys, wraps, platform', () => {

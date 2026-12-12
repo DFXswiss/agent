@@ -1,0 +1,60 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-retire.response.json",
+  "title": "POST /v1/platform/devices/{device}/retire response",
+  "description": "Body of a successful response to POST /v1/platform/devices/{device}/retire (ADR-1006): the device, whether this request retired it (false: it was retired already, nothing was written, the first operator, time and reason stay), its retirement, its kind and owning organization (null for a platform device) and what only the key holders can still do, computed at every answer: platform_decertify (a platform device the verified platform log still certifies: the platform root appends device_decertify) and org_removal (the organization of an org device that is still an active member there: an admin of it removes the device from the membership log).",
+  "type": "object",
+  "properties": {
+    "device_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "changed": {
+      "type": "boolean"
+    },
+    "retired": {
+      "$ref": "../common.json#/$defs/device_retirement"
+    },
+    "kind": {
+      "$ref": "../common.json#/$defs/device_kind"
+    },
+    "owner_org": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "owed": {
+      "type": "object",
+      "properties": {
+        "platform_decertify": {
+          "type": "boolean"
+        },
+        "org_removal": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "maxItems": 1
+        }
+      },
+      "required": [
+        "platform_decertify",
+        "org_removal"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "required": [
+    "device_id",
+    "changed",
+    "retired",
+    "kind",
+    "owner_org",
+    "owed"
+  ],
+  "additionalProperties": false
+}

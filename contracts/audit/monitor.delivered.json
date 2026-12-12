@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.delivered.json",
+  "title": "audit detail monitor.delivered",
+  "description": "detail of audit rows with action monitor.delivered: the device that serves a monitor's session delivered a wake (PUT /v1/device/tasks/{task}/monitor/wakes/{wake}; target the task; ADR-940 section 4). Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "wake_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "wake_id"
+  ],
+  "additionalProperties": false
+}

@@ -35,3 +35,6 @@ gehört."), ADR-076 section 9. What a client shows of an attention record is com
 ## Rollout
 The hub and the web client are released together; the web client refuses a record without the new fields (it never
 derives them). `agent-platform` prints null for a field an older hub does not send.
+
+> Changed by [E-78-A.md](E-78-A.md) (rule E-78, pull request #960): `blocked/device_failed` offers no `automatic`
+> any more, and nothing of the record depends on the task's chosen device.

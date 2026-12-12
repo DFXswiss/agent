@@ -297,6 +297,36 @@
       "dedupe": false
     },
     {
+      "type": "mail.draft",
+      "params": "ops/mail.draft.params.json",
+      "result": "ops/mail.draft.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mail.send",
+      "params": "ops/mail.send.params.json",
+      "result": "ops/mail.send.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "mail.label",
+      "params": "ops/mail.label.params.json",
+      "result": "ops/mail.label.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.exec",
+      "params": "ops/host.exec.params.json",
+      "result": "ops/host.exec.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.file",
+      "params": "ops/host.file.params.json",
+      "result": "ops/host.file.result.json",
+      "dedupe": false
+    },
+    {
       "type": "telegram.find",
       "params": "ops/telegram.find.params.json",
       "result": "ops/telegram.find.result.json",

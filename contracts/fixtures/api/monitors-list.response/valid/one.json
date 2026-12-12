@@ -1,0 +1,40 @@
+{
+  "monitors": [
+    {
+      "task_id": "0193002d-0000-7000-8000-000000000010",
+      "org_id": "0193002d-0000-7000-8000-000000000020",
+      "wg_id": "0193002d-0000-7000-8000-000000000021",
+      "state": "running",
+      "reason": null,
+      "state_at": "2026-12-11T14:00:00.000Z",
+      "interval_s": 180,
+      "wakes_per_hour": 6,
+      "daily_cost_cap_micro_usd": 10000000,
+      "check_version": 2,
+      "last_started_at": "2026-12-11T14:03:00.000Z",
+      "last_ok_at": "2026-12-11T14:03:05.000Z",
+      "last_hit_at": null,
+      "last_error_code": null,
+      "last_run": {
+        "run_id": "0193002d-0000-7000-8000-000000000011",
+        "state": "ok",
+        "error_code": null,
+        "ordered_at": "2026-12-11T14:03:00.000Z",
+        "ended_at": "2026-12-11T14:03:05.000Z",
+        "hits": 1
+      },
+      "open_hits": [
+        {
+          "digest": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+          "severity": "warn",
+          "opened_at": "2026-12-11T14:03:05.000Z",
+          "acked": false,
+          "muted_until": null
+        }
+      ],
+      "wakes_last_hour": 1,
+      "cost_today_micro_usd": 1200
+    }
+  ],
+  "truncated": true
+}

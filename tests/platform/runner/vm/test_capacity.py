@@ -153,8 +153,40 @@ def test_the_default_vm_size_does_not_cut_what_the_host_runs() -> None:
     assert large.slots_free == large.room_mib // capacity.vm_footprint_mib(32768) > 0
 
 
+def test_a_standard_work_vm_fits_a_32_gib_device_whose_file_cache_is_large() -> None:
+    """ADR-953, a 32 GiB platform device (2026-12-11): `Pages active` + wired + compressor read about 20 GiB used, so
+    a standard work VM (8192 MiB + 208 MiB host share = 8400 MiB) found only about 8300 MiB free and waited 30 minutes,
+    while macOS counted about 10 GiB used (`memory_pressure`: 70 % free). Read as macOS counts it, the VM fits."""
+    pages = 64  # pages of 16 KiB per MiB
+    text = (
+        "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
+        f"Pages active: {17812 * pages}.\n"  # mostly file cache
+        f"Pages wired down: {2048 * pages}.\n"
+        "Pages purgeable: 0.\n"
+        f"File-backed pages: {12000 * pages}.\n"
+        f"Anonymous pages: {7440 * pages}.\n"
+        f"Pages occupied by compressor: {512 * pages}.\n"
+    )
+    former = 17812 + 2048 + 512
+    need = capacity.vm_footprint_mib(8192)
+
+    def device(used_mib: int | None) -> capacity.Capacity:
+        return capacity.compute(
+            physical_mib=32768, reserve_mib=None, vm_memory_mib=8192, vms=[], measured_used_mib=used_mib
+        )
+
+    before = device(former)
+    assert (need, before.room_mib, before.fits(need)) == (8400, 8300, False)
+    used = capacity.parse_vm_stat_mib(text)
+    assert used == 7440 + 2048 + 512 == 10000
+    after = device(used)
+    assert (after.room_mib, after.fits(need)) == (18672, True)
+
+
 def test_the_host_memory_is_read_from_vm_stat() -> None:
-    """The same reading as the device sample: active + wired + compressor pages; None when unreadable."""
+    """The same reading as the device sample: app memory (anonymous less purgeable) + wired + compressor pages, the
+    file cache free (ADR-953); a `vm_stat` without anonymous pages the former active + wired + compressor; None when
+    unreadable."""
     text = (
         "Mach Virtual Memory Statistics: (page size of 16384 bytes)\n"
         "Pages free:                               100.\n"
@@ -163,6 +195,8 @@ def test_the_host_memory_is_read_from_vm_stat() -> None:
         "Pages occupied by compressor:             512.\n"
     )
     assert capacity.parse_vm_stat_mib(text) == 2048 * 16384 // capacity.MIB == 32
+    cached = text + "File-backed pages:                        1000.\nAnonymous pages:                           128.\n"
+    assert capacity.parse_vm_stat_mib(cached) == (128 + 512 + 512) * 16384 // capacity.MIB == 18
     assert capacity.parse_vm_stat_mib("garbage") is None
 
     def answer(code: int, out: str) -> Any:

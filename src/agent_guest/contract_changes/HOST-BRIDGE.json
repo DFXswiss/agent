@@ -1,0 +1,9 @@
+{
+  "summary": "The operations host.exec and host.file of the owner's laptop bridge and the operation error code host_offline (ADR-904 stage S4a).",
+  "parts": [
+    "contracts/common.json#/$defs/operation_error_code",
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_host_exec",
+    "contracts/ops/objects.json#/$defs/result_host_file"
+  ]
+}

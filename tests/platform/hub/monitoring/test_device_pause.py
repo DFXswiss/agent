@@ -19,7 +19,7 @@ from agent_hub.scheduler import load
 from agent_hub.scheduler import signals as scheduler_signals
 from agent_hub.scheduler.core import NoPlacement, Placement
 from tests.platform.hub.monitoring.support import Watch
-from tests.platform.hub.monitoring.test_fleet import admin, read
+from tests.platform.hub.monitoring.test_fleet import admin, grant, read
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import audit_rows
 
@@ -157,9 +157,12 @@ def test_a_closed_device_counts_as_offline_for_every_new_placement(watch: Watch)
         decided = load.decide(connection, desk.wg, desk.hub.clock(), 30)
         assert isinstance(decided, Placement)
         assert decided.device_id == other.id
-        # a chosen device that is closed: as a chosen device that is offline
+        # a chosen device that is closed: as a chosen device that is offline, left for another (rule E-78)
         pin = load.Pin(device.id)
-        assert load.decide(connection, desk.wg, desk.hub.clock(), 30, pin=pin) == NoPlacement("placement_offline")
+        moved = load.decide(connection, desk.wg, desk.hub.clock(), 30, pin=pin)
+        assert isinstance(moved, Placement)
+        assert moved.device_id == other.id
+        assert f"preferred={device.id}:offline" in moved.detail
     close(operator, other.id)
     with desk.hub.pool.connection() as connection:
         # every device closed: as every device offline
@@ -208,74 +211,49 @@ def test_a_closed_device_is_no_target_of_a_move(watch: Watch) -> None:
     assert placed.device_id == other.id
 
 
-def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_waits(watch: Watch) -> None:
+def test_a_closed_device_cannot_be_chosen_and_a_stored_choice_goes_elsewhere(watch: Watch) -> None:
+    """An operator cannot choose a closed device (`409 placement_invalid`); a task chosen onto a device that is closed
+    afterwards starts on another device (rule E-78 point 6) and keeps its choice."""
     desk = watch.desk
-    operator = admin(watch)
+    operator = desk.scene.writer
+    grant(watch, operator, "operator")
     other = desk.scene.other_device.id
-    writer = desk.scene.writer.browser
-    target = f"/v1/workgroups/{desk.wg}/placement"
-    assert writer.put(target, json={"device_id": other, "vm_id": None}).status_code == 200
+    writer = operator.browser
+    task, _session = desk.started()
+    assert writer.put(f"/v1/tasks/{task}/placement", json={"device_id": other, "vm_id": None}).status_code == 200
     close(operator, other)
-    # the stored default sent again (the web dialog and the CLI do so when only `vm_per_task` changes) stays, and it
-    # stays the default new tasks get (the closed device counts as offline, the default does not go stale)
-    kept = writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": True})
-    assert (kept.status_code, kept.json()) == (
-        200,
-        {
-            "placement": {"device_id": other, "vm_id": None},
-            "effective_placement": {"device_id": other, "vm_id": None},
-            "default_stale": False,
-            "vm_per_task": True,
-        },
-    )
-    assert writer.put(target, json={"device_id": other, "vm_id": None, "vm_per_task": False}).status_code == 200
-    # another closed device is a new choice
-    device = desk.scene.device.id
-    close(operator, device)
-    refused = writer.put(target, json={"device_id": device, "vm_id": None}, extensions={"contract": False})
-    assert (refused.status_code, refused.json()) == (
-        409,
-        {"error": "placement_invalid", "detail": {"pointers": ["/device_id"]}},
-    )
-    assert writer.get(target).json()["placement"] == {"device_id": other, "vm_id": None}
-    open_again(operator, device)
-    body = desk.create(desk.scene.writer).json()
-    # the default stored before the close stays and waits as for an offline chosen device
-    assert body["task"]["placement"] == {"device_id": other, "vm_id": None}
-    assert (body["task"]["state"], body["task"]["state_reason"]) == ("scheduling", "placement_offline")
-    task = body["task"]["task_id"]
     again = writer.put(
         f"/v1/tasks/{task}/placement", json={"device_id": other, "vm_id": None}, extensions={"contract": False}
     )
-    assert (again.status_code, again.json()["detail"]["pointers"]) == (409, ["/device_id"])
+    assert (again.status_code, again.json()) == (
+        409,
+        {"error": "placement_invalid", "detail": {"pointers": ["/device_id"]}},
+    )
+    chosen = desk.scene.device.id
 
-    def named(device_id: str, **options: Any) -> Any:  # a new task that names a device as its `placement`
-        fresh = new_id()
-        return writer.post(
-            "/v1/tasks",
-            json={
-                "task_id": fresh,
-                "wg_id": desk.wg,
-                "events": desk.task_events(desk.scene.writer, fresh),
-                "placement": {"device_id": device_id},
-            },
-            **options,
-        )
+    def create(device: str) -> dict[str, Any]:
+        task_id = new_id()
+        body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(operator, task_id)}
+        response = writer.post("/v1/tasks", json={**body, "placement": {"device_id": device}})
+        assert response.status_code == 200, response.text
+        return dict(response.json())
 
-    # the stored default sent again as the new task's `placement` (picked again in the composer, or another client
-    # such as the agent tool) is no new choice: it waits
-    sent = named(other)
-    assert sent.status_code in (200, 201), sent.text
-    assert sent.json()["task"]["placement"] == {"device_id": other, "vm_id": None}
-    assert (sent.json()["task"]["state"], sent.json()["task"]["state_reason"]) == ("scheduling", "placement_offline")
-    # another closed device named by a new task is a new choice
-    close(operator, device)
-    explicit = named(device, extensions={"contract": False})
-    assert (explicit.status_code, explicit.json()["detail"]["pointers"]) == (409, ["/placement/device_id"])
-    open_again(operator, device)
-    # "Automatic" releases the waiting task
-    released = writer.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
-    assert released.json()["task"]["state"] == "starting"
+    assert create(chosen)["session"]["device_id"] == chosen
+    close(operator, chosen)
+    open_again(operator, other)
+    # the chosen device is closed after the choice of an earlier task: that task's next session goes elsewhere
+    assert create(other)["session"]["device_id"] == other
+    close(operator, other)
+    open_again(operator, chosen)
+    with desk.hub.pool.connection() as connection:
+        decided = load.decide(connection, desk.wg, desk.hub.clock(), 30, pin=load.Pin(other))
+    assert isinstance(decided, Placement)
+    assert decided.device_id == chosen
+    # a closed device named by a new task is refused as well
+    task_id = new_id()
+    body = {"task_id": task_id, "wg_id": desk.wg, "events": desk.task_events(operator, task_id)}
+    refused = writer.post("/v1/tasks", json={**body, "placement": {"device_id": other}}, extensions={"contract": False})
+    assert (refused.status_code, refused.json()["detail"]["pointers"]) == (409, ["/placement/device_id"])
 
 
 def test_opening_a_device_places_the_waiting_sessions(watch: Watch) -> None:

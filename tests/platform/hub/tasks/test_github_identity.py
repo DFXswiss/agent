@@ -8,7 +8,9 @@ import secrets
 from typing import Any
 
 from agent_hub.crypto.ids import uuid7
+from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk
 
 
@@ -91,8 +93,9 @@ def test_another_persons_identity_and_an_outdated_device_are_refused(desk: Desk)
     assert desk.rows("SELECT count(*) FROM hub.task") == [(0,)]
 
 
-def test_a_task_takes_a_placement_and_an_identity_and_a_repeat_must_name_both(desk: Desk) -> None:
+def test_a_task_takes_a_placement_and_an_identity_and_a_repeat_must_name_both(desk: Desk, fleet: Fleet) -> None:
     writer, other = desk.scene.writer, desk.scene.other_device
+    grant_operator(desk, fleet, writer)  # only a platform operator names a device (rule E-78)
     _announce(desk, desk.scene.device, other)
     identity = _identity(desk, writer.id)
     task_id = new_id()

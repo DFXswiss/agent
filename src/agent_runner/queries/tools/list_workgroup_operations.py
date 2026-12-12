@@ -36,9 +36,11 @@ async def list_workgroup_operations(call: QueryCall) -> QueryOutcome:
         async with common.store(call.context) as (conn, _key):
             forks = await guest_features.current_guest(conn, call.session.vm_id, guest_features.FORKS)
             moves = await guest_features.current_guest(conn, call.session.vm_id, guest_features.MOVES)
-        # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`
-        for row in [] if forks and moves else rows:
-            row["error_code"] = guest_features.code_for(row["error_code"], forks=forks, moves=moves)
+            hosts = await guest_features.current_guest(conn, call.session.vm_id, guest_features.HOSTS)
+        # a guest before HOT-33 knows no `repo_read_only`, one without ADR-631 no `device_short`, one without
+        # HOST-BRIDGE no `host_offline`
+        for row in [] if forks and moves and hosts else rows:
+            row["error_code"] = guest_features.code_for(row["error_code"], forks=forks, moves=moves, hosts=hosts)
         count = len(rows)
         return common.ok(result, count, target_kind="workgroup", target_id=wg_id, read_wg_id=wg_id)
 

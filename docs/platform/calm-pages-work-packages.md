@@ -214,7 +214,7 @@ Routes: `/o/:org/members`, `/o/:org/workgroups`, `/o/:org/devices`, `/o/:org/git
   blocks with 19 lines about saved files of sessions, six of them reporting a failed attempt that was four days old;
   the notices name session IDs and backup details; each has a "switch now" button without saying what happens to
   running sessions; "Sitzung" and "Aufgaben" beside "Session" and "Tasks"; "ß" in two words.
-- **Target:** one row per workgroup (name, access, devices, default device, archived), ten with "Show all {n}"; the
+- **Target:** one row per workgroup (name, access, devices, where tasks run, archived), ten with "Show all {n}"; the
   version change as one sentence per workgroup with its control and, next to it, what it does to running sessions;
   the per-session lines and failed attempts behind a disclosure, session IDs behind the copy control; "Archive" in
   the separated group.

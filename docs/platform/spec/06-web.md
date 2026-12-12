@@ -16,7 +16,8 @@ plaintext of confidential content to the hub.
 2. **Rights in the UI mirror the hub.** Controls that the user's verified rights do not allow are not rendered
    (not just disabled); the hub enforces again (`03-api.md` §3).
 3. **Push is a hint, pull is the truth.** Every live frame can be lost; the client repairs gaps by pulling with its
-   cursors (`03-api.md` §5).
+   cursors (`03-api.md` §5). The tabs of one browser profile share one live stream per user and query (§12.5): only
+   its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
 4. **Mobile first.** Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.** A countdown with real status is shown instead (§4).
 
@@ -452,7 +453,7 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   the chosen tile is named with its number (the hub's count of that organization) as a link to the same tile there.
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations. The navigation entry Home (sidebar,
-  navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
+  icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
@@ -784,8 +785,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
-  ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
-  nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
+  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -859,15 +860,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   (e.g. "Summarize the current state of …"), "GitHub pull request: …" (if GitHub is not connected the chip first
   offers "Connect GitHub", §8.1), "Explain this repository: …", "Write a short plan for …".
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
-- **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
-  workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
-  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
-  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
-  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
-  is kept as well: on a closed device the task waits as offline instead of the `409`.
+- **No device choice** (rules E-78 and E-79, ADR-075 §6 as changed): a customer orders compute, never a device. The
+  composer shows no device or VM and sends no `placement`; the platform chooses. Only a platform operator places a
+  single task by hand, with the agent tool.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
@@ -928,10 +923,10 @@ workgroup uploads nothing again and re-sends the identical prompt.
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
   organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
-  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  has been notified"). A task that still waits for a device chosen before rule E-78 (`placement_full`, `placement_offline`, no longer given) says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
-  device is back or another suitable device can take it over"); "Choose automatically" only while the task is
-  pinned to the failed device.
+  device is back or another suitable device can take it over"); no action: it moves by itself, also when a
+  device was chosen for it (rule E-78 point 6).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -980,7 +975,7 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 ### 5.1a Task overview (`/o/:org/tasks`, KOR-32)
 
-Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
+Navigation entry "Tasks" directly below Home (sidebar, icon rail, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it).
 
@@ -1282,7 +1277,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
@@ -1290,8 +1285,8 @@ The Sessions tab marks a session `stopped` with `device_failed` "Cancelled becau
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
 
-**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`
-and writes the row at its end, also for a session released before the gate went off).
+**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
+or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
 `GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
@@ -2173,7 +2168,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
-  the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read
+  the hub did not send with "status unknown") except one whose hub row carries `retired` (ADR-1006: in no list, count
+  or choice; its admins see the owed removal instead). The presence poll (every 15 s while visible) and a log change read
   the loaded pages again (one request per page) and re-render only rows whose presence changed.
 - **Add org device** (admin): choose workgroups → code + instructions block:
   `agent-runner enroll --hub <origin> --code <code>` (copy button), expiry 24 h default; the device appears live when
@@ -2190,16 +2186,23 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
-- **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
-  longer a candidate reads "Automatic", one whose VM is gone the device alone).
+- **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
+  E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
+  (ADR-112), and saving sends no device, which clears a default stored before.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
+- **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
+  row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
+  device, assignment). For an admin, a notice above the list names each retired **org** device that is still a member:
+  its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
+  reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
+  batch. A retired platform device is only left out (the root's decertification takes it out of the log, and the
+  rotation job unassigns it). Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
   host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
-  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
@@ -2261,6 +2264,19 @@ all still shown, in these places:
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
   (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
+- **Retire a device** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); only while `features` of
+  `GET /v1/config` has `device_retirement` on, and only for a user whose verified platform log grants the role
+  `operator`): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
+  from every harmless control (§12.3c C13); not on the landing page or the full list. For an online device it is
+  disabled with the sentence that only an offline device can be retired. Its confirmation dialog says in words that the
+  device leaves every list, that its sessions end, that it can never connect again under this identity, that nothing is
+  deleted, and what stays owed for its kind; it asks for the reason (one line of 1-200 characters, the hub's rule) and a
+  confirmation box ("I understand that this cannot be undone"), and only both enable "Retire for good". The request is
+  `POST /v1/platform/devices/{device}/retire` with `confirm` = the ID of the device the page shows. After it the page
+  goes to `/platform/fleet` with a notice that names the hub's `owed`: for a platform device that the platform root
+  must still decertify it (the command in a copyable code block next to that sentence, C11), for an org device that an
+  admin of its organization must still remove it. A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
+  `400`), its code a detail on request. A retired device is in none of the three pages (the hub lists it no more).
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID. A failed read is a sentence; its code is a detail
@@ -2897,11 +2913,17 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
   Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
-  header account entry. From `md` to `lg` the main navigation is a white row with icons. From `lg` it is a 240 px
-  full-height white sidebar with a 64 px brand row, 20 px icons, the top level and then the active org's workgroups;
-  the content column has its own exactly 64 px white header with the discovered header items right-aligned and its
-  bottom border directly below the action bar. Notices never sit in that bar: they take a full-width row below it,
-  across the shell below `lg` and across the content column from `lg`. Below `sm`, every header action stays reachable
+  header account entry. From `md` to `lg` the main navigation is a 72 px full-height white icon rail at the left, below
+  the header, that never wraps: one column with one entry per row, each its 20 px icon centred in a target of at least
+  44 × 44 px, the label as the link's accessible name, exactly (visually hidden), and as its tooltip (`title`, as the
+  account entry of the header), a badge as its count on the icon's top-right corner (the number hidden from screen
+  readers, a phrase such as "3 new" the link's description), the current item marked (`aria-current="page"`);
+  the workgroups are left out there. The content column (notices, banners, the sub-navigation of a category and the
+  screen) stands next to the rail. From `lg` the same column is a 240 px full-height white sidebar with a 64 px brand
+  row, 20 px icons with their labels, the top level and then the active org's workgroups; the content column has its
+  own exactly 64 px white header with the discovered header items right-aligned and its bottom border directly below
+  the action bar. Notices never sit in that bar: they take a full-width row below it, across the shell below `md` and
+  across the content column from `md`. Below `sm`, every header action stays reachable
   as a 44 px icon control; its full accessible name remains, while textual labels are hidden to keep the bar bounded.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -3186,9 +3208,37 @@ the protocols (`04-crypto.md` §1) are unchanged.
 
 ### 12.5 Connectivity
 
-Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Offline** (`navigator.onLine`
-false). Writes are not queued offline: send buttons show "Offline" and retries re-use the same IDs (idempotent,
-`03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Too many open windows or
+devices – the live connection waits for a free place (n s left)** (the hub refused the stream request itself with
+`429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
+again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
+`Retry-After`, else the backoff), **Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
+the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+
+One live stream per browser profile (`core/net/shared.ts`): the tabs of a browser profile share one `GET /v1/stream`
+per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
+is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
+heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
+frames. Like a stream of the hub, a relayed stream begins with `hello`: a tab that joins reads no frame before its
+`hello` (frames relayed meanwhile are pulled or reloaded on it; heartbeats and the leader's wait reach it), and gets
+a replay of the leader's newest `hello`: its heads raised by every `event` frame relayed
+since, its `hub_time` moved forward by the time since the leader got it (the joining tab's hub clock offset is the
+leader's). In every tab, a `hello` head below a cursor moves the cursor back only when the hub's own head, read with
+a pull from that cursor, is below it too (a restored hub): a relayed or replayed `hello` can be older than a cursor
+that came from a pull to the hub head (seqs never sent as frames, frames dropped before a `resync`, or another tab's
+pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and
+loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
+reconnect with its time and its kind: a refused stream request, or any other failure), so all tabs show the same
+banner. A channel that stops for good (an expired or revoked session key, a forbidden or unknown org) gives the
+stream up instead of passing its error on: a leader releases the lock, a follower leaves its queue, and the next tab
+streams with its own session key - tabs can hold different keys - and meets its own refusal and renewal prompt if its
+key is no better. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or
+is frozen, the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
+wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over, and
+it passes that wait on: every tab, also one that joins meanwhile, shows "Too many open windows or devices" with the
+remaining time and connects when it is over. A frozen tab asks
+for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
+next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 
 ### 12.6 Error pages
 

@@ -6,7 +6,9 @@ of [ADR-863](863-heavy-suites-only-by-manual-start.md) (the light checks and the
 of [ADR-692](692-pull-request-ci-of-this-repository-after-review-1.md) (a held run that fails on a runner while it waits),
 and amends [ADR-655](655-full-suite-after-review-1.md) (the CI controller holds the light checks of a head for its Review 1
 comment again, like the heavy ones)
-where they conflict with it; everything else of them stays
+where they conflict with it; everything else of them stays. Amended by [ADR-957](957-fewer-ci-runs-per-head.md) (section
+1 points 1, 3 and 4: the release pull requests take the light results of their head's push run, the guard follows only
+the runs it reads, one canceller run per push)
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
@@ -55,24 +57,21 @@ comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part o
 and the pull request through the API, check out no code of it and build or test nothing.
 
 1. **Light workflows** (`platform-static.yml` job `static`, `platform-pr-check.yml` job `check`) have no
-   `pull_request` trigger for ordinary pull requests and no `labeled` trigger. Their triggers: `workflow_dispatch` with
-   the inputs `pr` and `head` (required), `push` to exactly develop, staging and main, and `pull_request` only into
-   `staging` and `main` (types `opened, synchronize, reopened`) for the release pull requests. The job condition is
-   exactly
+   `pull_request` trigger at all and no `labeled` trigger. Their triggers: `workflow_dispatch` with the inputs `pr` and
+   `head` (required) and `push` to exactly develop, staging and main. A release pull request takes the result of the
+   push run of its head's commit, the tip of `develop` or `staging` ([ADR-957](957-fewer-ci-runs-per-head.md)). The job
+   condition is exactly
 
    ```yaml
    if: >-
      (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
      github.ref == 'refs/heads/main')) ||
-     (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-     ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
-     (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
      github.event_name == 'workflow_dispatch'
    ```
 
    and a first step, before the checkout, that fails a dispatch whose `inputs.head != github.sha`. A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race. The first step's failure cannot be bypassed: it has exactly the keys `name`, `if`, `env` and `run`, the light jobs carry no `continue-on-error`, the light workflows and jobs carry no `defaults` (no default `shell` or `working-directory`) and exactly the pinned `env`, and the `if:` of a later step either names no status function (GitHub's implicit `success() &&` then holds) or is exactly `success()` or a top-level conjunction starting with `success() &&` (function names compared without case, one `${{ }}` unwrapped only when it is exactly the whole value, nothing trimmed); a condition that then still contains `${{` or `}}` anywhere, also inside a string or because a space or a block scalar's newline stands before or after the template, is refused, since GitHub splits such a template into `format(...)` and drops the implicit `success() &&`, a condition with unbalanced parentheses is refused, and so is every other condition, whatever the event. Nothing around the first step may neutralise it either: the light workflows have no `defaults` at the workflow or job level (a default shell such as `true {0}` would replace bash, a default `working-directory` would move or fail it before its `run`), and their workflow- and job-level `env` is exactly a pinned map, today empty (`BASH_ENV`, `ENV`, `SHELLOPTS`, `BASHOPTS`, `BASH_FUNC_*` or `PATH` would change what its bash runs). No action may run before it either: an action's `pre` hook (`runs.pre` of a JavaScript action, `pre-entrypoint` of a container action) runs before the first step and could write `BASH_ENV` or `PATH` through `$GITHUB_ENV` and `$GITHUB_PATH` or start a container, so each light job may use only the actions it uses today, pinned by exact name and commit (`actions/checkout` in both, `actions/setup-python` in `platform-static`; neither has a `pre` hook), and every other `uses:` - another action or ref, a local `./` action, a `docker://` image or a called workflow - is refused. The first step is compared whole, its `run` text included, so no line may be added, removed or changed (an early `exit 0` on GitHub or a replaced `exit 1` would make it green), and each light job runs on exactly `runs-on: ubuntu-latest` (no self-hosted runner, label list, group or expression).
 
-   GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `pull_request` run passes only for `develop` -> `staging` or `staging` -> `main` of this repository, a `push` run only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; any other fails. The guard's `head_branch` check compares without case as well (its job only reads the pull request). Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other. A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job conditions of `a38 pr event` and the light workflows, which GitHub compares without case, but their first steps compare in bash, with case, and fail before anything else, and `release source branch` fails it in its first step as well; the guard's `workflow_run` branch takes a `pull_request` run only when it ended `success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed `pull_request` run of a real release pull request reaches the guard through its schedule instead.
+   GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers). The guard's `head_branch` check compares without case as well (its job only reads the pull request). Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other. A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well; the guard's `workflow_run` branch takes a release head's run only when it ended `success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed `pull_request` run of a real release pull request reaches the guard through its schedule instead.
    Two limits hold for every claim of this rule. First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs. Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`, so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
 
    The concurrency group of each light workflow is `<workflow name>-${{ github.ref }}` with `cancel-in-progress:
@@ -92,15 +91,19 @@ and the pull request through the API, check out no code of it and build or test 
    The gate has
    no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
    head dispatch twice, and the light group keeps the newer run.
-3. **Cancel on a new commit without a runner.** `ci-cancel-<file>.yml`, one per light workflow and per heavy suite
-   (`test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml`, which a person may start on a
-   branch), runs on a push - a light workflow's canceller on every branch but develop, staging and main, a heavy
-   suite's on every branch - and on the close of a pull request from a branch of this repository other than those three (keyed by its head branch; the close of a release, fork or other pull request whose head is develop, staging
-   or main is keyed by its own `refs/pull/<n>/merge`, built from its number, since `github.ref` of a pull request
-   closed by its merge is its base branch), with exactly the
-   target's group on that branch and `cancel-in-progress: true`; its one job is skipped by `if: false` and is named `cancel older runs (<target>)`, never a
-   required check name. A workflow run enters its concurrency group when it is queued, before its jobs are decided, so
-   it cancels the older commit's running or waiting run at once and takes no runner itself. A concurrency group holds one running and one pending run: a newly queued run of the group
+3. **Cancel on a new commit without a runner.** `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
+   per push instead of one per target) runs on a push to every branch and on the close of a pull request. It has one
+   job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
+   `platform-web-e2e.yml`, which a person may start on a branch), each with exactly the target's group on that branch
+   as its job-level group and `cancel-in-progress: true`, keyed by the pushed ref or, for a close, by the head branch of
+   a pull request from a branch of this repository other than develop, staging and main (the close of a release, fork
+   or other pull request whose head is develop, staging or main is keyed by its own `refs/pull/<n>/merge`, built from its
+   number, since `github.ref` of a pull request closed by its merge is its base branch); a light workflow's job gives a
+   push to develop, staging or main a group of its own (`<name>-none-<run id>`). Each job is named `cancel older runs
+   (<target>)`, never a required check name, and only calls `ci-cancel-nothing.yml`, whose one job is skipped by
+   `if: false`. A job-level group shares its names with the workflow-level groups of the targets, and a job enters it
+   when it is queued, so it cancels the older commit's running or waiting run at once; a job that calls a workflow runs
+   on no runner itself, so the canceller takes no runner. A concurrency group holds one running and one pending run: a newly queued run of the group
    replaces the pending one, and `cancel-in-progress: false` protects only the run in progress. So in the groups with
    `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run
    replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`,
@@ -112,9 +115,10 @@ and the pull request through the API, check out no code of it and build or test 
    or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped): in a push it skips that push's cancellers, so the runs
    of the older commit go on, and in the head commit of a pull request it also skips the pull request's
    `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing. Such
-   markers must not be used on a branch of this repository. A heavy suite's canceller also runs on a push to develop, staging or
-   main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's
-   canceller leaves these three branches alone, because their push runs are the light checks themselves. On a release
+   markers must not be used on a branch of this repository. A heavy suite's canceller job also cancels on a push to
+   develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a
+   light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`),
+   because their push runs are the light checks themselves. On a release
    pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or
    `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the
    pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once,
@@ -123,18 +127,22 @@ and the pull request through the API, check out no code of it and build or test 
    request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until
    they end or a person cancels them (`gh run cancel <run id>`). For the same reason a newer commit of `develop` or
    `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins
-   the groups of `platform-static`, `platform-pr-check`, `a38 pr event` and `release source branch`, the older run goes
-   on to its end, and its check runs stay on the older head. No workflow closes this gap: a canceller on the push of
-   `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could
-   cancel that newer run instead. A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files. The gate dispatches nothing for such a branch.
+   the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay
+   on the older head. No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new
+   `pull_request` run of a release pull request without a conflict and could cancel that newer run instead. The light
+   checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs
+   them and cancels the older push run, with or without a merge conflict. A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files. The gate dispatches nothing for such a branch.
 4. **Control workflows.** `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository). `dfx pr guard` runs its job on `issue_comment` only for a
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) or by the allowlisted platform App `dfx-agent[bot]` (no
    write-access check here: the guard counts reviews by user ID); on `workflow_run` of `a38 pr event`,
-   `platform-pr-check` and `platform-static` only for a successful run of event `pull_request` whose head is `develop`
-   or `staging` of this repository (a release pull request's; a `pull_request` run that did not end `success` starts no
-   guard job, and a failed release run reaches the guard through its schedule) or for a completed run of event
-   `workflow_dispatch` (the light runs after Review 1), never for a cancelled or skipped run or a push run; a completed `pull_request` run of a fork or of any
+   `platform-pr-check` and `platform-static` (no run at all for a completed run of `main`, `branches-ignore`, ADR-957; a back-merge pull request from `main` is
+   reconciled by its comments and the schedule)
+   only for a successful run of event `pull_request` or `push` whose head is `develop` or `staging` of this repository (a
+   release head's: the signal of a release pull request or the light push run that is its light check; a release
+   head's run that did not end `success` starts no guard job, and a failed release run reaches the guard through its
+   schedule) or for a completed run of event `workflow_dispatch` (the light runs after Review 1), never for a cancelled
+   or skipped run or a push run of another branch; a completed `pull_request` run of a fork or of any
    other head starts no guard job; its schedule and a manual run stay. Every other event gets a skipped job in a group of its own.
    The guard's pinned action needs no new revision: it resolves the open pull request of a completed run by its head
    repository, branch and SHA (`_reconcile_workflow_run`), which also finds the pull request of a dispatched run.
@@ -142,12 +150,12 @@ and the pull request through the API, check out no code of it and build or test 
 
 | Workflow | Before | Now | Reason |
 | --- | --- | --- | --- |
-| `platform-static.yml` | light; every pull request (no draft or `ci`), push, dispatch | light; dispatch by the gate with `head`, push to develop/staging/main, release pull request | point 1 |
+| `platform-static.yml` | light; every pull request (no draft or `ci`), push, dispatch | light; dispatch by the gate with `head`, push to develop/staging/main, whose result is the release pull request's (ADR-957) | point 1 |
 | `platform-pr-check.yml` | as `platform-static`, every base | as `platform-static` | point 1; still the required workflow of `.github/pr-guard.json` |
 | `ci-after-review-1.yml` | - | gate on a trusted first-review comment, or by hand | point 2 |
-| `ci-cancel-*.yml` (6) | - | push of a feature branch (heavy suites: of every branch) and close of a pull request, job skipped | point 3 |
+| `ci-cancel.yml`, `ci-cancel-nothing.yml` | - | one run on every push and close of a pull request, one job per target in its group, the called job skipped (ADR-957; six workflows before) | point 3 |
 | `a38-pr-event.yml` | every pull request event | release pull requests only | point 4 |
-| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or the platform App; successful release runs and completed dispatched light runs; schedule; by hand | point 4 |
+| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or the platform App; successful release head runs (signal, light push of develop/staging) and completed dispatched light runs, never a run of main; schedule; by hand | point 4 |
 | `platform-release-source.yml` | every pull request into staging or main | unchanged | deviation 1 |
 | `auto-release-pr.yaml` | push to develop/staging, by hand | unchanged | no pull request event |
 | `test.yml`, `platform-runner.yml`, `platform-web.yml`, `platform-web-e2e.yml` | by hand | by hand; a newer commit of the branch cancels them | point 3 |
@@ -172,10 +180,10 @@ and the pull request through the API, check out no code of it and build or test 
 `tests/platform/test_ci_start_rule.py` enforces this: it fails when a workflow can take a runner on a pull request
 event (`pull_request*`, a review, `issue_comment`, `workflow_run`) or on the push of a feature branch without the gate;
 it pins the gate's condition, triggers and permissions and its whole step (the script by the SHA-256 of its exact text), the light condition and
-inputs, the cancellers' groups (equal to their targets'), their skipped jobs and names, the guard's condition and the
+inputs, the canceller's groups (equal to their targets'), its jobs that only call the skipped job, their names, the guard's condition and the
 control workflows' triggers and jobs, and runs the gate's script with a fake `gh` (valid comment, older head, defects,
 author association, second review, draft with and without `ci`, fork, closed, paths, manual run). Every rule has a
-mutation of the committed workflows that it catches (`BREACHES`). The stable control workflow files - the gate, the six cancellers, the guard, `a38 pr event`, `release source branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text (`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their structural checks.
+mutation of the committed workflows that it catches (`BREACHES`). The stable control workflow files - the gate, the canceller and the workflow it calls, the guard, `a38 pr event`, `release source branch` and the two consumer examples - are pinned whole by the SHA-256 of their normalised text (`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows keep their structural checks.
 
 ### 2. The platform CI controller
 

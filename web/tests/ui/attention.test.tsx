@@ -656,28 +656,24 @@ describe('situation view', () => {
     expect(await sent(t, F)).toEqual(['Build it']);
   });
 
-  it('names a failed computer and offers the automatic choice only for a task pinned to it (KOR-58)', async () => {
+  it('names a failed computer and offers nothing, also for a task with a chosen computer (KOR-58, E-78)', async () => {
     const placement = { device_id: DEVICE, vm_id: null };
     const failed = { category: 'blocked', reason: 'device_failed', ref_id: null, ref_kind: null };
     const t = await world((w) => ({
-      // the hub offers "Choose automatically" only on the pinned task's record (`next_action`)
-      'situation:stuck': [item(w, E, { ...failed, next_action: 'automatic' }, { placement }), item(w, F, failed)],
+      // the hub offers no next step for `device_failed` (`next_action` null): the task moves by itself
+      'situation:stuck': [item(w, E, failed, { placement }), item(w, F, failed)],
     }));
-    t.client.on(`PUT /v1/tasks/${E}/placement`, () => ({ task: taskRow(t, { task_id: E, main_session_id: null }) }));
     mount(t, `/o/${t.org}?show=stuck`);
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(2));
-    for (const task of [E, F])
+    for (const task of [E, F]) {
       expect(within(entry(task)).getByTestId('attention.item.reason')).toHaveTextContent(
         'Interrupted – the computer failed',
       );
-    // an unpinned task continues on another computer or there by itself: nothing to do
-    expect(detailToggle(F)).toHaveTextContent(/^Details$/);
-    expect(within(opened(F)).queryByTestId('attention.actions')).toBeNull();
-    expect(detailToggle(E)).toHaveTextContent(/^Next step$/);
-    expect(within(opened(E)).getByTestId('attention.automatic.hint')).toHaveTextContent('tied to the failed computer');
-    fireEvent.click(within(entry(E)).getByTestId('attention.automatic'));
-    await waitFor(() => expect(t.client.of(`PUT /v1/tasks/${E}/placement`)).toHaveLength(1));
-    expect(t.client.of(`PUT /v1/tasks/${E}/placement`)[0]!.body).toEqual({ device_id: null, vm_id: null });
+      // nothing to do for either: the detail holds no next step, so its control reads "Details"
+      expect(detailToggle(task)).toHaveTextContent(/^Details$/);
+      expect(within(opened(task)).queryByTestId('attention.actions')).toBeNull();
+    }
+    expect(t.client.of(`PUT /v1/tasks/${E}/placement`)).toHaveLength(0);
   });
 
   it('tells a member who cannot assign a computer who can, and shows read-only users no controls', async () => {
