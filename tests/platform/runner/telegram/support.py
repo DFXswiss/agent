@@ -575,8 +575,9 @@ class Rig:
                 created_at=created or datetime(2026, 11, 25, tzinfo=UTC),
             )
             await records.update(conn, sid, state=state, vm_id=VM)
-            if claimed:
+            if claimed:  # registered and handed over, as `orchestrator.work.handover` leaves a claimed one
                 await orchestrator_store.register(conn, sid, pairing_of(sid), datetime(2026, 11, 25, tzinfo=UTC))
+                await orchestrator_store.handed_over(conn, sid, datetime(2026, 11, 25, tzinfo=UTC))
             found = await profiles._section(conn)
             listed = dict(found["sessions"]) if found is not None else {}
             listed[sid] = profile

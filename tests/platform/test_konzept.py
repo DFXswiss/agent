@@ -30,7 +30,9 @@ ADRS = DOCS / "adr"
 LAST_SHORT_VERSION_ADR = 56
 # SHA-256 of part A without its anchors (KONZEPT.md part D rule 4: part A stays the client's wording). A change of
 # part A is deliberate only: the new digest is set here in the same commit, and the commit says why.
-PART_A_SHA256 = "df479f1ddc30cc2139b48df49259ecdbd15d2476e4f0e009ddd81a2b32d8a774"
+# 2026-12-11: the client had the private server repository in §7 point 3 and §14 point 3 reworded neutrally (part D,
+# "Kürzungen").
+PART_A_SHA256 = "668c0917225a600d5ef8dd50a0aa880b34e692620a17455d7bddad7841847aca"
 # Rule numbers given out before their entry in part B exists: the number is taken (implementation and requirement row
 # carry it), the entry waits for the owner's word. Such a number counts for the gapless numbering, must not appear as
 # a heading or anchor, and nothing may link to it (the link checks below find any `#e-NN` without an anchor). Remove

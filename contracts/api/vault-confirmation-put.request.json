@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-confirmation-put.request.json",
+  "title": "PUT /v1/vault/items/{id}/confirmations/{operation} request",
+  "description": "The user who switched the item's confirmation on confirms (allow true) or declines (allow false) one held telegram.send (ADR-904 stage S2b, decision 8); a repeat of the same decision changes nothing, another decision of a decided one or one that ran out is 409 conflict (reason decided or expired). Audited as vault.decision.",
+  "type": "object",
+  "properties": {
+    "allow": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "allow"
+  ],
+  "additionalProperties": false
+}
