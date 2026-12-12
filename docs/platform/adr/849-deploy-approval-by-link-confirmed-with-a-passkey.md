@@ -216,11 +216,11 @@ releasing to production belongs with merging). `target` names one of the owner's
 label (`^[a-z0-9][a-z0-9-]{0,62}$`, section 4). Exactly one of `request` (the `<id>` of a request in the mailbox, as
 the release automation writes it after a merge; `^[a-z0-9][a-z0-9-]{0,62}$`, otherwise `params_invalid`) and
 `commit_sha` (40 lower-case hex digits; the executor then writes a new request, below; only for a record whose
-`artifact` is `source`, section 4, otherwise `params_invalid`). `approver` optional, a user ID of a member who reads
-the session's workgroup (default: the person whose instruction started the turn); `note` optional, 1–500
-characters, shown on the page as the session's words. Dedupe fields: target, request or commit_sha, approver; window
-24 h. As
-[ADR-012](012-operations-contracts-and-idempotency.md) says, the `succeeded` request holds its slot for the whole
+`artifact` is `source`, section 4, otherwise `params_invalid`). `approver` required, a user ID of a member who reads
+the session's workgroup (missing: `params_invalid` naming the field; there is no default, because who started the
+turn plays no part, below); `note` optional, 1–500 characters, shown on the page as the session's words. Dedupe
+fields: target, request or commit_sha, approver; window 24 h. As [ADR-012](012-operations-contracts-and-idempotency.md)
+says, the `succeeded` request holds its slot for the whole
 window, and a repetition is a `duplicate` that returns the original result, also after the request was decided. That
 result names the `request_id`, so the session reads the request's state from the continuation or the sealed
 `deploy.decision`. A new request for the same mailbox request and approver after a decline is possible only once the
@@ -229,11 +229,15 @@ are the normal case: each gets a request of their own.
 
 - **Access** (pre-check and again at execution, as ADR-110 §3 as amended by ADR-636): the session belongs to a task of
   the record's owner, the record verifies and opens in the central executor, its **sealed** release names the session's
-  workgroup and the owner has explicit `read` or `write` access to it now. Who started the turn plays no part
-  ([E-72](../KONZEPT.md#e-72)): a prompt of any writer of the task, a typed turn and a continuation of the platform use
-  the owner's released record alike; the person of the turn is named in the audit only. Main sessions only
-  (`rights_denied` for a subagent, as `human.approval`). The approver must have a registered approval passkey
-  (`not_found`, naming the settings step of section 5 and that the target's operators install its line).
+  workgroup and the owner has explicit `read` or `write` access to it now (`rights_denied` or `not_found` otherwise, as
+  ADR-110 §3 names them). Every read and write of GitHub and the mailbox uses the owner's GitHub identity, so it must
+  also open through `credentials.acting`: released to the session's workgroup and the owner still writing in it
+  (`_owner_writes`), with the refusals of ADR-636 §2 (`owner_left`, `not_released`), checked at the pre-check and again
+  at execution. Who started the turn plays no part ([E-72](../KONZEPT.md#e-72)): a prompt of any writer of the task, a
+  typed turn and a continuation of the platform use the owner's released record and identity alike; the person of the
+  turn is named in the audit only. Main sessions only (`rights_denied` for a subagent, as `human.approval`). The
+  approver must have a registered approval passkey (`not_found`, naming the settings step of section 5 and that the
+  target's operators install its line).
 - **Checks before anything is shown** (in this order, each with its text, E-05):
   1. The request: with `request`, the executor reads `requests/<environment>/<id>.txt` for the record's environment
      and parses it (above); missing is `not_found`. Its `repository`, `environment` and `target` must be those
@@ -266,8 +270,10 @@ are the normal case: each gets a request of their own.
   name exactly the operation's `commit_sha` and `artifact source`; anything else is `params_invalid` ("the request in
   the mailbox was changed") and nothing is written or stored. The gate needs two approvals of one text (T7), so a
   further approver of the same commit must sign the same request: the executor keeps the mailbox requests it wrote
-  (record, commit, `<id>`, `not-after`), and a `commit_sha` request for a record and commit with an unexpired request it
-  wrote reuses that request, with the same checks as a reused text, instead of writing another one.
+  (record, commit, `<id>`, `not-after`) in its own store, and a `commit_sha` request for a record and commit with an
+  unexpired request it wrote reuses that request, with the same checks as a reused text, instead of writing another
+  one. Requests for the same record and commit are serialized (a lock per record and commit in that store), so two
+  that run at once never write two mailbox requests.
 - **The request** is stored sealed under the workgroup key as an event of the task (`deploy.request`:
   `{request_id, operation_id, target, record_id, mailbox_request, text, namespace, commit_sha, deployed_sha, compare,
   status, blob_sha256, approver, note, expires}`), so the hub sees its metadata only
@@ -309,9 +315,10 @@ to the database check `platform_prompt_cause_check` (as `20261210102738_wait_wak
 receives the `deploy.decision` the hub accepted. The continuation keeps the acting user of the turn that requested the
 approval for the audit only (`triggered_by`, while `still_acting` keeps that person); the access of
 `deploy.approval_deliver` follows the task (the Access rule above), never that person. When the task owner no longer
-writes in the workgroup (`_owner_writes`), the owner's record may not be used, so no continuation is written and the
-task shows the decision. The prompt names only the request ID and the decision, and says what to do next:
-`deploy.approval_deliver` after an approval, nothing after a decline (the reason is in the sealed decision).
+writes in the workgroup (`_owner_writes`), the owner's GitHub identity no longer opens and the delivery could not write
+into the mailbox, so no continuation is written and the task shows the decision. The prompt names only the request ID
+and the decision, and says what to do next: `deploy.approval_deliver` after an approval, nothing after a decline (the
+reason is in the sealed decision).
 
 A continuation is no human prompt, so it does not end the turn bound of ADR-076 §2. The record leaves
 `needs_decision` through the amended rules of ADR-076 §2 alone: they keep it while the request is open, also across
@@ -540,8 +547,9 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    compare fails writes nothing into the mailbox; a retry after the write reuses the written request; a written request
    replaced in the mailbox by one for another commit is refused on the retry; a second approver asked with
    `commit_sha` for the same record and commit gets the same mailbox request, and with `request: <mailbox_request>`
-   as well; `commit_sha` for
-   a record whose artifact is not `source` refused), `tests/platform/runner/deployapproval/test_status.py`, a hub
+   as well; two such requests at once write one mailbox request; a missing `approver` refused; an owner who only
+   reads, or whose GitHub identity is not released to the workgroup, refused at the pre-check; `commit_sha` for a
+   record whose artifact is not `source` refused), `tests/platform/runner/deployapproval/test_status.py`, a hub
    test of the attention derivation next to the existing ones (an open request stays `needs_decision/approval` across a
    later human prompt and a subagent wake, and leaves it at decision and at expiry; with approver A's notice unread, a
    request to approver B notifies B, and B's notice detail names the reason `approval`);
