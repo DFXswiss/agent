@@ -6,8 +6,9 @@
 // workgroup created afterwards, and a member cannot point a workgroup at a device that is not assigned to it. In the
 // default workgroup (only the organization's device) the first task gets a VM and the second one runs in the same VM:
 // no fixed number of sessions per VM, the VM's measured free resources decide (ADR-075 addendum 2; waiting for room is
-// E2E-38's). Finally the run's platform device joins the default workgroup and the user chooses it in the composer:
-// the task runs there and the task view names device and VM. Runs on T1.
+// E2E-38's). Finally the run's platform device joins the default workgroup: the composer offers no device (rules
+// E-78 and E-79: a customer chooses no device), the task is placed by the platform and stores no choice, and the task
+// view names device and VM. Runs on T1.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
 import {
@@ -48,7 +49,7 @@ interface Placed {
   readonly state: string;
 }
 
-test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or on the device the user chose, a VM takes sessions while its resources last, and a missing device is a waiting state', async ({
+test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or where the platform places it, a VM takes sessions while its resources last, and a missing device is a waiting state', async ({
   page,
   e2e,
   orchestrator,
@@ -150,7 +151,8 @@ test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or
     );
     expect(local).toEqual([{ n: 1 }]);
 
-    // Chosen by the user: the run's platform device joins the default workgroup and is chosen in the composer.
+    // No choice by the user (rules E-78, E-79): the run's platform device joins the default workgroup; the composer
+    // offers no device and the platform places the task.
     await navigate(page, `/o/${org}/devices`);
     if (!(await user.log(org)).state.assigned(shared, wg)) {
       await page.getByTestId('devices.assign.open').click();
@@ -162,15 +164,16 @@ test('@E2E-57 @R-0.3 @R-3.3 @needs-vm a task runs on the only assigned device or
       await expect(page.getByTestId('devices.assign')).toHaveCount(0);
     }
     await home(page);
-    await page.getByTestId('home.device').selectOption(shared);
+    await expect(page.getByTestId('home.device')).toHaveCount(0);
     const chosen = await sendPrompt(page, 'E2E47-CHOSEN kz47-prompt-m5n6b7: hello');
     await expectAnswerInChat(page, 'Chosen device kz47-answer-n4p5q6.');
-    expect((await sessionOf(chosen)).device_id).toBe(shared);
-    const [placement] = await orchestrator.hubQuery<{ device: string }>(
+    const placed = (await sessionOf(chosen)).device_id;
+    expect([own, shared]).toContain(placed);
+    const [placement] = await orchestrator.hubQuery<{ device: string | null }>(
       `SELECT placement_device_id::text AS device FROM hub.task WHERE id = '${uuid(chosen)}'`,
     );
-    expect(placement).toEqual({ device: shared });
-    await expect(page.getByTestId('task.placement')).toHaveAttribute('data-device', shared, { timeout: 60_000 });
+    expect(placement).toEqual({ device: null });
+    await expect(page.getByTestId('task.placement')).toHaveAttribute('data-device', placed!, { timeout: 60_000 });
     await expectNoPlaintext(orchestrator, [
       'kz47-prompt-q1w2e3',
       'kz47-prompt-a5s6d7',

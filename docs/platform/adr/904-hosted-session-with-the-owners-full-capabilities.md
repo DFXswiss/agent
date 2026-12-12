@@ -194,6 +194,29 @@ that lists the row, or the question the row names); **no** – not possible, wit
   platform; the bridge is more, so E-32 gets a stated exception, opt-in per user. [ADR-484](484-cloud-task-window.md)
   ("genau nicht auf meinem gerät") stays true for the session: the session runs on the platform, the laptop only answers
   its operations while the owner lets it.
+- **Built in stage S4a (2026-12-12): the bridge core with `host.exec` and `host.file`.** The session's device asks the
+  hub (`POST /v1/device/host/request`) without the parameters; the hub decides every use (the owner's task, the
+  release of `PUT /v1/workgroups/{wg}/host`, decision 13 at the release and at each use, decision 5: an own device of
+  the private organization, the bridge connected) and holds the request for the bridge's long poll; the bridge reads
+  the parameters from the session's sealed `operation.params` event (verified as the session device's), asks the owner
+  (on by default) unless a standing permission of the task and category covers it, runs the operation and answers with
+  the result sealed under the workgroup key (an envelope in the event format, kind `host.answer`, signed by the
+  owner's agent), which only the session's device opens after it verified the author as the task owner's agent; a
+  refusal is a reason of a closed list, never a laptop text. The existing primitives sealed what they could: the hub
+  stores the envelope and content-free audit rows (`host.use`: type, outcome, duration), never a command, path or
+  output; the runner of the own device sees both in plaintext until P7, as decision 5 accepts. The stage adds the
+  operation error code `host_offline` and no new waiting code: a session waits only within its own `wait_seconds`, and
+  the owner's push notification while it waits (above) follows with stage S4b, together with `host.applescript` and
+  `host.browser.*` (rows 2g and 3b) and the menu bar switch. Specification: 03-api.md sections 4.1, 4.5, 6.1 and 9,
+  05-runner.md section 12.3f, 11-agent-access.md section 8.4; contracts: `contracts/changes/ADR-904.md`.
+  The laptop's gate also holds: the question shows the whole command, the size and an escaped start of standard input
+  or of a file's content (no control, invisible or blank character and no run of spaces hides a part); an operation runs
+  at most once (the IDs of verified requests are kept on the laptop for 20 minutes, never evicted while young) and only while its `operation.params` event is at most 15 minutes old; a
+  standing permission counts only within 480 minutes of its grant; a switch off at the hub stops a running command and
+  stays off on the laptop. Residual, accepted with decision 5: `host.file` never touches the agent tool's state
+  directory, but a command the owner allows runs in the owner's account and can write the gate's settings
+  (`host.json`) like any file of the account - the gate protects the laptop against the hub and the platform, not
+  against a command the owner let run.
 
 ### 5. Who can read what
 

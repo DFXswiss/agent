@@ -73,7 +73,8 @@ load average.
   - The first heartbeat after the runner starts has no previous reading and carries no CPU figure; so does a heartbeat
     whose counters cannot be read or went backwards.
 - **RAM use** (`memory_use_pct`): `100 x (total - available) / total` of the host.
-  - macOS: used is active + wired + occupied by the compressor of `vm_stat` (`measured_used_mib`, the reading the
+  - macOS: used is active + wired + occupied by the compressor of `vm_stat` (amended by ADR-953 decision 1: anonymous
+    less purgeable + wired + compressor; stored values keep their formula) (`measured_used_mib`, the reading the
     admission and the device sample already use), total is `hw.memsize`; available is the rest.
   - Linux: `MemTotal` and `MemAvailable` of `/proc/meminfo`.
   - A reading that cannot be true (`plausible_used_mib`) or a failed probe: no RAM figure in that heartbeat. The
@@ -214,10 +215,12 @@ score:
 
 **An attempt after a failed start** (the same addendum): the platform's attempt of ADR-371 whose session failed to
 start avoids that session's device - it is left out of the devices points 1-9 found eligible while another of them
-remains (`core.choose(avoid=...)`) - and takes it again only when none remains.
+remains (`core.choose(avoid=...)`) - and takes it again only when none remains. A chosen device (below) on which
+the session failed to start is no preference for that attempt: it is avoided like any other device.
 
-**A chosen device** (`placement`, a pinned task): it is the only candidate, as today. It must be eligible like any
-other; its score is logged and decides nothing. With a chosen VM only that VM's room counts.
+**A chosen device** (`placement`, a pinned task): it is taken while it is eligible among all candidates (strain counts against it while another device is not strained); its score is logged
+and decides nothing. With a chosen VM only that VM's room counts. Otherwise the decision is made among all candidates
+as without a choice (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond).
 
 Points 5 to 7 and the chosen device are simplifications this ADR decides; each is listed under the open decisions.
 There are no further exceptions (point 8 is the owner's decision recorded in ADR-910, point 9 and the attempt after
@@ -225,7 +228,8 @@ a failed start are rule E-78 point 6 recorded in the addendum of 2026-12-11 of A
 
 **No candidate.** The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
 `keys_pending`, `capacity_exhausted`, `placement_full`, `no_device`, `platform_access_required`). One is added,
-section 6.
+section 6. (Changed by rule E-78 point 6, pull request #960: `placement_offline` and `placement_full` are no longer
+given, a chosen device being a preference; they stay known reasons of stored tasks.)
 
 ### 6. A device without a fresh score
 
@@ -616,7 +620,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
 1. **The formula.** The score is the larger of CPU use and RAM use (section 1). That is the orchestrator's reading of
    the two examples; the average of the two is the other reading that fits "beides 50 % ist 50 %".
 2. **What CPU use and RAM use are.** CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
-   use of the whole machine (on a Mac active + wired + compressed, without the file cache) - not the load average and
+   use of the whole machine (on a Mac active + wired + compressed, without the file cache - amended by ADR-953: `Pages
+   active` holds the recently used file cache, so the reading is anonymous less purgeable + wired + compressed) - not the load average and
    not the share of the VM budget (section 2). "Every 15 seconds" is read in its simplest sense: the device measures
    with its regular 15-second heartbeat only; a heartbeat sent early because a VM changed its state carries no
    measurement and the stored score stays.
@@ -626,8 +631,8 @@ statement (REVIEW.md, "A changed rule, an old text"):
 4. **Eligible means a yes or a no.** A device that is offline, unassigned, without keys, unpaid, without room for the
    VM or without a fresh score is no candidate, whatever its score; there is no last resort, and a session waits when
    no device is eligible (section 5).
-5. **A chosen device.** A device a person chose for a task is the only candidate and its score decides nothing
-   (section 5).
+5. **A chosen device.** A device an operator chose for a task is taken while it is eligible and its score decides
+   nothing; otherwise another device is chosen (section 5 (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond)).
 6. **The workgroup's running VM no longer counts.** A session goes to the device with the lowest score also when the
    workgroup already has a running VM elsewhere, so a new VM of 8 GiB starts there (section 4).
 7. **A refusal holds for one interval.** A device that refused a session for lack of room is no candidate for that

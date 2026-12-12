@@ -77,7 +77,7 @@
 - names: `agent_runner.vm.capacity:measured_used_mib`, `agent_runner.vm.capacity:plausible_used_mib`, `agent_runner.vm.capacity:HELD`, `agent_runner.vm.capacity:VM_STAT_HOLD_S`, `agent_runner.vm.capacity:VM_STAT_TIMEOUT_S`
 - kind: fallback, local-state, threshold
 - decides: that a failed or implausible `vm_stat` reading is replaced by the last reading for 120 s and then by the promised memory.
-- inputs: `vm_stat` result, in-memory last reading, clock.
+- inputs: `vm_stat` result (used = anonymous - purgeable + wired + compressor, what macOS counts as used; the file cache is free, ADR-953), in-memory last reading, clock.
 - hub knows today: nothing (it receives `vm_memory_used_mib` without a mark that it is not measured).
 - two devices differ: a device whose probe fails admits by promise only; the hub cannot tell it from a measured one.
 - verdict: moves

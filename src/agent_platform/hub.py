@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import threading
 import time
 from collections.abc import Callable
 from typing import Any
@@ -142,6 +143,7 @@ class AgentClient:
         *,
         on_revoked: Callable[[], None] = lambda: None,
     ) -> None:
+        self._made = (origin, agent_id, agent, hub_key)
         self._loop = asyncio.new_event_loop()
         self._client = HubClient(
             hub_url=origin,
@@ -151,8 +153,22 @@ class AgentClient:
             transport=relay.transport(),
         )
         self._on_revoked = on_revoked
+        self._revoked_lock = threading.Lock()
+        """Held around `on_revoked`; shared with every `twin`, so a client and its twins never run it at once."""
         self.wait_rate = True
         """Whether `call` waits out the key's limit (module docstring); `Account.rate_refusals` turns it off."""
+
+    def twin(self) -> AgentClient:
+        """A client of the same agent with an event loop and connections of its own, for another thread: one client
+        runs every request on its one loop (`run_until_complete`), so two threads must never share it - the second
+        would fail with `RuntimeError: This event loop is already running` (the laptop bridge's off watch, Review 1 of
+        #998 at b02d17f, defect 1). A revoked key runs the same `on_revoked` as this client (the revoked agent's state
+        and keys are deleted on this computer, ADR-082 section 9.14, also when only the twin's request learns of it -
+        Review 1 pass 2 of #998 at ad2eab0), under the lock this client shares with its twins, so the two never run it
+        at once; it deletes only while the revoked agent is still the one stored. The caller closes it."""
+        made = AgentClient(*self._made, on_revoked=self._on_revoked)
+        made._revoked_lock = self._revoked_lock
+        return made
 
     def close(self) -> None:
         """Close the client and its event loop (once; a second call does nothing); asynchronous generators still open
@@ -192,7 +208,8 @@ class AgentClient:
             return self._loop.run_until_complete(self._client.request(method, path, body))
         except HubRefusal as refusal:
             if refusal.code == "key_revoked":
-                self._on_revoked()
+                with self._revoked_lock:
+                    self._on_revoked()
                 raise PlatformError("agent_revoked") from None
             if refusal.code == "key_unknown":
                 raise PlatformError("not_paired", hub_error="key_unknown") from None
