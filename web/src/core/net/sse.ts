@@ -26,9 +26,10 @@
 // (HOT-05, KOR-35).
 // The `monitoring=1` flag (`metrics` frames, only while a monitoring screen is open) changes with `setMonitoring` the
 // same way: a running connection is reopened.
-// A refused stream (`429 rate_limited`: the user holds the most open streams the hub allows, 03-api.md section 5) waits
-// the hub's `Retry-After` (`STREAM_RETRY_FALLBACK_S` when missing) instead of the backoff, and the state keeps the code,
-// so the banner says why (06-web.md section 12.5). A `Handover` (the tab of the browser profile's shared stream changed,
+// A refused stream request (`429 rate_limited`: the user holds the most open streams the hub allows, 03-api.md section
+// 5) waits the hub's `Retry-After` (`STREAM_RETRY_FALLBACK_S` when missing) instead of the backoff, and the state's
+// error is `STREAM_LIMITED`, so the banner says why (06-web.md section 12.5); a `429` of a pull (the session key's
+// request limit) waits its `Retry-After` too but stays `rate_limited`, an ordinary "Reconnecting". A `Handover` (the tab of the browser profile's shared stream changed,
 // `core/net/shared.ts`) reconnects at once, without counting a failed attempt; `retryNow` ends a waiting backoff when
 // this tab becomes the leader, but never the wait of a refused stream (the hub's `Retry-After` holds for every tab).
 // A `hello` head below a cursor moves the cursor back only when the hub's own head (a pull from the cursor) is below it
@@ -199,16 +200,24 @@ export class Handover extends Error {
 }
 
 /**
- * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – the hub's `Retry-After` of a
- * `429 rate_limited` (default `STREAM_RETRY_FALLBACK_S`), or the leader's next attempt relayed to a follower tab
- * (`core/net/shared.ts`) – within 1 s … `STREAM_RETRY_MAX_S`, else the backoff.
+ * The state's `error` when the hub refused the stream request itself (`429 rate_limited` of `GET /v1/stream`: the
+ * user holds the most open streams the hub allows, 03-api.md section 5), also when a follower tab gets it from its
+ * leader (`core/net/shared.ts`). A `429` of a pull is the session key's request limit: it stays `rate_limited` and
+ * reconnects like any failure (06-web.md section 12.5). The banner, `retryNow` and `STREAM_RETRY_FALLBACK_S` go by
+ * this mark only. The hub answers a stream request over the session key's request limit with the same body
+ * (`429 rate_limited`), so that rare case counts as a refused stream too (its short `Retry-After` is honoured).
  */
-export function retryDelay(error: unknown, attempt: number, random: number): number {
-  if (!(error instanceof HubError) || (error.code !== 'rate_limited' && error.retryAfter === null)) {
-    return backoff(attempt, random);
-  }
-  const seconds = error.retryAfter ?? STREAM_RETRY_FALLBACK_S;
-  return Math.min(STREAM_RETRY_MAX_S, Math.max(1, seconds)) * 1000;
+export const STREAM_LIMITED = 'stream_limited';
+
+/**
+ * Delay before reconnect attempt `attempt` after `error`: the seconds the error names – a `Retry-After` of the hub, or
+ * the leader's next attempt relayed to a follower tab (`core/net/shared.ts`) – within 1 s … `STREAM_RETRY_MAX_S`;
+ * without them `STREAM_RETRY_FALLBACK_S` for a refused stream (`streamLimited`), else the backoff.
+ */
+export function retryDelay(error: unknown, attempt: number, random: number, streamLimited = false): number {
+  const seconds = error instanceof HubError ? error.retryAfter : null;
+  if (seconds !== null) return Math.min(STREAM_RETRY_MAX_S, Math.max(1, seconds)) * 1000;
+  return streamLimited ? STREAM_RETRY_FALLBACK_S * 1000 : backoff(attempt, random);
 }
 
 /** Delay before reconnect attempt `attempt` (1-based): doubling from 1 s, ±20 % jitter, within 1 s … 30 s. */
@@ -349,11 +358,11 @@ export class LiveChannel {
   }
 
   /**
-   * Ends a waiting backoff and connects at once (this tab became the leader of the shared stream). A wait after
-   * `429 rate_limited` is kept: the hub refused the stream and named its time, whichever tab asks next.
+   * Ends a waiting backoff and connects at once (this tab became the leader of the shared stream). The wait of a
+   * refused stream (`STREAM_LIMITED`) is kept: the hub named its time, whichever tab asks next.
    */
   retryNow(): void {
-    if (this.#retry === null || this.#state.error === 'rate_limited') return;
+    if (this.#retry === null || this.#state.error === STREAM_LIMITED) return;
     this.#open();
   }
 
@@ -403,8 +412,15 @@ export class LiveChannel {
   }
 
   async #run(generation: number, abort: AbortController): Promise<void> {
+    let response: Response;
     try {
-      const response = await this.#options.client.stream(this.#target(), abort.signal);
+      response = await this.#options.client.stream(this.#target(), abort.signal);
+    } catch (error) {
+      // the refusal of the stream request itself (its `429` is the bound of open streams, `STREAM_LIMITED`)
+      this.#failed(generation, error, true);
+      return;
+    }
+    try {
       await this.#read(response, generation, abort);
       throw new HubError('unavailable', 0);
     } catch (error) {
@@ -412,13 +428,17 @@ export class LiveChannel {
     }
   }
 
-  #failed(generation: number, error: unknown): void {
+  #failed(generation: number, error: unknown, opening = false): void {
     if (generation !== this.#generation) return;
     if (error instanceof Handover) {
       this.#open();
       return;
     }
     const code = error instanceof HubError ? error.code : 'unavailable';
+    // only a `429` of the stream request itself is the bound of open streams; one of a pull is the session key's
+    // request limit (`STREAM_LIMITED`); a follower tab gets the mark from its leader as its code (with the leader's
+    // time as `retryAfter`)
+    const limited = opening && code === 'rate_limited';
     const list = this.#browsers;
     if (code === 'not_found' && list.length > 0 && this.#state.status === 'connecting') {
       // the newest watched session is the likely cause (the others were watched before): drop it and try again; if the
@@ -435,12 +455,17 @@ export class LiveChannel {
     }
     this.#close();
     const attempt = this.#state.attempt + 1;
-    const delay = retryDelay(error, attempt, this.#random());
+    const delay = retryDelay(error, attempt, this.#random(), limited);
     this.#retry = this.#timers.setTimeout(() => {
       this.#retry = null;
       this.#open();
     }, delay);
-    this.#set({ status: 'reconnecting', retryAt: this.#now() + delay, attempt, error: code });
+    this.#set({
+      status: 'reconnecting',
+      retryAt: this.#now() + delay,
+      attempt,
+      error: limited ? STREAM_LIMITED : code,
+    });
   }
 
   #armHeartbeat(abort: AbortController): void {

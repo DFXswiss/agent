@@ -301,7 +301,12 @@ describe('layout', () => {
     expect(screen.getByTestId('shell.connection.reconnecting')).toHaveTextContent('(2 s)');
     // the hub refused the stream: the banner says why and counts down to the next attempt
     act(() =>
-      setLiveState(store, { status: 'reconnecting', retryAt: Date.now() + 15_000, attempt: 1, error: 'rate_limited' }),
+      setLiveState(store, {
+        status: 'reconnecting',
+        retryAt: Date.now() + 15_000,
+        attempt: 1,
+        error: 'stream_limited',
+      }),
     );
     expect(screen.queryByTestId('shell.connection.reconnecting')).toBeNull();
     expect(screen.getByTestId('shell.connection.limited')).toHaveTextContent(

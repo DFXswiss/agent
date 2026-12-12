@@ -3071,9 +3071,10 @@ the protocols (`04-crypto.md` §1) are unchanged.
 ### 12.5 Connectivity
 
 Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Too many open windows or
-devices – the live connection waits for a free place (n s left)** (the hub refused the stream with `429 rate_limited`:
-the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects again by itself),
-**Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
+devices – the live connection waits for a free place (n s left)** (the hub refused the stream request itself with
+`429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
+again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
+`Retry-After`, else the backoff), **Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
 the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
 
 One live stream per browser profile (`core/net/shared.ts`): the tabs of a browser profile share one `GET /v1/stream`
@@ -3085,12 +3086,12 @@ since, its `hub_time` moved forward by the time since the leader got it (the joi
 leader's). In every tab, a `hello` head below a cursor moves the cursor back only when the hub's own head, read with
 a pull from that cursor, is below it too (a restored hub): a relayed or replayed `hello` can be older than a cursor
 that came from a pull to the hub head (seqs never sent as frames, frames dropped before a `resync`, or another tab's
-pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and loads its own data
-from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to reconnect with its
-time, the refusal `rate_limited` included), so all tabs show the same banner. When the leader's channel stops
-(sign-out, org switch, another query), its page unloads, crashes or is frozen, the lock goes to the next tab, which
-reconnects at once as the leader, also when it was waiting to reconnect; only the wait after a refused stream
-(`429 rate_limited`) is kept, so the new leader asks the hub again when its `Retry-After` is over. A frozen tab asks
+pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and
+loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
+reconnect with its time and its kind: a refused stream request, or any other failure), so all tabs show the same
+banner. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or is frozen,
+the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
+wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over. A frozen tab asks
 for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
 next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 

@@ -3,7 +3,7 @@
 import { describe, expect, it } from 'vitest';
 import { announcesChange, connectLive, SAVE_INTERVAL_MS } from '../../../src/core/net/live';
 import type { CursorMap } from '../../../src/core/net/cursors';
-import type { StoredEvent } from '../../../src/core/net/sse';
+import { STREAM_LIMITED, type StoredEvent } from '../../../src/core/net/sse';
 import { createStore } from '../../../src/core/store';
 import { setLog } from '../../../src/core/store/slices/orgs';
 import type { VerifiedLog } from '../../../src/core/log/verify';
@@ -13,6 +13,7 @@ import off from '../../../../contracts/fixtures/api/config.response/valid/featur
 import on from '../../../../contracts/fixtures/api/config.response/valid/features-on.json';
 import kinds from '../../../../contracts/vectors/features/kinds.json';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { banner } from '../../../src/core/store/slices/connection';
 import { FakeBus, FakeLocks } from './share';
 import { FakeLiveClient, ManualTimers, settle, stored } from './stream';
 
@@ -205,10 +206,12 @@ describe('live wiring', () => {
     a.client.refuse = new HubError('rate_limited', 429, null, 15);
     a.timers.advance(1000);
     await settle();
-    expect(a.store.getState().connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    expect(a.store.getState().connection).toMatchObject({ status: 'reconnecting', error: STREAM_LIMITED });
+    expect(banner(a.store.getState().connection, a.timers.now).kind).toBe('limited');
     b.timers.advance(1000);
     await settle();
-    expect(b.store.getState().connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    expect(b.store.getState().connection).toMatchObject({ status: 'reconnecting', error: STREAM_LIMITED });
+    expect(banner(b.store.getState().connection, b.timers.now)).toEqual({ kind: 'limited', seconds: 15 });
     expect(b.store.getState().connection.retryAt).toBe(16_000);
     expect(b.client.connections).toHaveLength(0);
     // the leader's tab closes: the other tab leads, but the hub's Retry-After holds for it too
@@ -219,6 +222,34 @@ describe('live wiring', () => {
     await settle();
     expect(b.client.connections).toHaveLength(1);
     expect(b.client.last.target).toBe(`/v1/stream?org=${ORG}&cursors=${encodeURIComponent(`${SCOPE}:2`)}&account=1`);
+    follower.stop();
+  });
+
+  it("a leader's pull refused with 429 is an ordinary Reconnecting in every tab, and a waiting tab leads at once", async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const follower = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    // the session key's request limit refuses the leader's pull after `hello`
+    a.client.pull = () => {
+      throw new HubError('rate_limited', 429, null, 5);
+    };
+    a.client.last.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 3 }, hub_time: '' });
+    await settle();
+    for (const tab of [a, b]) {
+      const connection = tab.store.getState().connection;
+      expect(connection).toMatchObject({ status: 'reconnecting', error: 'rate_limited', retryAt: 5000 });
+      expect(banner(connection, tab.timers.now)).toEqual({ kind: 'reconnecting', seconds: 5 });
+    }
+    // no stream place is waited for: the next tab leads at once
+    leader.stop();
+    await settle();
+    expect(b.client.connections).toHaveLength(1);
     follower.stop();
   });
 

@@ -14,14 +14,16 @@
 //   replayed `hello` can still name a head below a cursor that came from a pull to the hub head (seqs never sent as
 //   `event` frames, frames dropped before a `resync`, or another tab's pull: the profile's tabs share the stored
 //   cursors); `LiveChannel` then asks the hub before it moves a cursor back, so only a restored hub resets one. With
-//   it the follower pulls what it lacks and is live. The leader's channel state reaches every follower (`report`): while the leader waits to reconnect, every
-//   follower's stream ends with the same code and the time of the leader's next attempt (`down`), so all tabs show
-//   the same state, "too many open windows or devices" after `429 rate_limited` included.
+//   it the follower pulls what it lacks and is live. The leader's channel state reaches every follower (`report`):
+//   while the leader waits to reconnect, every follower's stream ends with the same code and the time of the leader's
+//   next attempt (`down`), so all tabs show the same state: "too many open windows or devices" only for a refused
+//   stream request (`STREAM_LIMITED`), an ordinary "Reconnecting" for every other failure, a pull's `429` included.
 // - Hand-over: the lock is released when the leader's channel stops (sign-out, org switch, another query), when its
 //   page unloads or crashes, and when its page is frozen (`freeze`: a frozen tab would hold the lock without reading;
 //   until `resume` it asks for no lock and opens no stream). The next tab in the queue gets it: its relayed stream ends
 //   with `Handover` and its channel reconnects at once as the leader; a channel that waits to reconnect ends its wait
-//   (`onLead`, `LiveChannel.retryNow`) – except the wait of a stream the hub refused (`429`): its `Retry-After` holds
+//   (`onLead`, `LiveChannel.retryNow`) – except the wait of a stream request the hub refused (`STREAM_LIMITED`): its
+//   `Retry-After` holds
 //   for the new leader too, which then asks the hub when that time is over.
 // - The key is the user and the stream query without `cursors` (org, watched browsers with their bandwidth, the
 //   monitoring flag, the account flag): a tab that needs other frames holds a stream of its own, never one that carries

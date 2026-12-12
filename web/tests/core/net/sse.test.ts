@@ -15,11 +15,13 @@ import {
   STREAM_RETRY_MAX_S,
   REPAIR_DELAY_MS,
   retryDelay,
+  STREAM_LIMITED,
   SseParser,
   type SseItem,
   type StoredEvent,
 } from '../../../src/core/net/sse';
 import { HubError } from '../../../src/core/net/signedFetch';
+import { banner, slice as connectionSlice } from '../../../src/core/store/slices/connection';
 import { FakeLiveClient, ManualTimers, settle, stored } from './stream';
 
 const SCOPE_A = '01930000-0000-7000-8000-00000000000a';
@@ -68,10 +70,14 @@ describe('SSE parser', () => {
 describe('retry delay', () => {
   it('waits the seconds a refusal names (15 s without, within 1 s … 300 s), else the backoff', () => {
     const limited = (seconds: number | null) => new HubError('rate_limited', 429, null, seconds);
-    expect(retryDelay(limited(null), 1, 0.5)).toBe(STREAM_RETRY_FALLBACK_S * 1000);
+    // a refused stream request without Retry-After: 15 s; any other 429 without one: the backoff
+    expect(retryDelay(limited(null), 1, 0.5, true)).toBe(STREAM_RETRY_FALLBACK_S * 1000);
+    expect(retryDelay(limited(null), 1, 0.5)).toBe(backoff(1, 0.5));
+    expect(retryDelay(limited(7), 1, 0.5, true)).toBe(7000);
     expect(retryDelay(limited(7), 1, 0.5)).toBe(7000);
     expect(retryDelay(limited(0), 1, 0.5)).toBe(1000);
     expect(retryDelay(limited(999_999), 1, 0.5)).toBe(STREAM_RETRY_MAX_S * 1000);
+    expect(retryDelay(new Error('boom'), 2, 0.5, true)).toBe(STREAM_RETRY_FALLBACK_S * 1000);
     // a follower tab waits as long as its leader (the seconds relayed with another code)
     expect(retryDelay(new HubError('unavailable', 0, null, 4), 3, 0.5)).toBe(4000);
     expect(retryDelay(new HubError('unavailable', 503), 3, 0.5)).toBe(backoff(3, 0.5));
@@ -529,8 +535,8 @@ describe('live channel', () => {
     t.client.refuse = new HubError('rate_limited', 429);
     t.channel.start();
     await settle();
-    // without `Retry-After` the refused stream waits 15 s, not the backoff
-    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: 'rate_limited', retryAt: 15_000 });
+    // without `Retry-After` the refused stream request waits 15 s, not the backoff
+    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: STREAM_LIMITED, retryAt: 15_000 });
     t.client.refuse = new HubError('session_expired', 401);
     t.timers.advance(14_999);
     await settle();
@@ -554,7 +560,7 @@ describe('live channel', () => {
     t.client.refuse = new HubError('rate_limited', 429, null, 3);
     t.channel.start();
     await settle();
-    expect(t.channel.state).toEqual({ status: 'reconnecting', retryAt: 3000, attempt: 1, error: 'rate_limited' });
+    expect(t.channel.state).toEqual({ status: 'reconnecting', retryAt: 3000, attempt: 1, error: STREAM_LIMITED });
     expect(t.timers.pending).toEqual([3000]);
     t.timers.advance(2999);
     await settle();
@@ -584,13 +590,41 @@ describe('live channel', () => {
     await settle();
     t.timers.advance(2000);
     await settle();
-    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: 'rate_limited' });
+    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: STREAM_LIMITED });
     t.channel.retryNow();
     await settle();
     expect(t.client.connections).toHaveLength(1);
     t.timers.advance(15_000);
     await settle();
     expect(t.client.connections).toHaveLength(2);
+  });
+
+  it('a pull refused with 429 (the request limit) is an ordinary reconnect: its Retry-After, no stream limit', async () => {
+    const t = setup({ cursors: { [SCOPE_A]: 1 } });
+    t.client.pull = () => {
+      throw new HubError('rate_limited', 429, null, 7);
+    };
+    t.channel.start();
+    await settle();
+    t.client.last.frame('hello', hello({ [SCOPE_A]: 2 }));
+    await settle();
+    expect(t.channel.state).toEqual({ status: 'reconnecting', retryAt: 7000, attempt: 1, error: 'rate_limited' });
+    expect(banner({ ...connectionSlice.initial(), ...t.channel.state }, 0)).toEqual({
+      kind: 'reconnecting',
+      seconds: 7,
+    });
+    // its wait is no wait for a stream place: a tab that becomes the leader connects at once
+    t.channel.retryNow();
+    await settle();
+    expect(t.client.connections).toHaveLength(2);
+    // without Retry-After: the backoff, not the 15 s of a refused stream
+    t.client.pull = () => {
+      throw new HubError('rate_limited', 429);
+    };
+    t.client.last.frame('hello', hello({ [SCOPE_A]: 2 }));
+    await settle();
+    expect(t.channel.state).toMatchObject({ status: 'reconnecting', error: 'rate_limited', attempt: 2 });
+    expect(t.channel.state.retryAt).toBe(t.timers.now + backoff(2, 0.5));
   });
 
   it('reconnects at once after a hand-over, without counting an attempt', async () => {
