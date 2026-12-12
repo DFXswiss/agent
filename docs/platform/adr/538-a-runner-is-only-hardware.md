@@ -280,12 +280,16 @@ The rows `openai` and `google` are the interface ADR-1027 builds against; this d
 provider calls them; the renewal of a short-lived subscription token of any family is the central executor's
 (ADR-090, P2), never the relay request's.
 
-**Rollout.** The hub names `relay` in `central.functions` while a valid central executor announced `central.relay`;
-only then, and only for a guest that reported a boot key, a runner that announced `model.relay` provisions the relay
-form - for new sessions and at the next renewal of a running session's provisioning (05-runner.md §10.2), so none loses
-model access. A guest without a boot key keeps the old provisioning until its VM is replaced (section 4); the runner's
-minimum guest stand is raised to the guest of this step (`ADR-538-P3-relay`). Without a central executor that
-announced `central.relay` nothing changes.
+**Rollout.** The hub names `relay` in `central.functions` while a valid central executor that announced
+`central.relay` is online (the presence rule of the routing, `agent_hub.central.store.online`); only then, and only
+for a guest that reported a boot key, a runner that announced `model.relay` provisions the relay form - for new
+sessions and at the next renewal of a running session's provisioning (05-runner.md §10.2), so none loses model access.
+When no such executor is online any more (the only one crashed), the hub names no `relay`: new sessions start with
+the direct provisioning, and the next renewal of a relayed session provisions it directly again instead of keeping the
+dead grant; once an executor is online again the sessions return to the relay the same way. A guest without a boot
+key keeps the old provisioning until its VM is replaced (section 4); the runner's minimum guest stand is raised to the
+guest of this step (`ADR-538-P3-relay`). Without an online central executor that announced `central.relay` nothing
+changes.
 
 ### 4. Operations and device requests with credentials
 

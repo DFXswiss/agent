@@ -577,6 +577,48 @@ def test_a_gateway_that_kept_its_direct_credential_reports_the_providers_answers
     case(store_dsn, tmp_path, body)
 
 
+def test_a_relayed_session_goes_direct_while_the_hub_names_no_relay_and_back(store_dsn: str, tmp_path: Path) -> None:
+    """Review 1 at 2b70f8de, defect 4: the hub names `relay` only while an executor that serves it is online. When the
+    only one crashed, the renewal of a relayed session provisions the direct credential of its order again
+    (`ordered_target`) instead of keeping the dead grant, and returns to the relay once the hub names it again."""
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "claude_subscription", subscription_body())
+        await relay_golden(found)
+        found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
+        answer_relay(found, {"grant": "opened", "boot_key": KEY})
+        given = order(1, "subscription", "own")
+        found.set_desired(relay_state(1, given, granted=grant()))
+        assert (await found.start(1, access=None)).started
+        sid = session_id()
+        await found.state(sid, "idle")
+        session = await found.stored(sid)
+        env = found.kit.session_env
+        assert relay.relayed(found.context, sid)
+        assert "relay" in found.credentials()[-1][1]
+        # the device's credential cache holds the owner's record as the daemon's cache refresh keeps it
+        from agent_runner.credentials import cache  # noqa: PLC0415
+
+        await cache.refresh_owner(found.context, session.owner_id or "")
+        # the only executor crashed: the hub names no `relay` any more (and lists no grant of it)
+        found.set_desired(state(listed(1, given), central={"functions": []}))
+        count = len(found.credentials())
+        await gateways.refresh(env, session)
+        assert len(found.credentials()) == count + 1
+        direct = found.credentials()[-1][1]
+        assert "relay" not in direct
+        assert direct["access"] == "subscription"
+        assert not relay.relayed(found.context, sid)
+        # an executor is online again: the hub names `relay` and lists its grant, the session returns to the relay
+        found.set_desired(relay_state(1, given, granted=grant()))
+        await gateways.refresh(env, session)
+        assert len(found.credentials()) == count + 2
+        assert found.credentials()[-1][1]["relay"] == {"grant_id": GRANT, "sealed": SEALED}
+        assert relay.relayed(found.context, sid)
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_the_usage_of_a_relayed_session_reports_nothing_about_the_access(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

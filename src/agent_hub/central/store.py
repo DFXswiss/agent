@@ -194,11 +194,19 @@ def functions(
     `secrets` only while a valid central executor that announced `central.secrets` is online and holds the newest
     version of both the platform key and the management key (`holds_platform_keys`): before the operator imported
     them, the runner devices keep issuing DFX keys and measuring the spend with their own files (ADR-538 section 7
-    item 4)."""
+    item 4). `relay` only while a valid central executor that announced `central.relay` is online (`online`): when the
+    only one crashed, the runners provision their sessions directly again (`agent_runner.model.relay`) instead of
+    waiting for a grant nobody issues, and return to the relay once an executor is online again (ADR-538 section 3a)."""
     if not is_platform_device(connection, device):
         return []
     valid = executors(connection, root_key)
-    found = {name for name, feature in FEATURES.items() if name != SECRETS and _announced(connection, valid, feature)}
+    found = {
+        name
+        for name, feature in FEATURES.items()
+        if name not in (SECRETS, RELAY) and _announced(connection, valid, feature)
+    }
+    if online(connection, serving(connection, root_key, RELAY), now=now, online_seconds=online_seconds):
+        found.add(RELAY)
     holders = online(connection, serving(connection, root_key, SECRETS), now=now, online_seconds=online_seconds)
     if any(holds_platform_keys(connection, holder) for holder in holders):
         found.add(SECRETS)

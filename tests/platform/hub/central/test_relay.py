@@ -472,3 +472,34 @@ def test_the_central_store_has_one_online_check(desk: Desk, two: tuple[Actor, Ac
         )
         assert found == [UUID(first.id)]
         assert central_store.online(connection, [], now=now, online_seconds=ONLINE_SECONDS) == []
+
+
+def test_the_relay_is_named_only_while_an_executor_that_serves_it_is_online(
+    desk: Desk, three: tuple[Actor, Actor, Actor]
+) -> None:
+    """Review 1 at 2b70f8de, defect 4: `relay` leaves `central.functions` when the only executor that announced
+    `central.relay` crashes (certificate and features unchanged), so the runners provision directly instead of waiting
+    for a grant nobody issues; it returns once an executor is online again (`store.online`)."""
+    runner, first, second = three
+    executor_ready(desk, first, runner)
+
+    def named() -> bool:
+        return "relay" in central_state(desk, runner)["functions"]
+
+    assert named()
+    presence(desk, first, seen_ago=ONLINE_SECONDS)  # crashed: the heartbeat is stale
+    assert not named()
+    presence(desk, first, disconnected=True)  # its connection ended
+    assert not named()
+    presence(desk, first)
+    assert named()
+    # one of two executors offline: still named while the other serves
+    executor_ready(desk, second, runner)
+    presence(desk, first, seen_ago=ONLINE_SECONDS)
+    assert named()
+    presence(desk, second, seen_ago=ONLINE_SECONDS)
+    assert not named()
+    # online but without a valid certificate or the feature: not named
+    features(desk, first)
+    presence(desk, first)
+    assert not named()
