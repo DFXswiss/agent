@@ -130,8 +130,11 @@ describe('the repository overview', () => {
     expect(screen.getAllByTestId('repos.row.link')).toHaveLength(1);
     expect(screen.getByTestId('repos.row.link')).toHaveAttribute('href', `/o/${t.org}/repos/${WATCH}`);
     expect(screen.getByTestId('repos.total')).toHaveTextContent('Total');
-    // the totals stand once: in the total row, no summary figures repeat them
-    expect(screen.queryByTestId('repos.overview.figures')).toBeNull();
+    // the summary names what no column shows (the hub's blocked count and superseded total); the column totals stand
+    // once, in the total row
+    expect(screen.getByTestId('repos.overview.figure.blocked')).toHaveTextContent('1');
+    expect(screen.getByTestId('repos.overview.figure.superseded')).toHaveTextContent('0');
+    expect(screen.queryByTestId('repos.overview.figure.open')).toBeNull();
     expect(screen.getAllByTestId('repos.read-at')).toHaveLength(1);
     expect(screen.getByTestId('repos.manage')).toBeInTheDocument();
     const before = state.reads;

@@ -1809,10 +1809,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 ### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
 
 The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off). The
-landing page shows the note of every repository whose `develop` or `staging` is red (it blocks every merge there),
-and a table with one row per watched repository - open, drafts, conflicts, red CI, ready, open issues, CI of develop /
-staging / main, the age or the error of the newest read (a readable text per error code) - and the total row with the
-hub's totals, their one place (no summary figures repeat them); at most ten rows, "Show all" leads to
+landing page opens with two summary figures that no column shows - the repositories blocked by a red `develop` or
+`staging` and the superseded pull requests, both the hub's -, the note of every repository whose `develop` or
+`staging` is red (it blocks every merge there), and a table with one row per watched repository - open, drafts,
+conflicts, red CI, ready, open issues, CI of develop / staging / main, the age or the error of the newest read (a
+readable text per error code) - and the total row with the hub's totals, the one place of the column totals (no figure
+repeats them); at most ten rows, "Show all" leads to
 `/o/:org/repos/all`. A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
 GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
 filters class, author and "without living task" and the switch to the release pull requests. The watched list is

@@ -558,10 +558,14 @@ def overview(
     }
 
 
+AT_MS = "date_trunc('milliseconds', c.at)"
+"""A change's time as the answer names it (`format_time`, milliseconds): the clock writes microseconds, and a page that
+compared those with the millisecond time of its last change would answer the rest of that millisecond again."""
+
 CHANGES = (
     "SELECT c.id, c.watch_id, c.at, c.kind, c.tag, c.ref, c.from_value, c.to_value, p.epoch, p.sealed"
     " FROM hub.repo_change c LEFT JOIN hub.repo_item p ON p.id = c.item_id"
-    " WHERE c.watch_id = ANY(%s::uuid[]) AND {after} ORDER BY c.at, c.id LIMIT %s"
+    f" WHERE c.watch_id = ANY(%s::uuid[]) AND {{after}} ORDER BY {AT_MS}, c.id LIMIT %s"
 )
 
 
@@ -585,7 +589,7 @@ def changes(
     ids = [str(row[0]) for row in rows if row[1] in readable and (watch is None or row[0] == watch)]
     if watch is not None and not ids:
         raise HubError("not_found")
-    cursor = ("c.at > %s", (since,)) if after is None else ("(c.at, c.id) > (%s, %s)", (since, after))
+    cursor = (f"{AT_MS} > %s", (since,)) if after is None else (f"({AT_MS}, c.id) > (%s, %s)", (since, after))
     query = CHANGES.format(after=cursor[0])
     found = connection.execute(query, (ids, *cursor[1], CHANGES_MAX + 1)).fetchall() if ids else []
     items = []

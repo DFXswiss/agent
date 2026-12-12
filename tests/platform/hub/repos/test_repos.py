@@ -368,6 +368,8 @@ def test_the_overview_shows_an_unread_entry_and_hides_unreadable_ones(
 
 def test_the_changes_are_cut_at_the_bound(desk: Desk, monkeypatch: pytest.MonkeyPatch) -> None:
     watch, device = added(desk), reader(desk)
+    # the clock writes microseconds, the answer names milliseconds: a page goes on in the answer's time
+    desk.hub.clock.advance(0.0003)
     report(desk, device, watch, snapshot=SNAPSHOT, pulls=[pull(1), pull(2), pull(3)])
     report(desk, device, watch, snapshot={**SNAPSHOT, "branches": {**SNAPSHOT["branches"], "main": "failure"}})
     monkeypatch.setattr(store, "CHANGES_MAX", 2)

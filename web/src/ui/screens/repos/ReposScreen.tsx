@@ -1,15 +1,17 @@
-// The repository overview of an organization (ADR-1035 section 7): the landing page `/o/:org/repos` - the note of a
-// red develop or staging (it blocks every merge there), the table with one row per watched repository (open, drafts,
+// The repository overview of an organization (ADR-1035 section 7): the landing page `/o/:org/repos` - two summary
+// figures (the blocked repositories and the superseded pull requests, which no column shows), the note of a red
+// develop or staging (it blocks every merge there), the table with one row per watched repository (open, drafts,
 // conflicts, red CI, ready, open issues, CI of develop / staging / main, the age of the read) and the total row with
-// the hub's totals (the one place of the totals: no summary figures repeat them), at most ten rows with "Show all" to
+// the hub's totals (the one place of the column totals: no figure repeats them), at most ten rows with "Show all" to
 // `/o/:org/repos/all` - and that sub-page with every repository. Live without a reload: every frame `repo_overview`
 // of the org reads the overview again (`useOverview`). The page shows the hub's figures as they are and computes none
 // (owner rule 2026-12-10).
 import '../../../core/i18n/lazy/repos';
 import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
 import { COUNTS, type RepoOverview, type RepoRow } from '../../../core/repos/overview';
 import { FullListPage } from '../../calm/FullListPage';
-import { Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { ResponsiveTable } from '../../calm/ResponsiveTable';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
@@ -35,7 +37,22 @@ export function totalRow(overview: RepoOverview, label: string): RepoRow {
 }
 
 function Landing({ org }: { readonly org: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  // the summary: what the table does not show - the repositories whose red develop or staging blocks every merge and
+  // the superseded pull requests, both as the hub counted them (the totals of the columns stand in the total row)
+  const figures = (overview: RepoOverview): Figure[] => [
+    {
+      id: 'blocked',
+      label: t('repos.figure.blocked'),
+      value: formatNumber(overview.blocked, locale),
+      ...(overview.blocked > 0 && { tone: 'bad' as const }),
+    },
+    {
+      id: 'superseded',
+      label: t('repos.figure.superseded'),
+      value: formatNumber(overview.totals.superseded, locale),
+    },
+  ];
   const status = useOverview(org);
   const columns = useColumns(org);
   const overview = status.kind === 'ready' ? status.overview : null;
@@ -70,6 +87,7 @@ function Landing({ org }: { readonly org: string }) {
             </p>
           ) : (
             <Overview
+              figures={figures(overview)}
               total={overview.repos.length}
               limit={OVERVIEW_LIMIT}
               allTo={`${repoPath(org)}/all`}

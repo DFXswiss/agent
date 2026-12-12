@@ -10,6 +10,8 @@
   "all.search": "Search a repository",
   "blocked": "Red CI on develop or staging blocks every merge there: {repos}",
   "locked": "Not readable for you",
+  "figure.blocked": "Blocked by red develop or staging",
+  "figure.superseded": "Superseded pull requests",
   "column.repo": "Repository",
   "column.open": "Open",
   "column.draft": "Drafts",

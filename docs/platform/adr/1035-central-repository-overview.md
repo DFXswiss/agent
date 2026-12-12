@@ -159,8 +159,9 @@ the read - and the total row; a repository whose `develop` or `staging` is red i
 opens `/o/:org/repos/:watch`, the repository's pull requests with the fields of section 4 and the filters author,
 class (ready, draft, conflict, red CI, superseded, release) and "without living task"; every pull request links to
 GitHub and every task to its page. The pages reload on the live frame `repo_overview` (`{org_id, wg_id}`, sent to the
-readers of the workgroup after every report that changed something), without a reload of the browser. The total row
-is the one place of the totals: no summary figures repeat them. An org admin manages the list at
+readers of the workgroup after every report that changed something), without a reload of the browser. The page opens
+with two summary figures no column shows (the repositories blocked by a red `develop` or `staging`, the superseded
+pull requests, both counted by the hub); the total row is the one place of the column totals, no figure repeats them. An org admin manages the list at
 `/o/:org/repos/manage` (a full-list sub-page with each entry's workgroup and the age or error of its newest read; a
 new entry under the workgroup the admin chooses, a removal only after a confirmation).
 
@@ -175,7 +176,8 @@ new entry under the workgroup the admin chooses, a removal only after a confirma
   further ones; the next page names the time and ID of the last change it got, `since` and `after`, as one report
   writes many changes with one time), each with the sealed body of the version of its pull request it was seen on.
 
-`agent-platform repo overview --org <org_id>` makes this one read (two with `--since`), opens the names and bodies
+`agent-platform repo overview --org <org_id>` makes this one read (with `--since`: the watched list, then the hub's
+pages of changes, at most 20 reads of 1000 changes each), opens the names and bodies
 with the user's workgroup keys and prints JSON: `--repo <owner/name>` (repeatable), `--summary` (one line per
 repository, no pull requests), `--fields a,b,...` (the fields of each pull request), `--class`, `--author`,
 `--no-task`, `--release`, `--since <ISO time>` (what was opened, merged, closed or changed its class). It needs no

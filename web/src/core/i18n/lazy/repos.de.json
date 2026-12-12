@@ -10,6 +10,8 @@
   "all.search": "Repository suchen",
   "blocked": "Rote CI auf develop oder staging blockiert dort jeden Merge: {repos}",
   "locked": "Für dich nicht lesbar",
+  "figure.blocked": "Blockiert durch rotes develop oder staging",
+  "figure.superseded": "Überholte Pull Requests",
   "column.repo": "Repository",
   "column.open": "Offen",
   "column.draft": "Entwürfe",
