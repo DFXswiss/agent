@@ -1,24 +1,23 @@
 // The Browser tab of the session detail (06-web.md section 5.4b, ADR-085 sections 6 and 7). While it is open the
 // session's platform browser is watched (`core/browser/watch.ts`):
 //
-// - the **picture**: the live frame of the session's newest open browser session, labelled "Live" (with its age once
-//   it is older than 30 s), else the newest recorded picture, labelled with its time; scaled to the width (phones
-//   included). Watch only: the picture has no input handler, nothing reaches the page;
+// - the **live picture**: the live frame of the session's newest open browser session, labelled "Live" (with its age
+//   once it is older than 30 s), scaled to the width (phones included); without a live frame a short note. Watch
+//   only: the picture has no input handler, nothing reaches the page;
 // - the **bandwidth choice** (Economical, Standard, Sharp), kept in this browser and sent as `browser_kbps`;
 // - the **action record**, newest first, in a window of `RECORD_ROWS` rows (never the whole record in the page):
 //   time, tool and action, target, typed text (as stored: passwords are masked by the runner), page, title, result or
-//   error, notice and the picture after the action – read and decoded only for the rows in the window; opening reads
-//   the newest page only, an older page is read when the window reaches beyond the held entries;
+//   error and notice – without a picture, since the hub stores no images; opening reads the newest page only, an
+//   older page is read when the window reaches beyond the held entries;
 // - the note that the work VM's own browser is neither recorded nor live (E-09).
 //
-// Pictures are shown as `data:` URLs of the decrypted JPEG bytes (the hub's CSP allows `img-src 'self' data:`, not
-// `blob:`), made only for the rows in the window and the main picture and dropped with them. The record's position
-// text is announced (`aria-live`) only after the user moved the window.
+// The live picture is shown as a `data:` URL of the decrypted JPEG bytes (the hub's CSP allows `img-src 'self'
+// data:`, not `blob:`). The record's position text is announced (`aria-live`) only after the user moved the window.
 import './texts';
 import { type ChangeEvent, useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type Bandwidth, BANDWIDTH_IDS, bandwidthOf, kbpsOf } from '../../core/browser/bandwidth';
 import { frameAge, showsAge } from '../../core/browser/live';
-import { type ActionRecord, rangeKey, type RecordEntry } from '../../core/browser/record';
+import { rangeKey, type RecordEntry } from '../../core/browser/record';
 import { newestOpen, selectBrowserStates } from '../../core/browser/sessions';
 import { BrowserWatch } from '../../core/browser/watch';
 import { formatRuntime } from '../../core/chat/workvm';
@@ -54,64 +53,25 @@ export function useJpegUrl(bytes: Uint8Array | null): string | null {
   return useMemo(() => (bytes === null ? null : jpegUrl(bytes)), [bytes]);
 }
 
-/** The picture of a record entry (read on demand); undefined while it is being read. */
-function usePicture(record: ActionRecord, entry: RecordEntry | null): Uint8Array | null | undefined {
-  const [picture, setPicture] = useState<{ seq: number; bytes: Uint8Array | null } | null>(null);
-  const seq = entry?.action?.image != null ? entry.scopeSeq : null;
-  useEffect(() => {
-    if (seq === null) return;
-    let current = true;
-    void record.picture(seq).then((bytes) => {
-      if (current) setPicture({ seq, bytes });
-    });
-    return () => {
-      current = false;
-    };
-  }, [record, seq]);
-  if (seq === null) return null;
-  return picture?.seq === seq ? picture.bytes : undefined;
-}
-
 function useTime(): (at: number) => string {
   const { locale } = useI18n();
   const now = useNow(false);
   return (at) => formatEventTime(at, { locale, timeZone: localTimeZone(), now });
 }
 
-/** The live picture of the newest open browser session, else the newest recorded one. */
+/** The live picture of the newest open browser session. */
 function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly current: string | null }) {
   const { t, error } = useI18n();
-  const time = useTime();
   const view = useSyncExternalStore(watch.subscribe, () => watch.view);
   const frame = view.live.frame !== null && view.live.frame.browser === current ? view.live.frame : null;
   const now = useNow(frame !== null, 1000);
-  const entries = view.record.entries;
-  const recorded = useMemo(() => {
-    for (let index = entries.length - 1; index >= 0; index -= 1) {
-      if (entries[index]!.action?.image != null) return entries[index]!;
-    }
-    return null;
-  }, [entries]);
-  const recordedBytes = usePicture(watch.record, frame === null ? recorded : null);
-  const url = useJpegUrl(frame?.jpeg ?? recordedBytes ?? null);
+  const url = useJpegUrl(frame?.jpeg ?? null);
   const age = frame === null ? 0 : frameAge(frame.ts, now);
-  const action = recorded?.action ?? null;
-  const shown =
-    frame !== null
-      ? { source: 'live', seq: frame.seq, browser: frame.browser, alt: t('browser.live.alt') }
-      : action !== null && recordedBytes != null
-        ? {
-            source: 'record',
-            seq: action.seq,
-            browser: action.browser_id,
-            alt: t('browser.recorded.alt', { action: action.action }),
-          }
-        : null;
   return (
     <figure className="flex flex-col gap-1" data-testid="browser.picture">
-      <figcaption className="flex flex-wrap items-center gap-2 text-sm">
-        {frame !== null ? (
-          <>
+      {frame !== null ? (
+        <>
+          <figcaption className="flex flex-wrap items-center gap-2 text-sm">
             <span className="rounded bg-red-700 px-2 py-0.5 font-semibold text-white" data-testid="browser.live.badge">
               {t('browser.live.badge')}
             </span>
@@ -119,29 +79,20 @@ function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly cu
             <span className="text-amber-800" data-testid="browser.live.age" hidden={!showsAge(age)}>
               {t('browser.live.age', { age: formatRuntime(age) })}
             </span>
-          </>
-        ) : (
-          recorded !== null && (
-            <span className="text-gray-700" data-testid="browser.live.badge">
-              {t('browser.recorded.badge', { time: time(recorded.at) })}
-            </span>
-          )
-        )}
-      </figcaption>
-      {url !== null && shown !== null ? (
-        <img
-          className="h-auto w-full max-w-full rounded border border-gray-300"
-          src={url}
-          alt={shown.alt}
-          draggable={false}
-          data-testid="browser.live"
-          data-source={shown.source}
-          data-seq={shown.seq}
-          data-browser={shown.browser}
-        />
+          </figcaption>
+          <img
+            className="h-auto w-full max-w-full rounded border border-gray-300"
+            src={url!}
+            alt={t('browser.live.alt')}
+            draggable={false}
+            data-testid="browser.live"
+            data-seq={frame.seq}
+            data-browser={frame.browser}
+          />
+        </>
       ) : (
         <p className="text-sm text-gray-600" data-testid="browser.picture.none">
-          {t(recorded !== null && recordedBytes === undefined ? 'browser.picture.loading' : 'browser.picture.none')}
+          {t('browser.picture.none')}
         </p>
       )}
       {view.live.error !== null && (
@@ -150,44 +101,6 @@ function Picture({ watch, current }: { readonly watch: BrowserWatch; readonly cu
         </p>
       )}
     </figure>
-  );
-}
-
-/** The picture of one record row (read and decoded while the row is in the window). */
-function RowPicture({ record, entry }: { readonly record: ActionRecord; readonly entry: RecordEntry }) {
-  const { t } = useI18n();
-  const bytes = usePicture(record, entry);
-  const url = useJpegUrl(bytes ?? null);
-  const action = entry.action!;
-  if (action.image === null) {
-    return (
-      <span className="text-xs text-gray-500" data-testid="browser.record.no-picture">
-        {t(
-          action.image_omitted === null
-            ? 'browser.record.no-picture'
-            : `browser.record.omitted.${action.image_omitted}`,
-        )}
-      </span>
-    );
-  }
-  if (url === null) {
-    return (
-      <span className="text-xs text-gray-500" data-testid="browser.record.picture.loading">
-        {t('browser.picture.loading')}
-      </span>
-    );
-  }
-  return (
-    <img
-      className="h-auto w-full max-w-md rounded border border-gray-200"
-      src={url}
-      alt={t('browser.recorded.alt', { action: action.action })}
-      width={action.image.width}
-      height={action.image.height}
-      loading="lazy"
-      draggable={false}
-      data-testid="browser.record.picture"
-    />
   );
 }
 
@@ -202,7 +115,7 @@ function Field({ label, value, testId }: { readonly label: string; readonly valu
   );
 }
 
-function Row({ record, entry }: { readonly record: ActionRecord; readonly entry: RecordEntry }) {
+function Row({ entry }: { readonly entry: RecordEntry }) {
   const { t } = useI18n();
   const time = useTime();
   const seconds = useSeconds();
@@ -255,7 +168,6 @@ function Row({ record, entry }: { readonly record: ActionRecord; readonly entry:
           <Field label={t('browser.record.notice')} value={action.notice} testId="browser.record.notice" />
         )}
       </dl>
-      <RowPicture record={record} entry={entry} />
     </li>
   );
 }
@@ -318,7 +230,7 @@ function Record({ watch }: { readonly watch: BrowserWatch }) {
       )}
       <ol className="flex flex-col" data-testid="browser.record">
         {rows.map((entry) => (
-          <Row key={entry.scopeSeq} record={watch.record} entry={entry} />
+          <Row key={entry.scopeSeq} entry={entry} />
         ))}
       </ol>
       {(total > RECORD_ROWS || more) && (

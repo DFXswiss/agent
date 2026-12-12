@@ -19,11 +19,22 @@ async function post(path: string, body: unknown): Promise<unknown> {
   return data;
 }
 
-export interface Answer {
-  readonly body: unknown;
-  readonly final?: boolean;
-  readonly store?: { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string | null };
-}
+export type Answer =
+  | {
+      readonly body: unknown;
+      readonly final?: boolean;
+      readonly store?:
+        { readonly login: string } | { readonly kind: 'claude_subscription'; readonly email: string | null };
+    }
+  /** The picture of a check for humans into the hub's relay, as the runner sends it before `verify {frame}` (ADR-100
+   * amendment of 2026-12-12: the hub stores no pictures). */
+  | { readonly picture: { readonly frame: number; readonly image: unknown } };
+
+/** A check for humans as the runner answers it: the picture into the relay, then the response `verify {frame}`. */
+export const verifySteps = (frame: number, image: unknown): readonly Answer[] => [
+  { picture: { frame, image } },
+  { body: { step: 'verify', frame } },
+];
 
 /** Answers the newest open device request of `device`; returns the request and the body the device opened. */
 export async function answer(

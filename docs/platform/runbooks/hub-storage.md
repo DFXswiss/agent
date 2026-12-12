@@ -44,16 +44,18 @@ deployed, measure the growth and the free disk and size the data disk (section 6
 ```sh
 agent-hub storage-cleanup --kinds                  # every default phase (terminal)
 agent-hub storage-cleanup --phase terminal         # one phase (repeatable): terminal, browser
-agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's pictures
+agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's record (pictures until 2026-12-12)
 ```
 
 - Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs move
   such rows into their archives, and a move frees no disk. Only `terminal` and `browser` remain, the recorded exception
   of rule E-46 (ADR-111 §2).
 
-- `--phase browser` removes every stored `browser.action` event - the platform browser's record, a JPEG of the page
-  per action (ADR-085) - through `hub.prune_browser`, accounted for in `event_pruned` like the terminal events. The
-  owner has not decided on these pictures: run it only on that decision. New actions keep arriving.
+- `--phase browser` removes every stored `browser.action` event - the platform browser's record, with a JPEG of the
+  page per action until 2026-12-12 and text only since (ADR-085 amendment: the hub stores no pictures) - through
+  `hub.prune_browser`, accounted for in `event_pruned` like the terminal events. The hub cannot tell the sealed
+  entries apart, so the phase removes the text record too (rule E-66): run it only on the owner's decision about the
+  pictures stored before 2026-12-12. New actions keep arriving, without pictures.
 
 - Runs beside the live hub as its writer role; every terminal or browser batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any

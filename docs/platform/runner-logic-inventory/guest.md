@@ -46,7 +46,7 @@
 - `src/agent_guest/ticker.py` | none - thread scheduling mechanic
 - `src/agent_guest/tmux.py` | none - tmux mechanics
 - `src/agent_guest/toolsready.py` | none - records a fact
-- `src/agent_guest/transcript.py` | AG-04, GU-26
+- `src/agent_guest/transcript.py` | AG-04, GU-26, GU-35
 - `src/agent_guest/waiting.py` | GU-23
 - `src/agent_guest/sandbox/__init__.py` | none - empty file
 - `src/agent_guest/sandbox/landlock.py` | none - own kernel enforcement
@@ -591,7 +591,7 @@
 - where: `src/agent_guest/contexts.py` `_transcript` (423)
 - names: `agent_guest.contexts:_transcript`
 - kind: policy-check, choose
-- decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks.
+- decides: which files of the agent program's directory go into a checkpoint: the conversation, its companion directory and its todos, but not the agent program's file history (since develop d20d3fd, #797), and never settings, credentials or hooks. Since the owner decision of 2026-12-12 (ADR-072 addendum 2026-12-12) the same rule keeps pictures out: every picture of a conversation line is replaced by a text (`transcript.without_pictures`), and the screenshot directories and picture downloads of the browser tools stay out of the workspace (`contexts.picture_path`) - an extension of this item, no new decision.
 - inputs: the conversation ID, the files below the session's program directory, the fixed rule in the code.
 - hub knows today: nothing; it stores the sealed archive.
 - two devices differ: guests of different versions export different parts of the conversation, so the same checkpoint holds the file history on one VM and not on another, and a restore on another device finds a different set (CT-08 drops the file history again on the runner).

@@ -40,7 +40,9 @@ A request is announced by the hint `request {request_id}` or listed in `requests
 4. **answers** with encrypted, signed responses (`Flow.respond`): HPKE to the requester's X25519 key, signed by
    the device, `seq` 1..n per request without a gap, `final:true` on the last. The next `seq` is stored before the
    response is sent and the same envelope is resent on transport errors (the hub accepts an identical retry); a number
-   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`;
+   used up without reaching the hub (cancellation, crash) is healed from the hub's `seq_conflict` `expected_seq`. A
+   response never carries a picture; the picture of a check for humans goes to the hub's unlogged relay instead
+   (`Flow.picture`, ADR-100 amendment of 2026-12-12);
 5. **ends** a flow: the handler's final response; the request's 15 minutes (twelve hours for `terminal.attach`, ten
    minutes for `telegram.link`, `EXPIRY_BY_KIND`; `{step:"failed", code:"timeout"}`); a
    handler error or a handler that returns without a final response (`upstream_error`); the hub no longer listing
@@ -129,6 +131,9 @@ def expiry(kind: str) -> float:
     return EXPIRY_BY_KIND.get(kind, EXPIRY_S)
 
 
+PICTURE_FIELD = "image"
+"""The field of a picture: never in a stored response (`RequestService.respond`); the picture of a check for humans
+goes through the hub's relay (`RequestService.picture`)."""
 ACTIVE, ANSWERED, FAILED, ABANDONED, REJECTED = "active", "answered", "failed", "abandoned", "rejected"
 CLOSED = frozenset({ANSWERED, FAILED, ABANDONED, REJECTED})
 ATTRIBUTE = "request_service"
@@ -253,6 +258,10 @@ class Flow:
         await self.service.respond(target, body, final=final)
         if final:
             self.finished = True
+
+    async def picture(self, body: Mapping[str, object], *, frame: int) -> None:
+        """Send the picture of a check for humans of this root to the hub's relay (`RequestService.picture`)."""
+        await self.service.picture(self.request, body, frame=frame)
 
     async def wait_follow_up(self, seconds: float) -> FollowUp | None:
         """The next follow-up within `seconds` (real time), None otherwise."""
@@ -657,7 +666,13 @@ class RequestService:
 
         The number is stored before sending. A number used up without reaching the hub (cancellation or a crash during
         the send) leaves a gap the hub answers with `409 seq_conflict` and `expected_seq`: the response is then sealed
-        once more with the number the hub expects (only a lower one: a number is never reused upwards)."""
+        once more with the number the hub expects (only a lower one: a number is never reused upwards).
+
+        A response is stored at the hub for ever, so it never carries a picture (`PICTURE_FIELD`, the owner's decision
+        of 2026-12-12: the hub stores no pictures): such a body is refused before anything is sealed (`ValueError`);
+        a picture goes through `picture`."""
+        if PICTURE_FIELD in body:
+            raise ValueError("a device response never carries a picture")
         async with self.lock(request.id):
             async with session(self.context.pool) as conn:
                 await conn.execute(
@@ -705,8 +720,15 @@ class RequestService:
             header, request.user_kem, body_json(dict(body)), self.context.identity.keys.signing_key()
         )
 
-    async def send(self, request_id: str, envelope: Mapping[str, object]) -> None:
-        target = f"/v1/device/requests/{request_id}/responses"
+    async def picture(self, request: Incoming, body: Mapping[str, object], *, frame: int) -> None:
+        """Seal the picture of a check for humans to the requester like a response (`seq` = `frame`, never final) and
+        post it to the hub's unlogged relay (`POST /v1/device/requests/{id}/picture`, ADR-100 amendment of 2026-12-12):
+        the hub keeps only the newest one, never stores it, and drops it with the next response after its `verify` or
+        with the request's end. Its number counts no response (`last_seq` stays); `RequestClosed` as for `respond`."""
+        await self.send(request.id, self.seal(request, body, seq=frame, final=False), path="picture")
+
+    async def send(self, request_id: str, envelope: Mapping[str, object], *, path: str = "responses") -> None:
+        target = f"/v1/device/requests/{request_id}/{path}"
         attempt = 0
         while True:
             try:

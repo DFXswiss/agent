@@ -12,7 +12,12 @@ A context archive (v1) is a tar stream with the members, in this order:
 2. ``transcript/<path>`` - only the conversation's own files below ``home/.claude``: ``projects/<cwd key>/<id>.jsonl``,
    the companion directory ``projects/<cwd key>/<id>/**`` (tool results, subagents) and ``todos/<id>*``. Every
    ``.jsonl`` among them is cut after its last line feed (an incomplete last line - the agent was writing - is left
-   out; nothing else of a transcript is ever changed). Settings, ``.claude.json``, commands, agents, skills, hooks and
+   out) and holds no picture: the hub stores no pictures (owner decision of 2026-12-12, ADR-072 addendum
+   2026-12-12), so every line with a picture (a ``Read`` of an image, a screenshot of a tool, a pasted image) is
+   written again without it (``transcript.without_pictures``: a content block becomes the text block
+   ``transcript.NO_PICTURE``, another picture object keeps its shape without its bytes, a line that names a picture
+   but is no JSON is left out). Nothing else of a transcript is ever changed; the sealed archive leaves the hub no way
+   to check this, so the guest enforces it here. Settings, ``.claude.json``, commands, agents, skills, hooks and
    credentials are never exported, so a session cannot plant configuration into its successor. Claude Code's
    ``file-history/<id>/`` is not exported either (ADR-072 addendum 2026-12-08): it holds a copy of every file the agent
    edited, before each edit, for Claude Code's own rewind - not the conversation, and not needed to resume it; on
@@ -24,7 +29,10 @@ A context archive (v1) is a tar stream with the members, in this order:
 
 Every file is read with ``O_NOFOLLOW`` from root-owned parents through the walk of ``files.py``; members are owned
 by 0 with time 0. Left out of the workspace and counted in ``workspace_omitted``: names that are no valid path or
-have a protected name (``files.path_ok``: ``.git``, ``.claude``, ``CLAUDE.md``, ``AGENTS.md``, ...), links that leave
+have a protected name (``files.path_ok``: ``.git``, ``.claude``, ``CLAUDE.md``, ``AGENTS.md``, ...), the pictures of
+the browser and the screen (``picture_path``: the default directories of ``browser_screenshot`` and ``workvm_browse``,
+``.browser/screenshots`` and ``.workvm/screenshots``, each counted once, and picture files in ``.browser/downloads``;
+ADR-072 addendum 2026-12-12), links that leave
 the workspace, devices and FIFOs, files of another owner, unreadable entries and directories deeper than
 ``files.MAX_DEPTH``. The runner tells the restored session and the user about them.
 
@@ -130,6 +138,30 @@ TURN_KINDS = frozenset({"user", "assistant"})
 UNSETTLED_STATES = frozenset({"agent_starting", "prompt_delivering", "working"})
 """States whose transcript is written all the time: exported at once (the periodic checkpoint)."""
 _UUID_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+SCREENSHOT_DIRS = (".browser/screenshots", ".workvm/screenshots")
+"""Where ``browser_screenshot`` (``agent_runner.workvm.browser``) and ``workvm_browse``
+(``agent_runner.workvm.manager``) save their pictures by default: never part of a checkpoint."""
+DOWNLOAD_DIR = ".browser/downloads"
+"""Where ``browser_download`` saves by default: a picture there stays out of a checkpoint (``PICTURE_SUFFIXES``), every
+other download stays in."""
+PICTURE_SUFFIXES = frozenset(
+    {
+        ".apng",
+        ".avif",
+        ".bmp",
+        ".gif",
+        ".heic",
+        ".heif",
+        ".ico",
+        ".jpeg",
+        ".jpg",
+        ".png",
+        ".svg",
+        ".tif",
+        ".tiff",
+        ".webp",
+    }
+)
 
 
 # -- export --------------------------------------------------------------------------------------------------------
@@ -189,8 +221,12 @@ class _ContextExport(files._Export):
             self.skip(path, "unreadable")
             return
         mode = EXEC_MODE if info.st_mode & 0o111 else MEMBER_MODE
-        if path.endswith(".jsonl"):
-            # a transcript: exactly its complete lines (a file that shrinks meanwhile is `unavailable`)
+        if path.endswith(".jsonl") and not self.workspace:
+            # a conversation file: its complete lines without pictures (a file that shrinks meanwhile is `unavailable`)
+            os.lseek(fd, 0, os.SEEK_SET)
+            length = self.add_conversation(_Reader(fd, complete_length(fd, info.st_size)), path, mode)
+        elif path.endswith(".jsonl"):
+            # a JSONL file of the workspace: exactly its complete lines
             length = complete_length(fd, info.st_size)
             if self.bytes + length > self.limit:
                 raise FilesError("size_exceeded")
@@ -218,10 +254,25 @@ class _ContextExport(files._Export):
         self.added.add(path)
         self.files.append({"path": path, "size": length})
 
+    def add_conversation(self, reader: _Reader, path: str, mode: int) -> int:
+        """The complete lines of a conversation file without pictures (``transcript.without_pictures``) as the member
+        ``path``; returns its length."""
+        with tempfile.SpooledTemporaryFile(max_size=files.SPOOL_MEMORY, dir=self.stage) as spool:
+            length = 0
+            for line in complete_lines(reader):
+                data = transcript.without_pictures(line)
+                length += len(data)
+                if self.bytes + length > self.limit:
+                    raise FilesError("size_exceeded")
+                spool.write(data)
+            spool.seek(0)
+            self.archive.addfile(files.member_info(self.prefix + path, length, mode), spool)
+        return length
+
     def entry(self, parent: int, name: str, path: str, depth: int) -> None:
         if path in self.added:
             return
-        if not files.path_ok(path):
+        if not files.path_ok(path) or (self.workspace and picture_path(path)):
             self.added.add(path)
             self.omitted += 1
             return
@@ -258,6 +309,23 @@ class _ContextExport(files._Export):
         self.archive.addfile(info)
         self.added.add(path)
         self.links.append(path)
+
+
+def complete_lines(reader: _Reader) -> Iterator[bytes]:
+    """The lines of ``reader`` (complete lines only, see ``complete_length``), each with its line feed."""
+    carry = b""
+    while data := reader.read(files.CHUNK):
+        *lines, carry = (carry + data).split(b"\n")
+        for line in lines:
+            yield line + b"\n"
+
+
+def picture_path(path: str) -> bool:
+    """A workspace path that holds a picture of the browser or the screen (``SCREENSHOT_DIRS``, ``PICTURE_DOWNLOADS``):
+    the hub stores no pictures (ADR-072 addendum 2026-12-12)."""
+    if any(path == top or path.startswith(f"{top}/") for top in SCREENSHOT_DIRS):
+        return True
+    return path.startswith(f"{DOWNLOAD_DIR}/") and posixpath.splitext(path)[1].casefold() in PICTURE_SUFFIXES
 
 
 def _dir_info(path: str) -> tarfile.TarInfo:

@@ -50,15 +50,17 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    JSONL is required; the companion directory holds large tool results whose stored paths must stay valid; anything
    else - `settings*.json`, `.claude.json`, `commands/`, `agents/`, `skills/`, hooks, credentials - is **never**
    exported, so a session cannot plant configuration into its successor). `file-history/<claude_session_id>/**` is
-   not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive.
+   not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive. Since the
+   addendum of 2026-12-12 below the conversation files hold no picture.
 3. `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
    `0644`/`0755`), directories including empty ones, and symbolic links that stay inside the workspace (as links);
-   devices, FIFOs, links leaving the workspace and protected names are left out, and every omission is counted in
+   devices, FIFOs, links leaving the workspace, protected names and - since the addendum of 2026-12-12 below - the
+   screenshots and picture downloads of the browser tools are left out, and every omission is counted in
    `context.json` (review amendment 5). When the workspace exceeds the workspace limit (§6) it is left out
    (`"workspace":"omitted_too_large"`) and the transcript is still saved; the restored session and the user are told
    so (`context_reason` `workspace_omitted`, or `workspace_partial` when entries were left out).
-A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; the export
-does not refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
+A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; apart from
+the pictures (addendum 2026-12-12) the export does not change or refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
 own damaged lines, review amendment 13). The export first waits, bounded, until the conversation file is quiet - for
 an `idle` session until the turn's final answer is written, because the `Stop` hook reports `idle` before Claude
 Code writes the turn (KOR-33 E2E) - and a conversation without a complete turn (no `user` and `assistant` record)
@@ -271,6 +273,31 @@ entries) against a conversation of 21 MB.
    except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
+
+## Addendum 2026-12-12: a checkpoint holds no picture
+Owner decision of 2026-12-12: pictures do not belong in the hub database, the hub stores no pictures of the browser or
+the screen. A checkpoint carried them in two ways: the workspace held the screenshots of the platform browser and of the
+work VM's browser, and the conversation file held every picture the agent looked at (a `Read` of an image, the answer
+of a screenshot tool, a pasted image) as base64.
+
+1. The guest leaves out of the workspace (`agent_guest.contexts.picture_path`) the default directories of the
+   screenshot tools - `.browser/screenshots` (`browser_screenshot`) and `.workvm/screenshots` (`workvm_browse`), each
+   counted once in `workspace_omitted` - and every picture file (by its suffix: PNG, JPEG, GIF, WebP, SVG, ...) in
+   `.browser/downloads` (`browser_download`). Other downloads stay. A picture saved under another path the agent chose
+   cannot be told from a file of the work and stays.
+2. In every conversation file (`.jsonl` of §2 point 2, the subagents' files included) each line with a picture is
+   written again without it (`agent_guest.transcript.without_pictures`): a content block `"type":"image"` of a message
+   or tool result becomes the text block `[image not stored: the hub stores no pictures]`, any other object
+   `"type":"image"` (Claude Code's `toolUseResult` of `Read`, an MCP result) keeps its shape with its `base64`/`data`
+   replaced by that text, and a line that names a picture but is no JSON is left out. Every other line keeps its bytes;
+   the JSON of a rewritten line stays valid, so a `--resume` loads the conversation. The transcript limit (§6) applies
+   to the cleaned files. JSONL files of the workspace are not conversation files and stay as they are.
+3. The archive is sealed before it reaches the hub (§3), so the hub cannot see a picture and cannot refuse one: the
+   guest enforces the rule at the export (tests: `tests/platform/guest/sessions/test_contexts.py`, the real export
+   through the control route and the stage of its archive).
+4. Nothing stored is changed or deleted (E-66): checkpoints already at the hub keep their pictures until a newer
+   checkpoint of their task replaces them under the rules of §6. A guest of an older golden exports pictures until its
+   VM is replaced.
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

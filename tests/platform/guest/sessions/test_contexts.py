@@ -379,6 +379,199 @@ def test_link_targets_inside_the_workspace() -> None:
     assert not contexts.staged_link_ok("work/link", "../x")
 
 
+PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk"
+"""The start of a PNG in base64: what no member of a checkpoint may hold (ADR-072 addendum 2026-12-12)."""
+
+
+def picture_lines(cwd: str) -> list[dict[str, Any]]:
+    """Transcript records with pictures in every place Claude Code writes them: a pasted image, a ``Read`` of an image
+    (tool result block and ``toolUseResult``), an MCP screenshot (``toolUseResult`` as a list of MCP blocks)."""
+    source = {"type": "base64", "media_type": "image/png", "data": PNG}
+    return [
+        {
+            "type": "user",
+            "uuid": "u-paste",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [{"type": "text", "text": "look"}, {"type": "image", "source": source}],
+            },
+        },
+        {
+            "type": "user",
+            "uuid": "u-read",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [
+                    {"type": "tool_result", "tool_use_id": "t1", "content": [{"type": "image", "source": source}]}
+                ],
+            },
+            "toolUseResult": {
+                "type": "image",
+                "file": {"base64": PNG, "type": "image/png", "originalSize": 70, "dimensions": {"width": 1}},
+            },
+        },
+        {
+            "type": "user",
+            "uuid": "u-shot",
+            "cwd": cwd,
+            "message": {
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": "t2", "content": [{"type": "text", "text": "ok"}]}],
+            },
+            "toolUseResult": [{"type": "image", "data": PNG, "mimeType": "image/png"}, {"type": "text", "text": "ok"}],
+        },
+    ]
+
+
+def test_a_checkpoint_holds_no_picture_of_the_browser_or_the_screen(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """Owner decision of 2026-12-12 (the hub stores no pictures): the real export through the control route leaves the
+    screenshot directories and picture downloads out of the workspace and every picture out of the conversation files,
+    and the archive is still staged (a resumed session loads it)."""
+    base = build_session(manager, context)
+    work = base / "work"
+    cwd = str(work)
+    project = base / "home" / ".claude" / "projects" / cwd_key(cwd)
+    conversation = project / f"{CID}.jsonl"
+    keep = b'{"type":"user","uuid":"u-key","image":"a key named image, no picture"}\n'
+    damaged = b'{"type":"image","source":{"data":"' + PNG.encode() + b'"\n'
+    complete = conversation.read_bytes().rsplit(b"\n", 1)[0] + b"\n"
+    conversation.write_bytes(
+        complete + b"".join(line(record) for record in picture_lines(cwd)) + keep + damaged + b'{"type":"assi'
+    )
+    (project / CID / "subagents" / "agent-1.jsonl").write_bytes(line(picture_lines(cwd)[0]))
+    for path, data in [
+        (".browser/screenshots/br-0123456789ab-1.png", b"\x89PNG"),
+        (".browser/screenshots/br-0123456789ab-2.png", b"\x89PNG"),
+        (".workvm/screenshots/j-0123456789ab.png", b"\x89PNG"),
+        (".browser/downloads/photo.JPG", b"\xff\xd8"),
+        (".browser/downloads/report.pdf", b"%PDF"),
+        ("notes.jsonl", line(picture_lines(cwd)[0])),
+    ]:
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_bytes(data)
+    reply = export(control_client)
+    assert reply.status == 200
+    found = members(reply.body)
+    key = cwd_key(cwd)
+    assert not [name for name in found if "screenshots" in name or name.endswith("photo.JPG")]
+    assert "work/.browser/downloads/report.pdf" in found
+    assert "work/.workvm" in others(reply.body)  # the directory itself, without its screenshots
+    # a JSONL file of the workspace is no conversation: it stays as it is
+    assert found["work/notes.jsonl"] == line(picture_lines(cwd)[0])
+    head = json.loads(found["context.json"])
+    assert head["workspace_omitted"] == 4 + 3  # the two screenshot directories and the picture download
+    exported = found[f"transcript/projects/{key}/{CID}.jsonl"]
+    assert PNG.encode() not in exported
+    records = [json.loads(item) for item in exported.splitlines()]
+    assert [record.get("uuid") for record in records] == ["u-hello", "msg_1", "u-paste", "u-read", "u-shot", "u-key"]
+    placeholder = {"type": "text", "text": transcript.NO_PICTURE}
+    assert records[2]["message"]["content"] == [{"type": "text", "text": "look"}, placeholder]
+    assert records[3]["message"]["content"][0]["content"] == [placeholder]
+    assert records[3]["toolUseResult"]["file"] == {
+        "base64": transcript.NO_PICTURE,
+        "type": "image/png",
+        "originalSize": 70,
+        "dimensions": {"width": 1},
+    }
+    assert records[4]["toolUseResult"][0] == {"type": "image", "data": transcript.NO_PICTURE, "mimeType": "image/png"}
+    # lines without a picture keep their bytes
+    assert exported.startswith(complete)
+    assert exported.endswith(keep)
+    subagent = found[f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl"]
+    assert PNG.encode() not in subagent
+    assert json.loads(subagent)["message"]["content"][1] == placeholder
+    # the archive is still a context archive: the stage takes it and the baseline reads the cleaned conversation
+    assert stage_raw(control_client, reply.body).status == 200
+
+
+def test_without_pictures_of_single_lines() -> None:
+    plain = b'{"type":"user","message":{"content":"no picture"}}\n'
+    assert transcript.without_pictures(plain) is plain
+    named = b'{"type":"user","note":"image","image":{"type":"text"}}\n'
+    assert transcript.without_pictures(named) is named
+    assert transcript.without_pictures(b'{"type":"image","source"\n') == b""
+    assert transcript.without_pictures(b"[" * 100_000 + b'"image"\n') == b""
+    nested = json.dumps([{"type": "image", "url": "x", "list": [{"data": PNG}, PNG]}, "image"]).encode() + b"\n"
+    assert json.loads(transcript.without_pictures(nested)) == [
+        {"type": "image", "url": "x", "list": [{"data": transcript.NO_PICTURE}, PNG]},
+        "image",
+    ]
+    escaped = json.dumps({"type": "user", "t": "ä \ud800", "c": [{"type": "image", "source": {}}]}).encode() + b"\n"
+    cleaned = transcript.without_pictures(escaped)
+    assert cleaned.isascii()
+    assert json.loads(cleaned) == {
+        "type": "user",
+        "t": "ä \ud800",
+        "c": [{"type": "text", "text": transcript.NO_PICTURE}],
+    }
+
+
+def test_picture_paths() -> None:
+    for path in [
+        ".browser/screenshots",
+        ".browser/screenshots/a.png",
+        ".workvm/screenshots",
+        ".workvm/screenshots/deep/x.txt",
+        ".browser/downloads/a.PNG",
+        ".browser/downloads/sub/b.webp",
+    ]:
+        assert contexts.picture_path(path), path
+    for path in [
+        ".browser",
+        ".browser/downloads",
+        ".browser/downloads/a.pdf",
+        ".browser/downloads/png",
+        ".browser/screenshotsx/a.png",
+        "screenshots/a.png",
+        "src/logo.png",
+    ]:
+        assert not contexts.picture_path(path), path
+
+
+def test_complete_lines_across_reads(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(files, "CHUNK", 3)
+    path = tmp_path / "t"
+    path.write_bytes(b"abcd\n\nefg\nhi")
+    fd = os.open(path, os.O_RDONLY)
+    try:
+        assert list(contexts.complete_lines(contexts._Reader(fd, 10))) == [b"abcd\n", b"\n", b"efg\n"]
+        assert list(contexts.complete_lines(contexts._Reader(fd, 0))) == []
+    finally:
+        os.close(fd)
+
+
+def test_a_conversation_over_the_limit_after_its_pictures_left_is_refused(
+    manager: sessions.SessionManager, context: ControlContext
+) -> None:
+    """The limit applies to what the checkpoint holds: the conversation without its pictures."""
+    base = build_session(manager, context)
+    cwd = str(base / "work")
+    project = base / "home" / ".claude" / "projects" / cwd_key(cwd)
+    turn = line(prompt("hello", cwd)) + line(assistant("msg_1", "seen", cwd))
+    (project / f"{CID}.jsonl").write_bytes(turn + line(picture_lines(cwd)[0]))
+    cleaned = turn + transcript.without_pictures(line(picture_lines(cwd)[0]))
+    companions = len(b'{"type":"user"}\n') + len(f"result in {cwd}/a.txt") + len(b"[]")
+    exact = len(cleaned) + companions
+    assert len((project / f"{CID}.jsonl").read_bytes()) + companions > exact
+    session = context.state.session(OLD)
+    assert session is not None
+
+    def head(limit: int) -> dict[str, Any]:
+        stream = contexts.export_context(
+            session, task_id=TASK, agent_version=VERSION, created_at="x", workspace_max=1 << 20, transcript_max=limit
+        )
+        return dict(json.loads(members(b"".join(stream))["context.json"]))
+
+    assert len(head(exact)["transcript_files"]) == 4
+    with pytest.raises(FilesError) as error:
+        head(len(cleaned) - 1)
+    assert error.value.code == "size_exceeded"
+
+
 def test_export_leaves_out_a_workspace_over_the_limit(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
@@ -388,6 +581,20 @@ def test_export_leaves_out_a_workspace_over_the_limit(
     head = json.loads(found["context.json"])
     assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("omitted_too_large", 0, 0)
     assert head["transcript_files"]
+
+
+def test_a_jsonl_file_of_the_workspace_over_the_limit_leaves_the_workspace_out(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A JSONL file of the workspace is cut after its last line feed but not cleaned; over the limit it leaves the
+    workspace out like any other file."""
+    base = build_session(manager, context)
+    (base / "work" / "a.txt").unlink()
+    (base / "work" / "big.jsonl").write_bytes(b"{}\n" * 40 + b"{")
+    found = members(export(control_client, workspace_max_bytes=100).body)
+    assert json.loads(found["context.json"])["workspace"] == "omitted_too_large"
+    found = members(export(control_client, workspace_max_bytes=200).body)
+    assert found["work/big.jsonl"] == b"{}\n" * 40
 
 
 def test_export_of_an_empty_or_missing_workspace(

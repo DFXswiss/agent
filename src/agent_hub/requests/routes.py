@@ -7,6 +7,7 @@
 | `GET /v1/device-requests/{id}` | `owner`: the user of the request |
 | `GET /v1/device/requests/{id}` | `device_addressed` |
 | `POST /v1/device/requests/{id}/responses` | `device_addressed` |
+| `POST /v1/device/requests/{id}/picture` | `device_addressed` |
 
 `GET /v1/me/devices` lists one item per device and org with the workgroups that make the device eligible, its
 presence, the features it announced on its last live-channel connection (`agent_hub.device.features`) and the
@@ -16,7 +17,9 @@ malformed query is `400 request_invalid`, `org`, `wg` or `task` without `purpose
 too; a task the caller cannot read is `404 not_found`. The rules of requests live in `agent_hub.requests.store`.
 After the commit a new request sends the hint `request {request_id}` to its device (after `reconcile {}` when it
 replaced an active request, so the runner drops the replaced flow), a new response the browser frame
-`device_response {request_id, seq}` to the user's browsers. Reads are read-logged by the pipeline.
+`device_response {request_id, seq}` to the user's browsers. Reads are read-logged by the pipeline. The picture of a
+check for humans never goes into a stored response: the device posts it to `.../picture`, the unlogged relay of
+`agent_hub.requests.store` (ADR-100 amendment of 2026-12-12), and `GET /v1/device-requests/{id}` names it as `picture`.
 """
 
 from __future__ import annotations
@@ -201,4 +204,13 @@ async def post_response(context: Context, principal: ActiveDevice, id: str, body
     if responded.stored:
         data = {"request_id": str(request_id), "seq": responded.seq}
         publish(Audience("user", responded.user_id), "device_response", data)
+    return {}
+
+
+@router.post("/v1/device/requests/{id}/picture", auth="device", right="device_addressed")
+async def post_picture(context: Context, principal: ActiveDevice, id: str, body: EnvelopeBody) -> dict[str, Any]:
+    """The picture of a check for humans into the unlogged relay (`agent_hub.requests.store.post_picture`); the
+    `verify` response the device sends next tells the requester's browsers (`device_response`)."""
+    device, request_id, now = device_id(principal), _path_id(id), context.clock()
+    await _in_transaction(context, lambda c: store.post_picture(c, device, request_id, body.envelope, now))
     return {}

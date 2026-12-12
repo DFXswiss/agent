@@ -47,6 +47,32 @@
       },
       "minItems": 0,
       "maxItems": 100
+    },
+    "picture": {
+      "description": "the relayed picture of a check for humans of an active claude.login (ADR-100 amendment of 2026-12-12; POST /v1/device/requests/{id}/picture): the newest one while its verify response is the newest response, else null; the hub keeps it in an unlogged table only. A client checks its envelope like a response whose seq is frame and opens requests/claude.login.picture.json. An older hub sends no picture: treated as null.",
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "frame": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100
+            },
+            "envelope": {
+              "$ref": "../common.json#/$defs/device_response_envelope"
+            }
+          },
+          "required": [
+            "frame",
+            "envelope"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
     }
   },
   "required": [

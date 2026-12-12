@@ -13,7 +13,9 @@ The runner (RUN-09: request service, GitHub device flow, credential cache) is no
   writes the subscription credential of a Claude login the same way (RUN-12/13, WEB-10). Answers
   `{"request_id", "kind", "body"}` (the opened request body). With `"request_id"` that open request is answered
   instead of the newest, with `"skip": [request_id, ...]` the newest open one not named there (logins side by side,
-  KOR-73).
+  KOR-73). A step `{"picture": {"frame", "image"}}` posts the picture of a check for humans to the hub's relay instead
+  of a response (`POST /v1/device/requests/{id}/picture`, ADR-100 amendment of 2026-12-12: the hub stores no
+  pictures), as the runner does before its `verify {frame}` response.
 
 Frames reach the browsers as the hub publishes them (`device_response`). Only loopback, only for tests.
 """
@@ -132,6 +134,38 @@ def _store_credential(
         raise RuntimeError(f"credential refused: {answer.text}")
 
 
+def _post_picture(
+    signed: Signed,
+    identity: Identity,
+    kem_pub: bytes,
+    *,
+    device: str,
+    user: str,
+    kind: str,
+    request_id: str,
+    picture: Json,
+) -> None:
+    """A `picture` step: the picture of a check for humans into the hub's relay, as the runner sends it before its
+    `verify` response (`POST /v1/device/requests/{id}/picture`, header `seq` = its `frame`, never final)."""
+    header = {
+        "v": 1,
+        "id": str(uuid7()),
+        "user": user,
+        "device": device,
+        "kind": kind,
+        "in_reply_to": request_id,
+        "seq": int(picture["frame"]),
+        "final": False,
+        "ts": format_time(now()),
+        "enc_alg": ENC_ALG,
+    }
+    plaintext = json.dumps(picture, separators=(",", ":")).encode("utf-8")
+    sealed = request_format.seal_response(header, kem_pub, plaintext, identity.sig)
+    posted = signed(device, "POST", f"/v1/device/requests/{request_id}/picture", {"envelope": sealed})
+    if posted.status_code != 200:
+        raise RuntimeError(f"picture refused: {posted.text}")
+
+
 def answer(
     pool: Pool,
     signed: Signed,
@@ -157,6 +191,9 @@ def answer(
         ).fetchone()
     seq = int(last[0]) if last is not None else 0
     for step in steps:
+        if "picture" in step:
+            _post_picture(signed, identity, kem_pub, device=device, user=user, kind=kind, request_id=request_id, **step)
+            continue
         if "store" in step:
             _store_credential(
                 pool, signed, identity, device=device, user=user, request_id=request_id, store=dict(step["store"])

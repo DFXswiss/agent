@@ -27,13 +27,25 @@ from agent_runner.store.migrate import migrate
 from agent_runner.vm.lima import EXIT_TIMEOUT
 from agent_runner.workvm import browser, manager, sync
 from agent_runner.workvm import browser_records as rows
-from agent_runner.workvm.browser import Browsers, BrowserSettings, describe, picture
-from agent_runner.workvm.browser_helper import Answer, Image
+from agent_runner.workvm.browser import Browsers, BrowserSettings, describe
 from agent_runner.workvm.jobs import ShellResult
 from agent_runner.workvm.manager import CallFailed, WorkVms
 from tests.platform.contracts.harness import ID_BASE, Contracts, StrictValidator
 
-from .kit import CHILD, JPEG, ORG, PAGE_URL, SESSION, TASK, TASK_B, World, browser_answer, pack_tar, session
+from .kit import (
+    CHILD,
+    JPEG,
+    OLD_PICTURE,
+    ORG,
+    PAGE_URL,
+    SESSION,
+    TASK,
+    TASK_B,
+    World,
+    browser_answer,
+    pack_tar,
+    session,
+)
 
 OP = "0193000a-0000-7000-8000-0000000000f1"
 OP_B = "0193000a-0000-7000-8000-0000000000f2"
@@ -505,13 +517,6 @@ def test_a_call_without_a_browser_opens_one_implicitly(world: World) -> None:
         "notice": browser.IMPLICIT_NOTICE,
         "at": "2026-11-23T10:00:00.000Z",
         "duration_ms": action["duration_ms"],
-        "image": {
-            "type": "image/jpeg",
-            "width": 960,
-            "height": 600,
-            "data": base64.urlsafe_b64encode(JPEG).decode().rstrip("="),
-        },
-        "image_omitted": None,
     }
     assert world.browser.requests[0][1] == {"tool": "browser_snapshot", "arguments": {}}
 
@@ -554,12 +559,7 @@ def test_a_query_needs_the_search_switch(world: World) -> None:
     assert (off["ok"], off["error"], off["url"], off["snapshot"]) == (False, browser.SEARCH_OFF, "about:blank", "")
     assert world.browser.requests == []
     action = events(world, "browser.action")[-1]
-    assert (action["action"], action["text"], action["image"], action["image_omitted"]) == (
-        "search",
-        "agent platform",
-        None,
-        "unavailable",
-    )
+    assert (action["action"], action["text"], action["ok"]) == ("search", "agent platform", False)
     on = call(world, "browser_navigate", {"query": "a&b c"}, search_url="https://search.test/?q={q}&l=en")
     assert on["ok"] is True
     assert world.browser.requests[-1][1] == {
@@ -585,25 +585,39 @@ def test_typed_text_is_masked_for_a_password_field_and_cut_in_the_record(world: 
     assert all("secret" not in json.dumps(body) for body in events(world, "browser.action"))
 
 
-def test_the_picture_is_kept_only_when_it_fits(world: World) -> None:
-    big = base64.b64encode(b"x" * (browser.IMAGE_BYTES + 1)).decode()
+def test_no_event_carries_a_picture_of_the_page(world: World) -> None:
+    """The hub stores no pictures (ADR-085 amendment of 2026-12-12): the answer of a helper of an older work image still
+    carries the page as JPEG, yet neither the `browser.action` entry nor the answer to the session holds it, on success,
+    on failure and for a screenshot (which goes into the workspace only)."""
     world.browser.script += [
-        browser_answer(image={"width": 960, "height": 600, "jpeg": big}),
-        browser_answer(image={"width": 961, "height": 600, "jpeg": "AAAA"}),
-        browser_answer(image=None),
+        browser_answer(image=OLD_PICTURE),
+        browser_answer(image=OLD_PICTURE, ok=False, error="No element e9."),
+        browser_answer(
+            image=OLD_PICTURE, file={"path": "/var/lib/workvm-browser/shot.png", "name": "s.png", "bytes": 4}
+        ),
     ]
 
-    async def body(vms: WorkVms) -> None:
+    async def body(vms: WorkVms) -> list[dict[str, Any]]:
         browsers = make(vms)
-        for _ in range(3):
-            await browsers.call("env", session(), "browser_snapshot", {})
+        return [
+            await browsers.call("env", session(), "browser_snapshot", {}),
+            await browsers.call("env", session(), "browser_click", {"target": "e9"}),
+            await browsers.call("env", session(), "browser_screenshot", {}),
+        ]
 
-    world.run(body)
-    assert [(b["image"], b["image_omitted"]) for b in events(world, "browser.action")] == [
-        (None, "too_large"),
-        (None, "too_large"),
-        (None, "unavailable"),
-    ]
+    answers = world.run(body)
+    actions = events(world, "browser.action")
+    assert [action["tool"] for action in actions] == ["browser_snapshot", "browser_click", "browser_screenshot"]
+    assert [answer["ok"] for answer in answers] == [True, False, True]
+    assert answers[2]["file"]["path"].startswith(".browser/screenshots/")
+    for item in [*actions, *answers]:
+        assert not {"image", "image_omitted"} & set(item)
+        assert str(OLD_PICTURE["jpeg"]) not in json.dumps(item)
+        assert base64.urlsafe_b64encode(JPEG).decode().rstrip("=") not in json.dumps(item)
+    for action in actions:
+        conforms("events/browser.action.json", action)
+    for answer in answers:
+        conforms("#/$defs/output_browser", answer)
 
 
 def test_a_failed_action_is_ok_false_with_the_page(world: World) -> None:
@@ -1079,12 +1093,6 @@ def test_one_open_browser_session_per_session(world: World) -> None:
 )
 def test_describe(tool: str, arguments: dict[str, Any], described: tuple[Any, ...]) -> None:
     assert describe(tool, arguments) == described
-
-
-def test_picture() -> None:
-    base = Answer(True, None, None, "u", "t", 0, [], "", False, None, Image(960, 10, b"j"), None)
-    assert picture(base) == ({"type": "image/jpeg", "width": 960, "height": 10, "data": "ag"}, None)
-    assert picture(dataclasses.replace(base, image=None)) == (None, "unavailable")
 
 
 def test_calls_of_one_session_are_serialised(world: World) -> None:

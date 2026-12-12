@@ -136,6 +136,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
         "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "BROWSER-NO-PICTURES",  # ADR-100 amendment of 2026-12-12: the relayed picture of a check for humans
         "ADR-940",  # the report of a monitor's run and of a delivered wake
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
@@ -405,7 +406,11 @@ def test_credential_and_request_bodies(contracts: Contracts) -> None:
     assert schema_names("credentials") == {f"credentials/{k}.json" for k in SPEC_CREDENTIAL_KINDS.split()}
     assert schema_names("requests") == {
         f"requests/{k}.{part}.json" for k in SPEC_REQUEST_KINDS.split() for part in ("request", "response")
-    } | {"requests/objects.json"}
+    } | {
+        "requests/objects.json",
+        # the relayed picture of a check for humans, no response (ADR-100 amendment of 2026-12-12)
+        "requests/claude.login.picture.json",
+    }
     client_only = [row["code"] for row in enum_file("error-codes.json")["codes"] if row["origin"] != "hub"]
     assert not set(defs(contracts, "requests/objects.json")["failure_code"]["enum"]) & set(client_only)
 

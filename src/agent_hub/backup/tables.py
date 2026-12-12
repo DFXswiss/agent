@@ -426,6 +426,10 @@ EXCLUDED: Mapping[str, str] = {
     "schema_version": "the target is migrated by `agent-hub migrate`; the header names the applied migrations",
     "browser_watch": "runtime state: watch leases end within 30 s and the open streams write them again (KOR-44)",
     "browser_live": "runtime state: the latest live frame of a watched browser, replaced by the next one (KOR-44)",
+    "request_picture": (
+        "runtime state: the newest picture of a check for humans of an active login, relayed only; the hub stores no"
+        " pictures (ADR-100 amendment of 2026-12-12)"
+    ),
     "push_key": (
         "the hub's private push key never leaves the hub (ADR-456): a restored hub creates a new one on first use and"
         " every app subscribes again with it at its next start"

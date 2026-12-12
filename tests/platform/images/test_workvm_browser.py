@@ -44,9 +44,9 @@ ANSWER_KEYS = {
     "snapshot",
     "masked",
     "result",
-    "image",
     "file",
 }
+"""The answer is text: no picture of the page (ADR-085 amendment of 2026-12-12); `Helper.call` checks the exact keys."""
 DOWNLOAD = b"report bytes \x00\x01\x02 end\n"
 PAGES: dict[str, tuple[str, bytes]] = {
     "/": (
@@ -192,13 +192,14 @@ class Helper:
             ["node", str(HELPER), *args], input=stdin, env=self.env, capture_output=True, timeout=timeout, check=False
         )
 
-    def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
-        result = self.run("call", stdin=json.dumps({"tool": tool, "arguments": arguments}).encode())
+    def call(self, tool: str, *, picture: bool = False, **arguments: Any) -> dict[str, Any]:
+        request: dict[str, Any] = {"tool": tool, "arguments": arguments, **({"picture": True} if picture else {})}
+        result = self.run("call", stdin=json.dumps(request).encode())
         assert result.returncode == 0, result.stderr.decode(errors="replace")
         lines = result.stdout.decode().splitlines()
         assert len(lines) == 1
         answer: dict[str, Any] = json.loads(lines[0])
-        assert set(answer) == ANSWER_KEYS
+        assert set(answer) == (ANSWER_KEYS | {"image"} if picture else ANSWER_KEYS)
         return answer
 
     def stop(self) -> None:
@@ -226,14 +227,10 @@ def ref(snapshot: str, role: str, name: str) -> str:
     return match.group(1)
 
 
-def check_image(answer: dict[str, Any]) -> None:
-    image = answer["image"]
-    assert set(image) == {"width", "height", "jpeg"}
-    data = base64.b64decode(image["jpeg"], validate=True)
-    assert data[:2] == b"\xff\xd8"
-    assert len(data) <= 100 * 1024
-    assert 0 < image["width"] <= 960
-    assert image["height"] > 0
+def test_the_helper_takes_a_picture_only_when_a_request_asks_for_it() -> None:
+    source = HELPER.read_text(encoding="utf-8")
+    assert "request && request.picture === true" in source
+    assert source.index("if (wantPicture) {") < source.index("answer.image = await within(this.image(page)")
 
 
 def test_selftest_starts_the_daemon_with_a_private_socket(helper: Helper) -> None:
@@ -243,7 +240,7 @@ def test_selftest_starts_the_daemon_with_a_private_socket(helper: Helper) -> Non
     assert helper.socket.stat().st_mode & 0o777 == 0o600
 
 
-def test_navigate_answers_the_page_with_snapshot_refs_and_image(helper: Helper, site: str) -> None:
+def test_navigate_answers_the_page_with_snapshot_refs_and_no_picture(helper: Helper, site: str) -> None:
     answer = helper.call("browser_navigate", url=f"{site}/")
     assert (answer["ok"], answer["error"], answer["masked"], answer["result"], answer["file"]) == (
         True,
@@ -262,9 +259,17 @@ def test_navigate_answers_the_page_with_snapshot_refs_and_image(helper: Helper, 
     assert re.search(r'- combobox "Color" \[ref=e[0-9]+\] value="Red"', snapshot)
     assert '  - option "Green"' in snapshot
     assert re.search(r'- iframe "Inner" \[frame=f1\]\n  - button "Frame button" \[ref=f1e1\]', snapshot)
-    check_image(answer)
+    assert "image" not in answer
     without = helper.call("browser_scroll", dy=300, snapshot=False)
     assert (without["ok"], without["snapshot"]) == (True, "")
+    # only a request that asks for it - the login sandbox's check for humans - gets the viewport JPEG
+    pictured = helper.call("browser_evaluate", picture=True, expression="0", snapshot=False)
+    image = pictured["image"]
+    assert set(image) == {"width", "height", "jpeg"}
+    data = base64.b64decode(image["jpeg"], validate=True)
+    assert data[:2] == b"\xff\xd8"
+    assert len(data) <= 100 * 1024
+    assert 0 < image["width"] <= 960
 
 
 def test_select_and_click_in_a_frame_by_ref(helper: Helper, site: str) -> None:
@@ -381,7 +386,7 @@ def test_a_failed_action_is_ok_false_with_the_current_page(helper: Helper, site:
     assert stale["error"].startswith("Unknown ref e999")
     assert (stale["title"], stale["url"]) == ("Start", f"{site}/")
     assert "Welcome" in stale["snapshot"]
-    check_image(stale)
+    assert "image" not in stale
     missing = helper.call("browser_click", target="#nothing-here", snapshot=False)
     assert missing["ok"] is False
     assert len(missing["error"]) <= 2048

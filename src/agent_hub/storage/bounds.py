@@ -49,7 +49,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "event": (
             "retention",
             "session.terminal: refused since rule E-46, the stored ones removed by storage-cleanup --phase terminal"
-            " (browser.action pictures: prepared, --phase browser);"
+            " (browser.action: text only since 2026-12-12, the older ones with pictures: prepared, --phase browser);"
             " tool, file and run bodies capped at the source; the rest is the task's conversation",
         ),
         "event_pruned": ("latest", "one row per scope: what the cleanup removed from it"),
@@ -112,6 +112,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             " to request_nonce_removed",
         ),
         "browser_live": ("latest", "the newest live frame of a watched browser, replaced by the next"),
+        "request_picture": (
+            "latest",
+            "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
+            " next response, the request's end or 120 s unwatched (ADR-100 amendment of 2026-12-12)",
+        ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),
         "ui_health_daily": (

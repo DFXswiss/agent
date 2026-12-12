@@ -221,10 +221,11 @@ async def _stored(flow: Flow, record_id: object) -> Stored | None:
 
 
 class HumanCheck:
-    """The check for humans of one login, done by its owner (ADR-100 section 4): the sandbox's picture goes out as
-    `verify` responses (when it changed, every `verify_tick`, at most `VERIFY_FRAMES`), a `{click}` follow-up of the
-    owner's own identity is clicked at that point of the viewport, `{relay: true}` or no click within `verify_wait`
-    gives up (`human_check`). Without `extended` the check is given up at once.
+    """The check for humans of one login, done by its owner (ADR-100 section 4): the sandbox's picture goes out (when it
+    changed, every `verify_tick`, at most `VERIFY_FRAMES`) through the hub's relay (`Flow.picture`), followed by the
+    stored `verify {frame}` response, which carries no picture (ADR-100 amendment of 2026-12-12); a `{click}`
+    follow-up of the owner's own identity is clicked at that point of the viewport, `{relay: true}` or no click within
+    `verify_wait` gives up (`human_check`). Without `extended` the check is given up at once.
 
     With `vnc` (the root asked for it, ADR-106) the check first answers `{step: "needs_human", vnc_available}` and,
     when the sandbox has a screen, offers it to the owner (`agent_runner.vnc.screens`, kind `login`, this request) until
@@ -256,7 +257,9 @@ class HumanCheck:
         self.frames += 1
         self.shown = picture.digest
         image = {"width": picture.width, "height": picture.height, "data": base64.b64encode(picture.jpeg).decode()}
-        await self.flow.respond({"step": "verify", "frame": self.frames, "image": image})
+        # the picture only through the hub's relay, never in a stored response (ADR-100 amendment of 2026-12-12)
+        await self.flow.picture({"frame": self.frames, "image": image}, frame=self.frames)
+        await self.flow.respond({"step": "verify", "frame": self.frames})
 
     async def click(self, sandbox: Sandbox, page: Page, follow: FollowUp) -> str:
         """Handle one follow-up: `relay`, `clicked` or `ignored` (malformed, or an agent's click)."""

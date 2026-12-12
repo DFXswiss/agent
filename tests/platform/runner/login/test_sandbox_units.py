@@ -120,6 +120,7 @@ def test_the_helper_sandbox_sends_each_call_without_snapshot_and_reads_the_pictu
         answer(),
         answer(ok=False, error="no such element"),
         b"garbage",
+        answer(image={"width": 960, "height": 600, "jpeg": "!!"}),
     ]
     released: list[bool] = []
 
@@ -143,6 +144,8 @@ def test_the_helper_sandbox_sends_each_call_without_snapshot_and_reads_the_pictu
             await box.click_at(1.0, 2.0)
         with pytest.raises(SandboxError, match="helper_invalid"):
             await box.goto("https://x.example/")
+        with pytest.raises(SandboxError, match="helper_invalid"):
+            await box.picture()  # a malformed picture
         await box.close()
 
     asyncio.run(main())
@@ -156,8 +159,11 @@ def test_the_helper_sandbox_sends_each_call_without_snapshot_and_reads_the_pictu
         "browser_evaluate",
         "browser_click",
         "browser_navigate",
+        "browser_evaluate",
     ]
     assert all(item["arguments"]["snapshot"] is False for item in sent)
+    # only the picture of a check for humans asks the helper for one (ADR-100 amendment of 2026-12-12)
+    assert [index for index, item in enumerate(sent) if item.get("picture") is True] == [5, 6, 9]
     assert sent[7]["arguments"] == {"x": 1.0, "y": 2.0, "snapshot": False}
     assert released == [True]
 
@@ -570,6 +576,10 @@ class Flow:
     async def respond(self, body: dict[str, Any], **_kw: Any) -> None:
         self.sent.append(body)
 
+    async def picture(self, body: dict[str, Any], *, frame: int) -> None:
+        """The relayed picture (`Flow.picture`), recorded in the order of the responses."""
+        self.sent.append({"relayed": frame, **body})
+
     async def wait_follow_up(self, seconds: float) -> Any:
         if self.follow_ups:
             return self.follow_ups.pop(0)
@@ -607,12 +617,15 @@ def test_a_click_of_the_owner_passes_the_check_and_an_agent_click_or_a_bad_follo
     box = Scripted([page("challenge"), page("email")], picture=SHOT)
     assert check_human(flow, box) == ["verified"]
     assert box.actions == ["click_at 128.0 200.0"]
+    # the picture first, through the hub's relay, then the stored `verify`, which names the frame only (ADR-100
+    # amendment of 2026-12-12: the hub stores no pictures)
     assert flow.sent == [
         {
-            "step": "verify",
+            "relayed": 1,
             "frame": 1,
             "image": {"width": 960, "height": 600, "data": base64.b64encode(SHOT.jpeg).decode()},
-        }
+        },
+        {"step": "verify", "frame": 1},
     ]
 
 
@@ -668,7 +681,8 @@ def test_a_changing_picture_is_sent_until_the_frames_are_used_up(monkeypatch: py
     flow = Flow([])
     with pytest.raises(AutomationFailed, match="human_check"):
         check_human(flow, Changing([page("challenge")]), opts=dataclasses.replace(FAST, verify_wait=5.0))
-    assert [body["frame"] for body in flow.sent] == [1, 2, 3]
+    assert [body["frame"] for body in flow.sent if "step" in body] == [1, 2, 3]
+    assert [body["relayed"] for body in flow.sent if "relayed" in body] == [1, 2, 3]
     assert flow.lines[-1] == "runner.login verify_frames_used frames=3 request_id=req-1\n"
 
 

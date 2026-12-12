@@ -2,7 +2,9 @@
 
 The runner runs `sudo -n /usr/local/bin/workvm-browser call|selftest|stream ...` over Lima's SSH. The VM belongs to the
 session and its root may have replaced the helper, so every answer is untrusted: a `call` answer is one JSON line of at
-most `ANSWER_LIMIT` bytes with exactly the keys of `ANSWER_KEYS` and their types (`parse_answer`), a screencast frame is
+most `ANSWER_LIMIT` bytes with exactly the keys of `ANSWER_KEYS` and their types (`parse_answer`; the picture key
+`PICTURE_KEY` is dropped unread, so a platform browser answer carries no picture; only the login sandbox asks for and
+reads one, `picture_request`, `parse_picture`), a screencast frame is
 a header line of at most `HEADER_LIMIT` bytes with exactly `{bytes, width, height}` followed by at most `FRAME_LIMIT`
 JPEG bytes (`parse_header`); JSON nested too deeply for the parser is invalid too. Anything else raises
 `WorkVmError("workvm_answer_invalid")`, which the caller treats as a failed helper (`vm_lost`). Texts are cut to the
@@ -41,8 +43,15 @@ STREAM_FPS = 5
 STREAM_QUALITY = 60
 STREAM_WIDTH = 1280
 ANSWER_KEYS = frozenset(
-    {"ok", "error", "notice", "url", "title", "tab", "tabs", "snapshot", "masked", "result", "image", "file"}
+    {"ok", "error", "notice", "url", "title", "tab", "tabs", "snapshot", "masked", "result", "file"}
 )
+PICTURE_KEY = "image"
+"""The viewport JPEG `{width, height, jpeg}` in an answer: only when the request asks for it (`"picture": true`,
+`picture_request`) - the check for humans of a login sandbox, whose picture the hub relays and never stores (ADR-100
+amendment of 2026-12-12) -, and in every answer of a helper of a work image built before 2026-12-12. `parse_answer`
+drops it unread, so no call of the platform browser ever carries a picture (ADR-085 amendment of 2026-12-12);
+`parse_picture` reads it."""
+IMAGE_SIDE = 16384
 
 
 def call_argv() -> list[str]:
@@ -55,6 +64,11 @@ def selftest_argv() -> list[str]:
 
 def stream_argv() -> list[str]:
     return ["sudo", "-n", HELPER, "stream", str(STREAM_FPS), str(STREAM_QUALITY), str(STREAM_WIDTH)]
+
+
+def picture_request(tool: str, arguments: Mapping[str, Any]) -> bytes:
+    """The `call` request of a tool whose answer carries the viewport JPEG (`PICTURE_KEY`)."""
+    return json.dumps({"tool": tool, "arguments": dict(arguments), "picture": True}).encode()
 
 
 @dataclass(frozen=True)
@@ -83,7 +97,6 @@ class Answer:
     snapshot: str
     masked: bool
     result: str | None
-    image: Image | None
     file: File | None
 
 
@@ -154,19 +167,6 @@ def _tabs(value: object) -> list[dict[str, Any]]:
     return tabs
 
 
-def _image(value: object) -> Image | None:
-    if value is None:
-        return None
-    image = _object(value, frozenset({"width", "height", "jpeg"}))
-    try:
-        jpeg = base64.b64decode(_string(image["jpeg"]), validate=True)
-    except (binascii.Error, ValueError):
-        raise _invalid() from None
-    if not jpeg:
-        raise _invalid()
-    return Image(_integer(image["width"], 1, 16384), _integer(image["height"], 1, 16384), jpeg)
-
-
 def _file(value: object) -> File | None:
     if value is None:
         return None
@@ -188,6 +188,8 @@ def parse_answer(result: ShellResult) -> Answer:
         data = json.loads(result.stdout.decode("utf-8"))
     except (UnicodeDecodeError, ValueError, RecursionError):
         raise _invalid() from None
+    if isinstance(data, dict) and PICTURE_KEY in data:  # dropped unread (`PICTURE_KEY`)
+        data = {key: value for key, value in data.items() if key != PICTURE_KEY}
     answer = _object(data, ANSWER_KEYS)
     result_text = answer["result"]
     return Answer(
@@ -201,9 +203,24 @@ def parse_answer(result: ShellResult) -> Answer:
         snapshot=cut(_string(answer["snapshot"]), SNAPSHOT_LIMIT),
         masked=_boolean(answer["masked"]),
         result=None if result_text is None else cut(_string(result_text), RESULT_LIMIT),
-        image=_image(answer["image"]),
         file=_file(answer["file"]),
     )
+
+
+def parse_picture(result: ShellResult) -> Image | None:
+    """The viewport JPEG of a checked `call` answer to a `picture_request` (`parse_answer` first), None when the helper
+    could take none; a malformed picture raises `WorkVmError("workvm_answer_invalid")`."""
+    value = json.loads(result.stdout.decode("utf-8")).get(PICTURE_KEY)  # an object: `parse_answer` checked it
+    if value is None:
+        return None
+    image = _object(value, frozenset({"width", "height", "jpeg"}))
+    try:
+        jpeg = base64.b64decode(_string(image["jpeg"]), validate=True)
+    except (binascii.Error, ValueError):
+        raise _invalid() from None
+    if not jpeg:
+        raise _invalid()
+    return Image(_integer(image["width"], 1, IMAGE_SIDE), _integer(image["height"], 1, IMAGE_SIDE), jpeg)
 
 
 def selftest_ok(result: ShellResult) -> bool:

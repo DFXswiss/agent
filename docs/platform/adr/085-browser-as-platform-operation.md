@@ -3,11 +3,13 @@
 Status: Accepted (2026-11-25)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
+Changed 2026-12-12 by the owner's decision "the hub stores no pictures" ([amendment below](#amendment-2026-12-12-the-hub-stores-no-pictures)):
+the action record of §4 is text only - no picture after an action -, and §7 and the consequences change with it.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a); §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
 - Deviates from DESIGN.md: no
-- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) with the picture after it, the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
+- Summary: Browser as a platform operation: `browser.open`/`browser.close` with a temporary browser VM (scope `browser`, pool, boundary, billing, teardown on every path, a failed VM replaced on the next action), eleven browser tools for the session, every action an encrypted record entry (`browser.action`, a watched kind) as text, without a picture (amendment of 2026-12-12: the hub stores no pictures), the live picture end to end encrypted under its own label and sent only while someone watches; web search of the model provider for Anthropic access
 
 ## Context
 - Concept idea 28 ([KONZEPT](../KONZEPT.md#k-idee-28)): browser use is requested through the platform; it provides an
@@ -175,3 +177,35 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - A browser VM costs a VM start (warm pool: about 0.1 s; cold: about 8 s) and is billed like a work VM.
 - Out of scope: tests (ADR-080), billing logic beyond the VM extension point, a resume on another device (KOR-58),
   input into the live picture, JavaScript evaluation, uploads.
+
+## Amendment 2026-12-12: the hub stores no pictures
+
+Decision of the owner, 2026-12-12, in the owner's words: "In die Datenbank des Hubs gehoeren keine Bilder. Das hat da
+nichts verloren. [Der Hub] ist ein Orchestrator, der das Ganze managt [...]. Der speichert keine Bilder." No feature
+switch: the rule applies everywhere at once. It replaces the following parts of this decision; the rest stands.
+
+- **§4 The action record is text only.** `browser.action` is `{browser_id, seq, tool, action, target, text, url,
+  title, tab, ok, error, notice, at, duration_ms}`: the fields `image` and `image_omitted` are gone
+  (`contracts/changes/BROWSER-NO-PICTURES.md`). The runner puts no picture into any event; the helper of the work
+  image takes no picture after an action any more - only a request that asks for one (`"picture": true`, the check for
+  humans of a login sandbox, ADR-100, whose picture the hub only relays) -, and the platform browser's runner drops
+  the picture an older helper still sends without reading it. The password text stays masked (`••••`). The body is sealed under the workgroup key, so the hub
+  cannot read it and cannot refuse a picture inside it: the rule is held where the body is written (the runner).
+  Every reader drops the picture fields of an entry stored before this amendment unread and shows it like any other.
+- **§6 The live picture stays**: it is relayed only while someone watches, never written into the event log. The hub
+  keeps the newest frame of a watched session in the unlogged table `hub.browser_live` - replaced by the next frame,
+  deleted with the last valid watch lease (at most about 40 s after the last viewer left, or at once when the last
+  stream of a process ends), and absent from the write-ahead log and the backups - to hand it to the streams of every
+  hub process and as the first picture of a new viewer. That row is the relay of the live picture, not a record.
+- **§7** The Browser tab shows the live picture and the action record as text rows (time, action, target, URL,
+  result), without a picture per row; while nobody watches, it shows no picture. `agent-platform browser frames`
+  writes only the live picture (`live-<seq>.jpg`); there are no recorded pictures to write and the switch `--follow`
+  is gone. `browser show` lists the entries as text.
+- **Consequences**: an action entry is now a few hundred bytes up to a few KiB instead of up to about 140 KiB; a
+  browser session of 500 actions stores well under 1 MB at the hub. A screenshot the session asks for
+  (`browser_screenshot`) goes into the session's workspace only, as before.
+- **Stored pictures**: the `browser.action` events written before this change keep their pictures as sealed bytes of
+  `hub.event`. Rule E-66 forbids the hub to delete informative data, and the hub cannot tell the picture from the text
+  of a sealed entry, so the prepared cleanup phase `agent-hub storage-cleanup --phase browser` (ADR-111) would remove
+  the text record as well; whether to run it is open for the owner. Readers of this release show such entries as
+  text, their picture fields dropped unread.

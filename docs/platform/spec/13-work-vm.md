@@ -1156,10 +1156,13 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
 - `call` – reads one JSON request `{tool, arguments}` on stdin (`browser_navigate` never carries `query`: the runner
   turns it into `url`; `path` arguments are not passed; `browser_upload` carries `files`, the VM paths the runner
   copied the workspace files to, instead of `paths`), prints one JSON line, at most 25 s: `{ok, error, notice, url,
-  title, tab, tabs: [{index, url, title, active}], snapshot, masked, result, image, file}` – `masked` true when the
+  title, tab, tabs: [{index, url, title, active}], snapshot, masked, result, file}` – text, no picture of the page
+  (ADR-085 amendment of 2026-12-12). Only a request with `"picture": true` gets `image` `{width, height, jpeg}`
+  (the viewport JPEG, at most 960 px wide and 100 KiB) as well: the login sandbox's check for humans (ADR-100), whose
+  picture the hub only relays; the platform browser never asks for one, and its runner drops an `image` unread (also
+  the one a helper of an older work image adds to every answer); `masked` true when the
   typed target was a password field; `result` the JSON text of `browser_evaluate` (≤ 24000 characters) or null;
-  `image` `{width, height, jpeg}` (standard base64 of the viewport JPEG after the action, at most 960 px wide and
-  100 KiB: quality 60, 45, 30, then 640 px) or null; `file` `{path, name, bytes}` (a regular file below
+  `file` `{path, name, bytes}` (a regular file below
   `/var/lib/workvm-browser/` the runner brings into the workspace: the download, or the PNG of `browser_screenshot`)
   or null. Snapshots cover the main frame and its frames (refs unique across frames); a popup becomes a new tab.
 - `stream FPS QUALITY WIDTH` – prints the screencast of the active tab (Chromium `Page.startScreencast`, a frame only
@@ -1212,8 +1215,12 @@ search is not switched on: open a search page with url, like a person."
 - `browser.action` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set), one per tool call: `{browser_id, seq, tool, action (≤ 64), target (≤ 1024, or null), text (≤ 1024, or null;
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
-  null), at, duration_ms, image, image_omitted}`; `image` `{type: "image/jpeg", width, height, data (b64u, ≤ 100
-  KiB decoded, at most 960 px wide)}` or null; `image_omitted` `"too_large"`, `"unavailable"` or null. A **watched kind** (§13.6).
+  null), at, duration_ms}` – text only, no other field: the entry carries no picture of the page (the hub stores no
+  pictures, [ADR-085](../adr/085-browser-as-platform-operation.md) amendment of 2026-12-12). The body is sealed under
+  the workgroup key: the hub cannot read it, so the runner, which writes it, holds the rule. **Readers** (the web
+  client, `agent-platform browser show`) drop the legacy fields `image` and `image_omitted` of an entry stored before
+  that day unread, whatever they hold, and show it like any other entry (not invalid); any other extra field makes the
+  body invalid. A **watched kind** (§13.6).
   Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
   P7): the browser VM's guest builds the record and hands it sealed, and the party open decision D-538-3 names for the
   session's events writes the event; until then its author is the device.
@@ -1227,7 +1234,7 @@ search is not switched on: open a search page with url, like a person."
   parameter `terminal`) and `browser.action` (frame `browser_action`, parameter `browser`). A watched kind is stored
   like any event but returned by `GET /v1/scopes/{scope}/events` only when `kinds` lists it, never by device pulls
   or device hints, and sent live only to streams that watch the event's session with that parameter. Terminal output
-  is replayed after the stream's cursors as before; `browser.action` is **not** replayed on the stream (its pictures
+  is replayed after the stream's cursors as before; `browser.action` is **not** replayed on the stream (a long record
   would fill the stream buffer): a viewer reads the record with the events route and gets new entries live. The bus
   message of a new event names its kind and session, so a hub process reads a watched-kind event only when one of its
   streams watches that session.
@@ -1248,7 +1255,11 @@ search is not switched on: open a search page with url, like a person."
   KiB ciphertext, 04-crypto.md §4.13; `epoch` an epoch of the workgroup, else `400`) replaces `hub.browser_live` of
   the session (one row, unlogged) and is published
   as `browser_live {session_id, frame}` (to the readers of the session's workgroup) through the bus as a reference (`{session_id, seq}`); every hub process
-  reads the row and sends the frame to its streams watching that session. The hub keeps no other frame.
+  reads the row and sends the frame to its streams watching that session. The hub keeps no other frame: the row is
+  the relay of the live picture, not a record - it holds only the newest frame, is deleted with the last valid lease
+  of the session (at once when the last watching stream of the last process ends; a lease a dead process left ends
+  with its `until` and the next renewal pass of any process removes the frame, so at most about 40 s), and as an
+  unlogged table it is in no write-ahead log and no backup and is emptied by a crash recovery.
 - **Runner**: on the hint it starts `workvm-browser stream` for the session's open browser session (none open: it
   ignores the hint), seals each frame, posts it when the byte budget allows (`kbps`, capped by
   `BROWSER_LIVE_MAX_KBPS`, at most 5 frames per second, JPEG quality 60, at most 1280 px wide), keeps the newest frame
@@ -1264,8 +1275,9 @@ search is not switched on: open a search page with url, like a person."
   look at an app running in the work VM, the session uses `workvm_browse` or a Playwright script there (not recorded,
   not live, E-09).
 - Watch only: a captcha or a second factor that needs a person goes through `human.question`.
-- The record keeps every action and its picture like every event of the task (no own quota; a session of 500
-  actions is about 40 MB at the hub).
+- The record keeps every action as text like every event of the task (no own quota; an entry is a few hundred bytes
+  up to a few KiB). It keeps no picture: the hub stores no pictures (ADR-085 amendment of 2026-12-12). A screenshot the
+  session asks for (`browser_screenshot`) goes into its workspace only.
 
 ### 13.7 Web search (KOR-29 stage c)
 Claude Code's own `WebSearch` (run by the model provider) is allowed for sessions whose model access is `api_key` or
@@ -1277,6 +1289,6 @@ wait for the client's decision (F9); until then the switch `BROWSER_SEARCH_URL` 
 (`tests/platform/images/test_workvm_browser.py` with a local page in Node), the hub's watched kinds, watch leases and
 live route, the crypto vectors `contracts/vectors/browserframe.json`, the web record view (windowed, volume test) and
 live view, `agent-platform browser`, and the hermetic E2E scenario E2E-66 (open a page of a local test server, sign in
-through its form, download a file; the record and the pictures; the live picture on desktop and phone; VM gone after
+through its form, download a file; the record as text, no picture in it or at the hub; the live picture on desktop and phone; VM gone after
 `close` and after idle; a killed VM restarted on the next action with the record complete; zero-knowledge scan; a
 foreign task's browser not watchable; the browser VM reaches neither the device nor the internal network).

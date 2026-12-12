@@ -144,7 +144,7 @@ It is then erased completely before another task gets it: keep what must survive
 
 For anything a person would do in a browser - signing in, filling forms, downloading files, checking a page on the
 internet - use the platform browser with the `mcp__platform__browser_*` tools. It runs in a browser VM of its own:
-every action is recorded with a picture of the page and the user can watch it live.
+every action is recorded as text and the user can watch it live.
 
 1. The first `browser_*` call opens it. Request `browser.open` with `mcp__platform__request_operation` only for an
    explicit start with its own `idle_seconds`. Close it with type `browser.close` when you are done; it also closes

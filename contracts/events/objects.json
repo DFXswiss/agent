@@ -3806,7 +3806,7 @@
     },
     "body_browser_action": {
       "type": "object",
-      "description": "one tool call of a platform browser session with the picture after it (13-work-vm.md section 13.5, ADR-085); text of a password field is ••••",
+      "description": "one tool call of a platform browser session, text only: no picture of the page (13-work-vm.md section 13.5, ADR-085 amendment of 2026-12-12: the hub stores no pictures); text of a password field is ••••",
       "properties": {
         "browser_id": {
           "$ref": "../ops/objects.json#/$defs/browser_id"
@@ -3904,60 +3904,6 @@
         },
         "duration_ms": {
           "$ref": "../common.json#/$defs/count"
-        },
-        "image": {
-          "anyOf": [
-            {
-              "type": "object",
-              "description": "the viewport after the action: JPEG, at most 960 px wide and 100 KiB decoded",
-              "properties": {
-                "type": {
-                  "type": "string",
-                  "const": "image/jpeg"
-                },
-                "width": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 960
-                },
-                "height": {
-                  "type": "integer",
-                  "minimum": 1,
-                  "maximum": 16384
-                },
-                "data": {
-                  "type": "string",
-                  "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
-                  "minLength": 1,
-                  "maxLength": 136534
-                }
-              },
-              "required": [
-                "type",
-                "width",
-                "height",
-                "data"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "image_omitted": {
-          "anyOf": [
-            {
-              "type": "string",
-              "enum": [
-                "too_large",
-                "unavailable"
-              ]
-            },
-            {
-              "type": "null"
-            }
-          ]
         }
       },
       "required": [
@@ -3974,9 +3920,7 @@
         "error",
         "notice",
         "at",
-        "duration_ms",
-        "image",
-        "image_omitted"
+        "duration_ms"
       ],
       "additionalProperties": false
     },

@@ -26,7 +26,7 @@ import {
   parallelAvailable,
   subscriptionDevices,
 } from '../../../src/core/credentials/subscriptions';
-import { checkResponseBody, isAccount, validRequestBody } from '../../../src/core/requests/bodies';
+import { checkLoginPicture, checkResponseBody, isAccount, validRequestBody } from '../../../src/core/requests/bodies';
 import type { OpenedResponse, RequestView } from '../../../src/core/requests/client';
 import { prepareRequest, submitRequest } from '../../../src/core/requests/client';
 import { A, B, body, ORG, world } from './sub-hub';
@@ -376,12 +376,19 @@ describe('the check for humans', () => {
     expect(found.slice(1).every((item) => !('slot' in item.plain))).toBe(true);
   });
 
-  it('reads the newest picture and the reason of a fallback', () => {
-    const verify = (frame: number) => ok(frame, { step: 'verify', frame, image: IMAGE });
+  it('reads the newest frame with its relayed picture and the reason of a fallback', () => {
+    const verify = (frame: number) => ok(frame, { step: 'verify', frame });
+    const relayed = (frame: number): RequestView => ({
+      ...view('delivered', [verify(1), verify(2)]),
+      picture: { frame, image: IMAGE },
+    });
+    expect(loginProgress(relayed(2), null)).toEqual({ step: 'verify', frame: 2, image: IMAGE });
+    // the picture of another frame, or none (also an older hub's view without the field): the check waits for it
+    expect(loginProgress(relayed(1), null)).toEqual({ step: 'verify', frame: 2, image: null });
     expect(loginProgress(view('delivered', [verify(1), verify(2)]), null)).toEqual({
       step: 'verify',
       frame: 2,
-      image: IMAGE,
+      image: null,
     });
     const fallback = ok(3, {
       step: 'authorize',
@@ -426,21 +433,31 @@ describe('bodies', () => {
     ])
       expect(isAccount(bad)).toBe(false);
     const response = (content: unknown) => checkResponseBody('claude.login', content);
-    expect(response({ step: 'verify', frame: 1, image: IMAGE })).not.toBeNull();
+    expect(response({ step: 'verify', frame: 1 })).not.toBeNull();
     expect(response({ step: 'authorize', url: 'https://claude.ai/x', reason: 'unknown_page' })).not.toBeNull();
     expect(response({ step: 'progress', stage: 'verified' })).not.toBeNull();
     for (const bad of [
-      { step: 'verify', frame: 1 },
-      { step: 'verify', frame: 0, image: IMAGE },
-      { step: 'verify', frame: 1, image: { ...IMAGE, width: 0 } },
-      { step: 'verify', frame: 1, image: { ...IMAGE, height: 5000 } },
-      { step: 'verify', frame: 1, image: { ...IMAGE, data: 'a' } },
-      { step: 'verify', frame: 1, image: { ...IMAGE, data: 'no spaces' } },
-      { step: 'verify', frame: 1, image: { ...IMAGE, extra: 1 } },
-      { step: 'verify', frame: 1, image: 'x' },
+      // a stored response never carries the picture (ADR-100 amendment of 2026-12-12)
+      { step: 'verify', frame: 1, image: IMAGE },
+      { step: 'verify', frame: 0 },
+      { step: 'verify', frame: 101 },
       { step: 'authorize', url: 'https://claude.ai/x', reason: 'solved' },
     ])
       expect(response(bad)).toBeNull();
+    expect(checkLoginPicture({ frame: 1, image: IMAGE })).toEqual({ frame: 1, image: IMAGE });
+    for (const bad of [
+      null,
+      { frame: 1 },
+      { step: 'verify', frame: 1, image: IMAGE },
+      { frame: 0, image: IMAGE },
+      { frame: 1, image: { ...IMAGE, width: 0 } },
+      { frame: 1, image: { ...IMAGE, height: 5000 } },
+      { frame: 1, image: { ...IMAGE, data: 'a' } },
+      { frame: 1, image: { ...IMAGE, data: 'no spaces' } },
+      { frame: 1, image: { ...IMAGE, extra: 1 } },
+      { frame: 1, image: 'x' },
+    ])
+      expect(checkLoginPicture(bad)).toBeNull();
   });
 });
 
