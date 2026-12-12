@@ -458,6 +458,17 @@ def test_no_device_with_room_keeps_the_run(scene: Scene) -> None:
     assert "handed_to" not in scene.run(session, sealed)[1]
 
 
+def test_a_run_goes_to_an_outdated_device_also_for_a_task_with_a_model(scene: Scene) -> None:
+    """A test run never runs the task's model (ADR-641 section 2 as amended): the only device with room takes it
+    although it has not announced `task.model` and the task's model is chosen; the model filter is for sessions."""
+    task, session = scene.session()
+    scene.desk.execute("UPDATE hub.task SET model_id = 'claude-opus-5-5' WHERE id = %s", task)
+    assert scene.desk.rows("SELECT 'task.model' = ANY(features) FROM hub.device WHERE id = %s", scene.room.id) == [
+        (False,)
+    ]
+    assert scene.run(session, scene.copy(task, session))[1]["handed_to"] == scene.room.id
+
+
 def test_handed_run_is_listed_booked_and_replayed(scene: Scene) -> None:
     task, session = scene.session()
     sealed = scene.copy(task, session)

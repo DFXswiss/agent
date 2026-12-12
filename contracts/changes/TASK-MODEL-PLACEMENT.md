@@ -19,9 +19,10 @@ changes; the runner is unchanged.
 
 - `api/task-model-put.request.json` (description): a chosen model is no longer behind the device feature `task.model`
   (`409 peer_outdated` is no longer answered for it); the task's sessions go only to a device that announced it, and a
-  main session placed on a device without it that has not started (`requested`) is taken back (the device gets the
-  existing hint `reconcile`) and placed again for the model. No message changes: the device sees the session leave its
-  desired state as after any other placement change.
+  main session placed on a device without it whose start the hub has not seen begin (`requested`) is ended `failed`
+  with the existing hub reason `stalled` (the device gets the existing hint `reconcile`) and continued by a successor
+  with a new session ID placed for the model. A start the device already began may still run there briefly on the
+  access default until the device reconciles; its later reports are refused. No message and no closed code changes.
 
 ## Old data
 

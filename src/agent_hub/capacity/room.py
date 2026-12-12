@@ -293,6 +293,7 @@ def plan(connection: Connection, task: Any, source: Device, now: datetime, onlin
         task_id=task.id,
         owner=task.owner_id,
         online_seconds=online_seconds,
+        model=load.task_model(connection, task.id),  # the task's next session runs there
     )
     need = need_mib(connection, task.id, now)
     ordered = [(item, fit) for item, fit in eligible(found.candidates, now) if has_room(item, need, 0)]

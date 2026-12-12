@@ -212,7 +212,14 @@ def target(
     an organization's own (`load.elsewhere`), decided by `choose`."""
     source = load.Source(failed.device_id, failed.kind, failed.owner_org)
     found = load.elsewhere(
-        connection, task.wg_id, source, now, task_id=task.id, owner=task.owner_id, online_seconds=online_seconds
+        connection,
+        task.wg_id,
+        source,
+        now,
+        task_id=task.id,
+        owner=task.owner_id,
+        online_seconds=online_seconds,
+        model=load.task_model(connection, task.id),
     )
     if not found.candidates:
         return None

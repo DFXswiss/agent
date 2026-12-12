@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/task-model-put.request.json",
   "title": "PUT /v1/tasks/{task}/model request",
-  "description": "Choose the model of a task, or clear it (null: the person's default settings.model_id) (the task's owner only, every other writer 403 forbidden; a model of the model catalog the platform can run, clearing always allowed; ADR-641 section 1). The task's next main session runs on it, only on a device that announced the device feature task.model - while none does, the task waits device_outdated; a main session placed on a device without it that has not started is taken back and placed again (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md); a running session keeps the model it is bound to (ADR-791).",
+  "description": "Choose the model of a task, or clear it (null: the person's default settings.model_id) (the task's owner only, every other writer 403 forbidden; a model of the model catalog the platform can run, clearing always allowed; ADR-641 section 1). The task's next main session runs on it, only on a device that announced the device feature task.model - while none does, the task waits device_outdated; a main session placed on a device without it whose start the hub has not seen begin is ended (stalled) and continued by a successor placed for the model - a start that device already began may still run there briefly (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md); a running session keeps the model it is bound to (ADR-791).",
   "type": "object",
   "properties": {
     "model_id": {

@@ -328,14 +328,17 @@ def elsewhere(
     task_id: UUID | str,
     owner: UUID | str,
     online_seconds: int,
+    model: bool = False,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device),
     only devices of the same organization when the source is an organization's own: the devices a task may move to
-    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1)."""
+    off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1). `model`:
+    a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the test runs
+    and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's model."""
     found = for_model(
         connection,
         inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner),
-        task_model(connection, task_id),
+        model,
     )
     rest = [item for item in found.candidates if item.device_id != source.device_id]
     if source.kind == "org" and rest:

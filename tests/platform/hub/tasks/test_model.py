@@ -7,12 +7,18 @@ it, and the task waits `device_outdated` while none does (ADR-641 section 2 as a
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Any
 
 import pytest
 
+from agent_hub.capacity import room
+from agent_hub.failover import sweep
 from agent_hub.scheduler import jobs, load
-from agent_hub.scheduler.core import Decision, NoPlacement, Placement, choose
+from agent_hub.scheduler.core import Placement
+from agent_hub.sessions import prompts
+from agent_hub.sessions.taskstate import TaskRow
+from agent_hub.sessions.transitions import TransitionRefused
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
@@ -22,6 +28,7 @@ from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
 NO_CONTRACT = {"extensions": {"contract": False}}
+TASK_ROW = "SELECT id, org_id, wg_id, owner_id, state, state_reason FROM hub.task WHERE id = %s"
 
 
 def _announce(desk: Desk, *devices: Actor) -> None:
@@ -239,8 +246,10 @@ def test_a_follow_up_of_a_task_with_a_model_starts_only_on_a_device_that_runs_it
 
 
 def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> None:
-    """A move off a failed or full device (`load.elsewhere`, ADR-087, ADR-631) offers a device that has not announced
-    `task.model` as no candidate for a task with a model, and as a candidate once the model is cleared."""
+    """A move off a failed device (`failover.sweep.target`, ADR-087) or off a device short of room
+    (`capacity.room.plan`, ADR-631) offers a device that has not announced `task.model` as no candidate for a task with
+    a model, and as a candidate once the model is cleared. `load.elsewhere` judges the model only when its caller
+    places a session (`model`): a handed test run or CI check (`agent_hub.handover.target`) never runs it."""
     writer, current, other = desk.scene.writer, desk.scene.device, desk.scene.other_device
     _announce(desk, current)
     desk.online(current)
@@ -250,28 +259,45 @@ def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> 
     assert response.json()["session"]["device_id"] == current.id
     source = load.Source(current.id, "platform", None)  # a failed device whose task may go to any other one
 
-    def moves() -> tuple[list[tuple[str, bool]], Decision]:
+    def candidates(model: bool) -> list[tuple[str, bool]]:
         with desk.hub.pool.connection() as connection:
             found = load.elsewhere(
-                connection, desk.wg, source, desk.hub.clock(), task_id=task, owner=writer.id, online_seconds=30
+                connection,
+                desk.wg,
+                source,
+                desk.hub.clock(),
+                task_id=task,
+                owner=writer.id,
+                online_seconds=30,
+                model=model,
             )
-        return [(item.device_id, item.runs_model) for item in found.candidates], choose(
-            found.candidates, now=desk.hub.clock()
-        )
+        return [(item.device_id, item.runs_model) for item in found.candidates]
 
-    assert moves() == ([(other.id, False)], NoPlacement("device_outdated"))
+    def moves() -> tuple[Placement | None, list[str]]:
+        now = desk.hub.clock()
+        with desk.hub.pool.connection() as connection:
+            row = TaskRow(*connection.execute(TASK_ROW, (task,)).fetchone())
+            failed = sweep.Failed(current.id, "platform", None, now)
+            short = replace(room.device(connection, current.id, now), kind="platform", owner_org=None)
+            planned = room.plan(connection, row, short, now, 30)
+            return sweep.target(connection, row, failed, now, 30), [item.device_id for item in planned.candidates]
+
+    assert candidates(model=True) == [(other.id, False)]
+    assert candidates(model=False) == [(other.id, True)]  # a handed run: the model is no reason
+    assert moves() == (None, [])
     assert _put(writer, task, None).status_code == 200
-    candidates, decision = moves()
-    assert candidates == [(other.id, True)]
-    assert isinstance(decision, Placement)
-    assert decision.device_id == other.id
+    target, planned = moves()
+    assert isinstance(target, Placement)
+    assert (target.device_id, planned) == (other.id, [other.id])
 
 
 def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk, published: MemoryPublisher) -> None:
-    """The risk the old gate covered: a main session placed on a device without `task.model` that has not started
-    (`requested`) when the task's model is chosen would start there on the access default. The hub takes it back -
-    `reconcile` to that device - and places it again: on a device that runs the model (`session.start` there), else it
-    waits `device_outdated`. A session that started keeps its device; clearing a model moves nothing."""
+    """The risk the old gate covered: a main session placed on a device without `task.model` whose start the hub has
+    not seen begin (`requested`) when the task's model is chosen would start there on the access default. The hub ends
+    it (`failed`, `stalled`, `reconcile` to that device) and its successor - a new session ID with the undelivered
+    prompt - goes to a device that runs the model (`session.start` there), else it waits `device_outdated`; the session
+    ID never goes to a second device, and a late report of the outdated device (it had begun the start) is refused. A
+    session that started keeps its device; clearing a model moves nothing."""
     writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
     _announce(desk, current)
     desk.online(old, load=(1, 1))
@@ -280,19 +306,32 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     def reconciles(device: Any) -> int:
         return sum(1 for item in published.items() if item.frame == "reconcile" and str(item.audience.id) == device.id)
 
-    # placed on the outdated device, not started: moved to the device that runs the model
+    # placed on the outdated device, its start not seen: ended, its successor goes to the device that runs the model
     task, session = desk.started()
     assert desk.session(session)["device_id"] == old.id
     published.clear()
     assert _put(writer, task, OPUS_48).status_code == 200
-    assert desk.session(session)["device_id"] == current.id
+    ended = desk.session(session)
+    assert (ended["device_id"], ended["state"], ended["state_reason"]) == (old.id, "failed", "stalled")
+    successor, device = _newest_main(desk, task)
+    assert (successor != session, device) == (True, current.id)
+    assert desk.rows("SELECT failover_of::text FROM hub.session WHERE id = %s", successor) == [(session,)]
     assert desk.task(task)["state"] == "starting"
     assert reconciles(old) == 1
-    assert [hint["session_id"] for hint in hints(published, current, "session.start")] == [session]
+    assert [hint["session_id"] for hint in hints(published, current, "session.start")] == [successor]
+    # the prompt it had not received goes with the successor
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])
+    assert len(routed[successor].pending) == 1
+    # the outdated device had already begun the start: its late report is refused, nothing moves back
+    with pytest.raises(TransitionRefused):  # `failed` is final: the device's outbox item is refused
+        desk.transition(session, "vm_assigning", device=old)
+    assert desk.session(session)["state"] == "failed"
+    assert _newest_main(desk, task) == (successor, current.id)
     # a start on a device that runs the model stays where it is
     published.clear()
     assert _put(writer, task, FABLE).status_code == 200
-    assert desk.session(session)["device_id"] == current.id
+    assert _newest_main(desk, task) == (successor, current.id)
     assert hints(published, kind="session.start") == []
     # a session that started keeps its device and its model; its next session goes to a device that runs the model
     running, started = desk.started()
@@ -301,20 +340,51 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     assert _put(writer, running, OPUS_48).status_code == 200
     assert (desk.session(started)["device_id"], desk.session(started)["state"]) == (old.id, "working")
     assert hints(published, kind="session.start") == []
-    # no device runs the model: the start is taken back and waits `device_outdated`
-    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", current.id)
+
+
+def test_with_no_device_that_runs_the_model_the_ended_start_is_followed_by_a_waiting_one(
+    desk: Desk, published: MemoryPublisher
+) -> None:
+    """No device runs the model: the queued start on the outdated device is ended, its successor waits
+    `device_outdated`; clearing a model moves nothing."""
+    writer, old = desk.scene.writer, desk.scene.other_device
+    desk.online(old, load=(1, 1))
     waiting, queued = desk.started()
     assert desk.session(queued)["device_id"] == old.id
     published.clear()
     assert _put(writer, waiting, FABLE).status_code == 200
-    assert desk.session(queued)["device_id"] is None
+    assert desk.session(queued)["state"] == "failed"
+    follower, device = _newest_main(desk, waiting)
+    assert (follower != queued, device) == (True, None)
     detail = desk.task(waiting)
     assert (detail["state"], detail["state_reason"]) == ("scheduling", "device_outdated")
-    assert reconciles(old) == 1
+    assert [str(item.audience.id) for item in published.items() if item.frame == "reconcile"] == [old.id]
     # clearing a model moves nothing
     plain, kept = desk.started()
     assert _put(writer, plain, None).status_code == 200
     assert desk.session(kept)["device_id"] == old.id
+
+
+def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: Desk) -> None:
+    """A start without a first prompt (`start: true`) that a person interrupted carries nothing over: choosing a model
+    ends it on the outdated device, no successor follows (`failover.successor`), and the task is derived."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+    alone = new_id()
+    response = writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": alone, "wg_id": desk.wg, "events": desk.task_events(writer, alone)[:1], "start": True},
+    )
+    assert response.status_code == 200, response.text
+    bare = response.json()["session"]["session_id"]
+    assert desk.session(bare)["device_id"] == old.id
+    control = writer.browser.post(f"/v1/sessions/{bare}/control", json={"action": "interrupt"}, **NO_CONTRACT)
+    assert control.status_code == 200, control.text
+    assert _put(writer, alone, OPUS_48).status_code == 200
+    assert _newest_main(desk, alone) == (bare, old.id)
+    assert (desk.session(bare)["state"], desk.task(alone)["state"]) == ("failed", "failed")
 
 
 def test_the_task_model_of_a_task(desk: Desk) -> None:

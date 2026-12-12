@@ -152,12 +152,17 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   (category `waiting_for_device`); it starts by itself once a device announces the feature on its next connection, or
   once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
 - When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
-  device without `task.model` and has not started there (`requested`) is taken back by the hub: its device gets the
-  hint `reconcile` and no longer finds it in its desired state, and the scheduler places it again for the model - on
-  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`). This is the
-  case the gate protected against: an older runner would start it on the access default. A session that started keeps
-  running on the model it is bound to (ADR-791); the model serves the task's next session. A new task is placed with
-  its model from the start.
+  device without `task.model` and whose start the hub has not seen begin (`requested`) is ended by the hub - `failed`
+  with the hub's reason `stalled`, as the watchdog ends a start that does not end - and its device gets the hint
+  `reconcile`. Its successor (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts)
+  is placed for the model - on a device that runs it, else it waits `device_outdated`
+  (`agent_hub.models.choice.replace_outdated`). The session ID never goes to a second device. The device may already
+  have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly
+  on the access default until the device reconciles, and its later reports are refused (the session ended). This is
+  the case the gate protected against: an older runner would start it on the access default. A session that started
+  keeps running on the model it is bound to (ADR-791); the model serves the task's next session. A new task is placed
+  with its model from the start. Test runs and CI checks handed to another device never run the task's model: the
+  model does not narrow their targets (`agent_hub.handover.target`).
 
 ## Alternatives
 - **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,
