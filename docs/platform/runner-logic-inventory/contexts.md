@@ -254,7 +254,7 @@
 - risk: medium
 
 ### CT-14  Waiting for the final checkpoint before a restore
-- where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (407-498), `wait_final` (709), `_settled` (726), `_wait_hub` (738)
+- where: `src/agent_runner/contexts/restore.py` `Restorer.amend` (576-668), `wait_final` (709), `_settled` (726), `_wait_hub` (738)
 - names: `agent_runner.contexts.restore:Restorer.wait_final`, `agent_runner.contexts.restore:Restorer._settled`, `agent_runner.contexts.restore:Restorer._wait_hub`, `agent_runner.contexts.restore:SETTLED_STATES`, `agent_runner.contexts.restore:LOCAL_STEP_S`, `agent_runner.contexts.restore:HUB_STEP_S`, `agent_runner.contexts.env:ContextEnv.wait_s`, `agent_runner.config:context_wait_seconds`, `agent_runner.contexts.restore:_source`
 - kind: schedule, threshold, fallback
 - decides: how long a starting session waits for the last checkpoint of the session it continues (default 180 s), polling the local store or `GET /v1/device/state`, and that it continues "stale" when the wait runs out; no wait after a device failure.
@@ -267,7 +267,7 @@
 - risk: high
 
 ### CT-15  Choosing the checkpoint to restore
-- where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (407-498), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
+- where: `src/agent_runner/contexts/restore.py` `order_key` (466), `choose` (474), `Restorer.amend` (576-668), `candidates` (755); `src/agent_runner/contexts/store.py` `objects_of_task` (524)
 - names: `agent_runner.contexts.restore:order_key`, `agent_runner.contexts.restore:choose`, `agent_runner.contexts.restore:Restorer.candidates`, `agent_runner.contexts.restore:refused_object`, `agent_runner.contexts.restore:Candidate`
 - kind: choose, rank
 - decides: which checkpoint a session restores: it ranks its own cached objects (also ones the hub refused or never got) against the hub's `context` (own session, then source, then by session time), and after a hub `context_refused` may still pick a local-only object.
@@ -293,7 +293,7 @@
 - risk: medium
 
 ### CT-17  Version rule for a restore
-- where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (651-710)
+- where: `src/agent_runner/contexts/restore.py` `compatible` (484), `Restorer.restore` (821-883)
 - names: `agent_runner.contexts.restore:compatible`, `agent_runner.contexts.archive:AGENT_KIND`, `agent_runner.contexts.archive:Context.max_version`, `agent_runner.contexts.archive:version_key`
 - kind: policy-check
 - decides: that a checkpoint is refused (`version_incompatible`, fresh start) when the VM's agent is older than the highest version written in the transcript.
@@ -332,7 +332,7 @@
 - risk: low
 
 ### CT-20  Content rules applied to the guest's archive
-- where: `src/agent_runner/contexts/archive.py` `_checked_place` (374), `_link_ok` (348), `inspect` (335, 377)
+- where: `src/agent_runner/contexts/archive.py` `_checked_place` (374), `_link_ok` (348), `inspect` (407-466)
 - names: `agent_runner.contexts.archive:inspect`, `agent_runner.contexts.archive:_checked_place`, `agent_runner.contexts.archive:_link_ok`, `agent_runner.contexts.archive:parse_context`, `agent_runner.contexts.gitpart:parse_git`
 - kind: policy-check
 - decides: that an archive with a protected workspace name, a link leaving the workspace or a conversation without a complete turn (`context_incomplete`) is never sealed or restored.

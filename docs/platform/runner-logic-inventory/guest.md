@@ -393,7 +393,7 @@
 - risk: low
 
 ### GU-20  The guest deletes ended sessions on its own schedule
-- where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (65, 76)
+- where: `src/agent_guest/sessions.py` `SessionManager.cleanup` (1278), `released_at` (1254), `short_of_disk` (1269), `saved` (1233), `cleanup_loop` (1354); `src/agent_guest/control_routes/context.py` `export_context` (76-111)
 - names: `agent_guest.sessions:RETENTION_SECONDS`, `agent_guest.sessions:SAVED_GRACE_SECONDS`, `agent_guest.sessions:PRESSURE_SETTLE_SECONDS`, `agent_guest.sessions:DISK_PRESSURE_FREE_FRACTION`, `agent_guest.sessions:CLEANUP_INTERVAL_SECONDS`, `agent_guest.sessions:SessionManager.cleanup`, `agent_guest.sessions:SessionManager.released_at`, `agent_guest.sessions:SessionManager.short_of_disk`, `agent_guest.sessions:SessionManager.saved`
 - kind: schedule, threshold, measure-decide, local-state
 - decides: when the directories, user and harness file of an ended session are removed: a subagent at once; a main session 1 h after an export that began after its end, 15 min under disk pressure (below 30 % free), 7 days in any case; every minute.

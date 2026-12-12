@@ -266,7 +266,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - risk: medium
 
 ### SE-12  Fallbacks for older guests in the device's own VMs
-- where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (143-165, 356); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
+- where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (146-173); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
 - names: agent_runner.subagents.guest_features:current_guest, agent_runner.subagents.guest_features:answer_for, agent_runner.subagents.guest_features:supports, agent_runner.subagents.guest_features:VERSION_GATES, agent_runner.sessions.start:without_speaker, agent_runner.prompts.speaker:register, agent_runner.prompts.speaker:unsupported, agent_runner.prompts.deliver:Deliverer._holds_while_working, agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal
 - kind: fallback, choose
 - decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).

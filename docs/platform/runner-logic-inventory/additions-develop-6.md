@@ -106,7 +106,7 @@ Every hunk of the diff 57c8c4a..35e617f of the device packages (`src/agent_runne
 - risk: low
 
 ### EA-05  The device finds closed tasks itself by sweeping the hub, and takes a `404` as an order to wipe
-- where: `src/agent_runner/taskwipe/wipe.py` `SWEEP_S` (177), `SWEEP_BATCH` (179), `HELD` (181), `Wiper.note` (737), `Wiper.sweep` (747-781), `Wiper.naming` (824); `src/agent_runner/taskwipe/hubstate.py` `task_state` (21-32); `src/agent_runner/taskwipe/reconcile.py` `step` (70)
+- where: `src/agent_runner/taskwipe/wipe.py` `SWEEP_S` (177), `SWEEP_BATCH` (179), `HELD` (181), `Wiper.note` (737), `Wiper.sweep` (780-814), `Wiper.naming` (824); `src/agent_runner/taskwipe/hubstate.py` `task_state` (21-32); `src/agent_runner/taskwipe/reconcile.py` `step` (70)
 - names: `agent_runner.taskwipe.wipe:SWEEP_S`, `agent_runner.taskwipe.wipe:SWEEP_BATCH`, `agent_runner.taskwipe.wipe:Wiper.sweep`, `agent_runner.taskwipe.wipe:Wiper.naming`, `agent_runner.taskwipe.hubstate:task_state`
 - kind: schedule, local-state, policy-check
 - decides: that every 600 s the device asks the hub about up to 20 tasks it holds rows or keys of that the desired state does not list, in turn by task ID; that `closed`, and also `gone` (a `404`), records the task for an irreversible wipe; and that a task learned closed and no longer named is asked about again before each audit.
@@ -119,7 +119,7 @@ Every hunk of the diff 57c8c4a..35e617f of the device packages (`src/agent_runne
 - risk: medium
 
 ### EA-06  The schedule of a wipe: how often it waits, when a hold fails, and how failures retry
-- where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (151), `RETRY_S` (153), `RETRY_MAX_S` (154), `HOLD_MAX_S` (155), `retry_delay` (691), `Wiper.attempt` (805-836), `Wiper._wait` (944), `Wiper._fail` (953); `src/agent_runner/taskwipe/guest.py` `purge` (41)
+- where: `src/agent_runner/taskwipe/wipe.py` `WAIT_S` (151), `RETRY_S` (153), `RETRY_MAX_S` (154), `HOLD_MAX_S` (155), `retry_delay` (691), `Wiper.attempt` (838-876), `Wiper._wait` (944), `Wiper._fail` (953); `src/agent_runner/taskwipe/guest.py` `purge` (41)
 - names: `agent_runner.taskwipe.wipe:WAIT_S`, `agent_runner.taskwipe.wipe:RETRY_S`, `agent_runner.taskwipe.wipe:RETRY_MAX_S`, `agent_runner.taskwipe.wipe:HOLD_MAX_S`, `agent_runner.taskwipe.wipe:retry_delay`
 - kind: retry-policy, threshold, schedule
 - decides: that a waiting wipe checks its preconditions every 30 s; that a precondition still holding 86 400 s after the close counts as a failed attempt (`held_<gate>`); that a failed attempt waits `30 s x 2^(attempts-1)`, at most 3600 s, and is retried forever; and that the audit is written only on the first failure and on each new reason.
