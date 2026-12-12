@@ -11,10 +11,12 @@
 - `tz`: `UTC` (default) or a zone name (`agent_hub.tasks.days.zone_of`, `/tz`).
 
 The hub widens `from` down to the start of its UTC hour, the unit of `hub.cost_hour`, and sums the hours that start in
-`[from, to)` and the charges booked in it. The buckets (`Span.edges`) are the starts of the hours of the span, or the
-starts of the calendar days of `tz` that hold them (a day holds the hours whose start lies in it; a zone with a
-half-hour offset shifts its days by that half hour). The span always has at least one bucket, also when it is empty
-(`from` = `to`): the bucket that holds `from`.
+`[from, to)` and the charges booked in it. `today` is exactly the caller's day: in a zone whose midnight lies inside a
+UTC hour (a half-hour offset) that hour starts on the day before, so today starts with the next whole hour instead
+(and is empty until then) - one day bucket, today's. The buckets (`Span.edges`) are the starts of the hours of the
+span, or the starts of the calendar days of `tz` that hold them (a day holds the hours whose start lies in it; a zone
+with a half-hour offset shifts its days by that half hour). The span always has at least one bucket, also when it is
+empty (`from` = `to`): the bucket that holds `from`.
 """
 
 from __future__ import annotations
@@ -115,6 +117,11 @@ def span(
     if kind == "hour" and last - first > HOUR_SPAN_MAX:
         raise invalid("/bucket")
     widened = hour_of(first)
+    if chosen == "today" and widened < first:
+        # the caller's day starts inside a UTC hour (a half-hour zone): that hour starts on the day before and belongs
+        # to it, so today starts with the next hour - before it, today has no hour yet (an empty span)
+        widened += HOUR
+        last = max(last, widened)
     return Span(
         period=chosen,
         start=widened,

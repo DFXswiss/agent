@@ -96,9 +96,10 @@ class Costs:
         extra = {"from": format_time(start), "to": format_time(end)}
         assert self.bill.runtime(session, whole, runtime_ms=ms or whole, extra=extra, **fields) == ("ok", None)
 
-    def meta(self, task: str, author: str, kind: str = "user") -> None:
-        """A `task.meta` of the task by `author` (`author_kind` `kind`), the newest of the task's workgroup."""
-        wg = self.rows("SELECT wg_id::text FROM hub.task WHERE id = %s", task)[0][0]
+    def meta(self, task: str, author: str, kind: str = "user", scope: str | None = None) -> None:
+        """A `task.meta` of the task by `author` (`author_kind` `kind`), the newest of the task's workgroup (or of the
+        workgroup `scope`)."""
+        wg = scope or self.rows("SELECT wg_id::text FROM hub.task WHERE id = %s", task)[0][0]
         seq = int(self.rows("SELECT coalesce(max(scope_seq), 0) + 1 FROM hub.event WHERE scope_id = %s", wg)[0][0])
         self.execute(
             "INSERT INTO hub.event (scope_id, scope_seq, id, scope, org_id, wg_id, task_id, author_id, author_kind,"
@@ -149,6 +150,22 @@ class Costs:
             asking,
         )
         self.execute("UPDATE hub.task SET request_operation_id = %s WHERE id = %s", operation, task)
+
+    def charge(self, session: str, amount: int) -> None:
+        """A runtime charge of the session's task (booked now, one millisecond ago)."""
+        seq = int(self.rows("SELECT coalesce(max(origin_seq), 0) + 1000 FROM hub.charge")[0][0])
+        self.execute(
+            "INSERT INTO hub.charge (id, org_id, wg_id, task_id, session_id, device_id, origin_seq, kind, at,"
+            " amount_micro_usd, price_version, quantity) SELECT %s, org_id, wg_id, task_id, id, %s, %s, 'runtime', %s,"
+            " %s, 1, %s FROM hub.session WHERE id = %s",
+            new_id(),
+            self.scene.device.id,
+            seq,
+            self.now() - timedelta(milliseconds=1),
+            amount,
+            json.dumps({"runtime_ms": 1000}),
+            session,
+        )
 
     def charge_without_task(
         self, amount: int, tokens: int, model: str | None = None, at: datetime | None = None

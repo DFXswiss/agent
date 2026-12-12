@@ -1148,12 +1148,27 @@ as numbers 0..1 computed by the hub (0 when the whole is 0), times in the header
 | `bucket` | `hour`, `day` | default `hour` for `today`, else `day`; `hour` only for a span of at most 7 days (`/bucket`) |
 | `tz` | `UTC` or a zone name | the caller's time zone for `today` and the `day` buckets (`agent_hub.tasks.days.zone_of`); default `UTC` |
 
+The orders (the hub orders every list, the clients none; CONTRIBUTING, E-58):
+
+| Parameter | Route | Values (`<key>_desc` or `<key>_asc`) |
+|---|---|---|
+| `people_sort` | overview (`by_person`) | key `computed` (default `computed_desc`), `real` or `tasks` (the number of tasks) |
+| `tasks_sort` | overview (`top_tasks`) | key `computed` (default `computed_desc`), `real` or `number` (the task's number) |
+| `sort` | person (`tasks`) | as `tasks_sort` |
+
+Every order goes on by `computed_micro_usd` (descending), `real_micro_usd` (descending) and the ID, so it is total;
+another value is `400` with the parameter's pointer. There is no search parameter: the hub reads no name and no title
+(names come from the member list, titles are sealed), so the clients search the rows they hold, as every full list
+does (`#q=`, D-796-4).
+
 The hub widens `from` down to the start of its first hour (the hour table's unit) and names the span it summed in
 `from` and `to` of the answer. The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
 it and the charges whose `at` lies in it. Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
 before the widening; `to` before `from` is `400` (`/to`). A `day` bucket holds the hours whose start lies in that
 calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour). `series.buckets` names every
 bucket's start, the first at or before `from`; an empty span (`from` = `to`) has the one bucket that holds `from`.
+`today` is exactly the caller's day: where its midnight lies inside a UTC hour (a half-hour zone), that hour belongs to
+the day before, so `from` is the next whole hour (`to` = `from` until then), and a `day` bucket of today is one bucket.
 
 `GET /v1/orgs/{org}/costs` → the overview:
 
@@ -1169,7 +1184,9 @@ bucket's start, the first at or before `from`; an empty span (`from` = `to`) has
                 spread_micro_usd },   # the part of computed_micro_usd from back-filled hours
     held_ms, tokens,                  # quantities beside the amounts
     unpriced: [vcpu|memory|disk|mac|egress],
-    tasks, people,                    # how many tasks and people have any cost in the span
+    tasks, people,                    # how many tasks and people have a cost in the span: a real or computed
+                                      # amount above 0 (held time or unpriced quantities alone are none; such a
+                                      # task is neither counted nor listed, its quantities stay in the totals)
     without_task: { real_micro_usd, charges } },   # charges without a task (ADR-1010 §3)
   by_type: {
     computed: [ { type: tokens|vcpu|memory|disk|mac|egress, amount_micro_usd, share, quantity, unit,
@@ -1191,8 +1208,8 @@ bucket's start, the first at or before `from`; an empty span (`from` = `to`) has
            price_list_versions: [n…] } }                                   # the charges' price list versions
 ```
 
-`by_person` and `top_tasks` are ordered by `computed_micro_usd` (descending), then `real_micro_usd` (descending), then
-the ID; `models` by `computed_micro_usd`. With `?people=all` the answer carries every person (at most 10 000,
+`by_person` and `top_tasks` are ordered by `people_sort` and `tasks_sort` (default `computed_micro_usd` descending,
+then `real_micro_usd` descending, then the ID); `models` by `computed_micro_usd`. With `?people=all` the answer carries every person (at most 10 000,
 `people_truncated` beyond) for the sub-page "every person"; with `?tasks=all` up to 1000 tasks (`tasks_truncated`).
 The shares of a person are over the organization's real and computed totals of the span; `real_share` counts the
 charges without a task in the whole.
@@ -1206,19 +1223,22 @@ costs in the span answers zeros, not `404`):
   by_type: { …as above… }, models: [ …as above… ], series: { …as above… },
   tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
              computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
-             held_ms, tokens } ],              # ordered as top_tasks, at most 50 per page
+             held_ms, tokens } ],              # ordered by `sort` (as top_tasks), at most 50 per page
   next }                                       # cursor for `?before=` (null at the end)
 ```
 
-`next` is an opaque cursor, `<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task; the next page
-lists the tasks after it in the order above. A task of a workgroup the caller does not read has `readable: false` and
+`next` is an opaque cursor, `<sort value>_<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task
+(the sort value: its computed or real amount or its number); the next page, asked with the same `sort`, lists the tasks
+after it in that order. A task of a workgroup the caller does not read has `readable: false` and
 no further fields than its ID, number, workgroup and figures (no `state`, no `status`). Errors: `400 request_invalid`
-(pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/before`) for a malformed
-or contradictory period, a `people`/`tasks` other than `all` or a malformed cursor; `404 not_found` for a caller who is
-no active member, an unknown or malformed organization or a malformed user ID, and for both paths while the feature is
-off. CLI: `agent-platform costs overview --org <org> [--period] [--from] [--to] [--bucket]
-[--tz] [--all-people] [--all-tasks]`, `agent-platform costs person --org <org> --user <user> [same period options]
-[--before]`; both end as `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
+(pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
+`/tasks_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
+unknown order or a malformed cursor; `404 not_found` for a caller who is no active member, an unknown or malformed
+organization or a malformed user ID, and for both paths while the feature is off. CLI: `agent-platform costs overview
+--org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort]`,
+`agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--before]`; `--from`/`--to`
+take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
+`hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
 
 ### 4.12 Community
 

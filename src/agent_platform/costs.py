@@ -9,8 +9,15 @@
   figures, 50 per page; `next_before` (the hub's `next`) is the cursor of `--before`.
 
 Both take the period options `--period today|7d|30d|range`, `--from`, `--to` (only with `range`), `--bucket hour|day`
-and `--tz`, and pass them to the hub unchanged: the hub checks them (`400 request_invalid` with the pointer of the
-option) and names the span it summed in `from` and `to`.
+and `--tz`. `--from` and `--to` take any ISO-8601 instant with a time zone (`2026-12-01T00:00:00Z`,
+`2026-12-01T01:00+01:00`); the tool sends it in the hub's time form, UTC with milliseconds (`instant`), and refuses
+one without a zone as `invalid_argument`. Everything else goes to the hub unchanged: the hub checks it (`400
+request_invalid` with the pointer of the option) and names the span it summed in `from` and `to`.
+
+The order of a list is the hub's too: `--people-sort` and `--tasks-sort` of the overview and `--sort` of a person's
+tasks (`<key>_<desc|asc>`; computed, real, the number of tasks of a person or the number of a task; default
+`computed_desc`). Searching by a name or a title is no hub parameter: the hub reads neither (names come from the
+member list, titles are sealed); filter the printed rows.
 
 Every figure is the hub's, summed in SQL; the tool sums nothing and prints the answer as the hub sends it. It adds only
 what a reader needs beside it: `labels` (the names of the two kinds of cost), `headline` (both totals as USD text,
@@ -27,6 +34,7 @@ the contract (another organization or person, no totals, no lists) is `response_
 from __future__ import annotations
 
 from collections.abc import Callable
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from urllib.parse import urlencode
@@ -44,6 +52,9 @@ FEATURE = "cost_monitoring"
 PERIODS = ("today", "7d", "30d", "range")
 BUCKETS = ("hour", "day")
 KINDS = ("real", "computed")
+PEOPLE_SORTS = tuple(f"{key}_{way}" for key in ("computed", "real", "tasks") for way in ("desc", "asc"))
+TASK_SORTS = tuple(f"{key}_{way}" for key in ("computed", "real", "number") for way in ("desc", "asc"))
+"""The orders the hub offers (03-api.md section 4.11b): `people_sort`, and `tasks_sort` / `sort`."""
 LABELS = {"real": "Real costs (charged)", "computed": "Computed costs (equivalent at market prices)"}
 """The names of the two kinds of cost (ADR-1010 section 1), as the web page shows them."""
 Work = Callable[[Account, Any, Any], dict[str, Any]]
@@ -90,12 +101,28 @@ def usd(micro: object) -> str | None:
     return f"USD {whole}.{fraction}"
 
 
+def instant(text: str | None) -> str | None:
+    """An ISO-8601 instant with a time zone in the hub's time form (`2026-12-01T00:00:00Z` ->
+    `2026-12-01T00:00:00.000Z`; UTC, milliseconds, a finer fraction cut); `invalid_argument` for a text that is no
+    instant or names no zone. None stays None."""
+    if text is None:
+        return None
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise PlatformError("invalid_argument") from None
+    if moment.utcoffset() is None:
+        raise PlatformError("invalid_argument")
+    utc = moment.astimezone(UTC)
+    return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
+
+
 def period_query(args: Any) -> dict[str, str]:
     """The period options as the hub's query parameters; an option not given is left out (the hub's default)."""
     given = {
         "period": args.period,
-        "from": args.from_,
-        "to": args.to,
+        "from": instant(args.from_),
+        "to": instant(args.to),
         "bucket": args.bucket,
         "tz": args.tz,
     }
@@ -144,7 +171,7 @@ class _People:
 
 
 def overview(account: Account, org: str, query: dict[str, str], all_people: bool, all_tasks: bool) -> dict[str, Any]:
-    """`costs overview` (module docstring)."""
+    """`costs overview` (module docstring); `query` holds the period and the orders."""
     org = uuid_argument(org)
     query = {**query, **({"people": "all"} if all_people else {}), **({"tasks": "all"} if all_tasks else {})}
     answer = account.call("GET", _path(f"/v1/orgs/{segment(org)}/costs", query))
@@ -184,19 +211,26 @@ def person(account: Account, org: str, user: str, query: dict[str, str], before:
     }
 
 
+def _given(**options: str | None) -> dict[str, str]:
+    return {key: value for key, value in options.items() if value is not None}
+
+
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return overview(account, args.org, period_query(args), args.all_people, args.all_tasks)
+    query = {**period_query(args), **_given(people_sort=args.people_sort, tasks_sort=args.tasks_sort)}
+    return overview(account, args.org, query, args.all_people, args.all_tasks)
 
 
 def _person(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return person(account, args.org, args.user, period_query(args), args.before)
+    return person(account, args.org, args.user, {**period_query(args), **_given(sort=args.sort)}, args.before)
 
 
 def _period_options(sub: Any) -> None:
     sub.add_argument("--org", required=True)
     sub.add_argument("--period", choices=PERIODS, help="today (default), 7d, 30d or range (with --from and --to)")
-    sub.add_argument("--from", dest="from_", help="start of a range (ISO-8601 with a time zone)")
-    sub.add_argument("--to", help="end of a range (default now)")
+    sub.add_argument(
+        "--from", dest="from_", help="start of a range: ISO-8601 with a time zone, e.g. 2026-12-01T00:00:00Z"
+    )
+    sub.add_argument("--to", help="end of a range, excluded (ISO-8601 with a time zone; default now)")
     sub.add_argument("--bucket", choices=BUCKETS, help="hour (spans of at most 7 days) or day")
     sub.add_argument("--tz", help="time zone of today and the day buckets (default UTC)")
 
@@ -221,6 +255,8 @@ def register(tree: Tree) -> None:
     _period_options(sub)
     sub.add_argument("--all-people", action="store_true", help="every person instead of the top 10")
     sub.add_argument("--all-tasks", action="store_true", help="up to 1000 tasks instead of the top 10")
+    sub.add_argument("--people-sort", choices=PEOPLE_SORTS, help="order of the people (default computed_desc)")
+    sub.add_argument("--tasks-sort", choices=TASK_SORTS, help="order of the tasks (default computed_desc)")
     sub = tree.command(
         group,
         "person",
@@ -233,4 +269,5 @@ def register(tree: Tree) -> None:
     )
     _period_options(sub)
     sub.add_argument("--user", required=True)
-    sub.add_argument("--before", help="the next_before of the previous page")
+    sub.add_argument("--before", help="the next_before of the previous page (with the same --sort)")
+    sub.add_argument("--sort", choices=TASK_SORTS, help="order of the tasks (default computed_desc)")

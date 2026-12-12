@@ -1340,6 +1340,8 @@ agent-platform costs overview --org <org_id> --period 7d         # real and comp
 agent-platform costs overview --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket hour --tz Europe/Zurich --all-people --all-tasks
 agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one person's tasks, 50 per page
 agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
+agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
+agent-platform costs person --org <org_id> --user <user_id> --sort number_desc   # the hub orders, the tool does not
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -1465,7 +1467,11 @@ the `name` of the member list; top 10, `--all-people` every person), `series` (t
 type), `top_tasks` (`--all-tasks`: up to 1000) and `rates`. `costs person` lists one person's tasks (the assignee's,
 else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot
 read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
-`--from`/`--to` (at most 92 days); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days.
+`--from`/`--to` (at most 92 days; any ISO-8601 instant with a time zone, sent as UTC with milliseconds; `--to` is
+excluded); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days. The hub orders every list:
+`--people-sort` (`computed`, `real` or `tasks`), `--tasks-sort` and `--sort` (`computed`, `real` or `number`), each
+`_desc` or `_asc`, default `computed_desc`; a `--before` cursor belongs to the `--sort` it came with. There is no
+search by name or title on the hub (it reads neither): filter the printed rows.
 Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet. While
 the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
 

@@ -39,15 +39,30 @@ def test_today_by_default_in_hours_of_utc() -> None:
     assert found.edges == tuple(_at("2026-11-21T00:00:00Z") + timedelta(hours=hour) for hour in range(13))
 
 
-def test_today_of_a_zone_with_a_half_hour_offset_starts_at_its_midnight_widened_to_the_hour() -> None:
-    found = span(tz="Asia/Kolkata")  # 17:30 there: the day began at 18:30 UTC of the day before
-    assert found.start == _at("2026-11-20T18:00:00Z")
+def test_today_of_a_zone_with_a_half_hour_offset_is_exactly_its_day() -> None:
+    """17:30 in Kolkata: the day began at 18:30 UTC of the day before. The hour from 18:00 UTC starts on the 20th
+    there and belongs to it, so today starts with the hour from 19:00 UTC (review 2): one day bucket, today's."""
+    found = span(tz="Asia/Kolkata")
+    assert (found.start, found.end) == (_at("2026-11-20T19:00:00Z"), NOW)
     assert (found.edges[0], found.edges[-1], len(found.edges)) == (
-        _at("2026-11-20T18:00:00Z"),
+        _at("2026-11-20T19:00:00Z"),
         _at("2026-11-21T12:00:00Z"),
-        19,
+        18,
     )
     assert found.zone == ZoneInfo("Asia/Kolkata")
+    by_day = span(tz="Asia/Kolkata", bucket="day")
+    assert (by_day.start, by_day.edges) == (_at("2026-11-20T19:00:00Z"), (_at("2026-11-20T18:30:00Z"),))
+    # in the first half hour of the day there is no hour of today yet: an empty span with today's one bucket
+    early = periods.span(
+        now=_at("2026-11-20T18:45:00Z"), period=None, start=None, end=None, bucket="day", tz="Asia/Kolkata"
+    )
+    assert (early.start, early.end, early.edges) == (
+        _at("2026-11-20T19:00:00Z"),
+        _at("2026-11-20T19:00:00Z"),
+        (_at("2026-11-20T18:30:00Z"),),
+    )
+    # a zone whose midnight is a whole UTC hour starts at its midnight
+    assert span(tz="Europe/Zurich").start == _at("2026-11-20T23:00:00Z")
 
 
 def test_the_rolling_periods_count_in_days() -> None:

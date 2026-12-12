@@ -188,26 +188,34 @@ def test_overview_passes_every_period_option_and_the_full_lists(tool: Tool, on: 
         "--from",
         "2026-12-01T00:00:00Z",
         "--to",
-        "2026-12-08T00:00:00Z",
+        "2026-12-08T01:30:00.1234+01:00",
         "--bucket",
         "hour",
         "--tz",
         "Europe/Zurich",
         "--all-people",
         "--all-tasks",
+        "--people-sort",
+        "tasks_asc",
+        "--tasks-sort",
+        "number_desc",
     )
     assert code == 0, shown
+    # the instants in the hub's form (UTC, milliseconds, a finer fraction cut), the orders as given
     assert route.queries == [
         {
             "period": "range",
-            "from": "2026-12-01T00:00:00Z",
-            "to": "2026-12-08T00:00:00Z",
+            "from": "2026-12-01T00:00:00.000Z",
+            "to": "2026-12-08T00:30:00.123Z",
             "bucket": "hour",
             "tz": "Europe/Zurich",
             "people": "all",
             "tasks": "all",
+            "people_sort": "tasks_asc",
+            "tasks_sort": "number_desc",
         }
     ]
+    SCHEMAS.validate("api/org-costs.request.json", route.queries[0])
     # without options the hub's defaults apply: no query at all
     assert tool.run("costs", "overview", "--org", org)[0] == 0
     assert route.queries[-1] == {}
@@ -264,10 +272,12 @@ def test_person_pages_with_the_hub_cursor(tool: Tool, on: HubFake, account: User
     assert shown["headline"]["real"] == "Real costs (charged): USD 0.00001"
     assert shown["tasks"] == page1["tasks"]
     assert shown["totals"] == page1["totals"]
-    code, last = tool.run("costs", "person", "--org", org, "--user", bob.id, "--period", "30d", "--before", "c-50")
+    code, last = tool.run(
+        "costs", "person", "--org", org, "--user", bob.id, "--period", "30d", "--before", "c-50", "--sort", "real_asc"
+    )
     assert code == 0, last
     assert ([row["task_id"] for row in last["tasks"]], last["next_before"]) == (second, None)
-    assert route.queries == [{"period": "30d", "tz": "UTC"}, {"period": "30d", "before": "c-50"}]
+    assert route.queries == [{"period": "30d", "tz": "UTC"}, {"period": "30d", "sort": "real_asc", "before": "c-50"}]
 
 
 def test_person_without_costs_answers_zeros_and_an_empty_cursor_ends(tool: Tool, on: HubFake, account: User) -> None:
@@ -296,6 +306,7 @@ def test_overview_of_the_shared_fixtures_and_queries_of_the_contract(
         (),
         ("--period", "range", "--from", "2026-12-01T00:00:00.000Z", "--to", "2026-12-08T00:00:00.000Z"),
         ("--period", "7d", "--bucket", "hour", "--tz", "Europe/Zurich", "--all-people", "--all-tasks"),
+        ("--all-people", "--people-sort", "real_asc", "--all-tasks", "--tasks-sort", "number_asc"),
     ):
         code, shown = tool.run("costs", "overview", "--org", org, *argv)
         assert code == 0, shown
@@ -317,7 +328,7 @@ def test_person_of_the_shared_fixture_and_queries_of_the_contract(tool: Tool, on
     }
     user = answer["user_id"]
     route = Served(on, f"/v1/orgs/{org}/costs/people/{user}", (200, copy.deepcopy(answer)))
-    for argv in ((), ("--period", "30d", "--tz", "UTC", "--before", "c-50")):
+    for argv in ((), ("--period", "30d", "--tz", "UTC", "--before", "c-50", "--sort", "number_desc")):
         code, shown = tool.run("costs", "person", "--org", org, "--user", user, *argv)
         assert code == 0, shown
         added = ("ok", "labels", "headline", "name", "next_before")
@@ -325,6 +336,41 @@ def test_person_of_the_shared_fixture_and_queries_of_the_contract(tool: Tool, on
         assert shown["next_before"] is None
     for query in route.queries:
         SCHEMAS.validate("api/org-costs-person.request.json", query)
+
+
+def test_the_guide_examples_reach_the_hub_in_its_form(tool: Tool, on: HubFake, account: User) -> None:
+    """Every `costs` example of the guide runs, and what it sends is a query of the contract - the hub's time form
+    with milliseconds although the guide writes `2026-12-01T00:00:00Z` (review 2, defect 1)."""
+    org = private_org(on, account)
+    user = account.id
+    overview = Served(on, f"/v1/orgs/{org}/costs", (200, overview_answer(org, [user], uuid7())))
+    person = Served(on, f"/v1/orgs/{org}/costs/people/{user}", (200, person_answer(org, user, [uuid7()], None)))
+    guide = (Path(costs.__file__).with_name("guide.md")).read_text(encoding="utf-8")
+    examples = [line.split("#")[0].split() for line in guide.splitlines() if line.startswith("agent-platform costs ")]
+    assert len(examples) >= 4
+    assert any("2026-12-01T00:00:00Z" in words for words in examples)
+    for words in examples:
+        argv = [{"<org_id>": org, "<user_id>": user, "<next_before>": "c-50"}.get(word, word) for word in words[1:]]
+        code, shown = tool.run(*argv)
+        assert code == 0, (argv, shown)
+    assert overview.queries
+    assert person.queries
+    window = {"from": "2026-12-01T00:00:00.000Z", "to": "2026-12-08T00:00:00.000Z"}
+    assert window.items() <= overview.queries[1].items()
+    for query in overview.queries:
+        SCHEMAS.validate("api/org-costs.request.json", query)
+    for query in person.queries:
+        SCHEMAS.validate("api/org-costs-person.request.json", query)
+
+
+def test_an_instant_in_the_hub_form() -> None:
+    assert costs.instant(None) is None
+    assert costs.instant("2026-12-01T00:00:00Z") == "2026-12-01T00:00:00.000Z"
+    assert costs.instant("2026-12-01T00:59:59.9999-02:30") == "2026-12-01T03:29:59.999Z"
+    for text in ("2026-12-01T00:00:00", "2026-12-01", "now"):
+        with pytest.raises(PlatformError) as refused:
+            costs.instant(text)
+        assert refused.value.code == "invalid_argument"
 
 
 # --- the switch, refusals and malformed answers ---
@@ -392,6 +438,13 @@ def test_refusals_of_the_hub(tool: Tool, on: HubFake, account: User) -> None:
         ("overview",),
         ("person", "--org", "{org}"),
         ("person", "--org", "{org}", "--user", "x"),
+        ("overview", "--org", "{org}", "--period", "range", "--from", "2026-12-01T00:00:00"),  # no zone
+        ("overview", "--org", "{org}", "--period", "range", "--from", "2026-12-01"),
+        ("overview", "--org", "{org}", "--period", "range", "--from", "yesterday"),
+        ("overview", "--org", "{org}", "--period", "range", "--from", "2026-12-01T00:00:00Z", "--to", "soon"),
+        ("overview", "--org", "{org}", "--people-sort", "number_asc"),
+        ("overview", "--org", "{org}", "--tasks-sort", "tasks_desc"),
+        ("person", "--org", "{org}", "--user", "{org}", "--sort", "name_asc"),
     ],
 )
 def test_invalid_arguments(tool: Tool, on: HubFake, account: User, argv: tuple[str, ...]) -> None:

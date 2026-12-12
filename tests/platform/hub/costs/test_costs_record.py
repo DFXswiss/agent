@@ -38,7 +38,8 @@ def _hour(moment: datetime) -> datetime:
     return moment.replace(minute=0, second=0, microsecond=0)
 
 
-def test_a_usage_item_adds_its_tokens_and_value_to_the_hour_of_its_receipt(costs: Costs) -> None:
+def test_a_usage_item_without_a_time_adds_its_tokens_and_value_to_the_hour_of_its_request(costs: Costs) -> None:
+    """An item without `at` was requested when the hub received it: the hour of its request is that of its receipt."""
     _task, session = costs.session(model=SONNET)
     costs.usage(session, OPUS, input_tokens=100, output_tokens=20, cache_read_tokens=5, cache_write_tokens=3,
                 thinking_tokens=7, cost_micro_usd=1500)  # fmt: skip

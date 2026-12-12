@@ -217,6 +217,11 @@ def test_an_unpriced_resource_and_the_rest_of_the_answer(costs: Costs) -> None:
     assert (vcpu["amount_micro_usd"], vcpu["quantity"], vcpu["unpriced_quantity"]) == (0, 0.5, 0.5)
     assert (vcpu["share"], body["totals"]["held_ms"]) == (0, 1_800_000)
     assert body["by_type"]["real"] == []  # an org device: nothing charged
+    # held time and quantities without a price are no cost: the task and its person are neither counted nor listed
+    # (review 2, set-aside finding a); their quantities stay in the totals
+    assert (body["totals"]["tasks"], body["totals"]["people"]) == (0, 0)
+    assert (body["by_person"], body["top_tasks"], body["people_more"], body["tasks_more"]) == ([], [], 0, 0)
+    assert costs.person(costs.scene.writer.id)["tasks"] == []
     with costs.hub.pool.connection() as connection:
         rollup.roll_up(connection, costs.now() + timedelta(hours=8))
     assert costs.overview()["egress_through"] is not None
@@ -237,7 +242,10 @@ def test_the_responsible_person(costs: Costs) -> None:
     # a captured task belongs to its owner, whoever wrote its task.meta
     costs.meta(tasks["captured"], admin)
     costs.captured(tasks["captured"], sessions["captured"])
-    # a device's task.meta is skipped; the first by a user or an agent decides, an agent stands for its person
+    # a task.meta of the task in another scope does not count, even when its scope numbers it first (review 2,
+    # defect 9); a device's task.meta is skipped; the first by a user or an agent decides, an agent stands for its
+    # person
+    costs.meta(tasks["meta_agent"], writer, scope=new_id())
     costs.meta(tasks["meta_agent"], scene.device.id, kind="device")
     costs.meta(tasks["meta_agent"], admin_agent, kind="agent")
     costs.meta(tasks["meta_agent"], reader)
@@ -416,6 +424,63 @@ def test_the_end_of_the_span_is_excluded(costs: Costs) -> None:
     assert body["series"]["computed"]["tokens"] == [0, 3]
     assert body["series"]["real"]["tokens"] == [0, 5]
     assert body["totals"]["without_task"] == {"real_micro_usd": 5, "charges": 1}
+
+
+def test_the_hub_orders_every_list(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`people_sort`, `tasks_sort` and a person's `sort` (review 2, S): the client orders nothing; every order goes on
+    by the computed and real amounts and the ID. Equal computed amounts are ordered by the real amount (defect 10)."""
+    scene = costs.scene
+    writer, admin = scene.writer.id, scene.admin.id
+    owned: list[str] = []
+    for owner, value in ((writer, 100), (writer, 300), (writer, 200), (admin, 600)):
+        task, session = costs.session()
+        costs.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner, task)
+        costs.usage(session, **_delta(10, value))
+        owned.append(task)
+    numbers = {task: int(costs.rows("SELECT number FROM hub.task WHERE id = %s", task)[0][0]) for task in owned}
+    # equal computed amounts (600 each), the one with the larger ID has the real amount: it comes first
+    later, earlier = sorted((writer, admin), reverse=True)
+    task_of = {writer: owned[0], admin: owned[3]}
+    costs.charge(costs.rows("SELECT id::text FROM hub.session WHERE task_id = %s", task_of[later])[0][0], 50)
+    costs.hub.clock.advance(1)
+
+    def people(**params: str) -> list[str]:
+        return [row["user_id"] for row in costs.overview(people="all", **params)["by_person"]]
+
+    def tasks(**params: str) -> list[str]:
+        return [row["task_id"] for row in costs.overview(tasks="all", **params)["top_tasks"]]
+
+    assert people() == [later, earlier]
+    assert people(people_sort="computed_asc") == [later, earlier]  # equal: the real amount decides, then the ID
+    assert people(people_sort="real_asc") == [earlier, later]
+    assert people(people_sort="tasks_desc") == [writer, admin]
+    assert people(people_sort="tasks_asc") == [admin, writer]
+    by_number = sorted(owned, key=numbers.__getitem__)
+    assert tasks(tasks_sort="number_asc") == by_number
+    assert tasks(tasks_sort="number_desc") == by_number[::-1]
+    assert tasks()[:2] == [owned[3], owned[1]]
+    assert tasks(tasks_sort="computed_asc")[:3] == [owned[0], owned[2], owned[1]]
+    assert tasks(tasks_sort="real_desc")[0] == task_of[later]
+    # a person's tasks in pages of the chosen order: the cursor carries the sort value
+    monkeypatch.setattr(read, "PAGE_MAX", 2)
+    mine = sorted(owned[:3], key=numbers.__getitem__, reverse=True)
+    first = costs.person(writer, sort="number_desc")
+    assert [row["task_id"] for row in first["tasks"]] == mine[:2]
+    second = costs.person(writer, sort="number_desc", before=first["next"])
+    assert ([row["task_id"] for row in second["tasks"]], second["next"]) == (mine[2:], None)
+    ascending = costs.person(writer, sort="computed_asc")
+    assert [row["computed_micro_usd"] for row in ascending["tasks"]] == sorted(
+        row["computed_micro_usd"] for row in ascending["tasks"]
+    )
+    for route, params, pointer in (
+        (costs.get, {"people_sort": "number_asc"}, "/people_sort"),
+        (costs.get, {"tasks_sort": "tasks_desc"}, "/tasks_sort"),
+        (costs.get, {"tasks_sort": "computed"}, "/tasks_sort"),
+    ):
+        response = route(contract=False, params=params)
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": [pointer]})
+    response = costs.get_person(writer, contract=False, params={"sort": "computed_sideways"})
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/sort"]})
 
 
 def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -> None:

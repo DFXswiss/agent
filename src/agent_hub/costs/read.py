@@ -84,9 +84,11 @@ _BASE = (
     " coalesce(sum(x.quantity) FILTER (WHERE x.k = 'c' AND x.type = 'tokens'), 0) AS tokens"
     " FROM (SELECT 'c' AS k, task_id, user_id, source AS type, amount, quantity FROM rc"
     " UNION ALL SELECT 'r', task_id, user_id, kind, amount, quantity FROM rp WHERE task_id IS NOT NULL) x"
-    " GROUP BY x.task_id, x.user_id)"
+    " GROUP BY x.task_id, x.user_id HAVING coalesce(sum(x.amount), 0) > 0)"
 )
-"""The base relations of every statement (module docstring); `{person}` restricts them to one person's tasks."""
+"""The base relations of every statement (module docstring); `{person}` restricts them to one person's tasks. `tf`
+holds the tasks that have a cost in the span - a real or a computed amount above 0; a task with only held time or only
+quantities without a price has none and is neither counted nor listed (its quantities stay in the totals)."""
 _SPLIT = ", ".join([*(f"c_{t}" for t in COMPUTED), *(f"r_{t}" for t in REAL)])
 _TOTALS_COMPUTED = (
     " SELECT source, coalesce(sum(amount), 0), coalesce(sum(quantity), 0),"
@@ -115,19 +117,30 @@ _PEOPLE = (
     " SELECT user_id, sum(real), sum(computed), count(*),"
     + ", ".join(f"sum({name})" for name in _SPLIT.split(", "))
     + " FROM tf GROUP BY user_id"
-    " ORDER BY sum(computed) DESC, sum(real) DESC, user_id LIMIT %(limit)s"
+    " ORDER BY {key} {direction}, sum(computed) DESC, sum(real) DESC, user_id LIMIT %(limit)s"
 )
+PEOPLE_SORTS = {"computed": "sum(computed)", "real": "sum(real)", "tasks": "count(*)"}
+"""The orders of the people (`people_sort`): their computed or real amount or their number of tasks."""
+TASK_SORTS = {"computed": "tf.computed", "real": "tf.real", "number": "t.number"}
+"""The orders of the tasks (`tasks_sort` of the overview, `sort` of a person's tasks): their computed or real amount
+or the task's number."""
+DIRECTIONS = {"asc": "ASC", "desc": "DESC"}
+DEFAULT_SORT = ("computed", "desc")
+"""Every order goes on by the computed amount (descending), the real amount (descending) and the ID, so it is total."""
 _TASK_COLUMNS = f"tf.task_id, t.number, t.wg_id, t.state, t.status, tf.user_id, tf.real, tf.computed, {_SPLIT}"
 _TASKS = (
     f" SELECT {_TASK_COLUMNS} FROM tf JOIN hub.task t ON t.id = tf.task_id"
-    " ORDER BY tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(limit)s"
+    " ORDER BY {key} {direction}, tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(limit)s"
 )
 _PAGE = (
-    f" SELECT {_TASK_COLUMNS}, tf.held, tf.tokens FROM tf JOIN hub.task t ON t.id = tf.task_id"
-    " WHERE %(after)s::boolean IS NOT TRUE OR tf.computed < %(computed)s"
-    " OR (tf.computed = %(computed)s AND (tf.real < %(real)s OR (tf.real = %(real)s AND tf.task_id > %(task)s)))"
-    " ORDER BY tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(limit)s"
+    f" SELECT {_TASK_COLUMNS}, tf.held, tf.tokens, {{key}} FROM tf JOIN hub.task t ON t.id = tf.task_id"
+    " WHERE %(after)s::boolean IS NOT TRUE OR {key} {beyond} %(key)s OR ({key} = %(key)s"
+    " AND (tf.computed < %(computed)s OR (tf.computed = %(computed)s"
+    " AND (tf.real < %(real)s OR (tf.real = %(real)s AND tf.task_id > %(task)s)))))"
+    " ORDER BY {key} {direction}, tf.computed DESC, tf.real DESC, tf.task_id LIMIT %(limit)s"
 )
+"""One page of a person's tasks in the chosen order, after the cursor's task (keyset: the sort value, then the
+computed and real amounts and the ID)."""
 _BASES = (
     " SELECT DISTINCT u.cost_basis FROM hub.usage_counter u"
     " WHERE u.session_id IN (SELECT session_id FROM rc WHERE source = 'tokens') AND u.cost_basis IS NOT NULL"
@@ -320,8 +333,11 @@ def overview(
     *,
     all_people: bool = False,
     all_tasks: bool = False,
+    people_sort: tuple[str, str] = DEFAULT_SORT,
+    tasks_sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/costs` (module docstring)."""
+    """The answer of `GET /v1/orgs/{org}/costs` (module docstring); `people_sort` and `tasks_sort` are `(key,
+    direction)` of `PEOPLE_SORTS` / `TASK_SORTS` and `DIRECTIONS` (`parse_sort`)."""
     base, params = _base(False), _params(org, span, None)
     figures = Figures(connection, base, params)
     totals = figures.totals() | {
@@ -329,7 +345,8 @@ def overview(
         "without_task": {"real_micro_usd": figures.without[0], "charges": figures.without[1]},
     }
     people_limit = PEOPLE_MAX if all_people else PEOPLE_OVERVIEW
-    people_rows = connection.execute(base + _PEOPLE, {**params, "limit": people_limit}).fetchall()
+    people_sql = _PEOPLE.format(key=PEOPLE_SORTS[people_sort[0]], direction=DIRECTIONS[people_sort[1]])
+    people_rows = connection.execute(base + people_sql, {**params, "limit": people_limit}).fetchall()
     by_person = []
     for user, real, computed, tasks, *rest in people_rows:
         split_computed, split_real = _split(rest)
@@ -346,7 +363,8 @@ def overview(
             }
         )
     tasks_limit = TASKS_MAX if all_tasks else TASKS_OVERVIEW
-    task_rows = connection.execute(base + _TASKS, {**params, "limit": tasks_limit}).fetchall()
+    tasks_sql = _TASKS.format(key=TASK_SORTS[tasks_sort[0]], direction=DIRECTIONS[tasks_sort[1]])
+    task_rows = connection.execute(base + tasks_sql, {**params, "limit": tasks_limit}).fetchall()
     readable = set(readable_workgroups(connection, org, caller))
     top_tasks = [
         {
@@ -380,18 +398,29 @@ def overview(
     return body
 
 
-def cursor(computed: int, real: int, task: UUID) -> str:
-    """The `before` of the page after a task row (`next`)."""
-    return f"{computed}_{real}_{task}"
+def parse_sort(text: str | None, keys: Mapping[str, str], pointer: str) -> tuple[str, str]:
+    """`(key, direction)` of a sort parameter `<key>_<asc|desc>` (`DEFAULT_SORT` without one); `400 request_invalid`
+    with `pointer` for a key not in `keys` or another form."""
+    if text is None:
+        return DEFAULT_SORT
+    key, _sep, direction = text.rpartition("_")
+    if key not in keys or direction not in DIRECTIONS:
+        raise HubError("request_invalid", detail={"pointers": [pointer]})
+    return key, direction
 
 
-def parse_cursor(text: str) -> tuple[int, int, UUID]:
-    """`(computed, real, task)` of a `before`; `400 request_invalid` (`/before`) for any other text."""
+def cursor(key: int, computed: int, real: int, task: UUID) -> str:
+    """The `before` of the page after a task row (`next`): its sort value, amounts and ID."""
+    return f"{key}_{computed}_{real}_{task}"
+
+
+def parse_cursor(text: str) -> tuple[int, int, int, UUID]:
+    """`(sort value, computed, real, task)` of a `before`; `400 request_invalid` (`/before`) for any other text."""
     parts = text.split("_")
     try:
-        if len(parts) != 3 or not parts[0].isdigit() or not parts[1].isdigit():
+        if len(parts) != 4 or not all(part.isdigit() for part in parts[:3]):
             raise ValueError(text)
-        return int(parts[0]), int(parts[1]), UUID(parts[2])
+        return int(parts[0]), int(parts[1]), int(parts[2]), UUID(parts[3])
     except ValueError:
         raise HubError("request_invalid", detail={"pointers": ["/before"]}) from None
 
@@ -405,28 +434,36 @@ def person(
     span: Span,
     now: datetime,
     before: str | None = None,
+    sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
     """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures and one page of
-    their tasks, ordered as `top_tasks`."""
+    their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`)."""
     after = None if before is None else parse_cursor(before)
     base, params = _base(True), _params(org, span, user)
     figures = Figures(connection, base, params)
+    key, direction = sort
+    page_sql = _PAGE.format(
+        key=TASK_SORTS[key], beyond="<" if direction == "desc" else ">", direction=DIRECTIONS[direction]
+    )
     page = connection.execute(
-        base + _PAGE,
+        base + page_sql,
         {
             **params,
             "after": after is not None,
-            "computed": None if after is None else after[0],
-            "real": None if after is None else after[1],
-            "task": None if after is None else after[2],
+            "key": None if after is None else after[0],
+            "computed": None if after is None else after[1],
+            "real": None if after is None else after[2],
+            "task": None if after is None else after[3],
             "limit": PAGE_MAX + 1,
         },
     ).fetchall()
     readable = set(readable_workgroups(connection, org, caller))
     tasks = []
+    keys: list[int] = []
     for task, number, wg, state, status, _user, real, computed, *rest in page[:PAGE_MAX]:
         split_computed, split_real = _split(rest[: len(COMPUTED) + len(REAL)])
-        held, tokens = rest[len(COMPUTED) + len(REAL) :]
+        held, tokens, value = rest[len(COMPUTED) + len(REAL) :]
+        keys.append(int(value))
         row: dict[str, Any] = {
             "task_id": str(task),
             "number": int(number),
@@ -449,7 +486,7 @@ def person(
     following = None
     if len(page) > PAGE_MAX:
         last = tasks[-1]
-        following = cursor(last["computed_micro_usd"], last["real_micro_usd"], UUID(last["task_id"]))
+        following = cursor(keys[-1], last["computed_micro_usd"], last["real_micro_usd"], UUID(last["task_id"]))
     return {
         "org_id": str(org),
         "user_id": str(user),

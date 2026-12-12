@@ -37,7 +37,20 @@
       "description": "query parameter text: the caller's time zone for today and the day buckets - UTC or the name of a zone of a region of the zone database; the hub checks the zone database lists it (400 request_invalid /tz otherwise); default UTC"
     },
     "before": {
-      "$ref": "../common.json#/$defs/q_before"
+      "$ref": "../common.json#/$defs/q_before",
+      "description": "the next of the previous page, an opaque cursor of the same sort"
+    },
+    "sort": {
+      "type": "string",
+      "enum": [
+        "computed_desc",
+        "computed_asc",
+        "real_desc",
+        "real_asc",
+        "number_desc",
+        "number_asc"
+      ],
+      "description": "the order of the tasks: the computed or real amount or the task's number; default computed_desc; ties by the computed and real amounts (descending), then the ID"
     }
   },
   "additionalProperties": false

@@ -43,20 +43,18 @@ def _all(value: str | None, pointer: str) -> bool:
     return True
 
 
-def _overview(context: HubContext, user: UUID, org: UUID, found: Span, *, people: bool, tasks: bool) -> dict[str, Any]:
+def _overview(context: HubContext, user: UUID, org: UUID, found: Span, **choices: Any) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return read.overview(connection, org, user, found, context.clock(), all_people=people, all_tasks=tasks)
+        return read.overview(connection, org, user, found, context.clock(), **choices)
 
 
-def _person(
-    context: HubContext, user: UUID, org: UUID, person: UUID, *, found: Span, before: str | None
-) -> dict[str, Any]:
+def _person(context: HubContext, user: UUID, org: UUID, person: UUID, **choices: Any) -> dict[str, Any]:
     with context.pool.connection() as connection, connection.transaction():
         connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
-        return read.person(connection, org, caller=user, user=person, span=found, now=context.clock(), before=before)
+        return read.person(connection, org, caller=user, user=person, now=context.clock(), **choices)
 
 
 @router.get(
@@ -78,14 +76,19 @@ async def get_costs(
     tz: str | None = None,
     people: str | None = None,
     tasks: str | None = None,
+    people_sort: str | None = None,
+    tasks_sort: str | None = None,
 ) -> dict[str, Any]:
     org_id = path_id(org)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
-    every_person, every_task = _all(people, "/people"), _all(tasks, "/tasks")
+    choices = {
+        "all_people": _all(people, "/people"),
+        "all_tasks": _all(tasks, "/tasks"),
+        "people_sort": read.parse_sort(people_sort, read.PEOPLE_SORTS, "/people_sort"),
+        "tasks_sort": read.parse_sort(tasks_sort, read.TASK_SORTS, "/tasks_sort"),
+    }
     user = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(
-        functools.partial(_overview, context, user, org_id, found, people=every_person, tasks=every_task)
-    )
+    return await asyncio.to_thread(functools.partial(_overview, context, user, org_id, found, **choices))
 
 
 @router.get(
@@ -107,12 +110,14 @@ async def get_person_costs(
     bucket: str | None = None,
     tz: str | None = None,
     before: str | None = None,
+    sort: str | None = None,
 ) -> dict[str, Any]:
     org_id, person = path_id(org), path_id(user)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
     if before is not None:
         read.parse_cursor(before)
+    order = read.parse_sort(sort, read.TASK_SORTS, "/sort")
     caller = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(
-        functools.partial(_person, context, caller, org_id, person, found=found, before=before)
+        functools.partial(_person, context, caller, org_id, person, span=found, before=before, sort=order)
     )
