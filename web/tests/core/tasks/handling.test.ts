@@ -297,12 +297,7 @@ describe('a new task', () => {
       topicId: null,
     });
     expect(none.body).not.toHaveProperty('assignee_id');
-    expect(none.body).not.toHaveProperty('topic_id');
-    // nothing chosen: no `handling`, the hub applies the organization's preselection
-    const unnamed = await prepareStarted(t.context, { org: t.org, wg: t.wg, meta });
-    expect(Object.keys(unnamed.body).sort()).toEqual(['events', 'task_id', 'wg_id']);
-    expect(unnamed.body.events).toHaveLength(2);
-  });
+    expect(none.body).not.toHaveProperty('topic_id');  });
 
   it('refuses a task the user may not write and fields that do not fit', async () => {
     const t = await taskWorld();

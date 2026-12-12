@@ -15,8 +15,8 @@
 //   hub's reason of a refusal (`running`, `closed`, `orchestrator`, `analysis`) for the words of the task page.
 // - `todoMeta`: the composer's "To-do only", the prompt as a captured task's title and description.
 // - `prepareStarted`: the capture form's "One session" / "Orchestrator session": the captured task's sealed `task.meta`
-//   and its first `prompt` (title and description, `startPrompt`) with `handling` (left out while nothing is chosen:
-//   the hub applies the organization's preselection) – a task with its prompt, sent like the composer's (`sendTask`).
+//   and its first `prompt` (title and description, `startPrompt`) with `handling` – a task with its prompt, sent like
+//   the composer's (`sendTask`).
 import { uuid7 } from '../encoding/ids';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
@@ -212,8 +212,7 @@ export async function prepareStarted(
     readonly org: string;
     readonly wg: string;
     readonly meta: MetaInput;
-    /** Absent: the hub applies the organization's preselection. */
-    readonly handling?: Exclude<Handling, 'todo'>;
+    readonly handling: Exclude<Handling, 'todo'>;
     readonly urgency?: Urgency;
     readonly assigneeId?: string | null;
     readonly topicId?: string | null;
@@ -237,7 +236,7 @@ export async function prepareStarted(
       task_id: taskId,
       wg_id: input.wg,
       events: [sealedMeta, prompt],
-      ...(input.handling !== undefined && { handling: input.handling }),
+      handling: input.handling,
       ...(input.urgency !== undefined && { urgency: input.urgency }),
       ...(input.assigneeId != null && { assignee_id: input.assigneeId }),
       ...(input.topicId != null && { topic_id: input.topicId }),

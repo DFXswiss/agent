@@ -9,8 +9,8 @@
 // handled, preselected with the organization's choice: "To-do only" captures it as before, with `handling: "todo"`; "One
 // session" and "Orchestrator session" send it with its first prompt (title and description) and `handling`, so its
 // agent starts at once (`handling.ts` `prepareStarted`, `sendTask`; the same request again after a lost answer). While
-// no option is chosen (the preselection is not read, or its read failed) it goes with its first prompt and without
-// `handling`, as from the form "New task": the hub applies the organization's preselection.
+// no option is chosen (the preselection is not read, or its read failed) it is captured as a plain to-do, without a
+// prompt and without `handling` (the hub stores `todo`): no agent starts that nobody chose.
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -139,16 +139,16 @@ export function CaptureForm({
           assigneeId: values.assignee === '' ? null : values.assignee,
           topicId: values.topic === '' ? null : values.topic,
         };
-        // a request without `handling` stays the same request once the preselection is read; only a choice of the
-        // person makes a new one
+        // a to-do captured without `handling` stays the same request once the preselection is read (no second task
+        // after a lost answer); only a choice of the person makes a new one
         const same = kept?.input === input && (kept.handling === sent || (kept.handling === null && !handling.picked));
         const prepared = same
           ? kept.prepared
-          : !handling.on || sent === 'todo'
-            ? // the feature on: the to-do names its handling, as the started ones do
+          : sent === null || sent === 'todo'
+            ? // a to-do: "To-do only" names its handling; nothing chosen (or the feature off) names none, nothing starts
               await prepareCapture(app.tasks, { ...ticket, ...(sent === 'todo' && { handling: sent }) })
-            : // started with its first prompt; nothing chosen: no `handling`, the hub applies the preselection
-              await prepareStarted(app.tasks, { ...ticket, ...(sent !== null && { handling: sent }) });
+            : // "One session" or "Orchestrator session": started with its first prompt
+              await prepareStarted(app.tasks, { ...ticket, handling: sent });
         setKept({ input, handling: same ? kept.handling : sent, prepared });
         // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
         row =

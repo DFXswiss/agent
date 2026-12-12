@@ -389,16 +389,51 @@ describe('"Capture task"', () => {
 
   const group = () => screen.getByTestId('tickets.capture.handling');
 
-  it('sends the task with its first prompt and without handling before the setting is read', async () => {
+  it('captures a plain to-do before the setting is read: no prompt, no handling, no agent', async () => {
     const t = await capture({ read: () => new Promise(() => undefined) });
     expect(group()).not.toHaveAttribute('data-value');
-    expect(screen.getByTestId('tickets.capture.handling.todo')).not.toBeChecked();
+    for (const option of ['todo', 'session', 'orchestrator']) {
+      expect(screen.getByTestId(`tickets.capture.handling.${option}`)).not.toBeChecked();
+    }
     fill();
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await screen.findByTestId('tickets.capture.done');
     const [body] = posted(t);
-    expect(body!.events).toHaveLength(2);
+    // only the sealed `task.meta`: the hub stores the handling todo
+    expect(body!.events).toHaveLength(1);
     expect(body).not.toHaveProperty('handling');
+    // no start: no device step ran
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(0);
+  });
+
+  it('captures a plain to-do when the setting cannot be read and nothing is chosen', async () => {
+    const t = await capture({
+      read: () => {
+        throw new HubError('unavailable', 503);
+      },
+    });
+    await screen.findByTestId('tickets.capture.handling.failed');
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    expect(posted(t)[0]!.events).toHaveLength(1);
+    expect(posted(t)[0]).not.toHaveProperty('handling');
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(0);
+  });
+
+  it('starts the task when the person picks a session although the setting cannot be read', async () => {
+    const t = await capture({
+      read: () => {
+        throw new HubError('unavailable', 503);
+      },
+    });
+    await screen.findByTestId('tickets.capture.handling.failed');
+    fireEvent.click(screen.getByTestId('tickets.capture.handling.session'));
+    fill();
+    fireEvent.click(screen.getByTestId('tickets.capture.submit'));
+    await screen.findByTestId('tickets.capture.done');
+    expect(posted(t)[0]!.events).toHaveLength(2);
+    expect(posted(t)[0]).toMatchObject({ handling: 'session' });
   });
 
   it('says a setting that cannot be read with "Try again"; a choice of the person is sent', async () => {
@@ -426,13 +461,13 @@ describe('"Capture task"', () => {
     expect(posted(t)[0]).toMatchObject({ handling: 'todo' });
   });
 
-  it('repeats a request sent without handling once the preselection is read', async () => {
+  it('repeats a to-do captured without handling once the preselection is read', async () => {
     let release: (value: unknown) => void = () => undefined;
     const t = await capture({ read: () => new Promise((resolve) => (release = resolve)) });
     let fail = true;
     t.client.on('POST /v1/tasks', (body) => {
       if (fail) throw new HubError('unavailable', 503);
-      return created(t, body);
+      return (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body);
     });
     fill();
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
@@ -448,8 +483,11 @@ describe('"Capture task"', () => {
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await screen.findByTestId('tickets.capture.done');
     const [first, second, third] = posted(t);
+    // the lost request was a plain to-do; it is repeated as it was, not started by the preselection read later
+    expect(first!.events).toHaveLength(1);
     expect(first).not.toHaveProperty('handling');
     expect(second).toEqual(first);
+    expect(third!.events).toHaveLength(2);
     expect(third).toMatchObject({ handling: 'orchestrator' });
     expect(third!.task_id).not.toBe(first!.task_id);
   });
