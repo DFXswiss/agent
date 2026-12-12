@@ -15,7 +15,7 @@ const COSTS = `/o/${ORG}/costs`;
 const task = (index: number) => `0190f000-0000-7000-8000-0000000003${String(index).padStart(2, '0')}`;
 /** The users of the rows in the order the page shows them. */
 const users = () => screen.getAllByTestId('costs.person.row').map((row) => row.parentElement!.dataset.user);
-const numbers = () => screen.getAllByTestId('costs.task.row').map((row) => row.textContent!.match(/Task (\d+)/)![1]);
+const numbers = () => screen.getAllByTestId('costs.task.row').map((row) => row.textContent!.match(/Task #(\d+)/)![1]);
 
 afterEach(() => {
   cleanup();
@@ -71,7 +71,7 @@ describe('every task', () => {
     await waitFor(() => expect(numbers()).toEqual(['7', '9', '42']));
     expect(paramsOf(targets().at(-1)!)).toMatchObject({ tasks: 'all', tasks_sort: 'number_asc' });
     const search = screen.getByRole('searchbox', { name: 'Search by task number or person' });
-    fireEvent.change(search, { target: { value: 'Task 42' } });
+    fireEvent.change(search, { target: { value: 'Task #42' } });
     await waitFor(() => expect(numbers()).toEqual(['42']));
     fireEvent.change(search, { target: { value: 'ada' } });
     await waitFor(() => expect(numbers()).toEqual(['7']));
@@ -153,7 +153,9 @@ describe("one person's tasks", () => {
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     await waitFor(() => expect(numbers()).toEqual(['4', '5']));
     expect(paramsOf(targets()[1]!)).toMatchObject({ sort: 'real_asc', before: 'c2' });
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by task number' }), { target: { value: 'Task 5' } });
+    fireEvent.change(screen.getByRole('searchbox', { name: 'Search by task number' }), {
+      target: { value: 'Task #5' },
+    });
     await waitFor(() => expect(numbers()).toEqual(['5']));
   });
 });

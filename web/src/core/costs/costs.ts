@@ -12,14 +12,16 @@
 //
 // A malformed answer as a whole (no totals, no period) is `unavailable`; a malformed row of a list (a person, a task, a
 // model, a type, a price) is left out, so nothing is shown that the hub did not send as it is specified.
+import { PRICED_RESOURCES } from '../consumption/consumption';
 import { marketPrices, type MarketPrice } from '../consumption/prices';
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
 import { type CostQuery, queryParams } from './period';
 
-/** The computed cost types (the equivalent at market prices), in the order of the page and its charts. */
-export const COMPUTED_TYPES = ['tokens', 'vcpu', 'memory', 'disk', 'mac', 'egress'] as const;
+/** The computed cost types (the equivalent at market prices), in the order of the page and its charts: the tokens and
+ *  the resources a market price is set for (the task's tab "Consumption"). */
+export const COMPUTED_TYPES = ['tokens', ...PRICED_RESOURCES] as const;
 export type ComputedType = (typeof COMPUTED_TYPES)[number];
 /** The real cost types (the charges). */
 export const REAL_TYPES = ['tokens', 'runtime'] as const;

@@ -7,6 +7,8 @@
 import { type ReactNode, useCallback, useId } from 'react';
 import { Link } from 'react-router-dom';
 import { formatUsd } from '../../../core/billing/billing';
+import { exactTime } from '../../../core/calm/time';
+import { PRICED_RESOURCES } from '../../../core/consumption/consumption';
 import {
   COMPUTED_TYPES,
   type CostView,
@@ -34,6 +36,8 @@ import { useUnits } from '../monitoring/units';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { COMPUTED_PALETTE, REAL_PALETTE } from './palette';
 import type { CostPeriodState, CostRead } from './useCosts';
+// the bases of the token values in the words of the task's tab "Consumption" (`consumption.basis.*`)
+import '../../../core/i18n/lazy/consumption';
 
 export const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
 export const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
@@ -207,15 +211,18 @@ export function CostInfo({
   );
 }
 
-/** A time of the hub in the viewer's words (date and time of the answer's time zone). */
+/** A time of the hub as the app writes an exact time (`exactTime`), in the answer's time zone. */
 export function useTimeText(view: CostView): (at: number) => string {
   const { locale } = useI18n();
-  return useCallback(
-    (at: number) =>
-      new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: view.timeZone }).format(at),
-    [locale, view.timeZone],
-  );
+  return useCallback((at: number) => exactTime(at, { locale, timeZone: view.timeZone }), [locale, view.timeZone]);
 }
+
+/** A cost type in words: a resource with a market price in the words of the price list (`billing.market.resource.*`),
+ *  the tokens and the runtime in the words of the cost monitoring. */
+const typeName = (t: (key: string) => string, type: string): string =>
+  (PRICED_RESOURCES as readonly string[]).includes(type)
+    ? t(`billing.market.resource.${type}`)
+    : t(`costs.type.${type}`);
 
 /** The units of the hub's quantities and prices (contracts/api/org-costs.response.json). */
 const UNITS: readonly string[] = ['tokens', 'vcpu_hour', 'gib_hour', 'gib_month', 'hour', 'gib'];
@@ -243,7 +250,7 @@ function MarketPrices({ view, resource }: { readonly view: CostView; readonly re
       {prices.map((price) => (
         <li key={price.priceId} data-testid="costs.rates.price" data-resource={price.resource}>
           {t('costs.rates.price', {
-            resource: t(`costs.type.${price.resource}`),
+            resource: typeName(t, price.resource),
             price: price.priceUsd,
             unit: unitText(t, price.unit, false),
             provider: price.provider,
@@ -265,7 +272,7 @@ function MarketPrices({ view, resource }: { readonly view: CostView; readonly re
 function TokenBases({ view }: { readonly view: CostView }) {
   const { t } = useI18n();
   if (view.rates === null || view.rates.tokenBases.length === 0) return null;
-  const bases = view.rates.tokenBases.map((basis) => t(`costs.basis.${basis}`)).join(', ');
+  const bases = view.rates.tokenBases.map((basis) => t(`consumption.basis.${basis}`)).join(', ');
   return <p data-testid="costs.rates.bases">{t('costs.rates.bases', { bases })}</p>;
 }
 
@@ -358,9 +365,6 @@ export function Headline({ view }: { readonly view: CostView }) {
     </div>
   );
 }
-
-/** A cost type in words. */
-const typeName = (t: (key: string) => string, type: string): string => t(`costs.type.${type}`);
 
 /** The compact rows of one kind of the split by type: each type (with the (i) of its formula and rates), the hub's
  *  share as a bar with its percent, and the amount – one line per type. */

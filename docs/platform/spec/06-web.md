@@ -2764,8 +2764,10 @@ task by its number and, where the caller reads it, its title.
   names the span it summed. A refused period (`400 request_invalid`) is shown where the hub's pointer names it: `/from`
   and `/to` at that date-time field (marked `aria-invalid`, described by the message), `/bucket` at the Hour / Day
   group, `/period` at the period switch - then no general failure line; another pointer is a failure like any other.
-  Where the span reaches back before `recorded_since` one quiet line says "Before <time> the course is spread evenly
-  over each session's lifetime"; `recorded_since` and `egress_through` may be null (no line then).
+  Where the span reaches back before `recorded_since` (its `from` lies before it; a span that begins exactly at
+  `recorded_since` has nothing spread) one quiet line says "Before <time> the course is spread evenly over each
+  session's lifetime"; `recorded_since` and `egress_through` may be null (no line then). Every time of the page is
+  written as the app writes an exact time (`exactTime` of `web/src/core/calm/time.ts`), in the answer's time zone.
 - **Overview** (`/o/:org/costs`, calm building blocks of `web/src/ui/calm/`, criteria C1–C14 of §12.3c), compact:
   the headline figures, the top people and the top tasks (1, 4, 5 below) are open; "By cost type" (2) and "Course" (3)
   stand below them, each in a `Disclosure` closed by default (C6; `?types=1`, `?course=1` open them for a link). From
@@ -2776,7 +2778,9 @@ task by its number and, where the caller reads it, its title.
      `without_task.real_micro_usd` once, as one quiet line under the real figure when it is not 0 ("Charged without a
      task") - never as a person and never in the person lists.
   2. "By cost type": two compact rows of `UsageBar` segments - computed: tokens, vCPU, memory, disk, Mac, egress; real:
-     tokens, runtime - each segment the hub's `share`, with amount and percent in a `ResponsiveTable` below (type,
+     tokens, runtime; the resources in the words of the price list (`billing.market.resource.*`: "Dedicated Mac",
+     "Network egress"), the tokens and the runtime in the page's own - each segment the hub's `share`, with amount and
+     percent in a `ResponsiveTable` below (type,
      amount, share, quantity with unit; "without a price" for `unpriced_quantity`). The hub lists only the types with a
      quantity or an amount in the span (`by_type`); a type it leaves out is not shown. Tokens open "By model" in a
      `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" with n = the hub's `models_count`, the
@@ -2793,7 +2797,7 @@ task by its number and, where the caller reads it, its title.
      `totals.people`) leads to `/o/:org/costs/people` (`FullListPage`).
   5. "Most expensive tasks": the first five of the hub's `top_tasks` (C2 as above), each with number, title where
      readable, the responsible person, real and computed amount, linking to the task's tab Consumption
-     (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task N · not
+     (`/o/:org/t/:task?tab=consumption`) when `readable`; a task with `readable: false` is shown as "Task #N · not
      readable for you", without a title and without a link. "Show all" leads to `/o/:org/costs/tasks`.
 - **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
@@ -2801,7 +2805,7 @@ task by its number and, where the caller reads it, its title.
   overview and of one person - computed or real costs, tokens; each descending or ascending), sends the chosen one to
   the hub (the default `computed_desc` is not sent) and shows the rows as the hub answers them; the client orders
   nothing. The search (`#q=`) filters the rows the page holds, as every full list does: the hub reads no name and no
-  title - people by their name, tasks by "Task N" and the responsible person's name, models by their name. A full list
+  title - people by their name, tasks by "Task #N" and the responsible person's name, models by their name. A full list
   the hub cut at its cap (`people_truncated`, `tasks_truncated`, `models_truncated`) says so in one quiet line, "The list
   shows the first {n} in this order." - the hub cuts in the chosen order, so the line names no measure; n is the hub's
   cap of that list (`limits.people`, `limits.tasks`, `limits.models`), formatted with `formatNumber`, never a number
@@ -2811,8 +2815,10 @@ task by its number and, where the caller reads it, its title.
 - **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
   `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
   person's tasks (50 per page, "Load more" sends the hub's `next` back as `before` with the same `sort` - an opaque
-  cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task N · not readable for you"
-  otherwise, without state, title or link); this is the drill-down person -> tasks -> task consumption. A person
+  cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task #N · not
+  readable for you" otherwise, without state, title or link) and naming the task's state as the task list does (its
+  words `tasks.state.*` as a `StateLabel`, the states of `TASK_STATES` in `web/src/core/tasks/countdown.ts`; a state
+  the client has no word for is left out); this is the drill-down person -> tasks -> task consumption. A person
   without costs in the span shows the figures at 0.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
 - **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
@@ -2825,7 +2831,8 @@ task by its number and, where the caller reads it, its title.
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.
 - **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's
-  `rates`): computed tokens - the comparison value of the usage counters with its bases (`token_bases`); vCPU, memory,
+  `rates`): computed tokens - the comparison value of the usage counters with its bases (`token_bases`, in the words
+  of the task's tab Consumption, `consumption.basis.*`); vCPU, memory,
   disk, Mac - reserved capacity x the time it was held x the market price in force then; egress - bytes x the GiB price;
   each market price with provider, product, region, the price list's address and the day it was read
   (`rates.market_prices`); real tokens - tokens x the price list's price per million tokens x the factor of the access

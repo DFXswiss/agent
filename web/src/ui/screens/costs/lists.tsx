@@ -7,12 +7,16 @@ import { useCallback, useMemo } from 'react';
 import { SORT_KEY } from '../../../core/calm/query';
 import { formatCompact, formatNumber } from '../../../core/i18n';
 import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
+import { TASK_STATES } from '../../../core/tasks/countdown';
 import type { SortDef } from '../../calm/FullListPage';
+import { StateLabel } from '../../calm/StateLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { UsageBar } from '../../calm/UsageBar';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { costsPath, PersonLink, TaskName, useMoney, usePersonName } from './parts';
+// the task states in the task list's words (`tasks.state.*`)
+import '../../../core/i18n/lazy/tasks';
 
 /** A person of a list with what the page shows of it besides the hub's figures. */
 export interface PersonItem {
@@ -85,9 +89,6 @@ export function useTaskText(): (item: TaskItem) => string {
     [t],
   );
 }
-
-/** The task states the catalog names (contracts/enums/task-states.json). */
-const TASK_STATES: readonly string[] = ['scheduling', 'starting', 'working', 'idle', 'failed', 'closed'];
 
 /** The address of a person's page of `org` with the period `search`. */
 export const personPath = (org: string, user: string, search: string): string =>
@@ -179,17 +180,14 @@ export function TaskRow({ item }: RowProps<TaskItem>) {
   const { t } = useI18n();
   const { task } = item;
   // a state this client has no word for is left out
-  const state = 'state' in task && TASK_STATES.includes(task.state ?? '') ? task.state : null;
+  const state =
+    'state' in task && (TASK_STATES as readonly string[]).includes(task.state ?? '') ? (task.state ?? null) : null;
   return (
     // one line where there is room, else the task with its person and the figures on a line each
     <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.task.row">
       <span className="flex min-w-0 flex-wrap items-center gap-x-3">
         <TaskName task={task} org={item.org} />
-        {state !== null && (
-          <span className="text-sm text-gray-600" data-testid="costs.task.state">
-            {t(`costs.state.${state}`)}
-          </span>
-        )}
+        {state !== null && <StateLabel label={t(`tasks.state.${state}`)} code={state} testId="costs.task.state" />}
         {item.responsible !== null && (
           <span className="min-w-0 text-sm">
             <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />

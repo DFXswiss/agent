@@ -11,7 +11,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { localTimeZone } from '../../../src/core/i18n';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { REFRESH_MS } from '../../../src/ui/screens/costs/useCosts';
-import { ADA, BOB, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
+import { ADA, BOB, FROM, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
 import { open, paramsOf } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series
@@ -58,7 +58,7 @@ describe('the overview of the costs', () => {
     expect(text('costs.without-task')).toBe('Charged without a task: $0.34 (3 charges)');
     expect(text('costs.quantities')).toBe('4.5M tokens');
     expect(text('costs.spread')).toBe(
-      "Before Dec 8, 2026, 12:00 AM the course is spread evenly over each session's lifetime.",
+      "Before 12/08/2026, 00:00 the course is spread evenly over each session's lifetime.",
     );
     // Today by default, in the viewer's time zone
     expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
@@ -66,6 +66,13 @@ describe('the overview of the costs', () => {
     expect(screen.getByTestId('costs.period.today')).toHaveAttribute('aria-checked', 'true');
     // the hub's bucket is the one checked
     expect(screen.getByTestId('costs.bucket.day')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('names no spread when the exact recording began exactly at the start of the span', async () => {
+    // the span begins at `recorded_since`: nothing of it lies before the exact recording
+    open(COSTS, () => overview({ extra: { recorded_since: FROM } }));
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    expect(screen.queryByTestId('costs.spread')).toBeNull();
   });
 
   it('explains each headline figure with its formula and the hub rates', async () => {
@@ -86,18 +93,19 @@ describe('the overview of the costs', () => {
       'What the consumption would cost at market prices – a comparison value, never money spent.',
     );
     expect(within(computed).getByTestId('costs.rates.bases')).toHaveTextContent(
-      'Bases of the token values in this period: reported by the provider, list price.',
+      // the bases in the words of the task's tab "Consumption"
+      'Bases of the token values in this period: provider price, list price.',
     );
     expect(
       within(computed)
         .getAllByTestId('costs.rates.price')
         .map((item) => item.textContent),
     ).toEqual([
-      'vCPU: 0.0400 USD per vCPU hour, valid from Dec 1, 2026, 12:00 AM – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
-      'Memory: 0.0400 USD per GiB hour, valid from Dec 1, 2026, 12:00 AM – Hetzner, CCX memory, fsn1, read on 2026-12-01. Price list',
+      'vCPU: 0.0400 USD per vCPU hour, valid from 12/01/2026, 00:00 – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
+      'Memory: 0.0400 USD per GiB hour, valid from 12/01/2026, 00:00 – Hetzner, CCX memory, fsn1, read on 2026-12-01. Price list',
     ]);
     expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
-      'Network egress after Dec 11, 2026, 6:00 PM is not in the figures yet.',
+      'Network egress after 12/11/2026, 18:00 is not in the figures yet.',
     );
   });
 
@@ -224,7 +232,7 @@ describe('the overview of the costs', () => {
     expect(within(charts[0]!).getByRole('heading')).toHaveTextContent('Computed costs per day');
     // one series per type in the order of the page, the value axis in short dollars
     expect(await within(charts[0]!).findByTestId('uplot')).toHaveTextContent(
-      'Computed costs per day: Tokens, vCPU, Memory, Disk, Mac, Network egress; axis 1.2',
+      'Computed costs per day: Tokens, vCPU, Memory, Disk, Dedicated Mac, Network egress; axis 1.2',
     );
     expect(await within(charts[1]!).findByTestId('uplot')).toHaveTextContent('Real costs per day: Tokens, Runtime');
     // a stacked chart tells every type apart: a token of its own per series
@@ -295,11 +303,11 @@ describe('the overview of the costs', () => {
     const rows = within(screen.getByTestId('costs.tasks.list')).getAllByTestId('costs.task.row');
     expect(rows.map((row) => row.parentElement!.dataset.task)).toEqual([TASK_A, TASK_B]);
     const link = within(rows[0]!).getByTestId('costs.task.link');
-    expect(link).toHaveTextContent('Task 41: Build the cost page');
+    expect(link).toHaveTextContent('Task #41: Build the cost page');
     expect(link).toHaveAttribute('href', `/o/${ORG}/t/${TASK_A}?tab=consumption`);
     expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveTextContent('Ada Lovelace');
     expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
-    expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent('Task 42not readable for you');
+    expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent('Task #42not readable for you');
     expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);
     fireEvent.click(link);
     await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${ORG}/t/${TASK_A}`));
@@ -310,7 +318,7 @@ describe('the overview of the costs', () => {
     const body = overview({ topTasks: [topTask(TASK_B, 7, true, BOB)] });
     body.totals.tasks = 1;
     open(COSTS, () => body);
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent(/^Task 7$/));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent(/^Task #7$/));
     // the hub counts no more tasks than the overview shows: no "Show all"
     expect(screen.queryByTestId('costs.tasks.overview.show-all')).toBeNull();
   });
@@ -469,7 +477,7 @@ describe('the overview of the costs', () => {
     // the app's word is "Task" (D-796-2): the tasks of the overview, their number and their count
     expect(within(screen.getByTestId('costs.tasks')).getByRole('heading')).toHaveTextContent('Teuerste Tasks');
     expect(within(screen.getByTestId('costs.tasks.list')).getAllByTestId('costs.task.row')[1]).toHaveTextContent(
-      /^Task 42/,
+      /^Task #42/,
     );
     expect(screen.getAllByTestId('costs.person.tasks')[0]).toHaveTextContent('3 Tasks');
     expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);

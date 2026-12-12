@@ -97,9 +97,11 @@ describe("one person's page", () => {
         personTask(TASK_A, 41, true, 'working'),
         personTask(TASK_B, 42, false),
         personTask(task(1), 43, true, 'odd'),
+        personTask(task(2), 44, true, 'idle'),
+        personTask(task(3), 45, true, 'scheduling'),
       ]),
     );
-    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(3));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(5));
     expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs/people/${ADA}?`)).toBe(true);
     expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d' });
     expect(screen.getByTestId('costs.person.page.title')).toHaveTextContent('Costs of Ada Lovelace');
@@ -134,8 +136,13 @@ describe("one person's page", () => {
       'href',
       `/o/${ORG}/t/${TASK_A}?tab=consumption`,
     );
-    expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveTextContent('Task 41');
-    expect(within(rows[0]!).getByTestId('costs.task.state')).toHaveTextContent('Working');
+    expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveTextContent('Task #41');
+    // the state as the task list writes it (`tasks.state.*`), as a state label with its dot (`StateLabel`)
+    const state = within(rows[0]!).getByTestId('costs.task.state');
+    expect(state).toHaveTextContent('Working');
+    expect(state).toHaveAttribute('data-state', 'working');
+    expect(state).toHaveAttribute('data-tone', 'neutral');
+    expect(state.querySelector('[aria-hidden="true"]')).not.toBeNull();
     expect(within(rows[0]!).getByTestId('costs.row.real')).toHaveTextContent('Real $2.00');
     expect(within(rows[0]!).getByTestId('costs.row.computed')).toHaveTextContent('Computed $3.00');
     // no responsible person on the person's own page
@@ -144,6 +151,19 @@ describe("one person's page", () => {
     expect(within(rows[1]!).queryByTestId('costs.task.state')).toBeNull();
     // a state this client has no word for is left out
     expect(within(rows[2]!).queryByTestId('costs.task.state')).toBeNull();
+    // the task list's words: idle is "Idle", scheduling is "Waiting"
+    expect(within(rows[3]!).getByTestId('costs.task.state')).toHaveTextContent('Idle');
+    expect(within(rows[4]!).getByTestId('costs.task.state')).toHaveTextContent('Waiting');
+  });
+
+  it('writes the task states in German as the task list does', async () => {
+    open(
+      `${COSTS}/people/${ADA}`,
+      () => personAnswer(ADA, [personTask(TASK_A, 41, true, 'idle'), personTask(task(1), 42, true, 'scheduling')]),
+      'de',
+    );
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.state')).toHaveLength(2));
+    expect(screen.getAllByTestId('costs.task.state').map((item) => item.textContent)).toEqual(['Bereit', 'Wartet']);
   });
 
   it('renders every task of the first page, six of six', async () => {
@@ -205,7 +225,7 @@ describe("one person's page", () => {
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     fireEvent.click(screen.getByTestId('costs.period.7d'));
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task 7'));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #7'));
     await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
     expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
   });
@@ -223,7 +243,7 @@ describe("one person's page", () => {
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1));
     fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
     act(() => void vi.advanceTimersByTime(REFRESH_MS));
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task 2'));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #2'));
     await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 9, true)], null)));
     expect(screen.getAllByTestId('costs.task.row')).toHaveLength(1);
   });
@@ -250,7 +270,7 @@ describe("one person's page", () => {
     await act(async () => releaseMore(personAnswer(BOB, [personTask(task(2), 2, true)], null)));
     expect(screen.queryAllByTestId('costs.task.row')).toHaveLength(0);
     await act(async () => releaseFirst(personAnswer(BOB, [personTask(task(1), 5, true)], null)));
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task 5'));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #5'));
   });
 
   it('drops a first page of a period that is no longer chosen', async () => {
@@ -262,7 +282,7 @@ describe("one person's page", () => {
     await act(async () => pending[0]!(personAnswer(BOB, [personTask(task(1), 1, true)])));
     expect(screen.queryByTestId('costs.headline')).toBeNull();
     await act(async () => pending[1]!(personAnswer(BOB, [personTask(task(1), 30, true)])));
-    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task 30'));
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent('Task #30'));
   });
 
   it('answers zeros for a person without costs, and shows a failure of the first page', async () => {
