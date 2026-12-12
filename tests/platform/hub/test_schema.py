@@ -1906,6 +1906,8 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
+        ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
