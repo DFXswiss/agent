@@ -8,10 +8,16 @@ registration without its field, or with a field of another type, is refused `par
 
 The work runs as the task owner (the agent acts as the agent of its task, KONZEPT E-72): the owner's read right for
 list and show, the contributor's right for a link (`agent_hub.milestones.service`). A session links only link rows of
-its own task, and only its own task. The answer (`perform`) is the result the executor returns, or `{error, reason?}`
-the executor fails with: `not_found` (unknown or unreadable milestone), `rights_denied` (the owner may not change it),
-`params_invalid` (`pr_not_linked`: the task has no such link row; `not_own_task`; `other_workgroup`; `milestone_ended`)
-or `limit_exceeded` (a bound of the milestone). A refused work writes nothing (it runs in a savepoint).
+its own task, and only its own task: `milestone.link_task` links the session's task by construction, and a link row of
+another task is not found for `milestone.link_pr` (`pr_not_linked`). The answer (`perform`) is the result the executor
+returns, or `{error, reason?}` the executor fails with: `not_found` (unknown or unreadable milestone), `rights_denied`
+(the owner may not change it), `params_invalid` (`pr_not_linked`: the task has no such link row; `other_workgroup`;
+`milestone_ended`) or `limit_exceeded` (a bound of the milestone). A refused work writes nothing (it runs in a
+savepoint).
+
+The answer of a link is kept (`keep`, `hub.milestone_operation`): a repeated registration answers it (`kept`) and never
+links again - a person may have unlinked the link or cancelled the milestone meanwhile. A repeated `milestone.list` or
+`milestone.show` writes nothing and answers as of now.
 """
 
 from __future__ import annotations
@@ -32,6 +38,8 @@ from agent_hub.notifications.rules import Notification
 Connection = psycopg.Connection[Any]
 LIST, SHOW, LINK_PR, LINK_TASK = "milestone.list", "milestone.show", "milestone.link_pr", "milestone.link_task"
 TYPES = frozenset({LIST, SHOW, LINK_PR, LINK_TASK})
+LINKS = frozenset({LINK_PR, LINK_TASK})
+"""The types that write: their answer is kept and answered again on a repetition (module docstring)."""
 LIST_MAX = 50
 PARAMS_INVALID = "params_invalid"
 
@@ -193,6 +201,39 @@ def _link(
         "state": outcome.body["milestone"]["state"],
     }
     return answer, outcome.notices
+
+
+def keep(connection: Connection, operation: UUID, link: MilestoneLink, answer: dict[str, Any], now: datetime) -> None:
+    """Keep the answer of an accepted link (module docstring): the link and its state, or the error of a refusal."""
+    connection.execute(
+        "INSERT INTO hub.milestone_operation (operation_id, milestone_id, link_id, created, state, error, reason, at)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+        (
+            operation,
+            link.milestone_id,
+            answer.get("link_id"),
+            answer.get("created"),
+            answer.get("state"),
+            answer.get("error"),
+            answer.get("reason"),
+            now,
+        ),
+    )
+
+
+def kept(connection: Connection, operation: UUID) -> dict[str, Any]:
+    """The answer `keep` kept for the operation, as `perform` answered it."""
+    milestone, link_id, created, state, error, reason = cast(
+        tuple[Any, ...],
+        connection.execute(
+            "SELECT milestone_id, link_id, created, state, error, reason FROM hub.milestone_operation"
+            " WHERE operation_id = %s",
+            (operation,),
+        ).fetchone(),
+    )
+    if error is not None:
+        return _error(error, reason)
+    return {"milestone_id": str(milestone), "link_id": str(link_id), "created": created, "state": state}
 
 
 def _own_link(connection: Connection, session: Session, link: MilestoneLink) -> UUID:

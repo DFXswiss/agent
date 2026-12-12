@@ -225,9 +225,9 @@ zone, so "by today" means the person's day.
 3. at least one live pull request or live item, every live pull request `merged` and every live item done →
    `reached`.
 4. `now >= due_at` → `overdue`.
-5. `now >= due_at - R`, or a live pull request is `closed` or `missing`, or the milestone has no live pull request
-   and no live item → `at_risk`.
-6. otherwise → `open`.
+5. `now >= due_at - R` while the milestone has a live pull request or a live item (something is still open: rule 3
+   did not hold), or a live pull request is `closed` or `missing` → `at_risk`.
+6. otherwise → `open`, also a milestone with no live pull request and no live item (reason `empty`).
 
 **Reasons** (codes of `contracts/enums/milestone-reasons.json`, all that hold, in this order): `due_soon` (rule 5's
 time part), `pr_closed`, `pr_missing`, `empty`, `prs_open` (a live pull request is `open`), `items_open` (a live item
@@ -250,7 +250,9 @@ of workgroups the reader cannot read left out (section 5), so a list never names
   merged and makes the milestone at risk until a person links the pull request to a task again or unlinks it from the
   milestone.
 - *An empty milestone* is never reached: "reached" with nothing to reach would notify the responsible person of a
-  success that did not happen. It is at risk until it has scope.
+  success that did not happen. It is `open` with the reason `empty` until it has scope, and overdue at its due time:
+  every milestone starts empty (scope is added after creation), so "at risk" for an empty one would notify the
+  responsible person of every new milestone at once (Review 1 of the pull request).
 - *Tasks do not decide*: the owner's definition. A task's state is the situation view's, shown beside the milestone.
 - *Latched reached*: a merged pull request stays merged; latching keeps a reached milestone from flipping back when a
   person later edits its checklist, and makes the one notification of "reached" final.
@@ -413,8 +415,14 @@ How it is carried out (`agent_hub.milestones.operations`, `agent_hub.operations.
   in the operation's `checked` and the executor returns it. A work the hub refuses is accepted with `{error, reason?}`
   and the executor fails the operation with it: `not_found` (unknown or unreadable milestone), `rights_denied` (the
   task owner is no contributor), `params_invalid` with the reason `pr_not_linked`, `milestone_ended` or
-  `other_workgroup`, `limit_exceeded` (a bound); the refused work writes nothing (a savepoint). A repeated registration
-  answers the work again: a read as of now, a link that is live already with `created` false.
+  `other_workgroup`, `limit_exceeded` (a bound); the refused work writes nothing (a savepoint). The answer of an accepted
+  `milestone.link_pr` or `milestone.link_task` - the link and its state, or the error - is kept in the append-only
+  `hub.milestone_operation` (`operation_id` PK, `milestone_id`, `link_id`, `created`, `state`, `error`, `reason`, `at`)
+  in the transaction of the registration. A repeated registration answers that kept answer and never links again: a
+  person may have unlinked the link or cancelled the milestone meanwhile, and the work did succeed. A repeated
+  `milestone.list` or `milestone.show` reads again as of now (a read writes nothing).
+- A session links only its own task (`milestone.link_task` takes no task) and only link rows of its own task (another
+  task's row is not found, `pr_not_linked`); no other reason is needed for it.
 - The audit row of a link names the session as actor (`main_agent` or `subagent`) on behalf of the registration's
   person; `added_by` is the task owner, `session_id` the session. A transition the link records notifies like any
   other; the registration publishes the notification after its commit.

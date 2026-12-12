@@ -96,7 +96,7 @@
             },
             {
               "type": "object",
-              "description": "the work was refused: the milestone is unknown or unreadable (not_found), the task owner may not change it (rights_denied), the link is not allowed (params_invalid with reason pr_not_linked, not_own_task, other_workgroup or milestone_ended) or a bound is reached (limit_exceeded)",
+              "description": "the work was refused: the milestone is unknown or unreadable (not_found), the task owner may not change it (rights_denied), the link is not allowed (params_invalid with reason pr_not_linked, other_workgroup or milestone_ended) or a bound is reached (limit_exceeded)",
               "properties": {
                 "error": {
                   "type": "string",

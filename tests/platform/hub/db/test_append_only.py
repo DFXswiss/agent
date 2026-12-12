@@ -196,6 +196,17 @@ def _row(table: str) -> dict[str, Any]:
             "cause": "write",
             "notified": None,
         },
+        # the kept answer of a session's link to a milestone (ADR-1049 section 8)
+        "milestone_operation": {
+            "operation_id": new(),
+            "milestone_id": new(),
+            "link_id": new(),
+            "created": True,
+            "state": "open",
+            "error": None,
+            "reason": None,
+            "at": NOW,
+        },
     }
     return rows[table]
 

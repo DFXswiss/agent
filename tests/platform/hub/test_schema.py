@@ -1122,6 +1122,16 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("cause", T),
         ("notified", U),
     ],
+    "milestone_operation": [
+        ("operation_id", U),
+        ("milestone_id", U),
+        ("link_id", U),
+        ("created", BOOL),
+        ("state", T),
+        ("error", T),
+        ("reason", T),
+        ("at", TS),
+    ],
     "device_request": [
         ("id", U),
         ("user_id", U),
@@ -1741,6 +1751,8 @@ APPEND_ONLY = (
     "monitor_tell",
     # every state a milestone took (ADR-1049 section 4, migration 20261212151830_milestones)
     "milestone_transition",
+    # the kept answer of a session's link to a milestone (ADR-1049 section 8, migration 20261212151830_milestones)
+    "milestone_operation",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
@@ -1779,6 +1791,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
     "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
     "milestone_transition": ("milestone_id", "seq"),  # ADR-1049, migration 20261212151830_milestones
+    "milestone_operation": ("operation_id",),  # ADR-1049, migration 20261212151830_milestones
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),

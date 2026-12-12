@@ -336,7 +336,8 @@ def _replay(
     connection: Connection, request: RegistrationRequest, params_event_id: str, session: _Session, now: datetime
 ) -> Outcome:
     """The original decision of a repeated registration, or `409 id_conflict` for other content; an accepted
-    `milestone.*` answers its work again (a read as of now, a link that is live already with `created` false)."""
+    `milestone.link_pr` or `milestone.link_task` answers the answer kept with its decision and writes nothing, an
+    accepted `milestone.list` or `milestone.show` reads again (as of now, writing nothing)."""
     operation = UUID(request.operation_id)
     row = _one(
         connection,
@@ -405,7 +406,10 @@ def _replay(
     if handed is not None:
         body["handed_to"] = str(handed)
     notices: list[Notification] = []
-    if decision[0] == "accepted" and request.type in milestone_ops.TYPES:
+    if decision[0] == "accepted" and request.type in milestone_ops.LINKS:
+        # a link is never made twice: the repetition answers what the first registration answered
+        body["milestone"] = milestone_ops.kept(connection, operation)
+    elif decision[0] == "accepted" and request.type in milestone_ops.TYPES:
         task = cast(TaskRow, lock_task(connection, session.task_id))
         person = on_behalf_of(connection, task.org_id, row[10])
         body["milestone"], notices = _milestone_work(
@@ -532,11 +536,15 @@ def _answer_milestone(
     person: UUID | None,
     now: datetime,
 ) -> None:
-    """An accepted `milestone.*` answers its work (`milestone`) and publishes its notifications after the commit."""
+    """An accepted `milestone.*` answers its work (`milestone`) and publishes its notifications after the commit; the
+    answer of a link is kept for a repetition (`agent_hub.milestones.operations.keep`)."""
     if accepted and request.type in milestone_ops.TYPES:
         outcome.body["milestone"], outcome.notices = _milestone_work(
             connection, request, task, session=(parent.id, parent.depth), person=person, now=now
         )
+        if request.type in milestone_ops.LINKS:
+            link = cast(milestone_ops.MilestoneLink, request.milestone_link)  # the refusal checks required it
+            milestone_ops.keep(connection, UUID(request.operation_id), link, outcome.body["milestone"], now)
 
 
 def _milestone_work(

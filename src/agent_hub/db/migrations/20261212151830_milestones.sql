@@ -18,6 +18,9 @@
 --   milestone, the selection of its kept versions (`hub.row_history`).
 -- - `milestone_transition`: append-only, every state the hub recorded with its reason codes, its cause and the
 --   notification it wrote (section 4).
+-- - `milestone_operation`: append-only, the answer of an accepted `milestone.link_pr` or `milestone.link_task` (section
+--   8): the link and its state, or the error the work was refused with. A repeated registration answers it from here
+--   and never links again (a person may have unlinked or cancelled meanwhile).
 --
 -- Rule E-66: no grant holds DELETE; the keep triggers of `agent_hub.storage.history.HISTORY` copy every overwritten
 -- target, responsible person, tick and end into `hub.row_history`. `notification.kind` gains `milestone.at_risk`,
@@ -105,10 +108,24 @@ CREATE TABLE hub.milestone_transition (
   PRIMARY KEY (milestone_id, seq)
 );
 
-REVOKE ALL ON hub.milestone, hub.milestone_pr, hub.milestone_task, hub.milestone_item, hub.milestone_transition
-  FROM PUBLIC;
+CREATE TABLE hub.milestone_operation (
+  operation_id  uuid        PRIMARY KEY,
+  milestone_id  uuid        NOT NULL,
+  link_id       uuid        NULL,
+  created       boolean     NULL,
+  state         text        NULL CHECK (state IN ('open', 'at_risk', 'overdue', 'reached', 'cancelled')),
+  error         text        NULL CHECK (error IN ('not_found', 'rights_denied', 'params_invalid', 'limit_exceeded')),
+  reason        text        NULL CHECK (reason IN ('pr_not_linked', 'milestone_ended', 'other_workgroup')),
+  at            timestamptz NOT NULL,
+  CHECK ((link_id IS NULL) = (error IS NOT NULL)),
+  CHECK ((link_id IS NULL) = (created IS NULL) AND (link_id IS NULL) = (state IS NULL)),
+  CHECK (reason IS NULL OR error = 'params_invalid')
+);
+
+REVOKE ALL ON hub.milestone, hub.milestone_pr, hub.milestone_task, hub.milestone_item, hub.milestone_transition,
+  hub.milestone_operation FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.milestone, hub.milestone_pr, hub.milestone_task, hub.milestone_item TO {writer};
-GRANT SELECT, INSERT ON hub.milestone_transition TO {writer};
+GRANT SELECT, INSERT ON hub.milestone_transition, hub.milestone_operation TO {writer};
 
 CREATE TRIGGER milestone_history AFTER UPDATE OR DELETE ON hub.milestone
   FOR EACH ROW EXECUTE FUNCTION hub.keep_row('org', 'org_id', 'id', '', 'responsible_id,target_day,target_time,target_zone,due_at,reached_at,cancelled_at,cancelled_by', '');
@@ -124,6 +141,12 @@ CREATE TRIGGER milestone_transition_no_truncate BEFORE TRUNCATE ON hub.milestone
   FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
 ALTER TABLE hub.milestone_transition ENABLE ALWAYS TRIGGER milestone_transition_no_change;
 ALTER TABLE hub.milestone_transition ENABLE ALWAYS TRIGGER milestone_transition_no_truncate;
+CREATE TRIGGER milestone_operation_no_change BEFORE UPDATE OR DELETE ON hub.milestone_operation
+  FOR EACH ROW EXECUTE FUNCTION hub.refuse_change();
+CREATE TRIGGER milestone_operation_no_truncate BEFORE TRUNCATE ON hub.milestone_operation
+  FOR EACH STATEMENT EXECUTE FUNCTION hub.refuse_change();
+ALTER TABLE hub.milestone_operation ENABLE ALWAYS TRIGGER milestone_operation_no_change;
+ALTER TABLE hub.milestone_operation ENABLE ALWAYS TRIGGER milestone_operation_no_truncate;
 
 -- `notification_kind_check` gains the three kinds of ADR-1049 section 4. As in 20261211180947_work_watchers, the list
 -- is read from the check in the database this runs on and the three are added to it, so a kind another migration

@@ -70,6 +70,61 @@ def test_show_names_the_own_link_rows(ops: Ops) -> None:
     assert shown["hidden"] == {"prs": 0, "tasks": 1}
     _, unknown = _register(ops, session, "milestone.show", milestone_query={"milestone_id": new_id()})
     assert unknown["milestone"] == {"error": "not_found"}
+    # a repeated read reads again as of now and writes nothing
+    body = ops.request(session, "milestone.show")
+    body["milestone_query"] = {"milestone_id": milestone}
+    assert ops.register(body).status_code == 200
+    assert board.end_item(board.scene.writer, milestone, item).status_code == 200
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert (again.json()["replayed"], again.json()["milestone"]["items"]) == (True, [])
+
+
+def _replayed(ops: Ops, body: Json) -> Json:
+    again = ops.register(body)
+    assert again.status_code == 200, again.text
+    assert again.json()["replayed"] is True
+    return dict(again.json()["milestone"])
+
+
+def test_a_replay_after_a_person_unlinked_links_nothing(ops: Ops) -> None:
+    board = _board(ops)
+    task, session = ops.session()
+    milestone = board.created(day="2027-06-01")
+    body, answer = _register(ops, session, "milestone.link_task", milestone_link={"milestone_id": milestone})
+    first = answer["milestone"]
+    assert board.end_task(board.scene.writer, milestone, first["link_id"]).status_code == 200
+    assert _replayed(ops, body) == first
+    rows = board.rows("SELECT ended_at IS NOT NULL FROM hub.milestone_task WHERE task_id = %s", task)
+    assert rows == [(True,)]  # the ended row only: no new live link
+    assert len(board.audit("milestone.task_link")) == 1
+
+
+def test_a_replay_after_the_milestone_was_cancelled_answers_the_link(ops: Ops) -> None:
+    board = _board(ops)
+    task, session = ops.session()
+    milestone = board.created(day="2027-06-01")
+    link = board.link(task)
+    fields = {"milestone_link": {"milestone_id": milestone, "epoch": 1, "tag": link.tag}}
+    body, answer = _register(ops, session, "milestone.link_pr", **fields)
+    first = answer["milestone"]
+    assert first["created"] is True
+    assert board.cancel(board.scene.admin, milestone).status_code == 200
+    # the work succeeded: the repetition answers it, not milestone_ended
+    assert _replayed(ops, body) == first
+    assert board.rows("SELECT count(*) FROM hub.milestone_pr") == [(1,)]
+
+
+def test_a_replay_of_a_refused_link_answers_its_refusal_and_writes_nothing(ops: Ops) -> None:
+    board = _board(ops)
+    task, session = ops.session()
+    milestone = board.created(day="2027-06-01")
+    fields = {"milestone_link": {"milestone_id": milestone, "epoch": 1, "tag": tag(8)}}
+    body, answer = _register(ops, session, "milestone.link_pr", **fields)
+    assert answer["milestone"] == {"error": "params_invalid", "reason": "pr_not_linked"}
+    board.link(task, number=8)  # the link row exists now: a new registration could link it, the repetition does not
+    assert _replayed(ops, body) == {"error": "params_invalid", "reason": "pr_not_linked"}
+    assert board.rows("SELECT count(*) FROM hub.milestone_pr") == [(0,)]
 
 
 def test_link_the_own_pull_request_once(ops: Ops) -> None:
@@ -87,13 +142,14 @@ def test_link_the_own_pull_request_once(ops: Ops) -> None:
     assert row == [(board.scene.writer.id, session, task)]
     (audited,) = board.audit("milestone.pr_link")
     assert (audited[0], audited[1], audited[4]["session_id"]) == ("main_agent", session, session)
-    # the transition the link caused notified the responsible person
-    assert [kind for _, kind, _ in board.notifications(milestone)] == ["milestone.at_risk"]
-    # a repeated registration answers the work again: the link is live already
+    # open before and after (empty, then prs_open): no transition, nobody notified
+    assert board.notifications(milestone) == []
+    # a repeated registration answers the first answer and writes nothing
     again = ops.register(body)
     assert again.status_code == 200, again.text
     assert again.json()["replayed"] is True
-    assert again.json()["milestone"] == {**found, "created": False}
+    assert again.json()["milestone"] == found
+    assert len(board.audit("milestone.pr_link")) == 1
     # the same live link from a second operation
     _, second = _register(ops, session, "milestone.link_pr", **fields)
     assert second["milestone"]["created"] is False
