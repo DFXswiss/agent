@@ -7,6 +7,7 @@ it knows; the command runs on small repositories in `tmp_path` and on this repos
 from __future__ import annotations
 
 import importlib.util
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -533,6 +534,37 @@ def test_a_kept_table_header_is_read_behind_its_own_prefix(monkeypatch: pytest.M
     assert found(">| A | B |\n> |---|---|\n> | One. Two. | b |\n", "d.md") == []
 
 
+SENTENCE_AT_6 = ["a.md:1: one-sentence-per-line: a new sentence starts at column 6"]
+CELL_PROSE = ["a.md:3: table-prose: cell 1 holds more than one sentence"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # the one space after `>` belongs to the marker: four more are text, not indented code
+        (">    One. Two.\n", ["a.md:1: one-sentence-per-line: a new sentence starts at column 11"]),
+        # a `#` alone is an empty heading, so the `---` below it is a thematic break and no underline
+        ("One. Two.\n#\n---\n", SENTENCE_AT_6),
+        # trailing whitespace after a setext underline
+        ("One. Two.\n===  \n", []),
+        # alignment colons on either side of any cell of the delimiter row
+        ("| A | B |\n|:--|---|\n| One. Two | b |\n", CELL_PROSE),
+        ("| A | B |\n|---|:-:|\n| One. Two | b |\n", CELL_PROSE),
+        # an attribute value in single quotes
+        ("<span class='a'>\nOne. Two.\n", []),
+        # balanced parentheses inside a link destination
+        ("[link](https://x.org/a_(b).) Next words\n", []),
+        # an HTML comment inside a line protects its text
+        ("Text <!-- one. Two --> more\n", []),
+        # a self-closing block tag and a start tag at the end of its line interrupt a paragraph
+        ("Para line\n<hr/>\nOne. Two.\n", [f"a.md:2: {HTML_FINDING}"]),
+        ("Para\n<pre\nOne. Two.\n</pre>\n", [f"a.md:2: {HTML_FINDING}"]),
+    ],
+)
+def test_regular_expression_witnesses(text: str, expected: list[str]) -> None:
+    assert found(text) == expected
+
+
 ABBREVIATIONS = (
     *("e.g", "i.e", "vs", "cf", "approx", "incl", "excl", "resp", "no", "nr", "fig", "ca", "al", "inc", "ltd"),
     *("co", "bzw", "ggf", "inkl", "vgl", "sog", "abs", "art", "ziff", "lit", "kap"),
@@ -719,3 +751,259 @@ def test_the_required_check_runs_it_on_every_pull_request() -> None:
 
 def test_this_repository_passes() -> None:
     assert TOOL.main(["--root", str(REPO_ROOT)]) == 0
+
+
+# The block tags of CommonMark (HTML block kind 6): each one alone at the start of a line interrupts a paragraph.
+BLOCK_TAGS = (
+    "address",
+    "article",
+    "aside",
+    "base",
+    "basefont",
+    "blockquote",
+    "body",
+    "caption",
+    "center",
+    "col",
+    "colgroup",
+    "dd",
+    "details",
+    "dialog",
+    "dir",
+    "div",
+    "dl",
+    "dt",
+    "fieldset",
+    "figcaption",
+    "figure",
+    "footer",
+    "form",
+    "frame",
+    "frameset",
+    "h1",
+    "h2",
+    "h3",
+    "h4",
+    "h5",
+    "h6",
+    "head",
+    "header",
+    "hr",
+    "html",
+    "iframe",
+    "legend",
+    "li",
+    "link",
+    "main",
+    "menu",
+    "menuitem",
+    "nav",
+    "noframes",
+    "ol",
+    "optgroup",
+    "option",
+    "p",
+    "param",
+    "search",
+    "section",
+    "summary",
+    "table",
+    "tbody",
+    "td",
+    "tfoot",
+    "th",
+    "thead",
+    "title",
+    "tr",
+    "track",
+    "ul",
+)
+
+
+@pytest.mark.parametrize("tag", BLOCK_TAGS)
+def test_every_block_tag_interrupts_a_paragraph(tag: str) -> None:
+    assert kinds(f"a\n<{tag}\n") == ["prose", "html"]
+    assert kinds(f"a\n<{tag.upper()}>\n") == ["prose", "html"]
+
+
+def _pattern(name: str) -> re.Pattern[str]:
+    block = re.fullmatch(r"HTML_BLOCKS\[(\d)\]\.(start|end)", name)
+    if block is not None:
+        pattern: re.Pattern[str] = getattr(TOOL.HTML_BLOCKS[int(block.group(1))], block.group(2))
+        return pattern
+    named: re.Pattern[str] = getattr(TOOL, name)
+    return named
+
+
+def _use(name: str, text: str) -> object:
+    """What the scripts read from the pattern: every match of an inline span, whether the end of an HTML block is in
+    the line, or the text a line starts with."""
+    pattern = _pattern(name)
+    if name in ("TAG_RE", "DESTINATION_RE"):
+        return [found.group() for found in pattern.finditer(text)]
+    if name.endswith(".end"):
+        return pattern.search(text) is not None
+    found = pattern.match(text)
+    return None if found is None else found.group()
+
+
+# For every regular expression of the check: inputs on which a change of one of its parts (a quantifier, an alternative,
+# an optional part, an anchor or a member of a character class) changes what it matches, with what it matches. Each
+# input is the shortest one found for at least one such change (the mutation pass of ADR-1040's pull request).
+PATTERN_CASES = [
+    ("DELIMITER_ROW_RE", "\t-", "\t-"),
+    ("DELIMITER_ROW_RE", "- |", "- |"),
+    ("DELIMITER_ROW_RE", "-|:", None),
+    ("DELIMITER_ROW_RE", "--| ", "--| "),
+    ("DELIMITER_ROW_RE", "-:|\t", "-:|\t"),
+    ("DELIMITER_ROW_RE", "-|\t-", "-|\t-"),
+    ("DELIMITER_ROW_RE", "| --", "| --"),
+    ("DELIMITER_ROW_RE", "|-\t|", "|-\t|"),
+    ("DELIMITER_ROW_RE", "   |-", "   |-"),
+    ("DELIMITER_ROW_RE", "-| - |", "-| - |"),
+    ("DELIMITER_ROW_RE", "|:-|--\t|", "|:-|--\t|"),
+    ("DESTINATION_RE", "](\t)", ["](\t)"]),
+    ("DESTINATION_RE", '](\t"")', ['](\t"")']),
+    ("DESTINATION_RE", "]((\n))", []),
+    ("DESTINATION_RE", "]((())", []),
+    ("DESTINATION_RE", "](()))", ["](())"]),
+    ("DESTINATION_RE", "](<\n>)", []),
+    ("DESTINATION_RE", "](\t()))", ["](\t())"]),
+    ("DESTINATION_RE", "](\n ())", ["](\n ())"]),
+    ("DESTINATION_RE", '](\n"t")', ['](\n"t")']),
+    ("DESTINATION_RE", "]( (t))", ["]( (t))"]),
+    ("DESTINATION_RE", "](a '')", ["](a '')"]),
+    ("DESTINATION_RE", "](<> b>)", []),
+    ("DESTINATION_RE", "](a (())", []),
+    ("FENCE_RE", "``", None),
+    ("FENCE_RE", "~~", None),
+    ("FENCE_RE", "   ```", "   ```"),
+    ("FIRST_WORD_RE", "", None),
+    ("HEADING_RE", "   #", "   #"),
+    ("HEADING_RE", "######", "######"),
+    ("ITEM_RE", ")", None),
+    ("ITEM_RE", "*", "*"),
+    ("ITEM_RE", "+", "+"),
+    ("ITEM_RE", "   -", "   -"),
+    ("ITEM_RE", "123456890.", "123456890."),
+    ("LINK_DEFINITION_RE", "[]:b", None),
+    ("LINK_DEFINITION_RE", "[\n]:b\t", "[\n]:b\t"),
+    ("LINK_DEFINITION_RE", "[a]:\tb", "[a]:\tb"),
+    ("LINK_DEFINITION_RE", "[a]:<>", "[a]:<>"),
+    ("LINK_DEFINITION_RE", "[a]:b ", "[a]:b "),
+    ("LINK_DEFINITION_RE", "   [a]:$", "   [a]:$"),
+    ("LINK_DEFINITION_RE", "[Z]:b ()", "[Z]:b ()"),
+    ("LINK_DEFINITION_RE", "[a]: <\n>", None),
+    ("LINK_DEFINITION_RE", "[a]: <>>", None),
+    ("LINK_DEFINITION_RE", "[a]:< <>", None),
+    ("LINK_DEFINITION_RE", '[a]:b ""', '[a]:b ""'),
+    ("LINK_DEFINITION_RE", "[a]:b ''", "[a]:b ''"),
+    ("LINK_DEFINITION_RE", "    [a]:b", None),
+    ("LINK_DEFINITION_RE", "[Aa]: b'\n'", None),
+    ("LINK_DEFINITION_RE", "[a]: b (()", None),
+    ("LINK_DEFINITION_RE", "[a]:b \t(t)", "[a]:b \t(t)"),
+    ("LINK_DEFINITION_RE", "[a]:b (u))", None),
+    ("QUOTE_RE", "   >", "   >"),
+    ("SETEXT_RE", "", None),
+    ("SETEXT_RE", "-\t", "-\t"),
+    ("SETEXT_RE", "   =", "   ="),
+    ("TAG_RE", "<Z>", ["<Z>"]),
+    ("TAG_RE", "</A>", ["</A>"]),
+    ("TAG_RE", "<a\t>", ["<a\t>"]),
+    ("TAG_RE", "<a->", ["<a->"]),
+    ("TAG_RE", "<a/>", ["<a/>"]),
+    ("TAG_RE", "<hA>", ["<hA>"]),
+    ("TAG_RE", "<hz>", ["<hz>"]),
+    ("TAG_RE", "<x:>", []),
+    ("TAG_RE", "< @b>", []),
+    ("TAG_RE", "</a\t>", ["</a\t>"]),
+    ("TAG_RE", "</a->", ["</a->"]),
+    ("TAG_RE", "</a9>", ["</a9>"]),
+    ("TAG_RE", "</aA>", ["</aA>"]),
+    ("TAG_RE", "</aa>", ["</aa>"]),
+    ("TAG_RE", "<<@a>", []),
+    ("TAG_RE", "<>@b>", []),
+    ("TAG_RE", "<@@a>", []),
+    ("TAG_RE", "<Ax:>", ["<Ax:>"]),
+    ("TAG_RE", "<a <>", []),
+    ("TAG_RE", "<a >>", ["<a >"]),
+    ("TAG_RE", "<a-:>", ["<a-:>"]),
+    ("TAG_RE", "<a@\n>", []),
+    ("TAG_RE", "<a@>>", []),
+    ("TAG_RE", "<h1:>", ["<h1:>"]),
+    ("TAG_RE", "<~@@>", []),
+    ("TAG_RE", "<a@b)>", ["<a@b)>"]),
+    ("TAG_RE", "<a{@/>", ["<a{@/>"]),
+    ("TAG_RE", "<x.:y>", ["<x.:y>"]),
+    ("TAG_RE", "<xA:>>", ["<xA:>"]),
+    ("TAG_RE", "<x|@<>", []),
+    ("TAG_RE", "<!---->", ["<!---->"]),
+    ("TAG_RE", "<Ax:=<>", []),
+    ("TAG_RE", "<x+:y>A", ["<x+:y>"]),
+    ("TAG_RE", "<a-:( b>", []),
+    ("TAG_RE", "<!-- --> <-- b -->", ["<!-- -->"]),
+    ("TAG_RE", "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x>", ["<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x>"]),
+    ("TAG_RE", "<aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa:x>", []),
+    ("THEMATIC_RE", "**", None),
+    ("THEMATIC_RE", "--", None),
+    ("THEMATIC_RE", "__", None),
+    ("THEMATIC_RE", "*\t**", "*\t**"),
+    ("THEMATIC_RE", "*** ", "*** "),
+    ("THEMATIC_RE", "***a", None),
+    ("THEMATIC_RE", "--\t-", "--\t-"),
+    ("THEMATIC_RE", "_\t__", "_\t__"),
+    ("THEMATIC_RE", "__ _", "__ _"),
+    ("THEMATIC_RE", "   ***", "   ***"),
+    ("HTML_BLOCKS[0].end", "</style>", True),
+    ("HTML_BLOCKS[0].end", "</script>", True),
+    ("HTML_BLOCKS[0].end", "</textarea>", True),
+    ("HTML_BLOCKS[0].start", "<pre\t", "<pre\t"),
+    ("HTML_BLOCKS[0].start", "<prei", None),
+    ("HTML_BLOCKS[0].start", "<style", "<style"),
+    ("HTML_BLOCKS[0].start", "   <pre", "   <pre"),
+    ("HTML_BLOCKS[0].start", "<script", "<script"),
+    ("HTML_BLOCKS[0].start", "<textarea", "<textarea"),
+    ("HTML_BLOCKS[1].start", "   <!--", "   <!--"),
+    ("HTML_BLOCKS[2].start", "   <?", "   <?"),
+    ("HTML_BLOCKS[3].start", "<!a", "<!a"),
+    ("HTML_BLOCKS[3].start", "   <!X", "   <!X"),
+    ("HTML_BLOCKS[4].start", "   <![CDATA[", "   <![CDATA["),
+    ("HTML_BLOCKS[5].start", "<p\t", "<p\t"),
+    ("HTML_BLOCKS[6].start", "<a\n>", "<a\n>"),
+    ("HTML_BLOCKS[6].start", "<a/>", "<a/>"),
+    ("HTML_BLOCKS[6].start", "<a>\t", "<a>\t"),
+    ("HTML_BLOCKS[6].start", "<a>b", None),
+    ("HTML_BLOCKS[6].start", "<aZ>", "<aZ>"),
+    ("HTML_BLOCKS[6].start", "<a_>", None),
+    ("HTML_BLOCKS[6].start", "</A\t>", "</A\t>"),
+    ("HTML_BLOCKS[6].start", "</a->", "</a->"),
+    ("HTML_BLOCKS[6].start", "</aZ>", "</aZ>"),
+    ("HTML_BLOCKS[6].start", "</za>", "</za>"),
+    ("HTML_BLOCKS[6].start", "<a :>", "<a :>"),
+    ("HTML_BLOCKS[6].start", "<a _>", "<a _>"),
+    ("HTML_BLOCKS[6].start", "   <a>", "   <a>"),
+    ("HTML_BLOCKS[6].start", "<a\tb:>", "<a\tb:>"),
+    ("HTML_BLOCKS[6].start", "<a \nb>", "<a \nb>"),
+    ("HTML_BLOCKS[6].start", "<a b->", "<a b->"),
+    ("HTML_BLOCKS[6].start", "<a b.>", "<a b.>"),
+    ("HTML_BLOCKS[6].start", "    <a>", None),
+    ("HTML_BLOCKS[6].start", "<a b= >", None),
+    ("HTML_BLOCKS[6].start", '<a b=">', None),
+    ("HTML_BLOCKS[6].start", "<a b='>", None),
+    ("HTML_BLOCKS[6].start", "<a b=<>", None),
+    ("HTML_BLOCKS[6].start", "<a b==>", None),
+    ("HTML_BLOCKS[6].start", "<a b=>>", None),
+    ("HTML_BLOCKS[6].start", "<a b=`>", None),
+    ("HTML_BLOCKS[6].start", "<A B\t=C>", "<A B\t=C>"),
+    ("HTML_BLOCKS[6].start", "<a b=\tc>", "<a b=\tc>"),
+    ("HTML_BLOCKS[6].start", '<a b="">', '<a b="">'),
+    ("HTML_BLOCKS[6].start", "<a b=''>", "<a b=''>"),
+    ("HTML_BLOCKS[6].start", "<a b=@c>", "<a b=@c>"),
+    ("HTML_BLOCKS[5].start", "   <div", "   <div"),
+    ("HTML_BLOCKS[5].start", "</h1", "</h1"),
+]
+
+
+@pytest.mark.parametrize(("name", "text", "expected"), PATTERN_CASES)
+def test_what_each_pattern_matches(name: str, text: str, expected: object) -> None:
+    assert _use(name, text) == expected
