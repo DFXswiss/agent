@@ -1154,7 +1154,8 @@ describe('Who is responsible (PR-LIST-OPEN)', () => {
     const tasks = Array.from({ length: 11 }, (_, i) => `0190f000-0000-7000-8000-0000000001${String(i).padStart(2, '0')}`);
     const places = [place(t.wg, await sealedRow(t, { task: TASK, ref: A }))];
     for (const [i, task] of tasks.entries()) {
-      places.push(place(others[i]!, await sealedRow(t, { task, ref: A, wg: others[i], linkedBy: t.ada.id })));
+      const other = others[i]!;
+      places.push(place(other, await sealedRow(t, { task, ref: A, wg: other, linkedBy: t.ada.id })));
     }
     t.client.on('GET /v1/me/pr-involvement', () => ({
       places,
