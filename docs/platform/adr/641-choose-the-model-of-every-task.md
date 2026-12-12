@@ -5,7 +5,7 @@ Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-a
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): sections 2 and 6 - the hub
 resolves the access of a required model and checks the week of its family; the runner carries the hub's order out.
 Amended by [ADR-1032](1032-a-personal-model-for-subagents.md) (2026-12-11): summary and section 2 - a subagent that
-names no model runs the model of its task owner's setting for subagents when one is set, before the task's model
+names no model runs the model of its task owner's setting for subagents when one is set, before the task's model.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no

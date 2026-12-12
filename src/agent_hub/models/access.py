@@ -824,8 +824,8 @@ def model_of(connection: Connection, session: UUID | str) -> dict[str, Any]:
     """`child_model` of a registration answer (ADR-818 section 5): `{model_id, required}`, the model the hub decided
     the access of the session `session` for (`DECIDED_MODEL`, the columns `decide` reads) and whether it is required.
     The child's runner starts it on exactly that model - the access order was made for it -, as a required model
-    where the hub says so, also for a child that names no model itself: the task's model is required for every
-    session of the task (ADR-641 section 2). The caller reads it after `decide`, which binds the child with an
+    where the hub says so, also for a child that names no model itself: the model of its owner's setting for
+    subagents (ADR-1032), else the task's model, is required (ADR-641 section 2). The caller reads it after `decide`, which binds the child with an
     order that names an access (`bind`): then it is the model of the child's binding (`bound_model`) - the decided
     model when the catalog of the ordered kind allows it, also the owner's default, and then required; the model of
     the binding it took over from its parent; else the default of the kind, which is no model (and not required)

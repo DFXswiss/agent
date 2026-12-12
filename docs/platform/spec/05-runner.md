@@ -3993,7 +3993,8 @@ device and never a VM. The device decides nothing (rule E-76); the hub decides e
   to a hub with `subscriptions.api >= 6`), the hub decides the access for it as a required model, and the runner
   starts the child on it as a required model: its own check refuses an ordered access whose catalog does not serve
   it (`access_refused` `model_not_served`) and never replaces the model. A child that names no model runs the model
-  of the answer: the task's as a required model (ADR-641 §2), else the model of the binding it takes over from its
+  of the answer: the one of the task owner's setting for subagents as a required model (ADR-1032), else the task's as
+  a required model (ADR-641 §2), else the model of the binding it takes over from its
   parent (ADR-791 §2), else the owner's default; when nothing of the answer is remembered any more (the device
   state lists the child already, or the daemon restarted) the model of the child's own entry
   (`controller.listed_model`), and only without either the model its parent runs, as a preference. The start then

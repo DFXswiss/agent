@@ -120,6 +120,10 @@ every prompt. The chain in the code (develop at 861a62dd):
    task's next main session (after the former ended) and every subagent started afterwards that names no model of its
    own. The task page says so where the model is changed.
 
+   *Amended 2026-12-11 by [ADR-1032](1032-a-personal-model-for-subagents.md) section 2: a subagent that names no model
+   runs the model of its task owner's setting for subagents when one is set, before the task's model; the new task
+   model then serves only the task's next main session.*
+
 ## Alternatives
 
 - **Binding at the hub when the session is created.** Rejected: the hub does not choose the access (the runner's walk
