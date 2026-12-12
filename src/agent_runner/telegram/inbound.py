@@ -91,9 +91,11 @@ offers it again):
   device after a lost answer, or by another device that served the bot) stores `accepted` too and sends nothing;
   `state_conflict` with the cause
   `not_orchestrator` (the hub names no running hosted orchestrator for this session) gets the fixed "not running" text
-  at once; a `state_conflict` without a cause (the orchestrator is not claimed in the VM) asks the hub as above
-  (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired unclaimed,
-  or a live pairing that is not the row's -; any other `state_conflict` or `not_found` keeps it; `request_invalid`
+  at once; a `state_conflict` without a cause or a `not_found` (the orchestrator is not claimed in the VM) asks the hub
+  as above (`_unclaimed`) and gets its fixed text at once where waiting cannot claim it - the row's pairing expired
+  unclaimed, or a live pairing that is not the row's -, and `texts.RECONNECTING` at once where the hub names the row's
+  pairing `active` (after a VM switch the claim in the new VM is missing); any other `state_conflict` keeps it;
+  `request_invalid`
   (nothing was sent, and this text never will be) gets the fixed "not delivered" text; anything else - a timeout, an
   unreachable guest, `unavailable`, an outcome nobody can tell - keeps it too, and it is handed over again with the
   same event ID: the hub refuses a repeat (`prompt_taken`, then `accepted`), so the text arrives at most once (but for
@@ -357,6 +359,7 @@ OUTCOMES = {
     texts.NOT_CONNECTED: "not_connected",
     texts.NOT_APPROVED: "not_approved",
     texts.FIRST_MESSAGE: "first_message",
+    texts.RECONNECTING: "reconnecting",
 }
 """The word of the log line of each text that settles an update whose orchestrator cannot take it (`_unconnected`)."""
 GATHERS = "telegram_gathers"
@@ -1198,12 +1201,16 @@ async def _unconnected(item: _Item, text: str, reason: str, *, handed: bool = Fa
 
 
 async def _unclaimed(item: _Item) -> bool | None:
-    """The guest refused a hand-over with `state_conflict` and no cause (its orchestrator is not claimed): the outcome
-    when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's row expired or is not
-    this device's), else None (kept as before, `KEEP`)."""
+    """The guest refused a hand-over with `state_conflict` and no cause, or `not_found` (its orchestrator is not
+    claimed): the outcome when the hub's word says waiting cannot claim it (`_hub_word`: the pairing of the session's
+    row expired or is not this device's), or `texts.RECONNECTING` when the hub names the row's own pairing `active`
+    (after a VM switch the claim in the new VM is missing), each once and settled; else None (kept as before,
+    `KEEP`)."""
     async with session(item.context.pool) as conn:
         row = await orchestrator_store.get(conn, item.poll.session_id)
     text, reason, _row = await _hub_word(item, row)
+    if text is None and reason == ACTIVE:  # the hub says claimed, the guest has no claim: the VM was switched
+        text = texts.RECONNECTING
     return None if text is None else await _unconnected(item, text, reason, handed=True)
 
 
@@ -1483,8 +1490,8 @@ async def _refused(item: _Item, refused: GuestRefused, former: _VoiceWait | None
         await _receipts(item)
         return True
     if refused.error in KEEP:
-        # not claimed in the VM (`state_conflict` without a cause): the hub's word tells whether it still can be
-        unclaimed = await _unclaimed(item) if refused.error == "state_conflict" and refused.cause is None else None
+        # not claimed in the VM (`state_conflict` without a cause, `not_found`): the hub's word tells whether it can be
+        unclaimed = await _unclaimed(item) if refused.error == "not_found" or refused.cause is None else None
         return unclaimed if unclaimed is not None else await _hold_handed(item)
     voice = item.verdict.voice is not None
     if voice and refused.error == "unavailable" and refused.cause == TRANSCRIBER_UNAVAILABLE:  # nothing was sent
