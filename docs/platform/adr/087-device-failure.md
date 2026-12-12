@@ -233,3 +233,6 @@ room while another device has room) adds a second reason to move, with the same 
 All of it only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`, which stays off until implementation step 5 of
 ADR-631 (test runs and CI checks on a device with room) is merged; until then this ADR is unchanged in effect. A
 session released before the gate went off still ends with the carry-over of its move, also by a device failure.
+Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) decision 4: the
+release of a task whose work VM start is stuck is asked whatever the gate says, so a session `stopping` with
+`device_short` for that move, and its carry-over at a device failure, exist also while the gate is off.

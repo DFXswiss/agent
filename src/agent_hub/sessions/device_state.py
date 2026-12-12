@@ -61,8 +61,9 @@
 - per session, only when set: `interrupt_at`, the hub time of the newest interrupt accepted during the current turn of
   a `working` session, while that turn lasts (`agent_hub.sessions.controls`): the runner carries it out even when the
   hint `session.control` was lost. A stop needs no field: the session is listed `stopping`.
-- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` and while its mark `release_requested` is open
-  and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
+- per main session, only behind the gate `AGENT_HUB_CAPACITY_MOVE` - or, whatever the gate says, for a request of
+  the queue rule of ADR-953 (`agent_hub.capacity.marks.QUEUE_MARK_SQL`) - and while its mark `release_requested` is
+  open and unanswered: `release {reason, within_s, cut, prompt_event_id?}`, the request to release it so that its task
   moves to a device with room (ADR-631 section 3, `agent_hub.capacity.marks.listing`).
 - `pending_prompts` / `delivered_prompt_event_ids`: the prompt routing of `agent_hub.sessions.prompts` for the main
   sessions in `sessions` (pending only while the session is not `stopping` and the hub does not hold its prompts back
@@ -165,11 +166,12 @@ def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 
 
 def _moves(request: StateRequest, mains: list[dict[str, Any]]) -> set[str]:
-    """`release` of each main session the hub asks to release (behind the gate), and the main sessions whose prompts
-    the hub holds back for a move (module docstring; with the gate off only one `stopping` for a move,
-    `marks.held`)."""
+    """`release` of each main session the hub asks to release (behind the gate; with the gate off only the move of a
+    task whose work VM start is stuck, ADR-953, `marks.QUEUE_MARK_SQL`), and the main
+    sessions whose prompts the hub holds back for a move (module docstring; with the gate off only one `stopping` for a
+    move, `marks.held`)."""
     ids = [item["session_id"] for item in mains]
-    releases = marks.listing(request.connection, ids) if request.config.capacity_move else {}
+    releases = marks.listing(request.connection, ids, gate=request.config.capacity_move)
     for item in mains:
         if item["session_id"] in releases:
             item["release"] = releases[item["session_id"]]

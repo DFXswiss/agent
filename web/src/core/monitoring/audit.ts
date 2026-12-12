@@ -357,6 +357,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'task.moved',
   'task.pin',
   'task.placement',
+  'task.queue_wait',
   'task.unlink',
   'task.unpin',
   'telegram.status',

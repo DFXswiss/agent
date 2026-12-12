@@ -53,8 +53,9 @@ class PushContext:
     root_key: bytes
     _view: DeviceView | None = None
     capacity_move: bool = False
-    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers ask for no release while it is off (the end of a
-    session released before still completes its move)."""
+    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers ask for no release of ADR-631 while it is off (the
+    end of a session released before still completes its move); the end of a turn the queue rule of ADR-953 flagged
+    asks for its release whatever the gate says (`agent_hub.capacity.rebalance.prepare_after_turn`, `after_turn`)."""
     online_seconds: int = 30
     """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
     rooms: dict[tuple[str, str], Any] = field(default_factory=dict)

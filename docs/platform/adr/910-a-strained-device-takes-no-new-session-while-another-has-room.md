@@ -42,7 +42,10 @@ Two tasks got "no work VM could start yet (waited 30/45 minutes)" three times in
    not reliably above the large devices' at every placement.
 3. **What a task has stays where it is.** A task's subagents start on their parent's device and its work VMs and test
    runs on its session's device; only ADR-631 moves a running task, places a child or hands a test run elsewhere, and
-   only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`. A follow-up's new main session (after a stop, a retry or
+   only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`. Amended by
+   [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) decision 4: a task whose work
+   VM start is stuck (waited 600 s in its device's queue) is moved by the hub's queue rule whatever the switch says; its
+   work VMs stay on the session's device, the session moves. A follow-up's new main session (after a stop, a retry or
    a failover) is placed through `core.choose` like a new task. The platform's audit of 2026-12-05 to 2026-12-10 holds no release, move
    or handover of a test run or CI check, so the switch is off in production: no queued work VM ever moved.
 
@@ -123,6 +126,8 @@ that found a target before would find none.
 - Sessions that already run on a strained device stay there, with their subagents and work VMs; its queue drains as they
   finish. Moving them is ADR-631's job and needs `AGENT_HUB_CAPACITY_MOVE=1` (the owner's switch of the hub's
   environment; no device changes). Until it is on, the existing demand of a full device is not capped (section 3).
+  Amended by [ADR-953](953-free-memory-as-macos-counts-it-and-the-hub-moves-a-stuck-work-start.md) decision 4: a
+  session whose work VM start is stuck (waited 600 s in the device's queue) is moved whatever the switch says.
 - The roll-out changes no stored data, no contract, no runner and no migration. A hub process that starts with this
   code judges the next placement by point 8; a session already placed, a VM in a queue and a running turn are not
   touched.
