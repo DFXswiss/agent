@@ -76,7 +76,11 @@ that has not announced it (`409 peer_outdated`).
 chooses no model access itself. The hub records an order as applied - a placement that counts for the next choice -
 only for a device that announced it, decides again for the live sessions of a device that announces it for the first
 time (`agent_hub.models.access.adopt`), and answers `child_access` only to such a device (the parser of an older
-runner refuses unknown fields of that answer).
+runner refuses unknown fields of that answer). With `child_access` such a runner takes `child_model`, the model the
+hub decided the child's access for; so the hub refuses the registration of a `subagent.request` whose child would take
+its task owner's setting for subagents (ADR-1032 section 6) while the requesting device or the child's device has not
+announced it (`agent_hub.operations.children.require_order`, `409 peer_outdated` with those devices): an older runner
+would start the child on another model.
 
 `ci.checks` (ADR-631 section 8): the device has a CI area that runs checks (`ci/area.json` with a spool). The hub hands
 a CI check of a device short of room only to such a device (`agent_hub.handover.target`).

@@ -1,0 +1,10 @@
+{
+  "model_access": "subscription",
+  "model_id": "claude-opus-5-5",
+  "subagent_model_id": null,
+  "locale": "de",
+  "fallback": {
+    "own_to_dfx": false,
+    "operator_to_platform": true
+  }
+}

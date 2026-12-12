@@ -52,6 +52,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("fallback_own_to_dfx", BOOL),  # KOR-50, migration 0025 (ADR-081)
         ("fallback_operator_to_platform", BOOL),
         ("theme", T),  # WM-04, migration 20261211172650_user_theme (ADR-906 section 10)
+        ("subagent_model_id", T),  # ADR-1032, migration 20261212110636_subagent_model: the model of the subagents
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
@@ -441,6 +442,8 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # FIX-02 amendment 2026-12-11, migration 20261210235036_retry_wait: when a turn a model error ended goes on
         ("retry_wait_until", TS),
         ("retry_wait_at", TS),
+        # ADR-1032 section 2, migration 20261212110636_subagent_model: the model a child took from the owner's setting
+        ("subagent_setting_model", T),
     ],
     # 2.4.2 context checkpoints and pull-request links (KOR-33, ADR-072)
     "context_object": [

@@ -2677,6 +2677,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "properties": {
             "model_access": [{"type": "string", "enum": ["auto", "subscription", "api_key", "platform"]}],
             "model_id": [{"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"}, {"type": "null"}],
+            "subagent_model_id": [
+                {"type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}$"},
+                {"type": "null"},
+            ],
             "locale": [{"type": "string", "enum": ["de", "en"]}],
             "own_to_dfx": [{"type": "boolean"}],
             "operator_to_platform": [{"type": "boolean"}],

@@ -139,6 +139,17 @@
         "theme": {
           "$ref": "#/$defs/theme",
           "description": "WM-04 (ADR-906 section 10): sent only while the feature work_management is on; absent from an older hub and while the feature is off (the web client then keeps its one look)"
+        },
+        "subagent_model_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/model_id"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "ADR-1032: the model of the person's subagents - the child sessions of subagent.request of the person's tasks that name no model themselves; without it they run like the main agent, the default. Sent only while one is set, and in the answer of PUT /v1/me/settings also whenever the request named the field (null for a cleared one); absent otherwise and from an older hub"
         }
       },
       "required": [

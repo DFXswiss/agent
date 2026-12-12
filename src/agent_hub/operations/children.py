@@ -17,8 +17,18 @@ is the operation's (ADR-083 section 2); its `agent_profile` the resolved snapsho
 (ADR-094 section 1; NULL: the child works with its parent's rights). The hub decides the model access of the child in
 the same transaction (`agent_hub.models.access.decide_placed`, ADR-818 section 1: the access order, the decision log
 and the log line `access.chosen`) on the device the child is placed on, for the model its request asked for when the
-registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the task's or
-the owner's model. The caller holds the task row (lock order of `agent_hub.sessions.taskstate`).
+registration names one (`child_model`, kept as `session.requested_model`: a required model), else for the model of
+the task owner's setting for subagents (`settings.subagent_model_id`, ADR-1032 section 2: read once here and kept as
+`session.subagent_setting_model`, a required model before the task's; a later change of the setting changes no
+existing child), else for the task's or the owner's model. The caller holds the task row (lock order of
+`agent_hub.sessions.taskstate`).
+
+A child that takes the subagent setting needs a runner that starts it on the model the hub names: only one that
+announced `model.access_order` takes `child_model` of the registration answer, and an older one does not even name the
+model its request asked for. So while the requesting device, or the device the child is placed on, has not announced
+it, the registration of such a child is refused with `409 peer_outdated` naming those devices (`require_order`), and
+nothing is stored: the child is never started on another model (ADR-1032 section 6). Without the setting nothing is
+refused.
 
 Behind the hub switch `AGENT_HUB_CAPACITY_MOVE` (ADR-631 section 7) the child's device is chosen by
 `agent_hub.operations.placement.device_for` under the audit lock the registration holds, which books it there until
@@ -40,6 +50,8 @@ import psycopg
 
 from agent_hub.audit.agents import agent_kind
 from agent_hub.crypto.ids import uuid7
+from agent_hub.device.features import MODEL_ACCESS_ORDER, outdated_devices
+from agent_hub.errors import HubError
 from agent_hub.models import access
 from agent_hub.operations import placement, remote
 from agent_hub.profiles.model import Profile
@@ -69,6 +81,24 @@ def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
     return None if row is None else UUID(str(row[0]))
 
 
+def setting_model(connection: Connection, owner: UUID, requested_model: str | None) -> str | None:
+    """The model a new child of a task of `owner` takes from the owner's setting for subagents
+    (`hub.user_settings.subagent_model_id`, ADR-1032 section 2): None for a child whose request named a model - that
+    one comes first -, and while the setting is null ("like the main agent") or the owner has no settings row."""
+    if requested_model is not None:
+        return None
+    row = connection.execute("SELECT subagent_model_id FROM hub.user_settings WHERE user_id = %s", (owner,)).fetchone()
+    return None if row is None else row[0]
+
+
+def require_order(connection: Connection, *devices: UUID) -> None:
+    """The gate of a child that takes the subagent setting (module docstring): `409 peer_outdated` with the devices
+    of `devices` that have not announced `model.access_order`."""
+    outdated = outdated_devices(connection, [str(device) for device in devices], MODEL_ACCESS_ORDER)
+    if outdated:
+        raise HubError("peer_outdated", detail={"devices": outdated})
+
+
 def create_child(
     connection: Connection,
     task: TaskRow,
@@ -91,11 +121,15 @@ def create_child(
         else parent.device_id
     )
     elsewhere = device != parent.device_id
+    # the owner's setting for subagents, read once and kept with the child (ADR-1032 section 2)
+    from_setting = setting_model(connection, task.owner_id, requested_model)
+    if from_setting is not None:
+        require_order(connection, parent.device_id, device)
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"
         " origin_operation_id, depth, state, agent_kind, created_at, triggered_by, github_identity, agent_profile,"
-        " requested_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s, %s, %s,"
-        " COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s)",
+        " requested_model, subagent_setting_model) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'requested', %s,"
+        " %s, %s, COALESCE(%s::uuid, (SELECT github_identity FROM hub.session WHERE id = %s)), %s, %s, %s)",
         (
             child,
             task.id,
@@ -114,6 +148,7 @@ def create_child(
             parent.id,
             snapshot(agent_profile),
             requested_model,
+            from_setting,
         ),
     )
     connection.execute(

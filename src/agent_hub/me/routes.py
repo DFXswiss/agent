@@ -23,7 +23,14 @@
   value of a person who chose nothing), without it the stored theme stays, and the settings of `GET /v1/me`, the
   answer of the PUT and the audit row carry `theme`. While the feature is off, `theme` in a request is
   `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, and the stored value stays
-  as it is (the column and its check are there in every environment).
+  as it is (the column and its check are there in every environment). `subagent_model_id` (ADR-1032) is the model
+  of the person's subagents - the child sessions of `subagent.request` of the tasks the person owns that name no
+  model themselves; null: like the main agent, the default. The body takes it optionally: a model sets it (checked
+  exactly like `model_id` of the same request, else `400 params_invalid` at `/subagent_model_id`), `null` clears it,
+  and without the field the stored value stays. The settings of `GET /v1/me` carry it only while one is set; the
+  answer of the PUT and the audit row also whenever the request named the field (then `null` for a cleared one). So
+  the answers and rows of a person who never set it are those of before. It changes no live session: the hub reads
+  it when it creates a child (`agent_hub.operations.children`).
 The read log of the GETs is written by the pipeline (`read_resource`).
 """
 
@@ -54,7 +61,6 @@ from agent_hub.http.routing import HubRouter
 from agent_hub.me import recovery_code
 from agent_hub.me.recovery_code import RecoveryAssertion
 from agent_hub.models import occasions
-from agent_hub.models.allowed import check
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.push.store import unread as unread_count
 from agent_hub.sessions.effects import Effects
@@ -91,6 +97,9 @@ class Settings(Strict):
     locale: Literal["de", "en"]
     fallback: Fallback | None = None
     theme: Literal["system", "light", "dark"] | None = None
+    subagent_model_id: ModelId | None = None
+    """The model of the person's subagents (ADR-1032): a model sets it, `null` clears it ("like the main agent"),
+    and a body without the field keeps the stored one (`model_fields_set` tells the last two apart)."""
 
     @model_validator(mode="after")
     def _optional_not_null(self) -> Settings:
@@ -112,8 +121,10 @@ def _user(principal: Principal) -> uuid.UUID:
 
 def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
     """The settings of a person from `(model_access, model_id, locale, fallback_own_to_dfx,
-    fallback_operator_to_platform, theme)`; `theme` only while work management is on in this hub's environment
-    (ADR-906 section 12, invariant 11: with the switch off the answer is the one of before)."""
+    fallback_operator_to_platform, theme, subagent_model_id)`; `theme` only while work management is on in this
+    hub's environment (ADR-906 section 12, invariant 11: with the switch off the answer is the one of before).
+    `subagent_model_id` only while the person set a model for their subagents (ADR-1032): without the field they run
+    like the main agent, and the answer of a person who never set it is the one of before."""
     body = {
         "model_access": row[0],
         "model_id": row[1],
@@ -122,6 +133,8 @@ def settings_body(row: tuple[Any, ...], switches: Switches) -> dict[str, Any]:
     }
     if switches.enabled(WORK_MANAGEMENT):
         body["theme"] = row[5]
+    if row[6] is not None:
+        body["subagent_model_id"] = row[6]
     return body
 
 
@@ -133,7 +146,7 @@ def load_me(context: HubContext, user_id: uuid.UUID) -> dict[str, Any]:
         identity = connection.execute(
             "SELECT i.kem_pub, i.sig_pub, COALESCE(s.model_access, 'auto'), s.model_id, COALESCE(s.locale, 'en'),"
             " COALESCE(s.fallback_own_to_dfx, false), COALESCE(s.fallback_operator_to_platform, true),"
-            " COALESCE(s.theme, %s)"
+            " COALESCE(s.theme, %s), s.subagent_model_id"
             " FROM hub.user_identity i LEFT JOIN hub.user_settings s ON s.user_id = i.user_id WHERE i.user_id = %s",
             (DEFAULT_THEME, user_id),
         ).fetchone()
@@ -291,13 +304,22 @@ def put_bundle(
     return {}
 
 
+MODEL_FIELDS = ("model_id", "subagent_model_id")
+"""The two models of a person's settings: the main agent's and the subagents' (ADR-1032), checked by one rule."""
+
+
 def check_model(config: HubConfig, settings: Settings) -> None:
-    """`model_id` must be allowed for the access kind; for `auto` any listed model, the rule of a task's model
-    (`agent_hub.models.allowed.check`, ADR-641 section 1)."""
-    if settings.model_access == "auto":
-        check(config.model_catalog, settings.model_id)
-    elif settings.model_id is not None and settings.model_id not in config.model_catalog.allowed[settings.model_access]:
-        raise HubError("params_invalid", detail={"pointers": ["/model_id"]})
+    """`model_id` and `subagent_model_id` must each be allowed for the access kind; for `auto` any listed model, the
+    rule of a task's model (`agent_hub.models.allowed.check`, ADR-641 section 1). The refusal names the field:
+    `400 params_invalid` at `/model_id` or `/subagent_model_id`."""
+    catalog = config.model_catalog
+    for name in MODEL_FIELDS:
+        model = getattr(settings, name)
+        if model is None:
+            continue
+        access = settings.model_access
+        if not (catalog.offered(model) if access == "auto" else model in catalog.allowed[access]):
+            raise HubError("params_invalid", detail={"pointers": [f"/{name}"]})
 
 
 def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) -> dict[str, Any]:
@@ -310,6 +332,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
     fallback = settings.fallback
     own, operator = (None, None) if fallback is None else (fallback.own_to_dfx, fallback.operator_to_platform)
     theme = settings.theme
+    # the subagents' model: a body that names it sets or clears it, a body without it keeps the stored one (ADR-1032)
+    subagents = "subagent_model_id" in settings.model_fields_set
     effects, notices = Effects(), list[Notification]()
     with transaction(context.pool) as connection:
         before = connection.execute(
@@ -319,14 +343,17 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
         ).fetchone()
         row = connection.execute(
             "INSERT INTO hub.user_settings (user_id, model_access, model_id, locale, updated_at, fallback_own_to_dfx,"
-            " fallback_operator_to_platform, theme)"
-            " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, false), COALESCE(%s, true), COALESCE(%s, %s))"
+            " fallback_operator_to_platform, theme, subagent_model_id)"
+            " VALUES (%s, %s, %s, %s, %s, COALESCE(%s, false), COALESCE(%s, true), COALESCE(%s, %s), %s)"
             " ON CONFLICT (user_id) DO UPDATE SET model_access = EXCLUDED.model_access,"
             " model_id = EXCLUDED.model_id, locale = EXCLUDED.locale, updated_at = EXCLUDED.updated_at,"
             " fallback_own_to_dfx = COALESCE(%s, hub.user_settings.fallback_own_to_dfx),"
             " fallback_operator_to_platform = COALESCE(%s, hub.user_settings.fallback_operator_to_platform),"
-            " theme = COALESCE(%s, hub.user_settings.theme)"
-            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform, theme",
+            " theme = COALESCE(%s, hub.user_settings.theme),"
+            " subagent_model_id = CASE WHEN %s THEN EXCLUDED.subagent_model_id"
+            " ELSE hub.user_settings.subagent_model_id END"
+            " RETURNING model_access, model_id, locale, fallback_own_to_dfx, fallback_operator_to_platform, theme,"
+            " subagent_model_id",
             (
                 user_id,
                 settings.model_access,
@@ -337,12 +364,17 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                 operator,
                 theme,
                 DEFAULT_THEME,
+                settings.subagent_model_id,
                 own,
                 operator,
                 theme,
+                subagents,
             ),
         ).fetchone()
         body = settings_body(cast(tuple[Any, ...], row), switches)
+        if subagents:
+            # the answer echoes the field the request named, also `null` for a cleared one
+            body["subagent_model_id"] = cast(tuple[Any, ...], row)[6]
         after = (body["fallback"]["own_to_dfx"], body["fallback"]["operator_to_platform"])
         former = (*DEFAULT_FALLBACK, DEFAULT_ACCESS, None) if before is None else tuple(before)
         if former != (*after, body["model_access"], body["model_id"]):
@@ -375,6 +407,8 @@ def put_settings(context: HubContext, user_id: uuid.UUID, settings: Settings) ->
                     **body["fallback"],
                     # the theme only while work management is on (`settings_body`)
                     **({"theme": body["theme"]} if "theme" in body else {}),
+                    # the subagents' model while one is set, and whenever the request named the field (ADR-1032)
+                    **({"subagent_model_id": body["subagent_model_id"]} if "subagent_model_id" in body else {}),
                 },
             ),
         )

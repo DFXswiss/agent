@@ -64,11 +64,18 @@
                   "type": "null"
                 }
               ],
-              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the task's, else the owner's default, null when none of them names one"
+              "description": "the model the child runs: once the order bound the child (an order with an access, ADR-791, ADR-818 section 11) the model of its binding - the model the access was decided for (the registration's child_model, else the model of the task owner's setting for subagents (ADR-1032), else the task's, else the model of the binding it takes over from its parent, else the owner's default) when the catalog of the ordered kind allows it, else the default of that kind (the platform default for DFX access, null for a subscription or an API key); while the order bound nothing (no access) the model the registration named, else the subagent setting's, else the task's, else the owner's default, null when none of them names one"
             },
             "required": {
               "type": "boolean",
-              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's or the task's model, false for the owner's default, a preference"
+              "description": "the model is a required model: true for the model of the child's binding (also the owner's default or the parent's bound model, once the order bound the child to it), false when that binding names no model (model_id null); for a child the order bound nothing for (ADR-641 section 2) true for the registration's, the subagent setting's or the task's model, false for the owner's default, a preference"
+            },
+            "source": {
+              "type": "string",
+              "enum": [
+                "subagent_setting"
+              ],
+              "description": "ADR-1032: where the model came from when the request named none and the task owner's setting for subagents (settings.subagent_model_id) named it - a required model, before the task's model and the owner's default. Absent for every other model. The runner fails the subagent.request of such a child that no model access serves with a sentence that names the setting"
             }
           },
           "required": [
