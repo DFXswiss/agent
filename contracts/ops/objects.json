@@ -6824,6 +6824,151 @@
       "additionalProperties": false,
       "description": "test.run as the operation.result event stores it (owner decision of 2026-12-12): the run's outcome without the output's tail, which only the session got"
     },
+    "stored_params_host_applescript": {
+      "type": "object",
+      "description": "host.applescript as the operation.params event stores it (owner decision of 2026-12-12, ADR-904 stage S4b): the size and SHA-256 of the script instead of it; the laptop bridge gets the whole parameters sealed by the session's device through the hub's memory",
+      "properties": {
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the script is stopped after this many seconds (default 60)",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "script_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "script_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "script_bytes",
+        "script_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "stored_params_host_browser_type": {
+      "type": "object",
+      "description": "host.browser.type as the operation.params event stores it (owner decision of 2026-12-12, ADR-904 stage S4b): the size and SHA-256 of the typed text instead of it",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "a ref of the last snapshot (e12) or a CSS selector",
+          "pattern": "^[^\u0000-\u001f]{1,256}$",
+          "maxLength": 256
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "replace the element's content (default true)"
+        },
+        "submit": {
+          "type": "boolean",
+          "description": "press Enter afterwards (default false)"
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "text_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "text_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "target",
+        "text_bytes",
+        "text_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "stored_params_host_browser_evaluate": {
+      "type": "object",
+      "description": "host.browser.evaluate as the operation.params event stores it (owner decision of 2026-12-12, ADR-904 stage S4b): the size and SHA-256 of the expression instead of it",
+      "properties": {
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "expression_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "expression_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "expression_bytes",
+        "expression_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_host_browser": {
+      "type": "object",
+      "description": "host.browser.* as the operation.result event stores it (owner decision of 2026-12-12, ADR-904 stage S4b): the page's address, title and flags, the SHA-256 of the snapshot, the evaluated value and the picture the session got instead of them",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "snapshot_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "value_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "image_format": {
+          "type": "string",
+          "enum": [
+            "png",
+            "jpeg"
+          ]
+        },
+        "image_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "ok",
+        "url",
+        "title",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
     "stored_result": {
       "description": "the result as the operation.result event stores it (owner decision of 2026-12-12, 03-api.md section 10 'Stored forms'): the stored form of a type whose result carries content, else the result itself; events written before 2026-12-12 carry the whole result and stay as they are (E-66)",
       "anyOf": [
@@ -6844,6 +6989,9 @@
         },
         {
           "$ref": "#/$defs/stored_result_test_run"
+        },
+        {
+          "$ref": "#/$defs/stored_result_host_browser"
         },
         {
           "$ref": "#/$defs/result"

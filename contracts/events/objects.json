@@ -2992,7 +2992,15 @@
               "const": "host.applescript"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_host_applescript"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_applescript"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_applescript"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -3088,7 +3096,15 @@
               "const": "host.browser.type"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_host_browser_type"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_browser_type"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_browser_type"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -3112,7 +3128,15 @@
               "const": "host.browser.evaluate"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_host_browser_evaluate"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_browser_evaluate"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_browser_evaluate"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
