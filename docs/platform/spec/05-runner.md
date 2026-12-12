@@ -1372,9 +1372,13 @@ conversation's own files below `home/.claude` (`projects/<cwd key>/<id>.jsonl`, 
 `todos/<id>*`; every `.jsonl` cut after its last line feed; never Claude Code's `file-history/<id>/`, ADR-072 addendum
 2026-12-08, which the runner also leaves out of an older guest's archive) and the workspace, as root with
 `O_NOFOLLOW` and only files of the session user; it never exports settings, `.claude.json`, commands, agents, skills
-or credentials. The workspace keeps execute bits (`0755`/`0644`), empty directories and links whose target stays
-inside it; protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`, ...), links leaving it, devices, foreign
-and unreadable files are left out and counted (`context.json` `workspace_omitted`). A staged context lives in
+or credentials. A checkpoint holds no picture (owner decision of 2026-12-12, ADR-072 addendum 2026-12-12): every
+picture in a conversation line is replaced by the text `[image not stored: the hub stores no pictures]` with the JSON
+kept valid, and the screenshot directories `.browser/screenshots` and `.workvm/screenshots` and picture files in
+`.browser/downloads` are left out of the workspace and counted. The workspace keeps execute bits (`0755`/`0644`),
+empty directories and links whose target stays inside it; protected names (`.git`, `.claude`, `CLAUDE.md`,
+`AGENTS.md`, ...), links leaving it, devices, foreign and unreadable files are left out and counted (`context.json`
+`workspace_omitted`). A staged context lives in
 `/srv/sessions/.contexts/<id>` (root 0700, hidden from sessions by `TemporaryFileSystem=/srv/sessions`, removed
 after 6 h unused); the stage accepts only the files of the conversation named in `context.json`, does not parse
 transcript lines (integrity comes from the runner's AEAD, digest and signed manifest), and already replaces the old
