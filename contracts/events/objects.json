@@ -1025,7 +1025,7 @@
         },
         "mine": {
           "type": "boolean",
-          "description": "only the tasks of the person who applies the view"
+          "description": "only the tasks of the person who applies the view (\"My tasks\"): the tasks that person created or is assigned to, as the hub filters them with mine=1 (contracts/changes/MY-TASKS.md; before it: the tasks that person owns, filtered by the client)"
         },
         "search": {
           "type": "string",

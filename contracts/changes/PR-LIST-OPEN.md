@@ -70,7 +70,7 @@ Owner addition of 2026-12-12: enter a pull request, get the responsible task (nu
   link, else of a person's link - among several links the oldest; the others follow. Both read every place: the web
   client names at most 200 per request and reads on, as the tool does. The responsible person is the
   task's assignee, else the first signed author of `opened` that is a person or an agent account (a device's title is
-  skipped), an agent account resolved to its person through the verified log, as "only mine" does. When none resolves
+  skipped), an agent account resolved to its person through the verified log. When none resolves
   the answer names why (`older_hub`, `assignee_unresolved`, `opener_unresolved`, `task_unread`) and asks to report it;
   it never shows an unknown person. No linked task is said explicitly. Only workgroups the user reads are named; the
   hub answers no other. No device and no GitHub request.

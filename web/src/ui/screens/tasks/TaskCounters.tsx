@@ -3,7 +3,7 @@
 // organizations under the hub filters of the list (`core/tasks/counts.ts`; over several shown organizations counted by
 // the hub, HOME-TOTALS). A click on a counter sets that filter, a
 // click on the chosen one clears it. They load again when a filter changes, when a row of the shown workgroups appears
-// or changes its state, status or urgency (a live row frame), when an attention record changes (a task's situation),
+// or changes its state, status, urgency or person (a live row frame), when an attention record changes (a task's situation),
 // and after a reconnect (KOR-11). A failed read shows the failure, never the figures of an earlier read.
 import { useEffect, useMemo, useState } from 'react';
 import { formatNumber } from '../../../core/i18n';
@@ -101,6 +101,12 @@ const BUTTON =
   'aria-pressed:bg-blue-50 aria-pressed:font-semibold border-gray-300';
 
 export interface TaskCountersProps {
+  /**
+   * Which counters this place shows (default `all`: the total and the three groups). While "My tasks" is on, the
+   * dashboard shows the counters per status right below its switch (`status`: that group alone) and the others in the
+   * closed card (`others`: the total, the situations and the urgency) - every counter once on the page.
+   */
+  readonly part?: 'all' | 'status' | 'others';
   readonly loaded: Loaded;
   /** The chosen situation (field `overview`), status and urgency ("" = any). */
   readonly overview: string;
@@ -117,6 +123,7 @@ export interface TaskCountersProps {
 }
 
 export function TaskCounters({
+  part = 'all',
   loaded,
   overview,
   overviewEnabled = true,
@@ -160,16 +167,24 @@ export function TaskCounters({
       ))}
     </div>
   );
+  const others = part !== 'status';
   return (
-    <section className="flex flex-col gap-2" aria-busy={counts === null && !failed} data-testid="dashboard.counts">
-      <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
-        {t('tasks.dashboard.total', { count: count(counts?.total) })}
-      </p>
+    <section
+      className="flex flex-col gap-2"
+      aria-busy={counts === null && !failed}
+      data-testid={others ? 'dashboard.counts' : 'dashboard.counts.own'}
+    >
+      {others && (
+        <p className="text-sm text-gray-700" data-testid="dashboard.counts.total" data-count={counts?.total ?? ''}>
+          {t('tasks.dashboard.total', { count: count(counts?.total) })}
+        </p>
+      )}
       {/* the start page's tiles of the open tasks first (the situations, HOT-53) */}
-      {group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
-      {group('status', STATUSES, status, counts?.byStatus, onStatus)}
-      {group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
-      {failed && (
+      {others && group('overview', OVERVIEWS, overview, counts?.byOverview, onOverview, overviewEnabled)}
+      {part !== 'others' && group('status', STATUSES, status, counts?.byStatus, onStatus)}
+      {others && group('urgency', URGENCIES, urgency, counts?.byUrgency, onUrgency)}
+      {/* the failure is said once: by the counters in view (the closed card's part stands beside the status part) */}
+      {failed && part !== 'others' && (
         <p role="alert" className="text-sm text-red-800" data-testid="dashboard.counts.error">
           {t('tasks.dashboard.counts-failed')}
         </p>
