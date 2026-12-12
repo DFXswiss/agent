@@ -400,7 +400,7 @@ def test_pair_session_options_and_session_mode(orch: Tool, hub: HubFake, tool: T
 )
 def test_commands_without_sense_in_a_session_are_refused(orch: Tool, argv: list[str]) -> None:
     code, document = orch.run(*argv)
-    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": NEXT["not_in_session"]})
+    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
 
 
 ORCHESTRATION = [
@@ -437,8 +437,6 @@ def test_the_orchestration_commands_are_allowed_in_a_session(argv: list[str]) ->
 @pytest.mark.parametrize(
     "argv",
     [
-        ["org", "list"],
-        ["wg", "list"],
         ["member", "list", "--org", "o"],
         ["device", "list"],
         ["whiteboard", "show", "--wg", "w"],
@@ -483,6 +481,74 @@ def test_the_mcp_run_tool_refuses_pairing_in_a_session(orch: Tool) -> None:
         assert document["error"] == "not_in_session"
     assert connector.tool_run({"args": ["guide"]}, orch.env)["ok"] is True
     assert connector.tool_run({"args": ["mcp"]}, orch.env)["error"] == "invalid_argument"
+
+
+# --- where a task belongs: the user's organizations and workgroups (owner's requirement of 2026-12-12) ----------------
+
+ACROSS_ORGS = [["org", "list"], ["wg", "list", "--org", "o"], ["task", "list", "--org", "o"]]
+STILL_REFUSED = [
+    ["org", "create", "--name", "x"],
+    ["wg", "create", "--org", "o", "--name", "x"],
+    ["member", "list", "--org", "o"],
+    ["api", "GET", "/v1/me"],
+]
+
+
+@pytest.mark.parametrize("argv", ACROSS_ORGS, ids=" ".join)
+def test_the_orchestrator_reads_the_organizations_and_workgroups_of_its_user(orch: Tool, argv: list[str]) -> None:
+    """ADR-320 section 3 as amended: the orchestrator acts across the organizations its user may act in, so it reads
+    them and their workgroups and lists their tasks (`task list --org`)."""
+    assert relay.refused_in_session(argv) is False
+    assert connector.tool_run({"args": argv}, orch.env).get("error") != "not_in_session"
+
+
+@pytest.mark.parametrize("argv", STILL_REFUSED, ids=" ".join)
+def test_no_other_organization_workgroup_or_member_command_in_a_session(orch: Tool, argv: list[str]) -> None:
+    assert relay.refused_in_session(argv) is True
+    code, document = orch.run(*argv)
+    assert (code, document) == (1, {"ok": False, "error": "not_in_session", "next": relay.not_in_session_next()})
+    assert connector.tool_run({"args": argv}, orch.env)["error"] == "not_in_session"
+
+
+def test_the_refusal_names_every_command_allowed_in_a_session(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The `next` of `not_in_session` is read from `relay.SESSION_ALLOWED` and `relay.PATH_OPTIONS`: a command another
+    change adds to the table is named at once, without a second list to keep in step."""
+    text = str(PlatformError("not_in_session").to_json()["next"])
+    assert text == relay.not_in_session_next()
+    assert text.startswith(NEXT["not_in_session"])
+    assert all(" ".join(allowed) in text for allowed in relay.SESSION_ALLOWED)
+    assert all(f"`{option}`" in text for option in relay.PATH_OPTIONS)
+    assert "task list --org" in text
+    monkeypatch.setattr(relay, "SESSION_ALLOWED", (*relay.SESSION_ALLOWED, ("telegram", "ask")))
+    monkeypatch.setattr(relay, "PATH_OPTIONS", (*relay.PATH_OPTIONS, "--into"))
+    widened = str(PlatformError("not_in_session").to_json()["next"])
+    assert "telegram ask" in widened
+    assert "`--into`" in widened
+
+
+def test_the_orchestrator_lists_the_tasks_of_another_organization_of_its_user(
+    orch: Tool, tool: Tool, hub: HubFake, account: User, relay_fake: RelayFake
+) -> None:
+    """The session's orchestrator, paired to the user through the relay, reads another organization of its user than
+    the private one its task lives in: the organization, its workgroups and a task of it - only reads go to the hub."""
+    other = hub.create_org(account, private=False, name="DFX", display_name="Ada")
+    listed = {row["org_id"]: row for row in tool.run("org", "list")[1]["orgs"]}
+    wg = listed[other]["default_wg"]
+    code, created = tool.run("task", "create", "--wg", wg, "--text", "Look at the payment logs")
+    assert code == 0, created
+    assert handover(orch, approve(hub, account, start(orch, hub)))[0] == 0
+    before = len(relay_fake.lines)
+
+    code, orgs = orch.run("org", "list")
+    assert code == 0, orgs
+    assert {row["org_id"] for row in orgs["orgs"]} == set(listed)
+    code, workgroups = orch.run("wg", "list", "--org", other)
+    assert code == 0, workgroups
+    assert [row["wg_id"] for row in workgroups["workgroups"]] == [wg]
+    code, found = orch.run("task", "list", "--org", other)
+    assert code == 0, found
+    assert created["task_id"] in json.dumps(found)
+    assert {line["args"]["method"] for line in relay_fake.lines[before:]} == {"GET"}
 
 
 # --- the relay transport --------------------------------------------------------------------------------------
