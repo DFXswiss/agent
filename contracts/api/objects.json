@@ -448,6 +448,17 @@
           "type": "integer",
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
+        },
+        "monitor_state": {
+          "type": "string",
+          "enum": [
+            "running",
+            "degraded",
+            "stale",
+            "paused",
+            "off"
+          ],
+          "description": "the state of the task's monitor as GET /v1/tasks/{task}/monitor names it (ADR-940 section 8): the record's state while the mode monitor is on and the task open (running while no record is written yet), off for a monitor whose mode is off or whose task is closed (closing the task ends the monitor); absent for a task that never had the mode and from an older hub"
         }
       },
       "required": [

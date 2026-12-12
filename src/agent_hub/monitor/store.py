@@ -8,7 +8,9 @@
 - **States**: `running`, `degraded` (reason `error` or `timeout`), `stale` and `paused` (reason `person`, `wake_cap`
   or `cost_cap`). Every change goes through `set_state`, which audits `monitor.state` with the state it replaced and
   writes at most one notice (`monitor.alert`) for the task's owner: `degraded`, `stale`, `wake_cap`, `cost_cap`, and
-  `recovered` when a successful run ends `degraded` or `stale`. A person's pause and resume send none. A person's
+  `recovered` when a successful run ends `degraded` or `stale`; the writer that changed the state (the person route,
+  the run report, the sweep) also publishes the `task` frame built in its transaction (`changed_frame`), so the task
+  row's `monitor_state` follows. A person's pause and resume send no notice. A person's
   pause replaces a pause of a cap (reason `person`), so the new UTC day does not resume it; a person's resume ends
   every pause, starts the wake cap's window afresh (`cap_since`), which also makes the next run due at once
   (`rules.due`; `last_started_at` stays the true start of the last run) and, when the cost of the day reached the
@@ -60,6 +62,7 @@ from agent_hub.modes import store as modes
 from agent_hub.monitor import rules
 from agent_hub.notifications.rules import Notification, _write
 from agent_hub.orgs import rights
+from agent_hub.sessions import rows as task_rows
 from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, lock_task
 
 Connection = psycopg.Connection[Any]
@@ -151,27 +154,26 @@ def virtual(task: TaskRow, now: datetime) -> Monitor:
     )
 
 
-def ensure(connection: Connection, task: TaskRow, now: datetime) -> Monitor | None:
-    """The task's monitor row, written with the defaults while the mode is on and none exists (module docstring);
-    None for a task that never had the mode on."""
-    if modes.is_on(connection, task.id, MODE):
-        connection.execute(
-            "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
-            " daily_cost_cap_micro_usd, state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', %s, %s, %s,"
-            " %s, %s, %s) ON CONFLICT (task_id) DO NOTHING",
-            (
-                task.id,
-                task.org_id,
-                task.wg_id,
-                rules.DEFAULT_INTERVAL_S,
-                rules.DEFAULT_WAKES_PER_HOUR,
-                rules.DEFAULT_COST_CAP_MICRO_USD,
-                now,
-                now,
-                now,
-            ),
-        )
-    return load(connection, task.id, lock=True)
+def ensure(connection: Connection, task: TaskRow, now: datetime) -> Monitor:
+    """The task's monitor row, locked, written with the defaults when none exists (module docstring); the caller checked
+    that the monitor may run (`active`), so a monitor that may not run never gets a record by a write."""
+    connection.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+        " daily_cost_cap_micro_usd, state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', %s, %s, %s,"
+        " %s, %s, %s) ON CONFLICT (task_id) DO NOTHING",
+        (
+            task.id,
+            task.org_id,
+            task.wg_id,
+            rules.DEFAULT_INTERVAL_S,
+            rules.DEFAULT_WAKES_PER_HOUR,
+            rules.DEFAULT_COST_CAP_MICRO_USD,
+            now,
+            now,
+            now,
+        ),
+    )
+    return cast(Monitor, load(connection, task.id, lock=True))
 
 
 def _time(value: datetime | None) -> str | None:
@@ -310,6 +312,15 @@ def set_state(
     return cast(Monitor, load(connection, task.id)), notices
 
 
+def changed_frame(connection: Connection, task: TaskRow, before: str) -> dict[str, Any] | None:
+    """The `task` frame (`rows.task_json`, with its `monitor_state`) when the state of the task's monitor is no longer
+    `before`, else None: every change of the state (`set_state`) is published with the task row, so the task list's
+    chip follows it. The caller's monitor exists."""
+    if cast(Monitor, load(connection, task.id)).state == before:
+        return None
+    return cast(dict[str, Any], task_rows.task_json(connection, task.id))
+
+
 def _event(before: Monitor, state: str, reason: str | None) -> str | None:
     if state in (DEGRADED, STALE):
         return state
@@ -370,7 +381,9 @@ def live_main_session(connection: Connection, task_id: UUID) -> tuple[UUID, UUID
     return None if found is None else (cast(UUID, found[0]), cast(UUID, found[1]))
 
 
-def _active(connection: Connection, task: TaskRow) -> bool:
+def active(connection: Connection, task: TaskRow) -> bool:
+    """The monitor may run: its mode on and its task not closed (`ACTIVE`; the API names any other monitor `off`, as
+    `agent_hub.sessions.rows.MONITOR_STATE` does)."""
     return task.state != "closed" and modes.is_on(connection, task.id, MODE)
 
 
@@ -410,10 +423,12 @@ def end_orphans(connection: Connection, now: datetime) -> int:
 
 @dataclass
 class Swept:
-    """What one sweep of a monitor changed: the notices to publish and the devices to tell (`reconcile`)."""
+    """What one sweep of a monitor changed: the notices to publish, the devices to tell (`reconcile`) and the `task`
+    frame of a changed state (`changed_frame`)."""
 
     notices: list[Notification]
     devices: list[UUID]
+    frame: dict[str, Any] | None = None
 
 
 def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
@@ -422,7 +437,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     swept = Swept([], [])
     task = lock_task(connection, task_id)
     monitor = load(connection, task_id, lock=True)
-    if task is None or monitor is None or not _active(connection, task):
+    if task is None or monitor is None or not active(connection, task):
         return swept
     swept.notices += _cost(connection, task, monitor, now)
     wake, notices = _lose_overdue(connection, task, now)
@@ -433,6 +448,7 @@ def sweep(connection: Connection, task_id: UUID, now: datetime) -> Swept:
     ordered = _order_due(connection, task, now)
     if ordered is not None:
         swept.devices.append(ordered)
+    swept.frame = changed_frame(connection, task, monitor.state)
     return swept
 
 
@@ -614,7 +630,7 @@ def report(
     connection.execute(
         "UPDATE hub.monitor SET last_reported_at = %s, updated_at = %s WHERE task_id = %s", (now, now, task.id)
     )
-    if not _active(connection, task):
+    if not active(connection, task):
         return None, []
     if not ok:
         failure = _Failure(run_id=run_id, reason=body.outcome, code=body.error_code, reported=True)

@@ -61,5 +61,11 @@
   "text.support.access": "{subject} of DFX support opened workgroup “{wg}” in “{org}” for the first time",
   "text.support.people.joined": "A person joined DFX support: it can read the released workgroups of “{org}”",
   "text.support.people.left": "A person left DFX support: the released workgroups of “{org}” get new keys",
-  "text.support.people.unknown": "The people of DFX support changed"
+  "text.support.people.unknown": "The people of DFX support changed",
+  "text.monitor.degraded": "The monitor of task “{task}” is degraded: its check failed",
+  "text.monitor.stale": "The monitor of task “{task}” has reported no run for a while",
+  "text.monitor.wake_cap": "The monitor of task “{task}” was paused: too many wake-ups within one hour",
+  "text.monitor.cost_cap": "The monitor of task “{task}” was paused: the daily cost cap is reached",
+  "text.monitor.recovered": "The monitor of task “{task}” runs again",
+  "text.monitor.unknown": "The monitor of task “{task}” reports"
 }

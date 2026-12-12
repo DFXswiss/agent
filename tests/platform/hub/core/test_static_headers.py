@@ -182,8 +182,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # "Who started whom" (ADR-715); "Organization skills" (ADR-433 section 6); and the sub-pages of the calm pages
     # (ADR-796): the full list of the people (ADR-103 section 7), the full list and one subscription of "Who used how
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
-    # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e)
-    assert len(SPA_ROUTES) == 50
+    # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e); the page
+    # "Monitors" and its full list (ADR-940, 06-web.md section 5.1d)
+    assert len(SPA_ROUTES) == 52
+    assert {"/monitors", "/monitors/all"} <= set(SPA_ROUTES)
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES

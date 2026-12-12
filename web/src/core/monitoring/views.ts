@@ -62,8 +62,19 @@ export const VIEW_PATTERNS = {
   recover: ['/recover'],
   connect: ['/connect'],
   // the support area of DFX support persons (ADR-096) is reported as `other`: a view type of its own would need the hub;
-  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task
-  other: ['/', '*', '/support', '/support/:org/:wg', '/support/:org/:wg/:task', '/orchestrator', '/app'],
+  // so is the menu entry "Orchestrator" (ADR-320), a passage that opens the hosted orchestrator's task, and so is the page
+  // "Monitors" (ADR-940 P4) until the hub knows a view type for it
+  other: [
+    '/',
+    '*',
+    '/support',
+    '/support/:org/:wg',
+    '/support/:org/:wg/:task',
+    '/orchestrator',
+    '/app',
+    '/monitors',
+    '/monitors/all',
+  ],
 } as const satisfies Record<string, readonly string[]>;
 
 export type ViewName = keyof typeof VIEW_PATTERNS;

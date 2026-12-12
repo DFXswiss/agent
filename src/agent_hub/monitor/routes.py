@@ -4,14 +4,15 @@
 |---|---|
 | `GET /v1/tasks/{task}/monitor` | `task:read`: the task's monitor (`404` for a task that never had the mode) |
 | `PUT /v1/tasks/{task}/monitor` | `wg:write`: pause, resume, interval, bounds (`409 conflict` `monitor_off`) |
-| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, `truncated` when cut |
+| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, with their figures |
 | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg`: the report of a run ordered for the device |
 | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg`: the wake was delivered to the session |
 
 A person's read writes nothing: a task whose mode is on and that has no row yet is shown with the defaults
-(`store.virtual`). A person's write takes the row (`store.ensure`). Every change is audited (`monitor.update`,
-`monitor.state`, `monitor.wake`) and the notices it wrote go to the owner's browsers and installed apps after the
-commit; a write that ordered something tells the devices concerned (`reconcile {}`).
+(`store.virtual`). A person's write takes the row (`store.ensure`) only while the monitor may run (`store.active`:
+the mode on, the task not closed); otherwise it is `409 conflict` `monitor_off` and writes nothing. Every change is
+audited (`monitor.update`, `monitor.state`, `monitor.wake`) and the notices it wrote go to the owner's browsers and
+installed apps after the commit; a write that ordered something tells the devices concerned (`reconcile {}`).
 """
 
 from __future__ import annotations
@@ -36,6 +37,7 @@ from agent_hub.modes import store as modes
 from agent_hub.monitor import rules, store
 from agent_hub.notifications.rules import Notification, publish_rows
 from agent_hub.orgs import rights
+from agent_hub.sessions import rows as task_rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
 from agent_hub.tasks.links import readable_task
@@ -131,12 +133,21 @@ async def _announce(context: HubContext, notices: list[Notification], effects: E
         await asyncio.to_thread(publish_rows, notices, context.pool)
 
 
+def _frame(effects: Effects, frame: dict[str, Any] | None) -> None:
+    """The `task` frame of a changed monitor state (`store.changed_frame`) to the browsers of the org, after the
+    commit."""
+    if frame is not None:
+        effects.org_frame(frame["org_id"], "task", frame)
+
+
 def read(connection: Any, task: TaskRow, now: datetime) -> dict[str, Any]:
-    """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode."""
-    on = modes.is_on(connection, task.id, store.MODE)
+    """The task's monitor in the API form (module docstring); `404 not_found` for a task that never had the mode. Its
+    state is `off` unless it may run (`store.active`: the mode on, the task not closed - the rule of
+    `agent_hub.sessions.rows.MONITOR_STATE`)."""
     monitor = store.load(connection, task.id)
-    if monitor is None and not on:
+    if monitor is None and not modes.is_on(connection, task.id, store.MODE):
         raise HubError("not_found")
+    on = store.active(connection, task)
     return store.as_json(connection, monitor or store.virtual(task, now), on=on, now=now)
 
 
@@ -165,11 +176,13 @@ async def put_task_monitor(
 
     def work(connection: Any) -> tuple[dict[str, Any], list[Notification], Effects]:
         row = task_for_write(connection, user, task_id)
+        # a monitor that may not run (the mode off, the task closed) takes no change and no record
+        if not store.active(connection, row):
+            raise HubError("conflict", detail={"reason": store.MONITOR_OFF})
         monitor = store.ensure(connection, row, now)
-        if monitor is None or not modes.is_on(connection, task_id, store.MODE):
-            raise HubError("conflict", detail={"reason": "monitor_off"})
         _monitor, notices = store.update(connection, row, monitor, changes, user=user, now=now)
         effects = Effects()
+        _frame(effects, store.changed_frame(connection, row, monitor.state))
         for device in modes.devices_of(connection, task_id):
             effects.hint(device, "reconcile", {})
         return read(connection, row, now), notices, effects
@@ -179,27 +192,48 @@ async def put_task_monitor(
     return {"monitor": record}
 
 
+MONITORS = f"hub.task t {task_rows.monitor_joins('t.id')} WHERE (mo.task_id IS NOT NULL OR tm.task_id IS NOT NULL)"
+"""The tasks that have a monitor: a record, or the mode on without a record yet (`store.virtual`) - the tasks whose row
+names a `monitor_state` (`agent_hub.sessions.rows.MONITOR_STATE`, the one derivation of the state)."""
+LISTED_FROM = f"{MONITORS} AND t.wg_id = ANY(%s)"
+"""The monitors of the tasks of the workgroups given as the parameter."""
+LISTED_ORDER = "coalesce(mo.updated_at, tm.changed_at) DESC, t.id DESC"
+"""The newest change first: a record's last change, else the time the mode was switched on."""
+
+
+def listed(connection: Any, user: UUID, now: datetime) -> dict[str, Any]:
+    """The answer of `GET /v1/monitors`: the newest `LIST_MAX` monitors of the tasks the user reads, the `total` of
+    those monitors, their number per state (`by_state`, the state of the task row's `monitor_state`) and `truncated`
+    when the list leaves some out - all from the database at request time, with one readability rule for the items and
+    the figures (`task:read` on the task's workgroup, asked once per workgroup). A task with the mode on and no record
+    yet is listed with the defaults (`read`, `store.virtual`). The caller reads it in one `REPEATABLE READ` transaction,
+    so the figures and the items come from one snapshot."""
+    wgs = connection.execute(f"SELECT DISTINCT t.wg_id FROM {MONITORS} ORDER BY t.wg_id").fetchall()
+    readable = [wg for (wg,) in wgs if rights.can(connection, user, rights.TASK_READ, wg_id=wg)]
+    by_state = dict.fromkeys((store.RUNNING, store.DEGRADED, store.STALE, store.PAUSED, store.OFF), 0)
+    for state, count in connection.execute(
+        f"SELECT {task_rows.MONITOR_STATE}, count(*) FROM {LISTED_FROM} GROUP BY 1", (readable,)
+    ).fetchall():
+        by_state[state] += count
+    rows = connection.execute(
+        f"SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM {LISTED_FROM}"
+        f" ORDER BY {LISTED_ORDER} LIMIT %s",
+        (readable, LIST_MAX),
+    ).fetchall()
+    monitors = [read(connection, TaskRow(*found), now) for found in rows]
+    total = sum(by_state.values())
+    return {"monitors": monitors, "total": total, "by_state": by_state, "truncated": total > len(monitors)}
+
+
 @router.get("/v1/monitors", auth="browser", right="user", read_resource="monitors")
 async def list_monitors(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
     user, now = cast(UUID, principal.principal_id), context.clock()
 
     def run() -> dict[str, Any]:
-        with context.pool.connection() as connection:
-            rows = connection.execute(
-                "SELECT t.id, t.org_id, t.wg_id, t.owner_id, t.state, t.state_reason FROM hub.monitor m JOIN hub.task t"
-                " ON t.id = m.task_id ORDER BY m.updated_at DESC, m.task_id DESC"
-            ).fetchall()
-            listed: list[dict[str, Any]] = []
-            truncated = False
-            for found in rows:
-                task = TaskRow(*found)
-                if not rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
-                    continue
-                if len(listed) == LIST_MAX:
-                    truncated = True  # one more readable monitor than the list returns: the answer says it was cut
-                    break
-                listed.append(read(connection, task, now))
-            return {"monitors": listed, "truncated": truncated}
+        # one snapshot: the figures and the items see the same commits, so they never disagree in one answer
+        with context.pool.connection() as connection, connection.transaction():
+            connection.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+            return listed(connection, user, now)
 
     return await asyncio.to_thread(run)
 
@@ -220,8 +254,11 @@ async def device_monitor_run(
 
     def work(connection: Any) -> tuple[UUID | None, list[Notification], Effects]:
         row = _device_task(connection, context, device, task_id)
+        before = store.load(connection, task_id)
         wake, notices = store.report(connection, row, device=device, run_id=run_id, body=report, now=now)
         effects = Effects()
+        # a run of the task exists (`report` refuses another), so its monitor record does too
+        _frame(effects, store.changed_frame(connection, row, cast(store.Monitor, before).state))
         serving = None if wake is None else store.wake_device(connection, task_id)
         if serving is not None:
             effects.hint(serving, "reconcile", {})

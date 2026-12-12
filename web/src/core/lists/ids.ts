@@ -58,6 +58,8 @@ export const LIST_IDS = [
   'subscriptions.shared',
   // the items of one collection of the agent vault (ADR-904 S1e; no fixed count)
   'settings.vault',
+  // the full list of the page "Monitors" (ADR-940 P4, at most 100)
+  'monitors',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

@@ -3309,7 +3309,9 @@
    "/properties/operations/maximum": "integer"
   },
   "contracts/api/monitors-list.response.json": {
-   "/properties/monitors/maxItems": "page"
+   "/$defs/count/maximum": "integer",
+   "/properties/monitors/maxItems": "page",
+   "/properties/total/maximum": "integer"
   },
   "contracts/api/task-monitor-put.request.json": {
    "/properties/daily_cost_cap_micro_usd/maximum": "setting",

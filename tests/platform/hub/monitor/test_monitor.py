@@ -13,13 +13,14 @@ import psycopg
 import pytest
 
 from agent_hub.crypto.encoding import format_time
-from agent_hub.monitor import jobs, rules, store
+from agent_hub.monitor import jobs, routes, rules, store
+from agent_hub.monitor.routes import LIST_MAX
 from agent_hub.notifications import view
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.kept import history
 from tests.platform.hub.operations.support import Ops
 from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import audit_rows
+from tests.platform.hub.tasks.support import audit_rows, frames
 
 
 def _digest(name: str) -> str:
@@ -185,9 +186,147 @@ def test_the_list_holds_the_monitors_the_user_reads(ops: Ops) -> None:
     listed = ops.scene.reader.browser.get("/v1/monitors")
     assert listed.status_code == 200, listed.text
     assert [item["task_id"] for item in listed.json()["monitors"]] == [other, task]
-    assert listed.json()["truncated"] is False
+    assert (listed.json()["total"], listed.json()["truncated"]) == (2, False)
     ops.desk.execute("UPDATE hub.monitor SET wg_id = wg_id")  # nothing to hide: the stranger reads no workgroup
-    assert ops.scene.stranger.browser.get("/v1/monitors").json() == {"monitors": [], "truncated": False}
+    assert ops.scene.stranger.browser.get("/v1/monitors").json() == {
+        "monitors": [],
+        "total": 0,
+        "by_state": {"running": 0, "degraded": 0, "stale": 0, "paused": 0, "off": 0},
+        "truncated": False,
+    }
+
+
+def _monitor_rows(ops: Ops, tasks: list[str], state: str) -> None:
+    """Monitor records of `tasks` in `state`, inserted as the volume data set inserts them (no mode row: unless the
+    task's mode is on, the hub names them `off`)."""
+    now = _now(ops)
+    with ops.hub.pool.connection() as connection, connection.transaction(), connection.cursor() as cursor:
+        cursor.executemany(
+            "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+            " daily_cost_cap_micro_usd, state_at, created_at, updated_at) SELECT id, org_id, wg_id, %s, 180, 6,"
+            " 10000000, %s, %s, %s FROM hub.task WHERE id = %s",
+            [(state, now, now, now, task) for task in tasks],
+        )
+
+
+def _second_wg(ops: Ops) -> str:
+    """A workgroup of the scene's organization that the writer writes and the reader cannot read."""
+    scene, wg = ops.scene, new_id()
+    scene.draft.add("wg_create", scene.admin, wg=wg, epoch=1)
+    scene.draft.add("grant", scene.admin, subject=scene.writer.id, wg=wg, access="write")
+    response = scene.draft.post(scene.admin, scene.draft.wraps(scene.admin, "wg", wg, 1, [scene.admin, scene.writer]))
+    assert response.status_code == 200, response.text
+    return str(wg)
+
+
+def test_the_list_counts_the_readable_monitors_per_state(ops: Ops) -> None:
+    paused, _session = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    off, _off = _on(ops)
+    _checked(ops, off)
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{off}/modes/monitor").status_code == 200
+    stale, _stale = _on(ops)
+    _checked(ops, stale)
+    ops.desk.execute("UPDATE hub.monitor SET state = 'stale' WHERE task_id = %s", stale)
+    hidden = ops.scene.new_task(_second_wg(ops))
+    _monitor_rows(ops, [hidden], "stale")
+    read = ops.scene.reader.browser.get("/v1/monitors").json()
+    assert sorted(item["task_id"] for item in read["monitors"]) == sorted([paused, off, stale])
+    # the monitor of a task the reader cannot read is neither listed nor counted
+    assert (read["total"], read["truncated"]) == (3, False)
+    assert read["by_state"] == {"running": 0, "degraded": 0, "stale": 1, "paused": 1, "off": 1}
+    written = ops.scene.writer.browser.get("/v1/monitors").json()
+    assert sorted(item["task_id"] for item in written["monitors"]) == sorted([paused, off, stale, hidden])
+    # its mode is off: `off`, as the monitor route names it
+    assert (written["total"], written["by_state"]["stale"], written["by_state"]["off"]) == (4, 1, 2)
+
+
+def test_the_task_row_names_the_state_of_its_monitor(ops: Ops) -> None:
+    plain, _plain = ops.session()
+    virtual, _virtual = _on(ops)
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    off, _off = _on(ops)
+    _checked(ops, off)
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{off}/modes/monitor").status_code == 200
+    response = ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/tasks")
+    assert response.status_code == 200, response.text
+    rows = {row["task_id"]: row for row in response.json()["tasks"]}
+    states = {task: row.get("monitor_state") for task, row in rows.items()}
+    # as the monitor route names it: the defaults while no record is written, `off` once the mode is off
+    assert {task: states[task] for task in (plain, virtual, paused, off)} == {
+        plain: None,
+        virtual: "running",
+        paused: "paused",
+        off: "off",
+    }
+    assert "monitor_state" not in rows[plain]  # a task that never had the mode has no field
+    for task in (virtual, paused, off):
+        assert states[task] == _monitor(ops, task, ops.scene.reader.browser).json()["monitor"]["state"]
+    assert ops.scene.reader.browser.get(f"/v1/tasks/{paused}").json()["task"]["monitor_state"] == "paused"
+
+
+def test_the_list_holds_a_monitor_without_a_record_as_the_task_rows_name_it(ops: Ops) -> None:
+    virtual, _virtual = _on(ops)  # the mode on, no record written yet
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    off, _off = _on(ops)
+    _checked(ops, off)
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{off}/modes/monitor").status_code == 200
+    plain, _plain = ops.session()
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor WHERE task_id = %s", virtual) == [(0,)]
+    body = ops.scene.reader.browser.get("/v1/monitors").json()
+    items = {item["task_id"]: item for item in body["monitors"]}
+    assert sorted(items) == sorted([virtual, paused, off])
+    # the defaults of a monitor without a record, as the task page shows them
+    assert items[virtual] == _monitor(ops, virtual, ops.scene.reader.browser).json()["monitor"]
+    assert (items[virtual]["state"], items[virtual]["check_version"]) == ("running", None)
+    assert body["by_state"] == {"running": 1, "degraded": 0, "stale": 0, "paused": 1, "off": 1}
+    # the figures and the items name the state the task rows name
+    rows = ops.scene.reader.browser.get(f"/v1/workgroups/{ops.scene.wg}/tasks").json()["tasks"]
+    named = {row["task_id"]: row.get("monitor_state") for row in rows}
+    assert {task: item["state"] for task, item in items.items()} == {task: named[task] for task in items}
+    assert named[plain] is None
+    counted = dict.fromkeys(body["by_state"], 0)
+    for state in named.values():
+        if state is not None:
+            counted[state] += 1
+    assert counted == body["by_state"]
+
+
+def test_the_figures_and_the_items_come_from_one_snapshot(ops: Ops, monkeypatch: pytest.MonkeyPatch) -> None:
+    first = ops.scene.new_task()
+    _monitor_rows(ops, [first], "stale")
+    late = ops.scene.new_task()
+    original = routes.listed
+    seen: list[str] = []
+
+    def racing(connection: Any, user: uuid.UUID, now: datetime) -> dict[str, Any]:
+        seen.append(connection.execute("SHOW transaction_isolation").fetchone()[0])
+        connection.execute("SELECT 1 FROM hub.monitor LIMIT 1").fetchall()  # the snapshot is taken here
+        _monitor_rows(ops, [late], "stale")  # committed by another connection after the snapshot
+        return original(connection, user, now)
+
+    monkeypatch.setattr(routes, "listed", racing)
+    body = ops.scene.reader.browser.get("/v1/monitors").json()
+    assert seen == ["repeatable read"]
+    # the monitor committed meanwhile is in neither the items nor the figures
+    assert ([item["task_id"] for item in body["monitors"]], body["total"], body["truncated"]) == ([first], 1, False)
+    assert body["by_state"]["off"] == 1
+    monkeypatch.undo()
+    assert ops.scene.reader.browser.get("/v1/monitors").json()["total"] == 2
+
+
+def test_the_list_says_when_it_is_cut(ops: Ops) -> None:
+    tasks = [ops.scene.new_task() for _ in range(LIST_MAX + 1)]
+    _monitor_rows(ops, tasks, "stale")
+    response = ops.scene.reader.browser.get("/v1/monitors")
+    assert response.status_code == 200, response.text
+    body = response.json()
+    assert (len(body["monitors"]), body["total"], body["truncated"]) == (LIST_MAX, LIST_MAX + 1, True)
+    # the mode of these tasks is off: the hub names them `off`, in the items and in the figures alike
+    assert body["by_state"] == {"running": 0, "degraded": 0, "stale": 0, "paused": 0, "off": LIST_MAX + 1}
+    assert {item["state"] for item in body["monitors"]} == {"off"}
 
 
 def _more_monitors(ops: Ops, task: str, count: int) -> None:
@@ -507,6 +646,100 @@ def test_a_monitor_without_success_goes_stale_once(ops: Ops) -> None:
     assert _report(ops, task, run).json() == {"wake_id": None}
     assert _state(ops, task) == ("running", None)
     assert _alerts(ops, task) == ["recovered", "stale"]
+
+
+def _monitor_frames(published: MemoryPublisher, task: str) -> list[str | None]:
+    """The `monitor_state` of every `task` frame of the task, in order."""
+    return [frame.get("monitor_state") for frame in frames(published, "task") if frame["task_id"] == task]
+
+
+def test_every_state_change_publishes_the_task_frame(ops: Ops, published: MemoryPublisher) -> None:
+    task, session = _on(ops)
+    _checked(ops, task)
+    [row] = ops.desk.rows("SELECT state_at FROM hub.monitor WHERE task_id = %s", task)
+    start = row[0]
+    published.clear()
+    # a person's pause and resume; a change of the settings alone changes no state and sends no frame
+    assert _put(ops, task, {"paused": True}).status_code == 200
+    assert _put(ops, task, {"interval_s": 120}).status_code == 200
+    assert _put(ops, task, {"paused": False}).status_code == 200
+    assert _monitor_frames(published, task) == ["paused", "running"]
+    # the sweep marks it stale; a sweep that changes nothing sends no frame
+    published.clear()
+    ops.desk.execute("UPDATE hub.session SET state = 'stopped' WHERE id = %s", session)
+    _sweep(ops, start + timedelta(seconds=10))
+    assert _monitor_frames(published, task) == []
+    _sweep(ops, start + timedelta(seconds=1200))
+    assert _monitor_frames(published, task) == ["stale"]
+    # a successful run recovers it; a failed one degrades it
+    ops.desk.execute("UPDATE hub.session SET state = 'idle' WHERE id = %s", session)
+    published.clear()
+    run = _run(ops, task, start + timedelta(seconds=1201))
+    assert _report(ops, task, run).json() == {"wake_id": None}
+    run = _run(ops, task, start + timedelta(seconds=1400))
+    assert _report(ops, task, run, outcome="error", error_code="x", state_sealed=None).status_code == 200
+    assert _monitor_frames(published, task) == ["running", "degraded"]
+    # the mode switched off: the frame of the mode change names `off`
+    published.clear()
+    assert ops.scene.writer.browser.delete(f"/v1/tasks/{task}/modes/monitor").status_code == 200
+    assert _monitor_frames(published, task) == ["off"]
+
+
+def test_closing_the_task_ends_the_monitor_and_reopening_gives_it_back(ops: Ops, published: MemoryPublisher) -> None:
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    virtual, _virtual = _on(ops)  # the mode on, no record yet
+    reader = ops.scene.reader.browser
+
+    def named(task: str) -> tuple[str | None, str, str | None]:
+        """The state of the task row, of the monitor route and of the list's item."""
+        rows = reader.get(f"/v1/workgroups/{ops.scene.wg}/tasks").json()["tasks"]
+        items = {item["task_id"]: item["state"] for item in reader.get("/v1/monitors").json()["monitors"]}
+        row = next(found for found in rows if found["task_id"] == task)
+        return row.get("monitor_state"), _monitor(ops, task, reader).json()["monitor"]["state"], items.get(task)
+
+    published.clear()
+    for task in (paused, virtual):
+        closed = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+        assert closed.json()["task"]["state"] == "closed"
+    # closing ends the monitor (ADR-940 sections 1 and 6): `off` everywhere, also without a record
+    assert named(paused) == ("off", "off", "off")
+    assert named(virtual) == ("off", "off", "off")
+    assert reader.get("/v1/monitors").json()["by_state"] == {
+        "running": 0,
+        "degraded": 0,
+        "stale": 0,
+        "paused": 0,
+        "off": 2,
+    }
+    assert _monitor_frames(published, paused)[-1] == "off"
+    # reopening gives the record's state again, and the defaults without one
+    for task in (paused, virtual):
+        reopened = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "todo"})
+        assert reopened.json()["task"]["state"] != "closed"
+    assert named(paused) == ("paused", "paused", "paused")
+    assert named(virtual) == ("running", "running", "running")
+    assert _monitor_frames(published, paused)[-1] == "paused"
+
+
+def test_a_closed_tasks_monitor_takes_no_change(ops: Ops) -> None:
+    virtual, _virtual = _on(ops)  # the mode on, no record yet
+    paused, _paused = _on(ops)
+    assert _put(ops, paused, {"paused": True}).status_code == 200
+    updates = len(audit_rows(ops.desk, "monitor.update"))
+    for task in (virtual, paused):
+        closed = ops.scene.writer.browser.put(f"/v1/tasks/{task}/fields", json={"status": "completed"})
+        assert closed.json()["task"]["state"] == "closed"
+        for body in ({"paused": True}, {"paused": False}, {"interval_s": 300}):
+            refused = _put(ops, task, body)
+            assert (refused.status_code, refused.json()["detail"]) == (409, {"reason": "monitor_off"})
+    # nothing written: no record for the task without one, the paused record as it was, no audit row
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor WHERE task_id = %s", virtual) == [(0,)]
+    assert _state(ops, paused) == ("paused", "person")
+    [interval] = ops.desk.rows("SELECT interval_s FROM hub.monitor WHERE task_id = %s", paused)
+    assert interval == (rules.DEFAULT_INTERVAL_S,)
+    assert len(audit_rows(ops.desk, "monitor.update")) == updates
+    assert audit_rows(ops.desk, "monitor.state")[-1][3]["state"] == "paused"
 
 
 def test_a_stale_monitor_that_fails_is_degraded(ops: Ops) -> None:
