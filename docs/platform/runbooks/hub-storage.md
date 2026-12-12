@@ -44,7 +44,7 @@ deployed, measure the growth and the free disk and size the data disk (section 6
 ```sh
 agent-hub storage-cleanup --kinds                  # every default phase (terminal)
 agent-hub storage-cleanup --phase terminal         # one phase (repeatable): terminal, browser
-agent-hub storage-cleanup --phase browser          # prepared, never in a default run: the browser's record (pictures until 2026-12-12)
+agent-hub storage-cleanup --phase browser          # never in a default run: the browser's record (done on production 2026-12-12)
 ```
 
 - Since E-66 the phases for checkpoints, receipts and samples and the option for the closed days are gone: the jobs move
@@ -54,8 +54,11 @@ agent-hub storage-cleanup --phase browser          # prepared, never in a defaul
 - `--phase browser` removes every stored `browser.action` event - the platform browser's record, with a JPEG of the
   page per action until 2026-12-12 and text only since (ADR-085 amendment: the hub stores no pictures) - through
   `hub.prune_browser`, accounted for in `event_pruned` like the terminal events. The hub cannot tell the sealed
-  entries apart, so the phase removes the text record too (rule E-66): run it only on the owner's decision about the
-  pictures stored before 2026-12-12. New actions keep arriving, without pictures.
+  entries apart, so the phase removes the text record too (rule E-66). Done on production: on 2026-12-12 it removed
+  all 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded.
+  New actions keep arriving, without pictures. Still stored: the pictures of the checks for humans in the `verify`
+  responses written before 2026-12-12 (sealed rows of `hub.device_response`, not cleaned, E-66) and the pictures
+  inside the session context checkpoints stored before that day (ADR-072 addendum).
 
 - Runs beside the live hub as its writer role; every terminal or browser batch is deleted in its own short
   transaction, with a pause of `--pause-ms` (default 50) after every batch of `--batch` (default 2000). Stop it at any

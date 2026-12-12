@@ -39,8 +39,9 @@ Events = list[tuple[UUID, int]]
 KIND = "session.terminal"
 BROWSER = "browser.action"
 """The platform browser's record (ADR-085), with a JPEG of the page per action before 2026-12-12 and text only since
-(the hub stores no pictures): prepared, removed only by the cleanup phase `browser`, which no default run includes (it
-would remove the text record too, rule E-66; the owner's decision is open)."""
+(the hub stores no pictures): removed only by the cleanup phase `browser`, which no default run includes (it removes
+the text record too, rule E-66); it ran on production on 2026-12-12 (19,155 events, 1.13 GB), for DEV and STG no run
+is recorded."""
 FUNCTIONS: Mapping[str, str] = MappingProxyType({KIND: "prune_terminal", BROWSER: "prune_browser"})
 """The kinds that may leave `hub.event` and the function of the schema `hub` that removes each (migration 0051)."""
 BATCH = 2000

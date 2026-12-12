@@ -321,8 +321,9 @@ def complete_lines(reader: _Reader) -> Iterator[bytes]:
 
 
 def picture_path(path: str) -> bool:
-    """A workspace path that holds a picture of the browser or the screen (``SCREENSHOT_DIRS``, ``PICTURE_DOWNLOADS``):
-    the hub stores no pictures (ADR-072 addendum 2026-12-12)."""
+    """A workspace path that holds a picture of the browser or the screen: anything below ``SCREENSHOT_DIRS``, or a file
+    below ``DOWNLOAD_DIR`` whose suffix is one of ``PICTURE_SUFFIXES``; the hub stores no pictures (ADR-072 addendum
+    2026-12-12)."""
     if any(path == top or path.startswith(f"{top}/") for top in SCREENSHOT_DIRS):
         return True
     return path.startswith(f"{DOWNLOAD_DIR}/") and posixpath.splitext(path)[1].casefold() in PICTURE_SUFFIXES

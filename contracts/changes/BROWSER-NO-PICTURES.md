@@ -43,9 +43,7 @@ for ever (rule E-66). Breaking for the removed field:
 - New route `POST /v1/device/requests/{id}/picture` (`api/device-request-picture.{request,response}.json`,
   `api/INDEX.json`, device addressed): a response envelope sealed to the requester with header `seq` = frame (1-100)
   and `final` false, only for a `claude.login` root; the hub relays it in the unlogged `hub.request_picture` (the newest
-  per request) and never stores it; the row goes with the next response after the picture's `verify`, with the
-  request's end, after 120 s without a read of the request by its requester (no longer watched) and after the
-  request's expiry.
+  per request) and never stores it.
 - `api/requests-get.response.json`: optional `picture {frame, envelope}` or null - the relayed picture while the
   request is active (fixtures `valid/with-picture.json`, `invalid/picture-without-envelope.json`).
 
@@ -70,9 +68,12 @@ none. The `verify` responses stored before this change keep their pictures as se
 
 ## Compatibility
 
-Events stored before this change keep their pictures as sealed bytes of `hub.event` (rule E-66: the hub does not
-delete; the cleanup phase `agent-hub storage-cleanup --phase browser` stays an operator's step that no default run
-takes). A reader of this release shows such an entry without its picture. A runner of this release with an older web
+On 2026-12-12 the cleanup phase `agent-hub storage-cleanup --phase browser` (an operator's step that no default run
+takes) removed all 19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is
+recorded, and there events stored before this change may still keep their pictures as sealed bytes of `hub.event`. A
+reader of this release shows such an entry without its picture. Still stored: the pictures of the checks for humans
+in the `verify` responses written before this change (sealed rows of `hub.device_response`, not cleaned, rule E-66)
+and the pictures inside the session context checkpoints stored before this change (ADR-072 addendum). A runner of this release with an older web
 client: the old client requires `image` and `image_omitted` and counts the new entries as invalid, so its record
 stays empty until it is reloaded with this release. An older runner keeps writing pictures until it is updated; the
 readers of this release show its entries without them.

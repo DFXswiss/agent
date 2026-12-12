@@ -204,8 +204,10 @@ switch: the rule applies everywhere at once. It replaces the following parts of 
 - **Consequences**: an action entry is now a few hundred bytes up to a few KiB instead of up to about 140 KiB; a
   browser session of 500 actions stores well under 1 MB at the hub. A screenshot the session asks for
   (`browser_screenshot`) goes into the session's workspace only, as before.
-- **Stored pictures**: the `browser.action` events written before this change keep their pictures as sealed bytes of
-  `hub.event`. Rule E-66 forbids the hub to delete informative data, and the hub cannot tell the picture from the text
-  of a sealed entry, so the prepared cleanup phase `agent-hub storage-cleanup --phase browser` (ADR-111) would remove
-  the text record as well; whether to run it is open for the owner. Readers of this release show such entries as
-  text, their picture fields dropped unread.
+- **Stored pictures**: on 2026-12-12 the cleanup phase `agent-hub storage-cleanup --phase browser` (ADR-111) removed
+  all 19,155 stored `browser.action` events (1.13 GB) from the production hub, the text record with the pictures (the
+  hub cannot tell the picture from the text of a sealed entry); for DEV and STG no run is recorded. Readers of this
+  release show any older entry that is still stored as text, its picture fields dropped unread. Still stored: the
+  pictures of the checks for humans in the `verify` responses written before this change, sealed rows of
+  `hub.device_response` (not cleaned, rule E-66; ADR-100 amendment of 2026-12-12), and the pictures inside the
+  session context checkpoints stored before this change (ADR-072 addendum).

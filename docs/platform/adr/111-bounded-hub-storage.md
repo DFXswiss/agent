@@ -109,15 +109,18 @@ pruned count make up its head and that the XORs match (`agent_hub.backup.restore
 missing unnoticed. The web treats a seq a pull does not return as an event it does not read
 (`web/src/core/net/sse.ts`), the runner's pull never asks for terminal output.
 
-Prepared, not decided: the pictures of the platform browser. Until 2026-12-12 a `browser.action` event carried the
-JPEG of the page after the action (ADR-085). Since the owner's decision of that day (ADR-085 amendment: the hub stores
-no pictures) the runner writes the entry as text only, so no new picture arrives. `hub.prune_browser` (migration 0051)
-removes such events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it;
-no default run includes that phase and no job calls it. The hub cannot tell a sealed entry with a picture from one
-without, so the phase removes every stored entry, the text record included; whether the pictures stored before the
-decision go that way is the owner's decision.
+The pictures of the platform browser. Until 2026-12-12 a `browser.action` event carried the JPEG of the page after
+the action (ADR-085). Since the owner's decision of that day (ADR-085 amendment: the hub stores no pictures) the
+runner writes the entry as text only, so no new picture arrives. `hub.prune_browser` (migration 0051) removes such
+events the same way and into the same account, and `agent-hub storage-cleanup --phase browser` runs it; no default run
+includes that phase and no job calls it. The hub cannot tell a sealed entry with a picture from one without, so the
+phase removes every stored entry, the text record included. Done on production: on 2026-12-12 the phase removed all
+19,155 stored `browser.action` events (1.13 GB) from the production hub; for DEV and STG no run is recorded. Still
+stored: the pictures of the checks for humans in the `verify` responses written before that day (sealed rows of
+`hub.device_response`, not cleaned, E-66; ADR-100 amendment of 2026-12-12) and the pictures inside the session
+context checkpoints stored before it (ADR-072 addendum).
 
-Under E-66 the removal of `session.terminal` events and the prepared removal of `browser.action` events are a recorded
+Under E-66 the removal of `session.terminal` events and the removal of `browser.action` events are a recorded
 exception, not changed by section 7: E-46 orders the deletion of recordings, E-66 forbids the hub to delete. The owner
 decides between the two ([KONZEPT, Offene Abweichungen](../KONZEPT.md#d-offen)); until then both phases stay as
 described here.
@@ -359,7 +362,8 @@ the tables were small after the cleanup) would avoid the pause; it stays out for
 `storage-cleanup` is needed for this change.
 
 **Not changed here.** `hub.event` (14 GB): which kinds fill its 6.6 GB of TOAST is not measured yet (a full scan of
-the table); the prepared `--phase browser` (section 2) stays the owner's decision. The size of single checkpoints (up
+the table); `--phase browser` (section 2) ran on production on 2026-12-12 and removed the browser's record (19,155
+events, 1.13 GB). The size of single checkpoints (up
 to 1.6 GB, mostly Claude Code's `file-history`) is bounded by the next addendum (no `file-history`, at most 32 MiB per
 checkpoint); with it the checkpoint being written adds at most 32 MiB to the slack above, and the closed tasks' share
 grows more slowly than the 3.7 GB a day measured here.

@@ -1,8 +1,9 @@
-"""U-HUB-storage (browser pictures, prepared): the stored `browser.action` events - the platform browser's record, with
-a JPEG of the page per action before 2026-12-12 and text only since (ADR-085 amendment: the hub stores no pictures) -
-can go the same way as the terminal recording, through `hub.prune_browser` and into the same account, but only when an
-operator names the cleanup phase `browser`; no default run touches them (the phase removes the text record too, rule
-E-66; the owner's decision on the stored ones is open; HOT-37, migration 0051)."""
+"""U-HUB-storage (browser pictures): the stored `browser.action` events - the platform browser's record, with a JPEG
+of the page per action before 2026-12-12 and text only since (ADR-085 amendment: the hub stores no pictures) - go the
+same way as the terminal recording, through `hub.prune_browser` and into the same account, but only when an operator
+names the cleanup phase `browser`; no default run touches them (the phase removes the text record too, rule E-66;
+HOT-37, migration 0051). The phase ran on production on 2026-12-12 (19,155 events, 1.13 GB); for DEV and STG no run
+is recorded."""
 
 from __future__ import annotations
 

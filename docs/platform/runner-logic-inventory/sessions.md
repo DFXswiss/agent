@@ -114,7 +114,7 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - `src/agent_runner/requests/__init__.py` | none - empty
 - `src/agent_runner/requests/hints.py` | none - parsing hub hint
 - `src/agent_runner/requests/reconcile.py` | none - step wiring only
-- `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64
+- `src/agent_runner/requests/service.py` | SE-42, SE-62, SE-64, SE-65
 - `src/agent_runner/requests/tasks.py` | none - task wiring only
 - `src/agent_runner/terminal/__init__.py` | none - docstring only
 - `src/agent_runner/terminal/attached.py` | AR-05, SE-27, SE-33
@@ -951,6 +951,19 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - two devices differ: for kinds any device may answer, two devices each run "the one" flow of a slot; the copied bound can drift.
 - verdict: moves
 - why: the hub should arbitrate with the slot as request metadata, so one rule holds for all devices; for the credential kinds this arrives with the routing to the central executor.
+- adr538: P1, P2 (the login kinds)
+- risk: low
+
+### SE-65  That the device refuses to seal a response that carries a picture
+- where: `src/agent_runner/requests/service.py` `PICTURE_FIELD` (134), `RequestService.respond` (664-675), `RequestService.picture`
+- names: agent_runner.requests.service:PICTURE_FIELD, agent_runner.requests.service:RequestService.respond
+- kind: policy-check
+- decides: that a response body with the field `image` is refused (`ValueError`) before anything is sealed or sent, and that the picture of a check for humans goes to the hub's relay (`POST /v1/device/requests/{id}/picture`) instead of into a stored response.
+- inputs: the body of the response the handler gives; the fixed field name in the code.
+- hub knows today: nothing of the body; it keeps every response sealed for ever (E-66) and cannot refuse a picture inside one.
+- two devices differ: a device of an older release puts the picture into the stored `verify` response, so the hub keeps pictures from one device and not from another.
+- verdict: moves
+- why: the contract rule is the owner decision of 2026-12-12 (ADR-100 amendment of 2026-12-12; `contracts/requests/claude.login.response.json` has no `image`): the hub stores no pictures. Which fields a stored response may carry is a contract of the platform, not a rule of one device: the central executor of ADR-538 P2, which runs the login and seals its responses, applies the exclusion rule the hub sends with the request kind's contract; until then the device holds it.
 - adr538: P1, P2 (the login kinds)
 - risk: low
 
