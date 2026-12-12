@@ -27,10 +27,11 @@ this change. The row keeps
 how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
 audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device. The
 device may leave the workgroup while the wipe waits, so a task learned `closed` that the desired state no longer names
-is asked about once more (`naming`), and recorded `gone` on that answer - only where an attempt writes an audit: before
-its deleting transaction, once every precondition and the guests let it through, and before a failure with a new
-reason. An attempt that waits asks nothing, so these questions follow the retry back-off (`retry_delay`), at most one
-per attempt.
+is asked about once more (`naming`), and recorded `gone` on that answer - only where an attempt writes an audit or the
+gate `auto_merge` holds it: before its deleting transaction, once every precondition and the guests let it through,
+before a failure with a new reason, and before every failure `held_auto_merge`, also with the same reason. An attempt
+that waits asks nothing and an attempt asks at most once, so these questions follow the retry back-off
+(`retry_delay`).
 
 **Preconditions** (`GATES`, checked before every attempt and again inside the deleting transaction). The wipe waits
 (`state` `waiting`, `reason` the first one that holds) while the desired state still lists a session of the task
@@ -50,7 +51,8 @@ another device, the link removed) -, and marks those reported. Only a row the hu
 of a task learned `closed`: of a task learned `gone` the hub never ends the attempt (it assigns links only in workgroups
 the device serves and answers no report of another), so its rows hold nothing and go with the wipe - what the device
 may no longer read, it no longer keeps. A task learned `closed` whose workgroup the device left meanwhile is held until
-the failure `held_auto_merge` asks about it again (`naming`) and records it `gone`. Ending
+a failure `held_auto_merge` asks about it again (`naming`, on every such failure) and records it `gone`; the next
+attempt wipes it. Ending
 those is the work of the existing paths (the reconcile step `workvm` deletes the task's VMs at once, the sessions stop,
 the checkpoint and its upload run, the registrations retry, the retention prunes the outbox, the watch reports the
 auto-merge outcomes and asks which the hub no longer awaits); the wipe only waits for them. It also waits (`guest`,
@@ -835,13 +837,20 @@ class Wiper:
         self, row: Row, listed: frozenset[str], *, named: frozenset[str] | None = None, ask: Ask | None = None
     ) -> str:
         """One attempt: `done`, `waiting`, `failed` or `reopened` (the row went meanwhile). With `named` and `ask` the
-        task's naming in its audits is checked (`naming`) only where the attempt writes an audit: right before the
-        deleting transaction, once every gate and the guests let it through, and before a failure with a new reason. An
-        attempt that waits asks nothing, so the hub is asked at most once per attempt that wipes or fails anew - as
-        often as the retry back-off allows (`retry_delay`), never per `WAIT_S`."""
+        task's naming in its audits is checked (`naming`) only where the attempt writes an audit or the gate
+        `auto_merge` holds it: right before the deleting transaction, once every gate and the guests let it through,
+        before a failure with a new reason, and before every failure `held_auto_merge` (a task learned `gone` is held
+        by no unreported attempt). An attempt that waits asks nothing, and an attempt asks at most once (the first
+        answer serves its later step), so the hub is asked as often as the retry back-off allows (`retry_delay`), never
+        per `WAIT_S`."""
+        asked: list[Row] = []
 
         async def audited(current: Row) -> Row:
-            return current if named is None else await self.naming(current, named, ask)
+            if named is None:
+                return current
+            if not asked:
+                asked.append(await self.naming(current, named, ask))
+            return asked[0]
 
         try:
             if row.task_id in listed:
@@ -941,8 +950,11 @@ class Wiper:
     async def _fail(self, row: Row, reason: str, audited: Callable[[Row], Awaitable[Row]]) -> None:
         attempts = row.attempts + 1
         audits = (row.state, row.reason) != ("failed", reason)
-        if audits:
-            row = await audited(row)  # only a failure with a new reason writes an audit: only then is the hub asked
+        if audits or reason == "held_auto_merge":
+            # only a failure with a new reason writes an audit, so only then is the hub asked - and on every failure
+            # `held_auto_merge`: of a task whose workgroup the device left after the first one, the hub never ends the
+            # attempt, and only the answer `gone` lets the gate through
+            row = await audited(row)
         async with self.pool.connection() as conn, conn.transaction():
             cursor = await conn.execute(
                 "UPDATE runner.task_wipe SET state = 'failed', reason = %s, attempts = %s, next_at = %s"

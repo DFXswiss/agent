@@ -2058,7 +2058,8 @@ def test_a_closed_task_the_desired_state_no_longer_names_is_asked_about_before_i
 
 def test_the_hub_is_asked_about_a_task_only_where_its_wipe_writes_an_audit(store_dsn: str, tmp_path: Path) -> None:
     """05-runner.md section 6.8: an attempt that waits (a listed session, a guest that still holds one) asks the hub
-    nothing; a failure asks only when its reason is new (only then is it audited), and an attempt that wipes asks once
+    nothing; a failure asks only when its reason is new (only then is it audited) or it is `held_auto_merge` (below,
+    `test_every_held_auto_merge_failure_asks_the_hub_again`), and an attempt that wipes asks once
     before its deleting transaction - so the questions follow the retry back-off, never `WAIT_S`. A failure audits the
     task as recorded, also when this attempt's question learned it `gone`."""
     home = tmp_path / "home"
@@ -2113,3 +2114,70 @@ def test_the_hub_is_asked_about_a_task_only_where_its_wipe_writes_an_audit(store
         ]
 
     run(store_dsn, home, body)
+
+
+def test_every_held_auto_merge_failure_asks_the_hub_again(store_dsn: str, tmp_path: Path) -> None:
+    """Defect 1 of Review 2 on fa435ce: the device may leave a closed task's workgroup after the first failure
+    `held_auto_merge`, and the hub then never ends the attempt. So every failure `held_auto_merge` of a task learned
+    `closed` asks the hub again, also with the same reason (no new audit): the first finds no answer, the second learns
+    `gone`, and the next attempt wipes the task with its unreported row. Another task's row stays."""
+    asked: list[str] = []
+    answers: list[str | None] = [None, "gone"]
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return answers.pop(0)
+
+    async def body(rig: Rig) -> None:
+        task, other = uuid7(), uuid7()
+        for owner in (task, other):
+            await rig.execute(automerge.UNBEGUN, uuid7(), owner, uuid7(), 1, "t" * 43)
+        await wiper(rig).note([task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+
+        async def attempt() -> str:
+            result = await wiper(rig).attempt(await rig.row(task), frozenset(), named=frozenset(), ask=ask)
+            rig.advance(wipe.RETRY_MAX_S)
+            return result
+
+        assert await attempt() == "failed"  # a new reason: asked, no answer
+        assert (asked, (await rig.row(task)).learned) == ([task], "closed")
+        assert await attempt() == "failed"  # the same reason, asked again: the hub answers `gone`
+        row = await rig.row(task)
+        assert (asked, row.learned, row.reason, row.attempts) == ([task, task], "gone", "held_auto_merge", 2)
+        assert await attempt() == "done"  # recorded `gone`: the gate lets it through, no question
+        assert len(asked) == 2
+        assert await rig.rows("SELECT task_id::text FROM runner.auto_merge_attempt") == [(other,)]
+        audits = await rig.audits()
+        assert [(item["result"], "task_id" in item) for item in audits] == [("failed", True), ("ok", False)]
+
+    run(store_dsn, tmp_path / "home", body)
+
+
+def test_an_attempt_asks_the_hub_at_most_once(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """An attempt that asked before its deleting transaction and is then held there by the gate `auto_merge` (an
+    attempt recorded meanwhile) fails `held_auto_merge` on the answer it already has: at most one question per
+    attempt."""
+    asked: list[str] = []
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return None
+
+    async def body(rig: Rig) -> None:
+        task = uuid7()
+        await wiper(rig).note([task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+        gates = ["first", "in the transaction"]
+        gate = Wiper.gate
+
+        async def late(self: Wiper, conn: Any, task_id: str) -> str | None:
+            found = await gate(self, conn, task_id)
+            return "auto_merge" if gates.pop(0) == "in the transaction" else found
+
+        monkeypatch.setattr(Wiper, "gate", late)
+        assert await wiper(rig).attempt(await rig.row(task), frozenset(), named=frozenset(), ask=ask) == "failed"
+        assert asked == [task]
+        assert (await rig.row(task)).reason == "held_auto_merge"
+
+    run(store_dsn, tmp_path / "home", body)

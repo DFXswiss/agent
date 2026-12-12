@@ -222,9 +222,11 @@ its directory went, and the cached chunk left in place, open with no key after t
   (`agent_hub.outbox.handlers_audit._scope`: `not_found`, `forbidden`), so the item names the task only as its target
   and the hub stores it as a row of the device. `runner.task_wipe.learned` keeps how the task was learned; the device
   may leave the task's workgroup while the wipe waits, so a task learned `closed` that the desired state no longer
-  names is asked about once more where an attempt writes an audit (before its deleting transaction, and before a
-  failure with a new reason) and recorded `gone` on that answer. A waiting attempt asks nothing: these questions follow
-  the retry back-off, at most one per attempt, next to the sweep's `SWEEP_BATCH` per `SWEEP_S`.
+  names is asked about once more where an attempt writes an audit or the gate `auto_merge` holds it (before its
+  deleting transaction, before a failure with a new reason, and before every failure `held_auto_merge`, also with the
+  same reason: only the answer `gone` lets that gate through, then the next attempt wipes) and recorded `gone` on that
+  answer. A waiting attempt asks nothing: these questions follow the retry back-off, at most one per attempt, next to
+  the sweep's `SWEEP_BATCH` per `SWEEP_S`.
 - An attempt that fails - any exception, a file that cannot be removed or is still there, a guest that refuses the
   purge (a guest that does not answer in time is `guest_left`, §2) - records `failed` with a closed code (the runner error code, the error number's name, `files_left`,
   `error`), and is retried after `30 s * 2^(attempts-1)`, at most hourly, until it succeeds. A precondition that still

@@ -2107,10 +2107,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `attempts`) is written.
 - The record keeps how the task was learned (`learned`): the audits of a `gone` task name it only as their target, the
   hub would refuse its ID. A task learned `closed` that the desired state no longer names (the device may have left its
-  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit -
-  before its deleting transaction, once every precondition and the guests let it through, and before a failure with a
-  new reason - and recorded `gone` on that answer; an attempt that waits asks nothing, so these questions follow the
-  retry back-off below, at most one per attempt.
+  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit or the
+  gate `auto_merge` holds it - before its deleting transaction, once every precondition and the guests let it through,
+  before a failure with a new reason, and before every failure `held_auto_merge`, also with the same reason - and
+  recorded `gone` on that answer, after which the next attempt wipes it; an attempt that waits asks nothing, so these
+  questions follow the retry back-off below, at most one per attempt.
 - A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
   succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
   `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
