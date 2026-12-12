@@ -81,8 +81,11 @@ before until its VM is replaced.
 Compatibility: hub first (a runner of this release posts the picture to the new route, which an older hub answers
 `404`, and the login's check then fails). An older web or agent tool requires `image` in `verify` and counts the new
 responses as unverifiable until it is updated; the web of this release treats a missing `picture` (an older hub) as
-none. The `verify` responses stored before this change keep their pictures as sealed rows of `hub.device_response`
-(E-66: not deleted); the clients of this release no longer show them.
+none. A runner (central executor) of the previous release still sends `verify {step, frame, image}`: the hub cannot
+read the sealed body and stores it in `hub.device_response`, and the clients of this release refuse it as unverifiable,
+so the check for humans shows nothing until that runner is updated. Deploy the runners no later than the web: hub,
+runners, web. The `verify` responses stored before this change keep their pictures as sealed rows of
+`hub.device_response` (E-66: not deleted); the clients of this release no longer show them.
 
 ## Not changed
 

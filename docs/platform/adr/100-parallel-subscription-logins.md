@@ -258,9 +258,10 @@ following parts of §4 and of the consequences; the rest stands.
   refuses one that breaks it (`agent_runner.requests.service.check_body`, reason `format`).
 - **The hub only relays the picture**, like the live picture of ADR-085 §6: the unlogged table `hub.request_picture`
   (migration `20261212144627_request_pictures`) holds at most the newest picture per login request - an older or
-  equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}` while the request
-  is active. The row goes with the next response after the picture's own `verify` response (so it lives only while
-  that `verify` is the newest step of the login), when the request's chain ends (answered, replaced, failed, expired,
+  equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}`: the newest
+  relayed picture of an active request, from its arrival until the response after its own `verify`, the request's end
+  or its expiry; else null. The row goes with the next response after the picture's own `verify` response, when the
+  request's chain ends (answered, replaced, failed, expired,
   its device retired), and at the latest in the next pass of `requests.expire` (10 s) after the request's expiry; an
   unlogged table is in no write-ahead log and no backup and is emptied by a crash recovery. The hub never sees the
   picture.
