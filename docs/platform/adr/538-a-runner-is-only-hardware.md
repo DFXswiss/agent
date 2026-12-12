@@ -158,7 +158,12 @@ sentence names devices of an organization itself, that sentence holds.
   is root's with no access for group or others, and `platform` cannot read it either. "The current boot" is the
   current start of the control process: the key is in that process' memory only, so a restart of the process within
   one boot of the VM draws a new one. A second test holds the stdlib-only rule and names the exception as well,
-  `tests/platform/guest/test_server.py::test_guest_imports_only_the_standard_library`. Section 7, step P3.)
+  `tests/platform/guest/test_server.py::test_guest_imports_only_the_standard_library`. What holds for the session
+  accounts is that they reach neither the guest agent's library in `/opt/agent-guest/crypto` nor the boot key, which
+  lives only in the control process' memory: the base image's own `python3-cryptography` package
+  (`/usr/lib/python3/dist-packages`, a dependency of cloud-init on Ubuntu 24.04) may exist and be importable by them,
+  but it is not the guest agent's library, holds no key, and the control process refuses it (the `samefile` check of
+  `agent_guest.bootkey`). Section 7, step P3.)
 - The relay checks the grant, picks the access (own subscription, API key, operator pool, platform key – the order of
   §10.1), injects the provider credential, streams the answer unchanged and reads usage, refusals and exhaustion from
   it. (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §9, 2026-12-08, rule E-73: the
@@ -196,8 +201,8 @@ sentence names devices of an organization itself, that sentence holds.
   a migration renumbering (section 2) - the guest seals the export of the workspace to the central executor, which
   merges, signs and moves the branch, and seals the merged files back to the guest's boot key for the import. The
   signing keys stay central.
-- **A guest without a boot key.** A VM from a golden before P3 has no boot key and no cryptography library (section
-  3). Its sessions keep the old path - plaintext provisioning by the runner and plaintext workspace transfers and
+- **A guest without a boot key.** A VM from a golden before P3 has no boot key and no cryptography library of the guest
+  agent (section 3). Its sessions keep the old path - plaintext provisioning by the runner and plaintext workspace transfers and
   personal rules - until the VM moves to a golden of P3 or later: the runner sees from the session start answer that
   the guest reports no boot key and does not switch that session. With P3 the runner's minimum guest stand
   (`guest_stand`, [05-runner.md](../spec/05-runner.md) §3.9) is raised, so such VMs are replaced (`vm replace`) as
