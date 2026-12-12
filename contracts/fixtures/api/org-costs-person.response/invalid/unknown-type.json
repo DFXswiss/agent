@@ -30,7 +30,8 @@
     "tokens": 12000,
     "unpriced": [
       "disk"
-    ]
+    ],
+    "tasks": 1
   },
   "by_type": {
     "computed": [

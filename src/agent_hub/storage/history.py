@@ -403,6 +403,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
         "reservation_counter": ("additive", "an update only adds"),
+        "cost_hour": ("additive", "an update only adds (ADR-1010 section 4)"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
         "charge_person_daily": ("additive", "an update only adds; every charge is in charge"),

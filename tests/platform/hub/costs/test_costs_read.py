@@ -1,0 +1,398 @@
+"""U-HUB-costs-read (ADR-1010 sections 1, 3 and 5; 03-api.md section 4.11b): the cost monitoring of an organization.
+
+- the sums: the organization's computed costs equal the sum of its tasks' USD equivalents (`GET /v1/tasks/{task}/
+  consumption`, ADR-477), its real costs the sum of their charges plus the charges without a task; the split per
+  person, per type, per model, per bucket and per task adds up to the same totals;
+- the responsible person: the assignee, else the opener (a captured task's owner, else the author of the first
+  `task.meta` by a user or an agent), else the owner, each as the person an agent acts for; never "unknown";
+- who reads: every active member reads the whole organization, a task of a workgroup the caller does not read is
+  listed without its state; anyone else is `404 not_found`; off, the routes do not exist;
+- the read log, the lists with `people=all` / `tasks=all` and the pages of a person's tasks.
+"""
+
+from __future__ import annotations
+
+from datetime import timedelta
+from typing import Any
+
+import pytest
+
+from agent_hub.costs import read
+from agent_hub.errors import HubError
+from agent_hub.monitoring import rollup
+from tests.platform.hub.billing.support import Bill
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.costs.support import OPUS, SONNET, Costs
+from tests.platform.hub.orgs.support import new_id
+
+WEEK_AND_A_MILLISECOND = {
+    "period": "range",
+    "from": "2026-11-01T00:00:00.000Z",
+    "to": "2026-11-08T00:00:00.001Z",
+    "bucket": "hour",
+}
+TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
+
+
+@pytest.fixture
+def costs(bill: Bill) -> Costs:
+    return Costs(bill)
+
+
+def _delta(tokens: int, cost: int, thinking: int = 0) -> dict[str, int]:
+    return {
+        "input_tokens": tokens,
+        "output_tokens": tokens // 2,
+        "cache_read_tokens": tokens // 4,
+        "cache_write_tokens": 0,
+        "thinking_tokens": thinking,
+        "cost_micro_usd": cost,
+    }
+
+
+def _hour(costs: Costs) -> Any:
+    return costs.now().replace(minute=0, second=0, microsecond=0)
+
+
+def _resource(equivalent: dict[str, Any], resource: str) -> int:
+    return sum(item["amount_micro_usd"] for item in equivalent["resources"] if item["resource"] == resource)
+
+
+@pytest.fixture
+def world_of_costs(costs: Costs) -> dict[str, str]:
+    """Two tasks with real and computed costs: task A (assigned to `reader`, two sessions, two models, a VM over two
+    hours), task B (opened by `admin`, one session), and a charge without a task."""
+    costs.bill.platform()
+    costs.bill.add_prices()
+    hour = _hour(costs)
+    costs.price("vcpu", "0.036", hour - timedelta(hours=6))
+    costs.price("memory", "0.0036", hour - timedelta(hours=6))
+    task_a, a1 = costs.session(model=OPUS)
+    _same, a2 = costs.session(task_a, model=SONNET)
+    task_b, b1 = costs.session(model=OPUS)
+    scene = costs.scene
+    costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, task_a)
+    costs.meta(task_b, scene.admin.id)
+    costs.usage(a1, OPUS, **_delta(1000, 5000, thinking=9))
+    costs.usage(a2, **_delta(400, 700))  # the session's model
+    costs.usage(b1, SONNET, **_delta(100, 300))
+    costs.runtime(
+        a1, hour - timedelta(hours=2, minutes=30), hour - timedelta(hours=1, minutes=30), cpus=4, memory_mib=1024
+    )
+    costs.runtime(b1, hour - timedelta(minutes=50), hour - timedelta(minutes=20), cpus=2, memory_mib=2048)
+    costs.charge_without_task(250, 40, model=OPUS)
+    costs.hub.clock.advance(1)  # the span ends at the clock (exclusive): the last charge lies before it
+    return {"a": task_a, "b": task_b, "a1": a1, "a2": a2, "b1": b1}
+
+
+def _figures(
+    costs: Costs, world: dict[str, str]
+) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], dict[str, Any]]:
+    """The overview, its totals, and per task its own total and equivalent (ADR-477)."""
+    body = costs.overview()
+    tasks = {name: costs.consumption(world[name])["total"] for name in ("a", "b")}
+    return body, body["totals"], tasks, {name: total["equivalent"] for name, total in tasks.items()}
+
+
+def test_the_sums_of_the_organization_are_the_sums_of_its_tasks(costs: Costs, world_of_costs: dict[str, str]) -> None:
+    _body, totals, tasks, equivalents = _figures(costs, world_of_costs)
+    # computed: the tokens' value and every priced resource of the tasks' equivalents
+    assert totals["computed"]["tokens_micro_usd"] == sum(e["tokens_micro_usd"] for e in equivalents.values()) == 6000
+    for resource in ("vcpu", "memory"):
+        assert totals["computed"][f"{resource}_micro_usd"] == sum(_resource(e, resource) for e in equivalents.values())
+    assert totals["computed"]["vcpu_micro_usd"] == 4 * 36_000 + 2 * 18_000  # 4 vCPU 1 h, 2 vCPU 30 min at 0.036
+    assert totals["computed_micro_usd"] == sum(e["total_micro_usd"] for e in equivalents.values())
+    assert totals["held_ms"] == sum(e["held_ms"] for e in equivalents.values()) == 3_600_000 + 1_800_000
+    assert totals["tokens"] == sum(total["tokens"] for total in tasks.values())
+    assert totals["computed"]["spread_micro_usd"] == 0
+    assert (totals["unpriced"], totals["tasks"], totals["people"]) == ([], 2, 2)
+    # real: the tasks' charges and the charge without a task, which is no person's
+    charged = sum(total["charged_micro_usd"] for total in tasks.values())
+    assert charged > 0
+    assert totals["without_task"] == {"real_micro_usd": 250, "charges": 1}
+    assert totals["real_micro_usd"] == charged + 250
+    assert totals["real"]["tokens_micro_usd"] + totals["real"]["runtime_micro_usd"] == totals["real_micro_usd"]
+    real_tokens = costs.rows(
+        "SELECT coalesce(sum(amount_micro_usd), 0) FROM hub.charge WHERE org_id = %s AND kind = 'tokens'", costs.org
+    )[0][0]
+    assert totals["real"]["tokens_micro_usd"] == real_tokens
+
+
+def test_the_split_per_person_type_and_model_adds_up(costs: Costs, world_of_costs: dict[str, str]) -> None:
+    body, totals, tasks, equivalents = _figures(costs, world_of_costs)
+    # per person: the assignee of A, the opener of B; their sums and the charge without a task make the totals
+    people = {row["user_id"]: row for row in body["by_person"]}
+    assert set(people) == {costs.scene.reader.id, costs.scene.admin.id}
+    assert people[costs.scene.reader.id]["computed_micro_usd"] == equivalents["a"]["total_micro_usd"]
+    assert people[costs.scene.admin.id]["computed_micro_usd"] == equivalents["b"]["total_micro_usd"]
+    assert people[costs.scene.reader.id]["real_micro_usd"] == tasks["a"]["charged_micro_usd"]
+    assert sum(row["computed_micro_usd"] for row in body["by_person"]) == totals["computed_micro_usd"]
+    assert sum(row["real_micro_usd"] for row in body["by_person"]) + 250 == totals["real_micro_usd"]
+    assert sum(row["real_share"] for row in body["by_person"]) == pytest.approx(1 - 250 / totals["real_micro_usd"])
+    assert sum(row["computed_share"] for row in body["by_person"]) == pytest.approx(1)
+    for row in body["by_person"]:
+        assert sum(row["computed"].values()) == row["computed_micro_usd"]
+        assert sum(row["real"].values()) == row["real_micro_usd"]
+    # the order: most computed first
+    assert [row["computed_micro_usd"] for row in body["by_person"]] == sorted(
+        (row["computed_micro_usd"] for row in body["by_person"]), reverse=True
+    )
+    # per type: the same totals, the largest first, each with its share and quantity
+    computed = {row["type"]: row for row in body["by_type"]["computed"]}
+    assert set(computed) == {"tokens", "vcpu", "memory"}
+    assert [row["amount_micro_usd"] for row in body["by_type"]["computed"]] == sorted(
+        (row["amount_micro_usd"] for row in body["by_type"]["computed"]), reverse=True
+    )
+    assert computed["vcpu"]["quantity"] == pytest.approx(5.0)  # vCPU-hours
+    assert computed["vcpu"]["unit"] == "vcpu_hour"
+    assert computed["tokens"]["quantity"] == totals["tokens"]
+    assert sum(row["share"] for row in computed.values()) == pytest.approx(1)
+    real = {row["type"]: row for row in body["by_type"]["real"]}
+    assert real["runtime"]["quantity"] == pytest.approx(1.5)  # hours of runtime charged
+    assert real["runtime"]["amount_micro_usd"] == totals["real"]["runtime_micro_usd"]
+    # per model: the tokens' values of the tasks' models; the charge without a task counts for its model
+    models = {row["model_id"]: row for row in body["models"]}
+    task_models: dict[str, int] = {}
+    for name in ("a", "b"):
+        for row in costs.consumption(world_of_costs[name])["models"]:
+            task_models[row["model_id"]] = task_models.get(row["model_id"], 0) + row["value_micro_usd"]
+    assert {model: row["computed_micro_usd"] for model, row in models.items()} == task_models
+    assert sum(row["real_micro_usd"] for row in models.values()) == totals["real"]["tokens_micro_usd"]
+    assert sum(row["share"] for row in models.values()) == pytest.approx(1)
+
+
+def test_the_course_the_tasks_the_rates_and_a_person(costs: Costs, world_of_costs: dict[str, str]) -> None:
+    body, totals, tasks, equivalents = _figures(costs, world_of_costs)
+    # per bucket: every bucket of the day, each series adds up to its total
+    series = body["series"]
+    assert len(series["buckets"]) == 13  # 00:00 .. 12:00
+    for kind in ("tokens", "vcpu", "memory", "disk", "mac", "egress"):
+        assert sum(series["computed"][kind]) == totals["computed"][f"{kind}_micro_usd"], kind
+    for kind in ("tokens", "runtime"):
+        assert sum(series["real"][kind]) == totals["real"][f"{kind}_micro_usd"], kind
+    # task A's VM ran 09:30 to 10:30 (half of its vCPU cost in each hour), task B's 11:10 to 11:40
+    assert series["computed"]["vcpu"][9:13] == [72_000, 72_000, 36_000, 0]
+    # per task: each task's figures as its own page shows them
+    top = {row["task_id"]: row for row in body["top_tasks"]}
+    for name in ("a", "b"):
+        row = top[world_of_costs[name]]
+        assert row["computed_micro_usd"] == equivalents[name]["total_micro_usd"]
+        assert row["real_micro_usd"] == tasks[name]["charged_micro_usd"]
+        assert row["readable"] is True
+    assert top[world_of_costs["a"]]["responsible_id"] == costs.scene.reader.id
+    assert (body["people_more"], body["tasks_more"]) == (0, 0)
+    # the rates of the span
+    assert {entry["resource"] for entry in body["rates"]["market_prices"]} == {"vcpu", "memory"}
+    assert body["rates"]["token_bases"] == ["provider"]
+    assert body["rates"]["price_list_versions"] == [1]
+    assert body["recorded_since"] is not None
+    assert body["egress_through"] is None
+    # one person's answer: their tasks only, the same figures
+    mine = costs.person(costs.scene.reader.id)
+    assert mine["totals"]["computed_micro_usd"] == equivalents["a"]["total_micro_usd"]
+    assert mine["totals"]["real_micro_usd"] == tasks["a"]["charged_micro_usd"]
+    assert mine["totals"]["tasks"] == 1
+    assert [row["task_id"] for row in mine["tasks"]] == [world_of_costs["a"]]
+    row = mine["tasks"][0]
+    assert (row["held_ms"], row["tokens"], row["state"]) == (3_600_000, tasks["a"]["tokens"], "working")
+    assert sum(row["computed"].values()) == row["computed_micro_usd"]
+    assert mine["next"] is None
+
+
+def test_an_unpriced_resource_and_the_rest_of_the_answer(costs: Costs) -> None:
+    """A resource without a price is a quantity, no amount; a later fold names its cursor; an empty organization
+    answers zeros."""
+    empty = costs.overview()
+    assert empty["totals"]["computed_micro_usd"] == empty["totals"]["real_micro_usd"] == 0
+    assert (empty["by_person"], empty["top_tasks"], empty["models"]) == ([], [], [])
+    assert empty["by_type"] == {"computed": [], "real": []}
+    hour = _hour(costs)
+    _task, session = costs.session()
+    costs.runtime(session, hour - timedelta(hours=1), hour - timedelta(minutes=30), cpus=1, memory_mib=1024)
+    body = costs.overview()
+    assert body["totals"]["unpriced"] == ["memory", "vcpu"]
+    assert body["totals"]["computed_micro_usd"] == 0
+    vcpu = next(row for row in body["by_type"]["computed"] if row["type"] == "vcpu")
+    assert (vcpu["amount_micro_usd"], vcpu["quantity"], vcpu["unpriced_quantity"]) == (0, 0.5, 0.5)
+    assert (vcpu["share"], body["totals"]["held_ms"]) == (0, 1_800_000)
+    assert body["by_type"]["real"] == []  # an org device: nothing charged
+    with costs.hub.pool.connection() as connection:
+        rollup.roll_up(connection, costs.now() + timedelta(hours=8))
+    assert costs.overview()["egress_through"] is not None
+
+
+def test_the_responsible_person(costs: Costs) -> None:
+    """Assignee, else opener, else owner (ADR-1010 section 3), each as the person an agent acts for."""
+    scene = costs.scene
+    writer, reader, admin = scene.writer.id, scene.reader.id, scene.admin.id
+    reader_agent, admin_agent = costs.agent(reader), costs.agent(admin)
+    lone_agent = new_id()  # the user account of an agent alone (ADR-071): no row of hub.agent, no person behind it
+    tasks: dict[str, str] = {}
+    sessions: dict[str, str] = {}
+    for name in ("assigned_agent", "captured", "meta_agent", "owner", "lone", "assigned_over_meta"):
+        tasks[name], sessions[name] = costs.session()
+        costs.usage(sessions[name], **_delta(10, 10 + len(tasks)))
+    costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", reader_agent, tasks["assigned_agent"])
+    # a captured task belongs to its owner, whoever wrote its task.meta
+    costs.meta(tasks["captured"], admin)
+    costs.captured(tasks["captured"], sessions["captured"])
+    # a device's task.meta is skipped; the first by a user or an agent decides, an agent stands for its person
+    costs.meta(tasks["meta_agent"], scene.device.id, kind="device")
+    costs.meta(tasks["meta_agent"], admin_agent, kind="agent")
+    costs.meta(tasks["meta_agent"], reader)
+    # nothing but the owner
+    costs.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", admin, tasks["owner"])
+    # an account of an agent alone stays that account
+    costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", lone_agent, tasks["lone"])
+    # the assignee wins over the opener
+    costs.meta(tasks["assigned_over_meta"], reader)
+    costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", admin, tasks["assigned_over_meta"])
+    body = costs.overview(tasks="all")
+    responsible = {row["task_id"]: row["responsible_id"] for row in body["top_tasks"]}
+    assert {name: responsible[task] for name, task in tasks.items()} == {
+        "assigned_agent": reader,
+        "captured": writer,
+        "meta_agent": admin,
+        "owner": admin,
+        "lone": lone_agent,
+        "assigned_over_meta": admin,
+    }
+    people = {row["user_id"]: row["tasks"] for row in body["by_person"]}
+    assert people == {reader: 1, writer: 1, admin: 3, lone_agent: 1}
+    assert body["totals"]["people"] == 4
+    # a change of the assignee moves the task's costs at the next read
+    costs.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", writer, tasks["owner"])
+    moved = {row["task_id"]: row["responsible_id"] for row in costs.overview(tasks="all")["top_tasks"]}
+    assert moved[tasks["owner"]] == writer
+    assert [row["task_id"] for row in costs.person(writer)["tasks"]] == [tasks["owner"], tasks["captured"]]
+    # a person without costs answers zeros
+    nobody = costs.person(new_id())
+    assert (nobody["tasks"], nobody["totals"]["computed_micro_usd"], nobody["totals"]["tasks"]) == ([], 0, 0)
+
+
+def test_who_reads_the_costs(costs: Costs) -> None:
+    """Every active member reads the whole organization (ADR-896); a task of a workgroup the caller does not read is
+    listed without its state; anyone else, an unknown or a malformed organization is `404 not_found`."""
+    scene = costs.scene
+    _task, mine = costs.session()
+    foreign_task, foreign = costs.session()
+    costs.usage(mine, **_delta(10, 100))
+    costs.usage(foreign, **_delta(10, 900))
+    # the task moves to a workgroup nobody of the scene reads
+    costs.execute("UPDATE hub.task SET wg_id = %s WHERE id = %s", new_id(), foreign_task)
+    as_reader = costs.overview(scene.reader)
+    assert as_reader["totals"]["computed_micro_usd"] == 1000
+    readable = {row["task_id"]: row["readable"] for row in as_reader["top_tasks"]}
+    assert readable[foreign_task] is False
+    assert list(readable.values()).count(True) == 1
+    page = costs.person(scene.writer.id, scene.reader)
+    hidden = next(row for row in page["tasks"] if row["task_id"] == foreign_task)
+    assert not {"state", "status"} & set(hidden)
+    assert hidden["computed_micro_usd"] == 900
+    shown = next(row for row in page["tasks"] if row["task_id"] != foreign_task)
+    assert (shown["state"], shown["status"]) == ("working", "inProgress")
+    for response in (
+        costs.get(scene.stranger),
+        costs.get_person(scene.writer.id, scene.stranger),
+    ):
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    for org in (new_id(), "not-an-id"):
+        response = scene.admin.browser.get(f"/v1/orgs/{org}/costs", extensions={"contract": False})
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    response = costs.get_person("not-an-id", contract=False)
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+    logged = costs.rows(
+        "SELECT action, count(*) FROM hub.audit WHERE action IN ('read.org.costs', 'read.org.costs.person')"
+        " GROUP BY action ORDER BY action"
+    )
+    assert [action for action, _count in logged] == ["read.org.costs", "read.org.costs.person"]
+
+
+@switched_off
+def test_switched_off_the_routes_do_not_exist(costs: Costs) -> None:
+    """Off (ADR-1010 section 6) both paths answer like unknown paths; the recording goes on."""
+    _task, session = costs.session()
+    costs.usage(session, **_delta(10, 100))
+    assert len(costs.cost_rows(session)) == 1
+    for response in (costs.get(contract=False), costs.get_person(costs.scene.writer.id, contract=False)):
+        assert (response.status_code, response.json()) == (404, {"error": "not_found"})
+
+
+def test_every_person_every_task_and_the_pages(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
+    scene = costs.scene
+    owned = []
+    for index, owner in enumerate((scene.writer, scene.writer, scene.writer, scene.admin)):
+        task, session = costs.session()
+        costs.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", owner.id, task)
+        costs.usage(session, **_delta(10, 100 * (index + 1) if index != 1 else 300))
+        owned.append(task)
+    monkeypatch.setattr(read, "PEOPLE_OVERVIEW", 1)
+    monkeypatch.setattr(read, "TASKS_OVERVIEW", 2)
+    body = costs.overview()
+    assert ([row["user_id"] for row in body["by_person"]], body["people_more"]) == ([scene.writer.id], 1)
+    assert (len(body["top_tasks"]), body["tasks_more"]) == (2, 2)
+    assert not {"people_truncated", "tasks_truncated"} & set(body)
+    every = costs.overview(people="all", tasks="all")
+    assert (len(every["by_person"]), every["people_more"], len(every["top_tasks"]), every["tasks_more"]) == (2, 0, 4, 0)
+    monkeypatch.setattr(read, "PEOPLE_MAX", 1)
+    monkeypatch.setattr(read, "TASKS_MAX", 3)
+    cut = costs.overview(people="all", tasks="all")
+    assert (cut["people_truncated"], cut["tasks_truncated"], cut["people_more"], cut["tasks_more"]) == (
+        True,
+        True,
+        1,
+        1,
+    )
+    # the pages of a person's tasks: most computed first, equal figures by the task's ID
+    monkeypatch.setattr(read, "PAGE_MAX", 2)
+    first = costs.person(scene.writer.id)
+    expected = sorted(owned[:3], key=lambda task: (-{owned[0]: 100, owned[1]: 300, owned[2]: 300}[task], task))
+    assert [row["task_id"] for row in first["tasks"]] == expected[:2]
+    assert first["next"] is not None
+    second = costs.person(scene.writer.id, before=first["next"])
+    assert ([row["task_id"] for row in second["tasks"]], second["next"]) == (expected[2:], None)
+    assert first["totals"] == second["totals"]
+
+
+@pytest.mark.parametrize(
+    ("params", "pointer"),
+    [
+        ({"period": "90d"}, "/period"),
+        ({"from": "2026-11-20T00:00:00.000Z"}, "/from"),
+        ({"period": "7d", "to": "2026-11-20T00:00:00.000Z"}, "/to"),
+        ({"period": "range"}, "/from"),
+        ({"period": "range", "from": "yesterday"}, "/from"),
+        ({"period": "range", "from": "2026-11-20T00:00:00.000Z", "to": "soon"}, "/to"),
+        ({"period": "range", "from": "2026-11-20T00:00:00.000Z", "to": "2026-11-19T00:00:00.000Z"}, "/to"),
+        ({"period": "range", "from": "2026-08-01T00:00:00.000Z", "to": "2026-11-02T00:00:00.000Z"}, "/to"),
+        (WEEK_AND_A_MILLISECOND, "/bucket"),
+        ({"period": "30d", "bucket": "hour"}, "/bucket"),
+        ({"bucket": "week"}, "/bucket"),
+        ({"tz": "Mars/Olympus"}, "/tz"),
+        ({"people": "some"}, "/people"),
+        ({"tasks": "10"}, "/tasks"),
+    ],
+)
+def test_a_period_out_of_form_is_refused(costs: Costs, params: dict[str, str], pointer: str) -> None:
+    response = costs.get(contract=False, params=params)
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": [pointer]}},
+    )
+
+
+@pytest.mark.parametrize("before", ["x", "1_2", "a_2_0193000d-0000-7000-8000-00000000000d", "1_2_nouuid"])
+def test_a_page_cursor_out_of_form_is_refused(costs: Costs, before: str) -> None:
+    response = costs.get_person(costs.scene.writer.id, contract=False, params={"before": before})
+    assert (response.status_code, response.json()) == (
+        400,
+        {"error": "request_invalid", "detail": {"pointers": ["/before"]}},
+    )
+    with pytest.raises(HubError) as refused:
+        read.parse_cursor(before)
+    assert refused.value.code == "request_invalid"
+
+
+def test_recorded_since_without_the_migration_row(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(read, "MIGRATION", 99_999_999_999_999)
+    assert costs.overview()["recorded_since"] is None

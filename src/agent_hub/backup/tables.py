@@ -310,6 +310,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
+    # the computed costs of the org's sessions per UTC hour (ADR-1010 section 4)
+    TableRule("cost_hour", SESSION_ROWS),
     TableRule("quota_snapshot", "owner_id = ANY(%(users)s)"),
     TableRule("quota_unreadable", "owner_id = ANY(%(users)s)"),
     # the newest reading of each non-primary subscription of the org's users (KOR-69, ADR-090)

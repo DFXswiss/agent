@@ -59,7 +59,106 @@
       "description": "the fold cursor: egress after it is not in the figures yet; null before the first fold"
     },
     "totals": {
-      "$ref": "#/$defs/totals"
+      "type": "object",
+      "properties": {
+        "real_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "computed_micro_usd": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "real": {
+          "type": "object",
+          "properties": {
+            "tokens_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "runtime_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            }
+          },
+          "required": [
+            "tokens_micro_usd",
+            "runtime_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "computed": {
+          "type": "object",
+          "properties": {
+            "tokens_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "vcpu_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "memory_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "disk_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "mac_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "egress_micro_usd": {
+              "$ref": "../common.json#/$defs/count"
+            },
+            "spread_micro_usd": {
+              "$ref": "../common.json#/$defs/count",
+              "description": "the part of computed_micro_usd from back-filled hours (an even spread)"
+            }
+          },
+          "required": [
+            "tokens_micro_usd",
+            "vcpu_micro_usd",
+            "memory_micro_usd",
+            "disk_micro_usd",
+            "mac_micro_usd",
+            "egress_micro_usd",
+            "spread_micro_usd"
+          ],
+          "additionalProperties": false
+        },
+        "held_ms": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the VM time the sessions bore (a quantity, not priced)"
+        },
+        "tokens": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "input + output + cache read + cache write tokens"
+        },
+        "unpriced": {
+          "type": "array",
+          "maxItems": 5,
+          "items": {
+            "type": "string",
+            "enum": [
+              "vcpu",
+              "memory",
+              "disk",
+              "mac",
+              "egress"
+            ]
+          },
+          "description": "resources with a quantity without a price"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "how many of the person's tasks have any cost"
+        }
+      },
+      "required": [
+        "real_micro_usd",
+        "computed_micro_usd",
+        "real",
+        "computed",
+        "held_ms",
+        "tokens",
+        "unpriced",
+        "tasks"
+      ],
+      "additionalProperties": false
     },
     "by_type": {
       "$ref": "#/$defs/by_type"
@@ -224,103 +323,6 @@
       "required": [
         "tokens",
         "runtime"
-      ],
-      "additionalProperties": false
-    },
-    "totals": {
-      "type": "object",
-      "properties": {
-        "real_micro_usd": {
-          "$ref": "../common.json#/$defs/count"
-        },
-        "computed_micro_usd": {
-          "$ref": "../common.json#/$defs/count"
-        },
-        "real": {
-          "type": "object",
-          "properties": {
-            "tokens_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "runtime_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            }
-          },
-          "required": [
-            "tokens_micro_usd",
-            "runtime_micro_usd"
-          ],
-          "additionalProperties": false
-        },
-        "computed": {
-          "type": "object",
-          "properties": {
-            "tokens_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "vcpu_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "memory_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "disk_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "mac_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "egress_micro_usd": {
-              "$ref": "../common.json#/$defs/count"
-            },
-            "spread_micro_usd": {
-              "$ref": "../common.json#/$defs/count",
-              "description": "the part of computed_micro_usd from back-filled hours (an even spread)"
-            }
-          },
-          "required": [
-            "tokens_micro_usd",
-            "vcpu_micro_usd",
-            "memory_micro_usd",
-            "disk_micro_usd",
-            "mac_micro_usd",
-            "egress_micro_usd",
-            "spread_micro_usd"
-          ],
-          "additionalProperties": false
-        },
-        "held_ms": {
-          "$ref": "../common.json#/$defs/count",
-          "description": "the VM time the sessions bore (a quantity, not priced)"
-        },
-        "tokens": {
-          "$ref": "../common.json#/$defs/count",
-          "description": "input + output + cache read + cache write tokens"
-        },
-        "unpriced": {
-          "type": "array",
-          "maxItems": 5,
-          "items": {
-            "type": "string",
-            "enum": [
-              "vcpu",
-              "memory",
-              "disk",
-              "mac",
-              "egress"
-            ]
-          },
-          "description": "resources with a quantity without a price"
-        }
-      },
-      "required": [
-        "real_micro_usd",
-        "computed_micro_usd",
-        "real",
-        "computed",
-        "held_ms",
-        "tokens",
-        "unpriced"
       ],
       "additionalProperties": false
     },

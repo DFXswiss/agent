@@ -7,6 +7,8 @@ section 4 `<area>/outbox.py:HANDLERS`, claimed as base handlers with `BASE_KINDS
   reported values;
 - the same counters are added to `usage_model_counter` of the session and the request's model (the item's `model`,
   else the session's `model_id`; neither: no row), the split per model of a task's consumption (ADR-477);
+- the tokens and the `cost_micro_usd` delta are added to `hub.cost_hour` of the session, that model (`''` without
+  one) and the UTC hour of the hub's receive time (ADR-1010 section 4, `agent_hub.costs.record.tokens`);
 - for platform work the `cost_micro_usd` delta is added to `usage_daily` of the session's org and the UTC day of the
   hub's receive time (`agent_hub.usage.budget`). Platform work is a session with `model_access = platform`; a session
   whose access is not reported yet counts when the cost is the provider's (`cost_basis = provider`, which only the
@@ -55,6 +57,7 @@ from typing import cast
 from uuid import UUID
 
 from agent_hub.consumption.totals import usage_totals
+from agent_hub.costs import record as cost_record
 from agent_hub.errors import HubError
 from agent_hub.outbox.base import Handler, ItemContext, moment, session_on_device
 from agent_hub.outbox.bodies import QuotaBody, UsageBody
@@ -149,6 +152,7 @@ def handle_usage(item: ItemContext, body: UsageBody) -> None:
     if model:
         counts = (getattr(delta, name) for name in MODEL_COUNTERS)
         item.connection.execute(UPSERT_MODEL_COUNTER, (session, model, *counts))
+    cost_record.tokens(item.connection, session, item.now, model, delta)
     if platform_work(access, body.cost_basis):
         item.connection.execute(UPSERT_DAILY, (org_id, utc_day(item.now), item.device, delta.cost_micro_usd))
     frame = rows.session_frame(item.connection, session)

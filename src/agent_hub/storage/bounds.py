@@ -171,6 +171,12 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "latest",
             "one row per session, VM, resource and price: the capacity it reserved (ADR-477 section 7)",
         ),
+        "cost_hour": (
+            "record",
+            "the computed costs per UTC hour, session, type, model and price (ADR-1010 section 4): an update only"
+            " adds, kept by decision (E-66); grows with the hours sessions work, and every read is bounded by"
+            " (org_id, hour) and a span of at most 92 days",
+        ),
         "user_settings": ("latest", "one row per user"),
         "push_key": ("latest", "one row: the hub's push key (ADR-456)"),
         "push_subscription": (
