@@ -82,7 +82,7 @@ from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.events import notify
 from agent_hub.events.store import StoredEvent, append_events, hub_error, stored_event
-from agent_hub.features import MULTI_AGENT
+from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
@@ -103,6 +103,7 @@ from agent_hub.sessions.taskstate import Actor, TaskRow, audit, close_task, lock
 from agent_hub.sessions.transitions import SessionRow, hub_transition, lock_session
 from agent_hub.stream import presence
 from agent_hub.tasks import fields
+from agent_hub.watchers import changes as watched
 
 Connection = psycopg.Connection[Any]
 KINDS = ("task.meta", "prompt")
@@ -445,6 +446,7 @@ def create_task(
         combination=combination,
     )
     actor = Actor("user", user)
+    switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
@@ -456,20 +458,18 @@ def create_task(
         # checked against the hub's time only for a new task: a late retry still gets the stored answer
         checked = None if analysis is None else analysis_request.parse(analysis, now)
         check_model(context.config.model_catalog, model_id)
-        pinned: Combination | None = None
-        if context.config.features.enabled(MULTI_AGENT):
-            pinned, model_id = pinning.for_new_task(
-                connection,
-                wg_id,
-                combination,
-                model_id,
-                context.config.model_catalog,
-                creator=pinning.Creator(user, context.config.platform_root_key),
-                orchestrator=orchestrator,
-                # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into
-                # the first program's terminal) run only the first program for now (ADR-1027 section 13)
-                first_only=captured or start or analysis is not None,
-            )
+        pinned, model_id = _pin_for_new_task(
+            context,
+            connection,
+            user=user,
+            wg_id=wg_id,
+            combination=combination,
+            model_id=model_id,
+            orchestrator=orchestrator,
+            # a captured task, an analysis and a window of the agent tool (E-56, ADR-544: the person types into the
+            # first program's terminal) run only the first program for now (ADR-1027 section 13)
+            first_only=captured or start or analysis is not None,
+        )
         if github_identity is not None:
             identities.require_choice(
                 connection, github_identity, user, wg_id=wg_id, root_key=context.config.platform_root_key
@@ -536,8 +536,7 @@ def create_task(
             "INSERT INTO hub.task_transition (task_id, seq, state, reason, at, by_id) VALUES (%s, 1, %s, NULL, %s, %s)",
             (task_id, state, now, user),
         )
-        if pinned is not None:
-            pinning.store(connection, task_id, pinned, now)
+        _store_pin(connection, task_id, pinned, now)
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
         detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
         audit(connection, actor, "task.create", task, now, detail=detail)
@@ -549,6 +548,7 @@ def create_task(
         if decision is None:
             # a captured task's attention record: `done/idle`, no agent works on it (ADR-107 section 6, ADR-108)
             attention_store.refresh(connection, task_id, now, outcome.effects)
+            watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
             outcome.effects.org_frame(org_id, "task", rows.task_json(connection, task_id) or {})
             outcome.body = {
                 "task": rows.task_json(connection, task_id),
@@ -567,12 +567,46 @@ def create_task(
             effects=outcome.effects,
             triggered_by=user,
         )
+        watched.created(connection, switches, task, fields_given.assignee_id, now=now, effects=outcome.effects)
         outcome.body = {
             "task": rows.task_json(connection, task_id),
             "session": _session_answer(connection, str(session_id)),
             "events": [item.result() for item in stored],
         }
     return outcome
+
+
+def _pin_for_new_task(
+    context: HubContext,
+    connection: Connection,
+    *,
+    user: UUID,
+    wg_id: UUID,
+    combination: pinning.Requested,
+    model_id: str | None,
+    orchestrator: bool,
+    first_only: bool,
+) -> tuple[Combination | None, str | None]:
+    """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
+    none and the model unchanged while the feature `multi_agent` is off."""
+    if not context.config.features.enabled(MULTI_AGENT):
+        return None, model_id
+    return pinning.for_new_task(
+        connection,
+        wg_id,
+        combination,
+        model_id,
+        context.config.model_catalog,
+        creator=pinning.Creator(user, context.config.platform_root_key),
+        orchestrator=orchestrator,
+        first_only=first_only,
+    )
+
+
+def _store_pin(connection: Connection, task_id: UUID, pinned: Combination | None, now: datetime) -> None:
+    """Store the pinned combination of a new task (ADR-1027); nothing for a task without a pin."""
+    if pinned is not None:
+        pinning.store(connection, task_id, pinned, now)
 
 
 def waits_for_device(decision: Decision) -> bool:
@@ -653,18 +687,26 @@ def _follow_up_placement(
 
 
 def _start_progress(
-    connection: Connection, task: TaskRow, actor: Actor, now: datetime, *, running_only: bool = False
+    connection: Connection,
+    task: TaskRow,
+    actor: Actor,
+    now: datetime,
+    *,
+    running_only: bool = False,
+    told: tuple[Switches, Effects],
 ) -> bool:
     """An agent starts on a prompt (a captured task's first, or a new one after the last ended): todo becomes
     inProgress, and a closed task reopens (completed becomes inProgress through the trigger `task_status`); either
-    change is a row `task.fields` of the task's history (ADR-455 section 1). True when the task reopens. A prompt with
-    `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
+    change is a row `task.fields` of the task's history (ADR-455 section 1) and tells the task's watchers
+    (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
+    prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706)."""
     if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     reopen = task.state == "closed"
     if fields.start_progress(connection, task.id) or reopen:
         audit(connection, actor, "task.fields", task, now, detail={"status": fields.IN_PROGRESS})
+        watched.status_moved(connection, told[0], task, user=cast(UUID, actor.id), now=now, effects=told[1])
     return reopen
 
 
@@ -726,7 +768,9 @@ def add_prompt(
             waiting = False
             refresh_task(connection, task, now, actor, outcome.effects)
         elif main is None or main.state in ENDING or task.state == "closed":
-            reopen = _start_progress(connection, task, actor, now, running_only=running_only)
+            reopen = _start_progress(
+                connection, task, actor, now, running_only=running_only, told=(context.config.features, outcome.effects)
+            )
             move, decision = _follow_up_placement(connection, task, main, now, window, plan=planned)
             new_id = new_session_id(now)
             create_main_session(
