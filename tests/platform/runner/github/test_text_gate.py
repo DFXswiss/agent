@@ -19,9 +19,21 @@ from agent_runner.github.client import GitHubOptions
 from agent_runner.github.op_prechecks import PRECHECKS
 from agent_runner.operations import checks
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.queries import device_api
 
+from ..credentials.identity_kit import TASK
 from ..credentials.kit import ALICE, Env, github_body, kit_env, make_record
-from .comment_texts import EN_DE_SUMMARY, FIRST_RUN, LONG_NOTE, ONE_SENTENCE, ROUNDS_COMMENT, SECOND_RUN, example
+from .comment_texts import (
+    EN_DE_SUMMARY,
+    EXAMPLE_MODELS,
+    FIRST_RUN,
+    LONG_NOTE,
+    ONE_SENTENCE,
+    ROUNDS_COMMENT,
+    SECOND_RUN,
+    example,
+    neutral,
+)
 from .test_executors import precheck_request
 
 REPO = "octo-org/hello"
@@ -168,8 +180,19 @@ def test_a_comment_follows_the_team_rule_without_a_request(store_dsn: str) -> No
     with_github(store_dsn, github, body)
 
 
-def test_texts_that_keep_the_rules_pass(store_dsn: str) -> None:
+def test_texts_that_keep_the_rules_pass(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     github = GitHub()
+    review_sessions = [
+        {"session_id": f"01a26690-0000-7000-8000-00000000000{n}", "depth": 1, "model_id": model}
+        for n, model in enumerate(EXAMPLE_MODELS.values(), 1)
+    ]
+
+    async def hub(_context: object, target: str) -> dict[str, object]:
+        # the platform's record of the task's review subagents (KONZEPT E-80): the models the worked comments name
+        assert target == f"/v1/device/tasks/{TASK}"
+        return {"task": {"task_id": TASK}, "sessions": review_sessions}
+
+    monkeypatch.setattr(device_api, "_get", hub)
     github.files["docs/CONTRIBUTING.md@develop"] = contents(AGENT_RULES)
     github.files["CONTRIBUTING.md@main"] = contents(AGENT_RULES)
 
@@ -223,7 +246,7 @@ def test_the_team_rule_binds_without_a_repository_rule(store_dsn: str) -> None:
         assert refused.pointers == ["/params/body"]
         assert str(refused.message).startswith("comment_rules=summary_too_long: 6 English")
         # a pull request text carries no review: the guard reads a review only from a comment of its own
-        for text in (ROUNDS_COMMENT, example(FIRST_RUN)):
+        for text in (ROUNDS_COMMENT, neutral(example(FIRST_RUN))):
             review = await refusal(env, "github.create_pull_request", pull(text, base="release"))
             assert str(review.message).startswith("comment_rules=review_unmarked:")
 
@@ -317,7 +340,9 @@ def test_refusals_of_the_kind_need_no_rule(store_dsn: str) -> None:
         assert str(unmarked.message).startswith("comment_rules=review_unmarked:")
         broken = await refusal(env, "github.comment", comment(REPORT))
         assert str(broken.message).startswith("comment_rules=local_ci_report_invalid:")
-        mixed = await refusal(env, "github.comment", comment(REPORT + "\n" + example(FIRST_RUN), a38_review=True))
+        mixed = await refusal(
+            env, "github.comment", comment(REPORT + "\n" + neutral(example(FIRST_RUN)), a38_review=True)
+        )
         assert "local CI report and review record must be separate comments" in str(mixed.message)
         unclosed = await refusal(env, "github.comment", comment("One.\n<details>\nTwo."))
         assert str(unclosed.message).startswith("comment_rules=details_unclosed:")

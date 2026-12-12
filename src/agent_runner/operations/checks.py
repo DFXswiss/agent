@@ -21,6 +21,9 @@ booleans; the guest's `local_check:"passed"` is only a hint) and adds the rules 
    the address and the rules between its fields (`vaultuse.web.check`, `params_invalid` with pointers, ADR-904 S1b);
    `mail.draft`, `mail.send`: at most 50 recipients together; `mail.label`: at least one of `add`, `remove`, `move`
    (`mail.rules`, `params_invalid` with pointers, ADR-904 S2a);
+   `telegram.find`: `query` and `before_id` only with `chat`, no control character in `query`; `telegram.send`: a
+   text of at most 4096 UTF-16 code units without a lone surrogate (`vaultuse.telegramform.find_check`, `send_check`,
+   `params_invalid` with pointers, ADR-904 S2b);
 2. commit paths (`path_invalid`, with pointers): relative, no empty, `.`, `..` or `.git` segment;
 3. repository allow-list of the workgroup settings when it is set (`repo_not_allowed`; every repository a request
    names: `repo` of every type with it, so not `github.list_repositories` and `github.request_connection`, and the
@@ -63,7 +66,7 @@ from agent_runner.operations.extensions import CheckFailed
 from agent_runner.operations.settings import WorkgroupSettings
 from agent_runner.profiles.model import NAME_RE as PROFILE_NAME_RE
 from agent_runner.sessions.records import LocalSession
-from agent_runner.vaultuse import web
+from agent_runner.vaultuse import telegramform, web
 from agent_runner.workvm import sync
 
 MAX_POINTERS = 32
@@ -664,6 +667,26 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("item", "url"),
     ),
+    # ADR-904 stage S2b (the rules between the fields: `vaultuse.telegramform.find_check` and `send_check`, step 1)
+    "telegram.find": TypeRules(
+        {
+            "item": UUID,
+            "chat": _matches(telegramform.CHAT_RE),
+            "query": _text(1, telegramform.MAX_QUERY),
+            "before_id": _range(1, 2**31 - 1),
+            "limit": _range(1, telegramform.MAX_LIMIT),
+        },
+        ("item",),
+    ),
+    "telegram.send": TypeRules(
+        {
+            "item": UUID,
+            "chat": _matches(telegramform.CHAT_RE),
+            "text": _text(1, telegramform.MAX_TEXT),
+            "reply_to": _range(1, 2**31 - 1),
+        },
+        ("item", "chat", "text"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -803,6 +826,8 @@ BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "mail.draft": mail_rules.recipients_check,
     "mail.send": mail_rules.recipients_check,
     "mail.label": mail_rules.label_check,
+    "telegram.find": telegramform.find_check,
+    "telegram.send": telegramform.send_check,
 }
 """The rules between the fields of a type that its schema cannot express (step 1)."""
 

@@ -33,15 +33,15 @@ central and nothing is routed. Without a valid central executor that announced a
 
 **Routing of an operation** (`route_operation`, called by the registration for an accepted operation): a type that
 needs a credential (`github.*`, `mail.find`, `dfx.debug`, ADR-538 section 4; `web.request`, ADR-904 stage S1b;
-`mail.draft`, `mail.send`, `mail.label`, ADR-904 stage S2a) of a
+`mail.draft`, `mail.send`, `mail.label`, ADR-904 stage S2a; `telegram.find`, `telegram.send`, ADR-904 stage S2b) of a
 session on a platform device whose runner announced `central.handover` (it hands such operations over instead of
 executing them) goes to the online valid central executor with the smallest ID that announced `central.operations` and
 serves the session's workgroup (an active member of the organization assigned to the workgroup - it reads the
 parameters with the workgroup key, which it holds as every platform device that joined the organization, ADR-471).
 Without one the session's device executes it as before; an older runner never announces `central.handover`, so its
-operations stay with it. For `web.request` the hub then refuses that device the vault item (`vault.store.session`, rule
-E-62), so the operation fails with the reason and nothing is sent; the same holds for the mailbox of a writing mail
-operation (`mailboxes.store.use`).
+operations stay with it. For `web.request`, `telegram.find` and `telegram.send` the hub then refuses that device the
+vault item (`vault.store.session`, rule E-62), so the operation fails with the reason and nothing is read or sent;
+the same holds for the mailbox of a writing mail operation (`mailboxes.store.use`).
 """
 
 from __future__ import annotations
@@ -74,14 +74,17 @@ FEATURES = {
 HANDOVER = "central.handover"
 """Announced by a runner that hands the credential operations of its sessions to the central executor the
 registration names (`executor_id`) instead of executing them (ADR-538 step P4)."""
-CREDENTIAL_TYPES = frozenset({"mail.find", "mail.draft", "mail.send", "mail.label", "dfx.debug", "web.request"})
+CREDENTIAL_TYPES = frozenset(
+    {"mail.find", "mail.draft", "mail.send", "mail.label", "dfx.debug", "web.request", "telegram.find", "telegram.send"}
+)
 GITHUB_PREFIX = "github."
 
 
 def needs_credential(operation_type: str) -> bool:
     """The operation's execution needs a credential (ADR-538 section 4): `github.*`, `mail.find`, `dfx.debug`,
-    `web.request`, which opens an agent vault item (ADR-904 stage S1b), and `mail.draft`, `mail.send` and `mail.label`,
-    which sign in to a mailbox (ADR-904 stage S2a)."""
+    `web.request`, which opens an agent vault item (ADR-904 stage S1b), `mail.draft`, `mail.send` and `mail.label`,
+    which sign in to a mailbox (ADR-904 stage S2a), and `telegram.find` and `telegram.send`, which open the owner's
+    Telegram account from the vault (ADR-904 stage S2b)."""
     return operation_type.startswith(GITHUB_PREFIX) or operation_type in CREDENTIAL_TYPES
 
 

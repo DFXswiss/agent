@@ -29,20 +29,23 @@ belongs to, `_block`) or HTML (`section_unknown`) - and no `EN:` / `DE:` label (
 after a closed `<details>` belongs to the summary, as before. Before the first section everything is the summary, as
 before; a section before the summary is refused (`summary_missing`). A comment has no sections.
 
-**Kinds of text** (`kind`): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged
-by the guard's own parser when it is posted (`github.a38`); an A38 local CI report (the marker `DFX-LOCAL-CI:v1`) by
-the existing parser of its machine block (`agent_cli.local_ci.parse_comment`) and, because the guard reads only that
-block, by the visible shape `agent a38 run` writes (`REPORT_RULE`); a text carrying both is refused with the guard's
-reason. Without the review marker, a text - also a local CI report - that has the shape of an A38 review comment
-(its titles, status line or lane lines) or that reports a review result (`_REPORTED`: a result - `no defects`,
-`3 findings`, `approved`, `keine Mängel` - that belongs to the review run(s) named right before it - `Review 1:`,
-`Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2 found`, `Reviews 1 and 2:`, `Review 1/2:`, with a
-dash or an arrow as well -, also
-inside `<details>`; markers, titles and results inside code are quoted, not used) is refused with the
-guard's reason for a missing marker, and with the reason for both runs in one comment when it names both runs
-(`reports_review`); a result word elsewhere in a sentence is no review result. A pull request text never carries a
-review (`pull_shape`): the guard reads a review only from a comment of its own. Every other text follows the visible
-rule; the word "review" alone changes nothing.
+**Kinds of text** (`kind`, read from the raw text as the guard reads a comment: a marker inside code counts too,
+KONZEPT E-80): an A38 review comment (the guard's marker `A38-REVIEW:v1`, or `a38_review: true`) is judged by the
+guard's own parser when it is posted (`github.a38`), in every repository, adopter of A38 or not; an A38 local CI
+report (the guard's `looks_like_report`: its markers or the name `DFX-LOCAL-CI`) by the existing parser of its block
+(`agent_cli.local_ci.parse_comment`) and, because the guard reads only that block, by the visible shape `agent a38 run`
+writes (`REPORT_RULE`), and when it is posted by the guard's report gate (`github.a38_report`); a text carrying both is
+refused with the guard's reason. Without the review marker, a text - also a local CI report - that has the shape of an
+A38 review comment (a line that starts with its title - `First review with`, `Second review with`, `Erster Review
+mit`, `Zweiter Review mit` -, `titled`, KONZEPT E-80; its status line or lane lines) or that reports
+a review result (`_REPORTED`: a result - `no defects`, `3 findings`, `approved`, `keine Mängel` - that belongs to the
+review run(s) named right before it - `Review 1:`, `Review #2 (Model B) -`, `Review 1 result:`, `Review 1 and Review 2
+found`, `Reviews 1 and 2:`, `Review 1/2:`, with a dash or an arrow as well -, also inside `<details>`; titles and
+results inside code are quoted, not used, markers are not) is refused with the guard's reason for a missing marker,
+and with the reason for both runs in one comment when it names both runs (`reports_review`); a result word elsewhere
+in a sentence is no review result. A pull request text and its title never carry a review or a local CI report
+(`pull_shape`: no marker, no review record's title, no report marker): the guard reads both only from a comment of
+their own. Every other text follows the visible rule; the word "review" alone changes nothing.
 """
 
 from __future__ import annotations
@@ -184,6 +187,11 @@ _REPORTED = re.compile(rf"{_ONE_RUN}(?:{_JOIN}(?:{_ONE_RUN}|{_NUMBER_ONLY}))*{_L
 """A result that belongs to the run(s) named right before it: `Review 1: no defects`, `Review 1 (Model A) found 3
 findings`, `Review 1 and Review 2 found no defects`, `Reviews 1 and 2: no defects`, `First review approved`."""
 _ASIDE = re.compile(r"\([^)]*\)")
+NAMED_REPORT = (
+    "The text names DFX-LOCAL-CI, and the A38 guard reads every comment that does as a local CI report (KONZEPT E-80);"
+    ' write "local CI report" instead of that name, or post the generated report.md unchanged.'
+)
+"""The refusal of a text that only names the report's marker (no marker line): what to write instead."""
 GUARD_MIXED = "local CI report and review record must be separate comments"
 """The guard's reason for one comment with both marker pairs (`a38_review.check_comment`)."""
 GUARD_NO_MARKER = "review markers missing or duplicated"
@@ -237,12 +245,31 @@ def repo_rule(contributing: str, source: str) -> Rule | None:
     return Rule(en=en, de=de, labels=True, source=source)
 
 
+_RECORD_TITLE = re.compile(r"^(?:(?:First|Second) review\s+with\b|(?:Erster|Zweiter) Review\s+mit\b)")
+"""The start of a review record's title as the guard reads it (`docs/a38.md`, "Review completion"; the prefixes of
+`agent_cli.a38_review._review_titles`): `First review with <reviewer>`, `Second review with ...`, `Erster Review mit
+...`, `Zweiter Review mit ...`, whatever follows the reviewer on the line (KONZEPT E-80). The words without `with` /
+`mit` (`First review, then merge.`, `Second review round fixes`, `Erster Review-Fund`) are no title; a review result
+after them is `_REPORTED`'s."""
+
+
+def titled(body: str) -> bool:
+    """True when a line of `body` outside code (also inside `<details>`, without emphasis, heading marks and tags,
+    `<summary>First review ...`) starts with a review record's title (`_RECORD_TITLE`), whatever follows it: such a
+    text claims to be a review run. Without the machine block it is refused with the guard's reason (`_unmarked`);
+    with it, the guard's own parser judges it (`github.a38`)."""
+    return any(_RECORD_TITLE.match(_text(line)) for line in without_code(body, inline=False).splitlines())
+
+
 def kind(body: str, *, a38_review: bool) -> str:
-    """`REVIEW`, `REPORT` or `TEXT` (module docstring); a marker inside code is quoted, not used."""
-    text = without_code(body)
-    if a38_review or looks_like_review(text):
+    """`REVIEW`, `REPORT` or `TEXT` (module docstring), read as the guard reads a comment: from the raw text, a marker
+    inside code included (`a38_review.looks_like_review`, `a38_guard.looks_like_report`, KONZEPT E-80), so no review
+    record and no report reaches GitHub past the guard's check by sitting in a code block."""
+    from agent_cli.a38_guard import looks_like_report  # noqa: PLC0415 - the guard's module is large
+
+    if a38_review or looks_like_review(body):
         return REVIEW
-    if BEGIN_MARK in text or END_MARK in text:
+    if looks_like_report(body):
         return REPORT
     return TEXT
 
@@ -634,7 +661,7 @@ def _once(found: list[Broken]) -> list[Broken]:
 
 def shape(body: str, *, a38_review: bool) -> list[Broken]:
     """The refusals that depend on the kind of the text alone (module docstring)."""
-    if mixes_report_and_review(without_code(body)):
+    if mixes_report_and_review(body):  # the raw text, as the guard reads it (KONZEPT E-80)
         return [Broken("review_mixed", f"The guard says: {GUARD_MIXED}; post the report and the review apart.")]
     found = kind(body, a38_review=a38_review)
     if found == REVIEW:
@@ -643,6 +670,9 @@ def shape(body: str, *, a38_review: bool) -> list[Broken]:
         try:
             parse_comment(body)
         except LocalCiError as error:
+            if BEGIN_MARK not in body and END_MARK not in body:
+                # only the name: the guard reads such a comment as a report too (`looks_like_report`, KONZEPT E-80)
+                return [Broken("local_ci_report_invalid", NAMED_REPORT)]
             return [
                 Broken(
                     "local_ci_report_invalid",
@@ -661,9 +691,9 @@ def _unmarked(body: str) -> list[Broken]:
     docstring), empty otherwise."""
     runs = reports_review(body)
     shaped = any(_REVIEW_SHAPE.match(plain(line)) for line in without_code(body, inline=False).splitlines())
-    if not shaped and not runs:
+    if not shaped and not runs and not titled(body):
         return []
-    what = "has the shape of an A38 review comment" if shaped else "reports review results"
+    what = "reports review results" if runs and not shaped else "has the shape of an A38 review comment"
     both = f"; it names both review runs, and the guard says: {GUARD_BOTH_RUNS}" if len(runs) > 1 else ""
     return [
         Broken(
@@ -675,14 +705,24 @@ def _unmarked(body: str) -> list[Broken]:
 
 
 def pull_shape(body: str) -> list[Broken]:
-    """The refusals of a pull request text by its content: the guard reads a review only from a comment of its own, so a
-    pull request text carries no review block and no review results."""
+    """The refusals of a pull request text or title by its content: the guard reads a review and a local CI report only
+    from a comment of its own, so a pull request text carries no review block, no review record's title (`titled`), no
+    review results and no report marker (KONZEPT E-80); `text_gate.judge` applies it to a given title as well."""
     if looks_like_review(without_code(body)):
         return [
             Broken(
                 "review_unmarked",
                 "A pull request text is no review comment and the guard reads a review only from a comment of its"
                 " own; post each review run as its own comment as docs/a38.md defines it, with a38_review: true.",
+            )
+        ]
+    code_free = without_code(body)
+    if BEGIN_MARK in code_free or END_MARK in code_free:
+        return [
+            Broken(
+                "local_ci_report_invalid",
+                "A pull request text is no local CI report and the guard reads the report only from a comment of the"
+                " author's own (KONZEPT E-80); post the generated report.md unchanged as its own comment.",
             )
         ]
     return _unmarked(body)

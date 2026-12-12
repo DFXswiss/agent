@@ -40,6 +40,7 @@
     "vault.web_request",
     "session.context_fact",
     "vault.ssh",
+    "vault.telegram",
     "mail.write"
   ]
 }

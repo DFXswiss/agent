@@ -163,7 +163,7 @@ def test_the_refusal_names_the_place_and_the_fix() -> None:
     assert "body line 3 column 16:" in message
     assert "body line 5 column 1:" in message
     assert "remove them from the text and send it again" in message
-    assert "Review session <ID>" in message
+    assert "Only an A38 review record names a model: the one its review session ran with" in message
     assert all(" " <= char <= "~" for char in message)
 
 

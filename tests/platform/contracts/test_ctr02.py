@@ -929,6 +929,9 @@ SPEC_OPS: dict[str, tuple[str, str, str, int | None]] = {
     "mail.draft": ("mailbox to cc bcc subject body", "mailbox message_id drafted", "", None),
     "mail.send": ("mailbox to cc bcc subject body", "mailbox message_id recipients refused sent_copy", "", None),
     "mail.label": ("mailbox id add remove move", "mailbox id moved_to", "", None),
+    # ADR-904 stage S2b: the owner's Telegram account from the vault, no dedupe (telegram.send: an idempotency key)
+    "telegram.find": ("item chat query before_id limit", "chat chats messages truncated", "", None),
+    "telegram.send": ("item chat text reply_to", "chat message_id date", "", None),
 }
 SPEC_REPO = "^[A-Za-z0-9-]{1,39}/[A-Za-z0-9._-]{1,100}$"
 # 03-api.md section 9: (type, field, longest valid value length).

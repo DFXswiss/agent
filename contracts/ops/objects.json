@@ -1998,6 +1998,12 @@
           "$ref": "#/$defs/result_web_request"
         },
         {
+          "$ref": "#/$defs/result_telegram_find"
+        },
+        {
+          "$ref": "#/$defs/result_telegram_send"
+        },
+        {
           "$ref": "#/$defs/result_mail_draft"
         },
         {
@@ -5055,6 +5061,256 @@
         "body_bytes",
         "truncated",
         "masked"
+      ],
+      "additionalProperties": false
+    },
+    "telegram_chat_ref": {
+      "type": "string",
+      "description": "a chat of the owner's account: me (the owner's own saved messages), @username of a user, group or channel, or a chat's ID as telegram.find answers it (a user positive, a basic group negative, a channel or supergroup -100...)",
+      "pattern": "^(me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19})$"
+    },
+    "telegram_chat": {
+      "type": "object",
+      "description": "a chat of the owner's Telegram account (ADR-904 stage S2b): its ID (the form telegram.find and telegram.send take as chat), kind (self: the owner's saved messages), title (the name or title as the account shows it), username (null without one), unread (the unread count of a dialog, null outside the dialog list) and the date of its newest message (null when unknown)",
+      "properties": {
+        "id": {
+          "type": "string",
+          "pattern": "^-?[1-9][0-9]{0,19}$"
+        },
+        "kind": {
+          "type": "string",
+          "enum": [
+            "self",
+            "user",
+            "group",
+            "channel"
+          ]
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 256
+        },
+        "username": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[A-Za-z][A-Za-z0-9_]{3,31}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "unread": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "last_date": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "kind",
+        "title",
+        "username",
+        "unread",
+        "last_date"
+      ],
+      "additionalProperties": false
+    },
+    "telegram_message": {
+      "type": "object",
+      "description": "one message of a chat (ADR-904 stage S2b): its ID in the chat, date, whether the owner sent it (out), the sender's ID (null for a channel post without one), its text (at most 4096 characters; media without text answer an empty text and media true) and the ID of the message it replies to (null for none)",
+      "properties": {
+        "id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "date": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "out": {
+          "type": "boolean"
+        },
+        "from_id": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^-?[1-9][0-9]{0,19}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "text": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "media": {
+          "type": "boolean"
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 2147483647
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "id",
+        "date",
+        "out",
+        "from_id",
+        "text",
+        "media",
+        "reply_to"
+      ],
+      "additionalProperties": false
+    },
+    "params_telegram_find": {
+      "type": "object",
+      "description": "telegram.find (ADR-904 stage S2b, row 2e): read the owner's own Telegram chats with the owner's account from an agent vault item of kind telegram_account, executed by the central executor (rule E-62); the session never sees the account. Without chat: the newest dialogs of the account (chats). With chat: the newest messages of that chat, older than before_id when given, only those whose text contains query when given. The runner checks the rules between the fields (params_invalid with pointers): query and before_id only with chat.",
+      "properties": {
+        "item": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "chat": {
+          "$ref": "#/$defs/telegram_chat_ref"
+        },
+        "query": {
+          "type": "string",
+          "description": "a text the messages contain (Telegram's search, without case); no control character",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "before_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "limit": {
+          "type": "integer",
+          "description": "default 20",
+          "minimum": 1,
+          "maximum": 50
+        }
+      },
+      "required": [
+        "item"
+      ],
+      "additionalProperties": false
+    },
+    "result_telegram_find": {
+      "type": "object",
+      "description": "chat: the chat asked for (null for the dialog list); chats: the dialogs, newest first (empty for a chat); messages: the messages of the chat, newest first (empty for the dialog list); truncated: a text was cut to 4096 characters or more chats or messages exist than were answered",
+      "properties": {
+        "chat": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/telegram_chat"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "chats": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/telegram_chat"
+          }
+        },
+        "messages": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "$ref": "#/$defs/telegram_message"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "chat",
+        "chats",
+        "messages",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "params_telegram_send": {
+      "type": "object",
+      "description": "telegram.send (ADR-904 stage S2b, row 2d, decision 8): send one plain-text message to a chat as the owner, with the owner's account from an agent vault item of kind telegram_account, executed by the central executor (rule E-62). The hub decides every use (rule E-76): a personal item only in the owner's own tasks where the owner alone writes (decision 13), and with the owner's confirmation per message switched on it holds the send until the owner confirmed it. No formatting (the text is sent as it is), no link preview, no media. The runner refuses a text longer than 4096 UTF-16 code units or with a lone surrogate (params_invalid).",
+      "properties": {
+        "item": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "chat": {
+          "$ref": "#/$defs/telegram_chat_ref"
+        },
+        "text": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 4096
+        },
+        "reply_to": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        }
+      },
+      "required": [
+        "item",
+        "chat",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "result_telegram_send": {
+      "type": "object",
+      "description": "the chat the message went to, the message's ID in it and its date as Telegram stored it",
+      "properties": {
+        "chat": {
+          "$ref": "#/$defs/telegram_chat"
+        },
+        "message_id": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647
+        },
+        "date": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "chat",
+        "message_id",
+        "date"
       ],
       "additionalProperties": false
     },

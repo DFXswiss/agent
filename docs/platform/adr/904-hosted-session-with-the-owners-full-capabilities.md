@@ -85,6 +85,8 @@ outcome cannot be reached that way, section 2 says so.
   the deviation and its reason are recorded in [ADR-101](101-agent-vault.md), stage S1d, "Decisions recorded here".
   Note (2026-12-11, stage S2a): the owner's confirmation per message of `mail.send` (decision 8) is likewise not a
   `human.approval` but a hold the hub decides at every use (section 8 below, "Deviations").
+  Note (2026-12-11, stage S2b): the owner's confirmation per message of `telegram.send` (decision 8) is likewise not a
+  `human.approval` but a hold the hub decides at every use (section 9 below, "Deviations").
 
 ### 2. Capability map
 
@@ -101,8 +103,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
 | 2a | Two mailboxes, reading | today | Mailbox credentials released to the workgroup, read with `mail.find` ([ADR-099](099-mailboxes-read-by-the-platform.md)); the business mailbox in a DFX workgroup, the private one only in the private organization. Requires mailbox access by password (IMAP); a mailbox that allows only the provider's own sign-in needs stage S2. |
 | 2b | Mailboxes, drafting, sending, labels | change (built: stage S2a, section 8) | New operations `mail.draft`, `mail.send`, `mail.label` on a released mailbox, executed by the central executor (stage S2, question 8). Before S2a [ADR-098](098-working-modes.md) §5 kept outside messages content-free (amended there for the owner's own mailboxes) and [ADR-640](640-business-agent.md) proposes only `report.mail`. |
 | 2c | Project-tracking service | change | Vault item of kind API key, used by the web-request tool of ADR-101 decision 2 (stage S1); a dedicated operation only if needed often. |
-| 2d | Telegram, sending | today (orchestrator channel) / change (as the owner) | The hosted orchestrator's conversation reaches the owner's linked chats ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-835](835-telegram-voice-messages-and-files.md)). Sending as the owner to other chats from any session: new operation `telegram.send` with the owner's credential from the vault (stage S2, question 8). |
-| 2e | Telegram, reading the owner's own chats | change | New read operation `telegram.find` with the owner's account credential from the vault, executed by the central executor like `mail.find` (stage S2). The orchestrator channel of ADR-706 reads only the chats linked to the owner's bot. |
+| 2d | Telegram, sending | today (orchestrator channel) / change (as the owner; built: stage S2b, section 9) | The hosted orchestrator's conversation reaches the owner's linked chats ([ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md), [ADR-835](835-telegram-voice-messages-and-files.md)). Sending as the owner to other chats from any session: new operation `telegram.send` with the owner's credential from the vault (stage S2, question 8). |
+| 2e | Telegram, reading the owner's own chats | change (built: stage S2b, section 9) | New read operation `telegram.find` with the owner's account credential from the vault, executed by the central executor like `mail.find` (stage S2). The orchestrator channel of ADR-706 reads only the chats linked to the owner's bot. |
 | 2f | Claude documentation | today | Web search where the model access has it, the platform browser ([ADR-085](085-browser-as-platform-operation.md)). |
 | 2g | Developer tools on the local Chrome; the browser extension | change | Laptop bridge (section 4, stage S4): the bridge proxies the local Chrome's developer protocol, so the session drives the owner's signed-in browser. Without the bridge: the platform browser with a fresh profile and VNC for a person ([ADR-106](106-vnc-when-a-human-is-needed.md)) - today. |
 | 2h | Developer tools on a remote Chrome | today (platform browser) / change (that Chrome) | Browsing is the platform browser today. That specific remote Chrome: its developer port reached from the work VM through the SSH forwarding of stage S1. |
@@ -335,6 +337,73 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   next step of the web client. (3) The settings `business` and `confirm` are plaintext metadata the hub decides with (E-76),
   like the release mirror; a hub that lies could mark a mailbox business, but only within the workgroups the sealed
   release names, which the device checks.
+
+### 9. Stage S2b: the owner's Telegram account (built 2026-12-11)
+
+Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, built in its own pull request; S2c follows.)
+
+- **Credential: a vault item of the new kind `telegram_account`** (decision 2, stage S1). A user's Telegram account is
+  served only by the MTProto API (the bot API of [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md) reaches
+  only the chats of a bot): the item holds the app's `api_id` and `api_hash` (registered once at my.telegram.org) and
+  a signed-in session in the StringSession form of the pinned client. The owner signs in once on the own computer with
+  the agent tool (`agent-platform vault telegram`: phone number, the code Telegram sends, the two-step password where
+  the account has one), never in a session and never on a platform device; the tool seals the fields like `vault add`.
+  The orchestrator's Telegram channel (ADR-706, [ADR-835](835-telegram-voice-messages-and-files.md)) is unchanged: it
+  stays the bot's, and this stage reuses none of its code, because the bot API and an account session are different
+  protocols.
+- **Library.** Telethon, the maintained pure-Python MTProto client (its dependencies pyaes and rsa are pure Python),
+  pinned exactly in `pyproject.toml` (`telethon==1.46.0`, layer 233); the hub does not import it, the runner's formal
+  checks and the agent tool's other commands do not either (`agent_runner.vaultuse.telegramform`).
+- **Operations.** `telegram.find` (class `read`: without `chat` the newest dialogs; with `chat` - `me`, `@username` or
+  a chat's ID - its newest messages, older than `before_id`, containing `query`, at most 50) and `telegram.send` (class
+  `write`: one plain-text message, no formatting, no link preview, no media, optionally a reply; at most 4096 UTF-16
+  code units). No dedupe fields; a session gives `telegram.send` an `idempotency_key`. Routed as credential types to
+  the central executor (rule E-62) and executed there by `agent_runner.vaultuse.executors`, like `web.request`.
+- **The hub decides each use** (rule E-76, `agent_hub.vault.telegram`). The executing device asks
+  `POST /v1/device/vault/items/{id}/use` with the tool `telegram`, the session and the operation; the hub checks what
+  every vault use needs (E-62, the collection's key, revoked, expired, the policy's workgroups, tasks and tools, the
+  kind) and that the operation is a `telegram.find` or `telegram.send` of that session executed by the asking device.
+  **Decision 13**: an item of the owner's personal collection serves only the owner's own tasks in a workgroup of the
+  owner's private organization where the owner alone writes - the rule every personal item already has
+  (`vault.store.owner_only`, checked again at each use), released there through the item's policy. A business account
+  lives in a workgroup's or organization's collection and serves where its policy says, as every such item (section
+  3); the platform does not tell a person's account from a business one, the collection does. **Rate**: at most ten new
+  sends with one item a minute (`rate`, `limit_exceeded`), so a session in a loop cannot message people as the owner
+  without end; Telegram's flood limits come on top.
+- **Confirmation per message (decision 8, E-11).** An optional setting per item, off by default
+  (`PUT /v1/vault/items/{id}/send`, `agent-platform vault send --confirm`): with it on, the hub holds every
+  `telegram.send` with the item (`hub.vault_send`, keyed by operation and item) for at most 15 minutes, for the user
+  who switched it on; the device sends nothing and asks again after the seconds the hub names
+  (`retry_after_seconds`, rule E-76; an answer without them is `decision_missing`). The user lists the held sends with
+  their chat and text (`GET /v1/me/vault-confirmations`; the agent tool opens the message from the operation's sealed
+  parameters, `vault held`) and confirms or declines one (`vault decide`); declined is `declined`, not decided in time
+  `unconfirmed`. The session's call answers `pending` meanwhile; the harness rules tell it to tell the person and not to
+  request it again.
+- **Where it runs, and its addresses** (Review 1 of #991). Only the central executor runs the two operations: the
+  client library is imported only when one runs, so a device without it (the macOS package of an own device carries
+  none) loads every other executor and fails a Telegram operation visibly. Every connection of the client checks its
+  address with the public-address rule of a web request, not only the session's stored one, and the client never moves
+  to another data centre (a `USER_MIGRATE` ends the operation): an address of Telegram's own configuration is never
+  reached; no client shares its configuration with another.
+- **Failures.** The item is opened and checked at the hub's first answer, before a hold is waited for, so a send that
+  could never leave (an item of another form, a session whose address is not a public internet address) fails at once.
+  A failure before the message left (no connection, the session refused, the chat unknown) says that nothing was sent;
+  every end of the connection after the request left (a reset, a clean close, a time that ran out, a transport error
+  code such as -404, -429 or -444), Telegram's own failure (500, `-503`) and any other failure of the client that is no
+  refusal of Telegram say it may have been sent and are never retried, and a
+  `telegram.send` found running after a restart ends without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit without content.** `vault.use` (the hub's decision with the operation; a held send once), `vault.telegram`
+  (outbox: operation, scope, find or send, the number of chats or messages, outcome), `vault.send` and
+  `vault.decision` - never a chat, a name, a username, a phone number or a text.
+- **Deviations.** (1) Not `human.approval`: the same reason as S1d and S2a - its question is sealed by the guest and
+  answered into the session, so the hub could neither tie the answer to the one operation nor hold the operation
+  itself; the hold of the hub does that job. (2) No in-app notification of a held send and no confirm control in the web
+  client in S2b: the session tells the person in its chat and the agent tool lists and decides the held sends; a
+  notification kind and the web's control are the next step of the web client, together with S2a's. (3) Personal or
+  business is the item's collection, not a switch of its own as S2a's `business` of a mailbox: a mailbox credential
+  record has no collection, a vault item has one (ADR-101 decision 1), and the policy already names the workgroups.
+  (4) Telegram's own errors are named by their code (for example `CHAT_WRITE_FORBIDDEN`) in the failure's sentence - a
+  code of Telegram's closed list, never content.
 
 ## Consequences
 

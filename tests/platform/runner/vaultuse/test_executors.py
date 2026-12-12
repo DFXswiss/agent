@@ -187,5 +187,9 @@ def test_a_failure_without_an_answer_is_retried_only_when_repeating_changes_noth
 
 
 def test_the_executor_is_registered() -> None:
-    assert {"web.request": web_request} == executors.EXECUTORS
-    assert executors.TOOL == "web_request"
+    assert {
+        "web.request": web_request,
+        "telegram.find": executors.telegram_find,
+        "telegram.send": executors.telegram_send,
+    } == executors.EXECUTORS
+    assert (executors.TOOL, executors.TELEGRAM_TOOL) == ("web_request", "telegram")

@@ -424,6 +424,33 @@ the routes of S1a-S1d only; no hub route is new.
   their IDs; renaming an item (neither the view nor the tool changes name, purpose or tags); notifications on unusual
   use (decision 6); requests for items by agents.
 
+## Stage 2 note (S2b, ADR-904): the owner's Telegram account as an item
+
+ADR-904 section 9 (stage S2b) adds the eighth kind `telegram_account` (`api_id`, `api_hash` and a signed-in MTProto
+session; `contracts/vault/telegram_account.json`) and the tool `telegram`, used by the operations `telegram.find` and
+`telegram.send` exactly as `web.request` uses its items (decision 2): the central executor asks
+`POST /v1/device/vault/items/{id}/use` for the session and the tool, the hub decides and audits the use (`vault.use`),
+the device opens the item in memory, speaks to Telegram itself and the session never sees a field. What is new for the
+vault:
+
+- **The use names its operation** (`operation_id`, required for the tool `telegram`): the hub answers only for a
+  `telegram.find` or `telegram.send` of that session that the asking device executes, so an item of this tool serves
+  one operation at a time and the audit row names it.
+- **The tool's kind** (reason `kind`): `telegram` takes only a `telegram_account`, and a `telegram_account` reaches no
+  VM tool (`VM_KINDS` does not name it) and no web request (`web.request` takes `api_key` and `login`).
+- **A hold of the hub on a use** (decision 8 of ADR-904): with the owner's confirmation per message switched on
+  (`send_confirm_by`, `PUT /v1/vault/items/{id}/send`; never by default, E-11), the use answer of a `telegram.send`
+  carries `held_until` and `retry_after_seconds` and the device waits; the owner decides each held send
+  (`PUT /v1/vault/items/{id}/confirmations/{operation}`). A rate bound of the hub per item (`rate`) comes with it.
+- **Decision 4 and ADR-904 decision 13 unchanged**: a personal `telegram_account` serves only its owner's tasks in a
+  workgroup of the owner's private organization where the owner alone writes (`owner`), released there through its
+  policy; a workgroup's or organization's account where its policy says.
+- **Sign-in on the owner's computer.** The session of the item comes from a sign-in that needs the owner (a code, the
+  two-step password); the agent tool does it once (`agent-platform vault telegram`) and seals the result like `vault
+  add`. Re-signing in (`--id`) replaces the fields as `vault rotate` does. The web view lists and revokes such an item
+  like every other; it does not sign in (a code arrives on the owner's other devices and the client library is
+  Python).
+
 ## Alternatives considered
 - **Use the operator's staff vault.** Rejected by the owner: it is internal to the operator; agent needs its own.
 - **Secrets as files in work VMs.** Rejected: a VM image, a log or a compromised session would expose them (E-37).

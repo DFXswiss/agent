@@ -99,6 +99,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "mail.draft": ({"mailbox"}, {"to", "cc", "bcc", "subject", "body"}),
     "mail.send": ({"mailbox", "to", "subject", "body"}, {"cc", "bcc"}),
     "mail.label": ({"mailbox", "id"}, {"add", "remove", "move"}),
+    # ADR-904 stage S2b
+    "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
+    "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
 }
 MANDATORY = [
     "agent.dfx.swiss",
@@ -491,3 +494,65 @@ def test_names_every_tool_of_the_platform_api(text: str) -> None:
 def test_lists_every_operation_status(text: str) -> None:
     for status in ("succeeded", "failed", "rejected", "duplicate", "denied", "pending"):
         assert f"`{status}`" in text
+
+
+# ADR-989 (the owner's directive of 2026-12-11): the hosted orchestrator decides obvious and professional choices
+# itself, records and reports them, asks only for real business decisions, and keeps the safety rules.
+ORCHESTRATOR_DECIDES = [
+    "You decide yourself and act at once wherever the professional choice is obvious or follows from what the user"
+    " already said; such a choice never becomes a question.",
+    "you never ask whether to restart a task the user asked for that failed or was stopped without its result (you"
+    " restart it)",
+    "whether to continue work the user ordered (you continue it)",
+    "which repository, branch, base, reviews, tests or scope to use (you choose them)",
+    "whether to follow a rule or decision the user already gave (you follow it)",
+    "You make the implementation decisions yourself as well",
+    "You record every decision you made yourself with its reason in the prompt of the task it concerns, and you tell"
+    " the user briefly afterwards what you decided.",
+    "You ask the user only for a real business decision: one whose answer does not follow from the user's earlier"
+    " instructions and whose options have materially different consequences - money, a release to production, an"
+    " irreversible or outward-facing action, or instructions of the user that contradict each other.",
+    "one question at a time, and name the option you recommend and why.",
+    "The safety rules stay: you never let a task merge into `main` or release to production without the user's"
+    " explicit order, a repository's own merge rules still apply (for example: only the owner merges into `main`, an"
+    " agent never merges), and a risky or destructive action needs the user's confirmation first.",
+]
+
+
+def orchestrator_section(text: str) -> str:
+    start = text.index("\n## Hosted orchestrator\n")
+    end = text.index("\n## ", start + 1)
+    return " ".join(text[start:end].split())
+
+
+@pytest.mark.parametrize("statement", ORCHESTRATOR_DECIDES)
+def test_the_hosted_orchestrator_decides_obvious_choices_itself(text: str, statement: str) -> None:
+    assert statement in orchestrator_section(text)
+
+
+def test_the_hosted_orchestrator_asks_no_longer_for_every_decision(text: str) -> None:
+    """The former point 6 let any non-implementation choice become a question; the section now lists what is asked."""
+    section = orchestrator_section(text)
+    assert "You ask the user only for business decisions, and only here in your own chat" not in section
+    # the section keeps its later points, renumbered after the new ones
+    assert "10. Write in the language of the user's prompt." in section
+    assert "11. Your chat may also reach the user over Telegram" in section
+
+
+def test_the_guide_of_the_agent_tool_says_the_same() -> None:
+    """The orchestrator reads the guide first (`run` with args `["guide"]`); it must not contradict the rules."""
+    guide = " ".join((REPO_ROOT / "src" / "agent_platform" / "guide.md").read_text(encoding="utf-8").split())
+    for statement in (
+        "Answer or approve only what your user decided; never decide a business decision for them.",
+        "What follows plainly from their instructions is decided already (ADR-989): restart a task they asked for that"
+        " failed or was stopped without its result, continue work they ordered,",
+        "without asking them back.",
+        "Record each such decision with its reason in the prompt of the task it concerns and tell your user"
+        " briefly what you decided.",
+        "one question at a time, with your recommendation.",
+        "Never let a task merge into `main` or release to production without your user's explicit order, keep a"
+        " repository's own merge rules (for example: only the owner merges into `main`, an agent never merges), and"
+        " confirm a risky or destructive action with your user first.",
+    ):
+        assert statement in guide, statement
+    assert "never decide for them." not in guide

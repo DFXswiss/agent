@@ -67,6 +67,8 @@ OPERATION_TYPES = frozenset(
         "cloudflare.pages_rollback",
         "loki.query",
         "web.request",
+        "telegram.find",
+        "telegram.send",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"
