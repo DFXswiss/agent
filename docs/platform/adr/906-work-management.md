@@ -1123,7 +1123,11 @@ routes, the kinds and their rules are 03-api.md §4.1 (`work_notifications`), §
   write of the fields compares the stored values before and after it, so the package of a field – WM-02 for its
   status field, each later package for its columns – marks its entry and changes nothing in the watchers' code. The
   four fields of the base are marked. The hub's own status moves tell the watchers too: the move to `inProgress` when
-  an agent starts on a prompt, and every close, whichever route, job or agent closed the task.
+  an agent starts on a prompt, and every close, whichever route, job or agent closed the task. A change of WM-02's
+  own status `status_id` through `PUT /v1/tasks/{task}/fields` is a status change and tells `task.status`, also a move
+  within one category, while a change of `resolution_id` alone tells `task.changed`; the moves of a status that goes
+  or of a topic given another workflow (section 1), by the request or by the job `workflows.moves`, tell no watcher:
+  they are an administrative repoint of up to 2000 tasks per step, audited per task, not a status change of a person.
 - **Nobody is notified twice.** One write tells a person once (the new assignee `task.assigned`, every other watcher
   one row with every changed field). Beside the existing kinds: a person a write makes the one the task waits for is
   told by `task.attention` alone (ADR-351); the owner and the assignee of a task assigned to another person hear of
