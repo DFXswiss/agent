@@ -519,6 +519,24 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason:
       "at most LINE_MAX links of one task in a situation-view entry, the rest counted with a link to the task's tab",
   },
+  // milestones (ADR-1049 section 9)
+  'src/ui/milestones/TaskMilestones.tsx': {
+    count: 1,
+    reason: 'the milestones of one task on its Details tab (at most OVERVIEW_LIMIT = 10, the hub counts the rest)',
+  },
+  'src/ui/screens/milestones/MilestoneForm.tsx': {
+    count: 3,
+    reason:
+      'native <option>s of the form: the scopes the person may create in (the organization and the workgroups they ' +
+      'write), the zones of the zone database (a closed list) and the responsible candidates (the org members, ' +
+      'complete by design, ADR-086 section 2)',
+  },
+  'src/ui/screens/milestones/MilestoneScreen.tsx': {
+    count: 2,
+    reason:
+      'the link rows one pasted pull request matches (at most one per readable workgroup and epoch, like LinkForm) ' +
+      'and "What is missing" (at most OVERVIEW_LIMIT = 10, the rest on the full lists)',
+  },
   'src/ui/screens/pulls/PullsScreen.tsx': {
     count: 1,
     reason: 'the workgroups the user reads as the level bar (navigation, like the phone menu Workgroups.tsx)',
