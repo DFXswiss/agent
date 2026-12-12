@@ -195,6 +195,14 @@ export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; r
   return null;
 }
 
+/** A failed read beside the answer a list page still shows (an automatic re-read on the interval, when the page is
+ *  visible again or after a reconnect, or a further page): its reason and "Reload" above the kept rows, so they never
+ *  look current. Nothing without an answer: the page's empty state says the read then (`ReadState`). */
+export function StaleFailure({ read }: { readonly read: CostRead<unknown> }) {
+  if (read.answer === null || read.error === null) return null;
+  return <ReadState read={read} asked />;
+}
+
 /** The (i) of a figure: the button and, opened, the sheet with how it is computed. */
 export function CostInfo({
   title,

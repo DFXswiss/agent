@@ -17,7 +17,7 @@ import {
   usePeople,
   useTaskText,
 } from './lists';
-import { costsPath, PeriodBar, ReadState, Truncated } from './parts';
+import { costsPath, PeriodBar, ReadState, StaleFailure, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 export function CostsTasksScreen() {
@@ -47,6 +47,7 @@ export function CostsTasksScreen() {
       intro={
         <>
           <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          <StaleFailure read={read} />
           {answer?.tasksTruncated === true && <Truncated cap={answer.limits.tasks} testId="costs.tasks.truncated" />}
         </>
       }

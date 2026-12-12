@@ -12,7 +12,7 @@ import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
-import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, usePersonName } from './parts';
+import { ByType, costsPath, Course, Headline, PeriodBar, ReadState, StaleFailure, usePersonName } from './parts';
 import { useCostPerson, useCostPeriod } from './useCosts';
 
 export function CostsPersonScreen() {
@@ -45,9 +45,9 @@ export function CostsPersonScreen() {
       intro={
         <>
           <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          <StaleFailure read={read} />
           {answer !== null && (
             <>
-              {read.error !== null && <ReadState read={read} asked />}
               <Headline view={answer} />
               {/* the details closed until asked for, as on the overview (C6); the address keeps them open for a link */}
               <Disclosure summary={t('costs.types.title')} urlKey="types" testId="costs.types-detail">

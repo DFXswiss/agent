@@ -2939,7 +2939,10 @@ task by its number and, where the caller reads it, its title.
   the (i) of every other member shows the formula alone. Only the overview's answer names `rates`: on the page of one
   person each (i) shows the formula alone, without bases, market prices or price list versions.
 - **Empty, loading, failure** as the subscription charts show them; a period without costs shows "No costs in this
-  period" and the headline figures at 0.
+  period" and the headline figures at 0. Each of the six pages shows every state of its read: "Loading" until the first
+  answer, a failure with its reason and "Reload" in place of the rows while nothing was read, and a failed re-read (the
+  interval, visible again, a reconnect) or a failed further page with its reason and "Reload" beside the rows it keeps
+  (`StaleFailure` of `web/src/ui/screens/costs/parts.tsx`), so kept rows never look current.
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered). View types of the UI health report: `costs`,
   `costs.people`, `costs.person`, `costs.tasks`, `costs.models`, `costs.person-models`.
