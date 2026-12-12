@@ -14,7 +14,8 @@ ADR-027 section 3 (additive): the community of all users (`docs/platform/spec/14
   `read.community.requests`, `read.community.mutes`, `read.community.moderators` (metadata only, never names or text).
 - `ws/INDEX.json`, `ws/sse/objects.json`, `ws/sse/community.json`: the frame `community {change, seq}`.
 - `community/vectors.json`: test vectors of the community formats (key check, key request, wraps, message, invalid
-  bodies). They are **not** in `vectors/`: runners and VMs never take part in the community (ADR-069 decision 9), so
+  bodies).
+  They are **not** in `vectors/`: runners and VMs never take part in the community (ADR-069 decision 9), so
   no runner section is needed (CON-02 stays unchanged).
 
 Nothing existing changes meaning: old clients ignore the new frame; the runner uses none of the new files.

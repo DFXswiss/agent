@@ -4,13 +4,17 @@ Status: Accepted (2026-12-02)
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Importing a repository of 11 700 files into a session's workspace took 6 to 9 minutes on 2026-12-02 (35 to 50 ms per file), also when only 5 files had changed. Measured: the guest's import code needs 0.6 s for it alone, but up to 15.7 ms per file as soon as one busy Python thread runs in the same process - every system call gives the interpreter lock up and waits up to CPython's switch interval of 5 ms to get it back (a lock convoy). The guest's control process and the runner's daemon now switch every 0.2 ms; the import opens each directory once instead of every parent for every file; and `github.merge_base` sends only the files the merge changes (`files/import?changes=true`, guest change `HOT-52-import-changes`), checked against what the workspace holds, instead of the whole tree
+- Summary: Importing a repository of 11 700 files into a session's workspace took 6 to 9 minutes on 2026-12-02 (35 to 50 ms per file), also when only 5 files had changed.
+  Measured: the guest's import code needs 0.6 s for it alone, but up to 15.7 ms per file as soon as one busy Python thread runs in the same process - every system call gives the interpreter lock up and waits up to CPython's switch interval of 5 ms to get it back (a lock convoy).
+  The guest's control process and the runner's daemon now switch every 0.2 ms; the import opens each directory once instead of every parent for every file; and `github.merge_base` sends only the files the merge changes (`files/import?changes=true`, guest change `HOT-52-import-changes`), checked against what the workspace holds, instead of the whole tree
 
 Implements HOT-52 stage 4. The owner, on 2026-12-02 with the figures of release 44: "Der Import in den Workspace des
 Gasts braucht 6 bis 9 Minuten für 11 700 Dateien, also 35 bis 50 ms je Datei, auch wenn sich nur 5 Dateien geändert
 haben." and "Miss, was der Import je Datei tut (Aufrufe an den Gast, Journal-Einträge, Platte) und warum unveränderte
-Dateien Zeit kosten. Ein Import schreibt nur, was sich gegenüber dem Workspace geändert hat, und überträgt es in einem
-Stück statt Datei für Datei." Builds on ADR-352 (the merge base in seconds) and ADR-370 (the GitHub quota).
+Dateien Zeit kosten.
+Ein Import schreibt nur, was sich gegenüber dem Workspace geändert hat, und überträgt es in einem
+Stück statt Datei für Datei."
+Builds on ADR-352 (the merge base in seconds) and ADR-370 (the GitHub quota).
 
 ## Context
 
@@ -40,41 +44,51 @@ on disk, a session user) on the 11 758 files of this repository (62 MB, a 72 MB 
   does not change it.
 - **The lock convoy is**: with one busy Python thread in the same process - the control process runs the capture
   scanners, the transcript followers and the journal beside every import and uses about 1.6 cores - the same import
-  took 184 s (15.7 ms per file). Each system call releases the interpreter lock; the busy thread takes it and keeps
-  it for up to the switch interval (5 ms) before the import thread gets it back. With more busy threads and a loaded
+  took 184 s (15.7 ms per file).
+  Each system call releases the interpreter lock; the busy thread takes it and keeps
+  it for up to the switch interval (5 ms) before the import thread gets it back.
+  With more busy threads and a loaded
   host this reaches the 35 to 50 ms per file of the operations.
 
 ## Decision
 
 1. **Switch interval** (`agent_guest.control.SWITCH_SECONDS`, `agent_runner.lifecycle.SWITCH_INTERVAL_S`): both
    long-running processes call `sys.setswitchinterval(0.0002)` at their start (the guest's control process had set
-   1 ms since HOT-55; this lowers it). A thread that waits for the lock gets it after 0.2 ms instead of 5 ms; the busy
+   1 ms since HOT-55; this lowers it).
+   A thread that waits for the lock gets it after 0.2 ms instead of 5 ms; the busy
    threads lose a few per cent of their throughput.
 2. **One open per directory** (`files._Chain`): the import keeps the directories of the member before open and opens
    only what is new below them; at most `MAX_DEPTH` descriptors.
 3. **Imports of changes** (`files.import_changes`, `files/import?dir=...&replace=true&changes=true`, guest change `HOT-52-import-changes`):
    the first member `.agent-import-changes.json` names every path the import writes or deletes with the git blob its
-   file must have now (`null`: none); the other members are the written files. Inside the scanner's lock every named
+   file must have now (`null`: none); the other members are the written files.
+   Inside the scanner's lock every named
    file is checked (another content, a link, a directory or a file of another owner: `state_conflict`, nothing
    changes; a change of the session during the moves that follow is `state_conflict` too, with the earlier moves
-   done, and the runner imports the whole tree), then each written file is moved into place with one `rename` and each deleted one unlinked. Files the
+   done, and the runner imports the whole tree), then each written file is moved into place with one `rename` and each deleted one unlinked.
+   Files the
    import does not name are never opened; the scanner takes the written files as known and forgets the deleted ones
    (`changing`), so nothing is reported as a change of the session.
 4. **`github.merge_base` sends only changes**: the pre-check's export of the workspace (which it makes anyway for the
    workspace protection) is kept as `workspace.json` (path, blob, execute bit); the executor imports only what the
-   merge changes against it - for #320 the files the base brought, not 11 700. An older guest (`request_invalid`), a
+   merge changes against it - for #320 the files the base brought, not 11 700.
+   An older guest (`request_invalid`), a
    workspace that is no longer as exported at a path the merge names (`state_conflict`) or no export (`discard`)
-   gets the whole tree as before. Unlike the whole tree, an import of changes leaves alone what the merge does not
+   gets the whole tree as before.
+   Unlike the whole tree, an import of changes leaves alone what the merge does not
    name: a file the session changed or added elsewhere after the pre-check, and what the export leaves out (`.git`
-   directories, protected names, empty directories). That is no loss of protection - the session can make the same
+   directories, protected names, empty directories).
+   That is no loss of protection - the session can make the same
    state right after any import, and `github.commit` exports and compares again - but a change of `github.merge_base`.
 
 ## Measured before and after
 
 The guest's code of develop (8098f9c) and of this change, each on the 11 758 files of this repository in a work VM
-with 4 cores, as root with a session user, the capture's guard and the journal on disk. "Busy" is one CPU-bound Python
+with 4 cores, as root with a session user, the capture's guard and the journal on disk.
+"Busy" is one CPU-bound Python
 thread in the same process, as the control process has beside every import; the median of 5 runs, develop and this
-change alternating (range in brackets). The spread is the host's: the convoy depends on when the busy thread is
+change alternating (range in brackets).
+The spread is the host's: the convoy depends on when the busy thread is
 scheduled.
 
 | 11 758 files | develop, idle | develop, busy | this change, busy |
@@ -85,8 +99,10 @@ scheduled.
 | export before a commit | 0.4 s | 21.7 s (3.2 - 47.1) | 3.9 s (1.9 - 7.4) |
 
 The first single measurement with one busy thread gave 184 s for the checkout of develop, 25.6 s with the directory
-chain alone and 4.4 s with the chain and the switch interval. In operations the same import took 408 s, about eight
-times the median above: there more threads compete and the host is loaded. Scaled the same way, a merge of few changes
+chain alone and 4.4 s with the chain and the switch interval.
+In operations the same import took 408 s, about eight
+times the median above: there more threads compete and the host is loaded.
+Scaled the same way, a merge of few changes
 (the import of changes) stays at a few seconds, the export before a commit at about half a minute, and a checkout of
 the whole tree at about a minute and a half - the checkout is the next to send only changes.
 
@@ -94,9 +110,11 @@ the whole tree at about a minute and a half - the checkout is the next to send o
 
 - An import, a checkout and the export before a commit no longer wait 5 ms per system call for the interpreter lock;
   a merge of few changes writes few files.
-- A guest without the change `HOT-52-import-changes` refuses `changes=true` (`request_invalid`); the runner then imports the whole tree. Such a
+- A guest without the change `HOT-52-import-changes` refuses `changes=true` (`request_invalid`); the runner then imports the whole tree.
+  Such a
   guest keeps its switch interval (5 ms, or 1 ms since HOT-55) and its walk per file until its image is updated; the runner's switch
   interval applies at once.
 - Not covered: `github.checkout` still sends the whole tree (the workspace may hold anything; it gets decisions 1 and
   2), and the keeper's import (#389) still writes the whole merged tree - both can use `changes=true` once the
-  runner knows the workspace's state there. Why the control process uses 1.6 cores is HOT-51's and HOT-55's question.
+  runner knows the workspace's state there.
+  Why the control process uses 1.6 cores is HOT-51's and HOT-55's question.

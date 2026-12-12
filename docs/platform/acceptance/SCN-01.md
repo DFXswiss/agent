@@ -1,8 +1,10 @@
 # SCN-01 – acceptance evidence (M1 scenarios A: E2E-01/06/07/08, PERF-01/02)
 
 Devices by role only: **runner device** (T1: everything; T2: runner, VMs, doubles) and **second device** (T2: hub,
-PostgreSQL, browser, orchestrator). Golden image: shared cache of the integration state, adopted by the run's runner
-(`agent-runner image adopt`), warm pool 2 VMs. Model double on the runner device, reached in the VMs through the guest
+PostgreSQL, browser, orchestrator).
+Golden image: shared cache of the integration state, adopted by the run's runner
+(`agent-runner image adopt`), warm pool 2 VMs.
+Model double on the runner device, reached in the VMs through the guest
 loopback tunnel of ADR-034.
 
 ## E2E (07-testing.md section 2.1)
@@ -14,7 +16,8 @@ loopback tunnel of ADR-034.
 
 Standard end checks of every iteration: no egress violation (connections only through the relays to hub and model
 double, plus the VM operating systems' NTP/DNS to the device's resolver), model double `state.ok`, runners alive, VMs
-of the run deleted. The audit-chain check is reported as not available until `agent-hub audit verify` exists (HUB-16).
+of the run deleted.
+The audit-chain check is reported as not available until `agent-hub audit verify` exists (HUB-16).
 
 Time to working from the hub database (`session.first_working_at − task.created_at`), T1, iterations 1/2/3:
 
@@ -32,7 +35,8 @@ egress violation.
 ## PERF (07-testing.md sections 2.2 and 5.3)
 
 `e2e/platform/perf/`, CSV `perf-time-to-working.csv` in the run's artefacts (per task: total and, per start state,
-hub receive time and device time after `task.created_at`). Five runs per series here; the acceptance numbers (20/10/10)
+hub receive time and device time after `task.created_at`).
+Five runs per series here; the acceptance numbers (20/10/10)
 are taken by ACC-M1/PFM-01 (`E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10`).
 
 | Series | Runs | p95 | max | Pass (< 10 s) | Longest step |
@@ -41,7 +45,8 @@ are taken by ACC-M1/PFM-01 (`E2E_PERF_RUNS=20 E2E_PERF_SHORT_RUNS=10`).
 | PERF-01 new workgroup in an existing org | 5 | 0.82 s | 0.82 s | yes | `vm_ready` 0.51 s at the hub |
 | PERF-02 clone fallback (pool 0) | 5 | 6.89 s | 6.89 s | yes | `vm_ready` 6.2–6.3 s (clone and boot) |
 
-Run on the merged state (`e2e.sh SCN-01 --topology t1 --only PERF-01,PERF-02`). Every start state's hub receive time
+Run on the merged state (`e2e.sh SCN-01 --topology t1 --only PERF-01,PERF-02`).
+Every start state's hub receive time
 and device time are in the CSV; no run reached 10 s.
 
 ## Integration fixes found by the scenarios

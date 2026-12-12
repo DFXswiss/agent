@@ -1,6 +1,7 @@
 # HOT-39 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-081 section 8 (no own subscription of an account that is already an
+ADR-027 section 3 (additive).
+Decision: ADR-081 section 8 (no own subscription of an account that is already an
 organization's subscription).
 
 ## Errors (`enums/error-codes.json`, `common.json`)

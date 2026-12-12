@@ -54,11 +54,13 @@ Coverage of `agent_runner.github` and of the guest file modules: 100 % lines and
 - `make platform-ci-linux` on the runner device (`guest-ci` VM, root, Landlock ABI 4): 53 passed, including the three
   file tests above.
 - `tools/wp/gates.sh RUN-10` (first run): lint, types, contracts and the Linux job green; `platform-test` 8137 passed
-  and one hygiene finding in the new tests (literal secret samples), fixed. The final gate run before the merge is
+  and one hygiene finding in the new tests (literal secret samples), fixed.
+  The final gate run before the merge is
   recorded in the workspace report of the package and repeated by the merge script.
 - Review fixes added: header bombs (PAX and GNU long names over 64 KiB), backslash paths, export entry bound, an
   unread export stream, skipped entries kept by `plan`, `trim` of the scratch blobs.
 
 ## Not run here
-- E2E-21 and E2E-22 do not exist yet (SCN-04); ATK-34 and ATK-40 as attack-suite specs come with ATS-02. The unit and
+- E2E-21 and E2E-22 do not exist yet (SCN-04); ATK-34 and ATK-40 as attack-suite specs come with ATS-02.
+  The unit and
   integration tests above cover their file and archive cases.

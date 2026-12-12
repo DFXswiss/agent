@@ -1,11 +1,14 @@
 # KOR-29 (implicit start) – contract changes
 
-ADR-027 section 3 (additive). Producer: the runner (`agent_runner.workvm.manager`); consumer: the guest's check of
+ADR-027 section 3 (additive).
+Producer: the runner (`agent_runner.workvm.manager`); consumer: the guest's check of
 tool results (`agent_guest.mcp_tools._forward.outcome`); 13-work-vm.md sections 3 and 7.
 
-A cold start of a work VM can take minutes, longer than the guest waits for a tool call (at most 33 s). Until now
+A cold start of a work VM can take minutes, longer than the guest waits for a tool call (at most 33 s).
+Until now
 `workvm_exec` and `workvm_browse` started a VM implicitly and then ran into the guest's `timeout`, and
-`workvm_status` answered `workvm: null` during the start. The runner now joins every further call of the same scope to
+`workvm_status` answered `workvm: null` during the start.
+The runner now joins every further call of the same scope to
 the start in flight and answers within the guest's budget.
 
 ## `mcp/objects.json`
@@ -22,9 +25,11 @@ the start in flight and answers within the guest's budget.
 
 `oneOf` the previous result and `output_workvm_starting`.
 
-Version 0.11.0: the contracts the guest bundles change. The runner gives the `starting` answer and the two status fields
+Version 0.11.0: the contracts the guest bundles change.
+The runner gives the `starting` answer and the two status fields
 only to guests from 0.11.0 (`agent_runner.subagents.guest_features.START_ANSWER`); an older guest gets the existing
-tool error `unavailable` "The work VM is starting or being removed. Try again shortly." and the status without
+tool error `unavailable` "The work VM is starting or being removed.
+Try again shortly." and the status without
 `started_at` and `queue_position`.
 
 Fixtures: `valid/starting.json` and invalid starting shapes under `fixtures/mcp/tools/workvm_exec.output/`,

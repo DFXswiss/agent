@@ -39,7 +39,8 @@
 ## Items
 
 ### GA-01  A38 gate before a review comment or a local CI report is posted
-- where: `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/a38_report.py` `check`, `reasons_sync` (the same gate for a local CI report, KONZEPT E-80); `src/agent_runner/github/a38_models.py` `checked`, `verdict`, `PROVIDERS` (the model of a review record against the hub's record of the task's subagent sessions, KONZEPT E-80); `src/agent_runner/github/comments.py` `comment` (17)
+- where: `src/agent_runner/github/a38.py` `check` (136), `poster_id` (122), `GuardApi` (58); `src/agent_runner/github/a38_report.py` `check`, `reasons_sync` (the same gate for a local CI report, KONZEPT E-80); `src/agent_runner/github/a38_models.py` `checked`, `verdict`, `PROVIDERS` (the model of a review record against the hub's record of the task's subagent sessions, KONZEPT E-80);
+  `src/agent_runner/github/comments.py` `comment` (17)
 - names: `agent_runner.github.a38:check`, `agent_runner.github.a38:poster_id`, `agent_runner.github.a38:GuardApi.paginate`, `agent_runner.github.a38:CALL_TIMEOUT_S`, `agent_runner.github.a38:MAX_PAGES`, `agent_runner.github.a38:NO_ACCOUNT`, `agent_runner.github.comments:comment`
 - kind: policy-check, admit, threshold
 - decides: whether a comment counts as an A38 review comment or a local CI report (`text_rules.kind`) and, if so, whether it may be posted at all, by running the guard's parser or the guard's report gate (with the report's order to Review 1) shipped with this runner; it fails closed when the posting account, the pull request, the A38 manifest or another fact cannot be read (KONZEPT E-80).
@@ -66,7 +67,8 @@
 
 ### GA-03  What of a failed job's log a session gets
 - where: `src/agent_runner/github/actions.py` `get_job_logs` (233), `_failed` (195), constants (75-80); `src/agent_runner/github/joblogs.py` `MARKERS` (64), `Excerpt` (161), constants (38-46)
-- names: `agent_runner.github.actions:RUNS_SHOWN`, `agent_runner.github.actions:JOBS_SHOWN`, `agent_runner.github.actions:STEPS_SHOWN`, `agent_runner.github.actions:TOTAL_BYTES`, `agent_runner.github.actions:MIN_BYTES`, `agent_runner.github.actions:LOG_BYTES`, `agent_runner.github.joblogs:MARKERS`, `agent_runner.github.joblogs:JOB_LINES`, `agent_runner.github.joblogs:JOB_BYTES`, `agent_runner.github.joblogs:TAIL_LINES`, `agent_runner.github.joblogs:EXIT_BEFORE`, `agent_runner.github.joblogs:BLOCK_AFTER`, `agent_runner.github.joblogs:Excerpt`
+- names: `agent_runner.github.actions:RUNS_SHOWN`, `agent_runner.github.actions:JOBS_SHOWN`, `agent_runner.github.actions:STEPS_SHOWN`, `agent_runner.github.actions:TOTAL_BYTES`, `agent_runner.github.actions:MIN_BYTES`, `agent_runner.github.actions:LOG_BYTES`, `agent_runner.github.joblogs:MARKERS`, `agent_runner.github.joblogs:JOB_LINES`, `agent_runner.github.joblogs:JOB_BYTES`,
+  `agent_runner.github.joblogs:TAIL_LINES`, `agent_runner.github.joblogs:EXIT_BEFORE`, `agent_runner.github.joblogs:BLOCK_AFTER`, `agent_runner.github.joblogs:Excerpt`
 - kind: threshold, choose
 - decides: which runs, jobs and log lines are shown (failure markers, window sizes, byte budgets, which jobs are skipped).
 - inputs: GitHub's runs, jobs and log stream; constants of the runner build.
@@ -112,7 +114,9 @@
 - hub knows today: nothing of the cache; the limit is a contract constant (`ops/rules.json`) the hub ships but does not enforce here.
 - two devices differ: request cost against the account's quota differs per device (cold cache); a kept archive holds repository content in plaintext on a runner disk.
 - verdict: moves
-- why: with P4 the central executor fetches and seals the archive; the cache and its eviction live there. The size limit is a platform limit the hub should send as a parameter. Only the import into the VM stays on the runner.
+- why: with P4 the central executor fetches and seals the archive; the cache and its eviction live there.
+  The size limit is a platform limit the hub should send as a parameter.
+  Only the import into the VM stays on the runner.
 - adr538: P4
 - risk: medium
 
@@ -177,20 +181,24 @@
 - hub knows today: nothing of these rows (sealed results); it knows the operations exist.
 - two devices differ: after a session moves, the new device has no rows: a commit to a new branch fails `not_found`, and execute bits are treated differently (mode changes lost or invented).
 - verdict: moves
-- why: workspace bookkeeping belongs to the party that builds the commit. With P4 the guest reports the workspace state sealed and the central executor keeps base and modes per session. What the guest can do (keeps modes, takes changes) is a reported capability, not a local choice; only the import call stays on the runner.
+- why: workspace bookkeeping belongs to the party that builds the commit.
+  With P4 the guest reports the workspace state sealed and the central executor keeps base and modes per session.
+  What the guest can do (keeps modes, takes changes) is a reported capability, not a local choice; only the import call stays on the runner.
 - adr538: P4
 - risk: medium
 
 ### GA-12  Waiting, holding or failing a GitHub request for the account's rate limit
 - where: `src/agent_runner/github/client.py` `GitHubClient._gate_wait` (469), `_note_limit` (477), `_admit` (520), `_refusal` (547), `_ask` (626-674), `RateGate` (215), constants (82-84)
-- names: `agent_runner.github.client:RATE_WAIT_MAX_S`, `agent_runner.github.client:DEFAULT_RETRY_AFTER_S`, `agent_runner.github.client:RETRY_AFTER_MAX_S`, `agent_runner.github.client:GitHubClient._gate_wait`, `agent_runner.github.client:GitHubClient._admit`, `agent_runner.github.client:GitHubClient._note_limit`, `agent_runner.github.client:GitHubClient._refusal`, `agent_runner.github.client:RateGate`, `agent_runner.github.client:GitHubClient.low`
+- names: `agent_runner.github.client:RATE_WAIT_MAX_S`, `agent_runner.github.client:DEFAULT_RETRY_AFTER_S`, `agent_runner.github.client:RETRY_AFTER_MAX_S`, `agent_runner.github.client:GitHubClient._gate_wait`, `agent_runner.github.client:GitHubClient._admit`, `agent_runner.github.client:GitHubClient._note_limit`, `agent_runner.github.client:GitHubClient._refusal`,
+  `agent_runner.github.client:RateGate`, `agent_runner.github.client:GitHubClient.low`
 - kind: admit, schedule, retry-policy, threshold, measure-decide, local-state
 - decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
 - inputs: the rate-limit headers this device saw, per-daemon budgets per account, the device clock, the caller lane (`quota.CALLER`).
 - hub knows today: nothing; the budget lives in each daemon's memory (a monitoring textfile sample only).
 - two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the keeper of one starves the person's writes on another.
 - verdict: moves
-- why: one budget per GitHub account in the central executor (the single caller after P4); the hub decides holds from its report. The plain HTTP timeout stays a transport mechanic.
+- why: one budget per GitHub account in the central executor (the single caller after P4); the hub decides holds from its report.
+  The plain HTTP timeout stays a transport mechanic.
 - adr538: P4
 - risk: high
 
@@ -424,7 +432,8 @@
 - hub knows today: the choices, defaults and enablement (it is their source: `agent_hub/github/device_state.py`, `agent_hub/github/identities.py`), and the outcome (`github_identity` in the registration, `agent_hub/operations/register.py`); it cannot see whether a record opens.
 - two devices differ: with different caches, key epochs or a stale desired state the same operation acts with different GitHub accounts: commits, pull requests and comments of one task under different accounts; a security and attribution difference.
 - verdict: moves
-- why: steps 1-5 need only hub data, so the hub resolves and sends the identity ID; the steps that need an opened record (it holds a token, signs, may write) are answered once by the central executor. The runner executes with the ID it is given.
+- why: steps 1-5 need only hub data, so the hub resolves and sends the identity ID; the steps that need an opened record (it holds a token, signs, may write) are answered once by the central executor.
+  The runner executes with the ID it is given.
 - adr538: P4
 - risk: high
 
@@ -437,7 +446,9 @@
 - hub knows today: the hub decides the same thing too: `agent_hub/github/identities.py` `usable_by`, `choosable`, `is_private`, `is_enabled`, `require_usable`.
 - two devices differ: the same rule in two code bases with two inputs (device book versus hub tables, device setting versus hub's operator organization): an identity is usable on one device and forbidden on another.
 - verdict: moves
-- why: the hub's rule decides. Only a re-check stays, and not on a runner: the check against the verified log is a zero-trust check that protects the credential from a hub that lies, and it stays with the party that opens the record (central executor), refusing loudly. `OPERATOR_GITHUB_ORG` must become a signed platform fact, not a device setting.
+- why: the hub's rule decides.
+  Only a re-check stays, and not on a runner: the check against the verified log is a zero-trust check that protects the credential from a hub that lies, and it stays with the party that opens the record (central executor), refusing loudly.
+  `OPERATOR_GITHUB_ORG` must become a signed platform fact, not a device setting.
 - adr538: P4
 - risk: high
 
@@ -489,7 +500,8 @@
 - hub knows today: nothing.
 - two devices differ: each device checks once on its own; a token swapped at GitHub is noticed at different times.
 - verdict: moves
-- why: the check itself is kept: it is a consistency check of the credential that protects against a wrong record (zero trust). It stays with whoever opens the record, which after P4 is the central executor and no longer a runner.
+- why: the check itself is kept: it is a consistency check of the credential that protects against a wrong record (zero trust).
+  It stays with whoever opens the record, which after P4 is the central executor and no longer a runner.
 - adr538: P4
 - risk: low
 
@@ -502,7 +514,8 @@
 - hub knows today: nothing (a device metric).
 - two devices differ: the alarm is split over devices; a platform-wide rate is not visible.
 - verdict: moves
-- why: an alarm on a rights violation belongs to the party that decides usability (hub or central executor), reported centrally. Listed because unsure: mere reporting would stay, but the refusal it reports moves.
+- why: an alarm on a rights violation belongs to the party that decides usability (hub or central executor), reported centrally.
+  Listed because unsure: mere reporting would stay, but the refusal it reports moves.
 - adr538: P4
 - risk: low
 
@@ -525,10 +538,12 @@
 - kind: schedule, elect, local-state
 - decides: a round every 120 s after the previous one ended; candidates are the pull requests whose `github.create_pull_request` succeeded on this device and whose task has a live main session here, plus the hub's assignment (`watch.extra`).
 - inputs: local `runner.operation` and `runner.session`, the hub's `GET /v1/device/pr-watch`.
-- hub knows today: the hub decides the same thing too for the watch: `agent_hub/contexts/watch.py` `assigned` (the device of the task's newest main session watches). The keeper's own SQL candidate list is a second, local election.
+- hub knows today: the hub decides the same thing too for the watch: `agent_hub/contexts/watch.py` `assigned` (the device of the task's newest main session watches).
+  The keeper's own SQL candidate list is a second, local election.
 - two devices differ: a pull request opened on device A whose session now lives on B is a candidate by A's local rows and by B's assignment; the rounds overlap or, with a stale row, nobody merges.
 - verdict: moves
-- why: one election and one schedule at the hub (it already assigns the watch): the hub orders a keeper round for a pull request and session. ADR-538 §2 leaves "the timing of the round" on the runner; this inventory says that timing is a decision too.
+- why: one election and one schedule at the hub (it already assigns the watch): the hub orders a keeper round for a pull request and session.
+  ADR-538 §2 leaves "the timing of the round" on the runner; this inventory says that timing is a decision too.
 - adr538: P4 (reads and merge only; the timing is none)
 - risk: high
 
@@ -541,20 +556,23 @@
 - hub knows today: session states, prompts in flight and pauses (it is their source); not the device's quota view.
 - two devices differ: priority between platform work and a person's instruction is judged from device-local queues; a device with a stale view merges under a person's turn.
 - verdict: moves
-- why: the decision moves: the hub knows session state, prompts and pauses and should order the round only when it is allowed. What stays on the device is the last interlock only: the short lock around the workspace import (`_switch`) is a physical interlock of the device's own VM (never import while a turn runs) and stays as a loud refusal.
+- why: the decision moves: the hub knows session state, prompts and pauses and should order the round only when it is allowed.
+  What stays on the device is the last interlock only: the short lock around the workspace import (`_switch`) is a physical interlock of the device's own VM (never import while a turn runs) and stays as a loud refusal.
 - adr538: none
 - risk: medium
 
 ### GA-40  What the keeper does with a moved base: quiet, notice, or merging and moving the branch itself
 - where: `src/agent_runner/github/keeper.py` `act` (726), `told_only` (712), `_write` (795), `_merged` (815), `workspace_is_head` (487), `signer_of` (562), `merge_commit` (583), `compute` (464), `read` (442)
-- names: `agent_runner.github.keeper:act`, `agent_runner.github.keeper:told_only`, `agent_runner.github.keeper:_write`, `agent_runner.github.keeper:_merged`, `agent_runner.github.keeper:workspace_is_head`, `agent_runner.github.keeper:signer_of`, `agent_runner.github.keeper:merge_commit`, `agent_runner.github.keeper:MESSAGE`, `agent_runner.github.keeper:QUIET`, `agent_runner.github.keeper:BEHIND`, `agent_runner.github.keeper:FINDINGS`
+- names: `agent_runner.github.keeper:act`, `agent_runner.github.keeper:told_only`, `agent_runner.github.keeper:_write`, `agent_runner.github.keeper:_merged`, `agent_runner.github.keeper:workspace_is_head`, `agent_runner.github.keeper:signer_of`, `agent_runner.github.keeper:merge_commit`, `agent_runner.github.keeper:MESSAGE`, `agent_runner.github.keeper:QUIET`, `agent_runner.github.keeper:BEHIND`,
+  `agent_runner.github.keeper:FINDINGS`
 - kind: choose, policy-check, admit
 - decides: conflict → notice; clean without findings → nothing; findings without renames → notice; renames and a clean workspace and a signer → the keeper commits a merge, moves the branch ref and replaces the workspace; otherwise `behind`.
 - inputs: the three trees, the migration check (GA-45), a fresh workspace export, `merge_prep` rows, the identity's key, the App's `workflows` permission.
 - hub knows today: the outcome only as far as the conflict watch reports `clean` / `conflict`; a keeper merge reaches the hub only through GitHub.
 - two devices differ: with two runner versions (for example before and after ADR-497) one device still merges every moved base and gives branches new heads that void reviews, another never does: user-visible, and it costs test runs.
 - verdict: moves
-- why: whether the platform changes a task's branch is a platform policy: the hub orders the action, the central executor computes, signs and moves (ADR-538 §2). The runner only exports and imports ciphertext.
+- why: whether the platform changes a task's branch is a platform policy: the hub orders the action, the central executor computes, signs and moves (ADR-538 §2).
+  The runner only exports and imports ciphertext.
 - adr538: P4
 - risk: high
 
@@ -573,14 +591,16 @@
 
 ### GA-42  The keeper's notices: text, once per base tip, late or dropped, resuming a suspended session
 - where: `src/agent_runner/github/keeper.py` `notify` (937), `_notice_vm` (917), `_hand_over` (1084), `notice_of` (1054), `prompt_id` (400), `_settled` (1296), `_late` (1346), `findings_told` (1226), `_untold_merge` (1380), `seen` (383), `quiet_heads` (1241), `TEXTS` (240), `NAMED_MAX` (202)
-- names: `agent_runner.github.keeper:notify`, `agent_runner.github.keeper:_notice_vm`, `agent_runner.github.keeper:_hand_over`, `agent_runner.github.keeper:_settled`, `agent_runner.github.keeper:_late`, `agent_runner.github.keeper:findings_told`, `agent_runner.github.keeper:seen`, `agent_runner.github.keeper:quiet_heads`, `agent_runner.github.keeper:prompt_id`, `agent_runner.github.keeper:TEXTS`, `agent_runner.github.keeper:NAMED_MAX`
+- names: `agent_runner.github.keeper:notify`, `agent_runner.github.keeper:_notice_vm`, `agent_runner.github.keeper:_hand_over`, `agent_runner.github.keeper:_settled`, `agent_runner.github.keeper:_late`, `agent_runner.github.keeper:findings_told`, `agent_runner.github.keeper:seen`, `agent_runner.github.keeper:quiet_heads`, `agent_runner.github.keeper:prompt_id`, `agent_runner.github.keeper:TEXTS`,
+  `agent_runner.github.keeper:NAMED_MAX`
 - kind: local-state, schedule, admit, policy-check
 - decides: what a session is told and when: one notice per base tip, older conflict notices dropped, findings told once, a suspended session resumed (a VM start) for a notice, which rounds are skipped from memory (`Seen`, `quiet_heads`).
 - inputs: `runner.branch_keeper` rows on this device, two in-memory maps per daemon, session state.
 - hub knows today: for the conflict watch it keeps `told_*` per link (`hub.pr_link_watch`) and the notices (`hub.pr_link_notice`); the keeper's rows are unknown to it.
 - two devices differ: after a session moves, the new device has no rows and tells the same conflict or findings again, or wakes a suspended session a second time (cost of a VM start and a turn).
 - verdict: moves
-- why: what was told to a task is task state at the hub (it already keeps it for the watch); the hub decides to notify and to resume. The runner delivers the prompt it is given.
+- why: what was told to a task is task state at the hub (it already keeps it for the watch); the hub decides to notify and to resume.
+  The runner delivers the prompt it is given.
 - adr538: none (a prompt is content: P7 for its sealing)
 - risk: high
 
@@ -612,7 +632,8 @@
 
 ### GA-45  Renumbering and restamping a branch's migrations
 - where: `src/agent_runner/github/keeper_migrations.py` `check` (386), `_numbered_renames` (310), `_id_renames` (333), `rivals` (241), `apply` (513), `stamp` (236), constants (102-106)
-- names: `agent_runner.github.keeper_migrations:check`, `agent_runner.github.keeper_migrations:_numbered_renames`, `agent_runner.github.keeper_migrations:_id_renames`, `agent_runner.github.keeper_migrations:rivals`, `agent_runner.github.keeper_migrations:apply`, `agent_runner.github.keeper_migrations:stamp`, `agent_runner.github.keeper_migrations:RENUMBERABLE`, `agent_runner.github.keeper_migrations:TEXT_MAX`, `agent_runner.github.keeper_migrations:OTHERS_MAX_PAGES`, `agent_runner.github.keeper_migrations:NAMED_MAX`
+- names: `agent_runner.github.keeper_migrations:check`, `agent_runner.github.keeper_migrations:_numbered_renames`, `agent_runner.github.keeper_migrations:_id_renames`, `agent_runner.github.keeper_migrations:rivals`, `agent_runner.github.keeper_migrations:apply`, `agent_runner.github.keeper_migrations:stamp`, `agent_runner.github.keeper_migrations:RENUMBERABLE`,
+  `agent_runner.github.keeper_migrations:TEXT_MAX`, `agent_runner.github.keeper_migrations:OTHERS_MAX_PAGES`, `agent_runner.github.keeper_migrations:NAMED_MAX`
 - kind: choose, policy-check, measure-decide, threshold
 - decides: which migrations of a branch get which new number or ID (IDs from the device's clock and the other open pull requests it read), which references are rewritten, when nothing is renamed (`held`, repair branch), and what the note says.
 - inputs: the trees, `.agent/migrations.json`, the open pull requests' files, the device clock (`env.wall`), `migration_numbers.assess`.
@@ -643,7 +664,8 @@
 - decides: whether a pull request may be merged: open, exact head, base not protected, the workgroup's criteria (passed verdicts, green checks, GitHub approvals) and separation of duties; using the platform verdicts and committers **this device knows**.
 - inputs: workgroup settings as loaded on the device, `runner` review store (verdicts and committers per workgroup on this device), GitHub pull request, reviews, checks.
 - hub knows today: the workgroup's merge settings (it stores them; I did not verify whether it reads them or they are sealed), the registered `review.verdict` and `github.merge` operations and their outcome; it does not evaluate the criteria.
-- two devices differ: a verdict given by a review session on device A is unknown to the merge session on device B: the merge is refused, or a `rejected` verdict on A is not seen and B merges. A direct rights and release difference.
+- two devices differ: a verdict given by a review session on device A is unknown to the merge session on device B: the merge is refused, or a `rejected` verdict on A is not seen and B merges.
+  A direct rights and release difference.
 - verdict: moves
 - why: release rules are the platform's core policy: the hub holds verdicts, committers and criteria and decides; the central executor reads GitHub's facts and performs the merge the hub approved.
 - adr538: P4 (execution; `review.verdict` text is P7)
@@ -697,7 +719,8 @@
 - hub knows today: nothing.
 - two devices differ: an algorithm change between runner versions makes the same merge clean on one device and conflicting on another; the keeper (GA-40) acts on it.
 - verdict: moves
-- why: a computation, but one that decides the content of a commit; ADR-538 §4 already has the central executor merge. Unsure whether it is "a decision" in the owner's sense; listed because its outcome differs by device version.
+- why: a computation, but one that decides the content of a commit; ADR-538 §4 already has the central executor merge.
+  Unsure whether it is "a decision" in the owner's sense; listed because its outcome differs by device version.
 - adr538: P4
 - risk: medium
 
@@ -736,22 +759,31 @@
 - hub knows today: nothing.
 - two devices differ: the whole-tree fallback removes files the merge does not name (an older guest), the change import keeps them; the stored preparation is the local state of GA-20.
 - verdict: moves
-- why: the choice and the preparation move: which form is written and what is remembered as clean is decided by the central executor that produced the merge. Only the import call stays, because writing into its own VM is the device's job.
+- why: the choice and the preparation move: which form is written and what is remembered as clean is decided by the central executor that produced the merge.
+  Only the import call stays, because writing into its own VM is the device's job.
 - adr538: P4
 - risk: medium
 
 ## Notes
 
-- **Coverage.** All 31 files were read completely: 54 items, 8 files without an item.
-- **One-word verdicts.** Five items carry a part that stays, named in their `why` field: GA-31 and GA-35 (a zero-trust re-check kept by the party that opens the record), GA-39 (the lock around the workspace import), GA-52 (the export), GA-54 (the import call). Their decision moves, so their verdict is `moves`.
-- **Module list.** `branches.py` also uses GA-29 and GA-04; `commit.py` also uses GA-14 and GA-29. In `client.py` the 30 s / 300 s socket timeouts, body bounds, redirect allow-lists and pagination are transport mechanics and stay.
-- **Hub versus central executor.** Almost every item is "P4" in ADR-538, but P4 moves the *execution* to the central executor; it does not say that the *hub* decides. The hub is blind (ADR-003), so I split the targets:
+- **Coverage.**
+  All 31 files were read completely: 54 items, 8 files without an item.
+- **One-word verdicts.**
+  Five items carry a part that stays, named in their `why` field: GA-31 and GA-35 (a zero-trust re-check kept by the party that opens the record), GA-39 (the lock around the workspace import), GA-52 (the export), GA-54 (the import call).
+  Their decision moves, so their verdict is `moves`.
+- **Module list.**
+  `branches.py` also uses GA-29 and GA-04; `commit.py` also uses GA-14 and GA-29.
+  In `client.py` the 30 s / 300 s socket timeouts, body bounds, redirect allow-lists and pagination are transport mechanics and stay.
+- **Hub versus central executor.**
+  Almost every item is "P4" in ADR-538, but P4 moves the *execution* to the central executor; it does not say that the *hub* decides.
+  The hub is blind (ADR-003), so I split the targets:
   - the hub decides from its own data: GA-02, GA-10, GA-16, GA-26, GA-30 (steps 1-5), GA-31, GA-33, GA-38, GA-39, GA-41, GA-42, GA-47, GA-48, GA-49;
   - the central executor decides because it needs an opened credential or content: GA-01, GA-04, GA-05, GA-12, GA-13, GA-14, GA-17, GA-18, GA-32, GA-40, GA-45, GA-51.
 - **ADR-538 leaves two decisions on the runner on purpose** (a work package must change the ADR, not only the code):
   - the keeper's timing ("the runner keeps only the timing of the round", §2 and §6): GA-38, GA-39;
   - the conflict watch runs on "the device of the task's newest main session" (ADR-608, `agent_hub/contexts/watch.py`): GA-43.
-- **Device-local tables that carry decisions and are lost when a session changes device.** They should move together:
+- **Device-local tables that carry decisions and are lost when a session changes device.**
+  They should move together:
   - `runner.operation` as fact store (GA-10, GA-11, GA-19, GA-38);
   - `runner.merge_prep` and the remembered digests (GA-20, GA-52, GA-54);
   - `runner.branch_keeper` (GA-42, GA-44);
@@ -769,6 +801,9 @@
   - GA-47, GA-48, GA-49, GA-50 are one package (merge rules);
   - GA-12 and GA-13 need `quota.py` (group B: lanes, `fresh_for`, `Budget.hold`), which holds the actual thresholds (30 %, 5 %, 50 %);
   - GA-10 feeds `workvm/public_ci.py`; GA-01 feeds `workvm/full_suite.py` (ADR-655 hold).
-- **Device settings that decide** (all refused on a stripped runner by ADR-538 §6, so "removed" there): `GITHUB_API_URL`, `GITHUB_WEB_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`. Not covered by a setting and therefore easy to miss: the per-device CI gate file read by `ci.tasks.gated` (GA-48).
-- **Not verified:** whether the hub can read the workgroup settings (protected branches, merge criteria, `unsigned_commits`) or only stores them sealed; the runner loads them with `workgroup_settings.load(conn, storage_key, …)`. If they are sealed, GA-47/49 need them as hub-readable policy or the decision sits at the central executor.
-- **Out of group but called from here** (inventory them in group B or their own group): `text_rules`, `text_gate`, `vendor_names`, `quota`, `reach`, `selection`, `people`, `operator`, `revoke`, `merge_commit`, `merge_prep`, `migration_numbers`, `pull_status`, `watch`, `tasks`, `push`, `pulls`, `ops`, `snapshot`, `tarsafe`; outside github: `reviews.criteria`, `reviews.store`, `credentials.acting`, `operations.settings`, `ci.tasks`.
+- **Device settings that decide** (all refused on a stripped runner by ADR-538 §6, so "removed" there): `GITHUB_API_URL`, `GITHUB_WEB_URL`, `GITHUB_CLIENT_ID`, `GITHUB_OAUTH_CLIENT_ID`, `GITHUB_APP_SLUG`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPERATOR_GITHUB_USERS`, `OPERATOR_GITHUB_ORG`.
+  Not covered by a setting and therefore easy to miss: the per-device CI gate file read by `ci.tasks.gated` (GA-48).
+- **Not verified:** whether the hub can read the workgroup settings (protected branches, merge criteria, `unsigned_commits`) or only stores them sealed; the runner loads them with `workgroup_settings.load(conn, storage_key, …)`.
+  If they are sealed, GA-47/49 need them as hub-readable policy or the decision sits at the central executor.
+- **Out of group but called from here** (inventory them in group B or their own group): `text_rules`, `text_gate`, `vendor_names`, `quota`, `reach`, `selection`, `people`, `operator`, `revoke`, `merge_commit`, `merge_prep`, `migration_numbers`, `pull_status`, `watch`, `tasks`, `push`, `pulls`, `ops`, `snapshot`, `tarsafe`;
+  outside github: `reviews.criteria`, `reviews.store`, `credentials.acting`, `operations.settings`, `ci.tasks`.

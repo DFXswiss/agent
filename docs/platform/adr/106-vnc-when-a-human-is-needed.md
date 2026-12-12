@@ -1,24 +1,31 @@
 # ADR-106: Remote control by VNC when a process needs a human – a real RFB connection to the sandbox's screen, only for the owner's own identity, tunnelled end to end through the hub, opened by the agent tool without a link
 
 Status: Accepted (2026-11-26)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor; the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2). Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (§4a).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the login VM runs on the central executor's host instead of a runner device (one VM per login, isolated from the executor's keys, its `xvfb` and `x11vnc` as described here), and `vnc.open {kind: "login"}` is routed to the central executor;
+the tunnel through the hub, the owner-only rule and the end-to-end encryption stay (§2, §4, P2).
+Browser VMs of sessions keep their screen on the runner device; with the last steps of P7 the tunnel key of `vnc.open {kind: "session"}` is sealed to the browser VM guest's boot key and the runner splices ciphertext, and the screen of kind `mac` stays readable by the runner as part of the residual of the dedicated Macs (§4a).
 
 - [KONZEPT](../KONZEPT.md): [E-39](../KONZEPT.md#e-39), [E-04](../KONZEPT.md#e-04), [E-25](../KONZEPT.md#e-25), [E-33](../KONZEPT.md#e-33)
 - Deviates from DESIGN.md: no
-- Summary: Remote control by VNC when a process needs a human: a real RFB connection to the screen of the login or browser VM (Chromium with a window on Xvfb, `x11vnc` on the VM's loopback, one-time password), only for the owner's own identity, never an agent; `vnc.open` and a tunnel through the hub's signed WebSockets, encrypted end to end per direction; `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or after idle; audit without content
+- Summary: Remote control by VNC when a process needs a human: a real RFB connection to the screen of the login or browser VM (Chromium with a window on Xvfb, `x11vnc` on the VM's loopback, one-time password), only for the owner's own identity, never an agent; `vnc.open` and a tunnel through the hub's signed WebSockets, encrypted end to end per direction;
+  `needs_human` as the event, `agent-platform vnc` and `subscriptions --vnc` open Screen Sharing without a link; closes when the process goes on or after idle; audit without content
 
 ## Context
 - The client (2026-11-26): "ich will keinen link, ich will dass du alles erledigst und wenn ich eingreifen muss dann
-  gibst du mir kurz vnc"; earlier: "bei so einer situation bitte vnc öffnene, dann mach ich das kurz". Occasion: when
-  new Claude accounts are registered, claude.ai shows a check for humans. It is never circumvented; the person solves
-  it. The rule on remote control at such checks is E-39 of the concept (branch of the concept text, not repeated here).
+  gibst du mir kurz vnc"; earlier: "bei so einer situation bitte vnc öffnene, dann mach ich das kurz".
+  Occasion: when
+  new Claude accounts are registered, claude.ai shows a check for humans.
+  It is never circumvented; the person solves
+  it.
+  The rule on remote control at such checks is E-39 of the concept (branch of the concept text, not repeated here).
 - Built before: the check for humans of a login, paused and handed to the owner as a sealed picture with clicks carried
   as `{click: {x, y}}` (only the owner's own identity, `VERIFY_WAIT` 180 s; [ADR-100](100-parallel-subscription-logins.md)
   section 4, KOR-73); the platform browser in its own browser VM ([ADR-085](085-browser-as-platform-operation.md)); the
   work VM ([ADR-059](059-work-vm-on-request.md)); device requests sealed end to end between the user and one device
   (03-api.md section 4.10, 04-crypto.md section 4.5); the rights check and the audit.
 - A picture with clicks is not enough for every check: some need a drag, a key, a second click while the page moves,
-  or simply a person who sees the page live. A remote screen is what the client asked for.
+  or simply a person who sees the page live.
+  A remote screen is what the client asked for.
 
 ## Decision
 
@@ -32,40 +39,50 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   user), **never an agent**: the device answers an agent's `vnc.open` with `failed forbidden` (log line
   `runner.vnc refused reason=agent`), and the hub closes the client end of a tunnel whose request was not signed by
   the user or whose connecting key does not act with the user's own identity (an agent with its own identity, also
-  the hosted orchestrator's). Limit (as in ADR-100): the device cannot tell a person from a program that holds the user's own key; the
+  the hosted orchestrator's).
+  Limit (as in ADR-100): the device cannot tell a person from a program that holds the user's own key; the
   tool says in its help and errors that a person works on the screen.
 
 ### 2. The screen
 - The platform browser helper runs Chromium **with a window** on a virtual display (`Xvfb :99`, the size of the
-  viewport) when Xvfb is installed, headless otherwise. The browser looks to a page like a normal desktop browser
+  viewport) when Xvfb is installed, headless otherwise.
+  The browser looks to a page like a normal desktop browser
   without any disguise: nothing is changed to pass a check (ADR-100 section 4 stays: no solver, no stealth).
 - The work image installs `xvfb` and `x11vnc` and the helper `workvm-vnc`: `start` reads a one-time password
   (8 letters or digits; classic VNC authentication uses at most eight characters) on stdin and serves the display on
   the VM's **loopback** only for exactly that password; `connect` joins stdin and stdout with that port; `stop` ends
-  the server and removes the password file. The runner calls it with `sudo -n` over the slot's `limactl shell`, like
-  `workvm-browser`. Login VMs and browser VMs use the same image.
+  the server and removes the password file.
+  The runner calls it with `sudo -n` over the slot's `limactl shell`, like
+  `workvm-browser`.
+  Login VMs and browser VMs use the same image.
 - A login sandbox without a VM (`LOGIN_SANDBOX=process`) has no screen: `needs_human` says `vnc_available: false`
   and the picture with clicks of ADR-100 stays the way.
 
 ### 3. The connection
 - **Request** `vnc.open {kind: "login"|"session", id}` (a new device-request kind, sealed to the device, `slot` = `id`,
-  so the owner holds one connection per screen; no follow-ups). The device checks the requester (section 1), finds
+  so the owner holds one connection per screen; no follow-ups).
+  The device checks the requester (section 1), finds
   the screen, starts its VNC server with a fresh one-time password, draws a fresh 32-byte tunnel key and answers
-  `{step: "vnc", key, password, idle_seconds}` (sealed to the requester like every response; never logged). No screen
+  `{step: "vnc", key, password, idle_seconds}` (sealed to the requester like every response; never logged).
+  No screen
   of the owner under that target: `failed no_screen`.
 - **Tunnel through the hub over the existing signed connection**: both ends open a WebSocket at the hub, signed like
   the device WebSocket – the client `GET /v1/vnc/{request}` (right `owner`; the request must be an active `vnc.open`
-  root of the user signed by the user, and the connecting key acts with the user's own identity), the device `GET /v1/device/vnc/{request}` (right `device_addressed`). The hub
+  root of the user signed by the user, and the connecting key acts with the user's own identity), the device `GET /v1/device/vnc/{request}` (right `device_addressed`).
+  The hub
   pairs them (at most 120 s), sends each `{"type":"paired"}` (changed by ADR-544: the same relay carries the terminal
   tunnels, whose ends get the pairing message named for them; an end that leaves or sends before the other one joined
   is let go, a record sent right after its pairing is handed on) and then copies binary records unchanged until one end
-  leaves or the request expires. The pairing lives in the memory of the hub process (the hub runs as one process).
+  leaves or the request expires.
+  The pairing lives in the memory of the hub process (the hub runs as one process).
 - **End to end encrypted**: each direction has its own key `HKDF-SHA256(key, salt = request ID, "agent-vnc-v1\0" ‖
   c2d|d2c)`; a record is `AES-256-GCM` of a chunk of at most 16 KiB of the RFB stream with the record's number as
   nonce, so the hub can neither read nor reorder, drop or repeat records unnoticed; an empty chunk ends a direction.
   The hub sees that a tunnel exists, when, how long and how many bytes – never the screen, the keys typed or the
-  password. The VNC password is a second lock inside the encrypted stream.
-- **On the device** the tunnel's records are joined with `workvm-vnc connect` once the client joined. The connection
+  password.
+  The VNC password is a second lock inside the encrypted stream.
+- **On the device** the tunnel's records are joined with `workvm-vnc connect` once the client joined.
+  The connection
   ends – and the VNC server is stopped on every path – when:
   - the process goes on or ends (`ended`): the check passed or was given up, the login ended, the browser session
     closed or lost its VM;
@@ -80,33 +97,41 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   feature `vnc`) answers `{step: "needs_human", vnc_available}` when its check for humans starts – the event "a process
   waits for a human" – and offers its screen until the check is gone or given up.
 - While a VNC connection to the check is open, the person works on the screen itself: the check sends no pictures and
-  keeps waiting (`VERIFY_WAIT` starts again at every look), so the person is never cut off while working. When the
+  keeps waiting (`VERIFY_WAIT` starts again at every look), so the person is never cut off while working.
+  When the
   page is no check any more, the login continues by itself (`progress verified`) and the connection ends (`ended`).
 - **Agent tool** (`agent-platform`, its own small WebSocket client `agent_platform.wsclient` on the standard library,
   so the tool still reaches only `httpx` and `cryptography`): `vnc --login <request> | --session <id> | --task <id>`
   sends `vnc.open`, listens
   on `127.0.0.1` only (a free port), starts the viewer itself with the port only – on macOS the built-in Screen
   Sharing with `open vnc://127.0.0.1:<port>`, elsewhere `vncviewer` when installed – and prints the port and the
-  one-time password on stderr for the person; the password is never an argument of another program. Every local
+  one-time password on stderr for the person; the password is never an argument of another program.
+  Every local
   connection first runs the RFB handshake with the tool (RFB 3.8, VNC authentication with a fresh challenge of the
-  tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on. The
+  tool); a connection that does not answer the one-time password is refused and closed, and the tool waits on.
+  The
   tool joins the hub's tunnel at once, so the device is paired while the person types the password, and reads it
   meanwhile, so its socket answers the hub's pings; a device stream that ends or does not open meanwhile ends the
-  command at once as `refused`. The first connection that answers the password is joined with the tunnel: the tool
+  command at once as `refused`.
+  The first connection that answers the password is joined with the tunnel: the tool
   authenticates to the device's VNC server with the same password and only then accepts the viewer (a device server
   that refuses ends it as `refused`); no further local connection is accepted, and the command returns when the
-  connection ended. No link to click. `subscriptions add|login --vnc` puts
+  connection ended.
+  No link to click.
+  `subscriptions add|login --vnc` puts
   `vnc: true` into the login and, when `needs_human` arrives with `vnc_available`, opens the connection on its own and
   then follows the login again: the owner's control session opens VNC by itself when a human is needed.
 
 ### 5. Audit (metadata only)
 - `device_request.*` as for every device request (kind `vnc.open`).
 - `vnc.connect` when both ends joined and `vnc.close {reason, seconds, bytes}` when the tunnel ends, actor the user,
-  target the request, the device named. Nothing of the screen or the input.
+  target the request, the device named.
+  Nothing of the screen or the input.
 
 ### 6. Feature and older parts
 - Feature `vnc` (ADR-060 decision 6): a runner that answers `vnc.open`, understands the root field `vnc` and sends
-  `needs_human` announces it; clients send them only to such a device. An older runner answers `vnc.open` like every
+  `needs_human` announces it; clients send them only to such a device.
+  An older runner answers `vnc.open` like every
   unknown kind (`failed upstream_error`); an older client never sends `vnc` and never sees `needs_human`.
 - Roll-out: hub first (migration `0043_vnc_open`: the request kind), then runners and the work image, then the agent
   tool.
@@ -114,7 +139,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 ### 7. Tests
 - A VNC double (`tests/platform/runner/vnc/double.py`; the doubles package stays standard-library only): an RFB 3.8
   server with classic VNC authentication whose clicks are clicked into the real page of the login's sandbox, and a
-  viewer double that authenticates and clicks. The helper `workvm-vnc` is tested against a fake server program.
+  viewer double that authenticates and clicks.
+  The helper `workvm-vnc` is tested against a fake server program.
 - The tunnel (directions, order, forged and repeated records, idle), the hub relay (pairing, one end per side,
   records unchanged, limits, audit without content), the routes (only the owner's own identity and the addressed
   device; an agent's request and a foreign user are refused), the handler (agent refused, no screen, start failure,

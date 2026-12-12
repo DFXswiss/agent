@@ -1,13 +1,18 @@
 # KOR-48 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-084 (pull requests at a glance, "Fix conflicts" with a merge commit).
+ADR-027 section 3 (additive).
+Decision: ADR-084 (pull requests at a glance, "Fix conflicts" with a merge commit).
 
 ## API (`api/INDEX.json`, `api/objects.json`)
-| Endpoint | Right | Purpose |
-|---|---|---|
-| `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (`workgroup-pr-links`) | `wg:read` | links of the workgroup (or of one task), newest first, `limit` 1..200 (default 100), opaque `cursor`; `{items: [pr_link_row], next_cursor}`; read resource `workgroup.pr_links` |
-| `POST /v1/workgroups/{wg}/pr-links` (`workgroup-pr-links-post`) | `wg:write` | `{epoch, tag, sealed, task_id}` – link a pull request to a task by its address; current epoch only (older epoch `400 epoch_stale`); `201 {created:true, link}`, a tag linked already under that epoch `200 {created:false, link}` |
-| `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`workgroup-pr-link-delete`) | `wg:write` | remove a person's link; a device link `409 id_conflict`; `{deleted:true}` |
+- Endpoint: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (`workgroup-pr-links`)
+  - Right: `wg:read`
+  - Purpose: links of the workgroup (or of one task), newest first, `limit` 1..200 (default 100), opaque `cursor`; `{items: [pr_link_row], next_cursor}`; read resource `workgroup.pr_links`
+- Endpoint: `POST /v1/workgroups/{wg}/pr-links` (`workgroup-pr-links-post`)
+  - Right: `wg:write`
+  - Purpose: `{epoch, tag, sealed, task_id}` – link a pull request to a task by its address; current epoch only (older epoch `400 epoch_stale`); `201 {created:true, link}`, a tag linked already under that epoch `200 {created:false, link}`
+- Endpoint: `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`workgroup-pr-link-delete`)
+  - Right: `wg:write`
+  - Purpose: remove a person's link; a device link `409 id_conflict`; `{deleted:true}`
 
 - New object `pr_link_row {epoch, tag, sealed: string|null, task_id, session_id: uuid|null, linked_by: uuid|null,
   created_at}` (exactly one of `session_id`, `linked_by` is set).

@@ -6,13 +6,15 @@ Additive contract changes:
   request and response schemas (`agent-pairings-create`, `agent-pairings-get`, `me-agents-confirm`, `me-agents-list`,
   `me-agents-revoke`, `agent-claim`, `agent-me`); new authentication class `agent` and rights
   `agent:confirmed`, `agent` (`tests/platform/contracts/spec/endpoints-kor24.json`).
-- `api/passkeys-login-begin.request.json`: optional `pairing_id` (the login confirms that pairing). An old client
+- `api/passkeys-login-begin.request.json`: optional `pairing_id` (the login confirms that pairing).
+  An old client
   sends `{}` as before.
 - `api/org-audit.response.json`: optional `agent_id` of a row (present only when an agent's request wrote it).
 - `enums/error-codes.json`: `pairing_unknown` (404), `pairing_gesture_required` (403), `claim_invalid` (401).
 - `enums/audit-actions.json` and `audit/`: `agent.confirm`, `agent.claim`, `agent.revoke`, `read.me.agents`,
   `read.agent.me`.
-- `credentials/claude_subscription.json`: `kind` is `setup_token` or `login_token`; optional `expires_at`. Existing
+- `credentials/claude_subscription.json`: `kind` is `setup_token` or `login_token`; optional `expires_at`.
+  Existing
   records (`setup_token`) stay valid; runners read only `token`.
 - `vectors/agent.json`: fingerprint, proof of possession, handover secret (bundle key, claim, claim hash), sealed
   identity and sealed label.
@@ -43,7 +45,8 @@ Addendum 2 (second security review, hub fixes):
 Addendum 3 (owner's decision "Nachtrag 2", 2026-11-23: one main orchestrator per user, concept idea 34, ADR-056 §4a):
 
 - `api/me-agents-list.response.json`: the field `paired_by` is replaced by `replaces` (the ID of the main orchestrator
-  this agent replaced at its confirmation, revoked then, or `null`); fixtures adjusted. The field came with addendum 1
+  this agent replaced at its confirmation, revoked then, or `null`); fixtures adjusted.
+  The field came with addendum 1
   of the same unreleased package, so no released client reads `paired_by`.
 - `POST /v1/me/agents` (`me-agents-confirm`): unchanged schema; only the browser session of the pairing-tagged login
   confirms (an agent gets `403 forbidden`); the confirmation revokes the user's previous confirmed or active agent.

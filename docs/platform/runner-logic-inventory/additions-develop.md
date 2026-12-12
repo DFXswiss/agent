@@ -1,10 +1,13 @@
 # Runner logic inventory: additions for device code develop brought after the inventory
 
-The inventory was read at `develop` c8fe593. When this pull request merged `develop` again (fc9d22e), the guard found
+The inventory was read at `develop` c8fe593.
+When this pull request merged `develop` again (fc9d22e), the guard found
 eight new device modules (the organization skill sets of ADR-433 and the GraphQL batch reads of ADR-809) and seven new
 decision-shaped names, five of them in the skill modules and two in `model/retry.py`, where `develop` extended the continuation of a turn a model limit ended
-(MQ-37). They exist on `develop` already, so they are recorded here (ADR-820
-section 6, the exception for a decision the inventory missed). Line numbers refer to fc9d22e.
+(MQ-37).
+They exist on `develop` already, so they are recorded here (ADR-820
+section 6, the exception for a decision the inventory missed).
+Line numbers refer to fc9d22e.
 
 ## Modules
 
@@ -35,7 +38,8 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 
 ### AD-02  The device reads an organization's skill set from GitHub with its own time limits and retries
 - where: `src/agent_runner/skills/fetch.py` `load` (280), `pin` (141), `_take` (175), `trim` (222); `src/agent_runner/skills/manifest.py` `plan` (225), `check_skill` (299), `fits_guest` (316)
-- names: `agent_runner.skills.fetch:load`, `agent_runner.skills.fetch:REQUEST_TIMEOUT_S`, `agent_runner.skills.fetch:LOAD_TIMEOUT_S`, `agent_runner.skills.fetch:TOTAL_TIMEOUT_S`, `agent_runner.skills.fetch:MIN_ATTEMPT_S`, `agent_runner.skills.fetch:RETRY_DELAYS_S`, `agent_runner.skills.fetch:CACHE_BYTES`, `agent_runner.skills.manifest:plan`, `agent_runner.skills.manifest:check_skill`, `agent_runner.skills.manifest:fits_guest`
+- names: `agent_runner.skills.fetch:load`, `agent_runner.skills.fetch:REQUEST_TIMEOUT_S`, `agent_runner.skills.fetch:LOAD_TIMEOUT_S`, `agent_runner.skills.fetch:TOTAL_TIMEOUT_S`, `agent_runner.skills.fetch:MIN_ATTEMPT_S`, `agent_runner.skills.fetch:RETRY_DELAYS_S`, `agent_runner.skills.fetch:CACHE_BYTES`, `agent_runner.skills.manifest:plan`, `agent_runner.skills.manifest:check_skill`,
+  `agent_runner.skills.manifest:fits_guest`
 - kind: retry-policy, threshold, policy-check, local-state
 - decides: that the set is pinned and read with the task owner's own GitHub connection, how long one request, one attempt and the whole load may take (30, 300, 480 s), that `source_unreachable` is tried again after 5 and 20 s, which files of the repository form a valid set (the manifest's limits and checks), and which sets the device keeps per commit.
 - inputs: the source of the setting, the owner's cached `github` record, GitHub's answers, the device's clock and its cache directory.
@@ -55,7 +59,8 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 - hub knows today: the settings events (sealed) and the outcome of each start; it does not decide which source applies.
 - two devices differ: a device that has not caught up fails the start that another device makes; a device of another version resolves an override differently.
 - verdict: moves
-- why: which source applies to a session is a rule of the platform that the party which reads the workgroup's settings decides once (the hub from metadata, or the central executor for the sealed setting, ADR-538 section 4a) and sends with the session start; the device installs what it gets and fails visibly with `decision_missing` when it gets nothing. Refusing a start without the set stays the platform's rule; only where it is decided moves.
+- why: which source applies to a session is a rule of the platform that the party which reads the workgroup's settings decides once (the hub from metadata, or the central executor for the sealed setting, ADR-538 section 4a) and sends with the session start; the device installs what it gets and fails visibly with `decision_missing` when it gets nothing.
+  Refusing a start without the set stays the platform's rule; only where it is decided moves.
 - adr538: P7
 - risk: medium
 
@@ -68,6 +73,7 @@ section 6, the exception for a decision the inventory missed). Line numbers refe
 - hub knows today: the outcome of the start.
 - two devices differ: guests of different goldens refuse different sets, so a set starts on one VM and fails on another.
 - verdict: moves
-- why: the checks are a rule on content (`policy-check`), not a physical necessity of ADR-820 section 3: the rule and its bounds are the sender's (`skills.manifest`, WP-33), so the hub - for the sealed set the central executor - checks a set once and sends the rule's parameters (protected segments, platform lines, size bounds) with it; the guest applies what it is sent (ADR-820 section 1, D-820-5), refuses loudly where it is missing and decides nothing of its own.
+- why: the checks are a rule on content (`policy-check`), not a physical necessity of ADR-820 section 3: the rule and its bounds are the sender's (`skills.manifest`, WP-33), so the hub - for the sealed set the central executor - checks a set once and sends the rule's parameters (protected segments, platform lines, size bounds) with it;
+  the guest applies what it is sent (ADR-820 section 1, D-820-5), refuses loudly where it is missing and decides nothing of its own.
 - adr538: none
 - risk: low

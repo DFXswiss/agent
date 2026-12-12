@@ -13,7 +13,8 @@
 
 ### AG-01  How long a platform tool call waits for its answer before it gives up
 - where: `src/agent_guest/mcp.py` `forward_query` (200); `src/agent_guest/mcp_tools/_forward/__init__.py` `read` (71), `waiting_read` (129), `workvm` (162); `src/agent_guest/mcp_tools/request_operation.py` `wait_for` (80), `ask` (87); `src/agent_guest/control_routes/pending.py` `wait` (72)
-- names: `agent_guest.mcp:QUERY_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:READ_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:MAX_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:WORKVM_WAIT_SECONDS`, `agent_guest.mcp_tools.request_operation:WAIT_SECONDS`, `agent_guest.mcp_tools.request_operation:MAIL_WAIT_SECONDS`, `agent_guest.control_routes.pending:MAX_WAIT_SECONDS`
+- names: `agent_guest.mcp:QUERY_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:READ_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:MAX_WAIT_SECONDS`, `agent_guest.mcp_tools._forward.__init__:WORKVM_WAIT_SECONDS`, `agent_guest.mcp_tools.request_operation:WAIT_SECONDS`, `agent_guest.mcp_tools.request_operation:MAIL_WAIT_SECONDS`,
+  `agent_guest.control_routes.pending:MAX_WAIT_SECONDS`
 - kind: threshold, fallback
 - decides: after how many seconds without the runner's answer a read tool ends with the tool error `timeout` (10 s, 20 s without a named wait, at most 33 s), a work VM or browser tool ends with `timeout` (the call's `wait_seconds`, 30 s when it names none, at most 33 s), and `request_operation` answers `pending` instead of the result (20 s, for `mail.find` up to 320 s).
 - inputs: constants of the guest version in the VM's golden; `wait_seconds` of the tool call.
@@ -33,7 +34,8 @@
 - hub knows today: nothing of the repetition; only the outcome of GU-16 (`guest.error tools_unavailable`, the final state).
 - two devices differ: a guest with another count gives up earlier or later while its control process starts again, so the same start ends in a restart of the agent on one golden and not on another.
 - verdict: moves
-- why: number and pause of the repetition are part of the start policy of GU-16: the guest repeats the report for as long as the tools wait runs that the hub sends with the session start, and `REPORT_ATTEMPTS` goes; the guest keeps the mechanic (calling the control process on the local socket). Changed from `stays` by Review 2.
+- why: number and pause of the repetition are part of the start policy of GU-16: the guest repeats the report for as long as the tools wait runs that the hub sends with the session start, and `REPORT_ATTEMPTS` goes; the guest keeps the mechanic (calling the control process on the local socket).
+  Changed from `stays` by Review 2.
 - adr538: none
 - risk: low
 
@@ -46,7 +48,8 @@
 - hub knows today: nothing; the runner only sees a gap of the journal's sequence after a boot.
 - two devices differ: a golden with a longer interval can lose more unsent records in a crash of the VM; in normal operation nothing differs.
 - verdict: stays
-- why: it flushes the VM's own disk on a connection of its own so that no hook decision waits for the disk; only the guest can do that. The loss window is a durability figure of the platform: it should be one golden value, the same on every device, and named in the contract of the journal.
+- why: it flushes the VM's own disk on a connection of its own so that no hook decision waits for the disk; only the guest can do that.
+  The loss window is a durability figure of the platform: it should be one golden value, the same on every device, and named in the contract of the journal.
 - adr538: none (P7 seals the journal's records; the flush stays with the guest)
 - risk: low
 

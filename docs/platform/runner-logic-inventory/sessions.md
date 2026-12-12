@@ -163,7 +163,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-04  CPU bounds, boot bookings and the CPU measurement fallback
 - where: `src/agent_runner/admission.py` `host_cpu_sample` (124-148), `Admission.cpu_numbers` / `cpu_ok` (470-495), `cpu_load_max` (571)
-- names: agent_runner.admission:host_cpu_sample, agent_runner.admission:Admission.cpu_numbers, agent_runner.admission:Admission.cpu_ok, agent_runner.admission:Admission.starting, agent_runner.admission:Admission.booting, agent_runner.admission:cpu_load_max, agent_runner.admission:START_CORES, agent_runner.admission:START_S, agent_runner.admission:SESSION_CORES, agent_runner.admission:CPU_SAMPLE_S, agent_runner.admission:TOP_TIMEOUT_S
+- names: agent_runner.admission:host_cpu_sample, agent_runner.admission:Admission.cpu_numbers, agent_runner.admission:Admission.cpu_ok, agent_runner.admission:Admission.starting, agent_runner.admission:Admission.booting, agent_runner.admission:cpu_load_max, agent_runner.admission:START_CORES, agent_runner.admission:START_S, agent_runner.admission:SESSION_CORES, agent_runner.admission:CPU_SAMPLE_S,
+  agent_runner.admission:TOP_TIMEOUT_S
 - kind: threshold, measure-decide, fallback, local-state
 - decides: how many idle cores a start needs, how long a booting VM counts (1 core for 30 s), the reserve work VMs leave for sessions, and which CPU source is used (`top`, else cores less the 1-minute load).
 - inputs: `top` idle share, load average, the device setting `AGENT_RUNNER_CPU_LOAD_MAX_PERCENT` (default from `vm.capacity.host_cpu_ratio`), the recent starts.
@@ -202,7 +203,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-07  Restart policy of the daemon's own tasks
 - where: `src/agent_runner/supervisor.py` `Supervisor._keep` (210-264), `SupervisorPolicy` (64-76)
-- names: agent_runner.supervisor:Supervisor._keep, agent_runner.supervisor:Supervisor.restart, agent_runner.supervisor:SupervisorPolicy, agent_runner.supervisor:BACKOFF_BASE_S, agent_runner.supervisor:BACKOFF_CAP_S, agent_runner.supervisor:RESTART_LIMIT, agent_runner.supervisor:RESTART_WINDOW_S, agent_runner.supervisor:LONG_LIMIT, agent_runner.supervisor:LONG_WINDOW_S, agent_runner.supervisor:EXIT_RESTART
+- names: agent_runner.supervisor:Supervisor._keep, agent_runner.supervisor:Supervisor.restart, agent_runner.supervisor:SupervisorPolicy, agent_runner.supervisor:BACKOFF_BASE_S, agent_runner.supervisor:BACKOFF_CAP_S, agent_runner.supervisor:RESTART_LIMIT, agent_runner.supervisor:RESTART_WINDOW_S, agent_runner.supervisor:LONG_LIMIT, agent_runner.supervisor:LONG_WINDOW_S,
+  agent_runner.supervisor:EXIT_RESTART
 - kind: retry-policy, threshold
 - decides: when a failing daemon task is restarted (1 s doubling to 30 s), when the alarm `task_failing` is raised, and that the daemon ends itself for a new process when its own limits refuse it.
 - inputs: failures of its own tasks, its own clocks.
@@ -228,11 +230,13 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-09  A stalled agent start is set up again on another VM, then reported as `capacity_exhausted`
 - where: `src/agent_runner/startguard/reconcile.py` `agent_start_timeout`, `_start_again`, `_reason`; `src/agent_runner/sessions/start.py` `Starter.restart` (317-354)
-- names: agent_runner.startguard.reconcile:agent_start_timeout, agent_runner.startguard.reconcile:_start_again, agent_runner.startguard.reconcile:_reason, agent_runner.startguard.reconcile:_restarted, agent_runner.startguard.reconcile:AGENT_START_TIMEOUT_S, agent_runner.startguard.reconcile:AGENT_START_MAX_S, agent_runner.startguard.reconcile:RETRY_REASON, agent_runner.sessions.start:Starter.restart
+- names: agent_runner.startguard.reconcile:agent_start_timeout, agent_runner.startguard.reconcile:_start_again, agent_runner.startguard.reconcile:_reason, agent_runner.startguard.reconcile:_restarted, agent_runner.startguard.reconcile:AGENT_START_TIMEOUT_S, agent_runner.startguard.reconcile:AGENT_START_MAX_S, agent_runner.startguard.reconcile:RETRY_REASON,
+  agent_runner.sessions.start:Starter.restart
 - kind: threshold, measure-decide, fallback, retry-policy, choose, local-state
 - decides: when a start counts as stalled (120 s without CPU progress, 1800 s in all), that it is set up once more on another VM chosen by the device, and with which reason it ends otherwise (`capacity_exhausted` for a main session so that the hub retries, `agent_start_failed` for a subagent).
 - inputs: CPU time of the session's sandbox from the guest, watch times and the "restarted once" set in the daemon's memory.
-- hub knows today: nothing of the first retry (the session stays `agent_starting`); then the outcome. The hub retries on `capacity_exhausted` (`src/agent_hub/sessions/retry.py`).
+- hub knows today: nothing of the first retry (the session stays `agent_starting`); then the outcome.
+  The hub retries on `capacity_exhausted` (`src/agent_hub/sessions/retry.py`).
 - two devices differ: a start is retried twice in two places (device, then hub); the reason `capacity_exhausted` is used as a signal although capacity was not short; after a daemon restart the counts start again, so the same session is restarted once more.
 - verdict: moves
 - why: the device should report "no progress since T" (a measurement); the hub decides whether and where the start is repeated.
@@ -254,7 +258,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-11  Harness context and resource limits of a session are set by the device
 - where: `src/agent_runner/sessions/start.py` `Starter._context` / `_request` (439-491); `src/agent_runner/sessions/harness.py` `MAIN_LIMITS` (62), `session_context` (135)
-- names: agent_runner.sessions.start:Starter._context, agent_runner.sessions.start:Starter._request, agent_runner.sessions.harness:MAIN_LIMITS, agent_runner.sessions.harness:session_context, agent_runner.sessions.harness:rights, agent_runner.sessions.harness:github_login, agent_runner.sessions.harness:UNKNOWN, agent_runner.sessions.start:REFRESH_TIMEOUT_S, agent_runner.subagents.rules:child_limits, agent_runner.subagents.rules:harness_line
+- names: agent_runner.sessions.start:Starter._context, agent_runner.sessions.start:Starter._request, agent_runner.sessions.harness:MAIN_LIMITS, agent_runner.sessions.harness:session_context, agent_runner.sessions.harness:rights, agent_runner.sessions.harness:github_login, agent_runner.sessions.harness:UNKNOWN, agent_runner.sessions.start:REFRESH_TIMEOUT_S,
+  agent_runner.subagents.rules:child_limits, agent_runner.subagents.rules:harness_line
 - kind: threshold, fallback, local-state
 - decides: the limits of every session (4 GiB, 200 % CPU, 256 tasks, 8 h runtime), and what the agent is told about its context: names shown as `unknown` when the profile event has not arrived within 0.5 s, the owner's rights, the GitHub line from the locally cached credential.
 - inputs: constants of the installed code, locally stored profile events, the verified log, the credential cache.
@@ -267,14 +272,16 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-12  Fallbacks for older guests in the device's own VMs
 - where: `src/agent_runner/subagents/guest_features.py` `current_guest`, `answer_for` (143-165, 356); `src/agent_runner/sessions/start.py` `without_speaker` (99); `src/agent_runner/prompts/speaker.py` `register` (328)
-- names: agent_runner.subagents.guest_features:current_guest, agent_runner.subagents.guest_features:answer_for, agent_runner.subagents.guest_features:supports, agent_runner.subagents.guest_features:VERSION_GATES, agent_runner.sessions.start:without_speaker, agent_runner.prompts.speaker:register, agent_runner.prompts.speaker:unsupported, agent_runner.prompts.deliver:Deliverer._holds_while_working, agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal
+- names: agent_runner.subagents.guest_features:current_guest, agent_runner.subagents.guest_features:answer_for, agent_runner.subagents.guest_features:supports, agent_runner.subagents.guest_features:VERSION_GATES, agent_runner.sessions.start:without_speaker, agent_runner.prompts.speaker:register, agent_runner.prompts.speaker:unsupported, agent_runner.prompts.deliver:Deliverer._holds_while_working,
+  agent_runner.prompts.deliver:WAITING_TERMINAL, agent_runner.subagents.limits:context_limits, agent_runner.subagents.limits:old_guest_depth_refusal
 - kind: fallback, choose
 - decides: which form of a request or answer the guest of a VM gets, by the guest version of the VM's golden (for example a request once more without the sender line, an answer without newer fields, no hand-over while working).
 - inputs: `runner.golden.guest_version` and `guest_changes` of the VM, the guest's refusal.
 - hub knows today: the outcome only where it is reported (alert `speaker_unsupported`).
 - two devices differ: behaviour differs by the golden of each VM, not by device policy; an old VM gets less.
 - verdict: stays
-- why: only the device knows the guest contract of each of its VMs at the moment of the call; this is a transport mechanic towards its own VMs. The cure is the minimum guest stand (ADR-538 P3 raises it), not moving the gates.
+- why: only the device knows the guest contract of each of its VMs at the moment of the call; this is a transport mechanic towards its own VMs.
+  The cure is the minimum guest stand (ADR-538 P3 raises it), not moving the gates.
 - adr538: none
 - risk: low
 
@@ -306,7 +313,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-15  What happens to a start cut short, a session the store lost and a child nobody started
 - where: `src/agent_runner/sessions/service.py` `_interrupted` (236), `store_lost` (205); `src/agent_runner/subagents/controller.py` `Subagents.reconcile`, `_orphan`, `_interrupted` (846-918)
-- names: agent_runner.sessions.service:SessionService._interrupted, agent_runner.sessions.service:SessionService.store_lost, agent_runner.sessions.service:INTERRUPTED, agent_runner.sessions.service:NO_LOCAL, agent_runner.subagents.controller:Subagents.reconcile, agent_runner.subagents.controller:Subagents._orphan, agent_runner.subagents.controller:Subagents._interrupted, agent_runner.subagents.controller:FRESH_S, agent_runner.subagents.controller:ORPHAN_REASON
+- names: agent_runner.sessions.service:SessionService._interrupted, agent_runner.sessions.service:SessionService.store_lost, agent_runner.sessions.service:INTERRUPTED, agent_runner.sessions.service:NO_LOCAL, agent_runner.subagents.controller:Subagents.reconcile, agent_runner.subagents.controller:Subagents._orphan, agent_runner.subagents.controller:Subagents._interrupted,
+  agent_runner.subagents.controller:FRESH_S, agent_runner.subagents.controller:ORPHAN_REASON
 - kind: fallback, threshold, local-state
 - decides: that a start interrupted by a daemon restart fails `device_shutdown` (it is never taken up again), that a session the hub lists but the store does not know is reported `failed` or `stopped`, that an unstarted child fails `agent_start_failed`, and that a child the hub does not list yet is not stopped for 60 s.
 - inputs: local session rows and start tasks, the desired state, the device wall clock.
@@ -319,7 +327,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-16  The device decides whether sessions of a lost or stopped VM are suspended or failed
 - where: `src/agent_runner/sessions/service.py` `vm_unreachable`, `vm_lost`, `vms_lost`, `vms_stopped` (262-329)
-- names: agent_runner.sessions.service:SessionService.vm_unreachable, agent_runner.sessions.service:SessionService.vm_lost, agent_runner.sessions.service:SessionService.vms_lost, agent_runner.sessions.service:SessionService.vms_stopped, agent_runner.sessions.service:RESTING, agent_runner.sessions.service:STRANDED, agent_runner.sessions.service:STRANDED_START, agent_runner.sessions.service:DEVICE_RESTART, agent_runner.sessions.service:VM_LOST
+- names: agent_runner.sessions.service:SessionService.vm_unreachable, agent_runner.sessions.service:SessionService.vm_lost, agent_runner.sessions.service:SessionService.vms_lost, agent_runner.sessions.service:SessionService.vms_stopped, agent_runner.sessions.service:RESTING, agent_runner.sessions.service:STRANDED, agent_runner.sessions.service:STRANDED_START,
+  agent_runner.sessions.service:DEVICE_RESTART, agent_runner.sessions.service:VM_LOST
 - kind: fallback, policy-check
 - decides: the fate of each session when its VM is unreachable, gone or found stopped: `suspended` (to continue from a checkpoint) or `failed` with `guest_unreachable` / `device_shutdown`, by state and depth.
 - inputs: VM rows after the VM reconciliation, session state and depth.
@@ -436,14 +445,16 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-25  Order, waiting and staleness of prompts are decided again on the device
 - where: `src/agent_runner/prompts/deliver.py` `Deliverer.advance`, `_head`, `_checked_prompt` (550-640); `src/agent_runner/prompts/queue.py` `route`, `adopt_delivered`, `handed_after`, `earlier_unrouted`
-- names: agent_runner.prompts.deliver:Deliverer.advance, agent_runner.prompts.deliver:Deliverer._head, agent_runner.prompts.deliver:Deliverer._checked_prompt, agent_runner.prompts.deliver:HOLD_S, agent_runner.prompts.deliver:SENDABLE, agent_runner.prompts.deliver:WORKING, agent_runner.prompts.queue:route, agent_runner.prompts.queue:adopt_delivered, agent_runner.prompts.queue:handed_after, agent_runner.prompts.queue:earlier_unrouted, agent_runner.prompts.verify:STALE
+- names: agent_runner.prompts.deliver:Deliverer.advance, agent_runner.prompts.deliver:Deliverer._head, agent_runner.prompts.deliver:Deliverer._checked_prompt, agent_runner.prompts.deliver:HOLD_S, agent_runner.prompts.deliver:SENDABLE, agent_runner.prompts.deliver:WORKING, agent_runner.prompts.queue:route, agent_runner.prompts.queue:adopt_delivered, agent_runner.prompts.queue:handed_after,
+  agent_runner.prompts.queue:earlier_unrouted, agent_runner.prompts.verify:STALE
 - kind: schedule, rank, threshold, policy-check, local-state
 - decides: which routed prompt is handed over next (strict `scope_seq` order), that a prompt waits up to 60 s for an earlier one that is stored but not routed, that a prompt older than one already handed over is refused as stale, that a row stays with its old session until that session ended, and that the hub's "delivered" list does not override a local `pending`.
 - inputs: the hub's routing, local delivery rows, stored prompt events, session states.
 - hub knows today: the routing it sent and the outcome (`accepted`, audits `prompt_stale`); the hub keeps its own queue and delivered list (`src/agent_hub/sessions/prompts.py`).
 - two devices differ: after a move the new device lacks the delivery rows, so the stale and hold rules judge differently; a prompt is refused on one device and delivered on the other.
 - verdict: moves
-- why: the hub owns the queue; it should send "deliver event E to session S now" in its order, and the device should hand over exactly that. The device keeps only the write-ahead row that prevents a double hand-over to its guest.
+- why: the hub owns the queue; it should send "deliver event E to session S now" in its order, and the device should hand over exactly that.
+  The device keeps only the write-ahead row that prevents a double hand-over to its guest.
 - adr538: none
 - risk: medium
 
@@ -462,7 +473,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-27  When an idle session is suspended
 - where: `src/agent_runner/prompts/deliver.py` `Deliverer.suspend_idle`, `_suspend_held` (895-970); `src/agent_runner/subagents/controller.py` `Subagents._full` (488); `src/agent_runner/subagents/turns.py` `Turns.due`, `_suspend`; `src/agent_runner/terminal/attached.py`
-- names: agent_runner.prompts.deliver:Deliverer.suspend_idle, agent_runner.prompts.deliver:Deliverer._suspend_held, agent_runner.prompts.deliver:Deliverer.idle_since, agent_runner.prompts.deliver:SUSPENDABLE, agent_runner.subagents.controller:Subagents._full, agent_runner.subagents.controller:IDLE_S, agent_runner.subagents.turns:Turns.due, agent_runner.subagents.turns:Turns._suspend, agent_runner.terminal.attached:touched, agent_runner.config:Config.session_idle_seconds
+- names: agent_runner.prompts.deliver:Deliverer.suspend_idle, agent_runner.prompts.deliver:Deliverer._suspend_held, agent_runner.prompts.deliver:Deliverer.idle_since, agent_runner.prompts.deliver:SUSPENDABLE, agent_runner.subagents.controller:Subagents._full, agent_runner.subagents.controller:IDLE_S, agent_runner.subagents.turns:Turns.due, agent_runner.subagents.turns:Turns._suspend,
+  agent_runner.terminal.attached:touched, agent_runner.config:Config.session_idle_seconds
 - kind: schedule, threshold, local-state
 - decides: that a main session or subagent idle for `AGENT_RUNNER_SESSION_IDLE_SECONDS` (default 1800) is suspended, with exceptions (open prompt, the orchestrator's session, an attached terminal, an older guest).
 - inputs: idle times and attach counts kept in the daemon's memory, the device setting, local delivery rows.
@@ -521,7 +533,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the credit itself; the hub decides the pause too and routes the prompt anyway.
 - two devices differ: a device with a stale credit state holds a prompt back that another would deliver.
 - verdict: moves
-- why: the hub knows the credit; it should not route (or should route with "hold") instead of the device deciding per delivery. Listed here only as the place of use.
+- why: the hub knows the credit; it should not route (or should route with "hold") instead of the device deciding per delivery.
+  Listed here only as the place of use.
 - adr538: none
 - risk: medium
 
@@ -540,14 +553,16 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-33  The device answers a release or cut request with `releasing`, `cutting` or `busy`
 - where: `src/agent_runner/prompts/release.py` `Releaser._release`, `_between_turns`, `_cut`, `_cuttable`, `_take`, `_leave` (334-650); `src/agent_runner/sessions/moving.py` `Moves`
-- names: agent_runner.prompts.release:Releaser.handle, agent_runner.prompts.release:Releaser._release, agent_runner.prompts.release:Releaser._between_turns, agent_runner.prompts.release:Releaser._cut, agent_runner.prompts.release:Releaser._cuttable, agent_runner.prompts.release:Releaser._common, agent_runner.prompts.release:Releaser._workvm_busy, agent_runner.prompts.release:Releaser._leave, agent_runner.prompts.release:JOBS_S, agent_runner.prompts.release:WITHDRAW_S, agent_runner.prompts.release:WITHIN_MAX, agent_runner.sessions.moving:Moves.closed, agent_runner.sessions.moving:Moves.refuses, agent_runner.sessions.moving:session_moving, agent_runner.sessions.moving:MOVING
+- names: agent_runner.prompts.release:Releaser.handle, agent_runner.prompts.release:Releaser._release, agent_runner.prompts.release:Releaser._between_turns, agent_runner.prompts.release:Releaser._cut, agent_runner.prompts.release:Releaser._cuttable, agent_runner.prompts.release:Releaser._common, agent_runner.prompts.release:Releaser._workvm_busy, agent_runner.prompts.release:Releaser._leave,
+  agent_runner.prompts.release:JOBS_S, agent_runner.prompts.release:WITHDRAW_S, agent_runner.prompts.release:WITHIN_MAX, agent_runner.sessions.moving:Moves.closed, agent_runner.sessions.moving:Moves.refuses, agent_runner.sessions.moving:session_moving, agent_runner.sessions.moving:MOVING
 - kind: admit, policy-check, local-state, threshold
 - decides: whether a main session can leave this device now without losing work, and from then on refuses new calls and operations of the leaving sessions.
 - inputs: the hub's request (`within_s`, `cut`, `prompt_event_id`), its own locks, running calls, jobs and browser actions, open operations, the turn it saw begin (memory), attach counts (memory), the device clock since it first read the request.
 - hub knows today: the hub decides the move and asks (`capacity_move`, or `queue_move` for the move of a task whose work VM start is stuck (waited 600 s, before the runner's time-out of 900 s), ADR-953 decision 4: the device answers either alike, `release.answers`); it gets the outcome (`session_release`, `src/agent_hub/outbox/handlers_release.py`) but not the reason of a `busy`.
 - two devices differ: none in policy as long as the list of SE-34 is equal; after a daemon restart the turn is unknown and every cut answers `busy` until the next turn.
 - verdict: stays
-- why: only the device can look, in one step and under its own locks, whether something runs in its VMs right now; it is a last-line interlock on a hub instruction that refuses loudly (`busy`) and reports. The reason of the refusal should be reported to the hub as well (today it is only a log line).
+- why: only the device can look, in one step and under its own locks, whether something runs in its VMs right now; it is a last-line interlock on a hub instruction that refuses loudly (`busy`) and reports.
+  The reason of the refusal should be reported to the hub as well (today it is only a log line).
 - adr538: none
 - risk: medium
 
@@ -631,12 +646,14 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-40  Formal checks and target checks of every operation run on the device
 - where: `src/agent_runner/operations/pipeline.py` `Pipeline._check` (500-540); `src/agent_runner/operations/checks.py` `check`, `effective`, `TYPES` (236-729); `src/agent_runner/operations/rules.py`; `src/agent_runner/subagents/target_checks.py`
-- names: agent_runner.operations.pipeline:Pipeline._check, agent_runner.operations.checks:check, agent_runner.operations.checks:effective, agent_runner.operations.checks:TYPES, agent_runner.operations.checks:TRAILER_RE, agent_runner.operations.checks:PROTECTED_FIELD, agent_runner.operations.rules:protected, agent_runner.operations.rules:COMMIT_LIMITS, agent_runner.operations.rules:PULL_REQUEST_LIMITS, agent_runner.operations.rules:SECRET_PATTERNS, agent_runner.subagents.target_checks:instruct_check, agent_runner.subagents.target_checks:stop_check
+- names: agent_runner.operations.pipeline:Pipeline._check, agent_runner.operations.checks:check, agent_runner.operations.checks:effective, agent_runner.operations.checks:TYPES, agent_runner.operations.checks:TRAILER_RE, agent_runner.operations.checks:PROTECTED_FIELD, agent_runner.operations.rules:protected, agent_runner.operations.rules:COMMIT_LIMITS,
+  agent_runner.operations.rules:PULL_REQUEST_LIMITS, agent_runner.operations.rules:SECRET_PATTERNS, agent_runner.subagents.target_checks:instruct_check, agent_runner.subagents.target_checks:stop_check
 - kind: policy-check, threshold, fallback
 - decides: whether a requested operation is valid at all: parameter rules per type, the workgroup's repository allow-list, protected branches, no author trailers in a commit message, a push only of the task's own commit, a subagent's model against the device's model catalog, the target of `subagent.instruct`/`stop`; it also fills defaults (`draft` from the settings).
 - inputs: the plaintext parameters (the hub cannot read them), the workgroup settings stored on this device, the device's model catalog, local operation rows, constants of the installed code.
 - hub knows today: only `local_check` `passed`/`rejected` with the error code; the hub runs its own checks H1-H5 on metadata (`src/agent_hub/operations/register.py`, `src/agent_hub/operations/limits.py`).
-- two devices differ: two releases accept different parameters, sizes or secret patterns; a device with older workgroup settings allows a repository or branch another refuses. This is a rights difference between devices.
+- two devices differ: two releases accept different parameters, sizes or secret patterns; a device with older workgroup settings allows a repository or branch another refuses.
+  This is a rights difference between devices.
 - verdict: moves
 - why: one party must check with one rule set; ADR-538 moves the GitHub pre-checks to the central executor (P4) and the formal checks of sealed parameters into the guest with their outcome as metadata (P7).
 - adr538: P4, P7
@@ -670,7 +687,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-43  Operations wait on the device for a GitHub connection or access
 - where: `src/agent_runner/operations/pipeline.py` `Pipeline._hold`, `_start_hold`, `_waiting`, `_hold_reason`, `_access_wait` (645-819)
-- names: agent_runner.operations.pipeline:Pipeline._hold, agent_runner.operations.pipeline:Pipeline._start_hold, agent_runner.operations.pipeline:Pipeline._waiting, agent_runner.operations.pipeline:Pipeline._hold_reason, agent_runner.operations.pipeline:Pipeline._access_wait, agent_runner.operations.pipeline:HOLD_S, agent_runner.operations.pipeline:HOLD_MAX, agent_runner.operations.pipeline:WAITING_EVERY_S, agent_runner.operations.pipeline:HOLD_CODES, agent_runner.operations.pipeline:ACCESS_RECHECK_S, agent_runner.operations.pipeline:SESSION_ENDED
+- names: agent_runner.operations.pipeline:Pipeline._hold, agent_runner.operations.pipeline:Pipeline._start_hold, agent_runner.operations.pipeline:Pipeline._waiting, agent_runner.operations.pipeline:Pipeline._hold_reason, agent_runner.operations.pipeline:Pipeline._access_wait, agent_runner.operations.pipeline:HOLD_S, agent_runner.operations.pipeline:HOLD_MAX,
+  agent_runner.operations.pipeline:WAITING_EVERY_S, agent_runner.operations.pipeline:HOLD_CODES, agent_runner.operations.pipeline:ACCESS_RECHECK_S, agent_runner.operations.pipeline:SESSION_ENDED
 - kind: schedule, threshold, admit, local-state
 - decides: that a `github.*` operation whose check fails for a missing connection or access is held unregistered for 15 minutes, at most 3 per session, announced at most once a minute, checked again every 30 s or when a credential arrives on this device.
 - inputs: the check's error code, the credential generation on this device, the device wall clock, local rows.
@@ -683,7 +701,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-44  Waiting for GitHub's quota, and background work gives way
 - where: `src/agent_runner/operations/pipeline.py` `Pipeline._noted_check` (597-627), `_quota_wait` (653), `_attempts` (1153-1166), `github_waiting` (823)
-- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:Pipeline.github_waiting, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S, agent_runner.operations.pipeline:UNAVAILABLE_RECHECK_S, agent_runner.operations.pipeline:TRANSIENT_CODES, agent_runner.operations.pipeline:GITHUB_WAITS
+- names: agent_runner.operations.pipeline:Pipeline._noted_check, agent_runner.operations.pipeline:Pipeline._quota_wait, agent_runner.operations.pipeline:Pipeline._quota_until, agent_runner.operations.pipeline:Pipeline.github_waiting, agent_runner.operations.pipeline:QUOTA_HOLD_S, agent_runner.operations.pipeline:QUOTA_MARGIN_S, agent_runner.operations.pipeline:QUOTA_MIN_WAIT_S,
+  agent_runner.operations.pipeline:UNAVAILABLE_RECHECK_S, agent_runner.operations.pipeline:TRANSIENT_CODES, agent_runner.operations.pipeline:GITHUB_WAITS
 - kind: retry-policy, schedule, threshold, local-state
 - decides: that an operation waits up to 2 hours for the quota's reset (not counted as an attempt), is checked again 30 s after GitHub failed, and that the branch keeper leaves GitHub alone meanwhile.
 - inputs: the quota note of this device's GitHub client, the device wall clock, a map in the daemon's memory.
@@ -748,7 +767,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-49  Delivery of an operation's answer to the guest
 - where: `src/agent_runner/operations/pipeline.py` `Pipeline._deliver`, `_gone` (1289-1351), `_duplicate` (1252)
-- names: agent_runner.operations.pipeline:Pipeline._deliver, agent_runner.operations.pipeline:Pipeline._gone, agent_runner.operations.pipeline:ANSWER_ATTEMPTS, agent_runner.operations.pipeline:ANSWER_GIVE_UP_S, agent_runner.operations.pipeline:ANSWER_WINDOW_S, agent_runner.operations.pipeline:PENDING_AFTER_S, agent_runner.operations.pipeline:MCP_WAIT_S, agent_runner.operations.pipeline:DUPLICATE_POLL_S
+- names: agent_runner.operations.pipeline:Pipeline._deliver, agent_runner.operations.pipeline:Pipeline._gone, agent_runner.operations.pipeline:ANSWER_ATTEMPTS, agent_runner.operations.pipeline:ANSWER_GIVE_UP_S, agent_runner.operations.pipeline:ANSWER_WINDOW_S, agent_runner.operations.pipeline:PENDING_AFTER_S, agent_runner.operations.pipeline:MCP_WAIT_S,
+  agent_runner.operations.pipeline:DUPLICATE_POLL_S
 - kind: retry-policy, threshold
 - decides: how long and how often an answer is offered to the guest, and when it is given up (VM not running, session ended or moved, guest unreachable for 120 s).
 - inputs: VM and session rows, guest errors, the pipeline clock.
@@ -768,7 +788,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the hub decides duplicates itself by tag and window (`src/agent_hub/operations/dedupe.py`, check H5); it does not see the key.
 - two devices differ: after a task moved devices the earlier rows are missing, so the same key passes on the new device.
 - verdict: moves
-- why: the hub holds the slots of every device; the key (as a keyed tag) should be part of what the hub compares, so the rule holds across devices. Computing the tag stays with whoever holds the key.
+- why: the hub holds the slots of every device; the key (as a keyed tag) should be part of what the hub compares, so the rule holds across devices.
+  Computing the tag stays with whoever holds the key.
 - adr538: P7
 - risk: medium
 
@@ -781,7 +802,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: nothing; the operation stays `accepted` at the hub, which keeps placing sessions on the device and expires the operation after 30 minutes.
 - two devices differ: a device left draining looks healthy to the hub while every operation of its sessions hangs.
 - verdict: moves
-- why: a release is orchestrated centrally; the hub should mark the device as draining (stop placing, tell the device to start no executor) so the state is visible and ends centrally. The transaction lock that makes the drain exact stays on the device.
+- why: a release is orchestrated centrally; the hub should mark the device as draining (stop placing, tell the device to start no executor) so the state is visible and ends centrally.
+  The transaction lock that makes the drain exact stays on the device.
 - adr538: none
 - risk: medium
 
@@ -794,7 +816,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: that it accepted the request and named the child; it lists the child only in a later desired state and never chooses its device or VM.
 - two devices differ: every subagent adds load to the parent's device whatever the load elsewhere; the hub's placement of new tasks reckons with room the children then take.
 - verdict: moves
-- why: a subagent is a session; the hub should place it like one (device and VM) when it accepts the request. This belongs to pull request #819.
+- why: a subagent is a session; the hub should place it like one (device and VM) when it accepts the request.
+  This belongs to pull request #819.
 - adr538: none
 - risk: high
 
@@ -820,7 +843,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the hub decides the same thing bindingly (check H4, `src/agent_hub/operations/limits.py`); a request that passes here may still be denied.
 - two devices differ: the local count misses children started on another device; a device with an older desired state applies old limits.
 - verdict: removed
-- why: the hub decides the limits; the local pre-check only repeats them with less knowledge. The message naming the limit can come from the hub's denial.
+- why: the hub decides the limits; the local pre-check only repeats them with less knowledge.
+  The message naming the limit can come from the hub's denial.
 - adr538: none (the budget part: P3)
 - risk: medium
 
@@ -859,7 +883,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: each `subagent.instruct` as an accepted operation and its result; not the queue.
 - two devices differ: no outcome differs; the order is fixed by the operations' creation times.
 - verdict: stays
-- why: the device carries out operations the hub accepted, in their order, on its own VM, at the moment only it can see (the child's turn ended). The one-resume-per-task lock was split off as RV-09 by Review 2.
+- why: the device carries out operations the hub accepted, in their order, on its own VM, at the moment only it can see (the child's turn ended).
+  The one-resume-per-task lock was split off as RV-09 by Review 2.
 - adr538: none
 - risk: low
 
@@ -878,7 +903,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-59  How many reads of a session run at once
 - where: `src/agent_runner/subagents/controller.py` `Subagents._query`, `_enter`, `_admit`, `_place` (672-764)
-- names: agent_runner.subagents.controller:Subagents._admit, agent_runner.subagents.controller:Subagents._place, agent_runner.subagents.controller:MAX_READS_PER_SESSION, agent_runner.subagents.controller:PLACE_WAIT_S, agent_runner.subagents.controller:MAX_WAITING_READS_PER_SESSION, agent_runner.subagents.controller:WAITING_TOOLS, agent_runner.subagents.controller:RECORD_WAIT_S, agent_runner.subagents.controller:MAX_WAIT_S
+- names: agent_runner.subagents.controller:Subagents._admit, agent_runner.subagents.controller:Subagents._place, agent_runner.subagents.controller:MAX_READS_PER_SESSION, agent_runner.subagents.controller:PLACE_WAIT_S, agent_runner.subagents.controller:MAX_WAITING_READS_PER_SESSION, agent_runner.subagents.controller:WAITING_TOOLS, agent_runner.subagents.controller:RECORD_WAIT_S,
+  agent_runner.subagents.controller:MAX_WAIT_S
 - kind: admit, threshold
 - decides: that a session has 4 places for reads (a fifth waits 5 s, then is refused) and 16 for waiting reads.
 - inputs: counters in the daemon's memory.
@@ -898,7 +924,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - hub knows today: the log entries (it stores them) and the resulting transitions.
 - two devices differ: only in when each has verified the entry.
 - verdict: stays
-- why: a cryptographic check that protects the device from the hub: one wrong hub answer must never delete VMs and keys. The key deletion itself goes with the keys (ADR-538 P6, P7).
+- why: a cryptographic check that protects the device from the hub: one wrong hub answer must never delete VMs and keys.
+  The key deletion itself goes with the keys (ADR-538 P6, P7).
 - adr538: P6, P7 (the keys only)
 - risk: low
 
@@ -917,14 +944,16 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 ### SE-62  Logs, key wraps and device requests are verified before anything is acted on
 - where: `src/agent_runner/reconcile/logs.py` `sync_logs`, `refresh_org`, `_divergence`; `src/agent_runner/reconcile/wraps.py` `check`, `sync_wraps`; `src/agent_runner/requests/service.py` `RequestService.verify`, `judge` (383-548)
-- names: agent_runner.reconcile.logs:sync_logs, agent_runner.reconcile.logs:refresh_org, agent_runner.reconcile.logs:_divergence, agent_runner.reconcile.logs:current_offer, agent_runner.reconcile.wraps:check, agent_runner.reconcile.wraps:sync_wraps, agent_runner.reconcile.wraps:former_agent, agent_runner.reconcile.wraps:REFRESH_TRIES, agent_runner.requests.service:RequestService.verify, agent_runner.requests.service:RequestService.judge, agent_runner.requests.service:EXPIRY_S, agent_runner.requests.service:EXPIRY_BY_KIND, agent_runner.requests.service:FUTURE_SKEW_S, agent_runner.requests.service:REFRESH_INTERVAL_S, agent_runner.requests.service:REFRESH_TRIES
+- names: agent_runner.reconcile.logs:sync_logs, agent_runner.reconcile.logs:refresh_org, agent_runner.reconcile.logs:_divergence, agent_runner.reconcile.logs:current_offer, agent_runner.reconcile.wraps:check, agent_runner.reconcile.wraps:sync_wraps, agent_runner.reconcile.wraps:former_agent, agent_runner.reconcile.wraps:REFRESH_TRIES, agent_runner.requests.service:RequestService.verify,
+  agent_runner.requests.service:RequestService.judge, agent_runner.requests.service:EXPIRY_S, agent_runner.requests.service:EXPIRY_BY_KIND, agent_runner.requests.service:FUTURE_SKEW_S, agent_runner.requests.service:REFRESH_INTERVAL_S, agent_runner.requests.service:REFRESH_TRIES
 - kind: policy-check, threshold
 - decides: that an org stops acting on a log rollback or fork, that a wrap or request is refused unless the verified log entitles its author and this device, and that a request older than its life (15 minutes; 12 hours for a terminal) or more than 120 s in the future is refused.
 - inputs: signed log entries, wraps and request envelopes; the device wall clock.
 - hub knows today: the outcome (audits `runner.log_rollback`, `runner.log_fork`, `runner.inbound_rejected`); the request lifetimes exist at the hub as well (`src/agent_hub/requests/store.py` `TTL_BY_KIND`).
 - two devices differ: a clock more than 120 s off refuses valid requests on that device; the copied lifetimes can drift from the hub's.
 - verdict: stays
-- why: cryptographic checks that protect the device from the hub (zero trust); they refuse loudly and audit. The lifetimes are a copied figure the hub could send, but the check itself must stay.
+- why: cryptographic checks that protect the device from the hub (zero trust); they refuse loudly and audit.
+  The lifetimes are a copied figure the hub could send, but the check itself must stay.
 - adr538: P6, P7 (the wraps part goes with the keys)
 - risk: low
 
@@ -947,7 +976,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - kind: admit, rank, threshold, local-state
 - decides: that at most one flow per owner, kind and slot runs (the newer request replaces the older, an older one is answered `busy`), that at most 200 flows of one owner and kind run, that a flow is abandoned when the hub did not list it twice in a row, and that a request active before a daemon restart is answered `device_shutdown`.
 - inputs: the slot named in the decrypted body, header times, flows in the daemon's memory.
-- hub knows today: the request headers; it fails the older chain of a kind itself but cannot read the slot. `MAX_SLOTS` copies `MAX_SUBSCRIPTIONS` of `src/agent_hub/credentials/records.py`.
+- hub knows today: the request headers; it fails the older chain of a kind itself but cannot read the slot.
+  `MAX_SLOTS` copies `MAX_SUBSCRIPTIONS` of `src/agent_hub/credentials/records.py`.
 - two devices differ: for kinds any device may answer, two devices each run "the one" flow of a slot; the copied bound can drift.
 - verdict: moves
 - why: the hub should arbitrate with the slot as request metadata, so one rule holds for all devices; for the credential kinds this arrives with the routing to the central executor.
@@ -958,12 +988,15 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 **Which items belong to the two running tasks**
 
-- Pull request #818 (the hub chooses the subscription of a session): SE-10, SE-28, SE-37, SE-53; SE-21 falls away with it. The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) is also read by the formal check of `subagent.request` (SE-40), so that check must switch to the hub's choice in the same step.
+- Pull request #818 (the hub chooses the subscription of a session): SE-10, SE-28, SE-37, SE-53; SE-21 falls away with it.
+  The device's model catalog (`AGENT_RUNNER_MODEL_CATALOG`) is also read by the formal check of `subagent.request` (SE-40), so that check must switch to the hub's choice in the same step.
 - Pull request #819 (one load score per device): SE-01, SE-02, SE-03, SE-04, SE-05, SE-08, SE-35, SE-52; SE-09 and SE-39 re-place sessions on the device and must use the same decision.
 
 **The device chooses a VM in five places**
 
-- Start (SE-08), start set up again (SE-09), resume (SE-35), subagent start (SE-52) and terminal wake (SE-39) all call `vm.lifecycle.VmManager.ensure_vm`, which is in another group's inventory. If only the start gets a hub-named VM, the other four keep overriding the hub's placement. Implement them together.
+- Start (SE-08), start set up again (SE-09), resume (SE-35), subagent start (SE-52) and terminal wake (SE-39) all call `vm.lifecycle.VmManager.ensure_vm`, which is in another group's inventory.
+  If only the start gets a hub-named VM, the other four keep overriding the hub's placement.
+  Implement them together.
 
 **One package: "the device reports facts, the hub derives the session state"**
 
@@ -988,7 +1021,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 
 **Transport mechanics and own-store housekeeping without an item**
 
-- Reconnect and backoff towards the hub or the device's own VMs: the journal reader backoff of 1-30 s (`sessions/service.py`), the journal page protocol check (`sessions/consume.py`), the registrar backoff of 1-30 s (`operations/register.py`), `LISTEN_RETRY_S` (`operations/tasks.py`), `RESPOND_DELAYS` (`requests/service.py`), the transient hub codes of the attachment download (`prompts/attachments.py`).
+- Reconnect and backoff towards the hub or the device's own VMs: the journal reader backoff of 1-30 s (`sessions/service.py`), the journal page protocol check (`sessions/consume.py`), the registrar backoff of 1-30 s (`operations/register.py`), `LISTEN_RETRY_S` (`operations/tasks.py`), `RESPOND_DELAYS` (`requests/service.py`),
+  the transient hub codes of the attachment download (`prompts/attachments.py`).
 - Housekeeping of the device's own store: `RETAIN_S` (24 h) and `PRUNE_BATCH` of `prompts/retention.py`; the store pool size and the exit watchdog of `lifecycle.py`.
 - `sessions/agent_name.py` is the third copy of the automatic-name rule (also in the browser and the agent tool); it formats and decides nothing.
 - `subagents/results.py` derives an instruction's result text from the local outbox only; `subagents/store.py` counts children known on this device only (used by SE-54).
@@ -1004,7 +1038,8 @@ Every Python file of the group was read completely at commit `c8fe59380480b3318b
 - SE-05: display or decision.
 - SE-19: trust boundary towards the VM against a hub-held list.
 - SE-57: the per-task resume lock.
-- SE-31 is only the place of use; the rule is in `billing/pause.py`, outside this group. The same holds for `model.access`, `model.policy`, `model.gateways`, `vm.lifecycle`, `vm.room` and `contexts.restore`, which this group calls but does not contain.
+- SE-31 is only the place of use; the rule is in `billing/pause.py`, outside this group.
+  The same holds for `model.access`, `model.policy`, `model.gateways`, `vm.lifecycle`, `vm.room` and `contexts.restore`, which this group calls but does not contain.
 
 **Not verified in the hub**
 

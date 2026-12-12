@@ -1,21 +1,28 @@
 # ADR-906: Work management – workflows, issue types, keys, boards, sprints, a timeline, a query language, reports, automation, watchers and time logging on top of the captured tasks
 
 Status: Accepted (2026-12-10) as the design of rule E-77: its decisions and the boundaries of its work packages.
-Not built. The packages WM-01 … WM-26 ([work-management-work-packages.md](../work-management-work-packages.md))
+Not built.
+The packages WM-01 … WM-26 ([work-management-work-packages.md](../work-management-work-packages.md))
 build it behind the feature switch of section 11, and each of them settles its own routes, contracts, database
-changes, pages, commands and tests in its own pull request and amends its section here. Extends
+changes, pages, commands and tests in its own pull request and amends its section here.
+Extends
 [ADR-107](107-captured-tasks.md), [ADR-108](108-task-dashboard.md), [ADR-455](455-jira-like-tickets.md),
 [ADR-642](642-every-view-in-one-place.md) and [ADR-765](765-header-without-navigation.md); none of them is
-superseded, and the statements of existing documents the design changes are listed at the end of the Context. The
+superseded, and the statements of existing documents the design changes are listed at the end of the Context.
+The
 open decisions of the owner are section 14.
 
 - [KONZEPT](../KONZEPT.md): [E-77](../KONZEPT.md#e-77), [E-41](../KONZEPT.md#e-41), [A22](../KONZEPT.md#a-22), [E-04](../KONZEPT.md#e-04), [E-26](../KONZEPT.md#e-26), [E-50](../KONZEPT.md#e-50), [E-58](../KONZEPT.md#e-58), [E-61](../KONZEPT.md#e-61), [E-62](../KONZEPT.md#e-62), [E-66](../KONZEPT.md#e-66), [E-67](../KONZEPT.md#e-67), [E-70](../KONZEPT.md#e-70), [E-76](../KONZEPT.md#e-76)
 - Deviates from DESIGN.md: no
-- Summary: The captured tasks become a work management that a person who knows Jira finds their way around at once. This ADR fixes eleven decisions – workflows and statuses; issue types, hierarchy and keys; rank and boards; sprints; dates and the timeline; the query language; reports and dashboards; automation; watchers, notifications and time; navigation and design; the feature switch – and the invariants every package keeps. The hub holds IDs, codes, numbers and times and computes every figure; every name and text stays sealed; nothing is deleted; existing data and older clients keep working
+- Summary: The captured tasks become a work management that a person who knows Jira finds their way around at once.
+  This ADR fixes eleven decisions – workflows and statuses; issue types, hierarchy and keys; rank and boards; sprints; dates and the timeline; the query language; reports and dashboards; automation; watchers, notifications and time; navigation and design; the feature switch – and the invariants every package keeps.
+  The hub holds IDs, codes, numbers and times and computes every figure; every name and text stays sealed; nothing is deleted; existing data and older clients keep working
 
 One pull request adds one ADR number ([README.md](README.md)), so the eleven decisions are the sections 1 to 11 of
-this one ADR. Each section states the decision, where each datum lives, what stays compatible, what is archived
-instead of deleted and the alternatives rejected. It states no route, field, table, bound, page address, command or
+this one ADR.
+Each section states the decision, where each datum lives, what stays compatible, what is archived
+instead of deleted and the alternatives rejected.
+It states no route, field, table, bound, page address, command or
 test: those are settled by the package named in the section's last line, in that package's pull request, which
 amends the section with what it built.
 
@@ -27,23 +34,31 @@ and that the platform builds on what it has and does not duplicate it.
 
 **What exists and is built on** (places with file and line: section 13):
 
-| Existing | Decided in |
-|---|---|
-| A task is captured like a ticket, without an agent; it has one of the three status codes `todo`, `inProgress`, `completed`, an urgency, an assignee and a topic, whose name is a sealed profile of the organization; `completed` closes the task; one route writes these fields | [ADR-107](107-captured-tasks.md) |
-| A topic has custom fields; labels; links between two tasks (`relates`, `blocks`, `duplicates`); the table with groups; saved, shared views; the history of a task from audit rows and signed events; the bulk import | [ADR-455](455-jira-like-tickets.md) |
-| The task overview with its three modes list, table and board – the board places each task by the hub's overview of its agent: waiting, working, no agent, closed –, its filters, counters and orders, counted by the hub | [ADR-108](108-task-dashboard.md) |
-| The number of a task in its organization, the handle `#<number>` | [ADR-095](095-main-agents-with-names.md) |
-| The bounded scan: a search over sealed values opens a bounded number of rows and says how many it searched | [ADR-086](086-volume-resilience.md) |
-| The navigation tree with one place per view; a header without navigation | [ADR-642](642-every-view-in-one-place.md), [ADR-765](765-header-without-navigation.md) |
-| The building blocks of calm pages and their criteria C1–C14 | [ADR-796](796-calm-pages.md) |
-| Three environments, each following its branch; a switch per environment in a versioned file | [ADR-758](758-three-environments-each-follows-its-branch.md), [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) §6 |
+- Existing: A task is captured like a ticket, without an agent; it has one of the three status codes `todo`, `inProgress`, `completed`, an urgency, an assignee and a topic, whose name is a sealed profile of the organization; `completed` closes the task; one route writes these fields
+  - Decided in: [ADR-107](107-captured-tasks.md)
+- Existing: A topic has custom fields; labels; links between two tasks (`relates`, `blocks`, `duplicates`); the table with groups; saved, shared views; the history of a task from audit rows and signed events; the bulk import
+  - Decided in: [ADR-455](455-jira-like-tickets.md)
+- Existing: The task overview with its three modes list, table and board – the board places each task by the hub's overview of its agent: waiting, working, no agent, closed –, its filters, counters and orders, counted by the hub
+  - Decided in: [ADR-108](108-task-dashboard.md)
+- Existing: The number of a task in its organization, the handle `#<number>`
+  - Decided in: [ADR-095](095-main-agents-with-names.md)
+- Existing: The bounded scan: a search over sealed values opens a bounded number of rows and says how many it searched
+  - Decided in: [ADR-086](086-volume-resilience.md)
+- Existing: The navigation tree with one place per view; a header without navigation
+  - Decided in: [ADR-642](642-every-view-in-one-place.md), [ADR-765](765-header-without-navigation.md)
+- Existing: The building blocks of calm pages and their criteria C1–C14
+  - Decided in: [ADR-796](796-calm-pages.md)
+- Existing: Three environments, each following its branch; a switch per environment in a versioned file
+  - Decided in: [ADR-758](758-three-environments-each-follows-its-branch.md), [ADR-871](871-agent-dfx-swiss-the-only-approval-authority.md) §6
 
-**The owner rules the design keeps.** Each is cited here once; the sections and the invariants of section 12 apply
+**The owner rules the design keeps.**
+Each is cited here once; the sections and the invariants of section 12 apply
 them.
 
 - **Zero knowledge** ([ADR-003](003-zero-knowledge-hub.md),
   [ADR-046](046-hub-columns-against-the-visibility-list.md)): a hub column holds an ID, a code of a closed list, a
-  number or a time. Every name and every text people write is sealed in an event the hub cannot open.
+  number or a time.
+  Every name and every text people write is sealed in an event the hub cannot open.
 - **The hub does not delete** ([E-66](../KONZEPT.md#e-66)): whatever this design lets people remove is archived,
   ended or voided and stays stored.
 - **The hub computes, and the frontend shows what the database holds** ([E-58](../KONZEPT.md#e-58); `CONTRIBUTING.md`,
@@ -57,31 +72,61 @@ them.
   tool and the API, not only in the web client.
 - **A switch per environment:** new features are on in `develop` and off in staging and production (section 11).
 
-**Not on the base.** The order lists mentions among what exists. On the base nothing mentions a person:
-`web/src/core/github/mention.ts` is the composer's check whether a prompt refers to GitHub. Mentions are new
+**Not on the base.**
+The order lists mentions among what exists.
+On the base nothing mentions a person:
+`web/src/core/github/mention.ts` is the composer's check whether a prompt refers to GitHub.
+Mentions are new
 (section 9).
 
-**Terms.** A *topic* is what Jira calls a project; which word the user interface uses is the open decision D-906-1,
-and this ADR says "topic" for the data and "project" only where it speaks of that decision. The *category* of a
-status is one of the three existing status codes. The *task overview* is the page of all tasks of ADR-108.
+**Terms.**
+A *topic* is what Jira calls a project; which word the user interface uses is the open decision D-906-1,
+and this ADR says "topic" for the data and "project" only where it speaks of that decision.
+The *category* of a
+status is one of the three existing status codes.
+The *task overview* is the page of all tasks of ADR-108.
 
-**Statements of existing documents the design changes.** The design changes each at the level of a decision; the
+**Statements of existing documents the design changes.**
+The design changes each at the level of a decision; the
 package named turns the text itself, in its own pull request (invariant 14).
 
-| Document | Its statement | Changed by | Package |
-|---|---|---|---|
-| ADR-107 §1; 03-api.md §4.6 (the task row's `status`); agents.md (the ticket commands) | a task's status is one of three codes | the codes become the category of a status of a workflow (section 1) | WM-02 |
-| ADR-108 (its summary, §3 and Consequences); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table | the view switch presents the rows as list, table or board ("List \| Table \| Board") and names its third mode "Board" | the mode stays and gets a label of its own once a status board exists (section 3) | WM-20 |
-| ADR-108 §3; 06-web.md §5.1a | Home links to the task overview as "Dashboard of all tasks" | in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7) | WM-24 |
-| ADR-455 §5, §5a; 06-web.md §5.1a | the table sorts by every order but the hub's three over the loaded rows and counts its groups over the loaded rows | sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11) | WM-25 |
-| ADR-455 §6 ("Day ranges are local"); 06-web.md §5.1a | both clients evaluate the table's range filters over the number, the creation and the last activity themselves, over the loaded rows, a day being the reader's local day | these ranges over values the hub holds become the hub's: they are sent as a query, and the hub evaluates a day range for the time zone the request names (section 6, invariant 15); while the switch is off the table keeps today's behaviour (invariant 11) | WM-25 |
-| ADR-642 §2; 06-web.md §12.1 | the navigation tree | gains the pages of work management (section 10) | each web package, for its page |
-| ADR-765, decision 2 | "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link" | the header gains two actions, a search and "Create"; it still holds no navigation (section 10) | WM-18 |
-| The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08 | there is no project level | only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements | WM-18 for the requirements, the glossary and the tests |
+- Document: ADR-107 §1; 03-api.md §4.6 (the task row's `status`); agents.md (the ticket commands)
+  - Its statement: a task's status is one of three codes
+  - Changed by: the codes become the category of a status of a workflow (section 1)
+  - Package: WM-02
+- Document: ADR-108 (its summary, §3 and Consequences); ADR-455 §5; ADR-642 §6 ("Kept, with the reason"); 06-web.md §5.1a; agent-parity.md, the rows of the task overview, the task dashboard and the table
+  - Its statement: the view switch presents the rows as list, table or board ("List | Table | Board") and names its third mode "Board"
+  - Changed by: the mode stays and gets a label of its own once a status board exists (section 3)
+  - Package: WM-20
+- Document: ADR-108 §3; 06-web.md §5.1a
+  - Its statement: Home links to the task overview as "Dashboard of all tasks"
+  - Changed by: in the product "Dashboards" names the pages of gadgets, and the Home link takes the overview's name; documents that call the task overview the task dashboard are not renamed (section 7)
+  - Package: WM-24
+- Document: ADR-455 §5, §5a; 06-web.md §5.1a
+  - Its statement: the table sorts by every order but the hub's three over the loaded rows and counts its groups over the loaded rows
+  - Changed by: sorts and group counts over a hub value are the hub's; over a sealed value they stay as they are (invariant 7, D-906-11)
+  - Package: WM-25
+- Document: ADR-455 §6 ("Day ranges are local"); 06-web.md §5.1a
+  - Its statement: both clients evaluate the table's range filters over the number, the creation and the last activity themselves, over the loaded rows, a day being the reader's local day
+  - Changed by: these ranges over values the hub holds become the hub's: they are sent as a query, and the hub evaluates a day range for the time zone the request names (section 6, invariant 15); while the switch is off the table keeps today's behaviour (invariant 11)
+  - Package: WM-25
+- Document: ADR-642 §2; 06-web.md §12.1
+  - Its statement: the navigation tree
+  - Changed by: gains the pages of work management (section 10)
+  - Package: each web package, for its page
+- Document: ADR-765, decision 2
+  - Its statement: "The header holds the brand, the header items (credit, organization, bell, notices) and this entry, and no other link"
+  - Changed by: the header gains two actions, a search and "Create"; it still holds no navigation (section 10)
+  - Package: WM-18
+- Document: The concept, [§2 point 6](../KONZEPT.md#k-2-b6) and [§12 point 1](../KONZEPT.md#k-12-b1); `01-requirements.md` R-2.10, R-12.2; `00-overview.md`, the glossary entry "Task"; `07-testing.md` E2E-08
+  - Its statement: there is no project level
+  - Changed by: only if the owner decides D-906-1 for (a): a topic is shown as a project; the concept's part A keeps its wording and a rule of part B replaces the two statements
+  - Package: WM-18 for the requirements, the glossary and the tests
 
 The table names the places a search of `docs/` on `develop` at `0f1b51e5` found for each statement; the package that
 changes a statement searches again when it does (`REVIEW.md`, "A changed rule, an old text") and turns every place it
-finds. Records of their time – acceptance, decisions, status files, and status rows such as K-16 of
+finds.
+Records of their time – acceptance, decisions, status files, and status rows such as K-16 of
 `01-requirements.md` – are not rewritten.
 
 Unchanged, although the design builds beside them: the tabs of the task page
@@ -93,40 +138,57 @@ themes.
 
 ### 1. Workflows and statuses
 
-**Decision.** A status is an entry of a workflow and belongs to one of three categories: to do, in progress, done.
-The three existing status codes stay and become the category. Those three words are the order's; what the client
+**Decision.**
+A status is an entry of a workflow and belongs to one of three categories: to do, in progress, done.
+The three existing status codes stay and become the category.
+Those three words are the order's; what the client
 calls a category is the word it has for the code today (06-web.md §5.1a: "To do", "Begun" – not "In progress" –,
-"Completed") and is not changed here. A workflow is a set of statuses and of transitions
+"Completed") and is not changed here.
+A workflow is a set of statuses and of transitions
 between them; a topic uses a workflow of its own or one it shares with other topics, and a topic without one, like a
 task without a topic, uses the built-in default workflow.
 
 - **The default workflow is built in:** its statuses are the three categories, every transition is allowed, and it
-  needs no stored rows. Every existing task is in it without a change of its data, which is the migration without
+  needs no stored rows.
+  Every existing task is in it without a change of its data, which is the migration without
   loss the order asks for.
-- **Every workflow has one default status per category.** "The task is in category X" therefore always names a
+- **Every workflow has one default status per category.**
+  "The task is in category X" therefore always names a
   status, in every workflow.
-- **Transitions and conditions.** A transition leads from one status, or from every status, to a status and may
+- **Transitions and conditions.**
+  A transition leads from one status, or from every status, to a status and may
   carry conditions from a closed catalog that the hub can judge over IDs, codes and numbers (an assignee is set, a
-  resolution is given, the children are done, and the like). A package whose data a condition needs adds that
-  condition to the catalog. No condition looks at the tasks that block a task: a `blocks` link may lead into a
+  resolution is given, the children are done, and the like).
+  A package whose data a condition needs adds that
+  condition to the catalog.
+  No condition looks at the tasks that block a task: a `blocks` link may lead into a
   workgroup the caller cannot read, so such a condition would tell of an unreadable task or be judged over a part
   of the blockers (open decision D-906-9).
-- **The hub enforces.** A status changes only through the hub, in the transaction that changes it; the hub refuses a
-  move no transition allows or whose condition fails and says which. The hub also answers which moves a task may
+- **The hub enforces.**
+  A status changes only through the hub, in the transaction that changes it; the hub refuses a
+  move no transition allows or whose condition fails and says which.
+  The hub also answers which moves a task may
   take now, so no client judges a transition.
 - **Resolutions** are one list of the organization that every workflow offers; a task takes one when it enters a
   done status and loses it when it leaves; a built-in resolution always exists.
-- **The agent's state stays separate.** The state of a task's agent and its situation (ADR-108) never derive from a
-  workflow status, and a status never starts an agent. A change into a done status closes the task, as `completed`
-  does today, and no other status change touches a session. Both are shown side by side.
-- **The hub's own status changes always apply.** The first prompt of a captured task, a close and a reopening follow
+- **The agent's state stays separate.**
+  The state of a task's agent and its situation (ADR-108) never derive from a
+  workflow status, and a status never starts an agent.
+  A change into a done status closes the task, as `completed`
+  does today, and no other status change touches a session.
+  Both are shown side by side.
+- **The hub's own status changes always apply.**
+  The first prompt of a captured task, a close and a reopening follow
   facts that have happened; they move the task to the default status of the target category without a transition
   or condition check (open decision D-906-10 for the close paths).
-- **Changing configuration never leaves a task without a valid status.** Which status takes over the tasks of a
+- **Changing configuration never leaves a task without a valid status.**
+  Which status takes over the tasks of a
   status that goes is part of the workflow's configuration: whoever may configure the workflow (D-906-2) names, when
   archiving a status or giving a topic another workflow, the status of the same category that takes over, and where
-  none is named the default status of that category does. The hub then moves every task concerned to it (the
-  container rule of invariant 1); a task's category never changes by configuration. A rule or a board that names a
+  none is named the default status of that category does.
+  The hub then moves every task concerned to it (the
+  container rule of invariant 1); a task's category never changes by configuration.
+  A rule or a board that names a
   status which then goes is handled in the same change and never becomes silently different.
 - **A task moved to a topic with another workflow** keeps its category; its status becomes the default status of
   that category in the target workflow, unless it is a status of that workflow already or the person names one of
@@ -134,28 +196,41 @@ task without a topic, uses the built-in default workflow.
 
 **Where each datum lives.**
 
-| Datum | Where | In clear for |
-|---|---|---|
-| a workflow's structure: statuses with category and order, transitions, condition codes; the resolutions; which workflow a topic uses | hub tables | the hub (IDs and codes) |
-| a task's status, its resolution, the time of its last status change | the task's row at the hub | the hub |
-| the names of workflows, statuses, transitions and resolutions | sealed events of the organization | members of the organization |
+- Datum: a workflow's structure: statuses with category and order, transitions, condition codes; the resolutions; which workflow a topic uses
+  - Where: hub tables
+  - In clear for: the hub (IDs and codes)
+- Datum: a task's status, its resolution, the time of its last status change
+  - Where: the task's row at the hub
+  - In clear for: the hub
+- Datum: the names of workflows, statuses, transitions and resolutions
+  - Where: sealed events of the organization
+  - In clear for: members of the organization
 
 A reader without the organization key sees a status by its category (invariant 16).
 
-**Compatible.** The status code of a task keeps its three values and its meaning; it is what an older client, the
-import, a saved view, the existing counters and a previous hub release read and write. Writing a status code means
-"move to the default status of that category" and, under the default workflow, is exactly today's behaviour. A
+**Compatible.**
+The status code of a task keeps its three values and its meaning; it is what an older client, the
+import, a saved view, the existing counters and a previous hub release read and write.
+Writing a status code means
+"move to the default status of that category" and, under the default workflow, is exactly today's behaviour.
+A
 previous hub release that writes a status code on the new schema leaves a valid row: the hub repairs what such a
-write leaves behind and never refuses it. The new refusals can reach an older client only in a topic to which
+write leaves behind and never refuses it.
+The new refusals can reach an older client only in a topic to which
 whoever may configure (D-906-2) gave an own workflow.
 
-**Archived, not deleted.** Workflows, statuses, transitions and resolutions are archived; a default status is never
+**Archived, not deleted.**
+Workflows, statuses, transitions and resolutions are archived; a default status is never
 archived, and a workflow a topic still uses is not archived: the topic is given another workflow first.
 
-**Rejected.** *Status names as hub columns:* the first plaintext names at the hub. *Seeded default rows per
+**Rejected.**
+*Status names as hub columns:* the first plaintext names at the hub.
+*Seeded default rows per
 organization:* the three codes stay what older clients and a previous release write, so a seeded status row beside
-them would be a second truth of the same state. *Transitions checked by the clients:* two implementations that an
-agent or an older client skips. *A task state per status:* ADR-107 already rejected mixing a person's bookkeeping with
+them would be a second truth of the same state.
+*Transitions checked by the clients:* two implementations that an
+agent or an older client skips.
+*A task state per status:* ADR-107 already rejected mixing a person's bookkeeping with
 the agent's state.
 
 Settled by the package WM-02 in its own pull request (the editor by WM-19, the status control by WM-08): routes
@@ -166,33 +241,50 @@ their routes, commands and options, tests.
 
 **Decision.**
 
-- **Types.** A task has an issue type: one of the built-in types Epic, Story, Task, Bug and Sub-task, or an own type
-  of the organization. Every type has one of three levels – epic, standard, sub-task – and an icon: one code of a
-  closed list of icon codes. The list is part of the hub's codes, set with the built-in types' codes by the package of
+- **Types.**
+  A task has an issue type: one of the built-in types Epic, Story, Task, Bug and Sub-task, or an own type
+  of the organization.
+  Every type has one of three levels – epic, standard, sub-task – and an icon: one code of a
+  closed list of icon codes.
+  The list is part of the hub's codes, set with the built-in types' codes by the package of
   this section, and the hub refuses any other code; how a code is drawn is section 10. A topic chooses which types it
-  offers. Every existing task is a Task.
-- **Hierarchy in three levels.** A task may have a parent exactly one level above it: an epic holds standard tasks,
-  a standard task holds sub-tasks, a sub-task always has a parent, an epic has none. **A tree lives in one
-  workgroup** (section 12; open decision D-906-8). An epic may hold tasks of other topics; a sub-task always has its
+  offers.
+  Every existing task is a Task.
+- **Hierarchy in three levels.**
+  A task may have a parent exactly one level above it: an epic holds standard tasks,
+  a standard task holds sub-tasks, a sub-task always has a parent, an epic has none.
+  **A tree lives in one
+  workgroup** (section 12; open decision D-906-8).
+  An epic may hold tasks of other topics; a sub-task always has its
   parent's topic.
 - **Children, progress and the epic of a task** are answered by the hub: the children of a task are a filter of the
   existing task list, their progress is a hub figure, and the epic of a task is derived from its parents when it is
-  answered, so it is stored nowhere and cannot fall out of step. An epic has a colour from the label colours of
+  answered, so it is stored nowhere and cannot fall out of step.
+  An epic has a colour from the label colours of
   ADR-455, shown on its children's cards.
-- **Keys per topic: a sealed prefix and a hub number.** The key of a task is `<prefix>-<number>`. The number is the
+- **Keys per topic: a sealed prefix and a hub number.**
+  The key of a task is `<prefix>-<number>`.
+  The number is the
   hub's, counted per topic from the moment the keys of the topic are started (configuration, D-906-2); it is never
-  reused and never given to another task. A task moved to another topic gets a key there, and **its former key keeps
-  resolving to it for good**. The prefix abbreviates a sealed topic name and is therefore sealed itself; it has the form
+  reused and never given to another task.
+  A task moved to another topic gets a key there, and **its former key keeps
+  resolving to it for good**.
+  The prefix abbreviates a sealed topic name and is therefore sealed itself; it has the form
   the `key` of the grammar of section 6 names, which the client that seals it checks; a renamed
-  prefix keeps its former prefixes, so old keys in old texts still resolve. A task without a key shows its handle
+  prefix keeps its former prefixes, so old keys in old texts still resolve.
+  A task without a key shows its handle
   `#<number>` as today.
-- **Keys everywhere.** Both clients show the key wherever a task is named and accept a key wherever a task is
-  named; in a sealed text the reader's client turns a key into a link and the text stays unchanged. The web client
+- **Keys everywhere.**
+  Both clients show the key wherever a task is named and accept a key wherever a task is
+  named; in a sealed text the reader's client turns a key into a link and the text stays unchanged.
+  The web client
   has no one place that names a task today – the title and `#<number>` are rendered where they are needed –, so one
   shared part names a task, its key before its title and as a link, and replaces every such rendering; the agent
-  tool answers the key beside the handle in every object it answers for a task. What a reader without the
+  tool answers the key beside the handle in every object it answers for a task.
+  What a reader without the
   organization key sees instead of a key is invariant 16.
-- **Existing key lists.** A topic that already numbers its tasks with a unique text field (ADR-455 §2, for example
+- **Existing key lists.**
+  A topic that already numbers its tasks with a unique text field (ADR-455 §2, for example
   `SEC-012`) can adopt those numbers once, when its keys are started; the text field itself stays what it is.
 
 **Where each datum lives.**
@@ -203,17 +295,25 @@ their routes, commands and options, tests.
 | every key number a task ever had, with its topic | hub table | the hub |
 | the name of an own type; the key prefix of a topic and its former prefixes | sealed events of the organization | members of the organization |
 
-**Compatible.** A task without a type is a Task, without a parent a root, in a topic without keys it shows
-`#<number>`. An older client and a previous hub release never write a type or a parent; where such a writer moves a
+**Compatible.**
+A task without a type is a Task, without a parent a root, in a topic without keys it shows
+`#<number>`.
+An older client and a previous hub release never write a type or a parent; where such a writer moves a
 task to another topic, the hub itself keeps what follows a topic valid (status, key, the topic of sub-tasks).
 
-**Archived, not deleted.** An own type is archived and stays on the tasks that hold it; a type a topic no longer
+**Archived, not deleted.**
+An own type is archived and stays on the tasks that hold it; a type a topic no longer
 offers is hidden there, not removed; a key is ended, never deleted.
 
-**Rejected.** *A plaintext prefix at the hub:* a word people chose for a topic whose name is sealed. *The key as
-the unique custom field of ADR-455:* checked by clients only, not race-free, no counter. *A key per organization:*
-that is the existing `#<number>`. *A free hierarchy of any depth:* cycles and unbounded trees; three levels are what
-the order names. *Trees across workgroups:* D-906-8.
+**Rejected.**
+*A plaintext prefix at the hub:* a word people chose for a topic whose name is sealed.
+*The key as
+the unique custom field of ADR-455:* checked by clients only, not race-free, no counter.
+*A key per organization:*
+that is the existing `#<number>`.
+*A free hierarchy of any depth:* cycles and unbounded trees; three levels are what
+the order names.
+*Trees across workgroups:* D-906-8.
 
 Settled by the package WM-03 in its own pull request, the hub's resolution of a key and the agent tool's acceptance of
 a key included (the shared part that names a task and the key link in sealed texts by WM-06, the key in the link form
@@ -224,25 +324,35 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
 
 **Decision.**
 
-- **One rank.** Every task has a rank, a position in one order of its organization that a person sets by moving a
-  task before or after another. The backlog, a sprint, a board column and the children of a task are all sorted by
-  it, so they never disagree. The hub computes the rank; moving one task changes one task.
-- **The status board.** A board belongs to a topic; its columns are the statuses of the topic's workflow, one or
-  several per column. The hub computes the board: the columns with their cards, counts and limits. Dropping a card on
+- **One rank.**
+  Every task has a rank, a position in one order of its organization that a person sets by moving a
+  task before or after another.
+  The backlog, a sprint, a board column and the children of a task are all sorted by
+  it, so they never disagree.
+  The hub computes the rank; moving one task changes one task.
+- **The status board.**
+  A board belongs to a topic; its columns are the statuses of the topic's workflow, one or
+  several per column.
+  The hub computes the board: the columns with their cards, counts and limits.
+  Dropping a card on
   another column is one status change through the hub with the checks of section 1, together with its new rank; a
   column no transition leads to takes no drop, and what a card shows between the drop and the hub's answer, and after
   a refusal, is the rule of drag and drop in section 10. A card shows key, title, type icon, priority, assignee,
   labels and the epic badge.
-- **A topic has a board without configuration:** a default board computed from its workflow. Configured boards are
+- **A topic has a board without configuration:** a default board computed from its workflow.
+  Configured boards are
   stored; a topic may have several.
 - **Swimlanes** group the cards by assignee, by epic, by priority, or not at all; the hub answers the lanes.
-- **WIP limits warn, they do not refuse.** A column over its limit is only marked; refusing belongs to a workflow
-  condition, not to one board of several. The count behind the mark is the hub's over all tasks of the column; the
+- **WIP limits warn, they do not refuse.**
+  A column over its limit is only marked; refusing belongs to a workflow
+  condition, not to one board of several.
+  The count behind the mark is the hub's over all tasks of the column; the
   mark shows no number of unreadable tasks beyond the column's count (invariant 2, the exception of a bound).
 - **Board configuration** holds the mode (Scrum or Kanban, section 4), the columns with their statuses and limits,
   the swimlane and quick filters, which are queries of section 6. The unit a board counts in is section 4's.
 - **The situation board stays its own view:** that is the order's name for the existing board, the third mode of the
-  task overview (ADR-108; its columns are named in the Context), with its code in saved views. Its label changes when
+  task overview (ADR-108; its columns are named in the Context), with its code in saved views.
+  Its label changes when
   the status board exists, so that "Board" names one thing.
 
 **Where each datum lives.**
@@ -253,15 +363,23 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
 | a board: topic, mode, swimlane code, columns, their statuses and limits | hub tables | the hub (IDs, codes, numbers) |
 | the names of a board and its columns; the quick filters with their query texts | sealed events of the organization | members of the organization |
 
-**Compatible.** Every existing task gets a rank by a migration; the existing orders of the lists stay as they are
-and the rank is one more. An older client never sets a rank; a task a previous hub release creates still gets one.
+**Compatible.**
+Every existing task gets a rank by a migration; the existing orders of the lists stay as they are
+and the rank is one more.
+An older client never sets a rank; a task a previous hub release creates still gets one.
 The third mode of the task overview keeps its code and its function; only its label changes, behind the switch.
 
-**Archived, not deleted.** Boards and columns are archived.
+**Archived, not deleted.**
+Boards and columns are archived.
 
-**Rejected.** *A numeric position per column:* every move renumbers a column and two movers collide. *A rank per
-board:* backlog, sprint and board would disagree. *A rank per workgroup:* a board spans the workgroups of its topic
-and could not store the order a person sets across them. *A rank computed by a client:* against E-58. *WIP limits
+**Rejected.**
+*A numeric position per column:* every move renumbers a column and two movers collide.
+*A rank per
+board:* backlog, sprint and board would disagree.
+*A rank per workgroup:* a board spans the workgroups of its topic
+and could not store the order a person sets across them.
+*A rank computed by a client:* against E-58.
+*WIP limits
 that refuse:* a second, hidden workflow rule per board.
 
 Settled by the package WM-05 in its own pull request (the board page by WM-20, its configuration by WM-19, the card
@@ -273,29 +391,40 @@ their routes, commands and options, tests.
 
 **Decision.**
 
-- **Sprints.** A sprint belongs to a board and is planned, active or closed; a board has at most one active sprint,
-  and the board of a Scrum board shows that sprint. Starting a sprint gives it its dates and its goal; completing it
+- **Sprints.**
+  A sprint belongs to a board and is planned, active or closed; a board has at most one active sprint,
+  and the board of a Scrum board shows that sprint.
+  Starting a sprint gives it its dates and its goal; completing it
   leaves no open task in it: the open tasks the acting person may write go where the person chooses – the backlog
   or another sprint, within that sprint's capacity bound –, and the open tasks the person may not write go to the
-  backlog (the container rule of invariant 1). A sprint's stored days are UTC days (invariant 15).
+  backlog (the container rule of invariant 1).
+  A sprint's stored days are UTC days (invariant 15).
 - **Only a board of mode Scrum has sprints** – at every moment every planned or active sprint belongs to a live
-  board of mode Scrum. Each act that could break this is refused or settles it in the same transaction: a sprint is
+  board of mode Scrum.
+  Each act that could break this is refused or settles it in the same transaction: a sprint is
   created or restored only on such a board, and a board changes its mode or is archived only without an active
   sprint, its planned sprints being archived with it and all their tasks going to the backlog (the container rule);
   restoring the board restores none of them by itself.
-- **A task is in at most one sprint.** What a task's earlier sprints were is its history, not a second field.
-- **Sub-tasks always follow their parent.** A sub-task is never planned on its own: a parent and its open sub-tasks
+- **A task is in at most one sprint.**
+  What a task's earlier sprints were is its history, not a second field.
+- **Sub-tasks always follow their parent.**
+  A sub-task is never planned on its own: a parent and its open sub-tasks
   are one unit that enters, leaves or changes a sprint whole or not at all, and the unit counts with all its tasks
-  against the capacity bound of the sprint. A unit is open while its parent or one of its sub-tasks is open, and an
-  open unit leaves a completed sprint whole: a parent that is done while a sub-task is open moves with it. An epic
+  against the capacity bound of the sprint.
+  A unit is open while its parent or one of its sub-tasks is open, and an
+  open unit leaves a completed sprint whole: a parent that is done while a sub-task is open moves with it.
+  An epic
   is in no sprint.
-- **Story points** are a number field of a task that the hub holds. A board counts in points, in remaining time
+- **Story points** are a number field of a task that the hub holds.
+  A board counts in points, in remaining time
   (section 9) or in tasks; this unit is part of the board's configuration, and every figure of a board, a backlog
   and a sprint is the hub's, in the board's unit.
-- **Sprint health** is a figure set the hub computes over the current tasks of a sprint. Its one place is the board
+- **Sprint health** is a figure set the hub computes over the current tasks of a sprint.
+  Its one place is the board
   of the sprint.
 - **The backlog** of a board is computed by the hub: the planned and active sprints in their order and below them
-  the tasks of the topic in no sprint, by rank. Planning is moving a task into a sprint or within the order.
+  the tasks of the topic in no sprint, by rank.
+  Planning is moving a task into a sprint or within the order.
 - **Kanban mode** has no sprints; its board may split off a backlog of the tasks not yet begun.
 
 **Where each datum lives.**
@@ -306,16 +435,23 @@ their routes, commands and options, tests.
 | a task's sprint and story points | the task's row at the hub | the hub |
 | a sprint's name and goal | sealed event of the organization | members of the organization |
 
-**Compatible.** A task without a sprint or points is what every existing task is. An older client never plans; a
+**Compatible.**
+A task without a sprint or points is what every existing task is.
+An older client never plans; a
 previous hub release that moves a task to another topic leaves no task in a sprint of a foreign topic, because the
 hub clears what such a write makes invalid.
 
-**Archived, not deleted.** A planned sprint is archived, its tasks going to the backlog (the container rule); a
+**Archived, not deleted.**
+A planned sprint is archived, its tasks going to the backlog (the container rule); a
 closed sprint stays for the reports.
 
-**Rejected.** *Sprints as labels or a custom field:* sealed, so the hub could neither keep one active sprint nor
-compute a burndown. *Points sealed:* every sprint figure computed in the clients, against E-58. *Several sprints per
-task:* Jira's list of past sprints is the audit history here. *Sub-tasks planned on their own:* a parent in one
+**Rejected.**
+*Sprints as labels or a custom field:* sealed, so the hub could neither keep one active sprint nor
+compute a burndown.
+*Points sealed:* every sprint figure computed in the clients, against E-58.
+*Several sprints per
+task:* Jira's list of past sprints is the audit history here.
+*Sub-tasks planned on their own:* a parent in one
 sprint with its parts in another has no meaning on a board, and a bound a parent passes but its parts break is none.
 
 Settled by the package WM-07 in its own pull request, the unit a board counts in, sprint health and the notification
@@ -328,23 +464,32 @@ routes, commands and options, tests.
 
 **Decision.**
 
-- **Two standard fields.** A task has a start date and a due date, calendar days the hub holds; the start is never
-  after the due date. Whether a task is overdue is a state the hub answers for the reader's day (invariant 15).
+- **Two standard fields.**
+  A task has a start date and a due date, calendar days the hub holds; the start is never
+  after the due date.
+  Whether a task is overdue is a state the hub answers for the reader's day (invariant 15).
 - **The timeline** is a view of a topic computed by the hub: its epics in rank order with their children, each
   with its span – its own dates, else the span of its children.
 - **Dependencies are the `blocks` links** of ADR-455, drawn as arrows; there is no second kind of dependency.
-- **Editing on the timeline** writes the two fields: by dragging a bar or its end, and by the keyboard. The
+- **Editing on the timeline** writes the two fields: by dragging a bar or its end, and by the keyboard.
+  The
   timeline zooms by week, month and quarter and pages through time instead of scrolling sideways (C12).
 
-**Where each datum lives.** The two dates are columns of the task's row at the hub, seen by the hub like every time
-of a task. Nothing of this section is sealed.
+**Where each datum lives.**
+The two dates are columns of the task's row at the hub, seen by the hub like every time
+of a task.
+Nothing of this section is sealed.
 
-**Compatible.** A task without dates is what every existing task is; the timeline shows it without a bar.
+**Compatible.**
+A task without dates is what every existing task is; the timeline shows it without a bar.
 
-**Archived, not deleted.** Nothing of this section can be removed; a cleared date is a change kept in the history.
+**Archived, not deleted.**
+Nothing of this section can be removed; a cleared date is a change kept in the history.
 
-**Rejected.** *Dates as a custom field of ADR-455:* sealed, so no hub order, no timeline and no notice of a due
-day. *Dependencies of their own:* the `blocks` link is the dependency already.
+**Rejected.**
+*Dates as a custom field of ADR-455:* sealed, so no hub order, no timeline and no notice of a due
+day.
+*Dependencies of their own:* the `blocks` link is the dependency already.
 
 Settled by the package WM-09 in its own pull request, the due-day job and the notification kind of a due day
 (section 9) included (the page by WM-22): routes and their fields, rights per
@@ -353,7 +498,8 @@ options, tests.
 
 ### 6. The query language
 
-**Decision.** A query language beside the existing simple filters, with one grammar:
+**Decision.**
+A query language beside the existing simple filters, with one grammar:
 
 ```ebnf
 query      = [ or_expr ] [ order_by ] ;
@@ -380,54 +526,78 @@ date       = digit digit digit digit "-" digit digit "-" digit digit ;
 duration   = [ "-" | "+" ] digit { digit } ( "d" | "w" | "h" | "m" ) ;
 ```
 
-Keywords and field names are case-insensitive. `cf["<name>"]` names a custom field of ADR-455. Which reading wins
+Keywords and field names are case-insensitive.
+`cf["<name>"]` names a custom field of ADR-455.
+Which reading wins
 where a text fits several productions – `bare`, `number`, `date`, `key`, a function name, a keyword – is fixed by
-the shared vectors of WM-10. A `function` answers one value and stands wherever a value stands, also inside a
-bracketed list; a `list_function` answers a list and stands only after `IN` or `NOT IN`. Which name is which is part
+the shared vectors of WM-10.
+A `function` answers one value and stands wherever a value stands, also inside a
+bracketed list; a `list_function` answers a list and stands only after `IN` or `NOT IN`.
+Which name is which is part
 of the field lists: the functions of sprints (open, planned, closed), of the children of a task, of the tasks
 linked to one and of what the reader watches are list functions; the current user and the functions of the reader's
 day answer one value.
 
-- **Who evaluates what.** A predicate over a value the hub holds – an ID, a code, a number, a date: topic, key, type,
+- **Who evaluates what.**
+  A predicate over a value the hub holds – an ID, a code, a number, a date: topic, key, type,
   status and category, priority, people, sprint, parent, epic, resolution, points, dates, estimates, watcher,
   workgroup, the agent's situation – is evaluated by the **hub**, as a filter of the existing task list and of the
-  existing counters. A predicate over a sealed value – title, description, label, repository, a custom field – is
+  existing counters.
+  A predicate over a sealed value – title, description, label, repository, a custom field – is
   evaluated by the **client** over the rows the hub answers, with the bounded scan of ADR-086 and its count of
-  searched tasks. The client splits a query into the two parts: the hub part goes to the hub, and the client part is
-  evaluated by the client. A query that cannot be split that way has no hub part: the client evaluates every predicate
-  of it over the scan. **The client can evaluate a predicate over a value the hub holds only when the rows the hub
-  answers carry that value.** A query that cannot be split and holds a predicate over a hub-held value the rows do not
-  carry is refused by both parsers, with the query language's error for it. The package that adds a field says in the
-  field's description whether the rows carry it; WM-10 owns the rule and its shared vectors. For watchers the row with
+  searched tasks.
+  The client splits a query into the two parts: the hub part goes to the hub, and the client part is
+  evaluated by the client.
+  A query that cannot be split that way has no hub part: the client evaluates every predicate
+  of it over the scan.
+  **The client can evaluate a predicate over a value the hub holds only when the rows the hub
+  answers carry that value.**
+  A query that cannot be split and holds a predicate over a hub-held value the rows do not
+  carry is refused by both parsers, with the query language's error for it.
+  The package that adds a field says in the
+  field's description whether the rows carry it; WM-10 owns the rule and its shared vectors.
+  For watchers the row with
   its per-reader object carries the reader's own watching only, so a predicate about another person's watching is
   hub-only.
-- **Counting and ordering.** For the hub fields of the language the hub also answers the count of a query's result per
+- **Counting and ordering.**
+  For the hub fields of the language the hub also answers the count of a query's result per
   value of a hub field and orders the task list by a hub field (`ORDER BY`); on the base it counts by status, urgency,
-  overview and situation and orders by creation, activity, urgency and the consumption figures, no more. WM-10 owns
+  overview and situation and orders by creation, activity, urgency and the consumption figures, no more.
+  WM-10 owns
   this mechanism, and the package that adds a hub field registers it for grouping and ordering with the field's
-  description, as it does for filtering. An order or a group by a sealed field stays the client's (D-906-11).
-- **Names never reach the hub.** A name in a query (a status, a sprint, a person, a topic) is resolved by the client
+  description, as it does for filtering.
+  An order or a group by a sealed field stays the client's (D-906-11).
+- **Names never reach the hub.**
+  A name in a query (a status, a sprint, a person, a topic) is resolved by the client
   to its ID through the sealed profiles; the hub receives a tree of IDs and codes and never the query text.
 - **Functions** resolve against the reader (the current user, what the reader watches, the reader's day and week) or
-  against stored state (the open, planned and closed sprints, the children of a task, the tasks linked to one). A
+  against stored state (the open, planned and closed sprints, the children of a task, the tasks linked to one).
+  A
   function of the reader's day is resolved for the time zone the request names (invariant 15): by the hub in the hub
-  part. Inside the part of a query the client evaluates – the client part of a split query and every predicate of a
+  part.
+  Inside the part of a query the client evaluates – the client part of a split query and every predicate of a
   query that cannot be split – the client makes every day-dependent comparison, a function of the reader's day and a
-  time value compared with a day alike, for the same time zone it sends to the hub. The web client names the reader's
-  zone and the agent tool the zone of the machine it runs on. A day range of a saved view (ADR-455 §6) keeps its
+  time value compared with a day alike, for the same time zone it sends to the hub.
+  The web client names the reader's
+  zone and the agent tool the zone of the machine it runs on.
+  A day range of a saved view (ADR-455 §6) keeps its
   meaning, the reader's own calendar, now through the time zone of the request.
 - **One grammar and one shared set of vectors** for the web client and the agent tool: both implement parser,
-  resolver and splitter and are tested against the same vector files, as the crypto vectors are. A package that
+  resolver and splitter and are tested against the same vector files, as the crypto vectors are.
+  A package that
   adds a field to tasks adds the field to the language in the same change.
-- **No query is parsed on a device.** The session tool that lists tasks runs on a device and gets no query: parsing
+- **No query is parsed on a device.**
+  The session tool that lists tasks runs on a device and gets no query: parsing
   and resolving are rules over sealed content ([E-76](../KONZEPT.md#e-76)); an agent uses the agent tool, which is
   the user's client of the hub also where its copy runs in a guest
   ([ADR-820](820-a-device-decides-nothing.md), open decision D-820-6).
 - **Where a query is used:** on the task overview beside the simple filters, with completion of fields, operators,
   values and functions; in a board's quick filters, in dashboard gadgets and in a rule's condition (hub part only);
   with the agent tool and, as the resolved tree, in the API.
-- **Saved filters.** A query is kept in a saved filter, owned by its author and shareable like a saved view; it is
-  the saved form of a query the order asks for. The saved view of ADR-455 keeps its form and gets no query.
+- **Saved filters.**
+  A query is kept in a saved filter, owned by its author and shareable like a saved view; it is
+  the saved form of a query the order asks for.
+  The saved view of ADR-455 keeps its form and gets no query.
 
 **Where each datum lives.**
 
@@ -436,18 +606,25 @@ day answer one value.
 | the resolved tree of a query (IDs, codes, numbers, dates) | a parameter of a list or count request; the hub keeps of it what it keeps of the other filters | the hub |
 | the text of a query; a saved filter with its name | the client; sealed events of the organization | members of the organization |
 
-**Compatible.** The simple filters and the saved views keep what they select, and an existing request to the list or
-the counters is answered as before; the routes gain the query as a further filter, with groups and orders. Among
+**Compatible.**
+The simple filters and the saved views keep what they select, and an existing request to the list or
+the counters is answered as before; the routes gain the query as a further filter, with groups and orders.
+Among
 what changes behind the switch is who evaluates the table's sorts, group counts and ranges over values the hub holds
-(Context). A saved filter is a new sealed object that an older client does not list.
+(Context).
+A saved filter is a new sealed object that an older client does not list.
 
-**Archived, not deleted.** A saved filter is removed from the lists by a mark in a newer version of it, as a saved
+**Archived, not deleted.**
+A saved filter is removed from the lists by a mark in a newer version of it, as a saved
 view is; every version stays stored.
 
-**Rejected.** *The text parsed by the hub:* names are sealed, so the hub cannot resolve a status by its name.
+**Rejected.**
+*The text parsed by the hub:* names are sealed, so the hub cannot resolve a status by its name.
 *Search and count routes of their own:* they would list and count tasks a second time beside the routes that do it
-(`REVIEW.md`, "Use what already exists"). *Everything evaluated in the client:* no exact counts and a scan for every
-query. *A query inside the saved view:* an older client applies a view without the parts it does not know and would
+(`REVIEW.md`, "Use what already exists").
+*Everything evaluated in the client:* no exact counts and a scan for every
+query.
+*A query inside the saved view:* an older client applies a view without the parts it does not know and would
 show wrong rows.
 
 Settled by the package WM-10 in its own pull request (the web client's parser and query field by WM-11): routes
@@ -455,34 +632,43 @@ and their fields, rights per route, audit and read actions, contracts, database 
 their routes, commands and options, tests.
 
 **Built by the package WM-10** (pull request #973; the contracts are `contracts/changes/WM-10.md`, the routes
-03-api.md §4.6, the commands 11-agent-access.md). What it settled:
+03-api.md §4.6, the commands 11-agent-access.md).
+What it settled:
 
-- **No route, no table.** The hub part of a query is the parameter `query` of the three existing routes
+- **No route, no table.**
+  The hub part of a query is the parameter `query` of the three existing routes
   `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and `GET /v1/me/tasks/counts`: the JSON text of
-  a tree `{where?, order?}` of field names, operators, IDs, codes, numbers, days and function names. Rights and read
-  actions are those of the routes; nothing is written, so there is no audit action and no database change. The
+  a tree `{where?, order?}` of field names, operators, IDs, codes, numbers, days and function names.
+  Rights and read
+  actions are those of the routes; nothing is written, so there is no audit action and no database change.
+  The
   fields and functions of the package read three existing tables and no other: `hub.task` (every field but two),
   `hub.task_attention` (`overview` and `situation`) and `hub.task_link` (`linkedTasks`, which reads `hub.task` once
   more for the task it names).
 - **Fields on the base** (the hub's registry, `agent_hub/<area>/query_fields.py:FIELDS`; with the clients' fields in
   `contracts/query/fields.json`): `task`, `number`, `workgroup`, `topic` (alias `project`, D-906-1), `status`,
   `priority` (alias `urgency`), `assignee`, `reporter` (alias `owner`), `created`, `updated` (alias `activity`),
-  `closed`, `state`, `overview`, `situation`. The rows carry every one of them. Sealed, evaluated by the client:
+  `closed`, `state`, `overview`, `situation`.
+  The rows carry every one of them.
+  Sealed, evaluated by the client:
   `title` (alias `summary`), `description`, `text` (both), `label` (alias `labels`), `repository` (alias `repo`),
   `github_org` and `cf["<name>"]`.
 - **Functions** (`FUNCTIONS` of the same files): one value - `currentUser()`, `now()`, `startOfDay()`, `endOfDay()`,
   `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each of the four of a day or week takes an optional duration that moves now first;
   an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
-  do not carry: the first predicate only the hub evaluates. The functions of sprints, of the children of a task and of
+  do not carry: the first predicate only the hub evaluates.
+  The functions of sprints, of the children of a task and of
   what the reader watches come with the packages of their data.
 - **Where a later package enters a query field or function** - three places, in one pull request. (1) The hub's
   registry: a file `agent_hub/<area>/query_fields.py` with `FIELDS` and `FUNCTIONS`, which the hub discovers; no
   module of the query core is edited. (2) The shared list `contracts/query/fields.json`, which the web parser of
   WM-11 reads. (3) The agent tool's tables `HUB_FIELDS` and `FUNCTIONS` of `agent_platform.queryplan`, which that
-  package edits by hand: the tool cannot import the hub and has no discovery of its own. A function that answers a
+  package edits by hand: the tool cannot import the hub and has no discovery of its own.
+  A function that answers a
   time has its own row in `MOMENTS` of the same module as well, which computes it where the client evaluates; no
   function is computed by the form of its name, and a function without a row fails where it would be computed (a
-  test keeps the rows equal to the functions of a time in `FUNCTIONS`). Two tests keep the hub's registry and the
+  test keeps the rows equal to the functions of a time in `FUNCTIONS`).
+  Two tests keep the hub's registry and the
   tool's tables equal to the shared list, so a field entered in one place only fails them.
 - **Input that is no input of the language** is refused by the part that reads it, with that part's own refusal and
   never with a failure: the parser and the resolver of a client, the hub's check of a tree, the hub's check of a
@@ -490,13 +676,17 @@ their routes, commands and options, tests.
   a stored filter a client reads back (one that does not fit the contract is no filter; one whose text is no query
   ends a search with the parser's refusal), and the rows a client evaluates (a hub value of another kind than its
   field ends a search with `response_invalid`; a sealed value that is not of the type of its field is no value,
-  "A sealed value is read by the type of its field" below). Each has a test with a fixed seed that feeds it input
+  "A sealed value is read by the type of its field" below).
+  Each has a test with a fixed seed that feeds it input
   of any shape.
 - **A value is checked completely where it enters**: its form, that it names something that exists, and that
-  everything later computed from it exists. After that check no step can fail on the value - the statement of the
-  hub, the comparison of a client, the writing of a cursor or of a sealed filter. The hub's check of a tree and the
+  everything later computed from it exists.
+  After that check no step can fail on the value - the statement of the
+  hub, the comparison of a client, the writing of a cursor or of a sealed filter.
+  The hub's check of a tree and the
   client's parser and resolver take the same values (`contracts/vectors/query/values.json`, which both are tested
-  against). Per kind of value, what is computed from it later and what the check therefore asks:
+  against).
+  Per kind of value, what is computed from it later and what the check therefore asks:
   - an instant: the end of its millisecond, and its day in every zone - it is an instant of the calendar (no
     `2026-02-31T…`) in the years 1900 to 2999, like a day, so the end of its millisecond is always a time;
   - a day: its first instant and that of the day after, in every zone from UTC-12 to UTC+14 - the years 1900 to
@@ -519,286 +709,401 @@ their routes, commands and options, tests.
 - **The arguments of a function** are of four kinds (`ARGUMENT_KINDS` of `agent_hub.tasks.query`): a duration,
   a task (its ID or the number of its handle), a code of the function's closed list, and a person - a user ID, or
   a function that answers a person and is given no arguments (`currentUser()`), which the hub resolves for the
-  reader before it asks the registered function. In a tree it is written like every function, `{fn, args: []}`
+  reader before it asks the registered function.
+  In a tree it is written like every function, `{fn, args: []}`
   (`args` may be left out when it is empty): one writing of a function, as a value and as an argument, which the
-  clients send, the hub takes and the contract states (`query_call`, `query_person_call`). No function nests
+  clients send, the hub takes and the contract states (`query_call`, `query_person_call`).
+  No function nests
   deeper than that one step - in a query text as in a tree: a function stands among the arguments of a
-  function, and none among the arguments of that inner one. The grammar's `function` would nest without end;
+  function, and none among the arguments of that inner one.
+  The grammar's `function` would nest without end;
   no function of the language takes more, so the parser counts the functions around a value before it reads
   the next one and refuses the third at its name (`too_deep`), and the resolver takes the inner one only
-  without arguments. The list functions of the
+  without arguments.
+  The list functions of the
   grammar's list need no other kind: those of sprints take none or a code, those of a task's children and links a
   task, and what a person watches a person - so a later package only registers its function.
-- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A value
+- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task.
+  A value
   the task row does not hold but other rows of the task do - its overview and situation, from its attention
   record - is a field with a derived source (`QueryField.derived`): a sub-select of at most one row per task,
-  joined once per task for the whole tree. A relation
+  joined once per task for the whole tree.
+  A relation
   with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
   data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
-  `task`, as `linkedTasks` does. Such a function answers nothing of a task the caller cannot read (invariant 2).
+  `task`, as `linkedTasks` does.
+  Such a function answers nothing of a task the caller cannot read (invariant 2).
   Both forms can stand for one datum: "the watchers of a task" is such a list function, while a predicate on the
   reader's own watching has one value per task and reader and may still be a field of WM-16a, whose value the
   per-reader object of the row carries ("Who evaluates what" above).
-- **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
-  `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
+- **Two-valued.**
+  A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
+  `IS EMPTY` asks for the missing value.
+  The hub over its tables and a client over the rows therefore agree without a
   third truth value, and the shared vectors hold the cases.
-- **A sealed value is read by the type of its field.** A sealed value is what a member wrote, and the hub cannot
-  check a sealed body. So a client reads every sealed value through one step before any operator or any order sees
+- **A sealed value is read by the type of its field.**
+  A sealed value is what a member wrote, and the hub cannot
+  check a sealed body.
+  So a client reads every sealed value through one step before any operator or any order sees
   it (`agent_platform.queryplan.usable`), which answers the value or no value by the type of the field:
   - a text - the title, the description, the repository, the GitHub organization, a custom field of the type
     text, and the option of a single choice - is a text of at least one character;
   - a set - the labels, a multiple choice - is a list, of which the texts of at least one character count and
     every other element is left out; a list of which nothing is left is no value;
-  - an integer is an integer of at most 2^53 - 1 in either direction, never a boolean. A known limit of the base
+  - an integer is an integer of at most 2^53 - 1 in either direction, never a boolean.
+    A known limit of the base
     for the parity of WM-11: the JSON number `5.0` is `5` for a browser, while the agent tool's check of a
     `task.fields` body (`customfields.stored_value`, ADR-455, not changed here) takes only what its JSON reader
     gives as an integer - a body that holds `5.0` does not fit for the tool and locks the labels and values of the
-    task. The vectors hold no such number;
+    task.
+    The vectors hold no such number;
   - a date is a calendar day `YYYY-MM-DD` of the years 0001 to 9999 - a stored day is not bound to the years a
     query names;
   - a boolean is true or false.
 
   **A sealed value that is not of the type of its field is no value, exactly like a missing one:** every
   comparison with it is false - also `!=`, `NOT IN` and `!~` -, `IS EMPTY` is true, `IS NOT EMPTY` is false, and an
-  order puts the task after those with a value. Whether a label or an option of an ID exists is not asked: an ID
-  that names none (an option removed from its field) is a value and equals no name of a query. Of a set, `=` and
-  `IN` hold when one of the named values is held, `!=` and `NOT IN` when none of them is. The field `text` holds
+  order puts the task after those with a value.
+  Whether a label or an option of an ID exists is not asked: an ID
+  that names none (an option removed from its field) is a value and equals no name of a query.
+  Of a set, `=` and
+  `IN` hold when one of the named values is held, `!=` and `NOT IN` when none of them is.
+  The field `text` holds
   the title and the description: `~`, `=` and `IN` hold when one of the two matches, `!~`, `!=` and `NOT IN` when
-  neither does, and it has no value when neither is a text. `evaluate.json` holds every pair of a field and an
+  neither does, and it has no value when neither is a text.
+  `evaluate.json` holds every pair of a field and an
   operator with a value that matches, one that does not, a missing one and values of other types (`clauses`), and
   a test fails when a pair of the field lists has none.
-- **What the reader cannot open is locked, never empty.** The sealed fields of a task lie in two sealed objects,
-  and each is built in its own way. The fields of the task (`task.fields`: the labels and the custom field values)
+- **What the reader cannot open is locked, never empty.**
+  The sealed fields of a task lie in two sealed objects,
+  and each is built in its own way.
+  The fields of the task (`task.fields`: the labels and the custom field values)
   are one full set: the newest verified event replaces the earlier ones whole (ADR-455), so they are locked
   together - when that newest event is sealed under a key the reader does not hold, or when its body does not fit
-  the contract (`customfields.Values`). The ticket (`task.meta`: title, description, repository, GitHub
+  the contract (`customfields.Values`).
+  The ticket (`task.meta`: title, description, repository, GitHub
   organization) is built field by field, each from the newest event that carries a text for it (an event may carry
   the title alone), so it is locked **per field**: a field of the ticket is locked when an event of the task that
   the reader cannot open is newer than the newest readable event that carries a text for it - the locked event
   could hold the field's current value -, also when no readable event carries it; otherwise it is the readable
   text, or no value when no event of the task, readable or locked, could carry it
-  (`agent_platform.tasksearch.ticket_fields`). So for a member granted after a key rotation, who holds only the key
+  (`agent_platform.tasksearch.ticket_fields`).
+  So for a member granted after a key rotation, who holds only the key
   of the current epoch (04-crypto.md §5.10): an older event with title and description that is locked and a newer
   readable one with the title only give the title as a value and the description, the repository and the GitHub
-  organization as locked. An event that does not verify is no event of the task and is passed over, in both
-  objects. What a task holds of a sealed field therefore has three answers, given in the one place every operator
+  organization as locked.
+  An event that does not verify is no event of the task and is passed over, in both
+  objects.
+  What a task holds of a sealed field therefore has three answers, given in the one place every operator
   and every order reads a sealed field (`agent_platform.queryplan._sealed_value`): a value, no value, or
-  **locked**. A locked field passes no clause - no comparison, and neither `IS EMPTY` nor `IS NOT EMPTY`, because
+  **locked**.
+  A locked field passes no clause - no comparison, and neither `IS EMPTY` nor `IS NOT EMPTY`, because
   what it holds is unknown (ADR-455: shown as locked, never as empty); `NOT` stays the plain negation, so
-  `NOT title IS EMPTY` selects a task whose title is locked. A field that is simply not set is no value, and
-  `IS EMPTY` finds it. A lock hides nothing else: a task with locked fields of its ticket is still found by the
-  readable ones, by its labels and by its custom fields, and the other way round. **The field `text` is the one
+  `NOT title IS EMPTY` selects a task whose title is locked.
+  A field that is simply not set is no value, and
+  `IS EMPTY` finds it.
+  A lock hides nothing else: a task with locked fields of its ticket is still found by the
+  readable ones, by its labels and by its custom fields, and the other way round.
+  **The field `text` is the one
   field over two parts, and with one part a text and the other locked only what is certain passes:** `~`, `=` and
   `IN` hold when the readable part matches - a match is certain - and are not passed when it does not, because the
   locked part could match; `!~`, `!=` and `NOT IN` need both parts not to match and are not passed; `IS NOT EMPTY`
-  holds, and `IS EMPTY` is not passed. With one part locked and the other no text, or with both locked, `text` is
-  locked. An order by a sealed field puts a locked task and a task without a value together after those with one,
-  in either direction, among themselves by the task ID descending. `task search` shows `meta_locked: true` on a
+  holds, and `IS EMPTY` is not passed.
+  With one part locked and the other no text, or with both locked, `text` is
+  locked.
+  An order by a sealed field puts a locked task and a task without a value together after those with one,
+  in either direction, among themselves by the task ID descending.
+  `task search` shows `meta_locked: true` on a
   row when any field of its ticket is locked - a null `title` is then unknown or missing, and a search over the
   fields of the ticket may have passed the task over - and `fields_locked: true` when its labels and custom field
-  values are, with `labels: []`; every row carries both flags. **The count of a scan says how many rows a lock
+  values are, with `labels: []`; every row carries both flags.
+  **The count of a scan says how many rows a lock
   kept out:** `count.locked` is the number of scanned rows the search did not list and whose answer hangs on a
   locked field (`agent_platform.queryplan.passed_over`) - what the reader can open does not fix it: a clause over a
   locked field is unknown, `AND` is false with one false part and `OR` true with one true part whatever the unknown
-  ones hold, so a row the readable fields rule out is not counted. A result with `locked` above 0 is certain for
+  ones hold, so a row the readable fields rule out is not counted.
+  A result with `locked` above 0 is certain for
   the rows it lists - except a row listed through `NOT` over a locked clause, the plain negation above - and
-  unknown for those rows: each of them may belong to the result. The web client of WM-11 shows it as locked, as its
-  lists do (ADR-455). `clauses` of `evaluate.json` hold, for every pair of a sealed field and an operator, a
+  unknown for those rows: each of them may belong to the result.
+  The web client of WM-11 shows it as locked, as its
+  lists do (ADR-455).
+  `clauses` of `evaluate.json` hold, for every pair of a sealed field and an operator, a
   locked row; for a field of the ticket also a row that is readable beside locked ones, and for `text` its rows
-  with one part locked. The edit of a ticket (`tickets.editable_meta`) is not changed by this package.
+  with one part locked.
+  The edit of a ticket (`tickets.editable_meta`) is not changed by this package.
 - **A code a client does not know** - a hub newer than the client added it to a closed list - is a text of the
-  row and no problem of it. In the part a client evaluates it passes no comparison of its field - also `!=` and
+  row and no problem of it.
+  In the part a client evaluates it passes no comparison of its field - also `!=` and
   `NOT IN`, which the newer hub passes for the same task where the clause stands in a hub part -, it is a value
-  for `IS EMPTY` and `IS NOT EMPTY`, and an order by the field puts the task last. A known limit of two
+  for `IS EMPTY` and `IS NOT EMPTY`, and an order by the field puts the task last.
+  A known limit of two
   versions: the same clause can select such a task in a hub part and not in a client part, until the client
   knows the code.
 - **A time against a day** is compared with that day of the reader: `=` on it, `<` before its first instant, `<=` up to
-  its last, `>` after its last, `>=` from its first. A duration as a value (`created >= -7d`) is now moved by it: days
+  its last, `>` after its last, `>=` from its first.
+  A duration as a value (`created >= -7d`) is now moved by it: days
   and weeks move the wall clock of the zone, hours and minutes the instant.
-- **A time has the resolution of the API: milliseconds** (03-api.md §1). The hub's tables hold microseconds, the
-  rows it answers milliseconds. An instant in a query - one the request names, now, now moved by a duration, a
+- **A time has the resolution of the API: milliseconds** (03-api.md §1).
+  The hub's tables hold microseconds, the
+  rows it answers milliseconds.
+  An instant in a query - one the request names, now, now moved by a duration, a
   function of the day - is therefore its millisecond: the hub compares a stored time with the range `[i, i + 1 ms)`,
   as it compares it with the range of a day (`=` inside it, `<` before it, `<=` up to its end, `>` after it, `>=`
   from its start), and a client compares the millisecond time of the row with `i` cut to milliseconds, which is the
-  same. An order by a time orders by the stored time cut to milliseconds; within one millisecond the task ID
+  same.
+  An order by a time orders by the stored time cut to milliseconds; within one millisecond the task ID
   decides, at the hub and in a client alike.
 - **The time zone of a request** is the parameter `tz` of the three routes: `UTC`, or the name of a zone of a
   region of the zone database (`Europe/Zurich`, `America/Argentina/Buenos_Aires`, `Etc/GMT+2`); UTC without it.
   No other name the zone database holds is taken - not `localtime` or `posixrules`, which are the zone of the
   machine the hub runs on, not `Factory`, `posix/…`, `right/…`, an old name without a region (`US/Pacific`,
-  `CET`) or a path. The name must be one the zone database lists (`zoneinfo.available_timezones`): it is asked
+  `CET`) or a path.
+  The name must be one the zone database lists (`zoneinfo.available_timezones`): it is asked
   against that list, never against the file system alone, which on a machine that ignores case would load
-  `Europe/zurich`. The agent tool takes the same names (`--tz`, and the name of its machine's zone); the request
+  `Europe/zurich`.
+  The agent tool takes the same names (`--tz`, and the name of its machine's zone); the request
   schemas of the three routes state the form as their pattern, and a test keeps the pattern, the hub's rule and
-  the tool's rule equal. The agent
+  the tool's rule equal.
+  The agent
   tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
-  one its option names, and every answer names the zone that was used. **Known limit:** the old names of
+  one its option names, and every answer names the zone that was used.
+  **Known limit:** the old names of
   the zone database (`Asia/Calcutta`, `Europe/Kiev`, `Asia/Saigon`, `America/Buenos_Aires`) are not in the zone
   list of the hub's image (`python:3.12-slim`, whose zone database comes without them), so a client whose
   machine lists such a name and reports its zone under it is refused at `/tz` with every query (a machine that
-  does not list the name itself sends UTC). No table of old names is
+  does not list the name itself sends UTC).
+  No table of old names is
   kept: the agent tool ends such a search with `tz_invalid` and says to name the zone under its current name
   (`--tz Asia/Kolkata`), and the web client of WM-11 handles the zone a browser reports the same way.
-- **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
-  part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
-  the client's splitter with the code `not_evaluable`. The text above says "refused by both parsers": a parser
+- **Split.**
+  The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
+  part.
+  A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
+  the client's splitter with the code `not_evaluable`.
+  The text above says "refused by both parsers": a parser
   reads the text alone and knows no field, so each client refuses such a query in the step after its parser,
   where it splits - with the same code in every client, as that text asks.
-- **Order.** `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
+- **Order.**
+  `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
   `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
-  comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
-  orders the rows it scanned (also by `title` and by a custom field of type integer, date or text). The hub orders by
-  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read. An
+  comes after those with one in either direction, and the task ID, descending, ends every order.
+  Otherwise the client
+  orders the rows it scanned (also by `title` and by a custom field of type integer, date or text).
+  The hub orders by
+  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read.
+  An
   `ORDER BY` a field that neither side orders by - `task`, `workgroup`, `topic`, `status`, `assignee`, `reporter`,
   `state`, `overview`, `situation`, `description`, `text`, `label`, `repository`, `github_org`, a custom field of
   type single, multi or bool - is refused by the resolver with `order`, as is a field named twice in an order.
-- **Grouped counts.** The counters take `group`, a field registered for grouping - `workgroup`, `topic`, `status`,
+- **Grouped counts.**
+  The counters take `group`, a field registered for grouping - `workgroup`, `topic`, `status`,
   `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
   from the same statement as the counters: at most 200 values, and whether those are all.
-- **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
+- **Bounds.**
+  The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
   fields, 4 arguments; a query text 4000 characters, as written and in its normal form, with 8 nested brackets
   and 2 functions inside one another; a day and an instant in the years 1900 to 2999; a duration five digits;
   one statement of a request with a query 10 seconds - each statement on its own, so a request of several
   statements can take a multiple of it, and the time a statement waits for a lock counts.
-- **No input drives a part deeper than its bounds.** Every descent that input drives is counted before it is
+- **No input drives a part deeper than its bounds.**
+  Every descent that input drives is counted before it is
   taken: the brackets and the functions of a text in the parser, the nodes of a tree in the hub's check (the
-  JSON reader's own limit of nesting is taken as no JSON). The tokenizer does not descend; the resolver, the
-  splitter, the evaluator and the writer of the statement walk a tree that passed those bounds. A test per
+  JSON reader's own limit of nesting is taken as no JSON).
+  The tokenizer does not descend; the resolver, the
+  splitter, the evaluator and the writer of the statement walk a tree that passed those bounds.
+  A test per
   part feeds every production that leads back to itself as often as the bound of the text allows - 4000
   characters of `(`, of `NOT`, of `f(`, of lists, of `cf[`; the deepest JSON of 8192 characters per key - with
   a stack so small that a descent per repetition would overflow it, and expects the part's own refusal.
-- **The cost of a statement.** The bounds of a tree bound its text, not the work of the database; so the
+- **The cost of a statement.**
+  The bounds of a tree bound its text, not the work of the database; so the
   statement of a tree costs its clauses plus its sub-selects, never their product with the tasks. (1) The
   sub-select of a list function names no task of the row, so the database runs it once per request; the
-  writer of the statement refuses one that does. For `linkedTasks(#n)` the handle is the task of that number in
+  writer of the statement refuses one that does.
+  For `linkedTasks(#n)` the handle is the task of that number in
   a workgroup the caller reads; a link joins two tasks of one organization, so that is the task of the row's
   organization. (2) A derived source is joined once per task, however many clauses read it. (3) The tasks a
-  clause names are compared as two arrays, their IDs and their numbers. Measured on PostgreSQL 16 over one
+  clause names are compared as two arrays, their IDs and their numbers.
+  Measured on PostgreSQL 16 over one
   workgroup of 40,000 tasks, one of them with 999 links: fifty clauses of `linkedTasks(#n)` 0.2 s (before
   104 s), fifty of `situation` 0.04 s (before 12 s), the slowest of 313 worst trees of the bounds - every field
   with every operator, the largest lists, `NOT`, groups, an order by three fields - 0.7 s. A test seeds that
   workgroup, runs those trees and holds each below a budget of 5 s; another asserts from the plan of the
   statement, without a clock, that no sub-select of it is run once per task.
-- **A statement that still takes too long is stopped.** The hub had no bound of the time of a statement: the
-  rate limit counts requests. The statements of a request that carries `query`, `tz` or `group` run with a
+- **A statement that still takes too long is stopped.**
+  The hub had no bound of the time of a statement: the
+  rate limit counts requests.
+  The statements of a request that carries `query`, `tz` or `group` run with a
   statement timeout of the database, local to the transaction of the request (10 seconds: more than ten times
-  the slowest measured tree, for a workgroup ten times as large). A statement that is stopped is
+  the slowest measured tree, for a workgroup ten times as large).
+  A statement that is stopped is
   `413 quota_exceeded` with `detail.quota {scope: "query", limit, used}` in milliseconds - the code the hub has
   for a bound that was reached, with a new scope beside `object`, `org` and `task`; never a failure, and the
-  refusal rolls the transaction back, so the connection goes back to the pool without the setting. The bound is
+  refusal rolls the transaction back, so the connection goes back to the pool without the setting.
+  The bound is
   the database's bound of one statement: a request runs several (for the list: the rows, their attention, what
   the reader holds of them), each with its own 10 seconds, and it also ends a statement that waits for a lock - while
   a migration holds one, a query that costs nothing is refused the same way; no lock timeout is set beside it.
-  The agent tool ends a search with `hub_refused`, `query_too_expensive`. Nothing is configured: the value is a constant
+  The agent tool ends a search with `hub_refused`, `query_too_expensive`.
+  Nothing is configured: the value is a constant
   of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
-- **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
+- **Refusals.**
+  The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
-  cursor of another order); `413 quota_exceeded` of the scope `query` for a statement that was stopped. The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
+  cursor of another order); `413 quota_exceeded` of the scope `query` for a statement that was stopped.
+  The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
   `string_escape`, `end`, `token`, `field`, `operator`, `value`, `keyword`, `date`, each with the position of the
-  character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
+  character.
+  The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
   `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
   field of its clause, except `field_unknown` and `field_ambiguous` (the name as written), `function_unknown` (the
-  name as written) and `function_args` (the function). **What a place takes is one rule**, and `values` of
-  `split.json` hold every kind of place with every kind of value the grammar can put there. Where a name, a code
+  name as written) and `function_args` (the function).
+  **What a place takes is one rule**, and `values` of
+  `split.json` hold every kind of place with every kind of value the grammar can put there.
+  Where a name, a code
   or a text stands - a workgroup, a topic, a person, a label, a code, a sealed text, a custom field of type text,
   single, multi or bool - every value that is no function is the text it was written as (`#12`, `2026-12-11`,
   `-7d`, `5`); a text that names nothing is `value_unknown` (for a boolean, a text that is no yes or no is
-  `value`), and a table of names takes an ID as it is. Where a number, a task or a time stands, a value of
+  `value`), and a table of names takes an ID as it is.
+  Where a number, a task or a time stands, a value of
   another form is `value`: a number takes an integer within the bound (`number` also a handle), a task a handle or
-  an ID, a time a day, an instant or a duration (a custom field of type date no instant). **A function is asked
+  an ID, a time a day, an instant or a duration (a custom field of type date no instant).
+  **A function is asked
   in this order, in every kind of place:** a name that is no function of the language is `function_unknown`; a
   function that stands where its form or kind is not taken - a list function for one value, a value function after
   `IN`, a function of another kind than the place takes, any function where the place takes none - is
   `function_form` with the field of the clause, never the function; arguments the function does not take, also a
-  function among them, are `function_args` with the function. A time takes a function of a time, a person a
+  function among them, are `function_args` with the function.
+  A time takes a function of a time, a person a
   function of a person, `task` after `IN` a list function of tasks; no other place takes a function.
-- **No default of the hub exists on the base.** The filter `assignee` of the list and the counters takes a user ID
+- **No default of the hub exists on the base.**
+  The filter `assignee` of the list and the counters takes a user ID
   or `none`; the defaults of the addendum of ADR-107 (its point 3: `me` for an agent or a session that names no
-  assignee) are not built in the hub. So a request with a query gets none today, and the same query selects the same
-  rows in every client of the hub (the agent tool today, the web client with WM-11). Whether that default applies to a request that carries a query
+  assignee) are not built in the hub.
+  So a request with a query gets none today, and the same query selects the same
+  rows in every client of the hub (the agent tool today, the web client with WM-11).
+  Whether that default applies to a request that carries a query
   once it is built is the open decision D-906-12; this package decides nothing of it and builds nothing either way.
-- **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
-  by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
-  the filter is run. A filter is named by its ID or its name; a member's own filter of a name wins over a shared
+- **Saved filters.**
+  The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
+  by every member like a saved view and owned by its author.
+  It holds the text, not the tree: names are resolved when
+  the filter is run.
+  A filter is named by its ID or its name; a member's own filter of a name wins over a shared
   one of another member (nobody keeps another from a name), and a name that only several shared filters of
-  others have names none: the refusal names their IDs. A name of a filter is compared like the names inside a
+  others have names none: the refusal names their IDs.
+  A name of a filter is compared like the names inside a
   query - trimmed, lower case, in the normal form NFC - where a filter is looked up and where a name of the
-  user's own filters must be free. The ciphertext limit of the kind is the one limit of
+  user's own filters must be free.
+  The ciphertext limit of the kind is the one limit of
   every event kind (rule E8, 262,144 bytes; the hub has no limit per kind): the largest body the contract
   allows is computed by a test and stays far below it.
-- **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
-  `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
+- **The agent tool.**
+  `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
+  `--group-by`) and `task filter save|list|rename|share|delete`.
+  Its count of a query with a client part is the number
   of rows matched among those scanned and says so (D-906-11, case 1), with `locked`, the number of scanned rows
   passed over because a field the query reads is locked; a text of the form of an ID names a saved filter by its ID
   only, never by a name (an ID that is no listed filter is `filter_unknown`); the list of saved filters is ordered by the
-  client (case 5). `--group-by` takes a field under every name the query text reads it by (`project`,
-  `urgency`): one table of names. The tool takes now once per search for what it evaluates itself, while every
+  client (case 5).
+  `--group-by` takes a field under every name the query text reads it by (`project`,
+  `urgency`): one table of names.
+  The tool takes now once per search for what it evaluates itself, while every
   request of the search - a page of a list, the counters - is answered at the hub's own instant of that
   request: the API has no parameter for the instant, and none is added.
-- **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
-  `values.json`, `extension.json`, `letters.json` and `texts.json` (a stored text, a query over it and whether it matches: both sides in the normal form). The rows of `evaluate.json` are created in the hub's tests, and every case
-  over hub fields must select the same rows from the hub's tables as a client selects from the rows. Its `clauses`
+- **Shared vectors.**
+  `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
+  `values.json`, `extension.json`, `letters.json` and `texts.json` (a stored text, a query over it and whether it matches: both sides in the normal form).
+  The rows of `evaluate.json` are created in the hub's tests, and every case
+  over hub fields must select the same rows from the hub's tables as a client selects from the rows.
+  Its `clauses`
   hold one clause per pair of a field and an operator of the field lists against single values - one that
   matches, one that does not, a missing one, values of other types, a locked task, a code of a newer hub - which
   only a client evaluates; `parse.json` and `split.json` hold every refusal of the parser and of the resolver and
-  splitter with its position or name. Tests derive the pairs and the refusals from the tables and fail when the
+  splitter with its position or name.
+  Tests derive the pairs and the refusals from the tables and fail when the
   files lack one, so that a second implementation can be built from the files alone.
-  `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
+  `values.json` holds the values at their edges with whether they are taken.
+  `extension.json` holds what a later
   package registers - a field of every kind of value and a function with an argument of every kind - with the
   texts, the trees a client sends for them, and whether the hub and the contract's schema take each tree: the
   hub, the agent tool and the schema are tested against it, so a registered field or function is the same on
   all three.
-- **What separates the tokens of a query**: space, tab, carriage return and line feed - nothing else. The
-  grammar above names no white space; this settles it. Every other character a language calls white space (a
+- **What separates the tokens of a query**: space, tab, carriage return and line feed - nothing else.
+  The
+  grammar above names no white space; this settles it.
+  Every other character a language calls white space (a
   no-break space, a line or paragraph separator, a form feed, a vertical tab, the separators of the C0 controls,
   a byte order mark) is no character of a query outside a string and is refused as `character` with its
-  position, so that the parser of every client reads the same tokens (`parse.json` has a case for each). Inside
+  position, so that the parser of every client reads the same tokens (`parse.json` has a case for each).
+  Inside
   a string every character stands, except half of a surrogate pair.
-- **The characters of a query.** The grammar names `letter`, `digit`, `upper` and `char` and says of none what
+- **The characters of a query.**
+  The grammar names `letter`, `digit`, `upper` and `char` and says of none what
   it is; settled so that the web parser of WM-11 and the agent tool read the same with what their languages
   bring:
-  - *Normal form.* The text is brought into the Unicode normal form NFC before anything of it is read
+  - *Normal form.*
+    The text is brought into the Unicode normal form NFC before anything of it is read
     (`text.normalize("NFC")` in the browser, `unicodedata.normalize` in Python): a composed and a decomposed
-    writing of a letter are one text, in a name and in a string. The position of a refusal counts the code
+    writing of a letter are one text, in a name and in a string.
+    The position of a refusal counts the code
     points of the normal form; the bound of 4000 characters holds for the text as written and for its normal
-    form. A saved filter keeps the text as it was written.
+    form.
+    A saved filter keeps the text as it was written.
   - *`letter`* is a character of the Unicode general category L (Lu, Ll, Lt, Lm, Lo): `\p{L}` in the browser,
-    `str.isalpha` in Python. A mark is none - one that does not compose with its letter is no character of a
-    word -, nor a letter number, nor a digit of another script. *`digit`* is `0`-`9`, *`upper`* `A`-`Z`.
+    `str.isalpha` in Python.
+    A mark is none - one that does not compose with its letter is no character of a
+    word -, nor a letter number, nor a digit of another script.
+    *`digit`* is `0`-`9`, *`upper`* `A`-`Z`.
   - *`char`*, inside a string, is every character but `"` and `\`, which are written `\"` and `\\`; there is
     no other escape.
-  - *Without case.* Keywords, field names and function names are compared in lower case by the default
+  - *Without case.*
+    Keywords, field names and function names are compared in lower case by the default
     mapping of Unicode without a language (`toLowerCase()`, `str.lower()`), after the normal form - not by a
-    case folding: `straße` and `STRASSE` are two names. Every name of the language is ASCII; the rule decides
+    case folding: `straße` and `STRASSE` are two names.
+    Every name of the language is ASCII; the rule decides
     how a name that is none is reported.
   - *The names inside values* - of people, topics, workgroups and labels, of custom fields and of their options -
     are compared by the rule of ADR-455 section 2 (trimmed, lower case; `agent_platform.customfields.folded`)
-    and, like the whole query text, in the normal form NFC (`agent_platform.queryplan.folded`). **A deviation
+    and, like the whole query text, in the normal form NFC (`agent_platform.queryplan.folded`).
+    **A deviation
     from ADR-455 section 2, recorded here with its reason:** a query is read in NFC, so a name written in a
-    query could never equal a name stored in the other writing. ADR-455's own uniqueness of a name stays as it
+    query could never equal a name stored in the other writing.
+    ADR-455's own uniqueness of a name stays as it
     is, without the normal form; so two names of an organization that differ only in their Unicode writing are
     two names there and one name in a query, which is refused as `value_ambiguous` (`field_ambiguous` for the
     name of a custom field) with the field or name it stands for.
-  - *The version of Unicode is the runtime's - a known limit.* A letter is what the Unicode data of the reading
+  - *The version of Unicode is the runtime's - a known limit.*
+    A letter is what the Unicode data of the reading
     runtime classes as general category L. The shared vectors (`contracts/vectors/query/letters.json`) fix it for
     the code points of the Basic Multilingual Plane that Unicode 3.2 assigned and whose letter status has not
     changed up to Unicode 15.0.0, the version that generated them (18 code points whose status changed are left out,
-    found by comparing the two tables). For any other code point two runtimes with different Unicode versions can
-    differ. That difference is a refusal against a reading, never two readings: outside a quoted string the runtime
+    found by comparing the two tables).
+    For any other code point two runtimes with different Unicode versions can
+    differ.
+    That difference is a refusal against a reading, never two readings: outside a quoted string the runtime
     for which the character is no letter refuses the whole text as `character`, whatever stands around it, while the
     other reads it as part of a name or of a bare string; inside a quoted string the class of a character plays no
-    part. So it never changes which tasks a query selects once both runtimes read it. The reason: the web client
+    part.
+    So it never changes which tasks a query selects once both runtimes read it.
+    The reason: the web client
     of WM-11 reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
-    move, and a table of letters of our own would be a third one to keep. A test of the agent tool generates the
+    move, and a table of letters of our own would be a third one to keep.
+    A test of the agent tool generates the
     classification again with the running interpreter and fails when a newer Unicode moves a swept code point; the
     file is then generated again and the set left out grows.
-  - *The normal form across Unicode versions - a known limit of its own.* Two runtimes with different Unicode
+  - *The normal form across Unicode versions - a known limit of its own.*
+    Two runtimes with different Unicode
     versions can also differ in the normal form of a text: beside a code point one of them does not know, in the
-    order of marks and in which of them are composed with the character before them. The two texts are canonically
-    equivalent, but different ones. So a comparison of such a text - a search with `~`, an `=` on a sealed text, a
-    name looked up - can give different results in the two runtimes. Where it can bite: only between two different
+    order of marks and in which of them are composed with the character before them.
+    The two texts are canonically
+    equivalent, but different ones.
+    So a comparison of such a text - a search with `~`, an `=` on a sealed text, a
+    name looked up - can give different results in the two runtimes.
+    Where it can bite: only between two different
     client runtimes (the agent tool and, later, the web client) that read the same data, and only for texts that
-    hold code points newer than the Unicode data of the older runtime. Where it cannot: within one runtime a client
+    hold code points newer than the Unicode data of the older runtime.
+    Where it cannot: within one runtime a client
     compares texts in its own process and brings both sides - the text of the query and the stored text or name -
     into the normal form before it compares them (NFC, trimmed, lower case for `=`, `IN` and a name; NFKC and lower
     case for `~`), so a composed and a decomposed writing match (`contracts/vectors/query/texts.json`); and the hub
@@ -807,58 +1112,87 @@ their routes, commands and options, tests.
   `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
   other scripts, marks that compose and marks that do not, an identifier of marks only.
 - **The grammar as built**, production by production (the parser, and the resolver where the meaning sits
-  there). A deviation is recorded here with its reason; everything else is implemented as written, and a
+  there).
+  A deviation is recorded here with its reason; everything else is implemented as written, and a
   seeded test writes texts by walking the productions and asserts that the parser takes every one inside the
   bounds:
 
-  | Production | Built |
-  |---|---|
-  | `query` | as written; the empty text is a query (every task) |
-  | `or_expr`, `and_expr`, `not_expr`, `primary` | as written (`NOT NOT a = 1` is no text of the grammar); bounds: 8 nested brackets, a tree 8 nodes deep, 50 clauses |
-  | `clause`: `field compare value` | as written |
-  | `clause`: `field [NOT] IN (…) \| list_function` | as written; bound: 100 values |
-  | `clause`: `field IS [NOT] EMPTY` | as written |
-  | `clause`: `field (~ \| !~) string` | as written since the amendment of 2026-12-12: only a `string` stands there (`title ~ 12` is the text `12`; a word with a sign, a handle and a function are refused). Before, any value was read |
-  | `compare`, `order_by` | as written; bound: 3 order fields |
-  | `field` | as written since the same amendment: `cf[Phase]` with a bare name as well as `cf["Phase"]` (before only quoted); `cf` in any case; `cf` without a bracket is an identifier |
-  | `value` | as written; where a word fits several productions the first of handle, date, duration, number, key, function, bare string (the vectors) |
-  | `function` | **deviates**: at most one function inside a function, and 4 arguments (above: the grammar's nesting without end has no use and no bound) |
-  | `list_function` | as written, with the same bounds; only after `IN` and `NOT IN` (the resolver: `function_form` elsewhere) |
-  | `identifier`, `key` | as written, with `letter`, `digit` and `upper` as settled above; `#` and digits is the handle of a task |
-  | `string` | as written; **deviates** in `bare`: a bare word that spells a keyword is refused (`keyword`) and is written in quotes - a text must not change its reading with its place |
-  | `bare` | as written (a sign does not start one) |
-  | `number` | as written; the resolver takes an integer where a field holds one |
-  | `date` | as written; **added**: a text of that form that is no calendar day of the years 1900 to 2999 is refused (`date`), not read as a bare string |
-  | `duration` | as written; the resolver takes at most five digits |
-  | "Keywords and field names are case-insensitive" | as written, and function names as well |
-  | white space | not named by the grammar: settled above |
+  - Production: `query`
+    - Built: as written; the empty text is a query (every task)
+  - Production: `or_expr`, `and_expr`, `not_expr`, `primary`
+    - Built: as written (`NOT NOT a = 1` is no text of the grammar); bounds: 8 nested brackets, a tree 8 nodes deep, 50 clauses
+  - Production: `clause`: `field compare value`
+    - Built: as written
+  - Production: `clause`: `field [NOT] IN (…) | list_function`
+    - Built: as written; bound: 100 values
+  - Production: `clause`: `field IS [NOT] EMPTY`
+    - Built: as written
+  - Production: `clause`: `field (~ | !~) string`
+    - Built: as written since the amendment of 2026-12-12: only a `string` stands there (`title ~ 12` is the text `12`; a word with a sign, a handle and a function are refused).
+      Before, any value was read
+  - Production: `compare`, `order_by`
+    - Built: as written; bound: 3 order fields
+  - Production: `field`
+    - Built: as written since the same amendment: `cf[Phase]` with a bare name as well as `cf["Phase"]` (before only quoted); `cf` in any case; `cf` without a bracket is an identifier
+  - Production: `value`
+    - Built: as written; where a word fits several productions the first of handle, date, duration, number, key, function, bare string (the vectors)
+  - Production: `function`
+    - Built: **deviates**: at most one function inside a function, and 4 arguments (above: the grammar's nesting without end has no use and no bound)
+  - Production: `list_function`
+    - Built: as written, with the same bounds; only after `IN` and `NOT IN` (the resolver: `function_form` elsewhere)
+  - Production: `identifier`, `key`
+    - Built: as written, with `letter`, `digit` and `upper` as settled above; `#` and digits is the handle of a task
+  - Production: `string`
+    - Built: as written; **deviates** in `bare`: a bare word that spells a keyword is refused (`keyword`) and is written in quotes - a text must not change its reading with its place
+  - Production: `bare`
+    - Built: as written (a sign does not start one)
+  - Production: `number`
+    - Built: as written; the resolver takes an integer where a field holds one
+  - Production: `date`
+    - Built: as written; **added**: a text of that form that is no calendar day of the years 1900 to 2999 is refused (`date`), not read as a bare string
+  - Production: `duration`
+    - Built: as written; the resolver takes at most five digits
+  - Production: "Keywords and field names are case-insensitive"
+    - Built: as written, and function names as well
+  - Production: white space
+    - Built: not named by the grammar: settled above
 
 - **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
   (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
-  never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
+  never had - the same status and body, no audit row, whatever else the request holds.
+  The kind `filter.profile` is
   refused like a kind the hub does not have - a new event of it, by the rule of the kind matrix itself (E3), so in
   the same place of the checks and with the same answer for every caller, a writer of the scope or not; and a
   read that names it in `kinds` -, so the web
   client leaves it out of the kinds it names in a read while the hub publishes the feature as off (section 11), and
-  every read a client sent before this package is answered as before. The commands end with the refusal of section
+  every read a client sent before this package is answered as before.
+  The commands end with the refusal of section
   11.
 
 ### 7. Reports and dashboards
 
 **Decision.**
 
-- **Every report figure comes from a hub projection built from the audit rows.** Each change a report needs – a
+- **Every report figure comes from a hub projection built from the audit rows.**
+  Each change a report needs – a
   task created or closed, a change of status, sprint, points or estimate, a sprint started or completed, work
-  logged – is already an audit row of the hub's chain. The hub keeps projections of those rows, which can be rebuilt
+  logged – is already an audit row of the hub's chain.
+  The hub keeps projections of those rows, which can be rebuilt
   from them at any time, also for the time before the package: a rebuild recomputes what the audit rows say and
-  loses nothing, because the audit rows are kept. No second log is written (E-67).
+  loses nothing, because the audit rows are kept.
+  No second log is written (E-67).
 - **The reports** are burndown and burnup of a sprint, velocity of a board, cumulative flow and created against
-  resolved of a topic. The hub computes each series and each key figure – for a sprint or a board in the unit of the
+  resolved of a topic.
+  The hub computes each series and each key figure – for a sprint or a board in the unit of the
   board – for the days of the reader (invariant 15); a client derives no figure from a series.
-- **Dashboards with gadgets.** In the product "Dashboards" names the pages of gadgets, and the Home link that calls
-  the task overview a dashboard takes the overview's name. No rename of the existing documents is decided: they keep
-  calling the task overview the dashboard until a package that touches one changes it. A dashboard is a sealed object
-  of its author, shareable like a view. Sprint health is no report: a gadget links to its place of section 4. A gadget
+- **Dashboards with gadgets.**
+  In the product "Dashboards" names the pages of gadgets, and the Home link that calls
+  the task overview a dashboard takes the overview's name.
+  No rename of the existing documents is decided: they keep
+  calling the task overview the dashboard until a package that touches one changes it.
+  A dashboard is a sealed object
+  of its author, shareable like a view.
+  Sprint health is no report: a gadget links to its place of section 4. A gadget
   shows a figure or a short beginning of something whose one place is elsewhere, and links to that place: the results
   of a filter, a pie chart by a field, sprint health, the tasks assigned to me, a report (open decision D-906-3).
 - A gadget's figure is a hub answer; a count per value of a hub field – a pie by status or by assignee – is the
@@ -872,17 +1206,23 @@ their routes, commands and options, tests.
 | the projections: per change the task, topic, sprint, status and category IDs, the deltas of points and time, the time | hub tables derived from the audit rows | the hub |
 | a dashboard: its name, its gadgets with their titles, filters and queries | sealed events of the organization | members of the organization |
 
-**Compatible.** The audit rows the projections read exist for every past change of status and sprint that a release
-audited; a report reaches as far back as they do. No existing page address of the web client is removed or renamed; of
+**Compatible.**
+The audit rows the projections read exist for every past change of status and sprint that a release
+audited; a report reaches as far back as they do.
+No existing page address of the web client is removed or renamed; of
 what this section decides, an existing page changes in one thing, the label of Home's link to the task overview,
 behind the switch.
 
-**Archived, not deleted.** A dashboard is removed from the lists by a mark in a newer version of it; a projection
+**Archived, not deleted.**
+A dashboard is removed from the lists by a mark in a newer version of it; a projection
 is a table of the class `projection` of 02-data-model.md §2.10, rebuilt from a log that is kept.
 
-**Rejected.** *Snapshot tables written by a daily job:* a second copy of what the audit says, wrong for every time
-zone but one, empty for the past. *Reports computed in the client from audit rows:* against E-58, and a member does
-not read every audit row. *A dashboard table at the hub:* the layout is text and choice of people; a sealed object
+**Rejected.**
+*Snapshot tables written by a daily job:* a second copy of what the audit says, wrong for every time
+zone but one, empty for the past.
+*Reports computed in the client from audit rows:* against E-58, and a member does
+not read every audit row.
+*A dashboard table at the hub:* the layout is text and choice of people; a sealed object
 needs no table.
 
 Settled by the packages WM-12 (projections and reports; their pages by WM-13) and WM-24 (dashboards) in their own
@@ -893,62 +1233,89 @@ indexes, bounds, pages and their routes, commands and options, tests.
 
 **Decision.**
 
-- **A rule is trigger → conditions → actions, in codes and IDs, and the hub runs it.** A rule belongs to a topic or to
-  the whole organization. Triggers, conditions and actions come from closed catalogs: a task created, a status or a
+- **A rule is trigger → conditions → actions, in codes and IDs, and the hub runs it.**
+  A rule belongs to a topic or to
+  the whole organization.
+  Triggers, conditions and actions come from closed catalogs: a task created, a status or a
   field changed, all children done, a pull request of the task opened or merged, a due day reached (the UTC day,
   invariant 15); conditions over hub values; actions that move a task through its workflow, assign it, set a field,
-  add a watcher, notify, or offer to start an agent. The three rules the order names – all sub-tasks done moves the
+  add a watcher, notify, or offer to start an agent.
+  The three rules the order names – all sub-tasks done moves the
   parent to done, a merged pull request moves its task to done, a task in progress without an agent gets the offer –
   are ready to save.
-- **A rule names no task** (section 12; open decision D-906-9): every member reads the rules. A condition names
+- **A rule names no task** (section 12; open decision D-906-9): every member reads the rules.
+  A condition names
   none in any form – not through a function and not as the value of a plain clause.
-- **One job finds the due days, another runs the rules.** The job of section 9 that finds the tasks whose due day is
+- **One job finds the due days, another runs the rules.**
+  The job of section 9 that finds the tasks whose due day is
   reached records the event the trigger "a due day reached" consumes; the rules are run by a job of this section.
-- **A condition is the hub part of a query** (section 6), judged on the task of the trigger. **A rule has no
+- **A condition is the hub part of a query** (section 6), judged on the task of the trigger.
+  **A rule has no
   reader:** a function that resolves against a reader – the current user, what the reader watches, the reader's day
   – is not allowed in a rule; a function that resolves against stored state is, except those that take a task (the
   children of a task, the tasks linked to one), which invariant 4 keeps out of a rule.
 - **The actor of a trigger** is who caused the change, and a rule may use it in a condition and as the person an
-  action assigns. It is a value of the trigger's context that WM-14 adds to the conditions of a rule, not a function
-  of the query language of section 6. For a change by a person it is that person. A change the hub made itself – its
+  action assigns.
+  It is a value of the trigger's context that WM-14 adds to the conditions of a rule, not a function
+  of the query language of section 6. For a change by a person it is that person.
+  A change the hub made itself – its
   own status paths, a pull request reported to it, a due day – and a change made by an agent, or by a device carrying
   out an agent's operation, have no person as their actor: a condition that asks for a person is false, and an action
-  that names the actor does nothing. The person named with an agent's act stays attribution in the audit and gives a
-  rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)). For a change
+  that names the actor does nothing.
+  The person named with an agent's act stays attribution in the audit and gives a
+  rule nothing ([E-72](../KONZEPT.md#e-72), [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md)).
+  For a change
   made by a rule the actor is that rule, never a person.
 - **A rule acts with the rights of the person who last saved it** (an admin under the recommendation of D-906-2) and
-  changes nothing that person may not write (open decision D-906-7). Every change a rule makes goes through the same
+  changes nothing that person may not write (open decision D-906-7).
+  Every change a rule makes goes through the same
   hub functions a person's change goes through and is an audit row of the changed task that names the rule and the
   run.
 - **A status in a rule of the whole organization is judged per topic, at run time,** against the workflow of the
-  topic of the run's task: where that workflow does not have the status, the run is recorded as skipped. Saving the
+  topic of the run's task: where that workflow does not have the status, the run is recorded as skipped.
+  Saving the
   rule checks nothing against a topic.
 - **Every run is recorded** with its rule, its task, its trigger and its outcome, also a run that changed nothing.
   A member sees the runs on the tasks that member reads.
-- **Loop protection.** A change made by a run carries that run; the hub stops a chain of rules at a fixed depth,
-  never runs a rule twice on a task within one chain, and throttles a rule that fires too often. Each is recorded as
+- **Loop protection.**
+  A change made by a run carries that run; the hub stops a chain of rules at a fixed depth,
+  never runs a rule twice on a task within one chain, and throttles a rule that fires too often.
+  Each is recorded as
   a run with that outcome.
-- **The offer to start an agent.** The hub never starts an agent from a rule: it cannot write the prompt, and a
-  start spends a subscription. The action records an offer on the task and notifies the person who may start; that
+- **The offer to start an agent.**
+  The hub never starts an agent from a rule: it cannot write the prompt, and a
+  start spends a subscription.
+  The action records an offer on the task and notifies the person who may start; that
   person starts the agent or dismisses the offer.
 - **Certain data only** (`REVIEW.md`, "An automatic write on uncertain data"): a rule reads committed hub rows.
 
 **Where each datum lives.**
 
-| Datum | Where | In clear for |
-|---|---|---|
-| a rule: topic, trigger, condition and action codes with IDs of statuses, types, sprints and people; the person who last saved it, whose rights it acts with | hub table | the hub |
-| every run with its outcome; an offer and its answer | hub tables | the hub |
-| a rule's name and description | sealed event of the organization | members of the organization |
+- Datum: a rule: topic, trigger, condition and action codes with IDs of statuses, types, sprints and people; the person who last saved it, whose rights it acts with
+  - Where: hub table
+  - In clear for: the hub
+- Datum: every run with its outcome; an offer and its answer
+  - Where: hub tables
+  - In clear for: the hub
+- Datum: a rule's name and description
+  - Where: sealed event of the organization
+  - In clear for: members of the organization
 
-**Compatible.** Without a rule nothing runs. A rule's changes are the changes a person could make; an older client
+**Compatible.**
+Without a rule nothing runs.
+A rule's changes are the changes a person could make; an older client
 sees them as changes of a task like any other.
 
-**Archived, not deleted.** A rule is disabled or archived; runs and offers are only added.
+**Archived, not deleted.**
+A rule is disabled or archived; runs and offers are only added.
 
-**Rejected.** *Rules run by a client or a device:* nothing runs while no browser is open, and a device decides
-nothing. *Rules that start an agent:* above. *The platform as the actor in every workgroup:* a person could change
-through a rule what that person may not write by hand. *A status checked when the rule is saved:* an organization rule
+**Rejected.**
+*Rules run by a client or a device:* nothing runs while no browser is open, and a device decides
+nothing.
+*Rules that start an agent:* above.
+*The platform as the actor in every workgroup:* a person could change
+through a rule what that person may not write by hand.
+*A status checked when the rule is saved:* an organization rule
 would be refused for every topic whose workflow differs, or silently bound to the topics of that moment.
 
 Settled by the package WM-14 in its own pull request (the pages by WM-15): routes and their fields, rights per
@@ -959,24 +1326,38 @@ options, tests.
 
 **Decision.**
 
-- **Watchers.** A person watches a task by choice, and the creator, each assignee and each mentioned person watch
-  it from that moment – each only while that person reads the task (invariant 2). Watchers are notified of the
+- **Watchers.**
+  A person watches a task by choice, and the creator, each assignee and each mentioned person watch
+  it from that moment – each only while that person reads the task (invariant 2).
+  Watchers are notified of the
   task's changes.
-- **Notifications stay content-free:** a recipient, a kind and IDs, as today; the client composes the sentence. New
+- **Notifications stay content-free:** a recipient, a kind and IDs, as today; the client composes the sentence.
+  New
   kinds tell of an assignment, a status change, another change of a ticket, a mention, a due day (the UTC day,
-  invariant 15), a sprint's start and end, an offer and a notice of a rule. The hub writes one only for a recipient
-  who reads the task at that moment. A person's preferences per kind are stored centrally (E-50). A known consequence
+  invariant 15), a sprint's start and end, an offer and a notice of a rule.
+  The hub writes one only for a recipient
+  who reads the task at that moment.
+  A person's preferences per kind are stored centrally (E-50).
+  A known consequence
   of the UTC day: a recipient west of UTC is told "due today" on the previous local day.
-- **A kind comes with its data.** The mechanism – watchers, the notification of a change to the watchers, the
+- **A kind comes with its data.**
+  The mechanism – watchers, the notification of a change to the watchers, the
   preferences, and the extension point for a kind – is one; the package whose data a kind tells of adds the kind
-  through it. One hub job finds the tasks whose due day is reached (the UTC day), sends that notification and
+  through it.
+  One hub job finds the tasks whose due day is reached (the UTC day), sends that notification and
   records the event for the rules of section 8.
-- **Mentions** are new (Context). A mention stands in the sealed text of a task's chat or whiteboard; the hub cannot
+- **Mentions** are new (Context).
+  A mention stands in the sealed text of a task's chat or whiteboard; the hub cannot
   find it, so the writing client names to the hub, in IDs, whom the text it has just stored mentions.
-- **Time logging.** A person logs work on a task: when and how long, held by the hub, with a sealed note. A log is
+- **Time logging.**
+  A person logs work on a task: when and how long, held by the hub, with a sealed note.
+  A log is
   never changed: a correction voids it and adds a new one.
-- **Estimates.** A task has an original and a remaining estimate; logging work lowers the remaining one unless the
-  person says otherwise. The hub sums the logged time of a task and of its children. Units are presentation: the
+- **Estimates.**
+  A task has an original and a remaining estimate; logging work lowers the remaining one unless the
+  person says otherwise.
+  The hub sums the logged time of a task and of its children.
+  Units are presentation: the
   hub holds seconds.
 
 **Where each datum lives.**
@@ -988,13 +1369,19 @@ options, tests.
 | the note of a work log | sealed event of the task's workgroup | readers of the workgroup |
 | the text that holds a mention | the existing sealed chat and whiteboard events | readers of the workgroup |
 
-**Compatible.** The existing notification kinds and their rules are unchanged. An older client shows a notification
+**Compatible.**
+The existing notification kinds and their rules are unchanged.
+An older client shows a notification
 of a kind it does not know as it shows any unknown kind today and writes no mention; nobody is notified twice.
 
-**Archived, not deleted.** A watch is ended and a work log voided; both rows stay.
+**Archived, not deleted.**
+A watch is ended and a work log voided; both rows stay.
 
-**Rejected.** *Mentions found by the hub:* it cannot read the text. *Notification texts at the hub:* content at the
-hub. *Time as a custom field:* sealed, so no sums and no burndown by time.
+**Rejected.**
+*Mentions found by the hub:* it cannot read the text.
+*Notification texts at the hub:* content at the
+hub.
+*Time as a custom field:* sealed, so no sums and no burndown by time.
 
 Settled by the packages WM-16a (watchers, the notification mechanism with the kinds of its own data, mentions) and
 WM-16b (time and estimates) in their own pull requests; the kind of a sprint's start and end by WM-07, the kind of a
@@ -1005,83 +1392,123 @@ options, tests.
 
 ### 10. Navigation and visual design
 
-**Decision.** Layout and flow are those a Jira user knows; brand, name, logo, icons, font and artwork of Atlassian
+**Decision.**
+Layout and flow are those a Jira user knows; brand, name, logo, icons, font and artwork of Atlassian
 are not used.
 
-- **Sidebar.** The navigation tree of ADR-642 gains, in the category of the tasks, the topic (the word: D-906-1)
+- **Sidebar.**
+  The navigation tree of ADR-642 gains, in the category of the tasks, the topic (the word: D-906-1)
   and below an open topic its views – Board, Backlog, Timeline, Reports, Settings – as a further level; dashboards
-  and the organization's configuration (workflows, issue types, automation) get their pages in the same tree. The
+  and the organization's configuration (workflows, issue types, automation) get their pages in the same tree.
+  The
   top level of the tree does not change, and on a phone the views are the page bar of the category.
-- **Top bar.** The header keeps holding no navigation (ADR-765) and gains two actions: a search, which takes a key,
-  a title or a query, and the prominent "Create". This extends the list of what the header holds in decision 2 of
-  ADR-765 (Context). The header search jumps to a task from anywhere; the title search of the task overview
-  (06-web.md §5.1a) filters that page's list and stays. They have different jobs, and the package that builds the
+- **Top bar.**
+  The header keeps holding no navigation (ADR-765) and gains two actions: a search, which takes a key,
+  a title or a query, and the prominent "Create".
+  This extends the list of what the header holds in decision 2 of
+  ADR-765 (Context).
+  The header search jumps to a task from anywhere; the title search of the task overview
+  (06-web.md §5.1a) filters that page's list and stays.
+  They have different jobs, and the package that builds the
   header search names the existing element in its pull request (`REVIEW.md`, "Use what already exists").
 - **Create from everywhere** opens the one existing capture form, extended by the new fields and preset from where
   the person is; there is no second form.
 - **The task page** keeps its tabs; its tab "Details" gets two columns on a wide screen: the content on the left –
   title, description, children with their progress, links, custom fields –, the detail column on the right – the
   status button with the transitions the hub answers, assignee, reporter (the task's owner, the person who created
-  it), type, priority, labels, sprint, epic, dates, estimates and time. The agent's state stays visible beside the
-  status. On a phone the columns stack.
-- **Lozenges, icons, avatars.** A status is a lozenge in the colour of its category, built on the existing state
-  label. Type and priority icons continue the client's own pattern of icon path data, with path data from an open
-  icon set under a free licence that is named in the client's third-party notices; no icon package is added. The
+  it), type, priority, labels, sprint, epic, dates, estimates and time.
+  The agent's state stays visible beside the
+  status.
+  On a phone the columns stack.
+- **Lozenges, icons, avatars.**
+  A status is a lozenge in the colour of its category, built on the existing state
+  label.
+  Type and priority icons continue the client's own pattern of icon path data, with path data from an open
+  icon set under a free licence that is named in the client's third-party notices; no icon package is added.
+  The
   client draws one icon per code of the hub's list of type icons (section 2), and a code without a drawing fails its
-  test, so a new code is added in both places in one pull request. A priority icon is one per urgency of the
+  test, so a new code is added in both places in one pull request.
+  A priority icon is one per urgency of the
   existing closed list (ADR-107); it needs no list of its own.
-- **Tokens, light and dark.** Before this design the pages of the app had one look and no choice of a theme (they
-  still have, while the switch is off). The colours
+- **Tokens, light and dark.**
+  Before this design the pages of the app had one look and no choice of a theme (they
+  still have, while the switch is off).
+  The colours
   become semantic tokens with a light and a dark set for every page of the app (open decision D-906-4); a person's
-  choice is stored centrally, and the client follows the system until the person chooses. What has a look of its own
+  choice is stored centrally, and the client follows the system until the person chooses.
+  What has a look of its own
   on the base keeps it and takes no part in the theme – among it the public landing page at `/`, in the look of
   dfx.swiss ([E-42](../KONZEPT.md#e-42), 06-web.md §2.4a), the page "Claude Code" of a task, dark by rule E-43
   (Context), and toasts, tooltips and command blocks, which stay dark (06-web.md §12.3a).
   Spacing, typography and density are those of the existing design system; every list has an empty state that says
   what to do next.
-- **Phone.** Every page works down to a phone: a board shows one column at a time, dialogs become sheets, and no
+- **Phone.**
+  Every page works down to a phone: a board shows one column at a time, dialogs become sheets, and no
   page scrolls sideways.
-- **Accessibility.** Every drag has a keyboard equivalent; focus is visible, every icon control has a name, moves
+- **Accessibility.**
+  Every drag has a keyboard equivalent; focus is visible, every icon control has a name, moves
   and refusals are announced, contrast holds in both themes, motion respects the system setting, and nothing works
   on hover only.
-- **Drag and drop shows nothing the hub has not answered.** While it is dragged, a card or a bar follows the
-  pointer. After the drop it holds its drop place with a pending mark – the person's own request, on its way – until
+- **Drag and drop shows nothing the hub has not answered.**
+  While it is dragged, a card or a bar follows the
+  pointer.
+  After the drop it holds its drop place with a pending mark – the person's own request, on its way – until
   the hub answers, and then shows the hub's state: the new place when the hub accepted, its old place with the hub's
-  refusal said in words when it refused. Nothing the hub has not answered is shown as settled, and no figure of the
+  refusal said in words when it refused.
+  Nothing the hub has not answered is shown as settled, and no figure of the
   page – a column's count, a sprint's sum – changes before the hub's answer (`CONTRIBUTING.md`, "The frontend shows
-  what the database holds"). Motion follows the rule under "Accessibility". This is one behaviour for the board, the
+  what the database holds").
+  Motion follows the rule under "Accessibility".
+  This is one behaviour for the board, the
   backlog and the timeline.
-- **Keyboard shortcuts and command palette.** The shortcuts a Jira user knows – create, search, next and previous,
+- **Keyboard shortcuts and command palette.**
+  The shortcuts a Jira user knows – create, search, next and previous,
   open, the palette – come from one registry, can be switched off by the person and never fire while a field has
-  the focus. The palette offers the actions of the focused task, the places of the tree and a jump to a key.
-- **Bulk edit.** A person changes several chosen tasks at once from the table and the backlog. There is no bulk
+  the focus.
+  The palette offers the actions of the focused task, the places of the tree and a jump to a key.
+- **Bulk edit.**
+  A person changes several chosen tasks at once from the table and the backlog.
+  There is no bulk
   route: the client – the web client and the agent tool alike – sends the existing write of one task once per chosen
-  task, with the same checks as a single edit. Each task's result is the hub's answer for that task, changed or
+  task, with the same checks as a single edit.
+  Each task's result is the hub's answer for that task, changed or
   refused, and is shown per task; no client forms a number of changed tasks (the size of a person's selection is no
   figure of the database).
-- **Calm pages without an allow-list entry.** A board, a backlog and a timeline are built from the calm building
+- **Calm pages without an allow-list entry.**
+  A board, a backlog and a timeline are built from the calm building
   blocks and meet C1–C14 as they open: a summary of hub figures, a bounded beginning of each list – of each column,
   each sprint, the epics – and the full list on its own sub-page (open decision D-906-5).
-- **One place per view.** Every new page is the one place of its view and is entered into the one-place check by
+- **One place per view.**
+  Every new page is the one place of its view and is entered into the one-place check by
   the package that builds it; a gadget, a card or a summary elsewhere links to it.
 
-**Where each datum lives.** A person's theme and shortcut switch are settings of the person at the hub (codes).
+**Where each datum lives.**
+A person's theme and shortcut switch are settings of the person at the hub (codes).
 Nothing else of this section is stored.
 
-**Compatible.** No existing page address of the web client is removed or renamed, and no function of an existing
-page is taken away; a status move can be refused where a topic has an own workflow (section 1). With the switch on,
+**Compatible.**
+No existing page address of the web client is removed or renamed, and no function of an existing
+page is taken away; a status move can be refused where a topic has an own workflow (section 1).
+With the switch on,
 existing pages gain what sections 1 to 10 decide for them – among them the key before the title wherever a task is
 named, the ticket parts of the row and the card, the query beside the simple filters, bulk edit and new columns in
 the table, new fields in the capture form, the header's two actions, the new layout of the tab "Details", two
-changed labels, and the theme, which follows the system for a person who has chosen nothing. The statements of
-existing documents that change are those of the Context table. With the switch off every existing page is as today
+changed labels, and the theme, which follows the system for a person who has chosen nothing.
+The statements of
+existing documents that change are those of the Context table.
+With the switch off every existing page is as today
 (invariant 11).
 
-**Archived, not deleted.** Nothing of this section removes data.
+**Archived, not deleted.**
+Nothing of this section removes data.
 
-**Rejected.** *Dark mode for the new pages only:* two looks in one app. *An icon package as a dependency:* weight
-for a few dozen icons beside the client's own pattern. *An allow-list entry for work surfaces:* the list only
-shrinks. *A second header row for the topic:* navigation in the header, which ADR-765 removed.
+**Rejected.**
+*Dark mode for the new pages only:* two looks in one app.
+*An icon package as a dependency:* weight
+for a few dozen icons beside the client's own pattern.
+*An allow-list entry for work surfaces:* the list only
+shrinks.
+*A second header row for the topic:* navigation in the header, which ADR-765 removed.
 
 Settled by the packages WM-04 (theme), WM-06 (shared parts), WM-08 (task page), WM-18 (navigation, search,
 "Create") and WM-23 (shortcuts, palette, bulk edit), and for its own page by each web package, in their own pull
@@ -1090,66 +1517,94 @@ bounds, pages and their routes, commands and options, tests.
 
 **Built by WM-04: the theme** (pull request #972; the specification is 06-web.md §12.3a, "Theme: light and dark").
 
-- *The setting.* One column, `hub.user_settings.theme` (`system`, `light`, `dark`; default `system`; hub migration
+- *The setting.*
+  One column, `hub.user_settings.theme` (`system`, `light`, `dark`; default `system`; hub migration
   `20261211172650_user_theme`), a plaintext preference like the language (02-data-model.md §2.1; 04-crypto.md §7).
-  `system` is the value of a person who chose nothing: the client follows the device. No new route: the existing
+  `system` is the value of a person who chose nothing: the client follows the device.
+  No new route: the existing
   `PUT /v1/me/settings` takes the optional field `theme` (without it the stored theme stays, so the language and
   model pages and an older client never reset it) and `GET /v1/me` answers it with the settings (03-api.md §4.1;
-  `contracts/changes/WM-04.md`). Right: the person's own settings, as before. Audit: the existing action
-  `settings.put`, whose detail gains `theme`; an overwritten theme stays in `hub.row_history` (invariant 5). Agent
+  `contracts/changes/WM-04.md`).
+  Right: the person's own settings, as before.
+  Audit: the existing action
+  `settings.put`, whose detail gains `theme`; an overwritten theme stays in `hub.row_history` (invariant 5).
+  Agent
   tool: `settings set --theme system|light|dark` (11-agent-access.md §8.4; agent-parity.md, row
   `settings-appearance`).
-- *The switch* (section 11; invariants 10 and 11). While `work_management` is off, `theme` in a request is
+- *The switch* (section 11; invariants 10 and 11).
+  While `work_management` is off, `theme` in a request is
   `400 request_invalid` with the pointer `/theme`, no answer and no audit row carries it, the web client applies no
   theme and shows no section, and `settings set --theme` ends with `work_management_off` before it writes; the
   column, its check and a value stored earlier stay as they are.
-- *The tokens.* `web/theme/tokens.ts` is the one list. The existing pages keep their classes: a token names the
+- *The tokens.*
+  `web/theme/tokens.ts` is the one list.
+  The existing pages keep their classes: a token names the
   palette steps it stands for and takes its light value from them, so the light theme is the base look colour for
-  colour and only the dark values are new. Solid fills under white text, marks in a status colour and light text on
+  colour and only the dark values are new.
+  Solid fills under white text, marks in a status colour and light text on
   a surface that stays dark are the same in both themes and stand on a list with their reasons; a test fails for a
   colour class in the web client's sources – any colour utility of Tailwind with a step of any Tailwind scale or
   `white` or `black`, behind any variant and with any opacity – that is neither a token's nor on that list, and for a
   colour utility with a value in brackets that is not clearly no colour (a length, a number, an address, a non-colour
-  type hint, a listed keyword; a variable without a type hint counts as a colour). The exact rule, with what the
-  test reads and what it does not, is 06-web.md §12.3a. New parts (WM-06 and later) draw with the namespace
+  type hint, a listed keyword; a variable without a type hint counts as a colour).
+  The exact rule, with what the
+  test reads and what it does not, is 06-web.md §12.3a.
+  New parts (WM-06 and later) draw with the namespace
   `theme` (`bg-theme-surface`).
-- *What keeps its look.* The landing page, the page "Claude Code" with its text protocol, and whatever names the
-  class `theme-base` carry the light set themselves. While the landing page, or the page "Claude Code" in full screen,
+- *What keeps its look.*
+  The landing page, the page "Claude Code" with its text protocol, and whatever names the
+  class `theme-base` carry the light set themselves.
+  While the landing page, or the page "Claude Code" in full screen,
   is shown, no look is applied to the document at all – no `data-theme` on the root, so the canvas, the root's scroll
   bar and the browser's `theme-color` are those of before the theme, also on a navigation inside the app to and from
-  the page. Changed 2026-12-12 by pull request #1014: the page "Claude Code" stands in the app's frame by default, the
+  the page.
+  Changed 2026-12-12 by pull request #1014: the page "Claude Code" stands in the app's frame by default, the
   frame keeps the person's theme and only the protocol is dark; it applies its own look to the document only in full
   screen (06-web.md §12.3a).
   Toasts, tooltips and command blocks stay dark in both themes.
-- *The page.* The section "Appearance" of the existing page "Preferences" (`/settings/preferences`), built from the
+- *The page.*
+  The section "Appearance" of the existing page "Preferences" (`/settings/preferences`), built from the
   existing switch of a few values (`ToggleGroup`); no new page, no new route of the web client, no navigation entry.
 - *Settled here because the design left it open.* (1) Before the sign-in and until the profile is read, the client
   follows the device: nobody has chosen yet as far as the client knows, and it keeps no copy of the choice in the
-  browser (E-50). A person whose choice differs from their device therefore sees the device's look on the sign-in
+  browser (E-50).
+  A person whose choice differs from their device therefore sees the device's look on the sign-in
   page and for the moment until `GET /v1/me` answers. (2) Before the hub's configuration is read – the start loader
   and the two blocking pages – the client cannot know the switch and applies no theme. (3) Charts read their colours
   from the tokens when they are drawn, because a canvas takes no class.
-- *Calm pages* (invariant 13). No new page. The existing page "Preferences" gains one section of three buttons, a
+- *Calm pages* (invariant 13).
+  No new page.
+  The existing page "Preferences" gains one section of three buttons, a
   sentence and the answer of a save: no list, no figure, no time, no code and no ID; measured with the section, the
   page is 1292 px high at 1470 × 923 and 1492 px at 390 × 844 (C2: at most 1385 and 2532), and each button is at least
-  44 px high. No entry of the calm guard's allow-list was added.
-- *Design acceptance.* The pictures – light and dark, desktop and phone – are
+  44 px high.
+  No entry of the calm guard's allow-list was added.
+- *Design acceptance.*
+  The pictures – light and dark, desktop and phone – are
   [design-acceptance/WM-04](../design-acceptance/WM-04/README.md).
 - *Exceptions to the invariants:* none.
 
 ### 11. The feature switch per environment
 
-**Decision.** Work management ships behind one feature switch, `work_management`, as package WM-01 builds it in
-pull request #914. The names below are that pull request's; they are on `develop` once it is merged.
+**Decision.**
+Work management ships behind one feature switch, `work_management`, as package WM-01 builds it in
+pull request #914.
+The names below are that pull request's; they are on `develop` once it is merged.
 
-- **One versioned file.** `src/agent_hub/features.json` names per feature one switch per environment: `dev`, `stg`
+- **One versioned file.**
+  `src/agent_hub/features.json` names per feature one switch per environment: `dev`, `stg`
   and `prd` of ADR-758, and `local` for a hub outside the three (development and the test suites).
-  `work_management` is on in `dev` and `local` and off in `stg` and `prd`. Switching it on in an environment is a
+  `work_management` is on in `dev` and `local` and off in `stg` and `prd`.
+  Switching it on in an environment is a
   one-line change of that file in a pull request; the release pull requests carry it along the branches.
-- **The hub is the switch, and nothing else is.** The hub reads the file at its start (`agent_hub.features`); a file
-  out of form stops the start. Its environment follows from the host of its public URL by the rule of ADR-758 §1
-  (`environment_of`, the twin of the runner's function of the same name, both tested against one vector list). No
-  environment variable, no setting of a device and no client switches a feature (E-50, E-76). Because `local` is
+- **The hub is the switch, and nothing else is.**
+  The hub reads the file at its start (`agent_hub.features`); a file
+  out of form stops the start.
+  Its environment follows from the host of its public URL by the rule of ADR-758 §1
+  (`environment_of`, the twin of the runner's function of the same name, both tested against one vector list).
+  No
+  environment variable, no setting of a device and no client switches a feature (E-50, E-76).
+  Because `local` is
   on, production is off through its DNS host alone: a host that is no DNS name with a zone is the one kind that
   reads as `local`, and a production hub is never given one.
 - **A route** declares its feature; while the feature is off the hub's app is built without the route
@@ -1160,57 +1615,79 @@ pull request #914. The names below are that pull request's; they are on `develop
 - **What an answer computes for the caller at read time** (section 13 says what that is) stands in a per-reader
   object beside the task row
   (`agent_hub.tasks.reader`, one file per area), never in the row, because the row is sent as one frame to every
-  reader. It is answered only while the feature is on.
-- **The clients read the switch from the hub's public configuration** and hold none of their own. The web client
+  reader.
+  It is answered only while the feature is on.
+- **The clients read the switch from the hub's public configuration** and hold none of their own.
+  The web client
   leaves the routes of a switched-off feature out of its router and hides their navigation entries
-  (`web/src/core/work/features.ts`). A command of the agent tool asks the hub before its first request to the
+  (`web/src/core/work/features.ts`).
+  A command of the agent tool asks the hub before its first request to the
   feature and ends with one refusal, saying that work management is switched off on this hub (`agent_platform.work`).
   A hub from before the switch counts as off for both.
 - **A sealed event kind** is listed with its feature (`KIND_FEATURES` of `agent_hub.features`; added by the package
-  WM-10 with the first such kind). While the feature is off the hub takes no new event of the kind - it is refused
+  WM-10 with the first such kind).
+  While the feature is off the hub takes no new event of the kind - it is refused
   like a kind the hub does not have, on every way into the event store - and no read can name the kind; events of the
-  kind that were stored while the feature was on stay stored and valid (invariant 10). A read that names the kind in
+  kind that were stored while the feature was on stay stored and valid (invariant 10).
+  A read that names the kind in
   `kinds` is answered byte for byte like a read that names a kind the hub never had, and that is a refusal: the hub
   refuses an unknown kind in `kinds` with `400 request_invalid` on the base (`parse_kinds` of
-  `agent_hub.events.routes`), it does not ignore it. So a client must not name such a kind to a hub that has the
+  `agent_hub.events.routes`), it does not ignore it.
+  So a client must not name such a kind to a hub that has the
   feature off, or the whole read fails:
-  - The web client gives a kind its feature in one table (`KIND_FEATURES` of `web/src/core/work/kinds.ts`). It and
+  - The web client gives a kind its feature in one table (`KIND_FEATURES` of `web/src/core/work/kinds.ts`).
+    It and
     the hub's table are tested against `contracts/vectors/features/kinds.json`; the package that adds a sealed kind
-    of a feature adds its row in both and in the vectors. The list of kinds of a read that can hold such a kind is
+    of a feature adds its row in both and in the vectors.
+    The list of kinds of a read that can hold such a kind is
     built from the features the hub publishes (`servedKinds`): a kind of a feature that is off, of a hub that
-    publishes no features, or before the configuration is read, is left out. Today that is the pull after a
+    publishes no features, or before the configuration is read, is left out.
+    Today that is the pull after a
     `resync` frame, which names every kind that does not arrive in masses; every other read of the web client names
     fixed kinds, none of a feature, and a test keeps every other module from naming one.
   - The agent tool names a kind of a feature only in a command of that feature, which asks the switch first
     (`agent_platform.work`); the runner names only the kinds of its own consumers, none of a feature.
   - Every place of the hub that takes the name of an event kind from a request asks one function, `served` of
     `agent_hub.events.store`: the read of a scope's events (`kinds` of `GET /v1/scopes/{scope}/events`, also for
-    a support person and an agent) and the device pull (`kinds` of `GET /v1/device/pull`). An event that is
+    a support person and an agent) and the device pull (`kinds` of `GET /v1/device/pull`).
+    An event that is
     written names its kind in its header and is refused by rule E3 of the kind matrix, to which the event
-    store names the switched-off kinds (`switched_off`), whichever route carries it. The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
+    store names the switched-off kinds (`switched_off`), whichever route carries it.
+    The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
     and none of a switched-off kind is stored anew), the audit routes filter by action, the backup takes whole
     tables, and no route of subscriptions, exports or administration takes the name of an event kind.
   - The gate is one per hub process (`configure` of `agent_hub.events.store`), set when the app is built, like the
-    registry of the task fields (`agent_hub.tasks.fields`): a second app built in the same process replaces it. A
+    registry of the task fields (`agent_hub.tasks.fields`): a second app built in the same process replaces it.
+    A
     hub process runs one app; the tests set the gate per test.
 - **A query parameter of an existing route** that belongs to a feature is declared with the route
-  (`query_features` of `HubRouter`, parameter name -> feature; added by the package WM-10). While the feature is off
+  (`query_features` of `HubRouter`, parameter name -> feature; added by the package WM-10).
+  While the feature is off
   the parameter is none of the route's (`off_parameters` of `agent_hub.http.routing`): the request pipeline, which
   refuses every name a route does not have (`check_query` of `agent_hub.http.pipeline`), refuses it before the
-  route runs, so the request is answered exactly like one with any unknown parameter. A declaration that names no
+  route runs, so the request is answered exactly like one with any unknown parameter.
+  A declaration that names no
   parameter of its route, or no known feature, stops the start.
 - **Every later package** declares its routes, fields, query parameters, sealed kinds, per-reader parts, web routes
-  and navigation entries through these extension points and adds no second switch. What the switch never switches off is in section 12.
+  and navigation entries through these extension points and adds no second switch.
+  What the switch never switches off is in section 12.
 
-**Where each datum lives.** The switch is a file of the repository; the hub publishes its own state. No data of
+**Where each datum lives.**
+The switch is a file of the repository; the hub publishes its own state.
+No data of
 people is involved.
 
-**Compatible.** While the switch is off, the hub, both clients and every existing page and command behave as before
+**Compatible.**
+While the switch is off, the hub, both clients and every existing page and command behave as before
 this design (section 12).
 
-**Rejected.** *An environment variable per host:* not versioned, set by hand and invisible in review. *A switch per
-organization:* a second way a feature goes live, beside the branches of ADR-758. *A switch in the clients:* a client
-would decide what the hub serves. *A refusal code of its own for a switched-off route:* it would tell a caller that
+**Rejected.**
+*An environment variable per host:* not versioned, set by hand and invisible in review.
+*A switch per
+organization:* a second way a feature goes live, beside the branches of ADR-758.
+*A switch in the clients:* a client
+would decide what the hub serves.
+*A refusal code of its own for a switched-off route:* it would tell a caller that
 a route exists.
 
 Settled by the package WM-01 in its own pull request: routes and their fields, rights per route, audit and read
@@ -1218,128 +1695,230 @@ actions, contracts, database tables and indexes, bounds, pages and their routes,
 
 ## 12. Invariants every package keeps
 
-These were decided once, across the sections, and are not decided again per package. A package that cannot keep
+These were decided once, across the sections, and are not decided again per package.
+A package that cannot keep
 one records the exception and its reason in its amendment of this ADR.
 
-1. **A task is changed only with `task:write` on it, except by the container rule.** An act over several tasks –
+1. **A task is changed only with `task:write` on it, except by the container rule.**
+   An act over several tasks –
    planning into a sprint, ranking, a bulk edit, a rule's action – changes the tasks the acting person may write and
-   leaves the others as they are. *Why:* the right is `wg:write` on the task's workgroup (03-api.md §3), and neither
-   planning nor a rule may widen it. **The container rule:** an act on a container – a status archived, a topic given
+   leaves the others as they are.
+   *Why:* the right is `wg:write` on the task's workgroup (03-api.md §3), and neither
+   planning nor a rule may widen it.
+   **The container rule:** an act on a container – a status archived, a topic given
    another workflow, a sprint completed or archived, a board archived or changed to Kanban – that would leave tasks in
    a place that no longer takes them moves all those tasks, as an integrity change of the hub: also the tasks the
-   acting person may not write or cannot read. Where the tasks go is decided by the kind of container. For a status
+   acting person may not write or cannot read.
+   Where the tasks go is decided by the kind of container.
+   For a status
    that goes, the target is part of the workflow's configuration (section 1): the status that takes over, named by
    whoever may configure the workflow, else the default status of the same category; that is configuration of the
-   container, not planning of tasks. For a sprint or a board, no person places tasks they may not write into a sprint
+   container, not planning of tasks.
+   For a sprint or a board, no person places tasks they may not write into a sprint
    or other planning container of their choice: on completing or archiving a sprint and on archiving a board or
-   changing it to Kanban such tasks go to the backlog. Each move is kept and audited on its task, with the act's actor
-   and marked as the hub's consequence of that act. *Why:* whoever acts on a container need not write every workgroup
+   changing it to Kanban such tasks go to the backlog.
+   Each move is kept and audited on its task, with the act's actor
+   and marked as the hub's consequence of that act.
+   *Why:* whoever acts on a container need not write every workgroup
    it spans – on the base even an admin of the organization without explicit access only reads a workgroup
    (`wg_access` of `src/agent_hub/log/state.py:222`, [ADR-058](058-admins-read-every-workgroup.md)) –, and a task left
    in an archived status or in a sprint that is closed would stand in no workflow and appear in no backlog.
-2. **Nothing reveals a task to a person who cannot read it.** No list, count, figure, refusal or notification tells of
+2. **Nothing reveals a task to a person who cannot read it.**
+No list, count, figure, refusal or notification tells of
    such a task, and a request that names one is answered like one that names none; the answer and the pages of an act
-   under the container rule show the acting person no count and no ID of such tasks. *Why:* reading is a right on the
-   workgroup; a board, a sprint and a rule span workgroups. Two exceptions are decided here; each reveals a number and
-   no ID and no content of such a task. A key tells how far the numbering of its topic has run, as
+   under the container rule show the acting person no count and no ID of such tasks.
+   *Why:* reading is a right on the
+   workgroup; a board, a sprint and a rule span workgroups.
+   Two exceptions are decided here; each reveals a number and
+   no ID and no content of such a task.
+   A key tells how far the numbering of its topic has run, as
    `#<number>` does for the organization today (the trigger `task_number` counts on the organization's row of
-   `task_counter`). And a refusal at a container's bound – the capacity of a sprint (section 4) – tells that the
+   `task_counter`).
+   And a refusal at a container's bound – the capacity of a sprint (section 4) – tells that the
    container is full, from which a reader can tell how many of its tasks they do not see; a bound per reader would be
-   no bound. The count of a column against its WIP limit (section 3) falls under the same exception.
-3. **A tree lives in one workgroup, and a task's workgroup never changes.** A parent, its children and their epic
-   are tasks of one workgroup. *Why:* whoever reads or writes a task then reads or writes its whole tree, so
-   invariants 1 and 2 hold for every figure and act of a hierarchy without an exception. On the base the workgroup
+   no bound.
+   The count of a column against its WIP limit (section 3) falls under the same exception.
+3. **A tree lives in one workgroup, and a task's workgroup never changes.**
+A parent, its children and their epic
+   are tasks of one workgroup.
+   *Why:* whoever reads or writes a task then reads or writes its whole tree, so
+   invariants 1 and 2 hold for every figure and act of a hierarchy without an exception.
+   On the base the workgroup
    of a task is written when the task is inserted (`create_task` of `src/agent_hub/tasks/service.py`, `create` of
    `src/agent_hub/tasks/requests.py`) and by no later statement of `src/agent_hub`; no route moves a task (D-906-8).
-4. **A rule names no task.** Its conditions, its actions and the record of its runs hold no ID of a task but the
-   task of the run. *Why:* every member reads the rules (invariant 2; D-906-9).
-5. **Every change of a stored value is kept and audited.** An overwritten value stays readable in the history, the
+4. **A rule names no task.**
+Its conditions, its actions and the record of its runs hold no ID of a task but the
+   task of the run.
+   *Why:* every member reads the rules (invariant 2; D-906-9).
+5. **Every change of a stored value is kept and audited.**
+An overwritten value stays readable in the history, the
    change is an audit row of the task or object it changes, and whatever people can remove is archived, ended or
    voided ([E-66](../KONZEPT.md#e-66)).
-6. **A previous release's writes stay valid.** During a rollout and after a rollback the code of the previous hub
-   release writes into the new schema. The hub repairs what such a write leaves invalid and never refuses what it
-   wrote itself. *Why:* a release must not need its predecessor stopped (ADR-758).
+6. **A previous release's writes stay valid.**
+During a rollout and after a rollback the code of the previous hub
+   release writes into the new schema.
+   The hub repairs what such a write leaves invalid and never refuses what it
+   wrote itself.
+   *Why:* a release must not need its predecessor stopped (ADR-758).
 7. **Every figure, total, count and state a page shows comes from one hub answer** (`CONTRIBUTING.md`, "The
-   frontend shows what the database holds"; E-58). The only cases a client forms itself are those that only
+   frontend shows what the database holds"; E-58).
+   The only cases a client forms itself are those that only
    plaintext at the hub could change; they are listed in D-906-11.
 8. **No endpoint answers without a bound, and every list has a stated order** (03-api.md §1,
    [ADR-086](086-volume-resilience.md)); every configuration object has a maximum, also for what is archived.
-9. **Every sealed body fits the event size limit** of the hub (03-api.md §12). A package that seals a list bounds
+9. **Every sealed body fits the event size limit** of the hub (03-api.md §12).
+A package that seals a list bounds
    the list so that its largest form fits.
 10. **The switch gates what people and agents can reach – routes, fields, event kinds, jobs and the user interface –
-    while the integrity that keeps stored data valid stays on** in every environment. *Why:* data written while the
+    while the integrity that keeps stored data valid stays on** in every environment.
+    *Why:* data written while the
     switch was on, or by another environment's release, must stay valid when it is off.
 11. **A package that changes how an existing page, route or command behaves keeps the existing behaviour while the
-    switch is off.** *Why:* "off in staging and production" means that those environments are unchanged.
+    switch is off.**
+    *Why:* "off in staging and production" means that those environments are unchanged.
 12. **Nothing parses or decides on a device** ([E-76](../KONZEPT.md#e-76)): no query, no rule, no transition check
-    and no figure is computed by the device's own code, the runner and the guest agent. The agent tool is a client
+    and no figure is computed by the device's own code, the runner and the guest agent.
+    The agent tool is a client
     and no part of it, also where its copy runs in a guest (section 6).
 13. **Every new page is a calm page from the building blocks, with its one place**
     ([E-70](../KONZEPT.md#e-70), [E-61](../KONZEPT.md#e-61)); no entry is added to the allow-list of the calm guard.
-14. **A package changes only the specification text of what it builds.** It writes the sections of its own
+14. **A package changes only the specification text of what it builds.**
+It writes the sections of its own
     function, and a statement of an existing ADR or specification that its function changes is changed by that
     package, in the same pull request (`REVIEW.md`, "A changed rule, an old text").
-15. **One rule for days.** A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
+15. **One rule for days.**
+A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
     report – is computed by the hub for the time zone the reader's request names - `UTC` or a region's zone of the IANA zone database (section 6) -, and for UTC when
-    the request names none. Everything the hub does without a reader – the trigger and the notification of a due
-    day, the day bounds of a sprint in stored data – uses the UTC day. No client computes a day-dependent state, with
+    the request names none.
+    Everything the hub does without a reader – the trigger and the notification of a due
+    day, the day bounds of a sprint in stored data – uses the UTC day.
+    No client computes a day-dependent state, with
     one exception: inside the part of a query the client evaluates, the client makes every day-dependent comparison,
     a function of the reader's day and a time value compared with a day alike, for the same time zone it sends to the
     hub (section 6; D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
-16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.** Today that
+16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.**
+Today that
     is a support person, who reads the workgroup scope only and never holds the organization key
-    ([ADR-096](096-support-release.md) §2, ADR-636 point 3). Nothing is released to such a reader for work management:
+    ([ADR-096](096-support-release.md) §2, ADR-636 point 3).
+    Nothing is released to such a reader for work management:
     what a support release gives is not extended, and no prefix or name is copied into an event sealed for the
-    workgroup or into a hub column. What such a reader sees instead is the same in every client and package: a task is
+    workgroup or into a hub column.
+    What such a reader sees instead is the same in every client and package: a task is
     named by its handle `#<number>`, exactly as in a topic without keys, and a key written in a text stays plain text;
     a status is shown by its category; a built-in type by its built-in name and an own type by the built-in label of
     its level, each with its own icon, whose code is a hub code and not sealed; every other name sealed for the
     organization – of a workflow, a transition, a resolution, a board and its columns, a sprint, a saved filter, a
-    dashboard, a rule – by a neutral built-in label. Names sealed for the workgroup stay readable as today. Such a
+    dashboard, a rule – by a neutral built-in label.
+    Names sealed for the workgroup stay readable as today.
+    Such a
     reader configures nothing, and the support pages get no page of work management: this covers only where an
-    existing support page names a task or shows its fields. *Why:* the organization key carries every name of the
+    existing support page names a task or shows its fields.
+    *Why:* the organization key carries every name of the
     organization (ADR-096 §2), and a hub that held a name in clear would break zero knowledge.
 
 ## 13. Reused and added
 
-**Reused.** Every place is that of `develop` at `0f1b51e5` (2026-12-11), named with its function, which is what a
+**Reused.**
+Every place is that of `develop` at `0f1b51e5` (2026-12-11), named with its function, which is what a
 later reader looks for when lines have moved.
 
-| Existing element | Place | Built on by |
-|---|---|---|
-| the one write of a task's ticket fields, with the close on `completed` | `src/agent_hub/tasks/routes.py:243` (`put_fields`), `src/agent_hub/tasks/fields.py:101` (`update`, which calls `close_task` and `stop_sessions`, lines 126–129) | every write of a new hub field of a task, a status change with its checks included (§1–§5, §9); a rule's action (§8); a bulk edit, which sends it once per task and adds no route (§10) |
-| the three status codes and the urgencies | `src/agent_hub/tasks/fields.py:40` (`STATUSES`), `:41` (`URGENCIES`); the trigger `task_status` of `src/agent_hub/db/migrations/0044_captured_tasks.sql:30` | the categories (§1); the priority of a card |
-| the hub's own move to `inProgress` on the first prompt | `src/agent_hub/tasks/fields.py:162` (`start_progress`) | the hub's own status changes (§1) |
-| the topic check | `src/agent_hub/tasks/fields.py:65` (`topic_known`) | everything that belongs to a topic (§1–§5) |
-| the task list of a workgroup and its orders | `src/agent_hub/tasks/routes.py:295` (`list_tasks`), `src/agent_hub/tasks/read.py:73` (`ORDERS`) | the hub part of a query, the order by a hub field, the children of a task (§2, §6) |
-| the task counters | `src/agent_hub/tasks/routes.py:369` (`task_counts`), `:444` (`task_counts_across`) | the count of a query and of its groups (§6, §7) |
-| task links and their kinds | `src/agent_hub/tasks/links.py:45` (`KINDS`), `:104` (`create`) | the dependencies of the timeline (§5) |
-| the number of a task | `src/agent_hub/db/migrations/0037_main_agents.sql:51` (the trigger `task_number`) | the handle beside the key (§2; invariant 2) |
-| the settings of a person | `src/agent_hub/me/routes.py:370` (`put_user_settings`) | theme, shortcut switch, notification preferences (§9, §10) |
-| the public configuration | `src/agent_hub/config_api/routes.py:34` (`get_config`) | the switch (§11) |
-| the environment rule | `src/agent_runner/github/approval_policy.py:285` (`environment_of`) | its twin in the hub (§11) |
-| the route declaration with its read log | `src/agent_hub/http/routing.py:95` (`make_spec`), `:134` (`HubRouter`) | every new route; its feature (§11) |
-| the audit chain and its actor kinds | `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`) | every change; a rule as an actor (§8); the report projections (§7) |
-| the storage classes of the deletion ban | `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`) | every new table (§12, invariant 5) |
-| hub jobs | `src/agent_hub/jobs/runner.py:28` (`Job`) | the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9) |
-| content-free notifications | `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it) | the new kinds (§9) |
-| the event size limit | `src/agent_hub/config.py:170` (`event_ct_bytes` of `LIMITS`) | invariant 9 |
-| the saved view | `web/src/core/tasks/views.ts:285` (`parseView`), `:39` (`VIEW_MODES`) | the situation board stays a mode (§3); saved filters stand beside it (§6) |
-| the row and the card of a task | `web/src/ui/screens/tasks/TaskItem.tsx:301` (`TaskItem`), `:355` (`TaskBoardCard`) | the rows of backlog and timeline, the card of the status board (§3–§5) |
-| the situation board | `web/src/ui/screens/tasks/TaskTable.tsx:372` (`TaskBoard`) | stays its own view (§3) |
-| the table, the filters, the views bar, the status mark | `web/src/ui/screens/tasks/TableView.tsx:968`, `TicketFilters.tsx:64`, `ViewsBar.tsx:66`, `StatusMark.tsx:74` | bulk edit, the query beside the filters, saved filters, the agent's state beside the lozenge (§6, §10) |
-| the capture form | `web/src/ui/screens/tasks/CaptureForm.tsx:38` (`CaptureForm`) | "Create" from everywhere (§10) |
-| the parts of the task page | `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341` | the two columns (§10); the link form accepts a key (§2) |
-| how a task is named | `web/src/core/tasks/directory.ts:255` (`selectTitle`, read wherever the web client shows a task's title), `src/agent_platform/agentnames.py:138` (`handle`, the `#<number>` of the agent tool's task objects) | the shared part that names a task; the key beside the handle (§2) |
-| the table's range filters | `web/src/core/tasks/views.ts:138` (`RANGE_COLUMNS`), `web/src/core/tasks/table.ts:129` (`localDay`) | become the hub's (Context; §6) |
-| the renderers of sealed text | `web/src/ui/task-tabs/chat/LinkedText.tsx:11` (`LinkedText`: prompts), `web/src/ui/task-tabs/chat/Markdown.tsx:56` (`Markdown`: an agent's output, whiteboard entries) | a key in such a text becomes a link (§2) |
-| the calm building blocks | `web/src/ui/calm/Overview.tsx:52`, `FullListPage.tsx:109`, `FilterBar.tsx:80`, `Disclosure.tsx:94`, `StateLabel.tsx:15`, `TimeLabel.tsx:37`, `NameWithId.tsx:26`, `ResponsiveTable.tsx:66`, `ActionGroup.tsx:47` | every new page; the lozenge extends `StateLabel` (§10) |
-| the windowed list, the picker, the sheet | `web/src/ui/lists/WindowedList.tsx:169`, `web/src/ui/lists/Picker.tsx:29`, `web/src/ui/responsive/Sheet.tsx:16` | full lists, pickers and the palette, dialogs on a phone (§10) |
-| the shell | `web/src/ui/shell/Nav.tsx:72` (`Nav`), `CategoryNav.tsx:13`, `Header.tsx:41`, `icons.tsx:37` (`ShellIcon`) | the tree, the page bar, the header actions, the icon pattern (§10) |
-| the charts | `web/src/ui/charts/RangeSwitch.tsx:8` and the chart wrapper beside it | the reports (§7) |
-| the reload on a round of the live channel | `web/src/ui/hooks/useLiveReload.ts:9` (`useLiveReload`) | every new page that shows live data |
-| the agent tool's ticket commands | `register` of `src/agent_platform/taskviews.py:939`, `tasklinks.py:164`, `taskimport.py:798`, `taskhistory.py:343`, `customfields.py:1027` | the pattern of the new commands; import and history gain the new fields |
+- Existing element: the one write of a task's ticket fields, with the close on `completed`
+  - Place: `src/agent_hub/tasks/routes.py:243` (`put_fields`), `src/agent_hub/tasks/fields.py:101` (`update`, which calls `close_task` and `stop_sessions`, lines 126–129)
+  - Built on by: every write of a new hub field of a task, a status change with its checks included (§1–§5, §9); a rule's action (§8); a bulk edit, which sends it once per task and adds no route (§10)
+- Existing element: the three status codes and the urgencies
+  - Place: `src/agent_hub/tasks/fields.py:40` (`STATUSES`), `:41` (`URGENCIES`); the trigger `task_status` of `src/agent_hub/db/migrations/0044_captured_tasks.sql:30`
+  - Built on by: the categories (§1); the priority of a card
+- Existing element: the hub's own move to `inProgress` on the first prompt
+  - Place: `src/agent_hub/tasks/fields.py:162` (`start_progress`)
+  - Built on by: the hub's own status changes (§1)
+- Existing element: the topic check
+  - Place: `src/agent_hub/tasks/fields.py:65` (`topic_known`)
+  - Built on by: everything that belongs to a topic (§1–§5)
+- Existing element: the task list of a workgroup and its orders
+  - Place: `src/agent_hub/tasks/routes.py:295` (`list_tasks`), `src/agent_hub/tasks/read.py:73` (`ORDERS`)
+  - Built on by: the hub part of a query, the order by a hub field, the children of a task (§2, §6)
+- Existing element: the task counters
+  - Place: `src/agent_hub/tasks/routes.py:369` (`task_counts`), `:444` (`task_counts_across`)
+  - Built on by: the count of a query and of its groups (§6, §7)
+- Existing element: task links and their kinds
+  - Place: `src/agent_hub/tasks/links.py:45` (`KINDS`), `:104` (`create`)
+  - Built on by: the dependencies of the timeline (§5)
+- Existing element: the number of a task
+  - Place: `src/agent_hub/db/migrations/0037_main_agents.sql:51` (the trigger `task_number`)
+  - Built on by: the handle beside the key (§2; invariant 2)
+- Existing element: the settings of a person
+  - Place: `src/agent_hub/me/routes.py:370` (`put_user_settings`)
+  - Built on by: theme, shortcut switch, notification preferences (§9, §10)
+- Existing element: the public configuration
+  - Place: `src/agent_hub/config_api/routes.py:34` (`get_config`)
+  - Built on by: the switch (§11)
+- Existing element: the environment rule
+  - Place: `src/agent_runner/github/approval_policy.py:285` (`environment_of`)
+  - Built on by: its twin in the hub (§11)
+- Existing element: the route declaration with its read log
+  - Place: `src/agent_hub/http/routing.py:95` (`make_spec`), `:134` (`HubRouter`)
+  - Built on by: every new route; its feature (§11)
+- Existing element: the audit chain and its actor kinds
+  - Place: `src/agent_hub/audit/chain.py:54` (`ACTOR_KINDS`), `:56` (`AGENT_ACTORS`)
+  - Built on by: every change; a rule as an actor (§8); the report projections (§7)
+- Existing element: the storage classes of the deletion ban
+  - Place: `src/agent_hub/storage/history.py:182` (`HISTORY`), `:359` (`CLASSES`)
+  - Built on by: every new table (§12, invariant 5)
+- Existing element: hub jobs
+  - Place: `src/agent_hub/jobs/runner.py:28` (`Job`)
+  - Built on by: the job that runs rules (WM-14, §8) and the one job that finds due days (WM-09, §9)
+- Existing element: content-free notifications
+  - Place: `src/agent_hub/notifications/rules.py` (`TASK_REPLY`, line 458, and the kinds beside it)
+  - Built on by: the new kinds (§9)
+- Existing element: the event size limit
+  - Place: `src/agent_hub/config.py:170` (`event_ct_bytes` of `LIMITS`)
+  - Built on by: invariant 9
+- Existing element: the saved view
+  - Place: `web/src/core/tasks/views.ts:285` (`parseView`), `:39` (`VIEW_MODES`)
+  - Built on by: the situation board stays a mode (§3); saved filters stand beside it (§6)
+- Existing element: the row and the card of a task
+  - Place: `web/src/ui/screens/tasks/TaskItem.tsx:301` (`TaskItem`), `:355` (`TaskBoardCard`)
+  - Built on by: the rows of backlog and timeline, the card of the status board (§3–§5)
+- Existing element: the situation board
+  - Place: `web/src/ui/screens/tasks/TaskTable.tsx:372` (`TaskBoard`)
+  - Built on by: stays its own view (§3)
+- Existing element: the table, the filters, the views bar, the status mark
+  - Place: `web/src/ui/screens/tasks/TableView.tsx:968`, `TicketFilters.tsx:64`, `ViewsBar.tsx:66`, `StatusMark.tsx:74`
+  - Built on by: bulk edit, the query beside the filters, saved filters, the agent's state beside the lozenge (§6, §10)
+- Existing element: the capture form
+  - Place: `web/src/ui/screens/tasks/CaptureForm.tsx:38` (`CaptureForm`)
+  - Built on by: "Create" from everywhere (§10)
+- Existing element: the parts of the task page
+  - Place: `web/src/ui/screens/task/TaskFields.tsx:85`, `TaskCustomFields.tsx:282`, `TaskLinks.tsx:341`
+  - Built on by: the two columns (§10); the link form accepts a key (§2)
+- Existing element: how a task is named
+  - Place: `web/src/core/tasks/directory.ts:255` (`selectTitle`, read wherever the web client shows a task's title), `src/agent_platform/agentnames.py:138` (`handle`, the `#<number>` of the agent tool's task objects)
+  - Built on by: the shared part that names a task; the key beside the handle (§2)
+- Existing element: the table's range filters
+  - Place: `web/src/core/tasks/views.ts:138` (`RANGE_COLUMNS`), `web/src/core/tasks/table.ts:129` (`localDay`)
+  - Built on by: become the hub's (Context; §6)
+- Existing element: the renderers of sealed text
+  - Place: `web/src/ui/task-tabs/chat/LinkedText.tsx:11` (`LinkedText`: prompts), `web/src/ui/task-tabs/chat/Markdown.tsx:56` (`Markdown`: an agent's output, whiteboard entries)
+  - Built on by: a key in such a text becomes a link (§2)
+- Existing element: the calm building blocks
+  - Place: `web/src/ui/calm/Overview.tsx:52`, `FullListPage.tsx:109`, `FilterBar.tsx:80`, `Disclosure.tsx:94`, `StateLabel.tsx:15`, `TimeLabel.tsx:37`, `NameWithId.tsx:26`, `ResponsiveTable.tsx:66`, `ActionGroup.tsx:47`
+  - Built on by: every new page; the lozenge extends `StateLabel` (§10)
+- Existing element: the windowed list, the picker, the sheet
+  - Place: `web/src/ui/lists/WindowedList.tsx:169`, `web/src/ui/lists/Picker.tsx:29`, `web/src/ui/responsive/Sheet.tsx:16`
+  - Built on by: full lists, pickers and the palette, dialogs on a phone (§10)
+- Existing element: the shell
+  - Place: `web/src/ui/shell/Nav.tsx:72` (`Nav`), `CategoryNav.tsx:13`, `Header.tsx:41`, `icons.tsx:37` (`ShellIcon`)
+  - Built on by: the tree, the page bar, the header actions, the icon pattern (§10)
+- Existing element: the charts
+  - Place: `web/src/ui/charts/RangeSwitch.tsx:8` and the chart wrapper beside it
+  - Built on by: the reports (§7)
+- Existing element: the reload on a round of the live channel
+  - Place: `web/src/ui/hooks/useLiveReload.ts:9` (`useLiveReload`)
+  - Built on by: every new page that shows live data
+- Existing element: the agent tool's ticket commands
+  - Place: `register` of `src/agent_platform/taskviews.py:939`, `tasklinks.py:164`, `taskimport.py:798`, `taskhistory.py:343`, `customfields.py:1027`
+  - Built on by: the pattern of the new commands; import and history gain the new fields
 
 **Added,** by kind (the names are the packages'):
 
@@ -1357,62 +1936,93 @@ later reader looks for when lines have moved.
 - one command group of the agent tool per new kind of object, and new options of the existing task commands;
 - the feature switch and its extension points (section 11).
 
-**New beside an existing element** (`REVIEW.md`, "Deviation": the element and its different job). The design decides
+**New beside an existing element** (`REVIEW.md`, "Deviation": the element and its different job).
+The design decides
 three; a package that adds another names it in its pull request.
 
-| New | Existing element | Its different job |
-|---|---|---|
-| the per-reader object | the task row | the row is one object for every reader and is sent as a frame; the per-reader object holds what an answer computes for the caller at read time – what differs per caller (the caller's own watching, the overdue state for the caller's day) and figures counted over what the caller reads (a parent's progress, its point and time sums) – and is never sent as a frame |
-| a watcher | the pin of a task ([ADR-715](715-who-started-whom.md)) | a pin orders the start tree for one person; a watcher is notified of changes |
-| the saved filter | the saved view (ADR-455 §6) | a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not |
+- New: the per-reader object
+  - Existing element: the task row
+  - Its different job: the row is one object for every reader and is sent as a frame; the per-reader object holds what an answer computes for the caller at read time – what differs per caller (the caller's own watching, the overdue state for the caller's day) and figures counted over what the caller reads (a parent's progress, its point and time sums) – and is never sent as a frame
+- New: a watcher
+  - Existing element: the pin of a task ([ADR-715](715-who-started-whom.md))
+  - Its different job: a pin orders the start tree for one person; a watcher is notified of changes
+- New: the saved filter
+  - Existing element: the saved view (ADR-455 §6)
+  - Its different job: a view holds the simple filters, columns and mode in a closed form that older clients apply; a filter holds a query text, which a view must not
 
 ## 14. Open decisions of the owner
 
 Each has a recommendation; the packages build by it until the owner decides otherwise.
 
-- **D-906-1 – Is a topic shown as a project?** The concept says twice that there is no project level ([§2 point
+- **D-906-1 – Is a topic shown as a project?**
+  The concept says twice that there is no project level ([§2 point
   6](../KONZEPT.md#k-2-b6): "Eine separate Projektebene existiert nicht"; [§12 point 1](../KONZEPT.md#k-12-b1): "Keine
   Projektebene"), and so do the requirements R-2.10 and R-12.2 of `01-requirements.md`, the glossary entry "Task" of
   `00-overview.md` ("No project level exists"), the end-to-end case E2E-08 of `07-testing.md` ("no project object in
-  API/UI") and the test title "no project level" of `web/e2e/whiteboard.spec.ts` (line 105). The order asks for a left
+  API/UI") and the test title "no project level" of `web/e2e/whiteboard.spec.ts` (line 105).
+  The order asks for a left
   sidebar "with the topic (project) and its views". (a) A topic is shown as a project in navigation and wording – the
-  data stays a topic and no level between workgroup and task is added. The owner's decision is then recorded as a rule
+  data stays a topic and no level between workgroup and task is added.
+  The owner's decision is then recorded as a rule
   of part B of the concept that names the two statements under its "Bezug" as replaced; part A keeps its wording (part
-  D, no. 4). The package that builds the navigation amends R-2.10, R-12.2, the glossary entry, E2E-08 and the title of
-  that test, nothing of the concept. Or (b) the views hang under "Tasks" by topic, with the word "Thema / Topic" and
-  no entry "Projects". *Recommendation:* (a), as the order asks.
-- **D-906-2 – Who configures?** Workflows, types, keys, boards and rules by admins of the organization only, or by
-  every member, as topics, fields and labels today. *Recommendation:* admins only; planning (sprints, rank, the
+  D, no. 4).
+  The package that builds the navigation amends R-2.10, R-12.2, the glossary entry, E2E-08 and the title of
+  that test, nothing of the concept.
+  Or (b) the views hang under "Tasks" by topic, with the word "Thema / Topic" and
+  no entry "Projects".
+  *Recommendation:* (a), as the order asks.
+- **D-906-2 – Who configures?**
+  Workflows, types, keys, boards and rules by admins of the organization only, or by
+  every member, as topics, fields and labels today.
+  *Recommendation:* admins only; planning (sprints, rank, the
   fields of a task) stays with everyone who may write the tasks.
-- **D-906-3 – What may a gadget show?** The order names gadgets that show rows or a chart whose one place is
+- **D-906-3 – What may a gadget show?**
+  The order names gadgets that show rows or a chart whose one place is
   elsewhere; E-61 wants every view in one place. (a) A gadget shows a figure or the beginning of that place and
-  links to it, never a second full presentation; or (b) a gadget is only a figure with a link. *Recommendation:* (a).
-- **D-906-4 – Dark mode for every page of the app** as part of this work, or for the new pages only. What has a
-  look of its own keeps it either way (section 10). *Recommendation:* every page of the app: one look, one switch.
-- **D-906-5 – A board column opens with a bounded beginning of its cards** and its full list one step away (C3). Is
-  that the reading of E-70 the owner wants for a board? *Recommendation:* yes; the alternative is an explicit
+  links to it, never a second full presentation; or (b) a gadget is only a figure with a link.
+  *Recommendation:* (a).
+- **D-906-4 – Dark mode for every page of the app** as part of this work, or for the new pages only.
+  What has a
+  look of its own keeps it either way (section 10).
+  *Recommendation:* every page of the app: one look, one switch.
+- **D-906-5 – A board column opens with a bounded beginning of its cards** and its full list one step away (C3).
+  Is
+  that the reading of E-70 the owner wants for a board?
+  *Recommendation:* yes; the alternative is an explicit
   exception of the owner for work surfaces, which this design does not assume.
 - **D-906-6 – Rule [E-77](../KONZEPT.md#e-77)** was entered from the written order of the task, given in English
-  through the owner's agent. Does the owner confirm the entry as a rule of the owner? *Recommendation:* confirm. If
+  through the owner's agent.
+  Does the owner confirm the entry as a rule of the owner?
+  *Recommendation:* confirm.
+  If
   the owner declines, the entry and its requirement row are removed and this ADR cites E-41 alone.
-- **D-906-7 – As whom does a rule act?** With the rights of the person who last saved it (an admin under the
-  recommendation of D-906-2; section 8), or in every workgroup, as the platform. *Recommendation:* that person's
+- **D-906-7 – As whom does a rule act?**
+  With the rights of the person who last saved it (an admin under the
+  recommendation of D-906-2; section 8), or in every workgroup, as the platform.
+  *Recommendation:* that person's
   rights; an organization that wants a rule everywhere has it saved by a person who writes everywhere.
-- **D-906-8 – One workgroup per tree** (invariant 3). The cost: work of one epic that is done in several workgroups
-  needs an epic per workgroup; a topic, a board, a sprint and the timeline still span workgroups. The alternative,
+- **D-906-8 – One workgroup per tree** (invariant 3).
+  The cost: work of one epic that is done in several workgroups
+  needs an epic per workgroup; a topic, a board, a sprint and the timeline still span workgroups.
+  The alternative,
   trees across workgroups, needs a view of every tree per reader and recorded exceptions to invariant 2.
   *Recommendation:* one workgroup per tree.
 - **D-906-9 – A rule names no task** (invariant 4)**, and no transition condition looks at the tasks that block a
-  task** (section 1). The cost: no rule "for the children of epic X" – a label or a sprint serves instead – and no
-  workflow that holds a task until its blockers are done; the timeline shows a late dependency. *Recommendation:* as
+  task** (section 1).
+  The cost: no rule "for the children of epic X" – a label or a sprint serves instead – and no
+  workflow that holds a task until its blockers are done; the timeline shows a late dependency.
+  *Recommendation:* as
   designed; both can be added later without a change of stored data.
 - **D-906-10 – The hub's own close paths** – the close of a task, a task booked as done by its agent or by the system
   when its pull requests ended (ADR-107, [ADR-387](387-tasks-the-system-books-as-completed.md)) – in a topic with an
   own workflow: (a) they complete the task without the workflow's conditions, as today, or (b) they are refused while
-  a condition fails. *Recommendation:* (a): these paths follow facts that have happened, and with (b) an agent could
+  a condition fails.
+  *Recommendation:* (a): these paths follow facts that have happened, and with (b) an agent could
   no longer book its task as done.
-- **D-906-11 – What a client forms itself over sealed values.** The owner rule "The frontend shows what the database
-  holds" asks that a case which only a change of what is stored sealed could fix is named for the owner. There are
+- **D-906-11 – What a client forms itself over sealed values.**
+  The owner rule "The frontend shows what the database
+  holds" asks that a case which only a change of what is stored sealed could fix is named for the owner.
+  There are
   five, in each of which a value is sealed, so the hub can neither filter, sort, group nor count by it: (1) the
   bounded scan with its count of searched tasks, for the part of a query the client evaluates – inside the part of a
   query the client evaluates, the client makes every day-dependent comparison, a function of the reader's day and a
@@ -1421,25 +2031,32 @@ Each has a recommendation; the packages build by it until the owner decides othe
   label, a custom field, the sealed name of an object; (3) a pie gadget grouped by a sealed field; (4) the count of a
   table group by a label or a custom field, and of every group while a filter over a sealed value is active (ADR-455
   §5a); (5) lists that exist only as sealed objects – dashboards and saved filters –, which the client orders and
-  counts, the "removed" mark being inside the sealed body. Everything else is a hub answer (invariant 7); the range
+  counts, the "removed" mark being inside the sealed body.
+  Everything else is a hub answer (invariant 7); the range
   filters over the number, the creation and the last activity, which both clients evaluate on the base, are no such
   case, because the hub holds those values, and become the hub's (Context). (a) Keep the five; (b) show no client
-  number and offer no client sort; (c) store the values in plaintext. *Recommendation:* (a): each number says how far
+  number and offer no client sort; (c) store the values in plaintext.
+  *Recommendation:* (a): each number says how far
   the client searched or how many sealed objects it opened and never stands for a figure of the hub; the base has the
   first, second and fourth today, and (c) weakens the encryption design, which the rule itself excludes.
 - **D-906-12 – When the `assignee=me` default of the addendum of ADR-107 (its point 3) is built, does it apply to a
-  request that carries a query?** The addendum (decisions of the owner of 2026-12-02) gives a list or count request
+  request that carries a query?**
+  The addendum (decisions of the owner of 2026-12-02) gives a list or count request
   of an agent or a session that names no `assignee` the hub's default `me`; that default is not built on the base
-  (section 6). Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
+  (section 6).
+  Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
   kind: **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a
   **session** (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others. **a
-  browser session** (the web app): the person's stored view (point 8), `all` while there is none." A query can state its own assignee clause, and every client sends the same
+  browser session** (the web app): the person's stored view (point 8), `all` while there is none."
+  A query can state its own assignee clause, and every client sends the same
   query (the agent tool today, the web client with WM-11). (a) A request that carries a query gets no default: the same query selects the same rows in every client,
   and an agent's list default does not apply to its queries - an agent that wants only its person's tasks writes
   `assignee = currentUser()`. (b) The default applies to a query request as to every other: an agent keeps off the
   work of others also in its queries, and the same query then selects other rows in the agent tool than in the web
-  client, whose default is the person's stored view. *Recommendation:* (a), because a query states its own assignee
-  clause and the same query must select the same rows in every client. Until the owner decides, nothing is built
+  client, whose default is the person's stored view.
+  *Recommendation:* (a), because a query states its own assignee
+  clause and the same query must select the same rows in every client.
+  Until the owner decides, nothing is built
   either way.
 
 ## Consequences
@@ -1447,9 +2064,11 @@ Each has a recommendation; the packages build by it until the owner decides othe
 - A person who knows Jira finds projects or topics, boards, a backlog, sprints, a timeline, reports, dashboards,
   filters and automation at the places and under the names they expect; an agent reaches each with the agent tool.
 - The hub learns the structure of the work – which status, type, parent, sprint, rank, dates, points and time a task
-  has, who watches it, and the rules in codes – and no name or text. The package that adds a datum adds its row to
+  has, who watches it, and the rules in codes – and no name or text.
+  The package that adds a datum adds its row to
   the list of what the hub sees (04-crypto.md §7).
-- This ADR fixes decisions, not contracts. A reader who needs a route, a field or a bound finds it in the
+- This ADR fixes decisions, not contracts.
+  A reader who needs a route, a field or a bound finds it in the
   specification sections the owning package wrote and in that package's amendment of its section here; until a
   package is merged, the built state of the specification holds and says nothing of its function.
 - The detailed draft from which this design was reduced stays on the branch `docs/work-management-design-detail` as

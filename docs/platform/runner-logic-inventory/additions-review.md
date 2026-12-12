@@ -1,8 +1,10 @@
 # Runner logic inventory: additions of Review 2
 
 Review 2 found items with the verdict `stays` whose own reasoning named a part that is a decision, and two modules
-marked `none` that decide. Each such part is split off here as an item of its own with the verdict `moves` or
-`removed`; the old items keep only what is a physical necessity (ADR-820 section 3). Line numbers refer to 695b191.
+marked `none` that decide.
+Each such part is split off here as an item of its own with the verdict `moves` or
+`removed`; the old items keep only what is a physical necessity (ADR-820 section 3).
+Line numbers refer to 695b191.
 
 ## Modules
 
@@ -31,7 +33,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: the hub owns the value (`AGENT_HUB_DEVICE_FAILOVER_SECONDS`) and may omit it; it does not know that the device then uses 300 s.
 - two devices differ: a cut-off device goes on acting outside for sessions the hub already moved when the hub's time is shorter than 300 s, or stops too early when it is longer.
 - verdict: moves
-- why: the hub always sends `failover_seconds` in the desired state; without a valid value the device reports `decision_missing failover_seconds` and does not hold the lease, with no default of its own. Split from CT-31 by Review 2.
+- why: the hub always sends `failover_seconds` in the desired state; without a valid value the device reports `decision_missing failover_seconds` and does not hold the lease, with no default of its own.
+  Split from CT-31 by Review 2.
 - adr538: none
 - risk: medium
 
@@ -44,7 +47,9 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: the outcome through later capacity reports and `workvm.state` events; not that a workgroup VM was the cause.
 - two devices differ: a task loses its running work VM because a workgroup VM started on that device; with another idle time or release it would have been kept.
 - verdict: moves
-- why: which kind of VM has priority and which work VM gives way for a new VM is the hub's order (`vm_orders` of WP-01 together with `workvm_orders` `stop` of WP-03); the device stops only what is ordered and refuses a VM that does not fit loudly. This is no memory emergency, so it is not the interlock of WV-13. Split from WV-13 by Review 2.
+- why: which kind of VM has priority and which work VM gives way for a new VM is the hub's order (`vm_orders` of WP-01 together with `workvm_orders` `stop` of WP-03); the device stops only what is ordered and refuses a VM that does not fit loudly.
+  This is no memory emergency, so it is not the interlock of WV-13.
+  Split from WV-13 by Review 2.
 - adr538: none
 - risk: high
 
@@ -57,7 +62,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: the hub derives the same facts from its copy (`agent_hub/log/state.py`); it does not learn the device's answer or its reason.
 - two devices differ: a device behind on the log still treats an org as private or a person as member, and grants model access or keys another device refuses.
 - verdict: moves
-- why: these are business rules for granting access, not reader verification: the party that issues the access (the central executor of ADR-538 for keys and model access) applies them once and the device gets the result (`orchestrators[]` entry, `sessions[].model`, `operation.github_identity`). Split from CR-49 by Review 2.
+- why: these are business rules for granting access, not reader verification: the party that issues the access (the central executor of ADR-538 for keys and model access) applies them once and the device gets the result (`orchestrators[]` entry, `sessions[].model`, `operation.github_identity`).
+  Split from CR-49 by Review 2.
 - adr538: P3, P4
 - risk: high
 
@@ -70,7 +76,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: nothing of the resolution.
 - two devices differ: only by release; a changed rule would give a subagent the task's Mac on one device and not on another.
 - verdict: moves
-- why: the hub names with the allocation (`operation.mac` with `box` and `scope`) the sessions that may use the box; the device looks up the allocation that names the calling session and answers `not_found` otherwise, without a rule about parents and tasks. Split from VM-47 by Review 2.
+- why: the hub names with the allocation (`operation.mac` with `box` and `scope`) the sessions that may use the box; the device looks up the allocation that names the calling session and answers `not_found` otherwise, without a rule about parents and tasks.
+  Split from VM-47 by Review 2.
 - adr538: none
 - risk: low
 
@@ -83,7 +90,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: nothing of the results; a device that fails keeps receiving work.
 - two devices differ: releases with other thresholds call the same state ok or fail, and only the person at the terminal sees it.
 - verdict: moves
-- why: the device reports the facts (skew, age of the oldest request, guest stand per VM) with its measurements; the hub judges them with thresholds it holds once (the alarms of WP-03, `decisions.min_guest` of WP-02) and decides whether the device gets work; the doctor prints the hub's verdict. Split from MI-40 by Review 2.
+- why: the device reports the facts (skew, age of the oldest request, guest stand per VM) with its measurements; the hub judges them with thresholds it holds once (the alarms of WP-03, `decisions.min_guest` of WP-02) and decides whether the device gets work; the doctor prints the hub's verdict.
+  Split from MI-40 by Review 2.
 - adr538: none
 - risk: medium
 
@@ -96,7 +104,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: nothing.
 - two devices differ: an operation that waits longer than 2 h (a hold decided elsewhere) loses its kept blobs on this device; the 2 h are a second constant next to the pipeline's waiting times.
 - verdict: removed
-- why: the scratch of the GitHub executors leaves the device with ADR-538 P4; centrally a scratch directory lives as long as its operation is open (the expiry the hub sets, WP-08), so no age constant remains. Split from GB-38 by Review 2.
+- why: the scratch of the GitHub executors leaves the device with ADR-538 P4; centrally a scratch directory lives as long as its operation is open (the expiry the hub sets, WP-08), so no age constant remains.
+  Split from GB-38 by Review 2.
 - adr538: P4
 - risk: low
 
@@ -109,7 +118,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: the pairing; not the guest's decision to delete the key.
 - two devices differ: the guest deletes the key although the hub still counts the pairing as live (or the reverse); the person must pair again.
 - verdict: moves
-- why: the hub owns the pairing and orders its end through the runner (the route `orchestrator/end`, `Orchestrator.end_pairing`); the guest reports that the session does not run, refuses relays for it (`relay`, `mcp_socket` do so already) and deletes the key only on the order. Split from GU-28 by Review 2.
+- why: the hub owns the pairing and orders its end through the runner (the route `orchestrator/end`, `Orchestrator.end_pairing`); the guest reports that the session does not run, refuses relays for it (`relay`, `mcp_socket` do so already) and deletes the key only on the order.
+  Split from GU-28 by Review 2.
 - adr538: P4
 - risk: low
 
@@ -122,7 +132,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: the outcome (state, reason); `agent_start_failed` also marks a restored checkpoint as a start failure at the hub.
 - two devices differ: a guest of another release reports another reason for the same event; the hub then retries or blames a checkpoint differently.
 - verdict: moves
-- why: the guest reports the fact (`start_lost`: the control process started again and the pending start is gone) and the hub maps it to the reason and the retry, with the mapping of GU-15; watching a running agent again and finishing a recorded stop or suspend stay mechanics. Split from GU-30 by Review 2.
+- why: the guest reports the fact (`start_lost`: the control process started again and the pending start is gone) and the hub maps it to the reason and the retry, with the mapping of GU-15; watching a running agent again and finishing a recorded stop or suspend stay mechanics.
+  Split from GU-30 by Review 2.
 - adr538: none
 - risk: low
 
@@ -135,7 +146,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: nothing.
 - two devices differ: no outcome differs; a second child waits longer on a device that serializes.
 - verdict: removed
-- why: the lock is a local brake on the placement work of SE-35; when the hub orders each resume with its VM (`session_orders` `resume`, WP-07) the device has no placement to serialize and the lock goes. Split from SE-57 by Review 2.
+- why: the lock is a local brake on the placement work of SE-35; when the hub orders each resume with its VM (`session_orders` `resume`, WP-07) the device has no placement to serialize and the lock goes.
+  Split from SE-57 by Review 2.
 - adr538: none
 - risk: low
 
@@ -148,7 +160,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: nothing.
 - two devices differ: only between runner versions; the same slow page succeeds on one and times out on another.
 - verdict: moves
-- why: the time limit of a tool call is a product limit, not a transport timeout: the hub sends it with the limits of WP-03 (`decisions.workvm`, next to the time limits of a test run) and the device ends the job at that bound. Split from WV-34 by Review 2.
+- why: the time limit of a tool call is a product limit, not a transport timeout: the hub sends it with the limits of WP-03 (`decisions.workvm`, next to the time limits of a test run) and the device ends the job at that bound.
+  Split from WV-34 by Review 2.
 - adr538: none
 - risk: low
 
@@ -161,7 +174,9 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: it routes and audits the device request; not the values the device filled in.
 - two devices differ: the same request gives profiles of other length and resolution on guests of other releases.
 - verdict: moves
-- why: the hub fills in its own default when the operator named none and always sends `seconds` and `rate`; a record request without them is refused with `decision_missing`. `MAX_SECONDS`, `MAX_RATE` and the size bounds stay as bounds of the device. Found by Review 2 in a module marked `none`.
+- why: the hub fills in its own default when the operator named none and always sends `seconds` and `rate`; a record request without them is refused with `decision_missing`.
+  `MAX_SECONDS`, `MAX_RATE` and the size bounds stay as bounds of the device.
+  Found by Review 2 in a module marked `none`.
 - adr538: none
 - risk: low
 
@@ -174,6 +189,8 @@ marked `none` that decide. Each such part is split off here as an item of its ow
 - hub knows today: it decides the lease and the wished kbps (`src/agent_hub/stream/browser.py`); not the frame rate, quality, width or the starting rate.
 - two devices differ: other picture quality and smoothness for viewers between runner versions.
 - verdict: moves
-- why: these are product parameters of the picture: the hub sends them with the stream's lease (`fps`, `quality`, `width` next to `kbps`), and the device starts no stream before the answer names them. `STREAM_WIDTH` as upper bound of a frame header in the answer check follows the sent width. Split from WV-35 and from a module marked `none` by Review 2.
+- why: these are product parameters of the picture: the hub sends them with the stream's lease (`fps`, `quality`, `width` next to `kbps`), and the device starts no stream before the answer names them.
+  `STREAM_WIDTH` as upper bound of a frame header in the answer check follows the sent width.
+  Split from WV-35 and from a module marked `none` by Review 2.
 - adr538: P7
 - risk: low

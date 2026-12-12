@@ -12,44 +12,70 @@ VM), [Idee 39](../KONZEPT.md#k-idee-39) (a VM is kept while sessions use it), [I
 [E-02](../KONZEPT.md#e-02) (say clearly what waits instead of failing), [E-04](../KONZEPT.md#e-04) and
 [E-26](../KONZEPT.md#e-26) (the switch by hand is a command as well as a button), [E-19](../KONZEPT.md#e-19) (exclude
 the class: no workgroup stays on an old golden because it is used) and [E-25](../KONZEPT.md#e-25) (no new protective
-checks). Builds on ADR-072 (context checkpoints and restore on another VM), ADR-075 (resource choice) and KOR-67 (a
+checks).
+Builds on ADR-072 (context checkpoints and restore on another VM), ADR-075 (resource choice) and KOR-67 (a
 device builds its golden).
 
 ## Context
 - A workgroup VM was replaced by a clone of the newest ready golden only at its next start, only while it was stopped
-  and only when no session on it was `suspended` (05-runner.md section 3.3 level 3). A used workgroup always has
+  and only when no session on it was `suspended` (05-runner.md section 3.3 level 3).
+  A used workgroup always has
   suspended sessions, so its VM never moved: in operation (2026-11-25) the VM of the DFX workgroup ran on the golden
   of 2026-11-24 14:16 although eight newer ones had been built, and the first real task there used old rules and
   tools (test runs, browser tools, speaker line, `merge_base`).
-- The rule dated from before ADR-072: the files of a paused session lived only on its VM. Since KOR-33 the runner
+- The rule dated from before ADR-072: the files of a paused session lived only on its VM.
+  Since KOR-33 the runner
   checkpoints every main session (transcript and workspace) when it becomes `idle` or `suspended`, every 10 min while
   it works and before its VM is stopped or deleted, and a session resumed on another VM is restored from that
   checkpoint (`prompts.resume`, `contexts.restore`).
 
 ### What a checkpoint carries (checked in the code, KOR-70)
-| Part of a paused session | In the checkpoint? | Evidence |
-|---|---|---|
-| Conversation (transcript, todos, companion directory) | yes, complete lines; Claude Code's file history not since the ADR-072 addendum of 2026-12-08 | `agent_guest.contexts._transcript`, `complete_length`, `agent_runner.contexts.gitpart.HISTORY` |
-| Workspace files, also never committed ones | yes: a walk of the file system, not of git - except the bundles of `github.bundle` (`bundles/<owner>/<name>/git.bundle`), which the runner leaves out (ADR-111 addendum 2026-12-08, point C) | `agent_guest.contexts._workspace` (`work/<path>`), regular files of the session user, directories, links inside; `agent_runner.contexts.gitpart.bundle_dir` |
-| Repository state | yes as files: a checkout is a plain tree without `.git` (`github.checkout`, `files/import`); `.git` can never exist in a workspace (`policy.PROTECTED_DIRS`), commits and pushes are platform operations | `agent_runner.github.checkout`, `agent_guest.policy` |
-| Large workspaces | only up to `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB` (4096) and `files.MAX_ENTRIES` (100 000 entries - as likely to be reached by one large checkout): above that the workspace is left out (`workspace: omitted_too_large`) | `contexts._workspace`, `context.json` |
-| Links leaving the workspace, devices, FIFOs, files of another owner, unreadable entries, protected names | left out and counted (`workspace_omitted` > 0, restore state `partial`) | `_ContextExport.skip`, `archive.Context.workspace_state` |
-| Background processes of the session | no - but they do not survive a pause either: the guest stops the session's unit when it suspends the session | `agent_guest.sessions` (suspend) |
-| The session's home outside the conversation's own files (caches, tools installed there, Claude Code's project memory or plans below `.claude`) | no - tool state; the new golden brings the tools. The same holds for every restore on another VM since KOR-33 | `agent_guest.contexts` (`TRANSCRIPT` members) |
-| Work VMs (test, browser) of the session | not needed: separate Lima instances, not tied to the workgroup VM; the mirror is synchronised again by its manifest | `workvm.manager`, 13-work-vm.md |
-| Child sessions (subagents) | no checkpoint; a child is never moved from the VM it runs on (since ADR-075 addendum 9 that is not necessarily its parent's: a new child is placed by the rules of every session) | `prompts.resume` (child sessions), ADR-088 |
-| Whether a checkpoint was complete | the log line `checkpoint_taken … workspace=… omitted=…`, not stored; a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current | `checkpoint.Checkpointer._checkpoint`, `store.drop_due` |
-| The main orchestrator session (ADR-082) | never checkpointed and never suspended while it is the orchestrator (the hosted orchestrator's: paused for a move once its state is kept, ADR-320 §4) | `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR` |
+- Part of a paused session: Conversation (transcript, todos, companion directory)
+  - In the checkpoint?: yes, complete lines; Claude Code's file history not since the ADR-072 addendum of 2026-12-08
+  - Evidence: `agent_guest.contexts._transcript`, `complete_length`, `agent_runner.contexts.gitpart.HISTORY`
+- Part of a paused session: Workspace files, also never committed ones
+  - In the checkpoint?: yes: a walk of the file system, not of git - except the bundles of `github.bundle` (`bundles/<owner>/<name>/git.bundle`), which the runner leaves out (ADR-111 addendum 2026-12-08, point C)
+  - Evidence: `agent_guest.contexts._workspace` (`work/<path>`), regular files of the session user, directories, links inside; `agent_runner.contexts.gitpart.bundle_dir`
+- Part of a paused session: Repository state
+  - In the checkpoint?: yes as files: a checkout is a plain tree without `.git` (`github.checkout`, `files/import`); `.git` can never exist in a workspace (`policy.PROTECTED_DIRS`), commits and pushes are platform operations
+  - Evidence: `agent_runner.github.checkout`, `agent_guest.policy`
+- Part of a paused session: Large workspaces
+  - In the checkpoint?: only up to `AGENT_RUNNER_CONTEXT_WORKSPACE_MIB` (4096) and `files.MAX_ENTRIES` (100 000 entries - as likely to be reached by one large checkout): above that the workspace is left out (`workspace: omitted_too_large`)
+  - Evidence: `contexts._workspace`, `context.json`
+- Part of a paused session: Links leaving the workspace, devices, FIFOs, files of another owner, unreadable entries, protected names
+  - In the checkpoint?: left out and counted (`workspace_omitted` > 0, restore state `partial`)
+  - Evidence: `_ContextExport.skip`, `archive.Context.workspace_state`
+- Part of a paused session: Background processes of the session
+  - In the checkpoint?: no - but they do not survive a pause either: the guest stops the session's unit when it suspends the session
+  - Evidence: `agent_guest.sessions` (suspend)
+- Part of a paused session: The session's home outside the conversation's own files (caches, tools installed there, Claude Code's project memory or plans below `.claude`)
+  - In the checkpoint?: no - tool state; the new golden brings the tools.
+    The same holds for every restore on another VM since KOR-33
+  - Evidence: `agent_guest.contexts` (`TRANSCRIPT` members)
+- Part of a paused session: Work VMs (test, browser) of the session
+  - In the checkpoint?: not needed: separate Lima instances, not tied to the workgroup VM; the mirror is synchronised again by its manifest
+  - Evidence: `workvm.manager`, 13-work-vm.md
+- Part of a paused session: Child sessions (subagents)
+  - In the checkpoint?: no checkpoint; a child is never moved from the VM it runs on (since ADR-075 addendum 9 that is not necessarily its parent's: a new child is placed by the rules of every session)
+  - Evidence: `prompts.resume` (child sessions), ADR-088
+- Part of a paused session: Whether a checkpoint was complete
+  - In the checkpoint?: the log line `checkpoint_taken … workspace=… omitted=…`, not stored; a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current
+  - Evidence: `checkpoint.Checkpointer._checkpoint`, `store.drop_due`
+- Part of a paused session: The main orchestrator session (ADR-082)
+  - In the checkpoint?: never checkpointed and never suspended while it is the orchestrator (the hosted orchestrator's: paused for a move once its state is kept, ADR-320 §4)
+  - Evidence: `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR`
 
 The reason "unsaved files of paused sessions would be lost" no longer holds for main sessions whose newest checkpoint
 is complete; it still holds for an incomplete workspace (too large, partly left out), a checkpoint that is due,
 missing or dropped, for child sessions (they have their own workspace and no checkpoint) and for the orchestrator
-session (it never pauses). That is the rule below.
+session (it never pauses).
+That is the rule below.
 
 ## Decision
 
 ### 1. When a VM is ready to move
-A live workgroup VM whose `golden_version` is not the newest `ready` golden of the device is **outdated**. It is
+A live workgroup VM whose `golden_version` is not the newest `ready` golden of the device is **outdated**.
+It is
 **ready** when every session on it that is not `stopped` or `failed` is a main session in state `suspended` whose
 checkpoint is complete:
 
@@ -64,15 +90,28 @@ checkpoint is complete:
 
 Otherwise it is **held**, with one entry per cause (`holds`, at most 16, sessions in ID order):
 
-| `reason` | Who holds | Ends when |
-|---|---|---|
-| `session_active` | a session that is not paused (`session_id`), also the orchestrator session; since the addendum of 2026-12-04 also a paused session whose agent unit still runs in the VM (`session_id`), or - without `session_id` - a VM whose agent units cannot be read at the stop | it is paused, stopped or failed; its unit ended; the read answers or `MAX_UNREAD` passes went by |
-| `subagent` | a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088). Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place | its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached |
-| `checkpoint_due` | a paused session whose checkpoint is still due (`session_id`) | it is taken |
-| `checkpoint_missing` | a paused session without checkpoint or without its local object (`session_id`) | a checkpoint is taken |
-| `workspace_incomplete` | a paused session whose newest checkpoint left (part of) the workspace out (`session_id`) | a later complete checkpoint |
-| `capacity` | the device has no free slot for the new VM without stopping another workgroup's VM | a slot is free |
-| `switch_failed` | the last attempt could not make the new VM ready | the next attempt (5 min, doubling, at most 1 h) |
+- `reason`: `session_active`
+  - Who holds: a session that is not paused (`session_id`), also the orchestrator session; since the addendum of 2026-12-04 also a paused session whose agent unit still runs in the VM (`session_id`), or - without `session_id` - a VM whose agent units cannot be read at the stop
+  - Ends when: it is paused, stopped or failed; its unit ended; the read answers or `MAX_UNREAD` passes went by
+- `reason`: `subagent`
+  - Who holds: a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088).
+    Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place
+  - Ends when: its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached
+- `reason`: `checkpoint_due`
+  - Who holds: a paused session whose checkpoint is still due (`session_id`)
+  - Ends when: it is taken
+- `reason`: `checkpoint_missing`
+  - Who holds: a paused session without checkpoint or without its local object (`session_id`)
+  - Ends when: a checkpoint is taken
+- `reason`: `workspace_incomplete`
+  - Who holds: a paused session whose newest checkpoint left (part of) the workspace out (`session_id`)
+  - Ends when: a later complete checkpoint
+- `reason`: `capacity`
+  - Who holds: the device has no free slot for the new VM without stopping another workgroup's VM
+  - Ends when: a slot is free
+- `reason`: `switch_failed`
+  - Who holds: the last attempt could not make the new VM ready
+  - Ends when: the next attempt (5 min, doubling, at most 1 h)
 
 `since` of an entry is the time the runner first saw the cause (`runner.golden_switch_hold`, kept across restarts).
 A paused session whose checkpoint is due or missing - also one checkpointed before this migration (`checkpoint_state`
@@ -86,25 +125,32 @@ Under the workgroup's lock, so no session start chooses the VM meanwhile:
 1. judge again (section 1); a running VM is stopped first (`_stop`: the retire hooks take the final checkpoints), then
    judged again - a hold now leaves the VM stopped and as it is;
 2. the new VM: a pool VM of the newest golden, else a clone, assigned to the workgroup, its guest healthy
-   (`running`). Another workgroup's VM is never stopped for it (`capacity`);
+   (`running`).
+   Another workgroup's VM is never stopped for it (`capacity`);
 3. only then the old VM is deleted (`limactl delete`, row `deleted`, `vm_state` with `replaced_by`), and
-   `runner.golden_switch {old_vm_id, new_vm_id, golden_version, at}` is recorded. A failure in step 2 deletes nothing
+   `runner.golden_switch {old_vm_id, new_vm_id, golden_version, at}` is recorded.
+   A failure in step 2 deletes nothing
    (`switch_failed`).
 
-The sessions keep their `vm_id`. Their next prompt resumes them (05-runner.md section 6.3): the old VM is gone, so the
+The sessions keep their `vm_id`.
+Their next prompt resumes them (05-runner.md section 6.3): the old VM is gone, so the
 resume chooses a VM of the workgroup - normally the new one; in a workgroup with several VMs the running one with the
 most room, which may be another outdated VM that then moves in its turn - and restores the session there from its
-checkpoint (ADR-072 section 7). The restore note and the audit say so (section 4). A session that has no checkpoint
+checkpoint (ADR-072 section 7).
+The restore note and the audit say so (section 4).
+A session that has no checkpoint
 never gets here: its VM stays as it is.
 
 A prompt that arrives during a switch: the resume sets `resuming` without the workgroup lock, but the switch judges
 again under the lock from the session rows; a session that resumes before that judgement holds the VM, one that
-resumes after it waits for the lock and then restores on the new VM from the final checkpoint the switch took. The
+resumes after it waits for the lock and then restores on the new VM from the final checkpoint the switch took.
+The
 switch holds the workgroup's lock for the final checkpoints (at most 120 s) and the new VM (a pool VM in 0.1 s, a
 clone in about 6 s); a start of that workgroup waits meanwhile - accepted, it happens once per golden.
 
 The pass runs in task `vm-pool` after every refill (every 60 s and after every assignment) and after a desired state
-that asks for a switch (section 5; reconcile step `vm_switch`, order 85). The existing replacement at a start (05-runner.md section 3.3 level 3: a stopped
+that asks for a switch (section 5; reconcile step `vm_switch`, order 85).
+The existing replacement at a start (05-runner.md section 3.3 level 3: a stopped
 outdated VM with room) follows the same rule: it replaces a VM whose suspended sessions are all ready, and creates
 the new VM before it deletes the old one.
 
@@ -120,20 +166,24 @@ replaced_by: vm_id                  // on the `deleted` report of a switched VM
 The runner reports an outdated VM's status whenever it changes (`upgrade: null` once current) - only to a hub that
 knows the fields: the hub's desired state always names `vm_switch` (section 5), an older hub refuses unknown fields
 (`additionalProperties: false`), so a runner that has not seen `vm_switch` sends neither field (nor `moved` of
-section 4) and the switch itself still happens. The hub stores it
+section 4) and the switch itself still happens.
+The hub stores it
 (`hub.vm.upgrade`, `hub.vm.replaced_by`, migration `0035_golden_switch`) and shows it to `wg:read` in
-`GET /v1/workgroups/{wg}` (`devices[].vms[]` gain `golden_version` and `upgrade`). When a switched VM is reported
+`GET /v1/workgroups/{wg}` (`devices[].vms[]` gain `golden_version` and `upgrade`).
+When a switched VM is reported
 deleted, a workgroup default (`wg_placement.vm_id`) or task choice (`task.placement_vm_id`) naming it names the new VM
 - not needed for correctness (a deleted VM is ignored as a choice), but a member's choice stays a choice.
 The web shows on the workgroup screen per outdated VM "New version waits" with the holds ("Session … is working since
 …") or "moves when the sessions are paused", and the CLI `agent-platform wg vm-switch --wg W --vm V --preview`
-prints the same. Which of these applies (`upgrade.status`) and which sessions a switch by hand continues without the
+prints the same.
+Which of these applies (`upgrade.status`) and which sessions a switch by hand continues without the
 old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-58); the clients compute neither.
 
 ### 4. What the user notices
 The restore note of the moved session (`restored_line`, place `golden`): "This is your own earlier conversation of
 this task, continued from its checkpoint of … on the new version of the workgroup VM (it was updated while the session
-was paused); your files were carried over: your workspace was restored as it was." Without the work-VM sentence of
+was paused); your files were carried over: your workspace was restored as it was."
+Without the work-VM sentence of
 the other places: work VMs are separate and still there.
 The audit `session.context_restored` gains the optional `moved: "golden"`; the hub stores it on the session as
 `context_reason = golden_switch` and the task shows one line: "Continued on the new version of the workgroup VM -
@@ -142,30 +192,40 @@ files carried over."
 ### 5. By hand
 `POST /v1/workgroups/{wg}/vms/{vm}/switch` (body `{}`, browser or agent key; `wg:read` and `org:admin` of the
 workgroup's organization - the member with administration rights; `403 forbidden` without `org:admin`, `404
-not_found` when the VM is no live VM of the workgroup) asks the device to switch now. While the device reports the VM
+not_found` when the VM is no live VM of the workgroup) asks the device to switch now.
+While the device reports the VM
 outdated (`upgrade` set) it stores `switch_requested_at` (kept when already set) and `switch_requested_by` and sends
 the device the hint `reconcile`; for a current VM it stores nothing (no new error code: `requested: false`, E-26).
-Either way the write is audited (`vm.switch_requested {vm_id, device_id, requested}`). The answer is the preview `{vm_id, device_id, golden_version,
-requested, requested_at, upgrade}`: holds and the paused sessions that move along. The desired state names the
+Either way the write is audited (`vm.switch_requested {vm_id, device_id, requested}`).
+The answer is the preview `{vm_id, device_id, golden_version,
+requested, requested_at, upgrade}`: holds and the paused sessions that move along.
+The desired state names the
 requested VMs of the device (`vm_switch: [vm_id]`, new section, until the VM is current or deleted); the runner's
 reconcile step `vm_switch` wakes the pass, which takes requested VMs first and skips the backoff of an earlier failed
-attempt. The same rules apply - a request never moves a VM with a running session or without complete checkpoints
-(Abgrenzung of KOR-70); it only saves the wait. Command: `agent-platform wg vm-switch --wg W --vm V` (with
+attempt.
+The same rules apply - a request never moves a VM with a running session or without complete checkpoints
+(Abgrenzung of KOR-70); it only saves the wait.
+Command: `agent-platform wg vm-switch --wg W --vm V` (with
 `--preview`: only the status); button "Switch now" on the workgroup screen with the preview as confirmation.
 
 ### 6. What does not change
 No VM with a running session is ever switched; nothing is deleted before the new VM runs; no new protective check
-(E-25). Child sessions keep their VM. The hub learns no content (only IDs, reasons and times).
+(E-25).
+Child sessions keep their VM.
+The hub learns no content (only IDs, reasons and times).
 
 ## Remaining risks
 - A restore can still fail after the switch (e.g. a Claude Code of the new golden older than the transcript's, or a
-  damaged cache that the hub does not hold): the reported emergency path of ADR-072 section 7 applies. The rule above
+  damaged cache that the hub does not hold): the reported emergency path of ADR-072 section 7 applies.
+  The rule above
   excludes what is known beforehand (a failed restore of the same object, a dropped or incomplete checkpoint).
 - Child sessions hold their VM until their parent stops them or ends (ADR-088): a workgroup that keeps paused
-  subagents stays on its golden, visibly (`subagent`). Moving them needs checkpoints of child sessions with their own
+  subagents stays on its golden, visibly (`subagent`).
+  Moving them needs checkpoints of child sessions with their own
   cache rule (the cache keeps the newest object per task, a child's object would push out its parent's); left to a
   later package.
-- The orchestrator session never pauses: its VM stays while it is the orchestrator (`session_active`). Exception
+- The orchestrator session never pauses: its VM stays while it is the orchestrator (`session_active`).
+  Exception
   (2026-12-10, ADR-320 section 4): the hosted orchestrator's main session, which a suspend keeps, is paused once the
   device keeps its orchestrator state, and moves.
 
@@ -181,11 +241,14 @@ No VM with a running session is ever switched; nothing is deleted before the new
 
 ### Finding
 After release 34 three workgroup VMs had stood still on goldens of 2026-11-23 and 2026-11-24 since KOR-70, each held
-by `checkpoint_missing`. Every export for their sessions ended `checkpoint_dropped … export_refused error=not_found`.
+by `checkpoint_missing`.
+Every export for their sessions ended `checkpoint_dropped … export_refused error=not_found`.
 Checked in the code:
 
-- The route `POST /v1/sessions/{id}/context/export` came with KOR-33 (`69173353b`). The guest version 0.2.0 came with
-  `db40d8bc8`, which does not contain that commit: 0.2.0 exists with and without the route. A guest without the
+- The route `POST /v1/sessions/{id}/context/export` came with KOR-33 (`69173353b`).
+  The guest version 0.2.0 came with
+  `db40d8bc8`, which does not contain that commit: 0.2.0 exists with and without the route.
+  A guest without the
   route answers like for an unknown session: `http.server` turns an unknown path into `404` and the guest's
   `send_error` names it `not_found` (`agent_guest.routing`); the export route itself answers `not_found` for an
   unknown session.
@@ -200,71 +263,94 @@ Checked in the code:
   runner refuses its archive `context_incomplete`), but it held its VM like any other.
 - A moved session without any checkpoint (`prompts.resume` on another VM, `contexts.restore.amend`) takes the
   existing path of a session without checkpoint: `context_missing`, a fresh conversation told to read the task's
-  messages, audited `session.context_fallback`. That path works for these sessions unchanged.
+  messages, audited `session.context_fallback`.
+  That path works for these sessions unchanged.
 
 ### Decision
-1. **Nothing to save holds nothing.** A paused main session holds its VM only when it has *worked*: some prompt was
+1. **Nothing to save holds nothing.**
+   A paused main session holds its VM only when it has *worked*: some prompt was
    accepted for it on this device (`runner.prompt_delivery` in state `accepted`; `prompt_accepted` is what makes a
    session `working`, the guest accepts only prompts the runner registered, initial prompts included, and the rows are
    never deleted - after a store wipe `adopt_delivered` restores them -, so this holds for sessions from before this
-   addendum too). A request that ends because the guest refuses `state_conflict` or because the archive is
+   addendum too).
+   A request that ends because the guest refuses `state_conflict` or because the archive is
    `context_incomplete`, for a session that never had a checkpoint here (no archive hash and no cached object of it),
-   is stored as `checkpoint_state = 'nothing'` and holds nothing either while no new request is due. Such sessions
+   is stored as `checkpoint_state = 'nothing'` and holds nothing either while no new request is due.
+   Such sessions
    move with the VM (`sessions`); their next prompt starts them on the new VM by the existing rule for a session
    without checkpoint (`contexts.restore`: `context_missing`, a fresh conversation that reads the task's messages,
-   audited). A due checkpoint of a session that never worked keeps no stopped VM from being replaced (`vm_pending`).
-2. **Never savable is remembered.** An export refused `not_found` or `size_exceeded` ends the request
+   audited).
+   A due checkpoint of a session that never worked keeps no stopped VM from being replaced (`vm_pending`).
+2. **Never savable is remembered.**
+An export refused `not_found` or `size_exceeded` ends the request
    `checkpoint_state = 'impossible'` with the reason (`impossible_reason` `export_refused:<error>`), the number of
    accepted prompts at that moment (`impossible_turns`) and the VM (`impossible_vm_id`; migration
    `0037_checkpoint_impossible`); the judgement is `checkpoint_impossible` while the session is on that VM - after a
-   move its new guest may well export it, so there the mark no longer counts (independent review). Both refusals stay as long as the guest stays: `not_found` from the running guest of the
+   move its new guest may well export it, so there the mark no longer counts (independent review).
+   Both refusals stay as long as the guest stays: `not_found` from the running guest of the
    session's own VM means the guest does not know the session or has no export route (it keeps its sessions in its
-   state database), and a transcript over its limit only grows. *Why not the guest version:* 0.2.0 exists with and
-   without the route; a version rule would be wrong in one direction or the other. The guest's own answer for this
-   session is the evidence. *Not* impossible (design review): the guest's `unavailable` (a passing fault, now
+   state database), and a transcript over its limit only grows.
+   *Why not the guest version:* 0.2.0 exists with and
+   without the route; a version rule would be wrong in one direction or the other.
+   The guest's own answer for this
+   session is the evidence.
+   *Not* impossible (design review): the guest's `unavailable` (a passing fault, now
    postponed like an unreachable guest), attempts that ran out (unreachable guest, missing epoch key: passing causes),
    other refusals and refused archives - they stay `dropped` (`checkpoint_missing`); the bounded, persisted refreshes
-   of point 3 keep them from looping. This narrows the package's example "aufgebrauchte Versuche" on purpose: a
+   of point 3 keep them from looping.
+   This narrows the package's example "aufgebrauchte Versuche" on purpose: a
    passing fault must not freeze the last turn of a session that worked.
 3. **No loop.**
    - `mark_due`, `mark_periodic`, `mark_vm_due` (so `flush_vm`) and therefore `due_on_vm` leave out a session whose
      state is `impossible` while it has no more accepted prompts than `impossible_turns` and is still on that VM: once
      it works again or moved, its next pause makes it due again, and a successful checkpoint replaces `impossible`.
    - A VM with a `checkpoint_impossible` hold is neither started for fresh checkpoints nor stopped for a switch: a
-     fresh checkpoint cannot end that hold. Only a stopped VM whose holds are all `checkpoint_due`/`checkpoint_missing`
+     fresh checkpoint cannot end that hold.
+     Only a stopped VM whose holds are all `checkpoint_due`/`checkpoint_missing`
      is started for them.
    - The counters of the switch survive restarts: `runner.golden_switch_attempt (vm_id, kind refresh|failure, count,
      reason, next_at)` and the requests by hand taken over, `runner.golden_switch_request (vm_id, requested_at)`, so
      a desired state after a restart is no new request; a request without a time (a hub before this addendum) is
-     stored once and never new again while it is listed. A start without a free slot counts no attempt (it was not
+     stored once and never new again while it is listed.
+     A start without a free slot counts no attempt (it was not
      tried); the refresh attempts start again when a request is new or newer, or when the VM ran for its sessions
      (new work may have changed what is due).
-4. **The VM stays unless a member asks, and a request covers only what the member saw.** Without a request a VM held
+4. **The VM stays unless a member asks, and a request covers only what the member saw.**
+Without a request a VM held
    by `checkpoint_impossible` stays as it is (KOR-70 goal 2), and `_from_stopped` restarts it for a new session as
-   before (the package excludes changes to the choice of a VM). A request by hand (`vm_switch`, command and button)
+   before (the package excludes changes to the choice of a VM).
+   A request by hand (`vm_switch`, command and button)
    covers the `checkpoint_impossible` holds the device had *reported* to a hub of `vm_upgrade_version` 2 before the
    time of the request: the hub sends that time (`vm_switch_at`, the newest `POST .../switch`, which now sets
    `switch_requested_at` to its own time instead of keeping the first), the runner compares it with the time it
    first reported the hold to such a hub (`runner.golden_switch_hold.reported_at`, set only for the holds the status
-   listed). Such a hub gets up to 64 holds (`vm_upgrade.holds`, before 16 - the incident's VM had 30 such sessions),
-   those a request does not cover yet first, so a VM with even more converges with further requests. A session that
+   listed).
+   Such a hub gets up to 64 holds (`vm_upgrade.holds`, before 16 - the incident's VM had 30 such sessions),
+   those a request does not cover yet first, so a VM with even more converges with further requests.
+   A session that
    becomes impossible after the request (e.g. a new task that ran on the old guest meanwhile), or one never listed,
    holds the VM until a member asks again - the confirmation always named the sessions it moves (design and
-   independent review). The hub's and the device's clocks differ by the usual skew; a hold reported in the seconds
-   around a click may need one more request. All other
+   independent review).
+   The hub's and the device's clocks differ by the usual skew; a hold reported in the seconds
+   around a click may need one more request.
+   All other
    holds still apply: a working session or a child is never moved; due or missing checkpoints are refreshed first.
    The covered sessions continue without the state of the old VM: from the newest checkpoint the device has of them
    or of their task, else as a fresh conversation that reads the task's messages - the existing restore rules.
    A request covers nothing with a hub below `vm_upgrade_version` 2: such a hub cannot show the hold and its
    consequence before the member confirms.
-5. **Visible.** The hold reason `checkpoint_impossible` (`session_id`, `since`) carries the optional `checkpoint_at`:
+5. **Visible.**
+The hold reason `checkpoint_impossible` (`session_id`, `since`) carries the optional `checkpoint_at`:
    the time of the checkpoint the session would continue from (the newest cached one of the session, else of its
    task; absent: it starts fresh), answered by the contexts area through the new optional retire hook
-   `fallbacks(context, row, session_ids)`. Compatibility: the hub's desired state names `vm_upgrade_version: 2`
+   `fallbacks(context, row, session_ids)`.
+   Compatibility: the hub's desired state names `vm_upgrade_version: 2`
    (always); a runner sends the new reason and field only to such a hub and reports `checkpoint_missing` without
-   `checkpoint_at` to an older one, which refuses unknown values. The web shows the hold in German and English
+   `checkpoint_at` to an older one, which refuses unknown values.
+   The web shows the hold in German and English
    (what is missing, that the VM stays, what a switch means), and the confirmation of "Switch now" lists the sessions
-   that continue without the old VM's state, with their checkpoint time or "fresh". The CLI preview prints the same
+   that continue without the old VM's state, with their checkpoint time or "fresh".
+   The CLI preview prints the same
    status (`upgrade.holds[].checkpoint_at`).
 6. **Tests** (goal 4): units for the judgement with the new outcomes, the classification of export refusals, no
    renewed due state (`mark_due`, `mark_periodic`, `mark_vm_due`), the persisted counters across a new
@@ -291,54 +377,75 @@ Checked in the code:
 ## Addendum HOT-38 (2026-11-30): rolling guest update, minimum guest stand, clean-up
 
 ### Finding
-After release 37 the device ran VMs on three guest stands (goldens 0.2.0 of 2026-11-24, 0.7.0, 0.12.0). The VM on 0.2.0
+After release 37 the device ran VMs on three guest stands (goldens 0.2.0 of 2026-11-24, 0.7.0, 0.12.0).
+The VM on 0.2.0
 could not serve the new runner (`speaker_unsupported`, `server/discover` refused `method_not_found`, context export
 `not_found` with outcome `impossible`); the release's operational test got no answer from it within 240 s. Section 1
 moved a VM only when every main session on it was `suspended`, so an `idle` session - one that had just answered -
-kept its VM; a guest without the export route kept it until a member switched by hand. Goldens were removed only by
+kept its VM; a guest without the export route kept it until a member switched by hand.
+Goldens were removed only by
 `image retire`: 22 instances of six older stands stayed on disk.
 
 ### Decision
-1. **Idle sessions do not hold** (section 1). `idle` counts as not working, like `suspended`. Once nothing else keeps
+1. **Idle sessions do not hold** (section 1).
+   `idle` counts as not working, like `suspended`.
+   Once nothing else keeps
    an outdated VM, the switch pauses its idle main sessions (retire hook `pause`, `prompts/vm_retire.py`: the guest's
    `suspend`, as after `SESSION_IDLE_SECONDS`; never a session with an open prompt, the main orchestrator's session -
    except, since 2026-12-10, the hosted orchestrator's one the hub marks `orchestrator_kept` whose state the device
    keeps (ADR-320 section 4) - or a session a person's terminal is attached to, ADR-544),
    judges again, stops the VM with the final checkpoints of its main sessions and replaces it; the sessions continue
-   on the new VM at their next prompt. A session that cannot be paused holds the VM as `session_active` (unchanged
-   report); a working session is never touched and no session is ended. Child sessions hold as before.
+   on the new VM at their next prompt.
+   A session that cannot be paused holds the VM as `session_active` (unchanged
+   report); a working session is never touched and no session is ended.
+   Child sessions hold as before.
 2. **Minimum guest stand** (`vm.guest_stand`, `MIN_GUEST` 0.3.0 = `guest_features.CURRENT`, the oldest stand the
-   runner still adapts to; every guest from it has the export route). While the newest ready golden reaches it,
+   runner still adapts to; every guest from it has the export route).
+   While the newest ready golden reaches it,
    `ensure_vm` never starts or resumes a session on a VM below it (`vm.guest_unsupported`): the session gets a VM of a
    supported guest (running, stopped or new), or `capacity_exhausted` when the hub allows no further VM - it waits
-   visibly instead of hanging. A device whose golden is still below the minimum is unchanged.
-3. **Guests without the export: replace when the context is there** (extends HOT-24 point 4). On a VM below the
+   visibly instead of hanging.
+   A device whose golden is still below the minimum is unchanged.
+3. **Guests without the export: replace when the context is there** (extends HOT-24 point 4).
+On a VM below the
    minimum the switch covers `checkpoint_impossible` by itself when no session on the VM works (all paused, idle ones
    paused first, no child) and each such session has a checkpoint of itself or its task to continue from
-   (`fallbacks`); `vm.guest_outgrown` is logged. No export through another path: the guest's export route is the
+   (`fallbacks`); `vm.guest_outgrown` is logged.
+   No export through another path: the guest's export route is the
    only source of an archive the restore accepts (`archive.inspect`), a copy out of the VM would bypass the guest's
    export rules and could only be tested against old builds that cannot be rebuilt, and such a VM can no longer serve
-   any session. A session without any checkpoint still needs a request by hand.
+   any session.
+   A session without any checkpoint still needs a request by hand.
 4. **Clean-up** (`vm.golden_cleanup`, task `vm-pool`, at most every 10 min): a `retired` golden that no VM names is
-   removed (instance, then row and build record), except the previous golden (the newest other one). Nothing is
-   removed while a release runs (build lock taken, or a `building` row); the lock is only probed. A shared cache is
+   removed (instance, then row and build record), except the previous golden (the newest other one).
+   Nothing is
+   removed while a release runs (build lock taken, or a `building` row); the lock is only probed.
+   A shared cache is
    never deleted.
 5. **Figures**: `status` (`runner.status.golden`, `runner.status.goldens`) and `doctor` (`guest_stand`,
    `golden_disk`): VMs per golden and guest stand, supported or not, the role of each golden, disk space.
-6. **A missing instance is rebuilt, not probed in a loop.** When `limactl stop` finds the instance of a workgroup VM
+6. **A missing instance is rebuilt, not probed in a loop.**
+When `limactl stop` finds the instance of a workgroup VM
    gone (moved aside by hand, deleted outside the runner), the VM is no longer put back to `running`: its row is
    deleted at once (`vm.instance_missing`), and the pool task makes a fresh VM of the newest golden for the workgroup
    (`rebuild_pass`: pool or clone, never by stopping another workgroup's VM; recorded as the successor in
-   `runner.golden_switch`; `vm.rebuilt`, or `vm.rebuild_waiting` until a golden and a slot are there). The sessions
-   keep their `vm_id` and continue from their checkpoints on the new VM at their next prompt. Before, the health
+   `runner.golden_switch`; `vm.rebuilt`, or `vm.rebuild_waiting` until a golden and a slot are there).
+   The sessions
+   keep their `vm_id` and continue from their checkpoints on the new VM at their next prompt.
+   Before, the health
    probe restarted it, flushed nothing, failed `lima_instance_missing`, put it back and started over (48 lines in a
-   few minutes after release 37). A VM made for one task (ADR-112) is only deleted.
-7. **Replacing a VM by hand on the device.** `agent-runner vm replace VM_ID` stores a request
+   few minutes after release 37).
+   A VM made for one task (ADR-112) is only deleted.
+7. **Replacing a VM by hand on the device.**
+`agent-runner vm replace VM_ID` stores a request
    (`runner.vm_replace_request`, migration 0045; the answer names how many sessions work and how many move); the pool
    task carries it out with the steps of section 2 also for a VM on the newest golden (`GoldenSwitch.replace`): idle
-   sessions paused, final checkpoints at the stop, a fresh VM of the newest golden, then the old one deleted. The
-   request waits while a session works or another hold applies, and ends once the VM is gone. No `upgrade` status is
-   sent for a VM on the newest golden. While the request waits the VM is closed for new sessions like after
+   sessions paused, final checkpoints at the stop, a fresh VM of the newest golden, then the old one deleted.
+   The
+   request waits while a session works or another hold applies, and ends once the VM is gone.
+   No `upgrade` status is
+   sent for a VM on the newest golden.
+   While the request waits the VM is closed for new sessions like after
    `agent-runner vm cordon` (ADR-075 addendum 10), so the placement no longer keeps it busy.
 
 ### Consequences
@@ -353,14 +460,19 @@ kept its VM; a guest without the export route kept it until a member switched by
 
 ### Finding
 After the rollout of a new golden an operator asked to replace four workgroup VMs on three older goldens
-(`agent-runner vm replace`); another request was a day old. Five hours later none was carried out. The holds were
+(`agent-runner vm replace`); another request was a day old.
+Five hours later none was carried out.
+The holds were
 almost all `subagent`: child sessions `suspended` whose parent was `suspended` as well (two of them never prompted).
 One such VM was already `stopped` by the idle pass and waited on a single child; another had three children plus one
-idle main session. Section 1 and the `subagent` row above say why: a child has no checkpoint, so it never moves, and it
+idle main session.
+Section 1 and the `subagent` row above say why: a child has no checkpoint, so it never moves, and it
 ends only with its turn, `subagent.stop`, its parent's end, the task's close or the runtime setting
-(`golden_switch.py`, `SESSION_HOLDS`; 05-runner.md section 3.6). A suspended parent does none of these, and a suspended
+(`golden_switch.py`, `SESSION_HOLDS`; 05-runner.md section 3.6).
+A suspended parent does none of these, and a suspended
 child is resumed only by its parent's next instruction, so a resting task pinned its VM - and its old guest - for an
-unbounded time; the automatic switch and a request by hand alike. The idle main session's `session_active` hold is
+unbounded time; the automatic switch and a request by hand alike.
+The idle main session's `session_active` hold is
 only what the status shows before the pause (the preview never pauses): the pass pauses it only once nothing else keeps
 the VM (HOT-38 point 1), which the children prevented.
 
@@ -368,67 +480,90 @@ the VM (HOT-38 point 1), which the children prevented.
 1. **Checkpoints for children** (the way the remaining risks above name): export and restore of a child's transcript
    and workspace, a cache rule of its own (the cache keeps the newest object per task; a child's object would push out
    its parent's), a resume of a child on another VM (`_stays` keeps it on its own VM today, `stay=subagent`), and new
-   holds for its checkpoints. Keeps everything, but it is the largest change by far, touches the guest's export, the
-   cache and the placement, and a guest that cannot export (HOT-24) would still hold. *Changed by ADR-364 addendum 1:
+   holds for its checkpoints.
+   Keeps everything, but it is the largest change by far, touches the guest's export, the
+   cache and the placement, and a guest that cannot export (HOT-24) would still hold.
+   *Changed by ADR-364 addendum 1:
    the stay is named `stay=subagent_resume`, and the child resumes on its own VM only with room for itself
    (`Room.takes_resume`), else it waits (`vm_full`, `runner.alert vm_full_wait`).*
 2. **End a resting child of a resting parent when its VM moves**, the way its parent's end does: a mechanism that
-   exists (`Turns.parent_ended`, `sessions.stop.stop_session`). Chosen.
+   exists (`Turns.parent_ended`, `sessions.stop.stop_session`).
+   Chosen.
 3. **A bounded wait, then the same end**: adds a clock and a persisted start time per hold for no gain - a suspended
    child of a suspended parent cannot become active before its parent resumes, so waiting longer keeps nothing more.
 
 ### Decision
-1. **Resting child.** A child is *resting* when it is `suspended` and its parent is `suspended`, ending or ended
+1. **Resting child.**
+   A child is *resting* when it is `suspended` and its parent is `suspended`, ending or ended
    (`stopping`, `stopped`, `failed`: its end ends the child anyway - and a grandchild whose parent the same step ends
    still rests), or `idle` on the same VM (the switch pauses that parent first), and the subagents area does not keep
    it (new optional retire hook `rests`, `Turns.rests`): not while its lock is held or an instruction waits, nor while
    its parent waits for a prompt (the exception of the idle suspend, `queue.sessions_with_open_rows`) or for the
    continuation of a turn the platform interrupted - an open, `interrupted` credit pause (`billing.pause`) or model
    pause (`model.pauses`), or a continuation after a retryable model error that is still due (`runner.turn_retry`,
-   `model.retry`): such a parent rests in appearance but continues by itself, it works. The same holds for every
+   `model.retry`): such a parent rests in appearance but continues by itself, it works.
+   The same holds for every
    ancestor above the parent, which must be known, not kept for these reasons and `suspended`, ending or ended (since
    ADR-075 addendum 9 a child need not run on its parent's VM, so a grandchild here may have a suspended parent
-   elsewhere whose own parent works and may instruct it). `judge` reads the parent's
+   elsewhere whose own parent works and may instruct it).
+   `judge` reads the parent's
    state with the sessions of the VM (`records.sessions_on`) and asks the hook; `Verdict.resting` lists such children,
    so the switch acts on the same criteria as the end (below); their `subagent` hold is reported as before.
-2. **Ended last, only when it frees the VM.** A resting child does not count while the switch checks whether
+2. **Ended last, only when it frees the VM.**
+A resting child does not count while the switch checks whether
    anything else keeps the VM (`Verdict.blocking(releasing=True)`) - before the pause of idle sessions, before a
-   refresh of a stopped VM and after the stop of a running one. It is ended only as the last step, once the VM is
+   refresh of a stopped VM and after the stop of a running one.
+   It is ended only as the last step, once the VM is
    stopped and nothing else keeps it, through the new optional retire hook `release` (`subagents/vm_retire.py`,
-   `Turns.release`); the switch judges again and then makes the new VM. Nothing is ended while another hold remains
+   `Turns.release`); the switch judges again and then makes the new VM.
+   Nothing is ended while another hold remains
    or a step before can still leave the VM where it is (a refresh without a free slot, a hold found by the final
-   checkpoints of the stop). On a VM below the minimum guest stand a resting child no longer prevents `outgrown`
-   (HOT-38 point 3). What remains: making the new VM fails after the end (`capacity`, `switch_failed`): the children
+   checkpoints of the stop).
+   On a VM below the minimum guest stand a resting child no longer prevents `outgrown`
+   (HOT-38 point 3).
+   What remains: making the new VM fails after the end (`capacity`, `switch_failed`): the children
    stay ended and the VM moves at the next attempt (section 2's backoff), since nothing else kept it.
-3. **The end.** `Turns.release`, per child, takes the child's own lock unless it is held (an instruction is handed
+3. **The end.**
+`Turns.release`, per child, takes the child's own lock unless it is held (an instruction is handed
    over under it, and a resume under it waits for the workgroup's lock that the switch holds - never waited for) and
-   checks the same as `rests` again, and that the parent is `suspended`, ending or ended. Then `stop_session`, as
-   `subagent.stop` and a parent's end: on the stopped VM `stopped` at once, the VM is not started for it. Logged
+   checks the same as `rests` again, and that the parent is `suspended`, ending or ended.
+   Then `stop_session`, as
+   `subagent.stop` and a parent's end: on the stopped VM `stopped` at once, the VM is not started for it.
+   Logged
    `released child_session_id= parent_session_id= vm_id= stopped=` and `vm.golden_released {vm_id, children,
    resting}`.
 4. **What the parent sees** at its next prompt: a `subagent.finished` notice of its own for this end - the child was
    suspended only after its last turn ended and was handled and pinged, so the end gets a ping ID distinct from its
    turns' (`released_ping_id`; the settled end repeats the last turn's ID, which the guest drops as known);
    `get_subagent_result` answers `stopped` with the last turn's `final_text` and `instruction_id`;
-   `subagent.instruct` is refused `not_found` and `subagent.stop` answers `stopped`, as for any child that ended. Its
-   result and everything it pushed through the platform stay. Lost are the child's conversation and what only its
+   `subagent.instruct` is refused `not_found` and `subagent.stop` answers `stopped`, as for any child that ended.
+   Its
+   result and everything it pushed through the platform stay.
+   Lost are the child's conversation and what only its
    own workspace held - the same as at a parent's end, accepted there since ADR-088; a parent that needs the child
-   again requests a new one. No reason is added to the end: `get_subagent_result` and the session states carry none
+   again requests a new one.
+   No reason is added to the end: `get_subagent_result` and the session states carry none
    for any end of a child, and a new one would be a contract change for one case.
-5. **Holds that stay.** A child that works or is `idle` (its own idle time suspends it first, never while an
+5. **Holds that stay.**
+A child that works or is `idle` (its own idle time suspends it first, never while an
    instruction waits), one whose newest instruction has not ended or whose lock is held, and a child whose parent
    works, is idle on another VM, waits for a prompt or a platform continuation, or is unknown to the store hold the
    VM as before, and the switch neither pauses, starts nor stops the VM for them (section 2, step 1): the parent may
    instruct it any moment.
-6. **The bound.** The subagent holds of a resting task end in the next pass of task `vm-pool` (60 s) after its
-   sessions rest, nested children included. A child rests `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its last turn
-   ended; its parent the same time after its own turn (at once when it is idle on the VM that moves). The VM moves in
+6. **The bound.**
+The subagent holds of a resting task end in the next pass of task `vm-pool` (60 s) after its
+   sessions rest, nested children included.
+   A child rests `AGENT_RUNNER_SESSION_IDLE_SECONDS` after its last turn
+   ended; its parent the same time after its own turn (at once when it is idle on the VM that moves).
+   The VM moves in
    that pass unless another hold or step of section 1, HOT-24 and HOT-38 keeps it (checkpoints to refresh, at most
    `MAX_REFRESHES` starts; `workspace_incomplete` and `checkpoint_impossible` until a request by hand covers them;
    `capacity` and `switch_failed` with their backoff of 5 min to 1 h) - those keep it exactly as before this
-   addendum. A request by hand (`vm_switch`, `vm replace`) and the automatic switch use the same path
+   addendum.
+   A request by hand (`vm_switch`, `vm replace`) and the automatic switch use the same path
    (`GoldenSwitch._switch`).
-7. **A stopped VM.** With this the holds of a stopped VM are those of sessions that can still run on it - a child of a
+7. **A stopped VM.**
+With this the holds of a stopped VM are those of sessions that can still run on it - a child of a
    parent that works (it resumes on its own VM and restarts it, `stay=subagent`) - and the checkpoint holds of
    sections 1 and HOT-24; a resting child no longer keeps a stopped VM, and it is ended without starting the VM.
    *Changed by ADR-364 addendum 1: the stay is named `stay=subagent_resume`; the restarted VM takes the child only
@@ -448,32 +583,46 @@ the VM (HOT-38 point 1), which the children prevented.
 
 ### Finding
 After release 49 a device built golden 0.36.0; a workgroup VM on 0.33.0 was closed for new sessions and is now
-`stopped`. Three main sessions that worked on it ended between 09:09 and 09:17 UTC: at 09:13 UTC the runner found the VM
+`stopped`.
+Three main sessions that worked on it ended between 09:09 and 09:17 UTC: at 09:13 UTC the runner found the VM
 stopped while the store still showed them `working` and paused them (`device_restart`, 05-runner.md section 6.3);
 afterwards they failed `agent_exited` twice (the guest's report of the agents the stop had ended) and `sandbox_failed`
-once (a resume). With the store showing them `working`, section 1 holds the VM (`session_active`), and idle stop and
+once (a resume).
+With the store showing them `working`, section 1 holds the VM (`session_active`), and idle stop and
 LRU need no active session: the evidence points to a stop the runner found rather than one it made (an instance found
-not running by `reconcile`). Which step stopped the VM is open until the device's runner log of that morning is read
-(`vm.reconciled`, `vm.golden_switch*`, `vm.unhealthy_*`, `vm.idle_stopped`, `vm.lru_stop`). The restart of the
-sessions themselves is ADR-371's (its addendum of the same day). What step 1 of section 2 does not guard against today:
+not running by `reconcile`).
+Which step stopped the VM is open until the device's runner log of that morning is read
+(`vm.reconciled`, `vm.golden_switch*`, `vm.unhealthy_*`, `vm.idle_stopped`, `vm.lru_stop`).
+The restart of the
+sessions themselves is ADR-371's (its addendum of the same day).
+What step 1 of section 2 does not guard against today:
 it relies on the session store alone, which follows the guest's journal; an agent that still runs while the store shows
 its session paused would be ended by `limactl stop`.
 
 ### Decision
-1. **The last check (hardening).** `VmManager.stop_for_switch` takes a check (`still`) that runs after the final
-   checkpoints and right before `limactl stop`; the switch passes `GoldenSwitch._still_free`. It reads the agent units
-   that run in the VM past the session store (`VmManager.active_agents`, the read of the liveness check of HOT-51). A
+1. **The last check (hardening).**
+   `VmManager.stop_for_switch` takes a check (`still`) that runs after the final
+   checkpoints and right before `limactl stop`; the switch passes `GoldenSwitch._still_free`.
+   It reads the agent units
+   that run in the VM past the session store (`VmManager.active_agents`, the read of the liveness check of HOT-51).
+   A
    unit of a session on the VM that has not ended (`records.sessions_on`), or a VM that does not answer that read,
    keeps the VM **running**: the switch reports `waiting` with `session_active` (with the session ID when it is known),
    logs `vm.golden_stop_held {vm_id, reason: agent_running|agent_unknown, holds}`, and the next pass of task `vm-pool`
-   tries again. Idle sessions paused before stay paused (their next prompt resumes them); nothing is ended. The store
+   tries again.
+   Idle sessions paused before stay paused (their next prompt resumes them); nothing is ended.
+   The store
    itself is not judged again there: every start or resume on the VM waits for the workgroup lock the switch holds.
-   A VM without a live session is not read at all. A read that fails is counted per VM: after `MAX_UNREAD` (3) passes
+   A VM without a live session is not read at all.
+   A read that fails is counted per VM: after `MAX_UNREAD` (3) passes
    in a row the next pass stops the VM on the store's judgement alone (`vm.golden_stop_unread {vm_id, passes}`), so a
-   probe that keeps failing never pins a VM on its old golden, also not against a request by hand. A VM left running
+   probe that keeps failing never pins a VM on its old golden, also not against a request by hand.
+   A VM left running
    keeps its mark of an unhealthy restart (the health pass still stops it for good the next time).
-2. **Units of ended sessions hold nothing.** A unit can outlive its session (`vm_unreachable` fails sessions without
-   stopping their guest sessions; other stops are not waited for). Such a unit, or one of a session the store does not
+2. **Units of ended sessions hold nothing.**
+A unit can outlive its session (`vm_unreachable` fails sessions without
+   stopping their guest sessions; other stops are not waited for).
+   Such a unit, or one of a session the store does not
    know, is logged `vm.golden_stop_strays {vm_id, units}` and ends with the stop, so it never keeps a VM for ever.
 3. The same path serves the automatic switch, a request by hand (`vm_switch`) and `agent-runner vm replace`
    (HOT-38 point 7), so a VM closed by `vm cordon`/`vm replace` is never stopped under a running agent either.
@@ -490,14 +639,17 @@ its session paused would be ended by `limactl stop`.
 ## Addendum E-58 (2026-12-04): the hub serves the switch status and the sessions without state
 
 Owner's rule E-58 ([KONZEPT](../KONZEPT.md), 2026-12-04): "Kann nicht sein, dass irgendwas im Frontend berechnet
-wird, was ins Backend gehört." The web client derived from the reported `upgrade` whether a VM is switching, moves at
+wird, was ins Backend gehört."
+The web client derived from the reported `upgrade` whether a VM is switching, moves at
 the next pass or is held, and which sessions a switch by hand continues without the state of the old VM (HOT-24).
 
 - `GET /v1/workgroups/{wg}` (`devices[].vms[].upgrade`) and `POST /v1/workgroups/{wg}/vms/{vm}/switch` (`upgrade`)
   serve the reported status with `status` (`switching`; `moves`: waiting without holds; `held`) and
   `without_state: [{session_id, checkpoint_at|null}]` (the `checkpoint_impossible` holds that name a session),
   derived by `agent_hub.vmswitch.service.shown` at every read from the stored report (contract
-  `api/objects.json#/$defs/vm_upgrade_view`; the device's `vm_upgrade` of the outbox is unchanged). Nothing new is
+  `api/objects.json#/$defs/vm_upgrade_view`; the device's `vm_upgrade` of the outbox is unchanged).
+  Nothing new is
   stored, so reports stored before carry the fields as soon as they are read.
 - The web client shows these fields (an unknown `status` reads `held`, so a VM never reads as moving by itself); the
-  agent tool prints them with `wg vm-switch`. What a person sees does not change.
+  agent tool prints them with `wg vm-switch`.
+  What a person sees does not change.

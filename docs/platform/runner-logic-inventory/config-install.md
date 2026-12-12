@@ -107,7 +107,8 @@
 - kind: threshold, measure-decide, admit, local-state
 - decides: How much memory the host keeps, how busy the cores may be, and up to which load and free disk a running VM takes one more session.
 - inputs: `MEMORY_RESERVE_MIB` (empty: rule in the code), `CPU_LOAD_MAX_PERCENT` (empty: 1-2 cores free), `VM_LOAD_MAX_PERCENT` (85), `VM_DISK_FREE_MIN_MIB` (5120), and the device's own measurements.
-- hub knows today: The outcome (capacity, `capacity_low`, metrics); not the thresholds. Placement at the hub was not read in this group.
+- hub knows today: The outcome (capacity, `capacity_low`, metrics); not the thresholds.
+  Placement at the hub was not read in this group.
 - two devices differ: One device refuses or queues work another of the same hardware would take, so placement and waiting times differ and the hub cannot predict them.
 - verdict: moves
 - why: The hub should own the thresholds and send them (device record or desired state) and decide placement from the measurements the device reports; a last-line refusal when the hypervisor cannot start a VM stays on the device.
@@ -220,7 +221,10 @@
 
 ### MI-11  Credential settings and their access lists
 - where: `src/agent_runner/config.py` `load_config` (417-430, 458-478, 493-496), `_operator` (779), `_operator_github` (819), `_URL_DEFAULTS` (194), `_usd_micro` (760); listed in `doctor/checks.py` `CREDENTIAL_SETTINGS` (168)
-- names: `agent_runner.config:Config.openrouter_key_file`, `agent_runner.config:Config.openrouter_management_key_file`, `agent_runner.config:Config.dfx_key_max_headroom_micro_usd`, `agent_runner.config:Config.dfx_key_max_per_org`, `agent_runner.config:Config.dfx_key_max_keys`, `agent_runner.config:Config.dfx_key_max_usd_per_day`, `agent_runner.config:Config.operator_subscription_dir`, `agent_runner.config:Config.operator_subscription_orgs`, `agent_runner.config:Config.operator_github_token_file`, `agent_runner.config:Config.operator_github_users`, `agent_runner.config:Config.operator_github_org`, `agent_runner.config:Config.login_argv`, `agent_runner.config:Config.subscription_login_argv`, `agent_runner.config:Config.claude_token_url`, `agent_runner.config:Config.claude_oauth_client_id`, `agent_runner.config:Config.anthropic_usage_url`, `agent_runner.config:Config.github_client_id`, `agent_runner.config:Config.github_oauth_client_id`, `agent_runner.config:Config.github_app_slug`, `agent_runner.config:Config.github_api_url`, `agent_runner.config:Config.github_web_url`, `agent_runner.config:Config.model_upstream_anthropic`, `agent_runner.config:Config.model_upstream_openrouter`, `agent_runner.config:Config.mac_mdm_command`
+- names: `agent_runner.config:Config.openrouter_key_file`, `agent_runner.config:Config.openrouter_management_key_file`, `agent_runner.config:Config.dfx_key_max_headroom_micro_usd`, `agent_runner.config:Config.dfx_key_max_per_org`, `agent_runner.config:Config.dfx_key_max_keys`, `agent_runner.config:Config.dfx_key_max_usd_per_day`, `agent_runner.config:Config.operator_subscription_dir`,
+  `agent_runner.config:Config.operator_subscription_orgs`, `agent_runner.config:Config.operator_github_token_file`, `agent_runner.config:Config.operator_github_users`, `agent_runner.config:Config.operator_github_org`, `agent_runner.config:Config.login_argv`, `agent_runner.config:Config.subscription_login_argv`, `agent_runner.config:Config.claude_token_url`,
+  `agent_runner.config:Config.claude_oauth_client_id`, `agent_runner.config:Config.anthropic_usage_url`, `agent_runner.config:Config.github_client_id`, `agent_runner.config:Config.github_oauth_client_id`, `agent_runner.config:Config.github_app_slug`, `agent_runner.config:Config.github_api_url`, `agent_runner.config:Config.github_web_url`, `agent_runner.config:Config.model_upstream_anthropic`,
+  `agent_runner.config:Config.model_upstream_openrouter`, `agent_runner.config:Config.mac_mdm_command`
 - kind: choose, admit, threshold, local-state
 - decides: Which provider endpoints and credentials the device uses, which organizations and users may use the operator's subscriptions and GitHub token, and the spend caps of DFX keys (5 USD headroom, 50 per organization, 1000 keys, 500 USD per day).
 - inputs: The 24 `AGENT_RUNNER_*` variables behind the names above.
@@ -237,7 +241,8 @@
 - kind: admit, policy-check, local-state
 - decides: Which users may send the device request `mac.restore`.
 - inputs: `AGENT_RUNNER_MAC_OPERATORS`, a list of user IDs in the device's environment.
-- hub knows today: nothing; it routes the device request and audits it. (The platform role `operator` exists in the platform log and `profiling/requests.py` already uses it.)
+- hub knows today: nothing; it routes the device request and audits it.
+  (The platform role `operator` exists in the platform log and `profiling/requests.py` already uses it.)
 - two devices differ: A person may restore a box through one device and not through another; a person who left stays allowed until someone edits the file on the device.
 - verdict: moves
 - why: The right belongs to a role in the verified platform log (as `process.profile` does it), decided centrally; the device may still verify that role in the log (zero trust) but holds no list of its own.
@@ -266,7 +271,8 @@
 - hub knows today: The outcome (golden version and guest version are reported); it does not order a version (not verified in `src/agent_hub`).
 - two devices differ: Devices run different guests and tool versions for the same task until each rebuilt on its own schedule.
 - verdict: moves
-- why: The hub should name the image version (digest of the source) each device must run; the device builds it from its installed, signature-checked sources and reports. See MI-36.
+- why: The hub should name the image version (digest of the source) each device must run; the device builds it from its installed, signature-checked sources and reports.
+  See MI-36.
 - adr538: none
 - risk: medium
 
@@ -292,7 +298,9 @@
 - hub knows today: The outcome of a rejection and of a stop (audit `runner.inbound_rejected`, alert `log_fork`); not a held or skipped event (log lines only).
 - two devices differ: An event skipped for a missing key is consumed by one device and dropped by another; a stopped organization runs on other devices but not here until a person clears the marker (MI-41).
 - verdict: stays
-- why: This is the cryptographic check that protects the device from the hub (zero trust): only the device can verify signatures and rights against its own verified log before it acts. The held and skipped cases should be reported to the hub, not only logged. The pull period, page size and round bound are transport mechanics.
+- why: This is the cryptographic check that protects the device from the hub (zero trust): only the device can verify signatures and rights against its own verified log before it acts.
+  The held and skipped cases should be reported to the hub, not only logged.
+  The pull period, page size and round bound are transport mechanics.
 - adr538: P7 (the runner drops its organization and workgroup keys, so decryption and the key cases leave; the header and log checks stay)
 - risk: medium
 
@@ -318,7 +326,8 @@
 - hub knows today: The hub routes and audits the device request (who, kind, state); whether it checks the role as well was not read.
 - two devices differ: A device with an older copy of the platform log refuses a new operator for a short time; no lasting difference.
 - verdict: stays
-- why: A profile reads the memory layout of the device's own processes as root; the device checks the role in its verified log to protect itself from a hub that forwards a request it should not (zero trust). The limits come from the shared contract.
+- why: A profile reads the memory layout of the device's own processes as root; the device checks the role in its verified log to protect itself from a hub that forwards a request it should not (zero trust).
+  The limits come from the shared contract.
 - adr538: none
 - risk: low
 
@@ -331,7 +340,10 @@
 - hub knows today: nothing.
 - two devices differ: Mostly invisible; the one-hour outbox window bounds how long a subagent result can still be read locally, and the seven days bound a prepared merge.
 - verdict: stays
-- why: bounding its own disk is the device's job. The periods that limit a function are not in this item: the outbox hour is CT-28, the seven days of a merge preparation GB-03 (removed with P4), the 30 days of a git tree CT-24 (removed with P4). The prompt-event day limits no function: the delivery row stays and a later routing answers the final state. Reworded by Review 2.
+- why: bounding its own disk is the device's job.
+  The periods that limit a function are not in this item: the outbox hour is CT-28, the seven days of a merge preparation GB-03 (removed with P4), the 30 days of a git tree CT-24 (removed with P4).
+  The prompt-event day limits no function: the delivery row stays and a later routing answers the final state.
+  Reworded by Review 2.
 - adr538: none (P4 removes the merge preparation from the runner)
 - risk: low
 
@@ -341,10 +353,13 @@
 - kind: admit, policy-check
 - decides: Whether the device draws and signs orchestrator keys and passes the handover: only for a running main session on a platform device, in a private organization whose owner is its only active user, with a handover signed by the task owner's key from the verified log.
 - inputs: The hub's `orchestrators` item, the device's session and VM rows, the verified organization log, the device kind.
-- hub knows today: The outcome when a pairing is registered or not; a skip or refusal and its reason are log lines only (`orchestrator_skipped`, `handover_refused`). The hub lists the items and so decides first which session is a candidate.
+- hub knows today: The outcome when a pairing is registered or not; a skip or refusal and its reason are log lines only (`orchestrator_skipped`, `handover_refused`).
+  The hub lists the items and so decides first which session is a candidate.
 - two devices differ: A device with an older log copy skips a session another would accept; the user sees an orchestrator that never becomes ready without a reason at the hub.
 - verdict: stays
-- why: The device signs the key registration with its device key and hands a person's sealed handover into a VM; it must verify what it vouches for against its own verified log (zero trust, the module says "the hub is untrusted"). The reason of a skip should be reported to the hub. The rule `private_refusal` it reaches through `orchestrator/work.py` is RV-03 (moves, Review 2).
+- why: The device signs the key registration with its device key and hands a person's sealed handover into a VM; it must verify what it vouches for against its own verified log (zero trust, the module says "the hub is untrusted").
+  The reason of a skip should be reported to the hub.
+  The rule `private_refusal` it reaches through `orchestrator/work.py` is RV-03 (moves, Review 2).
 - adr538: P4 (the orchestrator's state moves) and P7 touch the area; the check itself is not moved
 - risk: medium
 
@@ -354,7 +369,8 @@
 - kind: policy-check, admit
 - decides: Which HTTP requests of a session with the profile `orchestrator` are forwarded to the hub at all (every GET, the agent routes, nine named writes); anything else is answered `refused` on the device.
 - inputs: The session's effective profile name, method and target of the request.
-- hub knows today: The hub decides the same thing too: `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (the module says a test holds both equal). A request refused on the device never reaches the hub, so the hub does not see it.
+- hub knows today: The hub decides the same thing too: `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (the module says a test holds both equal).
+  A request refused on the device never reaches the hub, so the hub does not see it.
 - two devices differ: After a release that adds a write, a device on the older version refuses what the hub allows; the same orchestrator works or not depending on its device.
 - verdict: removed
 - why: The hub judges every relayed request anyway; the device should forward the signed bytes unchanged and let the hub refuse.
@@ -383,7 +399,10 @@
 - hub knows today: nothing of a refusal (`relay_refused reason=busy` is a log line).
 - two devices differ: Only when the constants change between releases.
 - verdict: stays
-- why: these bound the device's memory and sockets while it carries bytes (transport mechanics). The 16 counts relays in flight for one session, each holding up to 2 MiB of body and 8 MiB of answer, with no time window: it is no rate limit; the hub rate-limits its own routes. The refusal `busy` should be reported to the hub as an event (reporting, not a decision). Reworded by Review 2.
+- why: these bound the device's memory and sockets while it carries bytes (transport mechanics).
+  The 16 counts relays in flight for one session, each holding up to 2 MiB of body and 8 MiB of answer, with no time window: it is no rate limit; the hub rate-limits its own routes.
+  The refusal `busy` should be reported to the hub as an event (reporting, not a decision).
+  Reworded by Review 2.
 - adr538: none
 - risk: low
 
@@ -396,7 +415,8 @@
 - hub knows today: The pairing and its revocation (it lists them); not that the device exempts the session from idle suspend and checkpoints.
 - two devices differ: The exemption follows the device's row, not the hub's pairing; a device without the row (after a move) suspends and checkpoints the session like any other.
 - verdict: moves
-- why: "Never suspend, never checkpoint" is a property of the session that the hub should send with it (it knows the pairing); the device carries it out. Ending the guest's orchestrator on the hub's `revoked` item is carrying out and stays.
+- why: "Never suspend, never checkpoint" is a property of the session that the hub should send with it (it knows the pairing); the device carries it out.
+  Ending the guest's orchestrator on the hub's `revoked` item is carrying out and stays.
 - adr538: P4 (the state leaves the runner; the suspend and checkpoint exemption is not named there)
 - risk: medium
 
@@ -406,10 +426,12 @@
 - kind: schedule, choose, local-state, fallback, policy-check
 - decides: Which step a mode's driver takes next and when (`next_at`), which operations it requests in the name of the person who chose the mode, which session of the task is "the main session" (the last live one), that a mode is held while its chooser no longer writes in the workgroup, and that an unreachable hub counts as "mode still on".
 - inputs: The stored section `task_modes`, `runner.mode_driver`, the hub's last reported driver state (takeover), the device's clock, the verified log (`acting.still_acting`).
-- hub knows today: The inputs and the outcome: it sends the modes and stores the driver state the device reports (`driver_state`, `src/agent_hub/db/migrations/0057_task_modes.sql`); it decides `chooser_left` itself (`src/agent_hub/modes/signals.py`). It does not run the steps.
+- hub knows today: The inputs and the outcome: it sends the modes and stores the driver state the device reports (`driver_state`, `src/agent_hub/db/migrations/0057_task_modes.sql`); it decides `chooser_left` itself (`src/agent_hub/modes/signals.py`).
+  It does not run the steps.
 - two devices differ: Two devices that both hold a live main session of the task (during a move) both step the driver and request operations twice; schedules follow each device's clock; a driver's logic changes device by device with a release.
 - verdict: moves
-- why: A driver is deterministic platform logic over state the hub already holds; the hub should run the step machine and send the device only "request this operation for this session" and "wake this session". The catalogue has only the test driver today; the risk becomes high once a driver with real effects exists.
+- why: A driver is deterministic platform logic over state the hub already holds; the hub should run the step machine and send the device only "request this operation for this session" and "wake this session".
+  The catalogue has only the test driver today; the risk becomes high once a driver with real effects exists.
 - adr538: none
 - risk: medium
 
@@ -445,7 +467,8 @@
 - kind: policy-check, admit
 - decides: Whether a session may switch a mode on: only when the quote (at least 3 characters, white space and case folded) is part of the newest accepted prompt of the acting person in this main session.
 - inputs: The decrypted prompt in the device's store, the operation's acting user, the session's depth.
-- hub knows today: The outcome (the operation is registered `rejected`); the hub cannot read the prompt. It decides the rest bindingly (mode offered, chooser has `wg:write`, needs).
+- hub knows today: The outcome (the operation is registered `rejected`); the hub cannot read the prompt.
+  It decides the rest bindingly (mode offered, chooser has `wg:write`, needs).
 - two devices differ: A prompt already pruned on one device (MI-19, one day) proves nothing there, so the same request is refused on one device and accepted on another.
 - verdict: moves
 - why: ADR-538 section 7 already places it: "the quote check of `task.mode` at the party that verifies the prompt".
@@ -493,7 +516,8 @@
 
 ### MI-32  Enforcement of the profile on operations, tools and reads
 - where: `src/agent_runner/profiles/check.py` `operation` (43), `tool` (61), `read_refusal` (84), `read_profile` (77); `src/agent_runner/profiles/model.py` `allows` (55), `within` (59), `tool_type` (65)
-- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`, `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
+- names: `agent_runner.profiles.check:operation`, `agent_runner.profiles.check:tool`, `agent_runner.profiles.check:read_refusal`, `agent_runner.profiles.check:read_profile`, `agent_runner.profiles.check:WORKGROUP_WIDE`, `agent_runner.profiles.model:allows`, `agent_runner.profiles.model:within`, `agent_runner.profiles.model:tool_type`, `agent_runner.profiles.model:TOOL_PREFIXES`,
+  `agent_runner.profiles.model:TOOL_NAMES`, `agent_runner.profiles.model:BROWSER_INPUT`, `agent_runner.profiles.model:RIGHTS`
 - kind: policy-check, admit
 - decides: Whether an operation type, a child's profile, a work VM or browser tool call, or a read beyond the session's reach is refused, including the mapping of tools to operation types and rights (the contract's `tools` map; since ADR-912 the browser tools that act in a page stand for the right `browser.input`, which the hub puts into the profile) and the list of workgroup-wide reads.
 - inputs: The effective profile (MI-31), the operation or tool name, its arguments.
@@ -506,14 +530,17 @@
 
 ### MI-33  Merge criteria and separation of duties judged from this device's operation rows
 - where: `src/agent_runner/reviews/criteria.py` `refusal` (59), `counted` (43), `active` (38), `approvals_of` (87); `src/agent_runner/reviews/store.py` `verdicts` (69), `committers` (64), `session_commits` (59); `src/agent_runner/reviews/op_prechecks.py` `verdict_check` (21), `report_check` (30); `src/agent_runner/reviews/executors.py` `verdict` (21); called from `github/merge.py` (183-250, 395)
-- names: `agent_runner.reviews.criteria:refusal`, `agent_runner.reviews.criteria:counted`, `agent_runner.reviews.criteria:active`, `agent_runner.reviews.criteria:approvals_of`, `agent_runner.reviews.store:verdicts`, `agent_runner.reviews.store:committers`, `agent_runner.reviews.store:session_commits`, `agent_runner.reviews.op_prechecks:verdict_check`, `agent_runner.reviews.op_prechecks:report_check`, `agent_runner.reviews.executors:verdict`
+- names: `agent_runner.reviews.criteria:refusal`, `agent_runner.reviews.criteria:counted`, `agent_runner.reviews.criteria:active`, `agent_runner.reviews.criteria:approvals_of`, `agent_runner.reviews.store:verdicts`, `agent_runner.reviews.store:committers`, `agent_runner.reviews.store:session_commits`, `agent_runner.reviews.op_prechecks:verdict_check`,
+  `agent_runner.reviews.op_prechecks:report_check`, `agent_runner.reviews.executors:verdict`
 - kind: policy-check, admit, local-state
 - decides: Whether a pull request may be merged (enough passed verdicts of the right profile on the head, none rejected, checks green, approvals), whether a session may give a verdict on a head it wrote, and whether a `security.report` names a known test run, all from `runner.operation` of this device ("found on this device").
 - inputs: The workgroup's merge criteria and `separate_duties` (a setting the device reads from its events), the device's own operation rows with their parameters and results, the profile name the device stamped into each verdict.
-- hub knows today: The operation rows without parameters and results (the module says "the hub cannot read" them); not the outcome of the criteria. `github.list_reviews` reads the same local rows.
+- hub knows today: The operation rows without parameters and results (the module says "the hub cannot read" them); not the outcome of the criteria.
+  `github.list_reviews` reads the same local rows.
 - two devices differ: A verdict given by a review session on another device does not count; a session that committed on another device is not seen as a committer, so separation of duties can be bypassed by where sessions run; a merge is refused on one device and allowed on another.
 - verdict: moves
-- why: One party must see all verdicts and commits of a pull request. `github.merge` moves to the central executor (P4); the criteria and the verdict records must be judged there (or at the hub from metadata: head, outcome, profile, session), not from one device's rows.
+- why: One party must see all verdicts and commits of a pull request.
+  `github.merge` moves to the central executor (P4); the criteria and the verdict records must be judged there (or at the hub from metadata: head, outcome, profile, session), not from one device's rows.
 - adr538: P4 for `github.merge` itself and P7 for the text of `review.verdict` and `security.report`; the criteria check is not named in either and needs its own step
 - risk: high
 
@@ -526,20 +553,25 @@
 - hub knows today: The golden and guest versions as reported; it does not choose the form.
 - two devices differ: A session on an older guest gets no `profile` field, so only the checks of MI-32 restrict it there.
 - verdict: stays
-- why: Only the device knows which guest its own VM runs at the moment of the call and must speak that guest's closed contract. The gates end when the minimum guest stand is raised.
+- why: Only the device knows which guest its own VM runs at the moment of the call and must speak that guest's closed contract.
+  The gates end when the minimum guest stand is raised.
 - adr538: P3 raises the minimum guest stand; P4 moves the rules
 - risk: low
 
 ### MI-35  When an own device updates itself, and when it rolls back
 - where: `src/agent_runner/install/update.py` `check` (237), `_feed` (217), `due` (75), `resume` (185), `wait_healthy` (174), `healthy` (160), `rollback` (132); `src/agent_runner/install/runnerctl.py` `status` (103); `src/agent_runner/install/state.py` `Maintenance` (45)
-- names: `agent_runner.install.update:check`, `agent_runner.install.update:_feed`, `agent_runner.install.update:due`, `agent_runner.install.update:resume`, `agent_runner.install.update:wait_healthy`, `agent_runner.install.update:CHECK_EVERY`, `agent_runner.install.update:GRACE`, `agent_runner.install.update:WINDOW`, `agent_runner.install.update:HEALTH_TIMEOUT_S`, `agent_runner.install.update:MAX_ATTEMPTS`, `agent_runner.install.runnerctl:BUSY_STATES`, `agent_runner.install.state:Maintenance`
+- names: `agent_runner.install.update:check`, `agent_runner.install.update:_feed`, `agent_runner.install.update:due`, `agent_runner.install.update:resume`, `agent_runner.install.update:wait_healthy`, `agent_runner.install.update:CHECK_EVERY`, `agent_runner.install.update:GRACE`, `agent_runner.install.update:WINDOW`, `agent_runner.install.update:HEALTH_TIMEOUT_S`,
+  `agent_runner.install.update:MAX_ATTEMPTS`, `agent_runner.install.runnerctl:BUSY_STATES`, `agent_runner.install.state:Maintenance`
 - kind: schedule, admit, threshold, retry-policy, local-state, measure-decide, fallback
 - decides: Which runner version the device runs and from when: it reads the feed hourly, installs between 02:00 and 05:00 local time or after 7 days, only while no session is busy, rolls back when no new hub connection appears within 10 minutes, and never tries a version again that failed twice.
 - inputs: The signed `latest.json` in the hub's download area, the device's local hour and clock, its own session states, `maintenance.json` (first seen, attempts, bad versions).
 - hub knows today: It serves the feed files an operator placed (`src/agent_hub/downloads/routes.py`); it does not order an update and does not know the device's `bad` list or pending update (whether it knows the running version was not verified).
-- two devices differ: Devices run different releases for up to a week and each in its own time zone; a device that marked a version bad stays behind for good without the hub knowing why. Every other decision of this inventory then differs by version.
+- two devices differ: Devices run different releases for up to a week and each in its own time zone; a device that marked a version bad stays behind for good without the hub knowing why.
+  Every other decision of this inventory then differs by version.
 - verdict: moves
-- why: The hub should order version and time per device (it knows the sessions and can drain the device first) and learn the result. Verifying the release signature, swapping the payload and the way back when the new daemon does not come up stay on the device. Own devices of an organization only.
+- why: The hub should order version and time per device (it knows the sessions and can drain the device first) and learn the result.
+  Verifying the release signature, swapping the payload and the way back when the new daemon does not come up stay on the device.
+  Own devices of an organization only.
 - adr538: none
 - risk: medium
 
@@ -549,10 +581,12 @@
 - kind: schedule, choose, measure-decide
 - decides: Every 15 minutes: build a golden when no ready one has the installed pins (an own device only once a session needed one), build a work image when the newest is not from the installed sources, load the network-boundary watcher again when it does not run, and remove the whole installation when the runner's status says the hub removed the device.
 - inputs: The installed payload's pins, `image list` and `workvm image list` of the runner, launchd's state, the runner's status (`removed`, `revoked`, `enrolled`, `kind`), the on-demand marker below the runner's home.
-- hub knows today: The outcome (golden and guest versions reported; the removal is the hub's own order). It does not order a build.
+- hub knows today: The outcome (golden and guest versions reported; the removal is the hub's own order).
+  It does not order a build.
 - two devices differ: Devices switch to a new guest at different times; an own device builds none until its first session.
 - verdict: moves
-- why: The hub should say which image version a device must have and when to build (with MI-14 and MI-35). The other parts of the maintenance run stay on the device: restarting its own firewall watcher is a safety interlock, removing the installation carries out the hub's removal, and pruning old payload versions is its own disk.
+- why: The hub should say which image version a device must have and when to build (with MI-14 and MI-35).
+  The other parts of the maintenance run stay on the device: restarting its own firewall watcher is a safety interlock, removing the installation carries out the hub's removal, and pruning old payload versions is its own disk.
 - adr538: none
 - risk: medium
 
@@ -565,7 +599,8 @@
 - hub knows today: nothing of the check; it sees the enrollment afterwards.
 - two devices differ: Only by the release of the installer used.
 - verdict: moves
-- why: The measurements are the device's; the thresholds are an admission rule the hub should apply at enrollment from the reported facts. The hard facts (no virtualization, wrong architecture) stay as a local refusal.
+- why: The measurements are the device's; the thresholds are an admission rule the hub should apply at enrollment from the reported facts.
+  The hard facts (no virtualization, wrong architecture) stay as a local refusal.
 - adr538: none
 - risk: low
 
@@ -604,7 +639,8 @@
 - hub knows today: nothing of the results.
 - two devices differ: A device that fails a check (clock skew, boundary watcher down, `hardware_only`) keeps receiving work, because nobody but the person at the terminal sees it.
 - verdict: stays
-- why: measuring and reporting the device's own state is the device's part; `MIN_LANDLOCK_ABI` and the credential lists are requirements of the release itself. The verdict thresholds for clock skew, queue age and guest stand were split off as RV-05 by Review 2. `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
+- why: measuring and reporting the device's own state is the device's part; `MIN_LANDLOCK_ABI` and the credential lists are requirements of the release itself.
+  The verdict thresholds for clock skew, queue age and guest stand were split off as RV-05 by Review 2. `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
 - adr538: P0 added `hardware_only`; P6 removes `login_cli` and lets `hardware_only` fail
 - risk: medium
 
@@ -617,35 +653,54 @@
 - hub knows today: The alert that set a marker (for example the audit `log_fork`, MI-16); not whether the marker is still set or was cleared.
 - two devices differ: One device serves an organization, another silently does not, and the hub keeps placing work there.
 - verdict: stays
-- why: The stop protects the device from a hub whose log forked (zero trust), so the hub must not be able to lift it. The state of the markers should be reported so the hub stops placing work on a stopped device.
+- why: The stop protects the device from a hub whose log forked (zero trust), so the hub must not be able to lift it.
+  The state of the markers should be reported so the hub stops placing work on a stopped device.
 - adr538: none
 - risk: medium
 
 ### MI-42  The daemon restarts itself
 - where: `src/agent_runner/selfcheck/check.py` `SelfCheck.look` (250), `SelfCheck.ask` (279), `SelfCheck._decide` (295), `SelfCheck._threads` (244), `probe` (175); `src/agent_runner/selfcheck/tasks.py` `watch` (119), `ask` (106), `_restart` (65); `src/agent_runner/metrics/tasks.py` `one_round` (132), `run` (162), `_paused` (186)
-- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`, `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`, `agent_runner.metrics.tasks:ROUND_LIMIT_S`, `agent_runner.metrics.tasks:CANCEL_GRACE_S`, `agent_runner.metrics.tasks:STALL_THRESHOLD`
+- names: `agent_runner.selfcheck.check:SelfCheck.look`, `agent_runner.selfcheck.check:SelfCheck._decide`, `agent_runner.selfcheck.check:PROBE_S`, `agent_runner.selfcheck.check:RESTART_AFTER_S`, `agent_runner.selfcheck.check:RESTART_MEMORY_BYTES`, `agent_runner.selfcheck.check:RESTARTS_PER_HOUR`, `agent_runner.selfcheck.check:RESTART_REASONS`, `agent_runner.selfcheck.check:OWN_SHARE`,
+  `agent_runner.selfcheck.check:CLEAR_ROUNDS`, `agent_runner.selfcheck.tasks:SAVE_TIMEOUT_S`, `agent_runner.metrics.tasks:ROUND_LIMIT_S`, `agent_runner.metrics.tasks:CANCEL_GRACE_S`, `agent_runner.metrics.tasks:STALL_THRESHOLD`
 - kind: measure-decide, threshold, local-state, retry-policy
 - decides: That the daemon ends itself for a restart when it cannot start a thread or open a file, or holds more than 4 GiB, for a minute, or when its sampling round hangs (not ended 10 s after its cancel at 60 s, or cut three times in a row; 2026-12-11); at most three times an hour.
 - inputs: Probes of the process itself every 15 s, its memory, the sampling round's own progress, the restart times in `runner.sync_state`.
 - hub knows today: nothing directly (a log alarm and a local metric); it sees the reconnect.
 - two devices differ: Nothing beyond the device; the restart interrupts what the daemon was carrying for a moment.
 - verdict: stays
-- why: A process that cannot start a thread or a subprocess cannot reliably ask the hub either; only it can notice and heal its own limits. This is a last-line interlock that should also report each restart and its reason to the hub after the new start.
+- why: A process that cannot start a thread or a subprocess cannot reliably ask the hub either; only it can notice and heal its own limits.
+  This is a last-line interlock that should also report each restart and its reason to the hub after the new start.
 - adr538: none
 - risk: low
 
 ## Notes
 
-- **Read scope.** Every `.py` file of the group was read completely. Use sites of the config settings outside the group (`vm/`, `workvm/`, `contexts/`, `mac/`, `admission.py`, `sessions/service.py`, `github/merge.py`) were only located by search, not read; the items name them so the groups that own those files can attach the decision logic. "hub knows today" was checked in `src/agent_hub` only for MI-17, MI-21, MI-25 and MI-35; elsewhere it rests on the runner's docstrings and is marked where unverified.
-- **Config is the root of most differences.** MI-01 to MI-09 and MI-12 need one common mechanism: a device settings section the hub sends (in `GET /v1/device/state` or per order) and the device applies, with `runner.env` reduced to MI-13. Implement that mechanism once; then each group of settings moves by deleting its `AGENT_RUNNER_*` name (refused with `config_invalid`, as ADR-538 section 6 does for the credential settings). Defaults in the code (`_INTEGERS`) are themselves decisions: after the move a missing value should be an error, not a default.
+- **Read scope.**
+  Every `.py` file of the group was read completely.
+  Use sites of the config settings outside the group (`vm/`, `workvm/`, `contexts/`, `mac/`, `admission.py`, `sessions/service.py`, `github/merge.py`) were only located by search, not read; the items name them so the groups that own those files can attach the decision logic. "hub knows today" was checked in `src/agent_hub` only for MI-17, MI-21, MI-25 and MI-35;
+  elsewhere it rests on the runner's docstrings and is marked where unverified.
+- **Config is the root of most differences.**
+  MI-01 to MI-09 and MI-12 need one common mechanism: a device settings section the hub sends (in `GET /v1/device/state` or per order) and the device applies, with `runner.env` reduced to MI-13.
+  Implement that mechanism once; then each group of settings moves by deleting its `AGENT_RUNNER_*` name (refused with `config_invalid`, as ADR-538 section 6 does for the credential settings).
+  Defaults in the code (`_INTEGERS`) are themselves decisions: after the move a missing value should be an error, not a default.
 - **`MAC_OPERATORS` (MI-12) and `MODEL_CATALOG` (MI-09) are missing from ADR-538 section 6.** Both are access or product policy in a device file and are neither refused by the strip nor reported by `hardware_only`.
 - **`GUEST_OPERATOR_ROOT` (MI-10)** is explicitly kept on the device by ADR-538 section 1. Moving its value to the hub contradicts no rule there (it concerns the VMs only) but needs a note in that ADR.
-- **Rights: MI-31, MI-32 and MI-33 belong together.** The profile name the device stamps into a verdict (`reviews/executors.py`) comes from MI-31, and the merge criteria compare it. MI-33 is the item with the largest functional gap today: verdicts and committers are counted per device, which is wrong as soon as review and development sessions run on different devices. Nothing in ADR-538 names the criteria check; it should move with `github.merge` (P4).
-- **Fail-open defaults.** MI-31 (no section means every right), MI-29 (stale modes keep running) and MI-30 (no rules after 0.5 s) are the places where a missing answer of the hub silently widens or changes behaviour. Each should become fail-closed or an explicit statement of the hub.
+- **Rights: MI-31, MI-32 and MI-33 belong together.**
+  The profile name the device stamps into a verdict (`reviews/executors.py`) comes from MI-31, and the merge criteria compare it.
+  MI-33 is the item with the largest functional gap today: verdicts and committers are counted per device, which is wrong as soon as review and development sessions run on different devices.
+  Nothing in ADR-538 names the criteria check; it should move with `github.merge` (P4).
+- **Fail-open defaults.**
+  MI-31 (no section means every right), MI-29 (stale modes keep running) and MI-30 (no rules after 0.5 s) are the places where a missing answer of the hub silently widens or changes behaviour.
+  Each should become fail-closed or an explicit statement of the hub.
 - **Hub code that already decides the same thing:** `src/agent_hub/agents/scope.py` `ORCHESTRATION_WRITES` (MI-21, the runner's copy can simply go); the hub's effective profile computation (MI-31, MI-32); the hub's signals `operation.finished` and `subagent.finished` (MI-17, the hub only has to write the ping row); `src/agent_hub/modes` holds the driver state and decides `chooser_left` (MI-25).
 - **Driver items MI-25, MI-26, MI-27, MI-29 should be implemented together**, and before a second driver is added to `DRIVERS`: today only the test driver exists, so the move is cheap.
-- **Orchestrator items:** MI-22 is planned by ADR-538 P4. MI-24 (never suspend, never checkpoint) depends on `orchestrator.store.session_ids`, which the idle-suspend and checkpoint code of other groups reads; whoever moves the idle timeouts (MI-03) must carry this exemption as a per-session property from the hub. MI-20 stays, but only its log-verified part; its outcome needs a report path.
-- **Items marked "stays" that still need a report to the hub:** MI-16 (held and skipped events), MI-20 (skip reason), MI-40 (doctor results), MI-41 (stop markers), MI-42 (self restarts). Without it the hub places work on a device that will not do it. One small "device condition" report covers all five.
-- **Update and images (MI-14, MI-35, MI-36) are one package:** the hub names the runner version and the image version per device and the time; the device verifies signatures, builds, swaps and rolls back. Until then version skew multiplies every other difference in this inventory.
+- **Orchestrator items:** MI-22 is planned by ADR-538 P4.
+  MI-24 (never suspend, never checkpoint) depends on `orchestrator.store.session_ids`, which the idle-suspend and checkpoint code of other groups reads; whoever moves the idle timeouts (MI-03) must carry this exemption as a per-session property from the hub.
+  MI-20 stays, but only its log-verified part; its outcome needs a report path.
+- **Items marked "stays" that still need a report to the hub:** MI-16 (held and skipped events), MI-20 (skip reason), MI-40 (doctor results), MI-41 (stop markers), MI-42 (self restarts).
+  Without it the hub places work on a device that will not do it.
+  One small "device condition" report covers all five.
+- **Update and images (MI-14, MI-35, MI-36) are one package:** the hub names the runner version and the image version per device and the time; the device verifies signatures, builds, swaps and rolls back.
+  Until then version skew multiplies every other difference in this inventory.
 - **Items with a mixed outcome under a one-word verdict:** MI-10 (`GUEST_OPERATOR_ROOT` moves; `LOGIN_AUTOMATION` and `LOGIN_SANDBOX` are removed with P6) and MI-36 (the image builds move; watcher repair, the ordered removal and version pruning stay).
 - **Unsure:** MI-19 (retention periods are in modules of other groups; pruning the device's own store stays, but periods that bound a function are policy) and MI-23 (16 parallel relays: memory bound or rate limit).

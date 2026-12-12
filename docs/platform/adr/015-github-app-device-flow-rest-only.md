@@ -14,8 +14,10 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 ## Decision
 - A **GitHub App** with repository permissions contents (read/write), pull requests (read/write), issues (read/write), metadata (read); **device flow enabled**; **user-to-server token expiration disabled** in the App settings (refresh would require the client secret on every device).
-- Connect = device request `github.connect` to an eligible device; the runner runs the device flow with the public client ID, relays `user_code`/`verification_uri` to the user, polls, stores the token as `github` credential under the user's CK. Disconnect = delete of the record's live row + cache purge + link to revoke the grant at GitHub (since rule [E-66](../KONZEPT.md#e-66): the live row goes, its metadata stays in `hub.row_history`, the sealed token is never kept).
-- Execution on the runner host via **REST and Git Data API only**: tarball download for checkout, blobs/trees/commits for commit, ref update (fast-forward) for push. No `git` binary, so no hooks/filters of untrusted repositories run.
+- Connect = device request `github.connect` to an eligible device; the runner runs the device flow with the public client ID, relays `user_code`/`verification_uri` to the user, polls, stores the token as `github` credential under the user's CK.
+  Disconnect = delete of the record's live row + cache purge + link to revoke the grant at GitHub (since rule [E-66](../KONZEPT.md#e-66): the live row goes, its metadata stays in `hub.row_history`, the sealed token is never kept).
+- Execution on the runner host via **REST and Git Data API only**: tarball download for checkout, blobs/trees/commits for commit, ref update (fast-forward) for push.
+  No `git` binary, so no hooks/filters of untrusted repositories run.
 - Released repositories = intersection of App installation selection and the workgroup `repositories` allow-list (an empty list restricts nothing: ADR-054); protected-branch patterns; PRs draft by default; formal rules in `03-api.md` §9.
 - Operations use the credential of the **task owner**.
 
@@ -25,9 +27,11 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - GitHub double must implement device flow, REST and Git Data API (`agent_doubles.github`).
 
 ## Addendum (2026-11-23)
-The device flow stays unchanged. By the owner's decision a second, equal way exists: an existing GitHub token (GitHub
+The device flow stays unchanged.
+By the owner's decision a second, equal way exists: an existing GitHub token (GitHub
 CLI login, personal access token) checked by the execution device and stored as the same credential
-([ADR-065](065-github-existing-token.md)); the "pasted PATs" alternative below is therefore no longer excluded. The
+([ADR-065](065-github-existing-token.md)); the "pasted PATs" alternative below is therefore no longer excluded.
+The
 App's repository permissions stay Contents, Pull requests and Issues "Read and write" and Metadata "Read-only".
 
 ## Addendum (2026-11-24, KOR-65)
@@ -39,11 +43,13 @@ second way and an access refusal is held with one next step ([ADR-077](077-githu
 "Operations use the credential of the task owner" is replaced by [ADR-078](078-github-identities.md): an operation
 acts with the GitHub identity chosen for it, its session or task, or the default of its workgroup or organization,
 else the own primary account of the human whose instruction it follows, else the operator's account – only among the
-identities that human may use. A user may connect several accounts; organizations may hold company accounts.
+identities that human may use.
+A user may connect several accounts; organizations may hold company accounts.
 
 ## Addendum (2026-12-04, ADR-552)
 `github.get_job_logs` and `github.rerun` read the logs of GitHub Actions jobs and re-run runs: the App's repository
-permissions add Actions "Read and write" (an App without it gets the access refusal of ADR-077 with its next step). The
+permissions add Actions "Read and write" (an App without it gets the access refusal of ADR-077 with its next step).
+The
 OAuth App's scope `repo` covers both.
 
 ## Alternatives considered

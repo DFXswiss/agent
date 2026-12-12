@@ -5,43 +5,57 @@ automation reads the branches) and [ADR-889](889-one-ci-start-rule.md) (the seri
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: `.github/workflows/auto-release-pr.yaml` checks out nothing: it fetches only the commit graph of the branches (`git fetch --filter=tree:0`, about one second instead of 16 to 23) and takes the ancestry script from the pushed commit. Each branch has its own concurrency group (`auto-release-pr-<ref>`), so a run of staging neither waits behind a run of develop nor is replaced by one. A run that finds the release pull request opened by the other branch's run in the same seconds passes. The wait for a GitHub-hosted runner stays.
+- Summary: `.github/workflows/auto-release-pr.yaml` checks out nothing: it fetches only the commit graph of the branches (`git fetch --filter=tree:0`, about one second instead of 16 to 23) and takes the ancestry script from the pushed commit.
+  Each branch has its own concurrency group (`auto-release-pr-<ref>`), so a run of staging neither waits behind a run of develop nor is replaced by one.
+  A run that finds the release pull request opened by the other branch's run in the same seconds passes.
+  The wait for a GitHub-hosted runner stays.
 
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
 The owner, 2026-12-11: after a merge into staging (or develop) the next release pull request must appear at once, not
-after minutes. Measured on the merge of #926 into staging (13:53:03 UTC): the run was created at 13:53:06, its job
+after minutes.
+Measured on the merge of #926 into staging (13:53:03 UTC): the run was created at 13:53:06, its job
 started at 13:54:28, the checkout took 17 s, the decision step 5 s, and #942 (staging -> main) was created at 13:54:50.
 The other runs of that day show the same parts: 3 s from the push to the run; a wait for a runner of 3 s on an idle
 pool and up to 631 s while the organization's shared pool was full; 16 to 23 s of checkout with the full history and
-all files in every run; 1 to 5 s for the decision. A run of develop that was in progress made a run of staging wait in
+all files in every run; 1 to 5 s for the decision.
+A run of develop that was in progress made a run of staging wait in
 the one group `auto-release-pr` (34 s, then a second wait for a runner), and every newer push to develop replaced a
 waiting run.
 
 ## Decision
 
-1. **No checkout.** The step runs `git init`, fetches `refs/heads/*` without trees and files (`--filter=tree:0`: the
+1. **No checkout.**
+   The step runs `git init`, fetches `refs/heads/*` without trees and files (`--filter=tree:0`: the
    commit graph is all that `scripts/release-ancestry.sh` and the commit count read) and writes the ancestry script of
    the pushed commit (`git show <sha>:scripts/release-ancestry.sh`, its tree and blob fetched on demand) to the
-   runner's temporary directory. The job uses no action.
-2. **One group per branch**: `auto-release-pr-${{ github.ref }}`, `cancel-in-progress: false`. A run in progress is
+   runner's temporary directory.
+   The job uses no action.
+2. **One group per branch**: `auto-release-pr-${{ github.ref }}`, `cancel-in-progress: false`.
+A run in progress is
    never cancelled; a newer run of the same branch replaces the one that waits there, and the newest run decides.
-3. **Parallel runs.** Every run still looks at both pairs, so the runs of develop and staging may open the same pair
-   at the same time. GitHub keeps one open pull request per pair and refuses the second `gh pr create`; the run then
-   looks again and passes when the pull request is open. Any other failure fails the run after the other pair.
+3. **Parallel runs.**
+Every run still looks at both pairs, so the runs of develop and staging may open the same pair
+   at the same time.
+   GitHub keeps one open pull request per pair and refuses the second `gh pr create`; the run then
+   looks again and passes when the pull request is open.
+   Any other failure fails the run after the other pair.
 
 ## Consequences
 
 - The job takes a few seconds once it has a runner; the time from a merge to the release pull request is the wait
   for a runner plus about five seconds.
 - The wait for a GitHub-hosted runner stays: GitHub Actions has no job priority, and a smaller label (`ubuntu-slim`)
-  draws from the same concurrency limit of the organization (20 jobs, ADR-817). Paid or larger runners are excluded
-  (ADR-817, option e). Opening the release
+  draws from the same concurrency limit of the organization (20 jobs, ADR-817).
+  Paid or larger runners are excluded
+  (ADR-817, option e).
+  Opening the release
   pull request from the platform on GitHub's push webhook would avoid that wait, but the release automation's author
   (`github-actions[bot]`, required by `platform-release-source.yml`) and the CI controller's polling without webhooks
   are decisions of their own; this ADR does not change them.
-- The fetch carries no credential: it works while the repository is public. A private repository would need the
+- The fetch carries no credential: it works while the repository is public.
+  A private repository would need the
   workflow token in the fetch.
 - Who may merge into `main` does not change (ADR-758).

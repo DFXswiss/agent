@@ -1,32 +1,184 @@
 # Contributing
 
-[REVIEW.md](REVIEW.md) is binding for every change and for every review of a change. Read it and this file at the base revision of the pull request. A pull request that changes either file does not replace that base text for the rest of its diff. The review does not change files.
+[REVIEW.md](REVIEW.md) is binding for every change and for every review of a change.
+Read it and this file at the base revision of the pull request.
+A pull request that changes either file does not replace that base text for the rest of its diff.
+The review does not change files.
 
-- **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device. Never build something that keeps it only on one device, only in one browser or only with one local agent. "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
-- **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else. It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it. Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host. Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well. Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1; the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
-- **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words: „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back. Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly. Only the physical necessities of ADR-820 §3 stay on the device. The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it; `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
-- **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen. Nichts anderes.“ A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them. Every device is identical and runs the same runner software, with the absolute minimum of logic: it carries out the hub's commands, writes everything to its own local database, and a background process synchronizes that database completely with the hub, so that a started task goes on while the hub is unreachable. The hub decides everything - how the capacity is used, what runs, which subscriptions and which accounts and services - and while it is unreachable the device only finishes what the hub already ordered. Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own. Never tie work to a device: sessions, tests, CI checks and image builds run on any of them. Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized? If not, the rule is broken. No task order, ADR, runbook or review grants an exception; only the owner changes the rule. What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it. All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)). Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception. This rule takes precedence over every older text that allows more.
-- **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner. Both are freely chosen for every VM, a CI run included, and the VM has exactly these values. Never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
-- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“ All data the hub receives that is informative or useful in any way is under a complete deletion ban. Never build anything that makes the hub delete such data. Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
-- **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): a rule of the owner for every page of the web client, in the owner's words: „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“ A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change. Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)). The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass. What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
+- **Everything is stored centrally** ([KONZEPT E-50](docs/platform/KONZEPT.md#e-50)): everything a session needs – passwords, tokens, keys, connected accounts, subscriptions, settings – is stored on agent.dfx.swiss and available on every device of the platform without a manual step per device.
+  Never build something that keeps it only on one device, only in one browser or only with one local agent.
+  "Centrally" means at the central executor of the platform, never on a runner device ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), next point).
+- **A runner device is only hardware** ([KONZEPT E-62](docs/platform/KONZEPT.md#e-62), [ADR-538](docs/platform/adr/538-a-runner-is-only-hardware.md)): a runner device provides Lima VMs to the platform and nothing else.
+  It authenticates as a device, takes orders, runs VMs from the golden, reports capacity, health and metrics and carries data between the platform and its VMs without being able to read or use it.
+  Never build anything that makes a runner device hold, store, open, renew, measure or log in a subscription or credential, run an operation with a credential, or need Claude Code or another login program on its host.
+  Such functions belong to the central executor of the platform, never to a runner device; this applies to devices that run today as well.
+  Scope and exceptions as in [REVIEW.md](REVIEW.md#a-runner-device-is-only-hardware-e-62) and ADR-538 §6: "runner device" means a runner device of the platform, by its role; the central executor's code is not a runner device; devices of an organization keep their functions until open decision D-538-1;
+  the former exception for the registry token of the CI controller is withdrawn ([E-78](docs/platform/KONZEPT.md#e-78)); fixes of the functions that still exist on runner devices until the strip are allowed.
+- **A device decides nothing** ([KONZEPT E-76](docs/platform/KONZEPT.md#e-76), [ADR-820](docs/platform/adr/820-a-device-decides-nothing.md)): a general rule of the owner, in the owner's words:
+  „Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der Hub ihnen vorgibt.“ The code that runs on a device - the runner (`src/agent_runner`, with the legacy modules it imports) and the guest agent (`src/agent_guest`) - measures and reports, executes what the hub sends and reports back.
+  Never build a choice, ranking, estimate, fallback, retry policy, admission by a rule of its own, schedule, election or policy threshold into it: the hub (or, for content the hub must not read, the central executor) decides and sends the result, and where the device cannot carry it out it fails visibly.
+  Only the physical necessities of ADR-820 §3 stay on the device.
+  The inventory [runner-logic-inventory.md](docs/platform/runner-logic-inventory.md) lists what still decides today and the work packages that move it;
+  `tests/platform/test_runner_decisions.py` and its allow-lists in `tests/platform/runner_decisions/` (one file per work package with its own `ceiling`) fail on every new name of the device that has the shape of a decision (a net, not a proof: the review finds the rest), and the allow-lists only shrink.
+- **Runner devices are plain, interchangeable VM hosts - no exception** ([KONZEPT E-78](docs/platform/KONZEPT.md#e-78)): a rule of the owner, in the owner's words: „Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
+  Nichts anderes.“ A runner device of the platform offers compute capacity: it starts the Lima VMs the hub orders and runs them.
+  Every device is identical and runs the same runner software, with the absolute minimum of logic: it carries out the hub's commands, writes everything to its own local database, and a background process synchronizes that database completely with the hub, so that a started task goes on while the hub is unreachable.
+  The hub decides everything - how the capacity is used, what runs, which subscriptions and which accounts and services - and while it is unreachable the device only finishes what the hub already ordered.
+  Never put anything else on a device, in code, in an installer, in a runbook or by hand, on one device or on all of them: no further service (the operator's general operation of a computer, the same on every device, is none, A25), no configuration that differs between devices, no credential, token or key of a service, no logic beyond that minimum, no role or identity of its own.
+  Never tie work to a device: sessions, tests, CI checks and image builds run on any of them.
+  Test: can the device be replaced at any time by an empty one with the same installation, losing no more than the VMs running on it and what is not yet synchronized?
+  If not, the rule is broken.
+  No task order, ADR, runbook or review grants an exception; only the owner changes the rule.
+  What contradicts it today (KONZEPT part D) is being removed and is no permission: never set it up on a device and never extend it.
+  All private keys and the whole key management lie centrally (those that open content at the central executor; the hub application stays blind), never on a runner device; the key a device signs in with is none of them as long as it only shows that it is a device of the platform, opens nothing and can be re-issued at any time without loss ([A25](docs/platform/KONZEPT.md#a-25)).
+  Devices of an organization keep only what A25 point 3 names, until D-538-1; enrolling one with those functions is no exception.
+  This rule takes precedence over every older text that allows more.
+- **A customer orders CPU cores and RAM, nothing else** ([KONZEPT E-79](docs/platform/KONZEPT.md#e-79)): a rule of the owner.
+  Both are freely chosen for every VM, a CI run included, and the VM has exactly these values.
+  Never offer a VM larger than fits on an M6 Mac mini with 32 GB of RAM - also the minimum hardware of a device -, and never let a customer choose the device or chip generation; who needs more takes several VMs.
+- **The hub does not delete** ([KONZEPT E-66](docs/platform/KONZEPT.md#e-66)): a general rule of the owner, in the owner's words: „der hub darf nicht löschen, das ist eine generelle regel! alle daten die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“ All data the hub receives that is informative or useful in any way is under a complete deletion ban.
+  Never build anything that makes the hub delete such data.
+  Where the hub deletes today, the place is an open deviation ([KONZEPT part D](docs/platform/KONZEPT.md#d-offen)) that waits for the owner's decision.
+- **Calm pages** ([KONZEPT E-70](docs/platform/KONZEPT.md#e-70), [ADR-796](docs/platform/adr/796-calm-pages.md)): a rule of the owner for every page of the web client, in the owner's words: „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich, übersichtlich, professionell dargestellt sind.
+  Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange Listen, in denen man scrollen muss, sind als Bug zu bewerten.“ A page opens with a compact overview; the full list is shown only on request, on a sub-page with its own address; nothing is removed, and function and content do not change.
+  Build pages from the building blocks in `web/src/ui/calm/` and keep the criteria C1–C14 ([06-web.md section 12.3c](docs/platform/spec/06-web.md#123c-calm-pages)).
+  The guard of the volume suite checks every route; its allow-list `web/e2e/volume/calm-allow.ts` only shrinks: never add an entry, and remove a route's entry in the change that makes the route pass.
+  What counts as a defect is in [REVIEW.md](REVIEW.md#calm-pages-e-70).
 - **Colours of the web client:** a colour class in `web/src` is a token of the theme or is listed as the same in both themes (`web/theme/tokens.ts`); the rule is [06-web.md section 12.3a](docs/platform/spec/06-web.md#123a-visual-design-dfx-work), and `web/tests/build/theme-tokens.test.ts` names it when it fails.
-- Branch from `develop`. Never push to `develop`, `staging` or `main`.
-- **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production. Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it. A two-key gate for all environments is planned (owner decision 2026-12-12). Production is released only after two SSH approvals from two different approver devices (owner decision of 2026-12-12, ADR-758 amendment): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open). A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens. Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
-- Push the branch to this repository or to a fork of it. GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
-- Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication"). A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
-- As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)). Stay draft until **Ready for review** (below). A human merges; only then is the pull request completed.
+- Branch from `develop`.
+  Never push to `develop`, `staging` or `main`.
+- **Three environments, each follows its branch** ([ADR-758](docs/platform/adr/758-three-environments-each-follows-its-branch.md)): `develop` → DEV, `staging` → STG, `main` → production.
+  Today a merge into `develop` or `staging` is the release of its environment; nothing and nobody starts a release after it.
+  A two-key gate for all environments is planned (owner decision 2026-12-12).
+  Production is released only after two SSH approvals from two different approver devices (owner decision of 2026-12-12, ADR-758 amendment): a merge into `main` is not the release of production, and no tool for the approvals exists yet (open).
+  A change reaches `staging` and `main` only through the release pull requests `develop` -> `staging` and `staging` -> `main`, which the release automation (`.github/workflows/auto-release-pr.yaml`) opens.
+  Never open a pull request into `staging` or `main` yourself - not on GitHub, not with `gh pr create`, not with an operation of the platform - and never merge into `main`: the owner does.
+- Push the branch to this repository or to a fork of it.
+  GitHub may hold the workflow runs of a pull request from a fork; the guard approves them as described in [docs/a38-guard.md](docs/a38-guard.md#how-fork-github-actions-are-meant-to-work).
+- Open the **draft** pull request before you write any code: the first step of a task that will change this repository is the branch, one signed initial commit (an empty commit is allowed), the push and the draft pull request ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md), "Draft publication").
+  A task that already holds written files without a draft opens it immediately, as the next rule says for a commit.
+- As soon as the first signed task commit exists, push and open a **draft** pull request immediately ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
+  Stay draft until **Ready for review** (below).
+  A human merges; only then is the pull request completed.
 - Sign commits with the GitHub identity that owns the commits.
-- Public repository: English for commits and comments. The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
+- Public repository: English for commits and comments.
+  The visible pull-request summary is an `EN:` block, optionally followed by a labeled `DE:` block.
 - Do not name private repositories, internal hostnames, or internal infrastructure.
 - Add or update tests in the same change.
-- The static script runs `pytest` on the exact clean signed final head before Ready for review. Model lanes never execute tests themselves. Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`). Full pytest is not a gate for the first draft publication.
+- **Markdown: one sentence per line** ([ADR-1040](docs/platform/adr/1040-one-sentence-per-line.md)).
+  Every Markdown prose line holds at most one sentence, and no line is longer than 400 characters.
+  A table holds short facts only (no cell over 120 characters or with more than one sentence); a table of prose is a list with one entry per row.
+  What a change adds to a statement is a new line or a new list entry, never a clause appended inside an existing sentence.
+  The required check `platform-pr-check` and `make platform-lint` run `scripts/check_markdown.py`, which names every finding as `file:line: rule`; `python3 scripts/reflow_markdown.py <file>` reflows a file, and `--resolve <file>` merges a conflicting file of an older branch sentence by sentence.
+- The static script runs `pytest` on the exact clean signed final head before Ready for review.
+  Model lanes never execute tests themselves.
+  Tests need PostgreSQL (`AGENT_TEST_PG` or a local `initdb`).
+  Full pytest is not a gate for the first draft publication.
 - Pytest (or any green local suite) is a **check**, not Ready for review and not completion.
-- **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)). Reviews run at once; they do not depend on the tests. **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the owner's rule, superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md); also for the platform checks `agent/<name>` of agent.dfx.swiss): (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check. Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the pull request through the API, check out no code of it and build or test nothing. Two limits hold for every claim of this rule. First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps the fail-closed first step. Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs. Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`, so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once. A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, or by an allowlisted platform App, that holds `<!-- A38-REVIEW:v1 -->`, the visible title `First review with <reviewer>` (or `Erster Review mit <reviewer>`) with any reviewer - the review session's model on the platform ([KONZEPT E-80](docs/platform/KONZEPT.md#e-80); older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run); (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`. On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either order works. Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again. Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins. Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head". There is no dispatch without inputs and no second try: any dispatch or read error fails the gate. GitHub compares expressions and concurrency group names without case. So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers). The guard's `head_branch` check compares without case as well (its job only reads the pull request). Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other. A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well; the guard's `workflow_run` branch takes a release head's run only when it ended `success`, so such a head costs only the seconds of the failing first steps and starts no guard job. A failed `pull_request` run of a real release pull request reaches the guard through its schedule instead. The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin; tests run the pinned script with a fake `gh` for its behaviour. The script holds no `${{` at all: every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name ever becomes code. The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case); such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below); (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; the deploy workflows keep their serialization. A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress. So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all. The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch. A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule, until `develop` is merged into it once. A heavy suite's canceller job also cancels on a push to develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`), because their push runs are the light checks themselves. On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`: each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match. Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`). For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the older head. No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could cancel that newer run instead. The light checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs them and cancels the older push run, with or without a merge conflict. A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it; the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files. The gate dispatches nothing for such a branch. A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped): in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing. Such markers must not be used on a branch of this repository. The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment. How it works here: the light workflows `platform-static` (lint, format, types; its paths) and the required `platform-pr-check` have no pull request trigger for ordinary pull requests; the gate `ci after review 1` runs on the comment, checks it against the current head through the API, runs no code of the pull request and dispatches them for exactly that head (ADR-902, section 1). A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets. A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other. `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts; gated or skipped, the required job would report success and let such a pull request pass into STG or production. Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build. A branch created before this rule carries the old workflow files until it takes `develop`. The `pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of `develop`. That merge commit can still hold the old workflow files for a while after this rule reached `develop`, so an event of such a pull request into `develop` can start the old workflows on a runner, without the gate, until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in). Once the merge commit carries `develop`'s new files, an event of such a pull request starts none of them, and its pull request starts no run of the required check `check` until the branch takes `develop` and gets a Review 1 comment for the new head. Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head counts. The cancellers of its close run as well, from the merge commit, once it carries the new files. Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with the notice "take develop once, then Review 1 for the new head". Remedy: take `develop` in once - merge it into the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head check. The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters, whose reviews the guard counts by user ID; both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change. The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form. Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment whose `user.type` is not `Bot`; before it dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it logs a notice and stops; the guard counts reviews by user ID itself. A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, and the association of a comment whose `user.type` is `Bot` therefore never counts. Such a comment counts only when its login is on the explicit allowlist `dfx-agent[bot]`, the App that opens the platform's pull requests and posts their Review 1 comments (the platform App's only current login: a login on the allowlist that no account holds could later be registered by anyone), and the gate skips the permission check for it, since the App is no collaborator; any other bot is refused. The CI controller uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment. A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race. A pull request becomes ready on the light checks alone. `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow. Never set a label to start a heavy suite; start one by hand only when a person asks for it.
-- **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects. A heavy suite that did not run is no missing check: it runs only by hand.
-- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)): where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`), only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect). A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4. An agent never merges and never switches auto-merge on; it may switch it off.
-- **A test or a review you started yourself runs to the end.** This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head. Only the agent that started it, or a person, may decide to stop it.
-- **A moved target branch is never a reason to wait.** `develop` moves all the time. A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished. Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it. "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
-- **Migrations** (`.agent/migrations.json` names the series; [ADR-386](docs/platform/adr/386-migration-numbers-of-parallel-pull-requests.md), [ADR-504](docs/platform/adr/504-migration-ids-instead-of-numbers.md)). A migration on `develop` is never edited, renamed or removed; a change is a new migration. Refer to a migration everywhere by its full stem. A numbered series takes the next free number `NNNN_<name>.sql`. A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`. The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations. A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
+- **Pull request CI on GitHub** ([ADR-823](docs/platform/adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md); [ADR-854](docs/platform/adr/854-only-lean-checks-run-automatically.md); [ADR-863](docs/platform/adr/863-heavy-suites-only-by-manual-start.md)).
+  Reviews run at once; they do not depend on the tests.
+  **CI start rule: no CI before Review 1** ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the owner's rule, superseding the start parts of [ADR-889](docs/platform/adr/889-one-ci-start-rule.md);
+  also for the platform checks `agent/<name>` of agent.dfx.swiss): (1) on a pull request no run that takes a runner starts before a Review 1 comment for its current head exists - no light check, no signal (`a38 pr event`), no guard job, no review bot, no platform check.
+  Apart from the release pull requests, the only runs before Review 1 are the jobs of the gate and of the guard for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`): they are part of the review process, read the comment and the pull request through the API, check out no code of it and build or test nothing.
+  Two limits hold for every claim of this rule.
+  First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
+  so the race costs only seconds of a runner while that tip keeps the fail-closed first step.
+  Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs.
+  Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
+  so an event of a pull request from a branch created before this rule can start the old workflows on a runner before any review until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in); remedy: take `develop` into such a branch once.
+  A Review 1 comment for the head is an issue comment on the pull request by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) and whose write access the gate checks through the permission API, or by an allowlisted platform App, that holds `<!-- A38-REVIEW:v1 -->`,
+  the visible title `First review with <reviewer>` (or `Erster Review mit <reviewer>`) with any reviewer - the review session's model on the platform ([KONZEPT E-80](docs/platform/KONZEPT.md#e-80);
+  older comments name `Review session <ID>`), the reviewer's name in a local review run, every first-run comment the A38 guard counts and in its JSON `"head"` equal to the pull request's current head and `"defects":0` (the platform uses the A38 guard's stricter count of the author's first run);
+  (2) the label `ci` does not lift that gate, and a new commit voids it until a Review 1 comment names the new head; (3) then only the light checks start automatically, a draft only with the label `ci`.
+  On a draft, a person sets the label `ci` first, then the Review 1 comment is posted.
+  If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again.
+  The CI controller polls, so for the checks of `.agent/ci.json` either order works.
+  Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed.
+  So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again.
+  Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its run is in the group a newer commit's canceller joins.
+  Any other file - one without inputs (a branch created before this rule carries the old light workflows, which would run without head check, and no newer commit of that branch cancels them), one without `workflow_dispatch`, or a missing one - is skipped with the notice "take develop once, then Review 1 for the new head".
+  There is no dispatch without inputs and no second try: any dispatch or read error fails the gate.
+  GitHub compares expressions and concurrency group names without case.
+  So the light jobs' first step runs for every event they run for and compares in bash, with case, before the checkout: a `push` run passes only for `develop`, `staging` or `main`, a dispatch only for the head the gate checked; no other event is a trigger (an added one would skip the job, so the tests pin the triggers).
+  The guard's `head_branch` check compares without case as well (its job only reads the pull request).
+  Branch names must therefore not be a case variant of `develop`, `staging` or `main` (such as `Develop`), and no two branches may differ only in case (such as `fix/A` and `fix/a`): their runs would share concurrency groups and cancel each other.
+  A pull request from a case variant of a release branch of this repository (such as `Develop` into `staging`) passes the job condition of `a38 pr event`, which GitHub compares without case, but its first step compares in bash, with case, and fails before anything else, and `release source branch` fails it in its first step as well;
+  the guard's `workflow_run` branch takes a release head's run only when it ended `success`, so such a head costs only the seconds of the failing first steps and starts no guard job.
+  A failed `pull_request` run of a real release pull request reaches the guard through its schedule instead.
+  The gate's step is pinned exactly: its name, shell and env by equality and its whole script by the SHA-256 of its exact text in `tests/platform/test_ci_start_rule.py`, so no line of it - its light-workflow list, its one dispatch, its checks of the review, the draft, the state and the head - changes without the owner's review and a new pin;
+  tests run the pinned script with a fake `gh` for its behaviour.
+  The script holds no `${{` at all: every value of the event reaches it through the step's `env`, so no text of a comment, a title or a branch name ever becomes code.
+  The gate dispatches nothing for a pull request whose head is a long-lived branch (`develop`, `staging` or `main`, compared without case);
+  such a back-merge pull request gets a notice and nothing, since its dispatch would run on that branch's ref, join the group of its push runs and outlive the pull request's close. (4) heavy suites never start automatically, only by hand (see "Heavy test suites (manual start only)" below);
+  (5) a newer commit cancels everything of the older one at once (the canceller `ci-cancel.yml`, one run per push whose jobs only call a skipped job and take no runner, ADR-957), and closing a pull request ends its runs the same way; the deploy workflows keep their serialization.
+  A concurrency group holds one running and one pending run: a newly queued run of the group replaces the pending one, and `cancel-in-progress: false` protects only the run in progress.
+  So in the groups with `cancel-in-progress: false` (the guard, `auto-release-pr`) a run in progress is never cancelled, a newer run replaces a waiting one of the same group, and the newest run decides; the deploy workflows (`agent-core-dev`, `agent-core-prd`) keep their serialization as it is, which today is no concurrency group at all.
+  The canceller of a close keys a pull request whose head is `develop`, `staging` or `main` or a fork's branch by its own `refs/pull/<n>/merge`, built from its number, also when it was merged and `github.ref` is its base branch, so it never cancels the push runs of a long-lived branch.
+  A newer commit or the close of a pull request cancels nothing in four cases, each stated below: the close of a pull request that GitHub reports as conflicting, a newer commit that leaves a release pull request with a merge conflict, a commit with a skip instruction (`[skip ci]` and the like, or the trailer `skip-checks: true`), and a newer commit pushed to a branch created before this rule,
+  until `develop` is merged into it once.
+  A heavy suite's canceller job also cancels on a push to develop, staging or main, so a suite a person started by hand there ends with the next commit of that branch; a light workflow's canceller job leaves these three branches alone (a group of its own, `<name>-none-<run id>`), because their push runs are the light checks themselves.
+  On a release pull request no canceller fires for a newer commit, so every workflow that runs for it has no `paths` or `paths-ignore` filter on its `pull_request` trigger and runs on `synchronize`:
+  each newer commit that leaves the pull request without a merge conflict starts a newer run in the same group, which cancels the older run at once, also when the newer commit drops every change such a filter would match.
+  Closing a pull request that GitHub reports as conflicting cancels nothing: GitHub starts no `pull_request` run for a pull request with a merge conflict, the close included, so no canceller runs and the runs of its last head go on until they end or a person cancels them (`gh run cancel <run id>`).
+  For the same reason a newer commit of `develop` or `staging` that leaves a release pull request with a merge conflict starts no `pull_request` run: no newer run joins the groups of `a38 pr event` and `release source branch`, the older run goes on to its end, and its check runs stay on the older head.
+  No workflow closes this gap: a canceller on the push of `develop` or `staging` would race the new `pull_request` run of a release pull request without a conflict and could cancel that newer run instead.
+  The light checks of a release pull request are the push runs of its head's commit (ADR-957): the push of the newer commit runs them and cancels the older push run, with or without a merge conflict.
+  A branch created before this rule carries no cancellers until `develop` is merged into it once, so until then a newer commit pushed to it cancels no run a person started by hand on it;
+  the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
+  The gate dispatches nothing for such a branch.
+  A commit message with `[skip ci]`, `[ci skip]`, `[no ci]`, `[skip actions]` or `[actions skip]`, or with the trailer `skip-checks: true` or `skip-checks:true`, starts no `push` and no `pull_request` workflow for that commit (a dispatch and the gate are not skipped):
+  in a push it skips that push's cancellers, so the runs of the older commit go on, and in the head commit of a pull request it also skips the pull request's `pull_request` runs, the canceller of its close included, so closing such a pull request cancels nothing.
+  Such markers must not be used on a branch of this repository.
+  The only exception to the Review 1 hold: the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from this repository's own branch) get no review comments by this repository's rule and keep their light checks without a Review 1 comment.
+  How it works here: the light workflows `platform-static` (lint, format, types; its paths) and the required `platform-pr-check` have no pull request trigger for ordinary pull requests; the gate `ci after review 1` runs on the comment, checks it against the current head through the API, runs no code of the pull request and dispatches them for exactly that head (ADR-902, section 1).
+  A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
+  A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
+  `release source branch` (`platform-release-source.yml`) is a narrow fail-closed exception for the owner to confirm: it runs on every pull request into `staging` or `main`, which no ordinary pull request targets, and fails a pull request that is not the bot-opened release pull request in its first step, which reads only event facts;
+  gated or skipped, the required job would report success and let such a pull request pass into STG or production.
+  Removing its runner would need a commit status posted by a schedule sweep instead, which this change does not build.
+  A branch created before this rule carries the old workflow files until it takes `develop`.
+  The `pull_request` runs of its pull request (without a merge conflict; with one, GitHub starts no `pull_request` run at all) use the workflow files of the merge commit GitHub computed for the pull request, not those of the tip of `develop`.
+  That merge commit can still hold the old workflow files for a while after this rule reached `develop`, so an event of such a pull request into `develop` can start the old workflows on a runner, without the gate, until GitHub recomputes the merge commit (a new push to the branch, or `develop` taken in).
+  Once the merge commit carries `develop`'s new files, an event of such a pull request starts none of them, and its pull request starts no run of the required check `check` until the branch takes `develop` and gets a Review 1 comment for the new head.
+  Check runs belong to the commit, not to the pull request: only a run dispatched by the gate or started by a person for that head counts.
+  The cancellers of its close run as well, from the merge commit, once it carries the new files.
+  Only a push to such a branch fires no canceller, since a push runs the workflow files of the pushed commit, which has none, and the gate skips the branch's old light workflows, which declare no input `head`, with the notice "take develop once, then Review 1 for the new head".
+  Remedy: take `develop` in once - merge it into the branch - so its next head and the merge commit GitHub computes for it follow this rule, and post a Review 1 comment for that head; nobody dispatches the branch's old light workflows by hand, which run without the head check.
+  The gate's job runs only for a Review 1 comment of an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`), whose write access the gate then checks, or of an allowlisted platform App, and the guard's job for A38 review and local-report comments (`<!-- A38-REVIEW:v1 -->`, `<!-- DFX-LOCAL-CI:v1 -->`) of the same posters,
+  whose reviews the guard counts by user ID; both are part of the review process - they read the comment and the pull request through the API, check out no code of it and build or test nothing - and are no CI of the change.
+  The JSON of a Review 1 comment must be compact, as the review tools write it (`"defects":0`, no space): a spaced form (`"defects": 0`) does not start the gate, whose job condition looks for the compact text, while the CI controller, which uses the guard's parser, accepts it; post the comment again in the compact form.
+  Organization members with a private membership appear as `CONTRIBUTOR`, so the gate's and the guard's comment condition accept the author associations `OWNER`, `MEMBER`, `COLLABORATOR` and `CONTRIBUTOR` only for a comment whose `user.type` is not `Bot`;
+  before it dispatches, the gate checks the poster's permission (`GET /repos/{repo}/collaborators/{login}/permission`: its field `permission` is `write`, `maintain` or `admin`, so a custom role with write access counts), else it logs a notice and stops; the guard counts reviews by user ID itself.
+  A bot or App account has an author association too: GitHub gives it `CONTRIBUTOR` once one of its commits is on the default branch, so `github-actions[bot]`, `renovate[bot]` or `dependabot[bot]` can comment as `CONTRIBUTOR`, and the association of a comment whose `user.type` is `Bot` therefore never counts.
+  Such a comment counts only when its login is on the explicit allowlist `dfx-agent[bot]`, the App that opens the platform's pull requests and posts their Review 1 comments (the platform App's only current login: a login on the allowlist that no account holds could later be registered by anyone), and the gate skips the permission check for it, since the App is no collaborator;
+  any other bot is refused.
+  The CI controller uses the guard's count, which compares numeric user IDs, so it accepts the bot author's own comment.
+  A dispatch whose head is no longer the branch's tip (a push between the gate's check and the dispatch) runs and fails in its first step, without checkout ("the branch moved after the gate's check; post Review 1 for the new head"): a skipped job would count as passed, so it fails closed, which costs seconds of a runner only in that race.
+  A pull request becomes ready on the light checks alone.
+  `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
+  Never set a label to start a heavy suite; start one by hand only when a person asks for it.
+- **Merge** needs every check of the head green - none failed, cancelled or missing - and a Review 2 without blocking defects.
+  A heavy suite that did not run is no missing check: it runs only by hand.
+- **Auto-merge** ([ADR-695](docs/platform/adr/695-auto-merge-per-task-and-pull-request.md), [KONZEPT E-60](docs/platform/KONZEPT.md#e-60)):
+  where this file says "a human merges", agent.dfx.swiss merges instead while a person switched auto-merge on for the task (working mode `auto_merge`) or for the pull request - never by default, never a session or a model, only into an allowed base (`develop`),
+  only with the organization's separate merge account and only once every condition of ADR-695 §3 holds on exactly the current head (stricter than **Merge** above: a Review 2 without any defect).
+  A person still merges the release pull requests, pull requests from forks and every pull request that changes a protected path of ADR-695 §4.
+  An agent never merges and never switches auto-merge on; it may switch it off.
+- **A test or a review you started yourself runs to the end.**
+  This is a rule of an agent's own local work, not of the GitHub CI above: a test run, a suite, a review lane or a review subagent that an agent starts in its session, its work VM or with `test.run` is not cancelled because new commits arrived or because it takes long; its result is recorded and used, also for an older head.
+  Only the agent that started it, or a person, may decide to stop it.
+- **A moved target branch is never a reason to wait.**
+  `develop` moves all the time.
+  A moved target branch is never a reason to wait, to pause, to go idle, to defer tests or reviews, or to leave work unfinished.
+  Merge the target into your branch only when GitHub reports a conflict for your pull request, when the platform names a migration number your branch must change, or when the owner orders it.
+  "Final state", "final head" and "final head of the change" always mean the state of your own change: your planned commits are made and the review findings are fixed, whatever the target branch does.
+- **Migrations** (`.agent/migrations.json` names the series; [ADR-386](docs/platform/adr/386-migration-numbers-of-parallel-pull-requests.md), [ADR-504](docs/platform/adr/504-migration-ids-instead-of-numbers.md)).
+  A migration on `develop` is never edited, renamed or removed; a change is a new migration.
+  Refer to a migration everywhere by its full stem.
+  A numbered series takes the next free number `NNNN_<name>.sql`.
+  A series that `.agent/migration-ids.json` names takes an ID: create the file with `python scripts/new_migration.py <series> <name> --purpose "<one line>"` (the UTC time in 14 digits) and name a migration it builds on in a header line `-- requires: <stem>`.
+  The status `agent/migrations` and the branch keeper name what to change; `--convert` and `--restamp` rename only your branch's own migrations.
+  A duplicate that reached `develop` is repaired by moving only migrations no release shipped (`released.txt` of the series lists the shipped ones; `--restamp <file>... --repair`); the pull request names the duplicate, the release commits it compared with and the dependencies of the moved files.
 
 ## Internal content belongs in DFXswiss/intern
 
@@ -35,50 +187,76 @@ Rule of the owner, verbatim:
 > interne arbeitspläne, und co, das dokumentieren wir alles im intern repo.
 > die anderen 7 repos sollen nur das beinhalten was wirklich in dieses repo gehört und sollen nur die ist situation abbilden. keine historie, keine "geplant" und so
 
-In English: Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern). This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
+In English: Internal work plans, roadmaps, audits and similar are documented only in the private repository [DFXswiss/intern](https://github.com/DFXswiss/intern).
+This repository contains only what belongs to it and describes only the current state: no history, no "planned"/roadmap/TODO content.
 
 This section is the single allowed mention of a private repository in this repository.
 
 ## The frontend shows what the database holds
 
-Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht. Punkt. Nichts anderes. Wenn das heute nicht der Fall ist, dann ist das ein Bug."
+Owner rule of 2026-12-10, binding for `web/`, `native/` and the hub routes they read: "Das Frontend zeigt an, was in der Datenbank steht.
+Punkt.
+Nichts anderes.
+Wenn das heute nicht der Fall ist, dann ist das ein Bug."
 
-- Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time. The hub answers from no in-memory copy that can differ from the database.
+- Every value a page shows comes from the hub's answer, and the hub reads it from the database at request time.
+  The hub answers from no in-memory copy that can differ from the database.
 - The client computes no figure, total, count or state of its own, keeps no copy of a hub answer across loads (no module-level or `WeakMap` cache, no "kept answer" reused by version), and reloads everything it shows with the data, also what it loaded once before.
-- The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load. The hub decides such states itself from stored data.
-- Decrypting a stored end-to-end-encrypted field to display it is showing what the database holds and stays allowed; a record the client cannot decrypt is a matter of its display only. The encryption design is never weakened for this rule: a case that only a change of what is stored sealed could fix is named in the pull request for the owner to decide.
-- Reviews refuse a change that breaks the rule. `web/tests/core/database-truth.test.ts` fails on a module-level cache of hub answers in `web/src/core`; extend it when a new form appears.
+- The client never changes what the hub counts: no query parameter carries a verdict, a count or what the client could open or load.
+  The hub decides such states itself from stored data.
+- Decrypting a stored end-to-end-encrypted field to display it is showing what the database holds and stays allowed; a record the client cannot decrypt is a matter of its display only.
+  The encryption design is never weakened for this rule: a case that only a change of what is stored sealed could fix is named in the pull request for the owner to decide.
+- Reviews refuse a change that breaks the rule.
+  `web/tests/core/database-truth.test.ts` fails on a module-level cache of hub answers in `web/src/core`; extend it when a new form appears.
 
 ## Complete test coverage is mandatory
 
-This rule is binding for every pull request and every contributor. It takes precedence over any softer wording elsewhere in this repository's documentation. No deviation from it can be declared or granted.
+This rule is binding for every pull request and every contributor.
+It takes precedence over any softer wording elsewhere in this repository's documentation.
+No deviation from it can be declared or granted.
 
 ### Every function is fully covered
 
-Every function must be fully covered by tests: every line and every branch. A function without complete tests is not done.
+Every function must be fully covered by tests: every line and every branch.
+A function without complete tests is not done.
 
 ### Changing a function means covering it
 
-If you change an existing function that is not yet fully covered, you cover it completely in the same pull request. "It was untested before" is not an excuse; touching it makes you responsible for it.
+If you change an existing function that is not yet fully covered, you cover it completely in the same pull request.
+"It was untested before" is not an excuse; touching it makes you responsible for it.
 
 ### 100 % is the goal, and everyone works towards it
 
-Complete test coverage is the goal of this repository. Every pull request helps to reach 100 %. Excuses for not having raised the coverage of an element you changed are not accepted.
+Complete test coverage is the goal of this repository.
+Every pull request helps to reach 100 %.
+Excuses for not having raised the coverage of an element you changed are not accepted.
 
 ### What 100 % means
 
-100 % test coverage means that what a user and a paired device do — running a CLI command, calling a dashboard endpoint, syncing with the hub, running a lane, posting a review — is completely exercised by tests through the real code path. For these tests:
+100 % test coverage means that what a user and a paired device do — running a CLI command, calling a dashboard endpoint, syncing with the hub, running a lane, posting a review — is completely exercised by tests through the real code path.
+For these tests:
 
-- A **real PostgreSQL** runs inside the test (`AGENT_TEST_PG` or a local `initdb`). The store is never replaced by a fake.
-- The tests are **self-contained**. They do not call GitHub, a model provider, the hub, or any other deployed service.
-- **All external services are fully mocked**: GitHub, model and subscription providers, the hub, and every other outbound integration. Every response form a service is known to return (success, each error, each empty or partial shape) is simulated and exercised by a test. Fixtures contain no personal data and no secrets.
+- A **real PostgreSQL** runs inside the test (`AGENT_TEST_PG` or a local `initdb`).
+  The store is never replaced by a fake.
+- The tests are **self-contained**.
+  They do not call GitHub, a model provider, the hub, or any other deployed service.
+- **All external services are fully mocked**: GitHub, model and subscription providers, the hub, and every other outbound integration.
+  Every response form a service is known to return (success, each error, each empty or partial shape) is simulated and exercised by a test.
+  Fixtures contain no personal data and no secrets.
 - A test that replaces the function it claims to cover is not coverage of that function.
 
 ### The coverage floor
 
-CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`). A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are. Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal. `fail_under` holds that floor value. A pull request never lowers it. A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
+CI measures line and branch coverage of `src/agent_cli` with `coverage` on every manual run of `.github/workflows/test.yml` (ADR-863: the suite runs only on an explicit manual start; settings under `[tool.coverage]` in `pyproject.toml`).
+A pull request that changes a file of the legacy side has the suite run by hand before it is merged when it can change the coverage; a pull request that changes only platform areas of ADR-001 leaves the legacy code and its coverage as they are.
+Runs of the same code have measured totals 0.01 apart (86.18 and 86.19), so the floor keeps a margin of 0.1: the floor value of a measured total is that total minus 0.1, rounded down to one decimal.
+`fail_under` holds that floor value.
+A pull request never lowers it.
+A pull request whose floor value is above `fail_under` raises `fail_under` to it in the same change.
 
-Tests marked `timing` assert wall-clock bounds. Coverage tracing slows the measured code, so CI runs them in a separate step without it. Run the same measurement locally with:
+Tests marked `timing` assert wall-clock bounds.
+Coverage tracing slows the measured code, so CI runs them in a separate step without it.
+Run the same measurement locally with:
 
 ```sh
 coverage erase && coverage run -m pytest -m "not timing" && coverage combine && coverage report
@@ -87,7 +265,12 @@ pytest -m timing
 
 ## Heavy test suites (manual start only)
 
-Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main, whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)). Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy. Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of that branch cancels it. No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it. `tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
+Only light checks run automatically ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md), the CI start rule above): `platform-static` and `platform-pr-check`, on a pull request only once a Review 1 comment names its current head (a draft also needs the label `ci`), on a push to develop, staging or main,
+whose run of the head's commit is the bot-opened release pull request's ([ADR-957](docs/platform/adr/957-fewer-ci-runs-per-head.md)).
+Light means format, lint, types, build and unit tests without a service, database, browser or Docker build, normally under about five minutes; everything else is heavy, and borderline is heavy.
+Every heavy suite runs only on an explicit manual start, on any branch: `gh workflow run <workflow> --ref <branch>`, or on GitHub Actions -> the workflow -> Run workflow -> the branch; a newer commit of that branch cancels it.
+No pull request event, label, ready for review, Review 1 comment, push or schedule starts one, and an agent starts one only when a person asks for it.
+`tests/platform/test_ci_start_rule.py` enforces the rule for every workflow.
 
 The platform checks of `.agent/ci.json` follow the same rule: `static` is light and starts by itself; `platform`, `legacy` and `web` are heavy and start only through the platform command, a comment on the pull request by an account with write access, given by a person or on a person's explicit order:
 
@@ -95,15 +278,24 @@ The platform checks of `.agent/ci.json` follow the same rule: `static` is light 
 /agent-ci run <40-hex head sha> [<check> ...]
 ```
 
-It starts the named checks (without names: every heavy check) for exactly that head; a heavy check then still waits for the defect-free Review 1 comment of the head. The runbook `docs/platform/runbooks/ci-controller.md` describes it.
+It starts the named checks (without names: every heavy check) for exactly that head; a heavy check then still waits for the defect-free Review 1 comment of the head.
+The runbook `docs/platform/runbooks/ci-controller.md` describes it.
 
-| Suite | What it is | Start by hand |
-| --- | --- | --- |
-| `test` | The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor. | `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow) |
-| `platform-runner` | The platform suite (`tests/platform`) in twenty-eight shards with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate. | `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow) |
-| `platform-guest-linux` | The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`. | `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow) |
-| `platform-web` | The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy). | `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow) |
-| `platform-web-e2e` | The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes). | `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow) |
+- Suite: `test`
+  - What it is: The legacy suite (`src/agent_cli`, `src/agent_core`) in four shards with PostgreSQL and line and branch coverage, the `timing` tests, and the job `pytest` with the coverage floor.
+  - Start by hand: `gh workflow run test.yml --ref <branch>` (Actions -> test -> Run workflow)
+- Suite: `platform-runner`
+  - What it is: The platform suite (`tests/platform`) in twenty-eight shards with PostgreSQL, Chromium and the OPAQUE binding, the Linux guest tests (`platform-guest-linux`) and the job `combine` with the 100 % gate.
+  - Start by hand: `gh workflow run platform-runner.yml --ref <branch>` (Actions -> platform-runner -> Run workflow)
+- Suite: `platform-guest-linux`
+  - What it is: The Linux-only guest tests (Landlock, systemd, nftables, cgroup v2) as root; also part of `platform-runner`.
+  - Start by hand: `gh workflow run platform-guest-linux.yml --ref <branch>` (Actions -> platform-guest-linux -> Run workflow)
+- Suite: `platform-web`
+  - What it is: The web client's release checks, lint, types, Vitest with its coverage thresholds and the build (4 to 7 minutes, so heavy).
+  - Start by hand: `gh workflow run platform-web.yml --ref <branch>` (Actions -> platform-web -> Run workflow)
+- Suite: `platform-web-e2e`
+  - What it is: The Playwright suite of the web client against the real hub with the merged browser coverage gate (up to 90 minutes).
+  - Start by hand: `gh workflow run platform-web-e2e.yml --ref <branch>` (Actions -> platform-web-e2e -> Run workflow)
 
 ## Local CI report (A38)
 
@@ -111,79 +303,151 @@ Pull requests in this repository follow the A38 process defined in
 [docs/a38.md](docs/a38.md) and the guard guide
 [docs/a38-guard.md](docs/a38-guard.md): the author posts a complete local CI
 report for the current head and a review record as separate comments, and the
-guard workflow owns leaving draft. The configuration is
+guard workflow owns leaving draft.
+The configuration is
 [`.github/a38.json`](.github/a38.json) and
-[`.github/pr-guard.json`](.github/pr-guard.json). Bootstrap of this policy
+[`.github/pr-guard.json`](.github/pr-guard.json).
+Bootstrap of this policy
 follows the approval path in the standard.
 
 ## Ready for review
 
 The static script starts all implementation and review lanes, including each
-implementation pass that addresses findings. Model lanes never launch subagents
-or other lanes and never interact with GitHub. All GitHub reads and writes are
-script operations. See [DESIGN.md §§19.1–19.7](DESIGN.md#191-responsibility-split)
+implementation pass that addresses findings.
+Model lanes never launch subagents
+or other lanes and never interact with GitHub.
+All GitHub reads and writes are
+script operations.
+See [DESIGN.md §§19.1–19.7](DESIGN.md#191-responsibility-split)
 for the responsibility split and the required assignment workflow.
 
-CI waiting and all other monitoring belong to the script. A model must not
+CI waiting and all other monitoring belong to the script.
+A model must not
 start a monitor or poll for progress; it returns its result or blocker when its
-work is exhausted. The script detects events and informs a lane when useful.
+work is exhausted.
+The script detects events and informs a lane when useful.
 
 New integrations must preserve the unconfigured (`NULL`) installation default
-for accounts, roles, and selections. Configuration is explicit; there is no
-fallback identity or fixed account/role count. See DESIGN.md §19.8.
+for accounts, roles, and selections.
+Configuration is explicit; there is no
+fallback identity or fixed account/role count.
+See DESIGN.md §19.8.
 
-A draft plus local tests is not done. Do not claim the pull request is finished, done, or completed at that point — including after leave-draft. Draft timing and CI ownership while the draft is open are defined in [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md).
+A draft plus local tests is not done.
+Do not claim the pull request is finished, done, or completed at that point — including after leave-draft.
+Draft timing and CI ownership while the draft is open are defined in [docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md).
 
 Ready for review requires all of:
 
 1. Signed commits on a branch in this repository or a fork of it, based on `develop`.
-2. The first review run is required. A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`. Quality/conformance reads this file and `REVIEW.md` first. The session that authored the diff does not sit those reviews. Two review runs are required. One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count.
-3. Model slot `second` runs only if both dimensions of model slot `first` are approved. The provider behind each slot is the `models` value pinned on the task; the device's `ai-accounts.json` supplies the default when the task is created. To run a slot with another provider, change the pin with `agent task models --id <uuid> --slot first|second|implementer --vendor <provider> --reason "<why>"`. The change is recorded on the task and applies to later agent rows of that slot, and for a review slot (`first`, `second`) also to later gate rows; rows already recorded keep their vendor. For a PR reviewer that cannot run, the order is `agent agent finish --id <reviewer-uuid> --verdict unavailable` for its row, then `agent gate record --verdict unavailable`, then `agent close-step --status unavailable` for the matching gate key, and then the pin change; do not record `approved`. For an implementer that cannot run, the order is `agent agent finish --id <implementer-uuid> --verdict blocked` for its row (the task becomes `failed`), then the implementer pin change with `agent task models`, then `agent round start`. Never record a gate for a provider the task does not pin; do not substitute another vendor until the pin is changed, and never substitute silently or automatically. `agent task models` refuses `done`, `merged` and `superseded` tasks, and coordinator tasks.
-4. Zero findings only after an explicit complete pass. Empty, partial, timeout, or unavailable output is not zero findings. Iterate until the first review run is approved. A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`. Two review runs are required. The first review run is required, and so is the second. One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count.
+2. The first review run is required.
+A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+Quality/conformance reads this file and `REVIEW.md` first.
+The session that authored the diff does not sit those reviews.
+Two review runs are required.
+One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
+A missing file, a missing key, or an empty list keeps two reviews required.
+An entry that exists only on the pull request head does not count.
+3. Model slot `second` runs only if both dimensions of model slot `first` are approved.
+The provider behind each slot is the `models` value pinned on the task; the device's `ai-accounts.json` supplies the default when the task is created.
+To run a slot with another provider, change the pin with `agent task models --id <uuid> --slot first|second|implementer --vendor <provider> --reason "<why>"`.
+The change is recorded on the task and applies to later agent rows of that slot, and for a review slot (`first`, `second`) also to later gate rows; rows already recorded keep their vendor.
+For a PR reviewer that cannot run, the order is `agent agent finish --id <reviewer-uuid> --verdict unavailable` for its row, then `agent gate record --verdict unavailable`, then `agent close-step --status unavailable` for the matching gate key, and then the pin change; do not record `approved`.
+For an implementer that cannot run, the order is `agent agent finish --id <implementer-uuid> --verdict blocked` for its row (the task becomes `failed`), then the implementer pin change with `agent task models`, then `agent round start`.
+Never record a gate for a provider the task does not pin; do not substitute another vendor until the pin is changed, and never substitute silently or automatically.
+`agent task models` refuses `done`, `merged` and `superseded` tasks, and coordinator tasks.
+4. Zero findings only after an explicit complete pass.
+Empty, partial, timeout, or unavailable output is not zero findings.
+Iterate until the first review run is approved.
+A later commit keeps that review when the current head still contains the reviewed commit, that commit is after the pull request base, and every file changed between it and the current head ends with `.md`.
+Two review runs are required.
+The first review run is required, and so is the second.
+One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
+A missing file, a missing key, or an empty list keeps two reviews required.
+An entry that exists only on the pull request head does not count.
 5. Inner implement/review rounds (`review-loop`) are not the PR reviews (`pr-review`).
-6. CI green on **this** head. This public repository uses GitHub Actions. `skipped` and `cancelled` are not green unless the workflow documents that skip. The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment. A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run. When the author has write, or a write collaborator (a GitHub `User` with `write`, `maintain` or `admin`) marked it ready, the guard holds Ready through red or missing CI (`write_ready_reason` "author has write" / "ready by write collaborator", `src/agent_cli/pr_lifecycle.py`, ADR-889): a pull request held Ready without a green run of its light checks on its head must not be merged. The release pull requests (drafts of `auto-release-pr.yaml`) run their light checks on their own pull request events from this repository's branch, without a label and without Review 1; the guard does not act on them (`.github/pr-guard.json` excludes `staging` and `main`). The heavy suites run only by hand and are no check of the pull request. A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block. The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
-7. Stay draft until both review runs are valid for this head and CI above is green on this head. Two review runs are required. The first review run is required, and so is the second. One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run. That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`. Then mark the GitHub pull request ready for review (`isDraft=false`). When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict. Do not mark ready if it denies. Ready for review is still not merge and not completion.
-8. A human merges, only with every check of the head green and a Review 2 without blocking defects (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above). Claim pull-request completion only after that merge is verified. When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
+6. CI green on **this** head.
+This public repository uses GitHub Actions.
+`skipped` and `cancelled` are not green unless the workflow documents that skip.
+The light checks (`platform-static`, `platform-pr-check`) of an ordinary pull request run only once a Review 1 comment names its current head ([ADR-902](docs/platform/adr/902-no-ci-before-review-1.md)): before that the head has no run of them, which is not green, and a head pushed after Review 1 needs a new Review 1 comment.
+A draft also needs the label `ci` before that comment (the order rule of "Pull request CI on GitHub" above); leaving draft starts no run.
+When the author has write, or a write collaborator (a GitHub `User` with `write`, `maintain` or `admin`) marked it ready, the guard holds Ready through red or missing CI (`write_ready_reason` "author has write" / "ready by write collaborator", `src/agent_cli/pr_lifecycle.py`, ADR-889): a pull request held Ready without a green run of its light checks on its head must not be merged.
+The release pull requests (drafts of `auto-release-pr.yaml`) run their light checks on their own pull request events from this repository's branch, without a label and without Review 1; the guard does not act on them (`.github/pr-guard.json` excludes `staging` and `main`).
+The heavy suites run only by hand and are no check of the pull request.
+A verified author A38 report on this head may treat a matching required check that concluded `skipped` or `neutral` as green; `cancelled` and failed still block.
+The local-CI comment schema for **private** product repositories is defined in [docs/local-ci-v1.md](docs/local-ci-v1.md) and verified by `agent local-ci verify`.
+7. Stay draft until both review runs are valid for this head and CI above is green on this head.
+Two review runs are required.
+The first review run is required, and so is the second.
+One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
+A missing file, a missing key, or an empty list keeps two reviews required.
+An entry that exists only on the pull request head does not count.
+Then one comment whose lanes are the first review run, and a later comment whose lanes are the second review run.
+That first comment stays valid for a later commit that still contains its head when that head is after the pull request base and every file changed between it and the current head ends with `.md`.
+Then mark the GitHub pull request ready for review (`isDraft=false`).
+When spine and pr-review are attached, `agent allow --action pr-ready` only checks task state (`pushing` or `pr-review`); it is not the leave-draft verdict.
+Do not mark ready if it denies.
+Ready for review is still not merge and not completion.
+8. A human merges, only with every check of the head green and a Review 2 without blocking defects (**Merge** above); while auto-merge is on, the platform merges instead (**Auto-merge** above).
+Claim pull-request completion only after that merge is verified.
+When spine is attached, `agent allow --action task-done` still needs the workflow checklist and both summary sentences; that ledger state is not proof of pull-request completion.
 
-The AI inserts `pr.open` / `comment.post`; a rejected review gate inserts `review.post`. `agent github pending` performs GitHub HTTP. A retry reuses the existing draft.
+The AI inserts `pr.open` / `comment.post`; a rejected review gate inserts `review.post`.
+`agent github pending` performs GitHub HTTP.
+A retry reuses the existing draft.
 
 ## Pull request text
 
 Title: the first eight characters of the session id, then ` - `, then the title.
 
-Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines. Details go in `<details>`.
+Visible summary: at most four sentences of English, then at most four sentences of German, labeled `EN:` / `DE:` on their own lines.
+Details go in `<details>`.
 
 After the summary the sections `Production impact` and `Depends on` may be visible, each once and at most six sentences or lines (ADR-702).
 
-Commit messages: a short English sentence ending with a period. No session-id prefix on commits. No force-push except rebasing an unmerged feature branch onto its current base. Do not squash the feature branch.
+Commit messages: a short English sentence ending with a period.
+No session-id prefix on commits.
+No force-push except rebasing an unmerged feature branch onto its current base.
+Do not squash the feature branch.
 
 ## Work of other sessions
 
-Many sessions work in this repository at the same time. Read another session's branch, pull request, or workspace only to diagnose. Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead. The only exception is work a person or a coordinator order explicitly assigns for that pull request, such as a [conflicts mandate](docs/conflict-mandate.md).
+Many sessions work in this repository at the same time.
+Read another session's branch, pull request, or workspace only to diagnose.
+Do not commit to, push, rebase, or close it, and do not change its task state, even to unblock it; report the blocker to its owner instead.
+The only exception is work a person or a coordinator order explicitly assigns for that pull request, such as a [conflicts mandate](docs/conflict-mandate.md).
 
 ## Python versions
 
-The package supports Python 3.11 and later (`requires-python` in `pyproject.toml`); CI runs 3.12. Code must behave the same on every supported version. `Path.exists()` raises some `OSError`s up to Python 3.13 (for example a name that is too long) but returns `False` for every `OSError` from 3.14 on. Do not use it to tell a missing path from an unreadable one: call `stat()` and handle `FileNotFoundError` separately from other `OSError`s.
+The package supports Python 3.11 and later (`requires-python` in `pyproject.toml`); CI runs 3.12.
+Code must behave the same on every supported version.
+`Path.exists()` raises some `OSError`s up to Python 3.13 (for example a name that is too long) but returns `False` for every `OSError` from 3.14 on.
+Do not use it to tell a missing path from an unreadable one: call `stat()` and handle `FileNotFoundError` separately from other `OSError`s.
 
 ## Legacy hub `agent_core` (former repository agent-core)
 
 The legacy hub `agent_core` came with the former repository `DFXswiss/agent-core`, which was merged into this one
-(every file kept its path). Its own rules continue to apply to it:
+(every file kept its path).
+Its own rules continue to apply to it:
 
 - Team membership changes belong in `teams.yaml` and go through a pull request.
 - Its tests (`tests/test_*.py` of agent-core origin, listed in `tests/conftest.py`) need `AGENT_CORE_TEST_POSTGRES`.
 
 ### Dashboard lists (newest first)
 
-Every list on the website, and every array of rows in `GET /api/state`, is **newest first**. Newest means the latest change, not insertion order and not alphabetical id.
+Every list on the website, and every array of rows in `GET /api/state`, is **newest first**.
+Newest means the latest change, not insertion order and not alphabetical id.
 
 - Store tables (`session`, `task`, `pings`, and the other replica keys in `/api/state`): `row_replica.updated_at` descending, then `row_id` descending.
 - Devices: `created_at` descending, then `id` descending.
 
-The website renders `/api/state` in that order. A filter must keep relative order. Do not append a new row at the bottom.
+The website renders `/api/state` in that order.
+A filter must keep relative order.
+Do not append a new row at the bottom.
 
 There are three documented exceptions:
 
 - `GET /api/session-timeline?id=<id>` is a log and is therefore oldest first, with ties ordered by row id and then table name; tool calls within a lane run keep producer order because they are the log of that run.
-- The owned-agents list (`GET /auth/me` `owned_agents` and the dashboard **Agents** section) follows the roster in `teams.yaml`, sorted by login, because roster entries carry no change time. The pair page's login selector lists the signed-in login first, then the same owned-agents list.
+- The owned-agents list (`GET /auth/me` `owned_agents` and the dashboard **Agents** section) follows the roster in `teams.yaml`, sorted by login, because roster entries carry no change time.
+  The pair page's login selector lists the signed-in login first, then the same owned-agents list.
 - The signed-in user's team names (`GET /auth/me` `teams`) are sorted by name, because roster entries carry no change time.

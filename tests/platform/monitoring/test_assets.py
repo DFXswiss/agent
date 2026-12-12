@@ -20,6 +20,7 @@ from agent_runner.metrics import textfile
 from agent_runner.model.operator import STATES, Summary
 from agent_runner.quota.need import Need
 from agent_runner.selfcheck import check as selfcheck
+from tests.platform import doc_rows
 
 from .conftest import MONITORING, REPO
 
@@ -209,11 +210,11 @@ def spec_metrics() -> set[str]:
     text = SPEC.read_text(encoding="utf-8")
     section = text[text.index("## 3. Sink A") : text.index("## 4. Sink B")]
     names: set[str] = set()
-    for line in section.splitlines():
-        if not line.startswith("| `agent_runner_"):
+    for entry in doc_rows.entries(section, "Metric"):  # one entry per metric (ADR-1040)
+        if not entry["Metric"].startswith("`agent_runner_"):
             continue
         previous = ""
-        for token in re.findall(r"`(_?[a-z_]+)`", line.split("|")[1]):
+        for token in re.findall(r"`(_?[a-z_]+)`", entry["Metric"]):
             if not token.startswith(("agent_runner_", "_")):
                 continue
             name = token

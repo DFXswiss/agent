@@ -1,6 +1,7 @@
 # PWA-PUSH – contract changes
 
-ADR-027 section 3 (additive). Request of 2026-12-02: the website can be installed as an app with push notifications
+ADR-027 section 3 (additive).
+Request of 2026-12-02: the website can be installed as an app with push notifications
 (KONZEPT E-50: the subscriptions are stored on agent.dfx.swiss).
 
 ## API (`api/INDEX.json`, section 4.9 of 03-api.md)

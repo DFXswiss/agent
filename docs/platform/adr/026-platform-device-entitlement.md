@@ -10,20 +10,27 @@ asks the users with the platform role `operator`.
 
 ## Context
 KONZEPT §3: by default DFX provides the execution servers; without own credentials and hardware the system uses
-DFX servers and DFX model access (§4). Platform devices and the platform model budget are therefore a resource that
-must be bound to an explicit grant. Without a rule, any invitation code or any existing account could create
+DFX servers and DFX model access (§4).
+Platform devices and the platform model budget are therefore a resource that
+must be bound to an explicit grant.
+Without a rule, any invitation code or any existing account could create
 unlimited private organizations and assign platform devices to them (finding of the contract review).
 
 ## Decision
 - `POST /v1/passkeys/register/begin {invite_id}` binds the ceremony to the invitation; `register/finish` records
-  `invite.registered_user`. One invitation registers at most one user. An org invitation can then be accepted only
-  by that user (or by an existing user who never registered through it, `04-crypto.md` §5.2a). Registrations without
+  `invite.registered_user`.
+  One invitation registers at most one user.
+  An org invitation can then be accepted only
+  by that user (or by an existing user who never registered through it, `04-crypto.md` §5.2a).
+  Registrations without
   a following `accept` or private genesis within 24 h are deleted by a hub job (since rule
   [E-66](../KONZEPT.md#e-66), 2026-12-08, their rows are kept in `hub.row_history`, `02-data-model.md` §2.10).
 - A **private organization** can only be created with an unused platform invitation bound to the caller
-  (`platform_invite_required`); one private org per platform invitation. Such orgs get `org.platform_access = true`.
+  (`platform_invite_required`); one private org per platform invitation.
+  Such orgs get `org.platform_access = true`.
 - Any user may create **non-private organizations**; they get `platform_access = false` until the operator appends a
-  root-signed platform-log entry `org_platform_access {org, granted}` (ADR-023). Revocation (`granted:false`) blocks
+  root-signed platform-log entry `org_platform_access {org, granted}` (ADR-023).
+  Revocation (`granted:false`) blocks
   new `device_assign` entries for platform devices; existing assignments stay until an admin unassigns them.
 - The hub refuses `device_assign` with `platform_seq` for orgs without platform access (`platform_access_denied`);
   browsers show the reason on the device screen.

@@ -1,18 +1,22 @@
 # 11 Billing: usage charges and prepaid credit
 
 Status: binding (KOR-31, ADR-062; case 3 and the provider-key booking: KOR-50,
-[ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §7). Concept: ideas 45–47 and section 16. Amounts are integers in micro-USD unless a
+[ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §7).
+Concept: ideas 45–47 and section 16. Amounts are integers in micro-USD unless a
 field says USD.
 
 ## 1. Terms
 - **DFX model access**: tokens through the platform's OpenRouter key (`model_access = platform`) or an operator
-  subscription (ADR-052). **Own access**: the user's own `claude_subscription` or `anthropic_api_key`.
-- **DFX hardware**: a device with `kind = platform`. **Own hardware**: `kind = org`.
+  subscription (ADR-052).
+  **Own access**: the user's own `claude_subscription` or `anthropic_api_key`.
+- **DFX hardware**: a device with `kind = platform`.
+  **Own hardware**: `kind = org`.
 - **Cases of idea 46**: (1) DFX hardware + DFX model access: tokens and runtime; (2) DFX hardware + own access:
   runtime; (3) own hardware + DFX model access: tokens, through a limited OpenRouter key per org device (the
   **provider key**, ADR-081 §7), booked from the provider's own figures (§4a); (4) own hardware + own access: free.
 - **Cost class** (ADR-081 §1): `own` (own subscription or API key) and `dfx` (operator subscription, platform access
-  or a provider key). Inside a class the hub moves a session by itself (ADR-818: the hub decides the model access,
+  or a provider key).
+  Inside a class the hub moves a session by itself (ADR-818: the hub decides the model access,
   the runner carries its order out); from `own` to `dfx` only with the owner's
   setting `fallback.own_to_dfx` or the task's consent, so no charge arises without consent.
 - **Charge**: one booking of tokens or runtime, priced by one price list version.
@@ -33,9 +37,12 @@ field says USD.
   "note": "free text"
 }
 ```
-- `currency` must be `USD`. Token prices are **purchase prices in USD per million tokens** (≥ 0, at most 1000);
-  `factors` (0 ≤ f ≤ 100) turn them into the customer price per DFX access kind. Thinking tokens are part of
-  `output_tokens` and have no own price. A model without entry uses `default`.
+- `currency` must be `USD`.
+  Token prices are **purchase prices in USD per million tokens** (≥ 0, at most 1000);
+  `factors` (0 ≤ f ≤ 100) turn them into the customer price per DFX access kind.
+  Thinking tokens are part of
+  `output_tokens` and have no own price.
+  A model without entry uses `default`.
 - Runtime prices are USD per VM hour (≥ 0, at most 1000) per size; `session` is the workgroup VM, `standard`, `large`,
   `xlarge` the work VM sizes, `mac` the hour of a dedicated Mac (ADR-325); an unknown size uses `default`.
 - Unknown keys are refused (`price_list_invalid`), so a typo never silently prices 0.
@@ -46,16 +53,30 @@ field says USD.
   (`access.platform.allowed`, `access.subscription.allowed`), so a DFX model is never priced by `default` by accident.
 
 ## 3. Data (hub, migration 0014)
-| Table | Columns | Notes |
-|---|---|---|
-| `hub.price_list` [AO] | `version` int PK ≥ 1, `valid_from` timestamptz, `body` jsonb, `created_at` | append-only |
-| `hub.credit_account` | `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now() | balance may be negative |
-| `hub.credit_entry` [AO] | `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`) | history of credits |
-| `hub.charge` [AO] | `id` bigserial PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id) | UNIQUE (`device_id`, `origin_seq`); indexes (`org_id`,`at`), (`task_id`), (`session_id`) |
-| `hub.charge_pending` | `charge_id` bigint PK, `org_id`, `amount_micro_usd` | charges not yet settled into the balance |
-| `hub.charge_daily` | PK (`org_id`,`day`,`wg_id`,`device_id`,`kind`), `amount_micro_usd`, `quantity` bigint (tokens or runtime ms) | one row per device (ADR-037) |
-| `hub.dfx_key` (migration 0025) | `request_id` PK, `org_id`, `device_id`, `key_ref`, `envelope` (ciphertext), `booked_micro_usd` (highest cumulative provider spend booked), `revoked_at`, `closed_at`, … (`02-data-model.md` §2.8) | one live key per org device and organization |
-| `hub.dfx_key_cost` (migration 0025) | (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd` | provider cost reported by the sessions since the last booking |
+- Table: `hub.price_list` [AO]
+  - Columns: `version` int PK ≥ 1, `valid_from` timestamptz, `body` jsonb, `created_at`
+  - Notes: append-only
+- Table: `hub.credit_account`
+  - Columns: `org_id` uuid PK, `balance_micro_usd` bigint, `booked_micro_usd` bigint default 0, `updated_at` timestamptz default now()
+  - Notes: balance may be negative
+- Table: `hub.credit_entry` [AO]
+  - Columns: `id` bigserial PK, `org_id`, `at`, `kind` (`start`,`grant`,`set`,`manual`), `amount_micro_usd` (signed), `balance_micro_usd` (after), `reason` text NULL (≤ 500), `actor` text (`operator`,`database`,`hub`)
+  - Notes: history of credits
+- Table: `hub.charge` [AO]
+  - Columns: `id` bigserial PK, `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `origin_seq`, `kind` (`tokens`,`runtime`), `at`, `amount_micro_usd` ≥ 0, `price_version`, `quantity` jsonb (token counts + model + access, or runtime_ms + vm_kind + size + vm_id)
+  - Notes: UNIQUE (`device_id`, `origin_seq`); indexes (`org_id`,`at`), (`task_id`), (`session_id`)
+- Table: `hub.charge_pending`
+  - Columns: `charge_id` bigint PK, `org_id`, `amount_micro_usd`
+  - Notes: charges not yet settled into the balance
+- Table: `hub.charge_daily`
+  - Columns: PK (`org_id`,`day`,`wg_id`,`device_id`,`kind`), `amount_micro_usd`, `quantity` bigint (tokens or runtime ms)
+  - Notes: one row per device (ADR-037)
+- Table: `hub.dfx_key` (migration 0025)
+  - Columns: `request_id` PK, `org_id`, `device_id`, `key_ref`, `envelope` (ciphertext), `booked_micro_usd` (highest cumulative provider spend booked), `revoked_at`, `closed_at`, … (`02-data-model.md` §2.8)
+  - Notes: one live key per org device and organization
+- Table: `hub.dfx_key_cost` (migration 0025)
+  - Columns: (`device_id`,`session_id`) PK, `org_id`, `cost_micro_usd`
+  - Notes: provider cost reported by the sessions since the last booking
 
 Migration 0025 also adds `hub.charge.part` (unique with `device_id`, `origin_seq`): one `dfx_key_usage` item books one
 row per session share; the share no session reported has no workgroup, task or session (kind `tokens` only) and is
@@ -65,30 +86,39 @@ Balance of an org = `credit_account.balance_micro_usd − Σ charge_pending.amou
 has no account).
 
 ## 4. Outbox items (runner → hub, `03-api.md` §6.1)
-- `usage` (existing) gains optional `model` (model ID), `access_origin` (`own`, `operator`, `platform`; AUD-04 W10) and `at` (time of the request). Without
+- `usage` (existing) gains optional `model` (model ID), `access_origin` (`own`, `operator`, `platform`; AUD-04 W10) and `at` (time of the request).
+  Without
   them the hub uses the session's `model_id`, DFX access = `model_access = platform` or (`model_access` unknown and
   `cost_basis = provider`), and its receive time.
 - Work and test VMs (KOR-43, ADR-080 §4): `workvm/billing_vms.py:VMS` gives every `running` work VM and run VM to the
   meter as `vm_kind` `work` with its size (`standard`, `large`, `xlarge` of the price list); a task VM is split evenly
   between the task's sessions in a holding state on the device (its requester when none holds it), a session VM and
-  a run VM go to their session. A stopped VM (paused session) costs nothing. Without credit no new work or run VM
-  starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7). Granularity of the meter
+  a run VM go to their session.
+  A stopped VM (paused session) costs nothing.
+  Without credit no new work or run VM
+  starts, running runs end `cancelled` and running work VMs are stopped (13-work-vm.md §7).
+  Granularity of the meter
   as for session VMs: a VM is counted from the first tick that sees it until the last (at most 5 s at each end).
 - Dedicated Macs (ADR-325, 17-dedicated-mac.md §9): `mac/billing_vms.py:VMS` gives every assigned Mac to the meter as
   `vm_kind` `mac`, size `mac`, from its assignment to its release; a task Mac is split like a task VM, a session Mac
-  goes to its session. The erase of a box afterwards is device overhead and not billed.
+  goes to its session.
+  The erase of a box afterwards is device overhead and not billed.
 - Browser VMs (KOR-44, ADR-085 §2): a browser VM (scope `browser`) is billed like a run VM – `vm_kind` `work`, size
   `standard`, to its session – through the same extension point; without credit no browser opens and an open one is
   closed (`credit_exhausted`).
 - `runtime` (new): `{session_id, vm_id, vm_kind: "session"|"work", size, from, to, runtime_ms}` with `0 < runtime_ms ≤
-  to − from` (ms) and `runtime_ms ≤ 3 600 000`, `to` at most 300 s after the receive time. Scope: a session of an
-  org the device serves (`403 forbidden` otherwise, `404 not_found` for an unknown session). Charged only when the
-  pushing device is a platform device. The runner sends it only to a hub whose device state has `billing.api`.
+  to − from` (ms) and `runtime_ms ≤ 3 600 000`, `to` at most 300 s after the receive time.
+  Scope: a session of an
+  org the device serves (`403 forbidden` otherwise, `404 not_found` for an unknown session).
+  Charged only when the
+  pushing device is a platform device.
+  The runner sends it only to a hub whose device state has `billing.api`.
   From `billing.api` 2 (ADR-477 §7) the item carries the VM's `cpus`, `memory_mib` and `disk_gib` (none for a Mac),
   the meter runs on every device kind also while no price list is in force, and the hub records every item's reserved
   capacity in `reservation_counter` for the USD equivalent at market prices; the charge stays as above.
 - The runner sends the new `usage` fields only to a hub whose device state has `billing.api` (older hubs refuse
-  unknown fields). The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
+  unknown fields).
+  The hub reads `access_origin` only from platform devices; `operator` and `platform` are charged with the factor of
   that name, `own` is free.
 
 ## 4a. Case 3: the provider key of an org device (ADR-081 §7)
@@ -98,22 +128,29 @@ has no account).
 
 - The elected issuer (a platform device with the provider's management key) creates one key per active org device of
   an organization that is not exhausted, while billing is active; the org device holds it sealed and uses it as
-  `platform` access. The usage items of such sessions carry the origin `platform`; the hub does **not** charge them
-  (an org device can neither cause nor avoid a charge). They only record the session's provider cost in
+  `platform` access.
+  The usage items of such sessions carry the origin `platform`; the hub does **not** charge them
+  (an org device can neither cause nor avoid a charge).
+  They only record the session's provider cost in
   `hub.dfx_key_cost` (the weights of the split).
 - `dfx_key_usage {key_ref, org_id, device_id, spent_micro_usd, at}` (from the issuer only, every 60 s): the provider's
-  **cumulative** spend of the key. The hub books `spent − booked_micro_usd` when it is positive and raises
-  `booked_micro_usd` to `spent` in the same transaction; an equal or lower figure books nothing. A repeated report, a
+  **cumulative** spend of the key.
+  The hub books `spent − booked_micro_usd` when it is positive and raises
+  `booked_micro_usd` to `spent` in the same transaction; an equal or lower figure books nothing.
+  A repeated report, a
   new issuer after a failover or a crash therefore never books twice or loses anything.
 - Booking: kind `tokens`, amount = round_half_even(difference × factor `platform`) (the provider cost is the purchase
   price), split over the sessions of that device and organization by the provider cost they reported since the last
   booking (largest remainder); the share without any reported session cost stays with the organization and the
-  device (no workgroup, task or session). Quantity `{source: "provider_key", key_ref, cost_micro_usd}`. A revoked key
+  device (no workgroup, task or session).
+  Quantity `{source: "provider_key", key_ref, cost_micro_usd}`.
+  A revoked key
   stays listed until its final spend is reported and booked.
 - Bounding: the hub divides the organization's balance (÷ the `platform` factor) evenly over its keys, at most
   `AGENT_HUB_DFX_KEY_HEADROOM_USD` (default 5) each, as `headroom_usd`; the issuer sets the key's provider limit to
   `spent + min(headroom_usd, AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD (default 5))` on every poll, within its own room of
-  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) per UTC day for all keys of that issuer together. An exhausted
+  `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (default 500) per UTC day for all keys of that issuer together.
+  An exhausted
   organization gets `disabled: true`; a device that leaves the organization or is removed gets `revoke: true`.
 
 ## 5. Device state (`GET /v1/device/state`)
@@ -127,10 +164,12 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   credits: [{at, kind, amount_micro_usd, balance_micro_usd, reason, actor}] (newest 100), days: [{day,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 UTC days), workgroups: [{wg_id,
   tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}] (last 30 days), credits_truncated?:
-  true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2). `customer` is computed by the hub
+  true}` (`credits_truncated` when older credit entries exist, ADR-086 section 2).
+  `customer` is computed by the hub
   from the list in force: `{tokens: [{model, input_usd_per_million, output_usd_per_million}], hourly: [{size,
   usd_per_hour}]}` - per model of the list, in the order of its document, the purchase price times the factor
-  `platform`; per VM size the hourly price, without `default`. The clients show it and compute no price themselves.
+  `platform`; per VM size the hourly price, without `default`.
+  The clients show it and compute no price themselves.
 - Every consumption row of these answers (a day, a workgroup, a task, a session, a person) names `total_micro_usd`,
   its token plus its runtime charges, computed by the hub.
 - `GET /v1/workgroups/{wg_id}/charges` (browser, `wg:read`; read log `read.workgroup.charges`): `{tasks: [{task_id,
@@ -141,22 +180,25 @@ When an org's `exhausted` changes the hub sends `reconcile {}` to the devices as
   charge, at most 10 000; `truncated: true` when cut), total_micro_usd}`.
 - Both charge lists take `?before=&limit=` (optional, 03-api.md section 1 Pagination; ADR-086 section 2): one page
   (default 50, max 200) newest first by the UUIDv7 ID of the task or session (its creation order: a page stays stable
-  while charges arrive) and `next_before` (the opaque cursor with the ID as key and time 0). `total_micro_usd` is
+  while charges arrive) and `next_before` (the opaque cursor with the ID as key and time 0).
+  `total_micro_usd` is
   always that of the whole workgroup (30 days) or task.
 - Per person (KOR-46, ADR-083 §2): the org billing (last 30 days) and the task charges also carry `people:
   [{user_id, tokens_micro_usd, runtime_micro_usd, total_micro_usd, tokens, runtime_ms}]` (largest first; `user_id`
   null for unattributed consumption): every charge keeps the `triggered_by` of its `usage`/`runtime` item (the person
-  whose instruction caused it); the booking to the organization does not change. The web shows the breakdown on the
+  whose instruction caused it); the booking to the organization does not change.
+  The web shows the breakdown on the
   page "Credit and usage" of the organization and the task's Costs tab.
 - Amounts in these answers are charges; `tokens` = input + output + cache read + cache write of charged requests.
 - Errors: `credit_exhausted` (task/session reason, operation code).
 
 ## 7. Enforcement
-| Where | Rule |
-|---|---|
-| Scheduler (`03-api.md` §4.6.2) | exhausted org: platform devices are not candidates; no candidate left → `scheduling`/`credit_exhausted`; `credit.changed` re-schedules the org |
-| H4 (`subagent.request`) | exhausted org and requesting session on a platform device → `denied`/`credit_exhausted` |
-| Runner (platform device) | exhausted org: main sessions interrupted (if working) and suspended with `credit_exhausted`, subagent sessions stopped with `credit_exhausted`; no prompt is delivered and no resume happens (a start placed in a race is paused right after it); not exhausted again: interrupted sessions resumed with the fixed continuation prompt |
+- Where: Scheduler (`03-api.md` §4.6.2)
+  - Rule: exhausted org: platform devices are not candidates; no candidate left → `scheduling`/`credit_exhausted`; `credit.changed` re-schedules the org
+- Where: H4 (`subagent.request`)
+  - Rule: exhausted org and requesting session on a platform device → `denied`/`credit_exhausted`
+- Where: Runner (platform device)
+  - Rule: exhausted org: main sessions interrupted (if working) and suspended with `credit_exhausted`, subagent sessions stopped with `credit_exhausted`; no prompt is delivered and no resume happens (a start placed in a race is paused right after it); not exhausted again: interrupted sessions resumed with the fixed continuation prompt
 
 Chargeable session (runner view): every session of a platform device (runtime is charged), and on an org device every
 session whose access is `platform` through the provider key (case 3, ADR-081 §7): the credit pause acts on those;
@@ -172,7 +214,8 @@ sessions on own access there are never touched.
 - Requests (ADR-079 §4, E-05): when a task's attention record enters `credit_empty`, every user with the platform role
   `operator` gets one `operator.request` (`ref` = `credit_exhausted:<org>`) per organization and occasion (not again
   before a later `credit.changed` of the organization; not while an earlier one of the same reason is unread);
-  `agent-hub platform waiting` lists the organizations waiting for credit. A start credit above 0 together with the
+  `agent-hub platform waiting` lists the organizations waiting for credit.
+  A start credit above 0 together with the
   switches of ADR-079 multiplies per new organization; the owner decided on 2026-11-25 that there is none
   ([E-14](../KONZEPT.md#e-14)): the setting stays 0.
 
@@ -181,13 +224,16 @@ sessions on own access there are never touched.
   the page "Credit and usage".
 - Page "Credit and usage" (`/o/:org/billing`, a page of the category "Organization", ADR-642; until then the settings
   section `/settings#billing`, which leads there) (USD only) (org): balance, exhausted notice ("Paid resources are paused until DFX
-  adds credit. Own devices with own model access keep working."), the customer prices of the price list in force as
+  adds credit.
+  Own devices with own model access keep working."), the customer prices of the price list in force as
   the hub serves them (`price_list.customer`: per Mtok after factor, per VM hour), history of credits (the newest 100,
   with a note when older entries exist), consumption per day, per workgroup and per person with the hub's total of
-  each row (the one place of the consumption per person; "Who used how much" links here, ADR-642). No top-up control.
+  each row (the one place of the consumption per person; "Who used how much" links here, ADR-642).
+  No top-up control.
   For an admin also the market prices of the USD equivalent (ADR-477 §7, `GET /v1/orgs/{org}/market-prices`): every
   price with its source (provider, product, region, a link to the provider's price list), the day it was read, its
-  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else. The
+  valid-from, "(in force)" for the current one, and the resources without a price; nothing for anyone else.
+  The
   prices are read again with every read of the balance - on "Reload" and while the section is open (owner rule
   2026-12-10: the balance changes with every booking) -; a failed read is an alert, never the list of an earlier read.
 - Task view: the tab "Costs", the one place of the task's charges: per session (tokens, runtime) and total (the
@@ -205,7 +251,8 @@ sessions on own access there are never touched.
   (`operator`), `reason` (required for a further rate of the same day).
 - `hub.charge` and `hub.credit_entry` gain `fx_n`, `fx_day`, `chf_per_usd_e8`, `amount_micro_chf` (all set or all
   null; null only for a booking made before any rate existed).
-- Rate of a booking: newest row of the latest day ≤ the booking's day in Europe/Zurich. CHF = round_half_even(micro-USD
+- Rate of a booking: newest row of the latest day ≤ the booking's day in Europe/Zurich.
+  CHF = round_half_even(micro-USD
   × chf_per_usd_e8 / 10^8) micro-CHF, once per booking.
 - Operator: `agent-hub billing fx set --day D --rate R --source S [--reason TEXT]`, `fx show` (exit 1 when missing or
   older than 4 days), `fx list [--from D] [--to D]`, `export --from D --to D [--org ID] [--format json|csv]` (fields

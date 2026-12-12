@@ -4,11 +4,13 @@ Status: Accepted (2026-11-24); amended by [ADR-681](681-github-app-company-ident
 App company record GitHub signs the merge commit (section 4); amended by
 [ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md) (2026-12-04): the hub keeps the merge state
 of each link (amendment below).
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): `github.pull_status` and the merge commit's GitHub calls run in the central executor for sessions on platform devices, never on the device assigned to the workgroup; the workspace transfers are sealed between the guest and the central executor (§4, P4);
+devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 41](../KONZEPT.md#k-idee-41), [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Pull requests at a glance and "Fix conflicts": a pull-request index the hub cannot read (sealed link bodies bound to task and origin), a fresh state read by a device request with GitHub's asynchronous `mergeable` shown as "being checked", one button that sends a fixed instruction to the original session, `github.merge_base` and the merge commit with two parents verified against the preparation, fast-forward push, never a merge of the pull request
+- Summary: Pull requests at a glance and "Fix conflicts": a pull-request index the hub cannot read (sealed link bodies bound to task and origin), a fresh state read by a device request with GitHub's asynchronous `mergeable` shown as "being checked", one button that sends a fixed instruction to the original session,
+  `github.merge_base` and the merge commit with two parents verified against the preparation, fast-forward push, never a merge of the pull request
 
 ## Context
 - [Idee 41](../KONZEPT.md#k-idee-41): a button on the pull request starts the AI-supported resolution of merge
@@ -17,7 +19,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - [Idee 40](../KONZEPT.md#k-idee-40): for later change requests, also to an existing pull request, the platform finds
   the earlier task and session and restores the original session.
 - [A2](../KONZEPT.md#a-2): the branch is updated **with a merge commit**, nothing is overwritten; a rebase with
-  `--force-with-lease` only after an explicit decision (not built). [A17](../KONZEPT.md#a-17): overwritten is
+  `--force-with-lease` only after an explicit decision (not built).
+  [A17](../KONZEPT.md#a-17): overwritten is
   nothing. [§11 Punkt 7](../KONZEPT.md#k-11-b7) / [§13 Punkt 7](../KONZEPT.md#k-13-7): the detailed pull-request data
   model stays deferred ([ADR-014](014-pull-request-model-deferred.md)); only what the button needs is added.
 - Rules: [E-04](../KONZEPT.md#e-04) (everything also for the user's agent), [E-05](../KONZEPT.md#e-05) (a missing
@@ -27,7 +30,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   lookup by tag ([ADR-072](072-session-context-resume.md) §8); every follow-up prompt continues the same Claude Code
   conversation, a fresh AI only as the reported emergency path (ADR-072 §§1, 7); GitHub identities
   ([ADR-078](078-github-identities.md)); the situation view and `human.question`
-  ([ADR-076](076-situation-view-and-attention-categories.md)). The runner never runs `git`: checkout is a tarball,
+  ([ADR-076](076-situation-view-and-attention-categories.md)).
+  The runner never runs `git`: checkout is a tarball,
   commits are made with the Git Data API ([ADR-015](015-github-app-device-flow-rest-only.md), 05-runner.md §12.1).
   `github.commit` always had exactly one parent and `github.push` is fast-forward only.
 - The legacy tool chain resolves conflicts by rebase and forced push (against A2); only its marker detection idea is
@@ -41,26 +45,32 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - `sealed = b64u(nonce(12) ‖ AES-256-GCM(k_body, pad(canonical({"number":n,"repo":"<owner>/<name>"})), AAD))` with
   `k_body = HKDF(ikm=WK_e, info=P‖"pr-link-body")`, the plaintext padded with zero bytes to 256 bytes (the
   ciphertext does not show the length of the name), and `AAD = P‖"pr-link-body\0"‖wg_id‖"\0"‖epoch‖"\0"‖tag‖"\0"‖
-  task_id‖"\0"‖origin` where `origin` is `device:<session_id>` or `user:<linked_by>` (04-crypto.md §4.11a). A reader
+  task_id‖"\0"‖origin` where `origin` is `device:<session_id>` or `user:<linked_by>` (04-crypto.md §4.11a).
+  A reader
   opens it with the row's own `task_id`, `session_id`/`linked_by` and **recomputes the tag** from the opened
   repository and number; a body that does not open or names another pull request than its tag is dropped as
-  unreadable. A hub can therefore neither move a link to another task, workgroup or pull request nor turn a device
-  link into a person's link. The repository is stored as GitHub returned it (display); the tag stays over the
+  unreadable.
+  A hub can therefore neither move a link to another task, workgroup or pull request nor turn a device
+  link into a person's link.
+  The repository is stored as GitHub returned it (display); the tag stays over the
   lower-case name (ADR-072 §8).
 - `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (`wg:read`, newest first, at most 200 per page, cursor)
   lists `{epoch, tag, sealed, task_id, session_id, linked_by, created_at}` – the per-workgroup and per-task list.
   Nothing about a pull request is in clear at the hub: no repository, number, title or state.
 - `POST /v1/workgroups/{wg}/pr-links` `{epoch, tag, sealed, task_id}` (`wg:write`, the task in that workgroup, the
-  workgroup's **current** epoch): "paste a pull-request address" links a foreign pull request to a task. Before it
+  workgroup's **current** epoch): "paste a pull-request address" links a foreign pull request to a task.
+  Before it
   the client looks the tag up under every epoch it holds; a pull request linked already is shown with its task
   (idea 40: the earlier task is found, never moved silently), and the hub answers a tag linked under the current
-  epoch with `200 {created:false, link}`. A new link answers `201 {created:true, link}`, audit `pr.linked`.
+  epoch with `200 {created:false, link}`.
+  A new link answers `201 {created:true, link}`, audit `pr.linked`.
   `DELETE /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:write`) removes a link a person made, audit `pr.unlinked`;
   a link the device registered is a fact of the task and stays (`409 id_conflict`); a link by address under an
   older epoch is `400 epoch_stale`.
 - The device registration (`POST /v1/device/pr-links`) carries `sealed`; when a person had linked the same pull
   request before, the device's link **replaces** it (audit `pr.linked` with `replaced`), since the creating task is
-  the true origin. An older hub refuses the unknown field (`request_invalid` with pointer `/sealed`); the runner then
+  the true origin.
+  An older hub refuses the unknown field (`request_invalid` with pointer `/sealed`); the runner then
   registers once more without it, so a new runner works with an old hub (such a link stays "details unavailable").
 - The backward query stays in the client (ADR-072 §8).
 
@@ -68,25 +78,37 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - Repositories, numbers and states are confidential and tokens never leave a device, so the client asks a device:
   device request kind `github.pull_status`, HPKE body `{org_id, wg_id, task_id?, pulls: [{repo, number}] 1..50}`,
   sent to the device assigned to the workgroup (the task's device when known), answered once `{step:"done",
-  pulls:[…]}` or `{step:"failed", code}` (05-runner.md §11). The client sends one request at a time (the runner keeps
+  pulls:[…]}` or `{step:"failed", code}` (05-runner.md §11).
+  The client sends one request at a time (the runner keeps
   one flow per user and kind) and batches every pull request of a view into it.
-- **Who may read with which identity.** The device answers only for a workgroup it is assigned to and a requester who
-  can read that workgroup in the verified organization log (`request_invalid` / `forbidden` otherwise). A requester
+- **Who may read with which identity.**
+  The device answers only for a workgroup it is assigned to and a requester who
+  can read that workgroup in the verified organization log (`request_invalid` / `forbidden` otherwise).
+  A requester
   who can **write** the workgroup reads with the identity ADR-078 resolves for an operation of that task (task choice
   when the device knows the task, workgroup default, organization default, the requester's primary record, the
-  operator's account; every candidate must be usable by the requester). A reader reads with the requester's own
-  primary record only. A task the device knows must belong to the named workgroup and organization. The workgroup's
+  operator's account; every candidate must be usable by the requester).
+  A reader reads with the requester's own
+  primary record only.
+  A task the device knows must belong to the named workgroup and organization.
+  The workgroup's
   repository list applies when it is set ([ADR-054](054-repository-list-optional.md); `repo_not_allowed` per pull
-  request). Nothing usable is `github_not_connected` (E-05: the client offers "Connect GitHub").
+  request).
+  Nothing usable is `github_not_connected` (E-05: the client offers "Connect GitHub").
 - Per pull request: `GET /repos/{r}/pulls/{n}` → `{repo, number, found:true, title, state, draft, merged,
   mergeable, mergeable_state, head_ref, head_sha, head_repo, base_ref, url, updated_at}`; `404` → `{repo, number,
   found:false, code:"not_found"}`; a refused repository `repo_not_accessible`.
 - **`mergeable` is computed asynchronously by GitHub** (`null` while unknown; GitHub starts the computation on the
-  first read). The device reads an open pull request with `mergeable: null` again after 1 s and 2 s; still `null` →
-  passed on as `null`. The client shows `null` as **"being checked"**, never as "no conflict", asks once more after
-  10 s by itself, then on "Check again". **Conflict = `mergeable: false`** alone (a draft has `mergeable_state:
-  "draft"` even with a conflict; `mergeable_state` is display only). Closed and merged pull requests show their state
-  only. A pull request whose head is in another repository (a fork) shows "Fix conflicts" as not available (§4).
+  first read).
+  The device reads an open pull request with `mergeable: null` again after 1 s and 2 s; still `null` →
+  passed on as `null`.
+  The client shows `null` as **"being checked"**, never as "no conflict", asks once more after
+  10 s by itself, then on "Check again".
+  **Conflict = `mergeable: false`** alone (a draft has `mergeable_state:
+  "draft"` even with a conflict; `mergeable_state` is display only).
+  Closed and merged pull requests show their state
+  only.
+  A pull request whose head is in another repository (a fork) shows "Fix conflicts" as not available (§4).
 - `github.get_pull_request` (the session's read) gains the same `mergeable` and `mergeable_state` with the same
   re-read.
 
@@ -94,7 +116,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 "Fix conflicts" (in the pull-request view, on the task, and as an action of a situation-view entry whose task has a
 linked pull request in conflict – the client reads the state of the entries' linked pull requests with the same
 device request) posts **one prompt** to the task the pull request is linked to (`POST /v1/tasks/{task}/prompts`, the
-ordinary signed and encrypted prompt of the person who pressed it). Its text is the fixed, versioned platform
+ordinary signed and encrypted prompt of the person who pressed it).
+Its text is the fixed, versioned platform
 instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/pulls.py`, a test keeps them equal):
 
 > Platform instruction "fix merge conflicts" (v1) for pull request <owner>/<name>#<n>: 1. call `github.merge_base`
@@ -107,7 +130,9 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 
 Because every follow-up continues the original conversation (ADR-072), the AI that wrote the pull request resolves
 its conflicts with its full context; when the context cannot be restored, the new AI starts with ADR-072's reported
-notice – never silently. A pull request linked by address resumes that task's session the same way. Whoever may
+notice – never silently.
+A pull request linked by address resumes that task's session the same way.
+Whoever may
 write prompts to the task may press the button (`task:write`); a reader sees the state but no button.
 
 ### 4. Controlled operations: merge into the workspace, merge commit, fast-forward push
@@ -119,32 +144,43 @@ anew).
   conflicts are solved in the fork); another repository's head, a closed or merged pull request is
   `merge_unsupported`; the branch rules of `github.push` on the head branch
   (repository list, protected branches: `repo_not_allowed`, `branch_protected` – a merge that could never be pushed
-  does not replace the workspace). The **base tip** is read from `GET /git/ref/heads/{base_ref}` (GitHub's
+  does not replace the workspace).
+  The **base tip** is read from `GET /git/ref/heads/{base_ref}` (GitHub's
   `base.sha` of the pull request can lag behind), the merge base from `GET /compare/{base_tip}...{head_sha}`
-  (`merge_base_commit`). `up_to_date` iff the merge base is the base tip: the workspace is not touched.
+  (`merge_base_commit`).
+  `up_to_date` iff the merge base is the base tip: the workspace is not touched.
 - The three trees O (merge base), A (head), B (base tip) come from `GET /git/trees/{sha}?recursive=1` (path, mode,
   type, blob; truncated → `size_exceeded`) – never from a tarball listing, which skips links, protected names and
   `export-ignore` files and substitutes `export-subst` text.
-- **Workspace protection.** The pre-check exports `repos/<owner>/<name>` (when it exists) and compares it with the
+- **Workspace protection.**
+  The pre-check exports `repos/<owner>/<name>` (when it exists) and compares it with the
   head's tree and with the trees of the session's latest `github.checkout`, preparation or **succeeded** `github.commit`
   of the repository (a committed state only while the head contains that commit); anything the export skips (links,
-  protected names the session wrote) is never replaced silently. Equal to one of them → clean. Otherwise `workspace_dirty` with up to 20 paths: commit or push first,
-  or, after the person agreed (`human.question`), call again with `discard: true` to replace the directory on purpose. Nothing in the workspace is lost silently.
+  protected names the session wrote) is never replaced silently.
+  Equal to one of them → clean.
+  Otherwise `workspace_dirty` with up to 20 paths: commit or push first,
+  or, after the person agreed (`human.question`), call again with `discard: true` to replace the directory on purpose.
+  Nothing in the workspace is lost silently.
 - Executor: `merge3.merge_entries(O, A, B)` per path, mode and blob (module `agent_runner.github.merge3`): equal on
   both sides → that; changed on one side → that side (also a deletion or a mode change); changed on both sides:
-  a line merge for text files (UTF-8, no NUL byte, at most 1 MiB per version), a listed conflict otherwise. File
+  a line merge for text files (UTF-8, no NUL byte, at most 1 MiB per version), a listed conflict otherwise.
+  File
   contents come from the head's and the base's tarballs, **each member checked against its blob SHA** from the
   tree; a member that is missing or differs is read with `GET /git/blobs/{sha}` (at most 1 000 such reads, else
-  `size_exceeded`); the merge base's versions of files changed on both sides are read as blobs. Contents are stored
-  once per blob SHA in the scratch directory. Conflicting hunks are written in the diff3 style with the common
+  `size_exceeded`); the merge base's versions of files changed on both sides are read as blobs.
+  Contents are stored
+  once per blob SHA in the scratch directory.
+  Conflicting hunks are written in the diff3 style with the common
   ancestor (`<<<<<<< pull request (<head_ref>)`, `||||||| common ancestor`, `=======`, `>>>>>>> base (<base_ref>)`),
-  so the AI sees both sides and what they started from. The merged regular files (without protected names) are
+  so the AI sees both sides and what they started from.
+  The merged regular files (without protected names) are
   imported into `repos/<owner>/<name>` with `replace=true`, the directory of `github.checkout`.
 - Conflict kinds: `content` (markers in the file), and **without markers**: `binary` (head's version kept),
   `modify_delete` (modified version kept), `type` (file against directory: head's entries kept, the base's entries
   listed), `mode` (added on both sides with different modes: head's mode), `protected` (a protected name, symbolic
   link or submodule changed differently on both sides; a protected text file is line-merged at blob level first and
-  only a remaining conflict is listed; the head's entry is kept). Nothing of either side is dropped without a listed
+  only a remaining conflict is listed; the head's entry is kept).
+  Nothing of either side is dropped without a listed
   conflict.
 - The **preparation** is stored on the device (`runner.merge_prep`, migration `0027_merge_prep`): session,
   repository, number, head branch, `head_sha`, `base_sha`, `merge_base_sha`, the merge result for every path the
@@ -156,9 +192,12 @@ anew).
 
 **`github.commit` with `merge: true`** creates the merge commit with **two parents** `[head, base_sha]`.
 - It needs the session's preparation of the repository in state `pending` for that branch whose `head_sha` is still
-  the branch head at GitHub, else `merge_outdated` (prepare again). `paths` together with `merge` is refused by the
-  formal checks (a partial snapshot would revert the base outside the listed paths). An unchanged tree is allowed
-  (the merge itself is the change). The dedupe field `tree_sha` of a merge commit is `<tree sha>+<merge parent>`, so it
+  the branch head at GitHub, else `merge_outdated` (prepare again).
+  `paths` together with `merge` is refused by the
+  formal checks (a partial snapshot would revert the base outside the listed paths).
+  An unchanged tree is allowed
+  (the merge itself is the change).
+  The dedupe field `tree_sha` of a merge commit is `<tree sha>+<merge parent>`, so it
   never shares a slot with a single-parent commit of the same parent and tree.
 - The tree is the head's tree changed by: the workspace snapshot for regular files (as before), the stored merge
   result for every entry the workspace does not hold (protected names, links, submodules), and the merged mode of
@@ -167,22 +206,27 @@ anew).
   every path the merge changed cleanly must hold its merge result in the snapshot; every conflict without markers
   needs an entry in `decisions: [{path, choice}]` with `choice` `head`, `base`, `deleted` or `edited`, and the
   snapshot (or, for an entry the workspace does not hold, the chosen side) must match the choice; a cleanly merged
-  path that the AI changed deliberately needs a decision as well (`head`, `deleted` or `edited`). So a "merge" whose
+  path that the AI changed deliberately needs a decision as well (`head`, `deleted` or `edited`).
+  So a "merge" whose
   tree silently drops the base's changes – an empty or foreign workspace after a VM change, a skipped binary – is
   refused.
 - **Formal marker check** (`conflict_markers`, not retryable): in every `content` conflict file any line that starts
   with `<<<<<<<`, `|||||||` or `>>>>>>>` or is exactly `=======` (CR ignored) refuses the commit unless the same line
   occurs in the head's or the base's version (stored with the preparation); in every other file with new content a
   line starting with `<<<<<<< ` together with one starting with `>>>>>>> ` refuses it unless both occur in that path's
-  head or base version (read as blobs only then). Deleting a conflicting file is a resolution (`deleted`).
+  head or base version (read as blobs only then).
+  Deleting a conflicting file is a resolution (`deleted`).
 - Limits (500 files, 10 MiB, 50 MiB), the secret scan and the blob upload apply to **new content only** – a blob that
   the head's or the base's tree already holds is at GitHub and was checked there.
 - **A normal commit while a merge is pending or committed but not pushed** in the session for that repository (any
   branch) is `merge_pending`: a single-parent commit would carry the base's changes as the pull request's own.
 
-**`github.push` is unchanged**: fast-forward only (`force: false`). The merge commit's first parent is the head, so
-the push is a fast-forward unless the branch moved meanwhile (`non_fast_forward` – prepare again). The push of the
-merge commit marks the preparation `pushed`. The pull request is **never** merged by this function; no type here can
+**`github.push` is unchanged**: fast-forward only (`force: false`).
+The merge commit's first parent is the head, so
+the push is a fast-forward unless the branch moved meanwhile (`non_fast_forward` – prepare again).
+The push of the
+merge commit marks the preparation `pushed`.
+The pull request is **never** merged by this function; no type here can
 merge, close or force.
 
 **Forks** are not supported in this package: the head branch lives in another repository with other rights; the
@@ -212,8 +256,10 @@ co-authors, signature – the signature covers both parent lines).
 (11-agent-access.md, agent-parity.md).
 
 ### 7. What the hub sees additionally (04-crypto.md §7)
-Per link: an AEAD ciphertext of fixed length, whether a person linked it and who, and when. The device request is
-HPKE end to end. The operation type `github.merge_base` and the operation codes are metadata like every operation
+Per link: an AEAD ciphertext of fixed length, whether a person linked it and who, and when.
+The device request is
+HPKE end to end.
+The operation type `github.merge_base` and the operation codes are metadata like every operation
 type and code; parameters and results stay sealed.
 
 ## Consequences
@@ -222,11 +268,13 @@ type and code; parameters and results stay sealed.
 - The runner does the three-way merge itself (no `git` binary): the classic diff3 algorithm on `difflib` matching
   blocks without the junk heuristic; changes that touch without an unchanged line between them conflict, as with
   `git`; only regions anchored by a line that is unique in all three versions are trusted, and a clean merge must come
-  out the same when the lines are matched from the end – otherwise the differing part is one conflict. A differential
+  out the same when the lines are matched from the end – otherwise the differing part is one conflict.
+  A differential
   test against `git merge-file --diff3` (2 000 generated cases with repeated lines, CRLF and missing final line feeds)
   enforces: whenever `git` reports a conflict, so does the runner; a clean merge equals `git`'s. In 15 000 further
   generated cases one differed: `git`'s own alignment conflicted where the runner kept both sides of an unambiguous
-  insertion. The runner may report a conflict where `git` merges cleanly; the AI resolves it then.
+  insertion.
+  The runner may report a conflict where `git` merges cleanly; the AI resolves it then.
 - Large merges are bounded by the tarball and tree limits; a merge commit with more than 500 files of new content is
   `size_exceeded` like any commit.
 - Review amendments of the design review (fresh context, 2026-11-24): workspace protection (`workspace_dirty`,
@@ -242,28 +290,34 @@ type and code; parameters and results stay sealed.
 
 ## Alternatives considered
 - `PUT /pulls/{n}/update-branch` / `POST /merges`: GitHub merges itself, but only without conflicts – no markers for
-  the AI, and a merge commit made by GitHub without the platform's checks. Rejected.
+  the AI, and a merge commit made by GitHub without the platform's checks.
+  Rejected.
 - Rebase onto the base with a forced update: forbidden by A2.
-- A plaintext pull-request table: violates the zero-knowledge hub (ADR-003). An encrypted per-workgroup event
+- A plaintext pull-request table: violates the zero-knowledge hub (ADR-003).
+  An encrypted per-workgroup event
   stream: more than the button needs (§11 Punkt 7).
 - The client reading pull-request results from all task events: does not cover linked foreign pull requests and
   scales with the history instead of the number of links.
 
 ## Addendum (ADR-650, 2026-12-04)
-A link (section 1) stays the one task a pull request belongs to. Beside it,
+A link (section 1) stays the one task a pull request belongs to.
+Beside it,
 [ADR-650](650-from-a-pull-request-to-every-involved-task-and-session.md) records every task and session that touched
 the pull request (`hub.pr_involvement`, same tag and sealed body) and shows them from the pull request; "Fix conflicts"
 and `pr fix-conflicts` record the person's request there as `asked`.
 
 ## Addendum (PR-LINKS, 2026-12-07)
-Section 2 reads the state of every shown pull request through a device. Since HOT-53 the hub stores what became of a
+Section 2 reads the state of every shown pull request through a device.
+Since HOT-53 the hub stores what became of a
 pull request a task opened (`hub.pr_link.outcome`, `outcome_at`, reported by the device that registered the link), and
 by [KONZEPT E-58](../KONZEPT.md#e-58) the hub serves it: every link row carries `outcome` and `outcome_at`, and the task
-row the number of the task's links and of those without an outcome (`pr_links`, `pr_open`). The web client and
+row the number of the task's links and of those without an outcome (`pr_links`, `pr_open`).
+The web client and
 `agent-platform` show a link the hub knows as merged or closed with that outcome and ask no device for it ("Check
 again" in the web still does; `pr fix-conflicts` refuses it with that reason), and the situation view loads a task's
 own links only when its row names some, instead of reading every link of the workgroup and filtering them per task
-(contracts/changes/PR-LINKS.md). Repository and number stay sealed; the hub learns nothing new.
+(contracts/changes/PR-LINKS.md).
+Repository and number stay sealed; the hub learns nothing new.
 
 ## Deviation from DESIGN.md
 None (DESIGN §24.5 "pull requests are read, not owned" stays: the platform updates a branch, it does not own the
@@ -274,7 +328,8 @@ pull request).
 state" of section "Decision": the hub now keeps the merge state the device of the task's newest main session last read
 for each link (`hub.pr_link_watch`: `clean`, `conflict`, `checking`, `merged` or `closed`, when it was read, an opaque
 conflict key, since when it is in a conflict and when a session was told) and at most one sealed conflict notice per
-link, and the link row of `GET /v1/workgroups/{wg}/pr-links` carries it as `watch`. Still nothing about the pull
+link, and the link row of `GET /v1/workgroups/{wg}/pr-links` carries it as `watch`.
+Still nothing about the pull
 request itself is in clear: no repository, number, branch, path, title or URL; a stale or `checking` state of a link
 without an outcome is read fresh through a device as before (a link with an outcome shows it, and no client reads
 it by itself: agent-platform never, the web only on a person's "Check again"; contracts/changes/PR-LINKS.md).

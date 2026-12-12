@@ -40,6 +40,7 @@ import pytest
 from agent_hub.app import discovered_routers
 from agent_hub.http.routing import route_spec
 from agent_platform.cli import build_parser
+from tests.platform import doc_rows
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 MATRIX = REPO_ROOT / "docs" / "platform" / "agent-parity.md"
@@ -53,9 +54,7 @@ PENDING = re.compile(r"package KOR-\d+ delivers\b")
 # Authentication classes of hub routes a person's browser calls (03-api.md section 3); `agent`, `device` and `root`
 # routes belong to the agent's own pairing, the execution devices and the operator.
 BROWSER_AUTH = {"browser", "anon", "anon_or_browser"}
-# A bar inside a cell (command alternatives `a\|b`) is escaped; only unescaped bars separate cells.
-CELL_BORDER = re.compile(r"(?<!\\)\|")
-ESCAPED_BAR = "\\|"
+ACTION_HEADERS = ("Action", "Screen", "Command", "State")
 # Comments and string literals of TypeScript (templates with one level of nested braces in `${...}`).
 TOKEN = re.compile(
     r"//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])*'|\"(?:\\.|[^\"\\\n])*\"|`(?:\\.|\$\{(?:[^{}]|\{[^{}]*\})*\}|[^`\\])*`",
@@ -73,30 +72,19 @@ Route = tuple[str, str]
 # --- the table ---
 
 
-def table(heading: str) -> list[list[str]]:
-    """The body rows of the table under `## <heading>` as cells."""
-    found: list[list[str]] = []
-    inside = False
-    for line in MATRIX.read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            inside = line == f"## {heading}"
-            continue
-        if not inside or not line.startswith("|"):
-            continue
-        body = line.strip().removeprefix("|").removesuffix("|")
-        cells = [cell.strip().replace(ESCAPED_BAR, "|") for cell in CELL_BORDER.split(body)]
-        if cells[0] in ("Action", "Route") or set(cells[0]) == {"-"}:
-            continue
-        found.append(cells)
-    return found
+def table(heading: str, headers: tuple[str, ...]) -> list[list[str]]:
+    """The rows under `## <heading>` as cells in the order of `headers`: the list with one entry per row of ADR-1040
+    (`doc_rows`), or a table."""
+    section = MATRIX.read_text(encoding="utf-8").split(f"\n## {heading}\n", 1)[1].split("\n## ", 1)[0]
+    return [doc_rows.cells(entry, headers) for entry in doc_rows.entries(section, headers[0], headers[1:])]
 
 
 @cache
 def rows() -> list[dict[str, str]]:
     """The rows of the Actions table."""
     found = []
-    for cells in table("Actions"):
-        assert len(cells) == 4, cells
+    for cells in table("Actions", ACTION_HEADERS):
+        assert cells[0], cells
         found.append({"action": cells[0], "screen": cells[1], "command": cells[2], "state": cells[3]})
     return found
 
@@ -104,8 +92,8 @@ def rows() -> list[dict[str, str]]:
 def table_routes() -> list[tuple[str, str, list[str]]]:
     """`(method, path with {} for parameters, actions)` of the Routes table."""
     found = []
-    for cells in table("Routes"):
-        assert len(cells) == 2, cells
+    for cells in table("Routes", ("Route", "Actions")):
+        assert cells[0], cells
         match = ROUTE.fullmatch(cells[0])
         assert match is not None, cells
         method, path = match.groups()

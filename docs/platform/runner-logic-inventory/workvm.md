@@ -63,7 +63,8 @@
 
 ### WV-03  VM size from the script's `agent-resources` declaration
 - where: `src/agent_runner/workvm/resources.py` `declared` (916), `_Resolver` (616), `choose` (934), `smallest` (925); `manager.py` `WorkVms._declared` (1167), `WorkVms._call` (3385); `testrun.py` `TestRuns._choice` (320)
-- names: `agent_runner.workvm.resources:declared`, `agent_runner.workvm.resources:choose`, `agent_runner.workvm.resources:smallest`, `agent_runner.workvm.resources:_Resolver.command`, `agent_runner.workvm.resources:parse`, `agent_runner.workvm.resources:HEADER_LINES`, `agent_runner.workvm.resources:MAX_DEPTH`, `agent_runner.workvm.manager:WorkVms._declared`, `agent_runner.workvm.manager:WorkVms.size_for`, `agent_runner.workvm.testrun:TestRuns._choice`
+- names: `agent_runner.workvm.resources:declared`, `agent_runner.workvm.resources:choose`, `agent_runner.workvm.resources:smallest`, `agent_runner.workvm.resources:_Resolver.command`, `agent_runner.workvm.resources:parse`, `agent_runner.workvm.resources:HEADER_LINES`, `agent_runner.workvm.resources:MAX_DEPTH`, `agent_runner.workvm.manager:WorkVms._declared`,
+  `agent_runner.workvm.manager:WorkVms.size_for`, `agent_runner.workvm.testrun:TestRuns._choice`
 - kind: choose, policy-check
 - decides: which script a command runs, what it declares and the smallest size that gives it; an invalid declaration refuses the call.
 - inputs: the command text, `cwd`, workspace files read through the guest, the size catalogue, the device cap.
@@ -120,7 +121,8 @@
 - decides: who gets the next free room on this device: FIFO by the place's age, stopped VMs waiting for their own slot do not block, and the admission ranks kinds (`agent_runner.admission`, other group).
 - inputs: the in-memory queue, the admission's tickets, local rows.
 - hub knows today: the outcome as a sample (`hub.device_vm_queue`, `vms_queued`, `memory_queued_mib`); `src/agent_hub/scheduler/load.py` uses it only to pass a device over for new sessions (`Candidate.work_waits`).
-- two devices differ: a request waits on a full device while another has room; the module's own comments record 34 requests waiting with the oldest at 26 minutes. A restart empties the queue.
+- two devices differ: a request waits on a full device while another has room; the module's own comments record 34 requests waiting with the oldest at 26 minutes.
+  A restart empties the queue.
 - verdict: moves
 - why: the hub holds the queue of VM orders across devices and gives each order to a device with room; the device answers "started" or "no room" and keeps no order of its own.
 - adr538: none
@@ -200,7 +202,9 @@
 - hub knows today: the outcome through later capacity reports.
 - two devices differ: with other reserves, VMs are stopped at different loads.
 - verdict: stays
-- why: protecting the host from running out of memory is a physical interlock only the device can time; it reports every stop. Which VM gives way is WV-12 (`give_way`, moves): under pressure the device stops VMs in the order the hub sent. Giving room to a workgroup VM was split off as RV-02 by Review 2.
+- why: protecting the host from running out of memory is a physical interlock only the device can time; it reports every stop.
+  Which VM gives way is WV-12 (`give_way`, moves): under pressure the device stops VMs in the order the hub sent.
+  Giving room to a workgroup VM was split off as RV-02 by Review 2.
 - adr538: none
 - risk: medium
 
@@ -473,7 +477,9 @@
 - hub knows today: nothing.
 - two devices differ: only between runner versions.
 - verdict: stays
-- why: they bound the device's scratch disk and memory and equal the guest's own import limits (`agent_guest.files:MAX_IMPORT_BYTES`), so they are the ceiling of the transfer format, the same on every device. A lower product limit would be a field of the order; these stay as the device's ceiling. The page time limit was split off as RV-10 by Review 2.
+- why: they bound the device's scratch disk and memory and equal the guest's own import limits (`agent_guest.files:MAX_IMPORT_BYTES`), so they are the ceiling of the transfer format, the same on every device.
+  A lower product limit would be a field of the order; these stay as the device's ceiling.
+  The page time limit was split off as RV-10 by Review 2.
 - adr538: none
 - risk: low
 
@@ -564,7 +570,10 @@
 - hub knows today: nothing.
 - two devices differ: only between versions.
 - verdict: stays
-- why: it bounds the daemon's own tasks and processes against a guest that floods it, and it refuses loudly. It counts calls in flight, with no time window, so it is no product limit; a product limit on calls would be a rate the hub holds. The refusal should be reported to the hub as an event. Reworded by Review 2.
+- why: it bounds the daemon's own tasks and processes against a guest that floods it, and it refuses loudly.
+  It counts calls in flight, with no time window, so it is no product limit; a product limit on calls would be a rate the hub holds.
+  The refusal should be reported to the hub as an event.
+  Reworded by Review 2.
 - adr538: none
 - risk: low
 
@@ -622,16 +631,32 @@
 
 ## Notes
 
-- **The hub cannot read operation parameters or session events.** `workvm.state`, `workvm.run`, `test.run` and `browser.*` are sealed under the workgroup key. So "moves" has two targets:
+- **The hub cannot read operation parameters or session events.**
+  `workvm.state`, `workvm.run`, `test.run` and `browser.*` are sealed under the workgroup key.
+  So "moves" has two targets:
   - Decisions on metadata go to the hub: admission, queue, placement, size cap, credit, idle times, billing attribution, image tag, profiles (WV-01, 02, 04-10, 12, 14-17, 23, 24, 26-28, 30, 32, 36, 40).
-  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 38, 39, 42. Those five should be one package with P7 rather than new hub code. For WV-38 and WV-39 the facts (repository visibility, the Review 1 comment) come from P4.
-- **One work package for the VM order.** WV-06, 07, 08, 09, 10, 30 and 37 depend on each other. Once every work, run and browser VM start is an order registered and queued at the hub, the kept place (WV-08) and the local stamp (WV-37) disappear, and the time-out (WV-09) and local admission (WV-10) shrink to "started / no room, with figures". The hub side to extend is `src/agent_hub/scheduler/core.py` and `load.py`, which already read `device.capacity`, `memory_queued_mib`, `vms_queued` and `hub.device_vm_queue`, but only for session placement.
-- **The admission itself is outside this group.** `agent_runner.admission` (`Admission.judge`, `estimate_s`, kind order) and `agent_runner.vm.capacity` (`compute`, `MEMORY_OVERCOMMIT`, `host_reserve_mib`) carry the rule behind WV-07, 09, 10 and 29; the work VM code only calls them. `agent_runner.profiles.check` carries WV-40, `agent_runner.sync.lease` WV-18, `agent_runner.credentials.acting` WV-37.
-- **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-38 and WV-39 read `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both. These are the most likely cases of two devices deciding differently today.
-- **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09), `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35). `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
+  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 38, 39, 42. Those five should be one package with P7 rather than new hub code.
+    For WV-38 and WV-39 the facts (repository visibility, the Review 1 comment) come from P4.
+- **One work package for the VM order.**
+  WV-06, 07, 08, 09, 10, 30 and 37 depend on each other.
+  Once every work, run and browser VM start is an order registered and queued at the hub, the kept place (WV-08) and the local stamp (WV-37) disappear, and the time-out (WV-09) and local admission (WV-10) shrink to "started / no room, with figures".
+  The hub side to extend is `src/agent_hub/scheduler/core.py` and `load.py`, which already read `device.capacity`, `memory_queued_mib`, `vms_queued` and `hub.device_vm_queue`, but only for session placement.
+- **The admission itself is outside this group.**
+  `agent_runner.admission` (`Admission.judge`, `estimate_s`, kind order) and `agent_runner.vm.capacity` (`compute`, `MEMORY_OVERCOMMIT`, `host_reserve_mib`) carry the rule behind WV-07, 09, 10 and 29; the work VM code only calls them.
+  `agent_runner.profiles.check` carries WV-40, `agent_runner.sync.lease` WV-18, `agent_runner.credentials.acting` WV-37.
+- **Decisions that read the device's own operation history break when a task moves** (ADR-631) or when a subagent runs elsewhere: WV-38 and WV-39 read `runner.operation`, WV-24 reads `runner.session`, WV-36 reads both.
+  These are the most likely cases of two devices deciding differently today.
+- **Device settings found in this group** (each listed once above): `WORKVM_MAX_SIZE` (WV-02), `WORKVM_QUEUE_SECONDS` (WV-09), `WORKVM_DISK_QUOTA_GIB` (WV-10), `WORKVM_IDLE_SECONDS` and `WORKVM_KEEP_STOPPED_SECONDS` (WV-15), `WORKVM_POOL_SIZE` (WV-16), `LOG_MAX_MIB` (WV-27), `WORKVM_TEMPLATE` (WV-28), `BROWSER_IDLE_SECONDS` (WV-30), `BROWSER_SEARCH_URL` (WV-31), `BROWSER_LIVE_MAX_KBPS` (WV-35).
+  `WORKVM_SSH_PORT_BASE`, `VM_PREFIX` and `WORKVM_SLOTS_SELF` are hardware-local naming and test mode, with no item.
 - **Stays, but needs a report to the hub that is missing today:** WV-19 (the scheduler does not use the device's "no work VM possible" state), WV-21 (version of the filter rules), WV-28 (image tag), WV-13 (stops made under memory pressure), WV-35 (the device's rate cap).
-- **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6. No item of its own.
-- **The move of a task** (`withdraw`, `_held`, `_withdrawn_meanwhile`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`, `vm_lock`) supplies facts and carries out a cut. The decision is in `agent_runner.sessions.moving` and `agent_runner.prompts.release` (other groups) and should be inventoried there.
-- **`test.run` duplicate join** (`TestRuns.execute`, `testrun.py` 286-308, in-memory `active`) is named by ADR-538 section 4a for P7 and has no item of its own. It is local state: a restart forgets the join target, and the key includes the device-chosen default timeout (WV-27).
-- **Transport mechanics without an item:** in `manager.py` the guest budget constants `GUEST_MARGIN`, `GUEST_MAX`, `ANSWER_RESERVE`, `BROWSE_RESERVE`, `CALL_MARGIN`, the poll `QUEUE_POLL` and the fallbacks for older guests in `_export` (`OLD_GUEST_REFUSALS`) and `_for_guest`; in `journal.py` `ANSWER_ATTEMPTS` and `PENDING_MEMORY`; in `shell.py` the `limactl` transport and output bounds; in `browser_helper.py` the caps `ANSWER_LIMIT`, `FRAME_LIMIT` and `SNAPSHOT_LIMIT`, which only bound memory.
-- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` (`RULES`, `BROWSER_RULES`, `COMBINED`: a zero-trust check of guest input that ADR-538 P7 moves into the guest), `summarize` and `_final` in `testrun.py`, `hints.watch`, `reconcile.closed_tasks` with the `close_task` calls of `reconcile.step` (they carry out the hub's desired state), `executors.py`, `records.pool_assign` (the oldest entry among identical ones), and `firewall.install_plan` / `apply` / `verify`, `accounts.py` and `cli.py` (operator commands run as root on the device's own hardware, for which no hub order exists).
+- **The login scope** (`obtain_login`, `LOGIN_SCOPE`, `manager.py` 1204) starts a VM with no credit check and no billing; ADR-538 section 2 removes it from runner devices with P6.
+  No item of its own.
+- **The move of a task** (`withdraw`, `_held`, `_withdrawn_meanwhile`, `in_flight`, `waiting`, `booting`, `calls_in`, `jobs_running`, `vm_lock`) supplies facts and carries out a cut.
+  The decision is in `agent_runner.sessions.moving` and `agent_runner.prompts.release` (other groups) and should be inventoried there.
+- **`test.run` duplicate join** (`TestRuns.execute`, `testrun.py` 286-308, in-memory `active`) is named by ADR-538 section 4a for P7 and has no item of its own.
+  It is local state: a restart forgets the join target, and the key includes the device-chosen default timeout (WV-27).
+- **Transport mechanics without an item:** in `manager.py` the guest budget constants `GUEST_MARGIN`, `GUEST_MAX`, `ANSWER_RESERVE`, `BROWSE_RESERVE`, `CALL_MARGIN`, the poll `QUEUE_POLL` and the fallbacks for older guests in `_export` (`OLD_GUEST_REFUSALS`) and `_for_guest`; in `journal.py` `ANSWER_ATTEMPTS` and `PENDING_MEMORY`; in `shell.py` the `limactl` transport and output bounds;
+  in `browser_helper.py` the caps `ANSWER_LIMIT`, `FRAME_LIMIT` and `SNAPSHOT_LIMIT`, which only bound memory.
+- **Not decisions, checked:** `jobs.py` and `browser_helper.py` (closed-schema checks of untrusted VM answers), `sync.py` archive validation, the formal argument rules of `journal.py` (`RULES`, `BROWSER_RULES`, `COMBINED`:
+  a zero-trust check of guest input that ADR-538 P7 moves into the guest), `summarize` and `_final` in `testrun.py`, `hints.watch`, `reconcile.closed_tasks` with the `close_task` calls of `reconcile.step` (they carry out the hub's desired state), `executors.py`, `records.pool_assign` (the oldest entry among identical ones), and `firewall.install_plan` / `apply` / `verify`,
+  `accounts.py` and `cli.py` (operator commands run as root on the device's own hardware, for which no hub order exists).

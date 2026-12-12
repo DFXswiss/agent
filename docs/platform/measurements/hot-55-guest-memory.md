@@ -4,8 +4,10 @@
 
 All session VMs of one runner device (8 GiB each) at 21:53 UTC: `agent-guest-control` and `agent-guest-api` together
 needed about 50 MB in a fresh VM and up to 1.87 GiB after a few hours with many sessions (999 + 871 MB at 14
-sessions, 93 and 27 threads). VMs with 4 to 6 sessions still held 560 to 870 MB (control) and 400 to 630 MB (api)
-after 6 to 12 hours. The size followed the number of sessions and requests a VM had seen, not its running time, and
+sessions, 93 and 27 threads).
+VMs with 4 to 6 sessions still held 560 to 870 MB (control) and 400 to 630 MB (api)
+after 6 to 12 hours.
+The size followed the number of sessions and requests a VM had seen, not its running time, and
 it did not go down when sessions ended.
 
 ## Reproduction
@@ -44,12 +46,16 @@ the resident size:
 
 Two causes, both measured:
 
-1. **The scanner's text cache had no total.** Each session's scanner kept up to 16 MiB of the file contents it read
-   (to diff the next change): 14 sessions = 224 MiB, filled at once by the baseline of a checkout. It was given back
+1. **The scanner's text cache had no total.**
+   Each session's scanner kept up to 16 MiB of the file contents it read
+   (to diff the next change): 14 sessions = 224 MiB, filled at once by the baseline of a checkout.
+   It was given back
    only when the scanner was dropped.
-2. **Freed memory never went back to the kernel.** After the sessions ended, the control process held 45 MB of
+2. **Freed memory never went back to the kernel.**
+After the sessions ended, the control process held 45 MB of
    objects but stayed resident at its high-water mark; the api process holds almost nothing between requests (9 to
-   23 MB) and still stayed at hundreds of MB. Both processes run a thread per connection, per handler and per
+   23 MB) and still stayed at hundreds of MB.
+   Both processes run a thread per connection, per handler and per
    session watcher; glibc gives every allocating thread its own arena (up to 8 per CPU) and keeps what is freed in it.
    The peaks come from large bodies (model requests up to 32 MiB and hook bodies up to 16 MiB are parsed whole, in
    up to 32 threads at once) and from the scanner reading files in 1 MiB chunks.
@@ -62,13 +68,15 @@ sessions: control 21 threads at 2 sessions, 55 to 64 at 14; api 1 to 28, back to
 
 - `scanner.py`: one budget for all scanners of the process (`TEXT_CACHE_BUDGET`, 32 MiB), each session at most an
   equal share of it and at most 4 MiB (`TEXT_CACHE_TOTAL`); a scanner whose capture ends gives its share back
-  (`release`). A file beyond its session's share is reported without a patch on its next change, as a file beyond
+  (`release`).
+  A file beyond its session's share is reported without a patch on its next change, as a file beyond
   `TEXT_CACHE_FILE` always was.
 - `memory.py`: `malloc_trim(0)` every 60 s in both processes; the units set `MALLOC_ARENA_MAX=2`.
 - `routing.parse_json`: model bodies above 1 MiB are parsed at most two at a time; hook bodies never wait for that
   gate (their decision is due within the hook timeout).
 
-**Runs 3 and 4 (without `tracemalloc`, same load, 14 sessions for 8 minutes, then 2 for 7 minutes).** Ranges and
+**Runs 3 and 4 (without `tracemalloc`, same load, 14 sessions for 8 minutes, then 2 for 7 minutes).**
+Ranges and
 sums are taken from the samples listed below; "together" is the largest sum of both processes in one sample:
 
 | | develop: 14 sessions | develop: 2 sessions | fix: 14 sessions | fix: 2 sessions |
@@ -92,7 +100,8 @@ Samples of runs 3 and 4 (every 10 s, about every 100 s listed; `t` seconds, sess
 | 893 | 2 | 371.6 | 117.2 | - | - | - |
 
 The fix run ended at t = 652 s, when the platform removed the work VM; its phase with 2 sessions was flat from
-t = 552 s on. Model requests in the same time: develop 8663 in 893 s, fix 7555 in 652 s (the fix serves at least as
+t = 552 s on.
+Model requests in the same time: develop 8663 in 893 s, fix 7555 in 652 s (the fix serves at least as
 many requests).
 
 ## CPU of the control process (follow-up, 2026-12-02)
@@ -103,7 +112,8 @@ core in a VM with a single session.
 **Measurement:** the real `ControlService` with the real capture, a session-manager watcher per session against a
 real tmux session and the metrics collector every 15 s; 12 sessions that wait for a prompt (state `idle`, nothing
 writes), each with a checkout of this repository (11 733 files) and a transcript of 200 records; work VM with 4 vCPU,
-Python 3.12.3. CPU of the process every 10 s for 180 s, 20 s after the start-up; a `py-spy` profile of 60 s in between.
+Python 3.12.3.
+CPU of the process every 10 s for 180 s, 20 s after the start-up; a `py-spy` profile of 60 s in between.
 
 | 12 idle sessions | develop | fix |
 |---|---|---|
@@ -118,14 +128,16 @@ the watcher's `tmux has-session` every 2 s. In the fix the profile holds almost 
 `select`) and the watcher's `tmux` call.
 
 What grew with the number of sessions: the scanner's walk (per session, proportional to its file count) and the
-follower's poll. What grew with the running time: every acknowledgement of the journal updated with
+follower's poll.
+What grew with the running time: every acknowledgement of the journal updated with
 `WHERE seq <= ? AND acked_at IS NULL`, which visits every retained record (24 hours of records) each time.
 
 **Fix:**
 
 - `control_routes/capture.py`: a session that waits for a prompt (`idle`) is scanned once after its turn ended and
   then not again until it works again; the agent's end makes the last pass as before, so nothing written in between
-  is lost, it is reported at the next turn or at the end. A walk that takes t seconds makes the next pass wait at
+  is lost, it is reported at the next turn or at the end.
+  A walk that takes t seconds makes the next pass wait at
   least `10 t` (`SCAN_SHARE`), so a large workspace takes at most a tenth of a core while the agent works.
 - `transcript.py`: the follower polls every 0.2 s while the transcript grows or a record waits for its hook, and
   doubles its wait up to 2 s after 10 s without new data (`QUIET_POLL_SECONDS`, `ACTIVE_SECONDS`).
@@ -153,7 +165,8 @@ acknowledgements and `GET /v1/metrics` every 15 s. Once every session ran and 60
 (`ctxt`, `intr`, CPU shares), `/proc/interrupts` (`IPI*`, `arch_timer`), `voluntary_ctxt_switches` and
 `utime + stime` of every thread of the process (grouped by the Python thread name; the harness's own threads, the
 simulated agents, left out), and every hook decision of the window (`PreToolUse` through the API process and
-`api.sock`). Work VM with 4 vCPUs (aarch64), Python 3.12.3; the harness ran at `nice 10` and sets the switch interval
+`api.sock`).
+Work VM with 4 vCPUs (aarch64), Python 3.12.3; the harness ran at `nice 10` and sets the switch interval
 the way `control.main` does (`REPRO_SWITCH`).
 
 | 16 sessions, 8 working, 60 s | develop | #394 | this change |
@@ -168,7 +181,8 @@ the way `control.main` does (`REPRO_SWITCH`).
 
 (This change with the interpreter's default switch interval of 5 ms: 540 switches per second, 0.204 cores, hook
 decisions 4.0 / 8.2 / 50.9 ms.) What is left is the scanner thread walking the workspaces of the 8 working sessions
-(0.167 cores, 122 switches per second) and the connection threads of the three servers. The runs were made before
+(0.167 cores, 122 switches per second) and the connection threads of the three servers.
+The runs were made before
 the reviews of this change: since then the tmux listing is reused for half a check instead of a whole one (one tmux
 call a second instead of one every two seconds), and the end of a run gets a thread of its own.
 
@@ -181,7 +195,8 @@ Where the wake-ups came from on develop: the 16 scanner threads made 44 906 of t
 used 0.875 cores - CPU-bound walks of every workspace every 5 s that handed the interpreter lock (GIL) to each other
 every 5 ms, each hand-over to another vCPU an `IPI1`; the transcript followers 3 375/s (a directory listing every
 0.2 s each), the watchers 975/s (a status file every 0.25 s and `tmux has-session` every 2 s each), the connection
-threads of the servers 4 719/s. #394 removed the walks of waiting sessions. What was left was polling: 16 threads
+threads of the servers 4 719/s. #394 removed the walks of waiting sessions.
+What was left was polling: 16 threads
 each for scanner, follower and watcher, and the three servers' `serve_forever` looking twenty times a second.
 
 **The change:**
@@ -194,12 +209,14 @@ each for scanner, follower and watcher, and the three servers' `serve_forever` l
   between turns it looks every 30 s only; without inotify it polls as before.
 - `sessions.py`, `tmux.py`: the watchers of all running agents are jobs of one thread, woken when a status file
   appears in the launch directory; one `tmux list-sessions` - at most once a second, a listing is reused for half a check - answers for all panes (a name it does not list
-  is asked once more with `has-session`). The end of a run (stopping its unit, the capture's last read and scan) runs
+  is asked once more with `has-session`).
+  The end of a run (stopping its unit, the capture's last read and scan) runs
   in a short thread of its own, so one slow end never holds up the watchers of the other sessions.
 - `delivery.py`: a prompt queued while its session works looks every 50 ms at first and then every second at most.
 - `control.py`: the servers look for a stop every 0.5 s instead of every 50 ms; the process runs with a switch
   interval of 1 ms. `apisock.py`: an `api.sock` line (a hook decision of up to 4 MiB) is parsed without the gate for
-  large bodies, so it never waits for other parses (Review 2 of #394). Without the gate several lines can be parsed at
+  large bodies, so it never waits for other parses (Review 2 of #394).
+  Without the gate several lines can be parsed at
   once, but only one per connection and each at most `MAX_LINE` (4 MiB): the API process holds 8 pooled connections
   plus the calls in flight, which is the same bound the hook bodies of the API process have.
 
@@ -237,9 +254,12 @@ side of the slow imports is HOT-52's):
 No lock of the control process holds the import back: every file is a handful of system calls (`walk` of its parent
 directories, create, `fchown`, `fchmod`, write, close), and after each call the import's thread needs the GIL again.
 A thread that computes - on develop sixteen scanner threads, after #394 those of the working sessions, with this
-change the one scanner thread - keeps it until the switch interval (5 ms) ends. With 16 sessions that was 35 to 50 ms
-per file in operation and 17.6 ms here. How long the import takes depends on whether the scanner walks meanwhile, so
-the runs vary; the median of three fell from 4.0 s to 1.6 s with a shorter interval. The control process therefore
+change the one scanner thread - keeps it until the switch interval (5 ms) ends.
+With 16 sessions that was 35 to 50 ms
+per file in operation and 17.6 ms here.
+How long the import takes depends on whether the scanner walks meanwhile, so
+the runs vary; the median of three fell from 4.0 s to 1.6 s with a shorter interval.
+The control process therefore
 runs with a switch interval of 1 ms
 (`control.SWITCH_SECONDS`): the same load cost no more CPU or switches (16/8: 533 against 540 per second, 0.200 against
 0.204 cores) and the longest hook decision of the window fell from 50.9 to 34.7 ms.
@@ -250,5 +270,6 @@ runs with a switch interval of 1 ms
 the Python heap does not grow over four rounds of sessions coming and going; 600 hook calls (after 100 for warm-up)
 with bodies up to 1.5 MiB through the real API server and control process do not grow the heap by more than 1 MiB
 (the measurement's own allocations, coverage and tracemalloc, are left out); 16 threads parsing 4 MiB bodies with
-`MALLOC_ARENA_MAX=2` are back within 40 MiB of their start after the trim. `tests/platform/guest/test_memory.py`
+`MALLOC_ARENA_MAX=2` are back within 40 MiB of their start after the trim.
+`tests/platform/guest/test_memory.py`
 checks the budget's shares, the parse gate (hook bodies pass it) and the trimmer.

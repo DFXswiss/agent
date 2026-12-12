@@ -41,6 +41,7 @@ from pathlib import Path
 import pytest
 
 from agent_runner import config as runner_config
+from tests.platform import doc_rows
 
 ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
@@ -121,8 +122,10 @@ SIZE_WORDS = re.compile(r"(^|_)(BYTES|CHARS|LEN|LENGTH|SIZE|KIB|MIB|GIB|LINES|IT
 """A constant named after a size: a memory or buffer bound, not a decision (it is not flagged)."""
 
 ITEM_ID = re.compile(r"^[A-Z]{2}-\d{2,3}$")
-SUMMARY_ROW = re.compile(r"^\| ([A-Z]{2}-\d{2,3}) \| (high|medium|low) \| (stays|moves|removed) \|")
-MODULE_ROW = re.compile(r"^\| `(src/[^`]+\.py)` \| (.+) \|$")
+SUMMARY_ROW = re.compile(r"[A-Z]{2}-\d{2,3}")
+RISKS = frozenset({"high", "medium", "low"})
+VERDICTS = frozenset({"stays", "moves", "removed"})
+MODULE_ROW = re.compile(r"`(src/[^`]+\.py)`")
 PACKAGE_HEAD = re.compile(r"^### (WP-[A-Z0-9]+)\s")
 PACKAGE_ITEMS = re.compile(r"^- items: (.*)$")
 
@@ -310,23 +313,23 @@ def merged(documents: dict[str, dict[str, object]]) -> tuple[dict[str, dict[str,
 
 
 def inventory_items(text: str) -> dict[str, str]:
-    """Item ID -> verdict, from the summary table of the inventory."""
+    """Item ID -> verdict, from the summary of the inventory (one entry per item, ADR-1040; `doc_rows`)."""
     items: dict[str, str] = {}
-    for line in text.splitlines():
-        match = SUMMARY_ROW.match(line)
-        if match:
-            assert match.group(1) not in items, f"item {match.group(1)} twice in the summary table"
-            items[match.group(1)] = match.group(3)
+    for entry in doc_rows.entries(text, "ID", ("Risk", "Verdict")):
+        item, risk, verdict = doc_rows.cells(entry, ("ID", "Risk", "Verdict"))
+        if SUMMARY_ROW.fullmatch(item) and risk in RISKS and verdict in VERDICTS:
+            assert item not in items, f"item {item} twice in the summary table"
+            items[item] = verdict
     return items
 
 
 def inventory_modules(text: str) -> dict[str, str]:
-    """Module path -> its cell (item IDs or `none - <reason>`), from the module table of the inventory."""
+    """Module path -> its cell (item IDs or `none - <reason>`), from the module list of the inventory."""
     rows: dict[str, str] = {}
-    for line in text.splitlines():
-        match = MODULE_ROW.match(line)
+    for entry in doc_rows.entries(text, "Module", ("Items",)):
+        match = MODULE_ROW.fullmatch(entry["Module"])
         if match:
-            rows[match.group(1)] = match.group(2).strip()
+            rows[match.group(1)] = entry.get("Items", "")
     return rows
 
 
@@ -670,17 +673,20 @@ def test_the_scan_shapes(source: str, expected: set[str]) -> None:
 
 
 def test_the_inventory_tables_parse() -> None:
+    summary = "| ID | Risk | Verdict | Kind |\n|---|---|---|---|\n"
     text = (
-        "| WV-01 | high | moves | x |\n| WV-02 | low | stays | y |\n"
-        "| `src/agent_runner/a.py` | WV-01, WV-02 |\n| `src/agent_runner/b.py` | none - parsing only |\n"
+        f"{summary}| WV-01 | high | moves | x |\n| WV-02 | low | stays | y |\n| WV-09 | none | moves | z |\n\n"
+        "- ID: WV-03\n  - Risk: low\n  - Verdict:\n    removed\n\n"
+        "| Module | Items |\n|---|---|\n"
+        "| `src/agent_runner/a.py` | WV-01, WV-02 |\n| `src/agent_runner/b.py` | none - parsing only |\n| x | y |\n"
     )
-    assert inventory_items(text) == {"WV-01": "moves", "WV-02": "stays"}
+    assert inventory_items(text) == {"WV-01": "moves", "WV-02": "stays", "WV-03": "removed"}
     assert inventory_modules(text) == {
         "src/agent_runner/a.py": "WV-01, WV-02",
         "src/agent_runner/b.py": "none - parsing only",
     }
     with pytest.raises(AssertionError, match="twice"):
-        inventory_items("| WV-01 | high | moves | x |\n| WV-01 | low | stays | y |\n")
+        inventory_items(f"{summary}| WV-01 | high | moves | x |\n| WV-01 | low | stays | y |\n")
     packages = "- items: VM-09\n### WP-01  One\n- items: WV-01, WV-03\n- files: x\n### WP-SUB  Two\n- items: \n"
     assert work_packages(packages) == {"WP-01": {"WV-01", "WV-03"}, "WP-SUB": set()}
 
@@ -777,7 +783,7 @@ def test_the_base_state_is_read_from_git(tmp_path: Path) -> None:
     (folder / "notes.txt").write_text("not an allow-list", encoding="utf-8")
     inventory = tmp_path / INVENTORY.relative_to(ROOT)
     inventory.parent.mkdir(parents=True)
-    inventory.write_text("| WV-01 | high | moves | x |\n", encoding="utf-8")
+    inventory.write_text("- ID: WV-01\n  - Risk: high\n  - Verdict: moves\n", encoding="utf-8")
     git("add", "-A")
     git("commit", "-q", "-m", "the guard")
     git("update-ref", "refs/remotes/origin/develop", "HEAD")

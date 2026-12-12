@@ -15,21 +15,27 @@ Inputs live in the agent repository: `images/golden.yaml`, `images/versions.json
 ## Build (on each runner device, as the runner account)
 
 A release runs these steps on every platform device by itself, only when the image's bundle changed since the commit
-it was built from ([platform-release.md](platform-release.md), phase images); the steps below are the way by hand. A
+it was built from ([platform-release.md](platform-release.md), phase images); the steps below are the way by hand.
+A
 build by hand on a platform device makes that device's record wrong: remove the image's entry from
 `<base>/components.json`, and the next release builds it again.
 
 1. Run the runner of the release commit: on a device installed from a checkout, update that checkout to it; on a
    platform device in the release layout, `current` must name it (a release switches it), and every command below runs
-   as `<base>/current/.venv/bin/python -m agent_runner …` with the daemon's settings. `agent-runner doctor` must be
+   as `<base>/current/.venv/bin/python -m agent_runner …` with the daemon's settings.
+   `agent-runner doctor` must be
    green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
-2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses). The
+2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses).
+The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
    (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the
    smoke tests (guest services healthy, `claude --version`, no automatic package updates (step `updates`, HOT-60),
    sandbox self-test of 05 §4.5, TUI start under Landlock),
-   stops the VM and renames it `golden-<claude>-<guest>-<yyyymmdd>`. Target < 2 min. Any failed check, or Landlock
-   ABI < 4, removes the build; the previous golden stays `ready`. Lima errors are appended to
+   stops the VM and renames it `golden-<claude>-<guest>-<yyyymmdd>`.
+   Target < 2 min.
+   Any failed check, or Landlock
+   ABI < 4, removes the build; the previous golden stays `ready`.
+   Lima errors are appended to
    `$AGENT_RUNNER_HOME/log/image.log`.
 3. `agent-runner image list` – the new version is `ready`; exactly one golden is `ready` for new clones.
 4. `agent-runner doctor` – `golden ok`, `landlock ok` (ABI from the build record).
@@ -46,12 +52,14 @@ build by hand on a platform device makes that device's record wrong: remove the 
 
 The release that brings the guest change `ADR-538-P3-boot-key` changes `src/agent_guest/` and `images/provision/`,
 so it builds a new golden on every platform device by itself; no step by hand is needed, and no secret, key or
-certificate is involved - the boot key is drawn inside each VM and never leaves it. What the operator checks once per
+certificate is involved - the boot key is drawn inside each VM and never leaves it.
+What the operator checks once per
 device after that release (all read-only):
 
 1. The build proved the library: its log holds the step `agent-golden: guest cryptography` and no
    `the guest agent cannot make its boot key` or `can reach /opt/agent-guest/crypto` (either one fails the build and
-   the previous golden stays `ready`). The wheels are the `tool_wheel_cryptography_*`, `tool_wheel_cffi_*` and
+   the previous golden stays `ready`).
+   The wheels are the `tool_wheel_cryptography_*`, `tool_wheel_cffi_*` and
    `tool_wheel_pycparser_*` pins of `images/versions.json`; moving one of them to a new version follows
    `images/README.md` and rebuilds the golden.
 2. `agent-runner image list` names the new golden with a guest version at or above the one of that release, and
@@ -71,62 +79,81 @@ device after that release (all read-only):
    becoming `ready`).
 4. A session started on the new golden has a key and one on an older golden has none - on the device, in the runner's
    store: `SELECT id, vm_id, boot_key IS NOT NULL AS has_boot_key FROM runner.session WHERE state NOT IN
-   ('stopped','failed')`. Both kinds of session run as before: nothing uses the key for model access yet.
+   ('stopped','failed')`.
+   Both kinds of session run as before: nothing uses the key for model access yet.
 
-A VM of an older golden keeps working without a boot key and keeps the former path (ADR-538 §4). The runner's minimum
+A VM of an older golden keeps working without a boot key and keeps the former path (ADR-538 §4).
+The runner's minimum
 guest stand is **not** raised by this release, so no VM is replaced for lacking a boot key; that raise, the central
 model relay and the steps of an operator for them (a central executor, its certificate, the operator's secrets as
-records) belong to the next part of P3 and to P2, and are described with those releases. The way back is the previous
+records) belong to the next part of P3 and to P2, and are described with those releases.
+The way back is the previous
 release: its runner ignores `boot_key` in the answer, and the column `runner.session.boot_key` stays unused.
 
 ## Operational test
 
 The release's operational test runs as a task of the test account in a **test workgroup** (ADR-112): every task there
-gets a fresh VM of the current golden that no other session shares, and the VM is deleted after the task. Mark the
+gets a fresh VM of the current golden that no other session shares, and the VM is deleted after the task.
+Mark the
 test account's workgroup once - `agent-platform wg placement --wg <wg_id> --vm-per-task on`, or on the workgroup
 screen "Where tasks run" → "Test workgroup: a VM of its own per task" - and check it with `agent-platform wg placement
---wg <wg_id>` (`"vm_per_task": true`). Without the mark the test runs in the workgroup's long-lived VM and may meet an
+--wg <wg_id>` (`"vm_per_task": true`).
+Without the mark the test runs in the workgroup's long-lived VM and may meet an
 old guest.
 
 ## Rollout to running workgroups
 
-No action needed. The runner moves every workgroup VM of an older golden to the newest one as soon as none of its
+No action needed.
+The runner moves every workgroup VM of an older golden to the newest one as soon as none of its
 sessions works (ADR-093 with addendum HOT-38): idle sessions are paused, the final checkpoints are taken, a VM of the
-newest golden takes over and the sessions continue there from their checkpoints at their next prompt. A VM whose guest
-is below the runner's minimum (0.3.0) gets no new session once the new golden is ready. Pool VMs of the old golden are
-deleted and refilled. Watch `agent-runner status` (`runner.status.golden`: VMs per golden; `runner.status.goldens
+newest golden takes over and the sessions continue there from their checkpoints at their next prompt.
+A VM whose guest
+is below the runner's minimum (0.3.0) gets no new session once the new golden is ready.
+Pool VMs of the old golden are
+deleted and refilled.
+Watch `agent-runner status` (`runner.status.golden`: VMs per golden; `runner.status.goldens
 vms_unsupported=0`), the device dashboard (pool refilled, VM probe green) and the alert `agent-runner-vm-probe-failed`.
 A VM that keeps its old golden says why on the workgroup screen (holds); `agent-platform wg vm-switch` moves one by
 hand.
 
 To rebuild one VM on the device on purpose (a broken guest, a VM set aside), run `agent-runner vm replace <vm_id>`:
 the daemon pauses its idle sessions, takes the final checkpoints, stops it and makes a fresh VM of the current golden
-within a minute - never while a session on it works (the answer says how many do). Do not move an instance away by
+within a minute - never while a session on it works (the answer says how many do).
+Do not move an instance away by
 hand: should it happen anyway, the runner deletes the VM's row at the next failed probe and rebuilds it
 (`vm.instance_missing`, `vm.rebuilt` in the log); the sessions continue from their checkpoints.
 
-From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy. To let a
+From the request until it is carried out the VM takes no new session, so new placements cannot keep it busy.
+To let a
 VM drain without replacing it (an overloaded guest, a VM you want to look at once it is empty), close it for new
 sessions with `agent-runner vm cordon <vm_id>`; the answer says how many sessions work, rest and are subagents there
-now. Nothing on the VM is stopped: new tasks go to other VMs, a resumed session leaves it when its checkpoint is
+now.
+Nothing on the VM is stopped: new tasks go to other VMs, a resumed session leaves it when its checkpoint is
 complete, a new subagent of a task on it goes to another VM while a resumed one stays on its own, and a session that finds
-no other VM stays there rather than failing (`cordoned=` in the `runner.vm.placement` line). `agent-runner status`
-shows `cordoned=` per VM and the gauge `agent_runner_vm_cordoned` follows it. `agent-runner vm uncordon <vm_id>` opens
+no other VM stays there rather than failing (`cordoned=` in the `runner.vm.placement` line).
+`agent-runner status`
+shows `cordoned=` per VM and the gauge `agent_runner_vm_cordoned` follows it.
+`agent-runner vm uncordon <vm_id>` opens
 it again; the state ends by itself when the VM is deleted or replaced.
 
 ## Retire
 
-Activating a new golden marks the previous one `retired` at once. The daemon removes every retired golden that no VM
+Activating a new golden marks the previous one `retired` at once.
+The daemon removes every retired golden that no VM
 references any more, except the previous one, at most every 10 minutes and never while an image build runs
-(`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait). `agent-runner image retire
+(`vm.golden_removed` in the log; `doctor` warns `golden_disk unused` while some wait).
+`agent-runner image retire
 <version>` deletes one at once (refused while a VM references it, and `golden_current` for the ready one).
 
-**Rollback:** there is no command to reactivate a retired golden. Roll back by checking out the previous release
+**Rollback:** there is no command to reactivate a retired golden.
+Roll back by checking out the previous release
 commit of the agent repository and running `agent-runner image build` again (a new golden of the old inputs becomes
-`ready`); VMs move to it at their next start as above. Test a release on one runner device before the others.
+`ready`); VMs move to it at their next start as above.
+Test a release on one runner device before the others.
 
 ## Test-mode goldens and shared caches (development only)
 
 E2E and attack-suite runs build TEST_MODE goldens (`image build --test-model-port <port>`, ADR-036) or clone the shared
-cache `cache-golden-<sha12>` with `image adopt` (TEST_MODE only, ADR-027 §7). Never build or adopt a TEST_MODE golden
+cache `cache-golden-<sha12>` with `image adopt` (TEST_MODE only, ADR-027 §7).
+Never build or adopt a TEST_MODE golden
 on a production runner; doctor warns `test_mode_on` when `AGENT_RUNNER_TEST_MODE` is not `0`.

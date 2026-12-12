@@ -18,15 +18,20 @@ every linked pull request of an open task to the device of the task's newest mai
 a conflict is told to that session in any state - held for the next step of a turn, relayed through the hub for a
 session that failed or stopped - once per conflict state instead of once per base tip (amendment "2026-12-04,
 ADR-608").
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4); devices of an organization keep this decision until D-538-1 (§6).
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): the branch keeper's GitHub reads, merge commit and signature run in the central executor, never in the runner of a platform device; the workspace export and import are sealed between the guest and the central executor, and the runner keeps only the timing of the round (§2, §4, P4);
+devices of an organization keep this decision until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25)
 - Deviates from DESIGN.md: no
-- Summary: Merging develop into a task branch took hours on 2026-12-01 (#320). Four causes are removed: the commit limits counted test artefacts of the workspace and the base's cleanly merged files, `github.merge_base` downloaded and rewrote the whole repository twice per call and every whole-repository operation of the runner slowed every other one down, the platform never noticed a moved base by itself, and derived files conflicted in every merge. The runner now leaves untracked build artefacts out of every commit, counts in a merge commit only the session's own changes on top of the prepared merge, takes the head's contents of a merge from the workspace export it already made and reads only what the base changed, bounds the merge to 10 minutes with phase lines in the log and lets at most three whole-repository walks run at once; a branch keeper merges a moved base into the open pull requests of idle tasks itself or tells the task at once which files conflict; the guest's contract digest stands next to its version, the audit actions of the contract test are collected, and the merge lane runs the tests a merge touches before the full suite
+- Summary: Merging develop into a task branch took hours on 2026-12-01 (#320).
+  Four causes are removed: the commit limits counted test artefacts of the workspace and the base's cleanly merged files, `github.merge_base` downloaded and rewrote the whole repository twice per call and every whole-repository operation of the runner slowed every other one down, the platform never noticed a moved base by itself, and derived files conflicted in every merge.
+  The runner now leaves untracked build artefacts out of every commit, counts in a merge commit only the session's own changes on top of the prepared merge, takes the head's contents of a merge from the workspace export it already made and reads only what the base changed, bounds the merge to 10 minutes with phase lines in the log and lets at most three whole-repository walks run at once;
+  a branch keeper merges a moved base into the open pull requests of idle tasks itself or tells the task at once which files conflict; the guest's contract digest stands next to its version, the audit actions of the contract test are collected, and the merge lane runs the tests a merge touches before the full suite
 
 Implements HOT-43 ("mir ist überhaupt nicht klar warum das so lange dauert, scheint mir ein bug zu sein") and
 [E-19](../KONZEPT.md#e-19) (exclude the class, not the case), with [E-25](../KONZEPT.md#e-25) (no new protective
-checks: what is left out of a commit is what `git` never adds either). Builds on ADR-084 (fixing conflicts by a merge
+checks: what is left out of a commit is what `git` never adds either).
+Builds on ADR-084 (fixing conflicts by a merge
 commit), ADR-015 (commits through the Git Data API) and ADR-070 with its addendum HOT-28 (continuations of the
 platform).
 
@@ -35,20 +40,26 @@ platform).
 Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 - 09:01 and 09:02 UTC: the merge commit with develop was refused twice with `size_exceeded` ("The commit changes more
-  than 500 files"). Develop brought 354 files since the merge base, 13 of them changed on both sides; the merge commit
-  counts only new content (ADR-084 §4), so the real changes stayed far below 500. The rest were files the workspace held
+  than 500 files").
+  Develop brought 354 files since the merge base, 13 of them changed on both sides; the merge commit
+  counts only new content (ADR-084 §4), so the real changes stayed far below 500.
+  The rest were files the workspace held
   and no tree did: the session ran the tests in its work VM and brought files back (`workvm_sync from_vm`), compiled
-  Python files among them. The runner exports the workspace without `git` and committed every file it found as new.
+  Python files among them.
+  The runner exports the workspace without `git` and committed every file it found as new.
   Commit `985081a9` of the same task at 11:44 carried 29 `__pycache__` files that way (`.gitignore` lists
-  `__pycache__/` and `*.py[cod]`). The 13 files both sides changed also counted: a clean line merge gives a blob
+  `__pycache__/` and `*.py[cod]`).
+  The 13 files both sides changed also counted: a clean line merge gives a blob
   neither side has.
 - `github.merge_base` took 1:42 at 08:49 alone, 2:16 at 09:17 with two at once and 8 to 31 minutes between 11:23 and
   12:23 with about ten at once; the two of 12:39 and 12:45 never ended, and commits took about 20 minutes from 12:10 on
-  (18 s at 08:55). Every call exported the workspace (11 268 files), downloaded and rewrote the head's and the base's
+  (18 s at 08:55).
+  Every call exported the workspace (11 268 files), downloaded and rewrote the head's and the base's
   tarballs (the whole repository twice) and imported the whole result - all in the runner's one process, so each walk
   slowed down every other one.
 - After the push at 11:59 five pull requests landed on develop; #320 conflicted again and nobody knew until a person
-  looked. The person then merged by hand with local `git` in a few minutes; the five conflicts were mechanical:
+  looked.
+  The person then merged by hand with local `git` in a few minutes; the five conflicts were mechanical:
   `contracts/VERSION`, the ADR index and tests naming the guest version.
 - Of 69 merge commits in the repository from 2026-11-20 to 2026-12-01, conflicts fell on `contracts/VERSION` (28,
   computed since #333), the ADR index (11, one file per ADR since #336), the digest table of
@@ -63,19 +74,23 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 - **Build artefacts** (`github.artefacts`): a new path with a segment `__pycache__`, `.pytest_cache`, `.mypy_cache`,
   `.ruff_cache`, `.tox`, `.nox`, `.venv` or `node_modules`, a file `*.pyc`, `*.pyo`, `.coverage`, `.coverage.*` or
-  `.DS_Store` is never added by `github.commit` (`commit.new_tree`). An artefact the parent tracks stays a normal file.
+  `.DS_Store` is never added by `github.commit` (`commit.new_tree`).
+  An artefact the parent tracks stays a normal file.
   The workspace digest of `merge_prep` leaves them out too, so they make no workspace dirty for `github.merge_base`.
 - **Merge commit** (`merge_commit.plan`): the new content (`upload`, as before scanned and uploaded) and the counted
   paths (`counted`) are apart: only a path whose blob is not the merge result the preparation stored counts for the
-  500 files, 10 MiB and 50 MiB - the session's own changes on top of the merge, resolved conflicts included. What the
+  500 files, 10 MiB and 50 MiB - the session's own changes on top of the merge, resolved conflicts included.
+  What the
   base brings, also as a clean line merge, never counts.
 
 ### 2. `github.merge_base` in seconds
 
 - The pre-check's export of the workspace stays in the operation's scratch directory; the executor takes the head's
-  contents from there. Only while more than 1 000 contents are missing (an empty or discarded workspace) it reads the
+  contents from there.
+  Only while more than 1 000 contents are missing (an empty or discarded workspace) it reads the
   head's tarball, and the base's only if still more are missing; the rest - usually just what the base changed - comes
-  with `GET /git/blobs`, eight at once. For #320 that is one export, a few hundred small reads and one import instead
+  with `GET /git/blobs`, eight at once.
+  For #320 that is one export, a few hundred small reads and one import instead
   of an export, two tarballs of the whole repository and an import.
 - `git` on the runner was considered and not taken: the runner keeps working without the `git` binary and without
   running anything of a repository (ADR-084, ADR-015), and the time went into reading the whole repository again, not
@@ -87,16 +102,19 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   the final line.
 - **Slots** (`github.heavy`): at most three whole-repository walks run at once per runner - `github.checkout`, the
   exports of the `github.commit` and `github.merge_base` pre-checks, the `github.merge_base` executor and the keeper's
-  export and import; the others wait in the order they came (logged with the time waited). Each then runs at the
+  export and import; the others wait in the order they came (logged with the time waited).
+  Each then runs at the
   speed of one.
 
 ### 3. The platform keeps task branches current (`github.keeper`)
 
 - Every 120 s the runner looks at the open pull requests its tasks opened (`github.create_pull_request`, not from a
-  fork) whose task still has a live main session. A base tip seen before costs one ref read.
+  fork) whose task still has a live main session.
+  A base tip seen before costs one ref read.
 - It acts only while that session is `idle` or `suspended`, never during a turn, with the identity the task's
   operations would use (ADR-078 resolution; since ADR-636 the task owner's, the person of the last turn plays no part),
-  within the workgroup's repository list and never on a protected branch. That person counts only
+  within the workgroup's repository list and never on a protected branch.
+  That person counts only
   while the device's verified log still gives them `wg:write` on the session's workgroup
   (`credentials.acting.still_acting`; since ADR-636 the task owner, `writing_owner`); otherwise the round does nothing
   (`owner_gone`; `no_owner` while the owner is not known) and no personal connection is used.
@@ -106,14 +124,16 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
   - **Clean, and the workspace is exactly the branch head** (the session is idle, no merge prepared or unpushed, a fresh
     export equals the head): the keeper commits the merge itself through the Git Data API (parents head and base tip,
     GitHub's tree checked against the computed one), moves the branch by fast-forward only, imports the merged files
-    into the workspace and remembers it as clean at the merge commit. The task is told what was merged.
+    into the workspace and remembers it as clean at the merge commit.
+    The task is told what was merged.
   - **Clean, but the workspace holds work that is not on the branch** (or the session is suspended): nothing is merged
     over it; the task is told to merge once its work is pushed.
 - The notice is a platform prompt with its own sender line (`speaker.PLATFORM_BRANCH`: the platform, not a person, a
   notice and no new instruction; with the imitation sentence of ADR-083 when its text holds a look-alike of a sender
   line), stored with the person of the last turn (cause `branch`, runner migration `0048_branch_keeper`) like the
   continuations - with nobody when that person no longer writes in the workgroup; a suspended session is resumed for
-  it. The branch names, paths and file names it quotes stand on one line, escaped as ADR-083 section 1 says.
+  it.
+  The branch names, paths and file names it quotes stand on one line, escaped as ADR-083 section 1 says.
 - Every base tip is one action and one notice per session and pull request (`runner.branch_keeper`).
 - The keeper's merge commit is not signed: it carries the base's commits and no change of the task (beyond the
   renumbering of the branch's own migrations of ADR-386 section 3).
@@ -122,7 +142,8 @@ Findings of 2026-12-01 for #320 (task branch `ad5f2026-orchestrator-hosted`):
 
 - `contracts/VERSION` (computed since #333) and the ADR index (one file per ADR since #336) stay as they are.
 - **Guest version**: the digest of the guest's contracts stands in `src/agent_guest/__init__.py` next to
-  `__version__` (`CONTRACTS_DIGEST`); the table of the test is gone. Two pull requests that change guest contracts
+  `__version__` (`CONTRACTS_DIGEST`); the table of the test is gone.
+  Two pull requests that change guest contracts
   conflict in these two lines only, and the resolution is mechanical: the base's lines, then
   `python scripts/guest_version.py --bump`.
 - **Audit actions of the contract test**: `test_enums.py` collects every `<change>_AUDIT` constant itself; a change adds
@@ -134,7 +155,8 @@ After a merge of the base into a branch the lane runs `make platform-test-affect
 tests of every package the merge changed and every test that uses a changed module directly or through other modules,
 read from the imports, plus the top-level tests; anything it cannot place selects all of `tests/platform`; since #621
 the same selection as the CI of a pull request, 07-testing.md section 8, so it is wider than the areas it named before);
-the full `make platform-ci` runs once, on the finished change, before the merge into the base. A
+the full `make platform-ci` runs once, on the finished change, before the merge into the base.
+A
 moved base is never a reason to defer it: "finished" is the state of the task's own change (ADR-497).
 
 ## Consequences
@@ -150,28 +172,36 @@ moved base is never a reason to defer it: "finished" is the state of the task's 
 
 ## Amendment (2026-12-01, review of HOT-43)
 
-The owner's rule: Warten auf Platz ist immer ein Fehler. Instructions to sessions arrived late or not at all on the
-evening of 2026-12-01. Changed against the decision above:
+The owner's rule: Warten auf Platz ist immer ein Fehler.
+Instructions to sessions arrived late or not at all on the
+evening of 2026-12-01.
+Changed against the decision above:
 
 - **No slots** (§2 "Slots" is withdrawn): nothing uses `github.heavy` any more - also not `github.bundle` (HOT-58),
   which took a slot meanwhile; the module is left as an empty docstring until it can be deleted (a commit operation
-  cannot remove a file the base still holds). No whole-repository walk waits for a place; the walks run in the `bulkio`
+  cannot remove a file the base still holds).
+  No whole-repository walk waits for a place; the walks run in the `bulkio`
   pool, which grows with the load instead of holding eight threads.
 - **Time limit** (§2): the 10 minutes end before the workspace import; a started import is never cut off, so the
   preparation and the digest always follow it.
 - **The keeper gives way to instructions** (§3): GitHub reads, the export and the merge run without the session's lock;
   the lock is taken only for the switch (ref update, import, notice), never while a delivery waits for it, and the
-  keeper stops at every safe point when a prompt arrived. The candidates of one tick run side by side, and a failure
-  ends only its own candidate's round. The daemon's loop (`github/tasks.py`) starts the next tick only after every
+  keeper stops at every safe point when a prompt arrived.
+  The candidates of one tick run side by side, and a failure
+  ends only its own candidate's round.
+  The daemon's loop (`github/tasks.py`) starts the next tick only after every
   candidate's round of the current one ended, so ticks never overlap and a slow candidate delays the next tick for all
   candidates; the guard that leaves a candidate alone while its round still runs (`keeper.running`) only takes effect
-  when `keeper.run_once` is called again before an earlier call ended. The resume of a suspended session for a notice
+  when `keeper.run_once` is called again before an earlier call ended.
+  The resume of a suspended session for a notice
   runs without the lock. §3's "Every 120 s" and the "two minutes" of the Consequences count from the end of the
   previous tick.
 - **Crash between ref update and import** (§3): the row is `merging` with the merge commit before the ref moves
-  (runner migration `0057_keeper_merging`). A failed ref update is checked against the branch at once: a branch that
+  (runner migration `0057_keeper_merging`).
+  A failed ref update is checked against the branch at once: a branch that
   holds the merge goes on as moved (import, `merged` or `stale`), one that does not drops the row, and when GitHub
-  cannot say the row stays. The next round finishes a row left behind as `stale` (the notice asks for a checkout) when
+  cannot say the row stays.
+  The next round finishes a row left behind as `stale` (the notice asks for a checkout) when
   the branch holds the merge commit - its head or an ancestor, also with commits on top - or drops it.
 - **Late notices** (§3): a notice that could not be handed over is handed over by a later round, except a conflict or
   behind notice of an older base tip or one the branch caught up with by itself, which is dropped; untold merges of
@@ -182,7 +212,9 @@ evening of 2026-12-01. Changed against the decision above:
 
   > **Amended by [ADR-681](681-github-app-company-identity.md) (2026-12-05):** for a company record that holds a
   > GitHub App the keeper's merge commit carries no author, committer or signature: GitHub signs it as `<slug>[bot]`,
-  > and the acting person is its `Co-authored-by` trailer. Such a record merges without a signing key. A merge that
+  > and the acting person is its `Co-authored-by` trailer.
+  > Such a record merges without a signing key.
+  > A merge that
   > brings a change below `.github/workflows/` the App's installation lacks `workflows` for writes nothing and ends
   > `behind` with the path `.github/workflows/`; its notice gives that reason (`NO_WORKFLOWS`).
 - **Tracked artefacts** (§1): the workspace digest leaves out only artefacts the compared tree does not track; the
@@ -190,16 +222,20 @@ evening of 2026-12-01. Changed against the decision above:
 
 ## Amendment (2026-12-02, ADR-497)
 
-The owner's rule: a moved target branch is never a reason to wait. Every merge of a clean base was a new head that
+The owner's rule: a moved target branch is never a reason to wait.
+Every merge of a clean base was a new head that
 voided the tests, the local CI report and the reviews a session had finished, and with `develop` moving every few
-minutes sessions merged, waited and started over without end. Changed against the decision above:
+minutes sessions merged, waited and started over without end.
+Changed against the decision above:
 
 - **The keeper no longer keeps branches current** (Summary, §3 "Clean, and the workspace is exactly the branch head"
   and "Clean, but the workspace holds work ...", Consequences "An idle task's branch follows its base by itself" are
   withdrawn): a clean base without a finding of the branch's migration numbers gives no merge, no row and no notice,
-  and the workspace is not exported for it. The keeper merges a clean base only when it took migration numbers of the
+  and the workspace is not exported for it.
+  The keeper merges a clean base only when it took migration numbers of the
   branch that the keeper renumbers (ADR-386 section 3); other findings of the branch's migrations get the notice
-  `findings` without a merge (ADR-497 step 4b). It tells a conflict at once - also one of the branch's own later
+  `findings` without a merge (ADR-497 step 4b).
+  It tells a conflict at once - also one of the branch's own later
   commits with a base tip it left alone.
 - **Every notice says exactly what to do** and what the new head needs, and that the session never waits for the
   base to stop moving; the sender line names a conflict or a renumbering, not a movement.
@@ -215,14 +251,16 @@ its base, and a later gate names the change.
 
 ## Amendment (2026-12-04, ADR-608)
 
-§3, first bullet: the keeper no longer looks only at the open pull requests its tasks opened. Its candidates are also
+§3, first bullet: the keeper no longer looks only at the open pull requests its tasks opened.
+Its candidates are also
 every linked pull request of an open task the hub assigns to the device of the task's newest main session, whatever
 opened it (`github.watch.extra`), and a conflict of one is told to that session in any state: held for the next step
 of a turn, handed over by the watch for a working session the keeper never tells, relayed through the hub for a
 session that failed or stopped ([ADR-608](608-every-session-on-a-pull-request-learns-of-its-conflict.md)).
 
 §3, bullet "Every base tip is one action and one notice per session and pull request": a conflict is told once per
-conflict state, not once per base tip. A later head whose conflicting files differ on the same tip renews the row of
+conflict state, not once per base tip.
+A later head whose conflicting files differ on the same tip renews the row of
 that tip (new head, files and time, so a new notice ID) and is told again; the same named files on a new head are the
 same conflict and are not told again - unless the pull request was read `clean` in between: a fixed conflict that
 comes back is a new one, also in files the session was told before; a conflict without a file list (one too large to compute, or a fork's row from

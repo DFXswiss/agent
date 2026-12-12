@@ -1,23 +1,30 @@
 # ADR-855: The platform's merge checks the migration numbers itself, with or without CI
 
-Status: Accepted (2026-12-09; task c92f3ca0 of the owner's instruction after the two duplicates of the day). Amends
+Status: Accepted (2026-12-09; task c92f3ca0 of the owner's instruction after the two duplicates of the day).
+Amends
 [ADR-386](386-migration-numbers-of-parallel-pull-requests.md) §1: the refusal at the merge that §1 decided is now
-also made by `github.merge`, not only by a required status. Section 3 waits for decision D-855-1 of the owner.
+also made by `github.merge`, not only by a required status.
+Section 3 waits for decision D-855-1 of the owner.
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
-- Summary: Since the owner's decision of 2026-12-09, 12:10 CET, pull requests that passed their review are merged into develop while CI does not run, and with it no check of the migration numbers; within three hours develop got hub 0100 twice and hub 0101 twice. `github.merge`, the operation every task and orchestrator merges with, now assesses the pull request against the current tip of its base right before it merges and refuses a merge that would leave a number twice, a gap or a changed base migration, with the number to take. Merges on GitHub's own page stay guarded only by the required status `agent/migrations` of ADR-386 §1, which the owner sets.
+- Summary: Since the owner's decision of 2026-12-09, 12:10 CET, pull requests that passed their review are merged into develop while CI does not run, and with it no check of the migration numbers; within three hours develop got hub 0100 twice and hub 0101 twice.
+  `github.merge`, the operation every task and orchestrator merges with, now assesses the pull request against the current tip of its base right before it merges and refuses a merge that would leave a number twice, a gap or a changed base migration, with the number to take.
+  Merges on GitHub's own page stay guarded only by the required status `agent/migrations` of ADR-386 §1, which the owner sets.
 
 ## Context
 
 - 2026-12-09: hub `0100_github_webhooks` (fd45be0) and `0100_session_model_binding` (9d0dfe7), then hub
-  `0101_session_model_binding` (1484310) and `0101_github_delivery_sealed` (8d09e2e) reached develop. A hub of that
+  `0101_session_model_binding` (1484310) and `0101_github_delivery_sealed` (8d09e2e) reached develop.
+  A hub of that
   state refuses to start (`migration_invalid`) or, after a repair, applies migrations in another order than its
   database did.
 - The check exists since ADR-386 §2 (`migration_numbers.assess`), but only as the commit status `agent/migrations`,
   posted by the CI controller per poll, and in the static job (`scripts/check_migrations.py`) on the merge result of a
-  push. Neither stopped the merges of the day: the static job does not run while CI is held, and the status stops a
-  merge only as a required check that is posted. `github.merge` read the
+  push.
+  Neither stopped the merges of the day: the static job does not run while CI is held, and the status stops a
+  merge only as a required check that is posted.
+  `github.merge` read the
   pull request, the workgroup's criteria and, where configured, the checks - never the migrations.
 - A status computed before another merge stays green after it (ADR-386 §1, the three minutes between #320 and #370):
   only a check at the moment of the merge sees the base the merge lands on.
@@ -42,8 +49,10 @@ the **current tip** of the base, with the same function as the status (`migratio
   renames keep the files' bytes (in an ID series: change only `-- requires:` lines): the status `agent/migrations`
   stays red for it ("the review decides which files are unreleased"), and the merge, which comes after that review,
   leaves the decision to it - otherwise no repair of today's duplicates on develop could be merged through the
-  platform. A repair that also edits a migration, leaves a version twice or a gap, or moves a released file blocks;
-- it holds whether or not any CI runs and whatever the workgroup's merge criteria say. No new error code: the head is
+  platform.
+  A repair that also edits a migration, leaves a version twice or a gap, or moves a released file blocks;
+- it holds whether or not any CI runs and whatever the workgroup's merge criteria say.
+  No new error code: the head is
   outdated against its base, which `merge_outdated` already tells sessions and auto-merge (ADR-695).
 
 A base without a declaration, a pull request that touches no series directory, and a declaration that does not fit
@@ -51,26 +60,35 @@ check nothing: the static check of the base reports a broken declaration, and re
 merge of its fix.
 
 Permissions (ADR-681 §2): the declaration and the directories are `contents`, which every merge token holds; the pull
-request's files need `pull_requests: read`. Since PR #1002 every App token of `github.merge` holds it (the merge reads
+request's files need `pull_requests: read`.
+Since PR #1002 every App token of `github.merge` holds it (the merge reads
 the pull request itself, which GitHub refuses without it on a private repository, ADR-681 §2), so the check's client
 (`merge.MIGRATION_READS`) has the same permissions and reuses the kept token.
 
 Two merges of the platform at once: on a declaring base the executor merges one pull request at a time per
 repository and base (`merge.serialised`): an in-process lock first, so a waiting merge holds no store connection, then
 a session advisory lock of its store (`merge.TRY_LOCK`, `hashtext('runner.github.merge')` with the repository and the
-base), polled. Each wait is bounded (`LOCK_WAIT_S`, two minutes), then the merge ends with a retryable `timeout`:
-nothing about the pull request is wrong, so auto-merge counts no refusal (ADR-695). A base that changed since the
-executor's first read (a retargeted pull request) is `merge_outdated`, with or without the lock. Only once it holds
+base), polled.
+Each wait is bounded (`LOCK_WAIT_S`, two minutes), then the merge ends with a retryable `timeout`:
+nothing about the pull request is wrong, so auto-merge counts no refusal (ADR-695).
+A base that changed since the
+executor's first read (a retargeted pull request) is `merge_outdated`, with or without the lock.
+Only once it holds
 the lock does the executor read the gates (head, criteria, verdicts, checks) and the migrations, so neither a verdict
-nor a number that arrived while it waited is missed; no store transaction stays open across GitHub's calls. A failed
+nor a number that arrived while it waited is missed; no store transaction stays open across GitHub's calls.
+A failed
 unlock closes the connection, which releases the lock, and a failure while the lock is let go after the merge call
-does not turn a merge that happened into a failure. A base without series takes no lock. The lock lives in the store
+does not turn a merge that happened into a failure.
+A base without series takes no lock.
+The lock lives in the store
 of the executor that runs the operation; merges of two executors with separate stores (devices of an organization
 until D-538-1) are not serialised against each other.
 
-What remains: GitHub has no merge call that is conditional on the base's tip. Between the executor's read and the
+What remains: GitHub has no merge call that is conditional on the base's tip.
+Between the executor's read and the
 merge call (one request, for a company account's App a few more: `_app_widens` reads the base and compares) a merge by
-another path - GitHub's page, or an executor with another store - can still land. The window shrinks from the time
+another path - GitHub's page, or an executor with another store - can still land.
+The window shrinks from the time
 between two polls of the status to the time of those requests.
 
 The merge call's own token never holds what the gates read: it runs under the lock, inside the gates' reading scope,
@@ -79,9 +97,11 @@ and its clients are opened outside that scope (`merge._own_permissions`), so a c
 
 ### 2. Merges on GitHub's page
 
-`github.merge` guards only merges through the platform. A merge on GitHub's page is guarded only by a required check.
+`github.merge` guards only merges through the platform.
+A merge on GitHub's page is guarded only by a required check.
 The fast one exists: `agent/migrations` (ADR-386 §2) is a commit status of the CI controller, computed from names
-without a VM and without a GitHub Actions runner, so it never waits in the queue of the Actions runs. A GitHub Actions
+without a VM and without a GitHub Actions runner, so it never waits in the queue of the Actions runs.
+A GitHub Actions
 job (for example `check_migrations.py` on `refs/pull/<n>/merge`, or a `merge_group` run of a merge queue) would wait in
 that queue and was therefore not chosen.
 
@@ -96,7 +116,8 @@ For it to guard, three things are needed that no pull request can do:
 ### 3. Open decision D-855-1
 
 Whether `agent/migrations` becomes a required check of `develop`, with or without "up to date before merging" (which
-makes every open pull request merge develop in after each merge), is the owner's decision. Until it is taken, merges on
+makes every open pull request merge develop in after each merge), is the owner's decision.
+Until it is taken, merges on
 GitHub's page are checked only after the fact, by the static job on the push to develop.
 
 ## Consequences

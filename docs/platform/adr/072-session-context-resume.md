@@ -2,27 +2,36 @@
 
 Status: Accepted (2026-11-23)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §8: a runner device of the platform loses the workgroup key with P7, so who computes the pull-request tag, seals the link body and registers the link from then on is part of open decision D-538-3 (recommendation: the central executor); until then the runner does it as decided here.
-Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12-07, rule E-62): §4: the local cache keeps the newest checkpoint of a task only while the task is open. Once the task is closed and the hub holds its newest checkpoint, the runner removes the task's cached checkpoints and logs with the rest of the task; a restore of a reopened task downloads from the hub like on any other device. A checkpoint the hub refused (quota, a hub without the route) stays the only copy: it holds the wipe, which fails loudly (`held_upload`) a day after the close and is retried, and is never deleted silently.
+Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12-07, rule E-62): §4: the local cache keeps the newest checkpoint of a task only while the task is open.
+Once the task is closed and the hub holds its newest checkpoint, the runner removes the task's cached checkpoints and logs with the rest of the task; a restore of a reopened task downloads from the hub like on any other device.
+A checkpoint the hub refused (quota, a hub without the route) stays the only copy: it holds the wipe, which fails loudly (`held_upload`) a day after the close and is retried, and is never deleted silently.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
 - Deviates from DESIGN.md: no
-- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device from the final checkpoint only when it is within the limit: a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
+- Summary: The original session continues: encrypted context checkpoints of transcript and workspace at the hub (zero-knowledge, chunked, quotas), restore with `claude --resume` of the same conversation on any VM or device (on another device from the final checkpoint only when it is within the limit:
+  a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111 addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds, an earlier one, so the work after it is lost, or, without one, by the reported emergency path), the fresh session only as a reported emergency path, PR → task as an opaque tag
 
 ## Context
 - [Idea 40](../KONZEPT.md#k-idee-40): on a later change request the platform finds the earlier task/session and restores
   **the original Claude Code session with its complete context**, also on another suitable Lima VM; "it is not enough
-  to start a new session with a summary". [Idea 43](../KONZEPT.md#k-idee-43) (sentence 4): continuing a task uses the original
-  session and its context. [Idea 39](../KONZEPT.md#k-idee-39): after the task is closed, logs, results **and context** are
+  to start a new session with a summary".
+  [Idea 43](../KONZEPT.md#k-idee-43) (sentence 4): continuing a task uses the original
+  session and its context.
+  [Idea 39](../KONZEPT.md#k-idee-39): after the task is closed, logs, results **and context** are
   kept. [§16 point 3](../KONZEPT.md#k-16-b3): "the session is resumable after completion"; [§16 point 7](../KONZEPT.md#k-16-b7): still to
-  be checked "session restore across devices". [Idea 44](../KONZEPT.md#k-idee-44) (basis only): sessions are synchronised
-  continuously so that they continue on another device without losing the last synchronised context. The concept
+  be checked "session restore across devices".
+  [Idea 44](../KONZEPT.md#k-idee-44) (basis only): sessions are synchronised
+  continuously so that they continue on another device without losing the last synchronised context.
+  The concept
   lives in the agent repository ([KONZEPT.md](../KONZEPT.md)); the links are absolute so that they resolve from both
   repositories.
 - Before this ADR the platform continued the original Claude Code session only while the main session was `idle` or
-  `suspended` on **the same VM** (`claude --resume`, `agent_runner.prompts.resume`, ADR-025). After `stopped`/`failed`,
+  `suspended` on **the same VM** (`claude --resume`, `agent_runner.prompts.resume`, ADR-025).
+  After `stopped`/`failed`,
   "Close task", a VM change or deletion, or more than seven days (guest retention), the hub created a new main session
   that started **fresh** and was told to read the chat (`RESTART_LINE`, decisions RUN-05 no. 20, 03-api.md §4.6.3) -
-  exactly the path idea 40 excludes. The audit AUD-04 (N1, W9) ranks this the most important gap.
+  exactly the path idea 40 excludes.
+  The audit AUD-04 (N1, W9) ranks this the most important gap.
 - Spike `spikes/session-resume` (workspace, KOR-33): see "Evidence" below.
 - Constraints: the hub is zero-knowledge (00-overview.md §3); transcripts and workspaces contain secrets; the VM is
   untrusted for the host (B4); the session is untrusted for the guest (B5); forward and backward compatibility with
@@ -32,12 +41,16 @@ Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12
 
 ### 1. What "the session" is
 The concept's session is the **Claude Code conversation** (`claude_session_id`, its transcript) together with the
-**workspace** it worked on. The hub keeps its model of platform sessions: every run of a task's main agent is a row
-of `hub.session`; `stopped`/`failed` stay final. A follow-up after `stopping`/`stopped`/`failed` or on a closed task
+**workspace** it worked on.
+The hub keeps its model of platform sessions: every run of a task's main agent is a row
+of `hub.session`; `stopped`/`failed` stay final.
+A follow-up after `stopping`/`stopped`/`failed` or on a closed task
 still creates a new main session row (03-api.md §4.6.3), but that row **continues the same conversation**: the runner
 restores the newest context checkpoint of the task into the new sandbox and starts `claude --resume
-<claude_session_id>` with the **same** `claude_session_id`. The transcript keeps every earlier turn; nothing is
-summarised. The `idle`/`suspended` fast path on the same VM is unchanged.
+<claude_session_id>` with the **same** `claude_session_id`.
+The transcript keeps every earlier turn; nothing is
+summarised.
+The `idle`/`suspended` fast path on the same VM is unchanged.
 
 ### 2. Checkpoint content (context archive v1)
 A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/context/export`), members in this order:
@@ -49,17 +62,20 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    `projects/<cwd slug>/<claude_session_id>/**` when present and `todos/<claude_session_id>-*.json` (spike: only the
    JSONL is required; the companion directory holds large tool results whose stored paths must stay valid; anything
    else - `settings*.json`, `.claude.json`, `commands/`, `agents/`, `skills/`, hooks, credentials - is **never**
-   exported, so a session cannot plant configuration into its successor). `file-history/<claude_session_id>/**` is
+   exported, so a session cannot plant configuration into its successor).
+   `file-history/<claude_session_id>/**` is
    not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive.
 3. `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
    `0644`/`0755`), directories including empty ones, and symbolic links that stay inside the workspace (as links);
    devices, FIFOs, links leaving the workspace and protected names are left out, and every omission is counted in
-   `context.json` (review amendment 5). When the workspace exceeds the workspace limit (§6) it is left out
+   `context.json` (review amendment 5).
+   When the workspace exceeds the workspace limit (§6) it is left out
    (`"workspace":"omitted_too_large"`) and the transcript is still saved; the restored session and the user are told
    so (`context_reason` `workspace_omitted`, or `workspace_partial` when entries were left out).
 A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; the export
 does not refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
-own damaged lines, review amendment 13). The export first waits, bounded, until the conversation file is quiet - for
+own damaged lines, review amendment 13).
+The export first waits, bounded, until the conversation file is quiet - for
 an `idle` session until the turn's final answer is written, because the `Stop` hook reports `idle` before Claude
 Code writes the turn (KOR-33 E2E) - and a conversation without a complete turn (no `user` and `assistant` record)
 is never a checkpoint: the guest answers `state_conflict` and the runner refuses such an archive
@@ -75,32 +91,42 @@ directories only, normalised relative paths, sizes and counts checked) before it
 - Chunk `i`: `nonce12 ‖ AES-256-GCM(k_ctx, chunk, AAD = P‖"context-chunk\0"‖canonical({"index":i,"object":id}))`.
 - Manifest (canonical JSON, clear): `{"v":1,"object","org","wg","task","session","author","epoch","salt","chunks",
   "size","digest","ts"}` where `size` = sum of the chunk ciphertext lengths and `digest` = b64u SHA-256 over the
-  concatenation of the SHA-256 of every chunk ciphertext in index order. `sig = Ed25519_device(P‖"context\0"‖
+  concatenation of the SHA-256 of every chunk ciphertext in index order.
+  `sig = Ed25519_device(P‖"context\0"‖
   canonical(manifest))` by the authoring device.
-- The hub sees only IDs, epoch, sizes, counts, digests and times (added to 04-crypto.md §7). Plaintext exists only on
+- The hub sees only IDs, epoch, sizes, counts, digests and times (added to 04-crypto.md §7).
+  Plaintext exists only on
   the execution device (runner scratch, 0700, removed after use) and inside the VMs of the workgroup.
 - A reader (runner of the restoring device) checks: the manifest signature with the author device's key from its
   verified membership log of the org, the author was assigned to the workgroup (log), manifest `org/wg/task` equal
   the restoring session's, `chunks`/`size`/`digest` equal the downloaded chunks, every chunk decrypts (AEAD), the
   decompressed archive passes tarsafe and `context.json` names the same `task_id` and a `session_id` of that task.
-  Any failure is `context_invalid` (fallback, §7). The hub can withhold or roll back to an older checkpoint of the
+  Any failure is `context_invalid` (fallback, §7).
+  The hub can withhold or roll back to an older checkpoint of the
   same task (like any withheld event); it cannot forge or read one.
 
 ### 4. When checkpoints are taken (runner, continuous)
 For main sessions (depth 0) the runner takes a checkpoint when the guest reports `idle`, `suspended`, `stopped` or
 `failed` (the guest keeps directories after an end, so this works after the agent ended), and every
 `context_interval_s` (default 600 s) while the session is `working`, and before a VM is stopped, deleted or replaced
-by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone). One checkpoint per
-session runs at a time; a due checkpoint during a running one is coalesced. Export and upload are separate steps:
+by a new golden (bounded wait; a due checkpoint stays due until the VM runs again or is gone).
+One checkpoint per
+session runs at a time; a due checkpoint during a running one is coalesced.
+Export and upload are separate steps:
 exports of several sessions run in parallel (bounded), uploads in the background; hashing, compression, encryption
-and file writes run outside the event loop. A checkpoint whose transcript and workspace members are identical
-(digest over those members only, not over `context.json`) to the session's previous one is not uploaded again. The
+and file writes run outside the event loop.
+A checkpoint whose transcript and workspace members are identical
+(digest over those members only, not over `context.json`) to the session's previous one is not uploaded again.
+The
 runner keeps the newest encrypted checkpoint of each task in its home (`contexts/`, sealed chunks and manifest as
 uploaded; at most `context_cache_bytes`, default 20 GiB, for all objects, the newest of each task kept) so that a
 restore on the same device needs no download and a checkpoint not yet uploaded (hub unreachable, quota) is not lost;
-upload is retried with the outbox backoff. A hub without the routes (`404` on the route) gets no uploads, only the
-newest local copy is kept. An upload the hub no longer knows (`404`, the 6 h expiry) is discarded and the checkpoint
-becomes due again under a new object ID. (Amended by ADR-776: the cached checkpoints and logs of a closed task leave
+upload is retried with the outbox backoff.
+A hub without the routes (`404` on the route) gets no uploads, only the
+newest local copy is kept.
+An upload the hub no longer knows (`404`, the 6 h expiry) is discarded and the checkpoint
+becomes due again under a new object ID.
+(Amended by ADR-776: the cached checkpoints and logs of a closed task leave
 the device once the hub holds its newest checkpoint; a refused one holds that wipe and is never deleted silently.)
 Subagent sessions are not checkpointed: they end
 with their parent, and the parent's transcript holds their reports (decisions/KOR-33).
@@ -109,7 +135,8 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
 - Tables `hub.context_object` (object ID, task, session, org, wg, author device, epoch, chunk count, size, digest,
   manifest + signature, state `uploading`/`complete`, created/completed times; foreign key to `hub.task` **on delete
   cascade** - a checkpoint is deleted with its task) and `hub.context_chunk` (object, index, ciphertext `bytea`,
-  SHA-256). PostgreSQL keeps chunks transactional and inside the existing backup.
+  SHA-256).
+  PostgreSQL keeps chunks transactional and inside the existing backup.
 - Device API (signed; upload and commit: the calling device is assigned to the session's workgroup **and** the main
   session runs or ran on it, rule E7):
   `PUT /v1/device/contexts/{object}/chunks/{index}` `{session_id, ct}` (idempotent for identical bytes, `409
@@ -118,14 +145,17 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
   chunks, digest; marks `complete` atomically; idempotent; one commit per task at a time); `GET
   /v1/device/contexts/{object}` → `{manifest, sig, created_at, completed_at}` and `GET
   /v1/device/contexts/{object}/chunks/{index}` → `{ct}` for any device assigned to the workgroup (a restore may run
-  on another device). An upload in progress or an object of another workgroup is never listed or downloadable.
-- **Order.** "Newest" is (creation time of the checkpoint's session at the hub, object ID UUIDv7) descending
+  on another device).
+  An upload in progress or an object of another workgroup is never listed or downloadable.
+- **Order.**
+  "Newest" is (creation time of the checkpoint's session at the hub, object ID UUIDv7) descending
   everywhere - the list, the device state and the pruning; never a device clock or the time of the commit, so a late
   upload of an earlier session never supersedes its successor's (review amendment 10).
 - `GET /v1/device/state`: a main session item names `resume_from` (the task's previous main session, **on any device**
   - the same-device condition of 03-api.md §4.6.3 is removed) and `context` `{object_id, session_id, created_at,
   size}` = the newest complete checkpoint of the task's main sessions (`session_id` tells the runner whether it is the
-  final checkpoint of `resume_from`, §7). Old runners ignore the new field (the device
+  final checkpoint of `resume_from`, §7).
+  Old runners ignore the new field (the device
   state is read with tolerant field access) and keep their fresh-start behaviour; new runners on an old hub see no
   `context` and fall back (§7) - forward and backward compatible.
 - Browser and agent (KOR-24 parity: the same documented API without a browser): continuing is the existing
@@ -148,15 +178,18 @@ local copy and a restore on the same device uses it; after a refusal of scope `o
 that limit - it stays local the same way, with the log line `upload_skipped`, so the audit row names each such
 session at its first refusal; amended by ADR-776: after the task's close that copy holds the task's wipe, which fails
 loudly as `held_upload` a day after the close), uploads without a new
-chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_bytes`
-(default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB). Reaching a limit gives a clear message
+chunk for 6 h are removed by a job.
+Runner: workspace limit `context_workspace_bytes`
+(default 4 GiB), transcript limit `context_transcript_bytes` (default 4 GiB).
+Reaching a limit gives a clear message
 (audit row, metric, log line), never a silent loss of older checkpoints.
 
 ### 7. Restore (runner) and the reported emergency path
 - A new main session whose desired entry names `context`: when `context.session_id` is not `resume_from`, the final
   checkpoint of the previous session is still due; the runner waits for it (same device: the local checkpoint, sealed
   locally is enough; another device: it reads the device state again) up to `context_wait_s` (default 180 s) and
-  then continues with the newest available one and says so (`stale`, review amendment 1). The request amender
+  then continues with the newest available one and says so (`stale`, review amendment 1).
+  The request amender
   fetches the checkpoint (local cache first - a copy that fails verification falls back to the hub's - else the hub,
   with backoff up to `context_wait_s` for transient errors; `404`, an invalid object or an incompatible version
   fail at once), verifies and decrypts it (§3; the author must have been assigned to the workgroup at the log state
@@ -165,24 +198,30 @@ chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_b
   unknown entry types; an unparseable version is `version_incompatible`), stages it in the target guest
   (`POST /v1/contexts/{session}/stage`, root-only staging directory, only the files of that `claude_session_id`; the
   rewriting and the ownership change happen there, with their own timeouts) and sets `restore {claude_session_id,
-  object_id}` in `POST /v1/sessions`, which then only moves the staged tree. The guest moves the staged transcript into the new session's Claude directory
+  object_id}` in `POST /v1/sessions`, which then only moves the staged tree.
+  The guest moves the staged transcript into the new session's Claude directory
   under the slug of the **new** work directory, replacing literally `/srv/sessions/<old>/` by `/srv/sessions/<new>/`
   and the old slug by the new one in the transcript and in the file names of the companion directory (without it the
   model sees the old directory and a "(was …)" note; entries are never filtered or reordered - filtering broke a
   compacted transcript in the spike), the workspace into `work/`, owned by the session user, and starts
-  `claude --resume <claude_session_id>`. The session learns in **one** sentence what changed (a new VM or device only
+  `claude --resume <claude_session_id>`.
+  The session learns in **one** sentence what changed (a new VM or device only
   when it changed, checkpoint time and whether it was the newest, workspace restored fully, partly or not, a work VM -
-  KOR-29 - must be requested again): the runner sends it as `restore.note` of `POST /v1/sessions`. It does not go
+  KOR-29 - must be requested again): the runner sends it as `restore.note` of `POST /v1/sessions`.
+  It does not go
   into the harness file: Claude Code keeps the system prompt of a conversation in its transcript and ignores
   `--append-system-prompt-file` on `--resume` (KOR-33 E2E), so a resumed model still sees the facts of its first
-  start. The guest keeps the sentence, with the current session facts the conversation does not know (platform
+  start.
+  The guest keeps the sentence, with the current session facts the conversation does not know (platform
   session ID, task, limits, ...), as a pending notice in the session's root-only state and attaches it once to the
   first decorated hook answer of the resumed conversation (`additionalContext` of `PreToolUse`, `PostToolUse` or an
   accepted `UserPromptSubmit`, 05-runner.md §§5.5, 8); a suspend and resume on the same VM is told the facts that
-  changed in the same way. The transcript itself is never replaced or summarised.
+  changed in the same way.
+  The transcript itself is never replaced or summarised.
 - A suspended session whose VM is gone (deleted, replaced by a new golden, another VM of the workgroup) is restored
   the same way under its own session ID instead of failing with `vm_start_failed`; its new `vm_id` is stored only
-  after the create succeeded. A restore into a guest that still has a suspended session of that ID (A → B → A)
+  after the create succeeded.
+  A restore into a guest that still has a suspended session of that ID (A → B → A)
   replaces its directories.
 - The guest's workspace scanner takes the restored tree as its baseline (it starts after the restore, HOT-06's rule):
   a restore never produces `session.file` events for restored files.
@@ -195,24 +234,31 @@ chunk for 6 h are removed by a job. Runner: workspace limit `context_workspace_b
   session starts fresh with the earlier harness line telling it to read the task's messages, and the runner sends
   the audit row `session.context_fallback {reason}`; the hub stores it on the session (`context_restore=fallback`,
   `context_reason`), counts it (`agent_hub_session_context_total{result,reason}`) and the web shows "This task was
-  continued by a new AI because …" on the task. A successful restore sends `session.context_restored {object_id,
+  continued by a new AI because …" on the task.
+  A successful restore sends `session.context_restored {object_id,
   workspace, stale}` once the guest reports `agent_starting`; the hub stores `context_restore=restored` and, for
   `workspace` `partial` or `omitted`, `context_reason` `workspace_partial`/`workspace_omitted`, which the web shows
   ("Continued with the full conversation; the workspace was only partly restored" / "… was too large and was not
-  restored"). A `--resume` start that fails in the start window of a restored session is marked `restore_failed`;
-  the session stays final and "Retry" applies (sessions are never revived). Never silent.
+  restored").
+  A `--resume` start that fails in the start window of a restored session is marked `restore_failed`;
+  the session stays final and "Retry" applies (sessions are never revived).
+  Never silent.
 
 ### 8. Pull request → task (idea 40 sentence 1, needed by idea 41)
-Repository and PR number are confidential. The relation is stored as an opaque tag:
+Repository and PR number are confidential.
+The relation is stored as an opaque tag:
 `hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)`, `tag = HMAC-SHA256(HKDF(ikm=WK_e,
-info=P‖"pr-link"), canonical({"number":n,"repo":"<owner>/<name> lower case"}))`. The runner registers it after a
+info=P‖"pr-link"), canonical({"number":n,"repo":"<owner>/<name> lower case"}))`.
+The runner registers it after a
 successful `github.create_pull_request` (`POST /v1/device/pr-links`); a member or the user's agent who knows repo
 and number and holds `WK_e` asks `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}` (`wg:read`) → `{task_id,
-session_id, created_at}` (each epoch it holds). The button on the PR (idea 41) is a later package.
+session_id, created_at}` (each epoch it holds).
+The button on the PR (idea 41) is a later package.
 
 ### 9. Interfaces kept open
 - KOR-31 (credit exhausted → "controlled stop, resumable"): stopping a session with `session.control {action:"stop"}`
-  now always leaves a checkpoint (§4, taken at `stopped`); the next prompt after a credit restores it (§7). The
+  now always leaves a checkpoint (§4, taken at `stopped`); the next prompt after a credit restores it (§7).
+  The
   billing package only needs to stop instead of failing; no extra resume mechanism.
 - Idea 44 / AUD-04 N6 (device failure): the checkpoint is device-independent; failover only has to place the next
   main session on another device - the restore path is the same.
@@ -252,21 +298,26 @@ only after a change) are fixed as well.
 
 ## Addendum 2026-12-08: the file history stays out of a checkpoint
 Owner rule of 2026-12-08 ([E-67](../KONZEPT.md#e-67)): the hub stores what it needs for its work and nothing twice,
-never what GitHub also holds or what the database holds already - and it deletes nothing. Claude Code's
+never what GitHub also holds or what the database holds already - and it deletes nothing.
+Claude Code's
 `file-history/<claude_session_id>/` holds a copy of every file its agent edited, taken before each edit, for Claude
-Code's own rewind of files. It is not the conversation, a `--resume` does not read it (spike KOR-33: only the JSONL is
+Code's own rewind of files.
+It is not the conversation, a `--resume` does not read it (spike KOR-33: only the JSONL is
 required), and what it copies is the workspace of earlier turns, whose current state the checkpoint carries anyway.
 Measured on 2026-12-08: the largest checkpoint (1585 MiB, uploaded every ten minutes) was 95 % file history (1.5 GB, 732
 entries) against a conversation of 21 MB.
 
 1. The guest no longer exports it (`agent_guest.contexts`); `context.json` `transcript_files` no longer names it.
 2. The runner leaves `transcript/file-history/**` out of every archive before it seals it (`gitpart.HISTORY`), so the
-   archives of guests that still export it - every VM until its golden is replaced - lose it too. Every archive
+   archives of guests that still export it - every VM until its golden is replaced - lose it too.
+   Every archive
    therefore passes `gitpart.reduce`, also one without a git base (before, only archives with a base did); an archive
-   without a base gets no `git.json`, as before. The log line `checkpoint_taken` names `history_files` and
+   without a base gets no `git.json`, as before.
+   The log line `checkpoint_taken` names `history_files` and
    `history_bytes`.
 3. A stage still accepts the file history in an older archive, and a restore from such a checkpoint puts it back as
-   before. A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
+   before.
+   A session restored from a newer checkpoint has no file history of its earlier turns: Claude Code's rewind
    of files reaches back only to the restore; the conversation, its tool results, todos and the workspace are complete,
    except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
@@ -276,10 +327,15 @@ entries) against a conversation of 21 MB.
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript
 created by user A in VM 1 was resumed by user B (other UID) in VM 2 in another work directory with `--resume`; the
 resumed request contained every earlier turn and the session ID stayed the same (the file is appended to;
-`--fork-session` would create a new ID). Only `projects/<slug>/<id>.jsonl` is required. The `version` field is
+`--fork-session` would create a new ID).
+Only `projects/<slug>/<id>.jsonl` is required.
+The `version` field is
 ignored; 2.0.76, 2.1.300, 2.1.330 and 2.1.331 resumed each other's transcripts without any message (older versions
-drop unknown entry types silently). A 62 MB transcript resumed in 2.8 s, one compacted after 104 MB in 1.3 s;
-compacted transcripts resume across VMs. Damaged lines are never reported. Details: `decisions/KOR-33.md`.
+drop unknown entry types silently).
+A 62 MB transcript resumed in 2.8 s, one compacted after 104 MB in 1.3 s;
+compacted transcripts resume across VMs.
+Damaged lines are never reported.
+Details: `decisions/KOR-33.md`.
 
 ## Consequences
 - Idea 40/43.4/39/§16 hold after stop, failure, VM deletion, more than seven days and on another VM or device (on
@@ -303,5 +359,6 @@ compacted transcripts resume across VMs. Damaged lines are never reported. Detai
 - Summary into a new session: explicitly excluded by idea 40.
 
 ## Deviation from DESIGN.md
-None beyond ADR-001. Replaces decisions RUN-05 no. 20 ("a new session never resumes with `--resume`") and the
+None beyond ADR-001.
+Replaces decisions RUN-05 no. 20 ("a new session never resumes with `--resume`") and the
 fresh-session sentence of 03-api.md §4.6.3.

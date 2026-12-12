@@ -6,7 +6,9 @@ Status: Accepted (2026-11-21)
 - Deviates from DESIGN.md: no (beyond 004)
 
 ## Context
-Private organizations get DFX platform devices assigned automatically (KONZEPT §3); the browser then wraps workgroup keys for that device. If the hub could vouch for device keys, a compromised hub could register a rogue device and receive keys. Customers are invited by DFX staff (ADR-004), which needs a platform-level role.
+Private organizations get DFX platform devices assigned automatically (KONZEPT §3); the browser then wraps workgroup keys for that device.
+If the hub could vouch for device keys, a compromised hub could register a rogue device and receive keys.
+Customers are invited by DFX staff (ADR-004), which needs a platform-level role.
 
 ## Decision
 - An Ed25519 **platform root key** is created offline with `agent-hub platform init` and kept by operators outside the hub.

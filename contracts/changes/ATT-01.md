@@ -1,10 +1,12 @@
 # ATT-01 – contract changes
 
-ADR-027 section 3 (additive). Decision: ADR-109 (files and images attached to prompts).
+ADR-027 section 3 (additive).
+Decision: ADR-109 (files and images attached to prompts).
 
 ## Event body `prompt` (`events/objects.json`)
 - `attachments` was reserved and had to be empty; it now holds up to 10 `attachment_ref`
-  `{object, name, type, bytes, epoch, salt, digest}` (new `$defs/attachment_ref`, 04-crypto.md section 4.14). An empty
+  `{object, name, type, bytes, epoch, salt, digest}` (new `$defs/attachment_ref`, 04-crypto.md section 4.14).
+  An empty
   list stays valid, so every prompt written before is still valid.
 
 ## API (`api/INDEX.json`)

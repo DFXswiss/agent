@@ -7,24 +7,30 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50)
 - Deviates from DESIGN.md: no
-- Summary: Every platform operation that touches a pull request is recorded at the hub as an opaque involvement row - the pull request's tag, the acting task and session, the role and the hub's time of the operation's end, with the sealed body of a link - and the runners register the operations of their stores once, the older ones too. `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` gives the link, every row and every task with its main sessions and subagents; `agent-platform pr show` and the row of the web's "Pull requests" views show them. A pull request no platform session touched says so; a person links it with `pr link`.
+- Summary: Every platform operation that touches a pull request is recorded at the hub as an opaque involvement row - the pull request's tag, the acting task and session, the role and the hub's time of the operation's end, with the sealed body of a link - and the runners register the operations of their stores once, the older ones too.
+  `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}` gives the link, every row and every task with its main sessions and subagents; `agent-platform pr show` and the row of the web's "Pull requests" views show them.
+  A pull request no platform session touched says so; a person links it with `pr link`.
 
 The owner, 2026-12-04: "gibt es über die API eine Möglichkeit, ganz einfach vom Pull-Request auf die involvierten
-Sessions und die involvierten Tasks zu kommen. Falls nicht, wäre das ein Bug, das muss zwingend angeboten werden."
+Sessions und die involvierten Tasks zu kommen.
+Falls nicht, wäre das ein Bug, das muss zwingend angeboten werden."
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
 A pull request led to at most one task: `hub.pr_link` holds one row per tag (ADR-084 section 1), written by the device
-after `github.create_pull_request` or by a person. Measured on 2026-12-04 with the agent tool:
+after `github.create_pull_request` or by a person.
+Measured on 2026-12-04 with the agent tool:
 
-- `pr show DFXswiss/agent#544` listed one link (the task that opened it). Three tasks worked on #544, each with review
+- `pr show DFXswiss/agent#544` listed one link (the task that opened it).
+  Three tasks worked on #544, each with review
   subagents; the two that continued it had only `github.get_pull_request`, `github.merge_base`, `github.commit` and
   `github.push` operations and were invisible from the pull request.
 - `pr show DFXswiss/agent#614` listed nothing: it was pushed by a session outside the platform, and nothing said so.
 
 The hub cannot read which pull request an operation names: its parameters and results are sealed events (ADR-003,
-ADR-014). Only a device (which executed the operation) and a member (who holds the workgroup key) can.
+ADR-014).
+Only a device (which executed the operation) and a member (who holds the workgroup key) can.
 
 ## Decision
 
@@ -32,36 +38,51 @@ ADR-014). Only a device (which executed the operation) and a member (who holds t
 
 A row is `(id, wg_id, epoch, tag, task_id, session_id | user_id, role, sealed, at)`: the tag of the pull request under
 an epoch of the workgroup (the HMAC of 04-crypto.md section 4.11, like a link), the sealed body of section 4.11a bound
-to the row's workgroup, epoch, tag, task and origin, the role and the time. There is no foreign key to `pr_link`: a
-pull request a session commented on or pushed to without opening it has no link and is still involved. Rows go with
+to the row's workgroup, epoch, tag, task and origin, the role and the time.
+There is no foreign key to `pr_link`: a
+pull request a session commented on or pushed to without opening it has no link and is still involved.
+Rows go with
 their task.
 
-| Operation | Role |
-|---|---|
-| `github.create_pull_request` | `created`; `adopted` when it found the pull request open already (`result.existing`, CI-02) - none when its own session created it (CI-02 D-12) |
-| `github.push`, `github.rebase` (the pull request of the branch) | `pushed`, `rebased` |
-| `github.merge_base` (not when it found the branch up to date) | `resolved_conflicts` |
-| `github.comment` | `reviewed` for an A38 review comment, else `commented` |
-| `review.verdict` | `reviewed` |
-| `github.update_pull_request`, `github.merge` | `updated`, `merged` |
-| `github.get_pull_request`, `github.list_commits`, `github.list_reviews` (once per session) | `read` |
-| a person asks the task (`pr fix-conflicts`, "Fix conflicts") | `asked` |
+- Operation: `github.create_pull_request`
+  - Role: `created`; `adopted` when it found the pull request open already (`result.existing`, CI-02) - none when its own session created it (CI-02 D-12)
+- Operation: `github.push`, `github.rebase` (the pull request of the branch)
+  - Role: `pushed`, `rebased`
+- Operation: `github.merge_base` (not when it found the branch up to date)
+  - Role: `resolved_conflicts`
+- Operation: `github.comment`
+  - Role: `reviewed` for an A38 review comment, else `commented`
+- Operation: `review.verdict`
+  - Role: `reviewed`
+- Operation: `github.update_pull_request`, `github.merge`
+  - Role: `updated`, `merged`
+- Operation: `github.get_pull_request`, `github.list_commits`, `github.list_reviews` (once per session)
+  - Role: `read`
+- Operation: a person asks the task (`pr fix-conflicts`, "Fix conflicts")
+  - Role: `asked`
 
 The device registers its row with `POST /v1/device/pr-involvement {session_id, operation_id, epoch, tag, role,
-sealed}` (`device:session`, a subagent's session too). The row's ID is the operation's: the hub checks that the
+sealed}` (`device:session`, a subagent's session too).
+The row's ID is the operation's: the hub checks that the
 operation is the session's, `succeeded` and of a type that allows the role, and takes the time of its end from
-`hub.operation` - no device clock. An operation whose end has not reached the hub yet is `404` (retried). A person's
+`hub.operation` - no device clock.
+An operation whose end has not reached the hub yet is `404` (retried).
+A person's
 `asked` row comes with `POST /v1/workgroups/{wg}/pr-involvement` (`wg:write`, the workgroup's current epoch, an ID of
-the client's). Both are audited `pr.involved {epoch, role}`.
+the client's).
+Both are audited `pr.involved {epoch, role}`.
 
 ### 2. The runner registers every operation once (`agent_runner.contexts.involvement`)
 
 The `contexts` task registers each succeeded operation of the table above that has no row in
-`runner.context_pr_involvement` yet, oldest first. That is also the back-fill: after the update every device registers
-the operations it ever executed, so #544 gets its three tasks and their subagents from the devices that ran them. A
+`runner.context_pr_involvement` yet, oldest first.
+That is also the back-fill: after the update every device registers
+the operations it ever executed, so #544 gets its three tasks and their subagents from the devices that ran them.
+A
 push or rebase names a branch: its pull request is the one an operation of the same task on the device names with that
 head (opened, read or merged into); a push waits for it up to two days (the first push of a task comes before its pull
-request). Only then an operation of another task counts, the one nearest in time to the push, so a branch name used
+request).
+Only then an operation of another task counts, the one nearest in time to the push, so a branch name used
 again never gives a new task's push to an old pull request; without one the push is skipped.
 
 ### 3. Reading (`GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`, `wg:read`)
@@ -72,30 +93,37 @@ person and sealed title; the route below stays and is the tool's way to an older
 
 The answer is `{link, involved, truncated, tasks, tasks_truncated}`: the link as `GET .../pr-links/{epoch}/{tag}`
 answers it (or null), every row oldest first and every task the rows name with its state and its sessions - main
-sessions and the subagents under them, with parent, depth, state and model. A tag with neither link nor row answers
-the empty form, so a `404` means a hub without the route (the tool then reads the link alone). Each list is bounded
+sessions and the subagents under them, with parent, depth, state and model.
+A tag with neither link nor row answers
+the empty form, so a `404` means a hub without the route (the tool then reads the link alone).
+Each list is bounded
 and says when it is cut (`truncated`, `tasks_truncated`, `sessions_truncated`); the tool and the web show that.
 A reader sees only workgroups they may read: the rows are per workgroup, and a pull request has another tag in each.
 
 `agent-platform pr show` reads it under every epoch the user holds of every readable workgroup, opens each row, and
 answers `involved {tasks, entries, platform, note}`: per task its title, roles, times, the people who asked it and its
 sessions with their own roles; per entry the commits a push or rebase brought (from its verified `operation.result`
-event), the number of a review within its task and whether a push came after a review (a fix of findings). Without
+event), the number of a review within its task and whether a push came after a review (a fix of findings).
+Without
 any platform task `platform` is false and `note` says how a person links it (`pr link`), after which `pr show` shows
-the link as `linked`. The web's pull-request row has "Who worked on it" with the same tasks, sessions and roles.
+the link as `linked`.
+The web's pull-request row has "Who worked on it" with the same tasks, sessions and roles.
 
 From a task to its pull requests stays `pr list --task` and the task's "Pull requests" tab.
 
 ## Alternatives
 
 - **A second row per pull request in `pr_link`**: its primary key is the tag; the first task keeps it and every reader
-  (attention, completion, the conflict watch) treats a link as "the task's pull request". Involvement is a different
+  (attention, completion, the conflict watch) treats a link as "the task's pull request".
+  Involvement is a different
   fact and does not change who owns the pull request.
 - **Extend `GET .../pr-links/{epoch}/{tag}`**: its `404` means "not linked", which `pr link`, `pr unlink` and
-  `pr fix-conflicts` rely on, and a pull request without a link must still show its involvement. The new route carries
+  `pr fix-conflicts` rely on, and a pull request without a link must still show its involvement.
+  The new route carries
   the link as well, so `pr show` makes one request per workgroup epoch, as before.
 - **Derive it in the client from every task's operations**: a member would have to open the operations of every task
-  of every workgroup to answer one pull request. The hub's opaque index answers it in one request per workgroup epoch.
+  of every workgroup to answer one pull request.
+  The hub's opaque index answers it in one request per workgroup epoch.
 
 ## Consequences
 

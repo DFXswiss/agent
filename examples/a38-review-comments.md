@@ -1,14 +1,38 @@
 # Review comment examples
 
-Worked comments for the visible text in [docs/a38.md](../docs/a38.md). Each comment below is a complete declaration. A second-run declaration on schema `a38-review/v2` includes the JSON boolean `blocks_merge`. This file is not a second specification.
+Worked comments for the visible text in [docs/a38.md](../docs/a38.md).
+Each comment below is a complete declaration.
+A second-run declaration on schema `a38-review/v2` includes the JSON boolean `blocks_merge`.
+This file is not a second specification.
 
-`EN:` comes first. Each label is its own line. The first review has a title and two sentences in each language. The second review has a title and one sentence: no defects, defects that do not block the merge, or defects that must be fixed. A blank line separates the languages. The title of a pass run names the model its review session ran with, the same text in both languages: `First review with <model>` / `Erster Review mit <model>`, and `Second review with <model>` / `Zweiter Review mit <model>`. `<model>` is the model's label (`Claude Opus 5.5`). That text is the `Model` line of every pass lane in the comment; `Provider` is the model's provider (`Anthropic`) and `Model number` is the model's ID (`claude-opus-5-5`). On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task (start the review subagent with an explicit model) and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657). The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a review session stay readable. An `n_a` run names no model. Two review comments are required before Ready. One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. Each comment still holds exactly one run. The task sentence and the machine block stay in `<details>`.
+`EN:` comes first.
+Each label is its own line.
+The first review has a title and two sentences in each language.
+The second review has a title and one sentence: no defects, defects that do not block the merge, or defects that must be fixed.
+A blank line separates the languages.
+The title of a pass run names the model its review session ran with, the same text in both languages: `First review with <model>` / `Erster Review mit <model>`, and `Second review with <model>` / `Zweiter Review mit <model>`.
+`<model>` is the model's label (`Claude Opus 5.5`).
+That text is the `Model` line of every pass lane in the comment; `Provider` is the model's provider (`Anthropic`) and `Model number` is the model's ID (`claude-opus-5-5`).
+On agent.dfx.swiss the platform checks the three against the model it recorded for a subagent session of the task (start the review subagent with an explicit model) and refuses a session ID, a placeholder or any other model; these are the only model names the platform lets through to GitHub, and only in the title and lane fields (KONZEPT E-80, an exception of ADR-657).
+The guard requires the slot on the comment Ready reads and does not judge the name, so older comments that name a review session stay readable.
+An `n_a` run names no model.
+Two review comments are required before Ready.
+One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
+A missing file, a missing key, or an empty list keeps two reviews required.
+An entry that exists only on the pull request head does not count.
+Each comment still holds exactly one run.
+The task sentence and the machine block stay in `<details>`.
 
-The head below is a placeholder. Use the current 40-hex head (64-hex in a SHA-256 repository). When the base revision has no `REVIEW.md`, the prompts are the two sentences shown. When it has `REVIEW.md`, each prompt is the compliance sentence from the specification.
+The head below is a placeholder.
+Use the current 40-hex head (64-hex in a SHA-256 repository).
+When the base revision has no `REVIEW.md`, the prompts are the two sentences shown.
+When it has `REVIEW.md`, each prompt is the compliance sentence from the specification.
 
 ## First review, no defects
 
-This is the comment Ready reads. Post it only when that run found no defects. `N` is how many passes that took.
+This is the comment Ready reads.
+Post it only when that run found no defects.
+`N` is how many passes that took.
 
 ````
 EN:
@@ -58,7 +82,16 @@ Set aside: none.
 
 ## Second review, no defects
 
-A later comment. Ready requires it together with the first review. One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch. A missing file, a missing key, or an empty list keeps two reviews required. An entry that exists only on the pull request head does not count. It does not replace the first-run comment. It is not used when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require. The only sentence under the title is `No defects.` / `Keine Mängel.`. `blocks_merge` is false and `defects` is 0. Do not add a sentence about the merge. The sentence about what the pull request changes stays in the details.
+A later comment.
+Ready requires it together with the first review.
+One review is enough only when the pull request opener is listed in `one_review_authors` in the trusted `.github/pr-guard.json` on the default branch.
+A missing file, a missing key, or an empty list keeps two reviews required.
+An entry that exists only on the pull request head does not count.
+It does not replace the first-run comment.
+It is not used when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require.
+The only sentence under the title is `No defects.` / `Keine Mängel.`.
+`blocks_merge` is false and `defects` is 0. Do not add a sentence about the merge.
+The sentence about what the pull request changes stays in the details.
 
 ````
 EN:
@@ -110,7 +143,10 @@ Set aside: none.
 
 ## Second review, defects that do not block the merge
 
-One sentence. `blocks_merge` is false and `defects` is an integer >= 1. Each defect is named in the details. The first review stays in place. This comment does not return the pull request to draft, and it does not replace the first-run comment.
+One sentence.
+`blocks_merge` is false and `defects` is an integer >= 1. Each defect is named in the details.
+The first review stays in place.
+This comment does not return the pull request to draft, and it does not replace the first-run comment.
 
 ````
 EN:
@@ -162,7 +198,13 @@ Set aside: none.
 
 ## Second review, defects that must be fixed
 
-One sentence. `blocks_merge` is true and `defects` is an integer >= 1. The guard returns a ready pull request to draft. The reason is `Review defects block the merge`. A write hold does not keep Ready. This comment does not replace the first-run comment. The first review stays in place. A newer second-run comment with `blocks_merge` false clears the draft.
+One sentence.
+`blocks_merge` is true and `defects` is an integer >= 1. The guard returns a ready pull request to draft.
+The reason is `Review defects block the merge`.
+A write hold does not keep Ready.
+This comment does not replace the first-run comment.
+The first review stays in place.
+A newer second-run comment with `blocks_merge` false clears the draft.
 
 ````
 EN:
@@ -214,18 +256,23 @@ Set aside: none.
 
 ## First review while that run still has defects
 
-The first review is posted only after that run has no defects left. Until then the review states the defects, and nothing else is posted as the first review comment:
+The first review is posted only after that run has no defects left.
+Until then the review states the defects, and nothing else is posted as the first review comment:
 
 ```
 FINDINGS:
 1. src/pay.ts:40 — the amount is taken from the request, so the caller can underpay.
 ```
 
-After the fix, post the [first review](#first-review-no-defects). `N` is the number of passes until no defects remained. Defects found later by the second review use the two comments above, not this list.
+After the fix, post the [first review](#first-review-no-defects).
+`N` is the number of passes until no defects remained.
+Defects found later by the second review use the two comments above, not this list.
 
 ## Not this
 
-The pass-count lines are not the second review. Neither is a mixed pair, nor the old two-sentence defect pair. A second review that found no defects does not add a sentence about the merge.
+The pass-count lines are not the second review.
+Neither is a mixed pair, nor the old two-sentence defect pair.
+A second review that found no defects does not add a sentence about the merge.
 
 ```
 EN:

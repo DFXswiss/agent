@@ -1,0 +1,353 @@
+"""`scripts/check_markdown.py`: the layout of Markdown files (ADR-1040), run by `make platform-lint`.
+
+Each rule is shown failing on a small text and passing on its exemptions; the block scanner is shown on every block kind
+it knows; the command runs on small repositories in `tmp_path` and on this repository.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import subprocess
+import sys
+from pathlib import Path
+from types import ModuleType
+
+import pytest
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = REPO_ROOT / "scripts" / "check_markdown.py"
+
+
+def _script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location("check_markdown", SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules["check_markdown"] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+TOOL = _script()
+LONG = "word " * 90  # 450 characters without a sentence boundary
+
+
+def kinds(text: str) -> list[str]:
+    return [line.kind for line in TOOL.scan(text)]
+
+
+def found(text: str, path: str = "a.md") -> list[str]:
+    return list(TOOL.findings(path, text))
+
+
+GOOD = (
+    """# A title. With two sentences
+
+One sentence per line.
+A second one, e.g. with an abbreviation, z. B. so, and on 12. Dezember.
+Version 1.2 is fine, `a. B` in code is fine, [a link](https://x.y/a.b "T. X") is fine.
+An escaped point\\. Then a capital is fine, and <span title="a. B">a tag</span> is fine.
+
+- A list item.
+  Its second sentence.
+> A quote.
+> Its second sentence.
+
+| Short | Facts |
+|---|---|
+| a | b |
+
+```
+A fenced line. Two sentences and """
+    + "x " * 300
+    + """
+```
+
+    An indented line. Two sentences.
+
+https://example.com/"""
+    + "a" * 450
+    + """
+
+<div>
+An HTML block. Two sentences.
+</div>
+
+[ref]: https://example.com "A title. Two sentences"
+"""
+)
+
+
+def test_a_good_file_has_no_findings() -> None:
+    assert found(GOOD) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "finding"),
+    [
+        (LONG + "\n", "a.md:1: line-length: 450 characters (at most 400)"),
+        ("# " + LONG + "\n", "a.md:1: line-length: 452 characters (at most 400)"),
+        ("One. Two.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 6"),
+        ("Done! `Two` follows.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 7"),
+        ("Why? (Because) so.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 6"),
+        ('He said "one." **Two** follows.\n', "a.md:1: one-sentence-per-line: a new sentence starts at column 16"),
+        ("- Item one. Item two.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 13"),
+        ("> Quote one. Quote two.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 14"),
+        ("A first line\nthat ends. Then\n", "a.md:2: one-sentence-per-line: a new sentence starts at column 12"),
+        ("in 2026. Then\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 10"),
+        (
+            "| A | B |\n|---|---|\n| " + "c" * 121 + " | d |\n",
+            "a.md:3: table-prose: cell 1 has 121 characters (at most 120)",
+        ),
+        ("| A | B |\n|---|---|\n| c | One. Two. |\n", "a.md:3: table-prose: cell 2 holds more than one sentence"),
+    ],
+)
+def test_each_rule_fails(text: str, finding: str) -> None:
+    assert found(text) == [finding]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "e.g. This\n",
+        "i.e. That\n",
+        "z. B. So\n",
+        "A. Smith\n",
+        "am 12. Dezember\n",
+        "Nr. 5\n",
+        "Done.\n",
+        "Done.  \n",
+        "Done.no space\n",
+        "done. lower case\n",
+        'Quoted." \n',
+        "An escaped \\. Then\n",
+        "A double \\\\\\. Then\n",
+        "Code `a. B` here\n",
+        "Code ``a ` b. C`` here\n",
+        "Link [x](<a. B>) here\n",
+        "Tag <a title='x. Y'>t</a> here\n",
+        "Link [x](https://y/a.b 'T. X') here\n",
+    ],
+)
+def test_no_boundary(text: str) -> None:
+    assert found(text) == []
+
+
+def test_a_code_span_may_continue_on_the_next_line() -> None:
+    assert found("A `code\nspan. With` end\n") == []
+    assert found("A `code\nspan. With end\n") == ["a.md:2: one-sentence-per-line: a new sentence starts at column 7"]
+
+
+def test_boundaries_of_a_text() -> None:
+    assert TOOL.boundaries("One. Two! Three? (Four.) Five") == [(4, 5), (9, 10), (16, 17), (24, 25)]
+    assert TOOL.boundaries("End. ") == []
+    assert TOOL.boundaries("End. (") == []
+
+
+def test_code_spans() -> None:
+    assert TOOL.code_spans("a `b` c") == [False, False, True, True, True, False, False]
+    assert TOOL.code_spans("a `b") == [False] * 4
+    assert TOOL.code_spans("\\`a` b") == [False, False, False, False, False, False]
+    assert TOOL.code_spans("``a`b`` c") == [True] * 7 + [False, False]
+    assert TOOL.code_spans("`a\\` b") == [True] * 4 + [False, False]
+
+
+def test_protected_spans() -> None:
+    assert TOOL.protected("[a](b.c 'T. X') d") == [False] * 3 + [True] * 12 + [False] * 2
+    assert TOOL.protected("`](x)`") == [True] * 6
+    # a tag or a link destination that starts inside a code span protects nothing behind the code span
+    assert found("See `<a b` here. Next one c>.\n") == [
+        "a.md:1: one-sentence-per-line: a new sentence starts at column 18"
+    ]
+    assert found("See `](x` 'here. Next one y').\n") == [
+        "a.md:1: one-sentence-per-line: a new sentence starts at column 18"
+    ]
+
+
+def test_cells() -> None:
+    assert TOOL.cells("| a | b |") == ["a", "b"]
+    assert TOOL.cells("a | b") == ["a", "b"]
+    assert TOOL.cells("| a \\| b | c \\|") == ["a \\| b", "c \\|"]
+    assert TOOL.cells("|") == []
+
+
+def test_single_token() -> None:
+    assert TOOL.single_token("  https://x.y/z")
+    assert not TOOL.single_token("a b")
+    assert not TOOL.single_token("   ")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("", []),
+        ("a\n\nb", ["prose", "blank", "prose"]),
+        ("# H\nText\n===\n---\n***\n", ["heading", "heading", "heading", "break", "break"]),
+        ("a\nb\n---\n", ["heading", "heading", "heading"]),
+        ("---\ntitle: x\n---\nText\n", ["front-matter", "front-matter", "front-matter", "prose"]),
+        ("---\nno end\n", ["break", "prose"]),
+        ("```\ncode\n```\nText\n", ["code", "code", "code", "prose"]),
+        ("````\n```\nstill\n````x\n````\nText\n", ["code"] * 5 + ["prose"]),
+        ("~~~\n```\n~~~\n", ["code"] * 3),
+        ("``` a ` b\n", ["prose"]),
+        ("- ```\n  code\n- item\n", ["code", "code", "prose"]),
+        ("    code\n\n    more\nText\n", ["code", "blank", "code", "prose"]),
+        ("Text\n    lazy\n", ["prose", "prose"]),
+        ("> a\nlazy\n> b\n", ["prose", "prose", "prose"]),
+        ("> a\n\nb\n", ["prose", "blank", "prose"]),
+        ("> - a\n>   b\n", ["prose", "prose"]),
+        ("- a\n\n  b\n\nc\n", ["prose", "blank", "prose", "blank", "prose"]),
+        ("-\n  b\n", ["blank", "prose"]),
+        ("-      wide\n  next\n", ["code", "prose"]),
+        ("1. a\n2. b\n", ["prose", "prose"]),
+        ("Text\n2. not a list\n", ["prose", "prose"]),
+        ("Text\n1. a list\n", ["prose", "prose"]),
+        ("Text\n-\n", ["heading", "heading"]),
+        ("Text\n- - -\n", ["prose", "break"]),
+        ("<div>\nx\n\ny\n", ["html", "html", "blank", "prose"]),
+        ("<!-- a\nb -->\nText\n", ["html", "html", "prose"]),
+        ("<!-- one line -->\nText\n", ["html", "prose"]),
+        ("<pre>\nx\n</pre>\nText\n", ["html", "html", "html", "prose"]),
+        ("<?php\n?>\n<!DOCTYPE html>\n<![CDATA[\n]]>\n", ["html"] * 5),
+        ("<custom-tag>\nx\n\nText\n", ["html", "html", "blank", "prose"]),
+        ("Text\n<custom-tag>\n", ["prose", "prose"]),
+        ("- <div>\n  x\n- y\n", ["html", "html", "prose"]),
+        ("| a | b |\n|---|---|\n| c | d |\nno pipe\n\nText\n", ["table"] * 4 + ["blank", "prose"]),
+        ("| a | b |\n|---|---|\n# H\n", ["table", "table", "heading"]),
+        ("- | a |\n  |---|\n  | b |\n- c\n", ["table", "table", "table", "prose"]),
+        ("| a | b |\n|---|\n", ["prose", "prose"]),
+        ("a\n|---|\n", ["prose", "prose"]),
+        ("Text\n[x]: https://y\n", ["prose", "prose"]),
+        ("[x]: https://y\n[y]: <z> 'T'\n[z]: not a definition\n", ["link-definition"] * 2 + ["prose"]),
+    ],
+)
+def test_scan(text: str, expected: list[str]) -> None:
+    assert kinds(text) == expected
+
+
+def test_scan_starts_and_paragraphs() -> None:
+    lines = TOOL.scan("> - a\n>   b\n\nc\n")
+    assert [(line.start, line.paragraph) for line in lines] == [(4, 0), (4, 0), (0, -1), (0, 1)]
+    # a lazy continuation line belongs to the paragraph of the block quote it continues
+    assert [line.paragraph for line in TOOL.scan("> a\nlazy\n> b\n")] == [0, 0, 0]
+
+
+def test_long_lines_that_are_exempt() -> None:
+    assert found("- " + "x" * 450 + "\n") == []
+    assert found("```\n" + LONG + "\n```\n") == []
+    assert found("    " + LONG + "\n") == []
+
+
+def test_data_tables_keep_their_form(monkeypatch: pytest.MonkeyPatch) -> None:
+    table = "| A | B |\n|---|---|\n| One. Two. | " + "x " * 220 + "|\n"
+    assert len(found(table, "d.md")) == 3
+    monkeypatch.setattr(TOOL, "DATA_TABLES", {("d.md", "| A | B |"): "ADR-001: tests/test_d.py"})
+    # a kept table skips `table-prose` only: its lines still keep the bound
+    assert found(table, "d.md") == ["d.md:3: line-length: 455 characters (at most 400)"]
+    assert found("Text\n", "d.md") == [
+        "d.md:1: data-table: no table has the header '| A | B |'; remove its entry from DATA_TABLES"
+    ]
+    assert len(found(table, "e.md")) == 3
+
+
+# The exemptions as they stand; the lists may lose entries, a new entry needs a change of this test and its review.
+KEPT_TABLES = frozenset(
+    {
+        ("DESIGN.md", "| Type | Tag | Who writes | Who executes |"),
+        ("DESIGN.md", "| Draft idea | Why refused |"),
+    }
+)
+KEPT_FILES = frozenset(
+    {
+        *("KEY-PROTOCOL.md", "PROTOCOL.md", "README.md", "RECORD-PROTOCOL.md"),
+        *("docs/a38-job-adapters.md", "docs/conflict-mandate.md", "docs/device-protocol.md"),
+        *("docs/github-accounts.md", "docs/github-app-company-identity.md", "docs/team-record.md"),
+        "skills/session-store/SKILL.md",
+        *(f"src/agent_cli/skills/{name}/SKILL.md" for name in ("conflicts", "error-fix", "review-loop", "spine")),
+        "src/agent_cli/skills/session-store/SKILL.md",
+    }
+)
+
+
+def test_the_exemptions_only_shrink() -> None:
+    assert set(TOOL.DATA_TABLES) <= KEPT_TABLES
+    assert TOOL.EXEMPT_FILES <= KEPT_FILES
+    assert set(TOOL.EXEMPT_PREFIXES) <= {"pilots/browser_use/"}
+    assert set(TOOL.EXEMPT_NAMES) <= {"agents.md"}
+
+
+def test_every_kept_table_names_the_rule_and_an_existing_file() -> None:
+    for reason in TOOL.DATA_TABLES.values():
+        rule, _, path = reason.partition(": ")
+        assert rule.startswith("ADR-"), reason
+        assert (REPO_ROOT / path).is_file(), reason
+
+
+@pytest.mark.parametrize(
+    ("path", "exempt"),
+    [
+        ("AGENTS.md", True),
+        ("deep/dir/Agents.md", True),
+        ("pilots/browser_use/bench/prompts/table-baseline.md", True),
+        ("README.md", True),
+        ("src/agent_cli/skills/spine/SKILL.md", True),
+        ("docs/platform/KONZEPT.md", False),
+        ("CONTRIBUTING.md", False),
+    ],
+)
+def test_exempt_files(path: str, exempt: bool) -> None:
+    assert TOOL.exempt(path) is exempt
+
+
+def _git(root: Path, *args: str) -> None:
+    subprocess.run(["git", "-C", str(root), *args], check=True, capture_output=True)
+
+
+def test_tracked_reads_git_and_falls_back_to_the_tree(tmp_path: Path) -> None:
+    (tmp_path / "node_modules").mkdir()
+    (tmp_path / "node_modules" / "x.md").write_text("x\n")
+    (tmp_path / "b").mkdir()
+    (tmp_path / "b" / "c.md").write_text("c\n")
+    (tmp_path / "a.md").write_text("a\n")
+    assert TOOL.tracked(tmp_path) == ["a.md", "b/c.md"]
+    _git(tmp_path, "init", "-q")
+    _git(tmp_path, "add", "a.md")
+    assert TOOL.tracked(tmp_path) == ["a.md"]
+
+
+def test_main(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    (tmp_path / "good.md").write_text("One.\nTwo.\n")
+    (tmp_path / "bad.md").write_text("One. Two.\n")
+    (tmp_path / "AGENTS.md").write_text("One. Two.\n")
+    assert TOOL.main(["--root", str(tmp_path), "good.md", "missing.md", "AGENTS.md"]) == 0
+    assert capsys.readouterr() == ("markdown: 1 files, 0 findings (ADR-1040)\n", "")
+    assert TOOL.main(["--root", str(tmp_path)]) == 1
+    assert capsys.readouterr() == (
+        "markdown: 2 files, 1 findings (ADR-1040)\n",
+        "bad.md:1: one-sentence-per-line: a new sentence starts at column 6\n",
+    )
+
+
+def test_the_script_runs_as_make_runs_it(tmp_path: Path) -> None:
+    (tmp_path / "bad.md").write_text("One. Two.\n")
+    bad = subprocess.run(
+        [sys.executable, str(SCRIPT), "--root", str(tmp_path)], capture_output=True, text=True, check=False
+    )
+    assert (bad.returncode, bad.stdout) == (1, "markdown: 1 files, 1 findings (ADR-1040)\n")
+
+
+def test_make_platform_lint_runs_the_check() -> None:
+    makefile = (REPO_ROOT / "Makefile").read_text(encoding="utf-8")
+    recipe = makefile.split("\nplatform-lint:\n", 1)[1].split("\n\n", 1)[0]
+    assert "\t$(PYTHON) scripts/check_markdown.py" in recipe.splitlines()
+
+
+def test_the_required_check_runs_it_on_every_pull_request() -> None:
+    """`platform-pr-check` is dispatched for every pull request after Review 1, Markdown-only ones included; the gate
+    dispatches `platform-static` only for its paths."""
+    workflow = (REPO_ROOT / ".github" / "workflows" / "platform-pr-check.yml").read_text(encoding="utf-8")
+    assert "\n        run: python3 -I scripts/check_markdown.py\n" in workflow
+
+
+def test_this_repository_passes() -> None:
+    assert TOOL.main(["--root", str(REPO_ROOT)]) == 0

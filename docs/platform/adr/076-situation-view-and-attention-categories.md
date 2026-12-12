@@ -1,7 +1,8 @@
 # ADR-076: The situation view – every task in one attention category the hub derives from metadata
 
 Status: Accepted (2026-11-24)
-Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - with the last steps of P7 the text of `human.question` and `human.approval` is sealed by the guest under the session key and written by the party open decision D-538-3 names for the session's events, which also checks its length; the runner sees only the type and the IDs (§4a). Until then this decision holds as written.
+Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §3 - with the last steps of P7 the text of `human.question` and `human.approval` is sealed by the guest under the session key and written by the party open decision D-538-3 names for the session's events, which also checks its length; the runner sees only the type and the IDs (§4a).
+Until then this decision holds as written.
 Changed 2026-12-02 by [ADR-484](484-cloud-task-window.md): the local session of E-47 is removed, and with it the attention rule for a local main session (rule 4).
 Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is computed once, by the hub): the summary carries `open_total`, and `GET /v1/me/attention/summary` gives the counters of every org of the caller with their sums; clients show them and add nothing up (section 4).
 
@@ -12,16 +13,19 @@ Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is co
 ## Context
 - The concept makes autonomous work the main purpose: "Das Dashboard priorisiert Agentenstatus, Fortschritt,
   Blockaden und erforderliche Entscheidungen" ([Idee 32](../KONZEPT.md#k-idee-32)); people, main agents and subagents
-  are told apart and the dashboard shows responsibilities and relations ([Idee 31](../KONZEPT.md#k-idee-31)). The home
+  are told apart and the dashboard shows responsibilities and relations ([Idee 31](../KONZEPT.md#k-idee-31)).
+  The home
   of an organization was a prompt field with the recent tasks of one workgroup; the task overview (KOR-32,
-  [E-21](../KONZEPT.md#e-21)) shows only task states. Nobody could see at a glance where a human is needed.
+  [E-21](../KONZEPT.md#e-21)) shows only task states.
+  Nobody could see at a glance where a human is needed.
 - Rules that bound the solution: there can be ten agents or a thousand ([E-02](../KONZEPT.md#e-02)); everything works
   without a browser ([E-04](../KONZEPT.md#e-04)); a missing precondition is started, not explained
   ([E-05](../KONZEPT.md#e-05)); no view may fail on the amount of data ([E-19](../KONZEPT.md#e-19)); the hub never sees
   content ([§5 Punkt 2](../KONZEPT.md#k-5-b2), ADR-003).
 - The hub already holds, in plaintext and for other reasons (`04-crypto.md` §7): task state and reason, session
   states, reasons and the session tree, operation types, states and error codes, the event headers (kind, task,
-  receive time) and the device assignments of the workgroups. Everything the situation view needs to sort a task is a
+  receive time) and the device assignments of the workgroups.
+  Everything the situation view needs to sort a task is a
   function of these – except the agent's own statement that it waits for a person, and the question itself.
 
 ## Decision
@@ -31,18 +35,26 @@ Changed 2026-12-04 (HOME-TOTALS, rule E-58 of the owner: a business figure is co
   `ref_id` (the object the next action refers to), `since` (when the task entered this category), `seq` (counts the
   occasions: +1 whenever the category changes, or the reason or ref inside `needs_decision` / `blocked`; a phase change
   inside `working` changes neither `seq` nor `since`, so the lists do not reshuffle), `subagents_total`,
-  `subagents_active` and `updated_at`. It is a projection: a pure function `derive` of the metadata in §2 computes
+  `subagents_active` and `updated_at`.
+  It is a projection: a pure function `derive` of the metadata in §2 computes
   it, nothing else writes it, and a lost row is rebuilt.
 - Categories and reasons are closed lists in the contracts (`contracts/enums/attention.json`), extensible by adding a
   row (a later package adds its reason code and its mapping rule; clients show an unknown reason with its category's
   generic text).
 
-| Category | Group in the view | Reasons (plain words in the view) |
-|---|---|---|
-| `needs_decision` | "Needs your decision" (longest waiting first) | `question` "The agent has a question", `approval` "The agent asks for your approval", `connection_missing` "GitHub is not connected", `credit_empty` "The balance is used up", `device_missing` "No computer is assigned to this workgroup" |
-| `blocked` | "Stuck" (newest first) | `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088), `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34) |
-| `working` | "Running" (newest first) | the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working" |
-| `done` | "Recently finished" (newest first) | `idle` "Finished – waiting for you to close or continue", `closed` "Closed" |
+- Category: `needs_decision`
+  - Group in the view: "Needs your decision" (longest waiting first)
+  - Reasons (plain words in the view): `question` "The agent has a question", `approval` "The agent asks for your approval", `connection_missing` "GitHub is not connected", `credit_empty` "The balance is used up", `device_missing` "No computer is assigned to this workgroup"
+- Category: `blocked`
+  - Group in the view: "Stuck" (newest first)
+  - Reasons (plain words in the view): `session_failed` "The agent stopped with an error", `guest_error` "The agent's computer had a problem", `device_unreachable` "The computer is not reachable", `model_access_missing` "No access to an AI model", `no_capacity` "All computers are busy", `operation_refused` "An action was refused", `limit_reached` "A limit of the platform was reached" (ADR-088),
+    `vm_set_aside` "The workgroup's computer would not start again – the operator was alerted" (HOT-34)
+- Category: `working`
+  - Group in the view: "Running" (newest first)
+  - Reasons (plain words in the view): the phase: `queued` "Waiting for a computer", `starting` "Starting", `working` "Working", `operation` "Running an action", `subagents` "Helpers are working"
+- Category: `done`
+  - Group in the view: "Recently finished" (newest first)
+  - Reasons (plain words in the view): `idle` "Finished – waiting for you to close or continue", `closed` "Closed"
 
 Note (2026-12-02): the words a card shows for its state are those of 06-web.md section 4.0 "One state per card"
 ("Result ready – waiting for you" for `idle`, …); the words of this table remain the reasons' plain words beside them.
@@ -51,7 +63,8 @@ Note (2026-12-02): the words a card shows for its state are those of 06-web.md s
 Inputs: the task row, its main session (newest of depth 0) with the end of its previous turn (its last `idle` before
 its newest `working`; the guest may request an operation a moment before it reports `working`, so the start of the
 turn is no reliable bound), the time of the task's newest `prompt` event (the last human input), the operations of
-the task, whether its workgroup has an active assigned device, and its sessions. "Last turn" = operations of the main
+the task, whether its workgroup has an active assigned device, and its sessions.
+"Last turn" = operations of the main
 session created after the end of its previous turn and decided after the last human input.
 
 1. Task `closed` → `done/closed`.
@@ -70,18 +83,22 @@ session created after the end of its previous turn and decided after the last hu
       operation of the same type of the task `succeeded`: `github_not_connected` → `needs_decision/connection_missing`;
       `budget_exceeded`, `credit_exhausted` → `needs_decision/credit_empty`; `rights_denied`, `repo_not_accessible`, `repo_not_allowed`,
       `branch_protected`, `secret_detected`, `model_not_allowed` → `blocked/operation_refused`, `limit_exceeded` → `blocked/limit_reached` (ADR-088) (ref:
-      the operation). Other error codes (`params_invalid`, `no_changes`, `non_fast_forward`, `timeout`, …) are the
+      the operation).
+      Other error codes (`params_invalid`, `no_changes`, `non_fast_forward`, `timeout`, …) are the
       agent's own business and do not matter.
-   The newest of a. and b. decides. An agent that carries on after asking (a subagent's finish wakes it) starts a new
+   The newest of a. and b. decides.
+   An agent that carries on after asking (a subagent's finish wakes it) starts a new
    turn, so its earlier question no longer counts.
 4. Task `scheduling` → by its waiting reason (03-api.md §4.6.2, KOR-41): `no_device`, `platform_access_required` →
    `needs_decision/device_missing`; `device_offline`, `placement_offline` → `blocked/device_unreachable`;
    `credit_exhausted` → `needs_decision/credit_empty`; `capacity_exhausted`, `wg_vm_limit`, `placement_full`,
    `keys_pending` (a key of an organization device is still on its way) → `working/queued`; without a known reason:
-   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`. (The
+   no active device assigned to the workgroup → `needs_decision/device_missing`, otherwise `working/queued`.
+   (The
    rule for a local main session of ADR-308, `working/starting` before all of these, is gone with the local session,
    [ADR-484](484-cloud-task-window.md).)
-5. Task `starting` → `working/starting`. Task `working` → an operation of the task `accepted` or `executing` →
+5. Task `starting` → `working/starting`.
+Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.
 6. Task `idle`: the main session's reason `budget_exceeded` or `credit_exhausted` (a credit stop) → `needs_decision/credit_empty`; otherwise
@@ -93,9 +110,12 @@ task out of `needs_decision` in the same transaction that stores the prompt.
 ### 3. The agent reports by itself – and the platform notices without it
 - Two operation types (03-api.md §9): `human.question` and `human.approval`, params `{question}` (1–4000 characters).
   The question travels sealed in the `operation.params` event like every operation's parameters; the hub sees the type
-  only. The runner checks the length and ends the operation `succeeded` with `{}` at once; there is no duplicate window
-  (idempotency key only). Only a main session may ask a person: a subagent's request is `denied` with
-  `rights_denied` (a subagent reports to its main agent, [Idee 31](../KONZEPT.md#k-idee-31)). The harness rule
+  only.
+  The runner checks the length and ends the operation `succeeded` with `{}` at once; there is no duplicate window
+  (idempotency key only).
+  Only a main session may ask a person: a subagent's request is `denied` with
+  `rights_denied` (a subagent reports to its main agent, [Idee 31](../KONZEPT.md#k-idee-31)).
+  The harness rule
   (05-runner.md §8) tells the agent: when only a person can decide, ask with `request_operation` of one of these types
   and end the turn; do not ask in plain text and wait.
 - Claude Code's own way of asking, the tool `AskUserQuestion`, would leave the session waiting in its terminal forever.
@@ -103,16 +123,19 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   the call into a `human.question` operation of the session (the question and its options sealed as usual), then
   denies the tool with a fixed sentence telling the agent that the person was asked and that it should end its turn.
 - No content-derived signal goes to the hub: a turn that simply ends with a question in plain text is `done/idle`
-  (the person sees it as "Finished – waiting for you" and is notified by `task.idle` as before). Everything else the
+  (the person sees it as "Finished – waiting for you" and is notified by `task.idle` as before).
+  Everything else the
   platform notices without the agent's help follows from §2 alone: refused operations, failed sessions and guests, a
   workgroup without a device, an empty balance.
 
 ### 4. Consistency and volume
 - Every writer that changes an input refreshes the record at the end of its transaction:
   `agent_hub.sessions.taskstate.refresh_task` and `close_task` (session transitions, prompts, scheduling) and the
-  writers of operation states. The refresh first locks the task's attention row (`FOR UPDATE`, inserting it when
+  writers of operation states.
+  The refresh first locks the task's attention row (`FOR UPDATE`, inserting it when
   missing) and only then reads its inputs, so under READ COMMITTED two concurrent writers serialize on that row and the
-  later one derives from the earlier one's committed state. The row is always the last lock a transaction takes (no
+  later one derives from the earlier one's committed state.
+  The row is always the last lock a transaction takes (no
   other lock is requested after it), so it adds no deadlock cycle to the lock order of the tasks area.
 - A job (`attention.backfill`) derives the records of tasks that have none (tasks from before the migration, a lost
   row) in batches; it is idempotent.
@@ -121,9 +144,11 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   otherwise, over the workgroups the caller reads (index on `org_id, category, since,
   task_id`); `GET /v1/orgs/{org}/attention/summary` returns the counters (with `open_total`, every open task), and
   `GET /v1/me/attention/summary` those of every org of the caller and their sums (HOME-TOTALS: the hub sums, the web
-  client and the agent tool show the sums). The web client renders windowed lists
+  client and the agent tool show the sums).
+  The web client renders windowed lists
   (the building blocks of the chat bundling, HOT-05) and loads a subagent tree only when an entry is opened (the tree of
-  `GET /v1/tasks/{task}`, at most 100 sessions, the rest counted). A volume test covers thousands of tasks and deep
+  `GET /v1/tasks/{task}`, at most 100 sessions, the rest counted).
+  A volume test covers thousands of tasks and deep
   subagent trees.
 - Stream frames `attention` are sent only when the record changed (category, reason, ref, seq or the subagent
   counters), never for a refresh that changed nothing; the client applies them in batches (at most one store update
@@ -134,17 +159,22 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   workgroup, when a task enters `needs_decision` or `blocked`: once per occasion (`ref` = `<category>:<reason>:<seq>`).
   Causes that concern a whole workgroup (`device_missing`, `device_unreachable`, `no_capacity`) notify each owner once
   per workgroup and reason (`ref` = `<category>:<reason>:wg`) while an earlier such notification of that owner is
-  unread, so one missing computer never sends fifty notifications. A further occasion of the same task notifies only once the previous
-  `task.attention` of that task was read, so an agent that asks again and again does not flood its owner. A `blocked` record that comes from a failed task is
+  unread, so one missing computer never sends fifty notifications.
+  A further occasion of the same task notifies only once the previous
+  `task.attention` of that task was read, so an agent that asks again and again does not flood its owner.
+  A `blocked` record that comes from a failed task is
   already notified as `task.failed` and gets no second notification, and a failed task whose record needs a decision
   (empty balance, no computer) gets `task.attention` instead of `task.failed`; `task.idle` is not sent for a task whose record
-  is `needs_decision` or `blocked`. Repeated derivations of the same occasion never notify twice.
+  is `needs_decision` or `blocked`.
+  Repeated derivations of the same occasion never notify twice.
 
 ### 6. Who sees what
 - Rights: `org:member`, and only tasks of the workgroups the caller reads (the rule of `wg:read`); a workgroup the user
-  cannot read never appears, not even in a counter. "Waiting for me" counts the `needs_decision` tasks the caller owns.
+  cannot read never appears, not even in a counter.
+  "Waiting for me" counts the `needs_decision` tasks the caller owns.
 - New plaintext at the hub (added to `04-crypto.md` §7): the attention record (category, reason code, ref, times,
-  counters) – a function of metadata the hub already holds – and the two operation types. Titles, questions and answers stay sealed and are opened in the client.
+  counters) – a function of metadata the hub already holds – and the two operation types.
+  Titles, questions and answers stay sealed and are opened in the client.
 
 ### 7. Agent access (E-04)
 - The same situation through the API and `agent-platform`: `agent-platform status --attention [--org ORG]` (the
@@ -152,31 +182,38 @@ task out of `needs_decision` in the same transaction that stores the prompt.
   `approval` – the question, opened and verified locally) and `agent-platform task list --org ORG --state
   needs-decision|blocked|working|done [--mine]` (one category, all pages up to `--limit`); an answer is
   `agent-platform task prompt --task T --text …`, an approval `task prompt --task T --approve|--decline [--text …]`
-  (the same prompt text as the web client, §8). Rows in `agent-parity.md`; the harness tool is the operation type
+  (the same prompt text as the web client, §8).
+  Rows in `agent-parity.md`; the harness tool is the operation type
   itself (no new MCP tool).
 
 ### 8. Answers and approvals are ordinary prompts
-- An answer is a follow-up prompt with the person's text. An approval is a follow-up prompt whose first line is
+- An answer is a follow-up prompt with the person's text.
+  An approval is a follow-up prompt whose first line is
   exactly `Approved.` or `Declined.` (English, so the agent reads it the same in every locale), followed by a blank
-  line and the person's comment when one was given. The agent continues in the same session (§4.6.3 of 03-api.md).
+  line and the person's comment when one was given.
+  The agent continues in the same session (§4.6.3 of 03-api.md).
 - Actions offered in the view (06-web.md §4.0) are the next step, never only an explanation (E-05): connect GitHub,
   assign a computer (admins), open the model settings; "Try again" only where a new attempt can help (`session_failed`,
   `guest_error`, `device_unreachable`, `no_capacity`); `credit_empty` says that the operator sets the balance
   ([E-14](../KONZEPT.md#e-14)) and offers "Continue" once it is set.
 
 ### 9. Change note (2026-12-04): what a client shows of a record is the hub's
-Owner's decision of 2026-12-04: a business figure, state or rule is computed once, by the hub. The `attention_row`
+Owner's decision of 2026-12-04: a business figure, state or rule is computed once, by the hub.
+The `attention_row`
 therefore carries, derived on every read (`agent_hub.attention.derive.served`; nothing stored, so records written
 before read with the same values and need no backfill - except a `done/idle` record of a task that never had a session,
 written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`, as it has since
 HOT-53), the one state word of the task (`agent_state`, 06-web.md §4.0)
 with the kind of its "since" line (`since_kind`), the overview and the situation of an open task (`overview`,
 `situation`), the next step of §8 (`next_action`; changed by rule E-78 point 6, pull request #960: `device_failed`
-offers nothing, also for a task pinned to the failed device, which moves by itself, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
-`GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`. The web client and
+offers nothing, also for a task pinned to the failed device, which moves by itself, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`).
+The rows of
+`GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`.
+The web client and
 `agent-platform` show these values in their own words and compute none of them; until then the web client derived the
 state word from the record, the main session and the task row, the lists of a tile and "mine" from category and
-reason, and the next step from the reason, and the tool printed a group of four words of its own. Contract note:
+reason, and the next step from the reason, and the tool printed a group of four words of its own.
+Contract note:
 `contracts/changes/ATTENTION-STATE.md`.
 
 ## Consequences
@@ -185,7 +222,8 @@ reason, and the next step from the reason, and the tool printed a group of four 
 - Later packages add reasons (KOR-31 credit stop, KOR-41 "waits for a device", KOR-25 GitHub start) by a row in the
   enum and a rule in `derive`; their own areas stay theirs.
 - Rollout order: hub first (migration, endpoints, backfill job), then the runner (operation types), then the golden
-  (harness rule, `AskUserQuestion` turned into `human.question`). An old runner refuses the new types (`unknown_type`), an old golden never
+  (harness rule, `AskUserQuestion` turned into `human.question`).
+  An old runner refuses the new types (`unknown_type`), an old golden never
   requests them; an old web client ignores the new endpoints and frames.
 
 ## Alternatives considered

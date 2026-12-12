@@ -1,6 +1,7 @@
 # KOR-52 – contract changes
 
-ADR-027 section 3 (additive: every message that was valid stays valid). Decision: ADR-095 (main agents with names,
+ADR-027 section 3 (additive: every message that was valid stays valid).
+Decision: ADR-095 (main agents with names,
 their people and their actors).
 
 ## Event kind `task.agent_name`
@@ -14,7 +15,8 @@ their people and their actors).
 
 ## API rows (`api/objects.json`)
 - `task_row`: optional `number` (the task's number in its organization, the handle `#<number>`) and `name_event_id`
-  (the newest `task.agent_name` event or null). Producer: the hub, in every task row (browser and device API).
+  (the newest `task.agent_name` event or null).
+  Producer: the hub, in every task row (browser and device API).
 - `session_row`: optional `agent_path` (`$defs/agent_path`, ordinals joined by dots; null for a main session).
 - New `$defs`: `agent_path`, `agent_person`, `agent_item`, `audit_agent`.
 
@@ -26,7 +28,8 @@ their people and their actors).
 
 ## Audit
 - `api/org-audit.response.json`, `api/me-audit.response.json`: `actor_kind` adds `main_agent` and `subagent`; rows may
-  carry `on_behalf_of` (a user ID; absent when unknown). `org-audit` adds the optional map `actors` (session ID →
+  carry `on_behalf_of` (a user ID; absent when unknown).
+  `org-audit` adds the optional map `actors` (session ID →
   `audit_agent`), outside the hashed rows.
 - `api/org-audit.request.json`: optional `on_behalf_of`.
 

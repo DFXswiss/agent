@@ -1,27 +1,38 @@
 # agent.dfx.swiss – Konzept und verbindliche Regeln
 
-Diese Datei ist die **erste Quelle** für jeden – Mensch oder KI-Agent –, der an agent.dfx.swiss arbeitet. Sie enthält
+Diese Datei ist die **erste Quelle** für jeden – Mensch oder KI-Agent –, der an agent.dfx.swiss arbeitet.
+Sie enthält
 das Konzept des Auftraggebers (Teil A), seine späteren Regeln und Entscheide (Teil B), die Auslegungen, die gelten,
-bis er anders entscheidet (Teil C), und die Regeln zur Pflege dieser Datei (Teil D). Spezifikation
+bis er anders entscheidet (Teil C), und die Regeln zur Pflege dieser Datei (Teil D).
+Spezifikation
 ([spec/](spec/00-overview.md)), Architekturentscheide ([adr/](adr/README.md)) und Code leiten sich hieraus ab; die
 Rückverfolgung je Anforderung steht in [spec/01-requirements.md](spec/01-requirements.md).
 
-**Grundsatz: Alles liegt zentral auf agent.dfx.swiss ([E-50](#e-50)).** Alles, was eine Sitzung braucht –
+**Grundsatz: Alles liegt zentral auf agent.dfx.swiss ([E-50](#e-50)).**
+Alles, was eine Sitzung braucht –
 Passwörter, Tokens, Schlüssel, verbundene Konten, Abos, Einstellungen –, ist zentral auf agent.dfx.swiss
 gespeichert und von dort auf jedem Gerät der Plattform verfügbar, ohne Handgriff eines Benutzers oder Betreibers je
-Gerät. Nichts davon liegt nur auf einem Gerät, nur in einem Browser oder nur bei einem lokalen Agenten. Eine Lösung,
-die das nicht erfüllt, ist falsch, auch wenn sie funktioniert. Was dem heute noch widerspricht, steht in
+Gerät.
+Nichts davon liegt nur auf einem Gerät, nur in einem Browser oder nur bei einem lokalen Agenten.
+Eine Lösung,
+die das nicht erfüllt, ist falsch, auch wenn sie funktioniert.
+Was dem heute noch widerspricht, steht in
 [Teil D](#d-offen).
 
-**Rangfolge.** Teil B ist jünger als Teil A: Widerspricht eine Regel aus Teil B dem Konzept, gilt die Regel (die
-jüngere ausdrückliche Aussage des Auftraggebers). Teil C gilt nur, solange der Auftraggeber nichts anderes
-entscheidet. Nichts in Spezifikation, ADRs oder Code darf diesen Teilen widersprechen; bekannte, noch nicht
+**Rangfolge.**
+Teil B ist jünger als Teil A: Widerspricht eine Regel aus Teil B dem Konzept, gilt die Regel (die
+jüngere ausdrückliche Aussage des Auftraggebers).
+Teil C gilt nur, solange der Auftraggeber nichts anderes
+entscheidet.
+Nichts in Spezifikation, ADRs oder Code darf diesen Teilen widersprechen; bekannte, noch nicht
 umgesetzte Abweichungen stehen in [Teil D](#d-offen) als „offen“.
 
-**Anker.** Jede Stelle hat einen stabilen Anker, auf den Spezifikation und ADRs verweisen:
+**Anker.**
+Jede Stelle hat einen stabilen Anker, auf den Spezifikation und ADRs verweisen:
 `#k-gp` (Grundprinzip), `#k-3` (Abschnitt 3), `#k-3-b5` (Abschnitt 3, fünfter Punkt), `#k-13-2` (Abschnitt 13,
 Nummer 2), `#k-idee-26` (Idee 26), `#k-idee-46-b2` (Idee 46, zweiter Punkt), `#k-16-b4` (Abschnitt 16, vierter
-Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1). Anker werden nie umbenannt oder neu vergeben.
+Punkt), `#e-01` (Regel E-01), `#a-1` (Auslegung A1).
+Anker werden nie umbenannt oder neu vergeben.
 
 | Teil | Inhalt |
 |---|---|
@@ -37,23 +48,31 @@ auf die Anker, die Überschriftenebenen und kenntlich gemachte Kürzungen (Serve
 [Teil D](#d-kuerzungen)).
 Die Ideen 26–47 sind im Original nummeriert; Abschnitte 1–14 und 16 tragen ihre Abschnittsnummer.
 
-**Frühere Nummerierung.** Bis zum 23. November 2026 wurde nach einer Kurzfassung (Ideen 1–26) gebaut. Ältere Texte,
-die „KONZEPT §13“, „§14.N“ oder „§15“ ohne Verweis nennen, meinen diese Kurzfassung. Zuordnung:
+**Frühere Nummerierung.**
+Bis zum 23. November 2026 wurde nach einer Kurzfassung (Ideen 1–26) gebaut.
+Ältere Texte,
+die „KONZEPT §13“, „§14.N“ oder „§15“ ohne Verweis nennen, meinen diese Kurzfassung.
+Zuordnung:
 Kurzfassung §1–§12 = hier §1–§12 (in §10 entspricht der fünfte Punkt der Kurzfassung, die Präzisierung zu
 Subagenten, dem zweiten Satz von [§10 Punkt 3](#k-10-b3); die Punkte 6–9 der Kurzfassung sind hier 5–8) ·
 Kurzfassung §13 „Kontrollierte Subagenten“ = hier [Idee 26](#k-idee-26) · Kurzfassung §14.N = hier
-[§13.N](#k-13) · Kurzfassung §15 = hier [§14](#k-14). Die ADRs 001–056 sind Entscheidungsprotokolle und behalten diese Nummern;
+[§13.N](#k-13) · Kurzfassung §15 = hier [§14](#k-14).
+Die ADRs 001–056 sind Entscheidungsprotokolle und behalten diese Nummern;
 neue ADRs verweisen mit einem Link auf einen Anker dieser Datei.
 
 <a id="k-titel"></a>**agent.dfx.swiss – Produkt- und Architekturanforderungen**
 
 Stand: 21. November 2026  
-Status: Abgeschlossene Konzeptfassung (47 Ideen). Verbindliche Anforderungen und offene technische Umsetzungsfragen sind getrennt.
+Status: Abgeschlossene Konzeptfassung (47 Ideen).
+Verbindliche Anforderungen und offene technische Umsetzungsfragen sind getrennt.
 
 <a id="k-gp"></a>
 
 ### Grundprinzip
-Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. Die Hierarchie besteht **ausschliesslich** aus **Organization → Workgroup → Task**. `agent-core` koordiniert und synchronisiert; KI-Sessions laufen auf zugewiesenen Ausführungsgeräten. Der Einstieg soll ohne Konfiguration möglich sein.
+Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben.
+Die Hierarchie besteht **ausschliesslich** aus **Organization → Workgroup → Task**.
+`agent-core` koordiniert und synchronisiert; KI-Sessions laufen auf zugewiesenen Ausführungsgeräten.
+Der Einstieg soll ohne Konfiguration möglich sein.
 
 <a id="k-1"></a>
 
@@ -72,7 +91,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-2-b3"></a>Andernfalls wird automatisch eine private Organization erstellt.
 - <a id="k-2-b4"></a>Jede Organization besitzt Workgroups; ohne explizite Auswahl wird die Default-Workgroup verwendet.
 - <a id="k-2-b5"></a>**Jede Nutzeranfrage**, auch eine einfache Wissensfrage, erzeugt automatisch einen Task mit eindeutiger ID, Kurzbeschreibung und Workgroup-Zuordnung.
-- <a id="k-2-b6"></a>Hierarchie: **Organization → Workgroup → Task**. Eine separate Projektebene existiert **nicht**.
+- <a id="k-2-b6"></a>Hierarchie: **Organization → Workgroup → Task**.
+  Eine separate Projektebene existiert **nicht**.
 
 <a id="k-3"></a>
 
@@ -81,10 +101,13 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-3-b2"></a>Geräte können einer Organization hinzugefügt und Workgroups zugeordnet werden.
 - <a id="k-3-b3"></a>Standardmässig stellt DFX eigene Ausführungsserver bereit; Nutzer können optional eigene Hardware, z. B. einen Mac Studio, anbinden.
 - <a id="k-3-b4"></a>Initial wird **nur macOS** unterstützt.
-- <a id="k-3-b5"></a>Ausführung erfolgt über **Lima-VMs**: pro Workgroup auf einem Ausführungsgerät eine separate VM; bei hoher Last können mehrere VMs pro Workgroup auf mehreren Geräten laufen. Mehrere Tasks derselben Workgroup dürfen dieselbe VM nutzen, müssen aber in **voneinander isolierten KI-Session-Sandboxes** laufen.
+- <a id="k-3-b5"></a>Ausführung erfolgt über **Lima-VMs**: pro Workgroup auf einem Ausführungsgerät eine separate VM; bei hoher Last können mehrere VMs pro Workgroup auf mehreren Geräten laufen.
+  Mehrere Tasks derselben Workgroup dürfen dieselbe VM nutzen, müssen aber in **voneinander isolierten KI-Session-Sandboxes** laufen.
 - <a id="k-3-b6"></a>Ziel: Beim ersten Task in einer neuen Organization/Workgroup muss die zugehörige VM und Cloud Session in **weniger als zehn Sekunden** bereit sein.
-- <a id="k-3-b7"></a>Die Oberfläche zeigt währenddessen einen **Countdown statt eines Spinners**. Bei Verzögerungen muss der tatsächliche Status sichtbar bleiben.
-- <a id="k-3-b8"></a>Initiale Serverzuordnung: **[…]** hostet `agent-core`; **[…]** hostet DFX-Cloud-Sessions. *(Servernamen im Repository gekürzt, siehe [Teil D](#d-kuerzungen).)*
+- <a id="k-3-b7"></a>Die Oberfläche zeigt währenddessen einen **Countdown statt eines Spinners**.
+  Bei Verzögerungen muss der tatsächliche Status sichtbar bleiben.
+- <a id="k-3-b8"></a>Initiale Serverzuordnung: **[…]** hostet `agent-core`; **[…]** hostet DFX-Cloud-Sessions.
+  *(Servernamen im Repository gekürzt, siehe [Teil D](#d-kuerzungen).)*
 
 <a id="k-4"></a>
 
@@ -100,10 +123,12 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 
 ### 5. Verschlüsselung und Vertrauensgrenzen
 - <a id="k-5-b1"></a>Vertrauliche Daten, insbesondere Prompts, Antworten, Whiteboards und Zugangsdaten, werden vor der Übertragung an `agent-core` clientseitig verschlüsselt.
-- <a id="k-5-b2"></a>**`agent-core` darf vertrauliche Inhalte nicht im Klartext sehen.** Er verwaltet nur notwendige Metadaten und verschlüsselte Inhalte.
+- <a id="k-5-b2"></a>**`agent-core` darf vertrauliche Inhalte nicht im Klartext sehen.**
+  Er verwaltet nur notwendige Metadaten und verschlüsselte Inhalte.
 - <a id="k-5-b3"></a>Entschlüsselung erfolgt nur bei autorisierten Nutzern und auf autorisierten Ausführungsgeräten.
 - <a id="k-5-b4"></a>Bei Nutzung eines DFX-Ausführungsservers **vertraut der Nutzer diesem Server** die Klartextverarbeitung an; Zero Knowledge ist gegenüber dem zentralen Hub gefordert, nicht gegenüber der gewählten Ausführungsumgebung.
-- <a id="k-5-b5"></a>Passkey-Login allein liefert nicht automatisch einen Verschlüsselungsschlüssel. Schlüsselableitung, Freigabe und Geräteverteilung sind noch technisch zu definieren.
+- <a id="k-5-b5"></a>Passkey-Login allein liefert nicht automatisch einen Verschlüsselungsschlüssel.
+  Schlüsselableitung, Freigabe und Geräteverteilung sind noch technisch zu definieren.
 
 <a id="k-6"></a>
 
@@ -114,14 +139,16 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-6-b4"></a>Jede Aktion, Änderung und Ausführung wird nachvollziehbar protokolliert: Akteur, Zeitpunkt, Task, Session, Workgroup, Gerät, Ziel, Ergebnis und Änderungen.
 - <a id="k-6-b5"></a>Vorgeschlagenes technisches Prinzip: **Append-only Event-Log** mit Wiederholung nach Verbindungsunterbrüchen; absolute verzögerungsfreie Netzwerksynchronisierung ist nicht garantierbar.
 - <a id="k-6-b6"></a>Standardansicht: Chat mit Prompts und Ergebnissen.
-- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**. Prompts werden nur über die Standardansicht eingegeben.
+- <a id="k-6-b7"></a>Zusätzliche **native Claude-Code-Session-Ansicht**: vollständige Live-Terminalausgabe und Historie, ausdrücklich **read-only**.
+  Prompts werden nur über die Standardansicht eingegeben.
 
 <a id="k-7"></a>
 
 ### 7. Monitoring
 - <a id="k-7-b1"></a>Vollständiges Ressourcenmonitoring auf den Ebenen **physisches Gerät → Lima-VM → KI-Session**.
 - <a id="k-7-b2"></a>CPU, RAM, Speicher, Netzwerk, Laufzeit, Erreichbarkeit, Zustand und freie Kapazität müssen sichtbar und historisiert sein.
-- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus **[dem privaten Server-Repository von DFX]** wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten. *(Name des Repositorys neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
+- <a id="k-7-b3"></a>Vorhandenen Monitoring-Stack aus **[dem privaten Server-Repository von DFX]** wiederverwenden, insbesondere **Grafana** und die bereits bewährten Komponenten.
+  *(Name des Repositorys neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 - <a id="k-7-b4"></a>Monitoring-Systeme dürfen getrennt betrieben werden, sollen aber technologisch konsistent sein.
 - <a id="k-7-b5"></a>Relevante Metriken werden auch in `agent.dfx.swiss` angezeigt.
 - <a id="k-7-b6"></a>Optionale spätere Erweiterungen: Engpasswarnungen und kapazitätsbasierte Task-Verteilung.
@@ -133,7 +160,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-8-b2"></a>Organization: **Mitglied = Lesen**, **Administrator = Schreiben**; Standard für neue Mitglieder: Lesen.
 - <a id="k-8-b3"></a>Workgroup: Lesen oder Schreiben; in der **Default-Workgroup** haben alle zugehörigen Mitglieder standardmässig Schreibrechte.
 - <a id="k-8-b4"></a>Zugriffsrechte müssen technisch im Backend und in der Oberfläche erzwungen werden.
-- <a id="k-8-b5"></a>KI-Sessions dürfen über Plattform-APIs alles lesen und entdecken, wofür sie im Kontext ihrer zugewiesenen Rechte autorisiert sind: Mitglieder, Workgroups, Tasks, Status und Whiteboards. Keine pauschale Einsicht in fremde Workgroups.
+- <a id="k-8-b5"></a>KI-Sessions dürfen über Plattform-APIs alles lesen und entdecken, wofür sie im Kontext ihrer zugewiesenen Rechte autorisiert sind: Mitglieder, Workgroups, Tasks, Status und Whiteboards.
+  Keine pauschale Einsicht in fremde Workgroups.
 - <a id="k-8-b6"></a>Lesezugriffe werden ebenfalls protokolliert.
 
 <a id="k-9"></a>
@@ -143,18 +171,21 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-9-b2"></a>Die Plattform unterstützt autorisierten Repository-Zugriff, Branches, Commits, Pushes, Pull Requests und Kommentare.
 - <a id="k-9-b3"></a>Rechte sind auf den verbundenen Account und freigegebene Repositories beschränkt; sämtliche Aktionen werden auditiert.
 - <a id="k-9-b4"></a>Empfehlung zur Prüfung: GitHub App mit granularen Berechtigungen.
-- <a id="k-9-b5"></a>**Wichtig:** Claude Code darf selbst keine Git-Befehle ausführen. GitHub-Aktionen erfolgen ausschliesslich als kontrollierte Plattform-Operationen.
+- <a id="k-9-b5"></a>**Wichtig:** Claude Code darf selbst keine Git-Befehle ausführen.
+  GitHub-Aktionen erfolgen ausschliesslich als kontrollierte Plattform-Operationen.
 
 <a id="k-10"></a>
 
 ### 10. Harness, Hooks und striktes Ausführungsverbot
 - <a id="k-10-b1"></a>Jede Claude-Code-Session erhält automatisch ein standardisiertes Harness mit Organization-, Workgroup-, Task- und Session-Kontext sowie dokumentierten Plattform-APIs.
 - <a id="k-10-b2"></a>Das Harness erklärt ausdrücklich die Verbote und die Pflicht, jede gewünschte Aktion über `agent.dfx.swiss` anzufordern.
-- <a id="k-10-b3"></a>**Claude Code darf keinerlei Programme, Skripte, Shell-Befehle, Git-Befehle, Tests oder Builds selbst ausführen und keine Subagenten direkt starten.** Subagenten, Tests und Browser werden ausschliesslich als kontrollierte Plattformoperationen beantragt.
+- <a id="k-10-b3"></a>**Claude Code darf keinerlei Programme, Skripte, Shell-Befehle, Git-Befehle, Tests oder Builds selbst ausführen und keine Subagenten direkt starten.**
+  Subagenten, Tests und Browser werden ausschliesslich als kontrollierte Plattformoperationen beantragt.
 - <a id="k-10-b4"></a>Verboten ist auch die Manipulation oder Umgehung von Hooks und Sicherheitsregeln.
 - <a id="k-10-b5"></a>Hooks blockieren unerlaubte Aktionen vor Ausführung; die Sandbox muss die Verbote zusätzlich technisch erzwingen.
 - <a id="k-10-b6"></a>Die Plattform stellt nur explizit definierte, autorisierte Aktionen bereit, **keine beliebige Shell-Ausführung**.
-- <a id="k-10-b7"></a>Die Plattform prüft Aktionen **deterministisch und formell, nicht inhaltlich**. Ausführung erfolgt durch kontrollierte Plattformkomponenten.
+- <a id="k-10-b7"></a>Die Plattform prüft Aktionen **deterministisch und formell, nicht inhaltlich**.
+  Ausführung erfolgt durch kontrollierte Plattformkomponenten.
 - <a id="k-10-b8"></a>Blockierte Versuche werden protokolliert.
 
 <a id="k-11"></a>
@@ -171,7 +202,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 <a id="k-12"></a>
 
 ### 12. Whiteboards und Benachrichtigungen
-- <a id="k-12-b1"></a>Je ein Whiteboard auf **Organization-, Workgroup- und Task-Ebene**. **Keine Projektebene.**
+- <a id="k-12-b1"></a>Je ein Whiteboard auf **Organization-, Workgroup- und Task-Ebene**.
+  **Keine Projektebene.**
 - <a id="k-12-b2"></a>Nutzer mit Schreibrechten dürfen Einträge bearbeiten; Nutzer mit Leserechten dürfen sie ansehen.
 - <a id="k-12-b3"></a>Änderungen werden verschlüsselt, sofort synchronisiert und mit vollständiger Historie protokolliert.
 - <a id="k-12-b4"></a>Beim Erstellen eines Eintrags kann der Autor optional eine Benachrichtigung an die berechtigten Beteiligten der jeweiligen Ebene auslösen.
@@ -197,7 +229,8 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 - <a id="k-14-b3"></a>**[das private Server-Repository von DFX (Monitoring-Stack)]** *(Link auf das Repository neutral umschrieben, siehe [Teil D](#d-kuerzungen).)*
 
 ---
-Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen. Technische Empfehlungen und offene Punkte sind als solche gekennzeichnet; es handelt sich noch nicht um eine verifizierte Implementierungsspezifikation.
+Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen.
+Technische Empfehlungen und offene Punkte sind als solche gekennzeichnet; es handelt sich noch nicht um eine verifizierte Implementierungsspezifikation.
 
 <a id="k-15"></a>
 
@@ -206,107 +239,159 @@ Diese Datei dokumentiert die im Gespräch festgelegten Anforderungen. Technische
 <a id="k-idee-26"></a>
 
 #### 26. Kontrollierte Subagenten
-Hauptagenten dürfen Subagenten über die Operations-API beantragen, aber nicht direkt starten. Die Plattform startet eine vollwertige Claude-Code-Session in einer separaten Sandbox mit eigenem Harness, Hooks, Logging, Monitoring und Live-Einsicht. Der Subagent berichtet an seinen übergeordneten Agenten und erhält eingeschränkte Rechte.
+Hauptagenten dürfen Subagenten über die Operations-API beantragen, aber nicht direkt starten.
+Die Plattform startet eine vollwertige Claude-Code-Session in einer separaten Sandbox mit eigenem Harness, Hooks, Logging, Monitoring und Live-Einsicht.
+Der Subagent berichtet an seinen übergeordneten Agenten und erhält eingeschränkte Rechte.
 
 <a id="k-idee-27"></a>
 
 #### 27. Temporäre Test-VMs
-Lint, Prettier, Unit- und Integrationstests werden ausschliesslich über die Plattform beantragt. Jeder Testlauf erhält eine isolierte temporäre Lima-VM. Ergebnisse, Logs und Exit-Codes werden gespeichert; die VM wird danach auch bei Fehlern abgebaut. Claude Code führt keine Tests selbst aus.
+Lint, Prettier, Unit- und Integrationstests werden ausschliesslich über die Plattform beantragt.
+Jeder Testlauf erhält eine isolierte temporäre Lima-VM.
+Ergebnisse, Logs und Exit-Codes werden gespeichert; die VM wird danach auch bei Fehlern abgebaut.
+Claude Code führt keine Tests selbst aus.
 
 <a id="k-idee-28"></a>
 
 #### 28. Temporäre Browser-VMs
-Browsernutzung wird über die Plattform beantragt. Sie stellt eine isolierte Ubuntu-Lima-VM mit Browser bereit, den die Session über kontrollierte Schnittstellen steuert. Aktivitäten sind nachvollziehbar und live einsehbar. Nach Gebrauch wird die VM abgebaut.
+Browsernutzung wird über die Plattform beantragt.
+Sie stellt eine isolierte Ubuntu-Lima-VM mit Browser bereit, den die Session über kontrollierte Schnittstellen steuert.
+Aktivitäten sind nachvollziehbar und live einsehbar.
+Nach Gebrauch wird die VM abgebaut.
 
 <a id="k-idee-29"></a>
 
 #### 29. Explizite DFX-Support-Freigabe
-Nutzer können eine Workgroup dem DFX-Support mit Lese- oder Schreibrechten freigeben und die Freigabe widerrufen. Ohne Freigabe hat Support keinen Zugriff. Kryptografische Berechtigungen und Audit-Logging gelten auch hier.
+Nutzer können eine Workgroup dem DFX-Support mit Lese- oder Schreibrechten freigeben und die Freigabe widerrufen.
+Ohne Freigabe hat Support keinen Zugriff.
+Kryptografische Berechtigungen und Audit-Logging gelten auch hier.
 
 <a id="k-idee-30"></a>
 
 #### 30. Encryption by Default ohne UX-Nachteile
-Die Sicherheit soll durch standardmässige Verschlüsselung verbessert werden, **ohne das Benutzererlebnis zu verschlechtern**. Passkeys sind die einzige vom Nutzer sichtbare Freigabemethode; Schlüsselmanagement bleibt unsichtbar. Organization-Administratoren erhalten automatisch Leserechte auf alle Workgroups. Rechtevererbung, Schlüsselverteilung und Widerruf benötigen ein Konzept. Zero Knowledge ist ein Ziel, jedoch nicht um den Preis komplizierter Nutzerinteraktionen. Bereits kopierte Klartexte können nicht nachträglich widerrufen werden.
+Die Sicherheit soll durch standardmässige Verschlüsselung verbessert werden, **ohne das Benutzererlebnis zu verschlechtern**.
+Passkeys sind die einzige vom Nutzer sichtbare Freigabemethode; Schlüsselmanagement bleibt unsichtbar.
+Organization-Administratoren erhalten automatisch Leserechte auf alle Workgroups.
+Rechtevererbung, Schlüsselverteilung und Widerruf benötigen ein Konzept.
+Zero Knowledge ist ein Ziel, jedoch nicht um den Preis komplizierter Nutzerinteraktionen.
+Bereits kopierte Klartexte können nicht nachträglich widerrufen werden.
 
 <a id="k-idee-31"></a>
 
 #### 31. Skalierung und Identitätshierarchie
-Zielbild: z. B. fünf Mitarbeiter, drei Workgroups und im Durchschnitt hundert parallele Hauptagenten je Mitarbeiter, zuzüglich Subagenten und Test-/Browser-VMs. Menschen, Hauptagenten und Subagenten sind klar unterscheidbar. Hauptagenten haben Namen und GitHub-Username-Zuordnungen (geteilt oder individuell). Subagenten sind untergeordnet, haben geringere Rechte und berichten an den Hauptagenten. Das Dashboard zeigt Verantwortlichkeiten und Beziehungen klar.
+Zielbild: z. B. fünf Mitarbeiter, drei Workgroups und im Durchschnitt hundert parallele Hauptagenten je Mitarbeiter, zuzüglich Subagenten und Test-/Browser-VMs.
+Menschen, Hauptagenten und Subagenten sind klar unterscheidbar.
+Hauptagenten haben Namen und GitHub-Username-Zuordnungen (geteilt oder individuell).
+Subagenten sind untergeordnet, haben geringere Rechte und berichten an den Hauptagenten.
+Das Dashboard zeigt Verantwortlichkeiten und Beziehungen klar.
 
 <a id="k-idee-32"></a>
 
 #### 32. Autonomous-First
-Die Plattform dient primär zur autonomen Ausführung und Orchestrierung grosser Agentenmengen, nicht zum fortlaufenden Chatten. Tasks laufen möglichst ohne menschliche Eingriffe. Das Dashboard priorisiert Agentenstatus, Fortschritt, Blockaden und erforderliche Entscheidungen.
+Die Plattform dient primär zur autonomen Ausführung und Orchestrierung grosser Agentenmengen, nicht zum fortlaufenden Chatten.
+Tasks laufen möglichst ohne menschliche Eingriffe.
+Das Dashboard priorisiert Agentenstatus, Fortschritt, Blockaden und erforderliche Entscheidungen.
 
 <a id="k-idee-33"></a>
 
 #### 33. KI-gestützte Prozessoptimierung
-Ein Dashboard-Button „Prozesse optimieren“ startet eine separate Analyse-Session mit Zugriff auf autorisierte Logs und Metriken. Sie bewertet Effizienz, Tokenverbrauch, Wiederholungen, Subagenten, Workflows und Ressourcen und liefert Verbesserungsvorschläge. Keine automatischen Systemänderungen.
+Ein Dashboard-Button „Prozesse optimieren“ startet eine separate Analyse-Session mit Zugriff auf autorisierte Logs und Metriken.
+Sie bewertet Effizienz, Tokenverbrauch, Wiederholungen, Subagenten, Workflows und Ressourcen und liefert Verbesserungsvorschläge.
+Keine automatischen Systemänderungen.
 
 <a id="k-idee-34"></a>
 
 #### 34. Ein delegierter Hauptorchestrator pro Nutzer
-Ein Nutzer darf **genau einer** aktiven Claude-Code-Session seine gesamten Plattformrechte innerhalb seines eigenen Berechtigungsrahmens delegieren. Passkey-Freigabe, eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln, vollständiges Audit und Widerruf sind erforderlich. Der Orchestrator kann auf DFX-Hardware oder lokal laufen. Auch er verwendet nur kontrollierte Plattformoperationen.
+Ein Nutzer darf **genau einer** aktiven Claude-Code-Session seine gesamten Plattformrechte innerhalb seines eigenen Berechtigungsrahmens delegieren.
+Passkey-Freigabe, eigene kryptografische Session-/Geräteidentität ähnlich SSH-Schlüsseln, vollständiges Audit und Widerruf sind erforderlich.
+Der Orchestrator kann auf DFX-Hardware oder lokal laufen.
+Auch er verwendet nur kontrollierte Plattformoperationen.
 
 <a id="k-idee-35"></a>
 
 #### 35. Flexible Zuweisung eigener Hardware
-Eigene Hardware kann exklusiv einer Workgroup oder der gesamten Organization zur Verfügung gestellt werden. Die Zuweisung steuert Rechenkapazität, nicht Datenzugriff. Workgroups behalten getrennte VMs; Ressourcen werden gemeinsam kapazitätsbewusst verwaltet.
+Eigene Hardware kann exklusiv einer Workgroup oder der gesamten Organization zur Verfügung gestellt werden.
+Die Zuweisung steuert Rechenkapazität, nicht Datenzugriff.
+Workgroups behalten getrennte VMs; Ressourcen werden gemeinsam kapazitätsbewusst verwaltet.
 
 <a id="k-idee-36"></a>
 
 #### 36. Gemeinsame Workgroup-Sessions
-Alle schreibberechtigten Workgroup-Mitglieder können eine Session weiterführen, auch wenn ihr Ersteller offline ist. Kontext und Historie bleiben erhalten, Eingriffe werden dem jeweiligen Menschen zugeordnet. Vorschlag: geordnete Eingabewarteschlange für gleichzeitige Anweisungen.
+Alle schreibberechtigten Workgroup-Mitglieder können eine Session weiterführen, auch wenn ihr Ersteller offline ist.
+Kontext und Historie bleiben erhalten, Eingriffe werden dem jeweiligen Menschen zugeordnet.
+Vorschlag: geordnete Eingabewarteschlange für gleichzeitige Anweisungen.
 
 <a id="k-idee-37"></a>
 
 #### 37. GitHub-Identitäten für PRs und Commits
-Für PR-Erstellung kann ein verbundener GitHub-Account gewählt werden; Defaults auf Organization-/Workgroup-Ebene sind möglich. Für Commits sollen Firmenidentität, individuelle Mitarbeiter oder mehrere Mitwirkende abbildbar sein. Autor, Committer, Signatur und Co-Autoren sind technisch zu unterscheiden. Intern bleibt die tatsächliche Auslösung nachvollziehbar.
+Für PR-Erstellung kann ein verbundener GitHub-Account gewählt werden; Defaults auf Organization-/Workgroup-Ebene sind möglich.
+Für Commits sollen Firmenidentität, individuelle Mitarbeiter oder mehrere Mitwirkende abbildbar sein.
+Autor, Committer, Signatur und Co-Autoren sind technisch zu unterscheiden.
+Intern bleibt die tatsächliche Auslösung nachvollziehbar.
 
 <a id="k-idee-38"></a>
 
 #### 38. Automatische und manuelle Ressourcenwahl
-Beim Session-Start wählt die Plattform standardmässig anhand von Berechtigungen und freier Kapazität ein geeignetes Gerät und eine Lima-VM. Eine Workgroup kann mehrere VMs auf mehreren Geräten verwenden. Autorisierte Nutzer können Gerät/VM manuell auswählen. Die Auswahl erfolgt deterministisch.
+Beim Session-Start wählt die Plattform standardmässig anhand von Berechtigungen und freier Kapazität ein geeignetes Gerät und eine Lima-VM.
+Eine Workgroup kann mehrere VMs auf mehreren Geräten verwenden.
+Autorisierte Nutzer können Gerät/VM manuell auswählen.
+Die Auswahl erfolgt deterministisch.
 
 <a id="k-idee-39"></a>
 
 #### 39. Session-Abschluss und Cleanup
-Bei bestätigtem Task-Abschluss wird der Claude-Code-Prozess beendet, Ressourcen und Sandbox werden freigegeben. Logs, Ergebnisse und Kontext bleiben erhalten. Eine Lima-VM bleibt bei anderen aktiven Sessions bestehen und kann sonst heruntergefahren werden. Abschluss muss explizit festgestellt werden.
+Bei bestätigtem Task-Abschluss wird der Claude-Code-Prozess beendet, Ressourcen und Sandbox werden freigegeben.
+Logs, Ergebnisse und Kontext bleiben erhalten.
+Eine Lima-VM bleibt bei anderen aktiven Sessions bestehen und kann sonst heruntergefahren werden.
+Abschluss muss explizit festgestellt werden.
 
 <a id="k-idee-40"></a>
 
 #### 40. Vollständiges Session Resume
-Bei späteren Änderungswünschen, etwa zu einem bestehenden PR, identifiziert die Plattform die frühere Task-/Session-Zuordnung und stellt **die ursprüngliche Claude-Code-Session mit ihrem vollständigen Kontext** wieder her. Resume ist auf einer anderen geeigneten Lima-VM möglich; es genügt nicht, nur eine Zusammenfassung als neue Session zu starten.
+Bei späteren Änderungswünschen, etwa zu einem bestehenden PR, identifiziert die Plattform die frühere Task-/Session-Zuordnung und stellt **die ursprüngliche Claude-Code-Session mit ihrem vollständigen Kontext** wieder her.
+Resume ist auf einer anderen geeigneten Lima-VM möglich; es genügt nicht, nur eine Zusammenfassung als neue Session zu starten.
 
 <a id="k-idee-41"></a>
 
 #### 41. Pull Request Conflict Auto-Fix
-Ein Button auf PR-Ebene startet die KI-gestützte Behebung von Merge-Konflikten, vorzugsweise per Resume der ursprünglichen Session. Änderungen, GitHub-Aktionen und optionale Tests laufen über kontrollierte Plattformoperationen. Der bestehende PR-Branch wird aktualisiert; ein automatischer Merge ist nicht Bestandteil dieser Funktion.
+Ein Button auf PR-Ebene startet die KI-gestützte Behebung von Merge-Konflikten, vorzugsweise per Resume der ursprünglichen Session.
+Änderungen, GitHub-Aktionen und optionale Tests laufen über kontrollierte Plattformoperationen.
+Der bestehende PR-Branch wird aktualisiert; ein automatischer Merge ist nicht Bestandteil dieser Funktion.
 
 <a id="k-idee-42"></a>
 
 #### 42. Spezialisierte Agentenrollen
-Konfigurierbare Rollen und API-Berechtigungen erlauben mehrstufige Workflows: Development Agents dürfen etwa Commits/PRs beantragen, aber nicht mergen; Security Agents liefern Scans; Review Agents bewerten Nachweise; Merge Agents prüfen formelle Freigabekriterien und beantragen einen Merge. GitHub-Identitäten können je Session verschieden sein. Arbeit, Prüfung und Freigabe werden getrennt.
+Konfigurierbare Rollen und API-Berechtigungen erlauben mehrstufige Workflows: Development Agents dürfen etwa Commits/PRs beantragen, aber nicht mergen; Security Agents liefern Scans; Review Agents bewerten Nachweise; Merge Agents prüfen formelle Freigabekriterien und beantragen einen Merge.
+GitHub-Identitäten können je Session verschieden sein.
+Arbeit, Prüfung und Freigabe werden getrennt.
 
 <a id="k-idee-43"></a>
 
 #### 43. Ein Hauptagent pro Task, frischer Kontext
-**Jeder Task erhält seinen eigenen Hauptagenten mit frischem Claude-Code-Kontext.** Es gibt keine automatische Übernahme der Historie anderer Tasks. Berechtigte Plattformdaten können dennoch abgerufen werden. Die Fortsetzung desselben Tasks nutzt die ursprüngliche Session und deren Kontext.
+**Jeder Task erhält seinen eigenen Hauptagenten mit frischem Claude-Code-Kontext.**
+Es gibt keine automatische Übernahme der Historie anderer Tasks.
+Berechtigte Plattformdaten können dennoch abgerufen werden.
+Die Fortsetzung desselben Tasks nutzt die ursprüngliche Session und deren Kontext.
 
 <a id="k-idee-44"></a>
 
 #### 44. Wiederherstellung nur für Cloud Sessions
-Cloud Sessions werden kontinuierlich so synchronisiert, dass sie nach Geräteausfall **mit Unterbrechung**, aber ohne Verlust des zuletzt erfolgreich synchronisierten Kontexts auf einem anderen Gerät fortgesetzt werden können. Temporäre Test- und Ubuntu-Browser-VMs benötigen kein Resume; sie werden bei Ausfall neu gestartet. Ihre Logs/Ergebnisse werden weiterhin gespeichert.
+Cloud Sessions werden kontinuierlich so synchronisiert, dass sie nach Geräteausfall **mit Unterbrechung**, aber ohne Verlust des zuletzt erfolgreich synchronisierten Kontexts auf einem anderen Gerät fortgesetzt werden können.
+Temporäre Test- und Ubuntu-Browser-VMs benötigen kein Resume; sie werden bei Ausfall neu gestartet.
+Ihre Logs/Ergebnisse werden weiterhin gespeichert.
 
 <a id="k-idee-45"></a>
 
 #### 45. Kostenlos bei vollständig eigenen Ressourcen
-Wer sowohl eigene Ausführungshardware als auch eigene KI-Zugänge verwendet, bezahlt **keine DFX-Plattformgebühr**. Eigene Hardware-, Strom- und Abo-/API-Kosten bleiben beim Nutzer.
+Wer sowohl eigene Ausführungshardware als auch eigene KI-Zugänge verwendet, bezahlt **keine DFX-Plattformgebühr**.
+Eigene Hardware-, Strom- und Abo-/API-Kosten bleiben beim Nutzer.
 
 <a id="k-idee-46"></a>
 
 #### 46. Verbrauchsabhängige DFX-Abrechnung
-DFX-Modellnutzung wird tokenbasiert, DFX-VM-Laufzeit sekundengenau verrechnet; auch Subagenten, Test- und Browser-VMs zählen. Verbrauch und Kosten sind Tasks, Sessions, Workgroups und Organizations zuordenbar und im Dashboard sichtbar. Gemischte Nutzung wird nur für tatsächlich verwendete DFX-Ressourcen berechnet:
+DFX-Modellnutzung wird tokenbasiert, DFX-VM-Laufzeit sekundengenau verrechnet; auch Subagenten, Test- und Browser-VMs zählen.
+Verbrauch und Kosten sind Tasks, Sessions, Workgroups und Organizations zuordenbar und im Dashboard sichtbar.
+Gemischte Nutzung wird nur für tatsächlich verwendete DFX-Ressourcen berechnet:
 - <a id="k-idee-46-b1"></a>Eigene Hardware + eigener KI-Zugang: keine DFX-Gebühr.
 - <a id="k-idee-46-b2"></a>DFX-Hardware + eigener KI-Zugang: VM-Laufzeit.
 - <a id="k-idee-46-b3"></a>Eigene Hardware + DFX-KI-Zugang: Tokens.
@@ -315,7 +400,11 @@ DFX-Modellnutzung wird tokenbasiert, DFX-VM-Laufzeit sekundengenau verrechnet; a
 <a id="k-idee-47"></a>
 
 #### 47. Prepaid-Guthaben
-Kostenpflichtige DFX-Ressourcen werden ausschliesslich aus vorausbezahltem Guthaben finanziert. Token- und VM-Verbrauch reduzieren den Saldo laufend; der Stand ist jederzeit sichtbar. Ohne Guthaben dürfen keine weiteren kostenpflichtigen Ressourcen genutzt werden. Laufende kostenpflichtige Sessions werden kontrolliert gestoppt, bleiben wiederaufnehmbar und können nach Aufladung fortgesetzt werden. Vollständig eigene Ressourcen bleiben unabhängig vom Guthaben nutzbar.
+Kostenpflichtige DFX-Ressourcen werden ausschliesslich aus vorausbezahltem Guthaben finanziert.
+Token- und VM-Verbrauch reduzieren den Saldo laufend; der Stand ist jederzeit sichtbar.
+Ohne Guthaben dürfen keine weiteren kostenpflichtigen Ressourcen genutzt werden.
+Laufende kostenpflichtige Sessions werden kontrolliert gestoppt, bleiben wiederaufnehmbar und können nach Aufladung fortgesetzt werden.
+Vollständig eigene Ressourcen bleiben unabhängig vom Guthaben nutzbar.
 
 <a id="k-16"></a>
 
@@ -329,14 +418,17 @@ Kostenpflichtige DFX-Ressourcen werden ausschliesslich aus vorausbezahltem Gutha
 - <a id="k-16-b7"></a>Noch technisch zu prüfen: tatsächliche Session-Restore-Fähigkeit über Geräte hinweg; Synchronisierungs- und Schlüsselmodell; Sandbox-Isolation und Hook-Umgehungsschutz; Laufzeit-/Token-Messung und Guthaben-Abbruch; Startzeit unter zehn Sekunden; Claude Code über OpenRouter/DeepSeek; zuverlässige Operations-Idempotenz und GitHub-Identitäten.
 
 ---
-**Ende der abgeschlossenen Konzeptfassung mit 47 Ideen.** Dieses Dokument beschreibt die vereinbarten Produktanforderungen; es behauptet nicht, dass diese bereits implementiert oder technisch validiert wurden.
+**Ende der abgeschlossenen Konzeptfassung mit 47 Ideen.**
+Dieses Dokument beschreibt die vereinbarten Produktanforderungen; es behauptet nicht, dass diese bereits implementiert oder technisch validiert wurden.
 
 ## Teil B – Regeln und Entscheide des Auftraggebers
 
-Jünger als das Konzept; bei Widerspruch gilt die jüngere ausdrückliche Aussage. Jede Regel hat eine feste Kennung,
+Jünger als das Konzept; bei Widerspruch gilt die jüngere ausdrückliche Aussage.
+Jede Regel hat eine feste Kennung,
 das Datum (Uhrzeit in mitteleuropäischer Zeit, wo bekannt), die Regel in einem Satz, den Wortlaut des Auftraggebers
 (Kleinschreibung und Tippfehler wie im Original; „[…]“ markiert eine Kürzung, meist eines internen Namens), den
-Bezug zum Konzept und wo sie umgesetzt ist. „Gebaut“ heißt: auf dem Integrationsstand vorhanden; „offen“ heißt:
+Bezug zum Konzept und wo sie umgesetzt ist.
+„Gebaut“ heißt: auf dem Integrationsstand vorhanden; „offen“ heißt:
 das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-01"></a>
@@ -380,7 +472,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** ergänzt [Grundprinzip](#k-gp) (Einstieg ohne Konfiguration), [§4 Punkt 2](#k-4-b2) und
   [Idee 34](#k-idee-34).
 - **Umsetzung:** gebaut – [ADR-056](adr/056-delegated-agent-access.md) (KOR-24), Anleitung [guide.md](../../src/agent_platform/guide.md) (ausgeliefert als
-  `https://agent.dfx.swiss/agents.md`, ADR-492). **Geändert durch [E-55](#e-55)** (2026-12-04): Der Nutzer legt nur
+  `https://agent.dfx.swiss/agents.md`, ADR-492).
+  **Geändert durch [E-55](#e-55)** (2026-12-04): Der Nutzer legt nur
   eine Anmeldemethode seiner Wahl an – Passkey (empfohlen), E-Mail und Passwort oder einen eigenen Schlüssel –, alles
   andere richtet sein KI-Agent ein ([ADR-563](adr/563-one-account-model.md) §1; offen bis AUTH-04 und AUTH-05).
 
@@ -486,13 +579,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-23 18:52, ergänzt 2026-11-25 11:12
 - **Regel:** Arbeits-VMs erreichen das Internet nur über geteilte Ausgangsadressen eines Dienstleisters, nie über die
-  Adresse des Standorts, an dem das Gerät steht; fällt dieser Weg aus, hat die VM kein Internet (fail-closed). Eine
-  feste Ausgangsadresse ist nicht verlangt. Bei Cloudflare werden nur die kostenlosen Tarife benutzt; eine eigene
+  Adresse des Standorts, an dem das Gerät steht; fällt dieser Weg aus, hat die VM kein Internet (fail-closed).
+  Eine
+  feste Ausgangsadresse ist nicht verlangt.
+  Bei Cloudflare werden nur die kostenlosen Tarife benutzt; eine eigene
   feste Ausgangsadresse (kostenpflichtiger Zusatz) wird nicht beschafft, auch kein Angebot dafür eingeholt
   (Ergänzung vom 2026-11-25).
 - **Wortlaut:** „[…] allerdings sollten wir schauen dass er nicht mit meiner ip ins internet geht […]“ (18:52; die
   dort verlangte eigene statische Adresse hat er um 20:40 zurückgenommen:) „wir brauchen keine fixe ip für ubuntu vm,
-  es geht nur darum dass sie nicht die normale ip von […] standort nimmt“ (Standortname gekürzt). Am 2026-11-25
+  es geht nur darum dass sie nicht die normale ip von […] standort nimmt“ (Standortname gekürzt).
+  Am 2026-11-25
   11:12 auf die Frage, ob ein Angebot für eine eigene feste Ausgangsadresse eingeholt werden soll: „nein, wir bleiben
   bei den kostenlosen modellen“ („Modelle“ als Tarife ausgelegt).
 - **Bezug:** ergänzt E-08 und [§3](#k-3); die Ergänzung bestätigt die Rücknahme vom 2026-11-23 20:40 und schließt
@@ -527,12 +623,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-23
 - **Regel:** Ein Passkey ohne PRF wird schon bei der Registrierung mit einem klaren Hinweis abgewiesen.
 - **Wortlaut:** „wenn wir PRF benötigen und jemand ein Passkey verwendet der kein RPF unterstützt dann muss es schon
-  beim registrieren scheitern mit klarem Hinweis: Du brauchst einen PAsskey der PRF unterstützt. Hinweis: Bitwarden
+  beim registrieren scheitern mit klarem Hinweis: Du brauchst einen PAsskey der PRF unterstützt.
+  Hinweis: Bitwarden
   unterstützt kein PRF.“
 - **Bezug:** präzisiert [§1 Punkt 3](#k-1-b3) und [Idee 30](#k-idee-30).
 - **Umsetzung:** **ersetzt durch [E-55](#e-55)** (2026-12-04): Ein Passkey ohne PRF wird nicht mehr abgewiesen; bei
   Registrierung und Anmeldung erscheint ein Hinweis, der den Ablauf nicht blockiert, und die Daten öffnet eine
-  Passphrase ([ADR-563](adr/563-one-account-model.md) §6). Bis AUTH-06 gebaut ist, gilt der gebaute Stand –
+  Passphrase ([ADR-563](adr/563-one-account-model.md) §6).
+  Bis AUTH-06 gebaut ist, gilt der gebaute Stand –
   [ADR-055](adr/055-registration-without-recovery-code-step.md) (KOR-22).
 
 <a id="e-13"></a>
@@ -552,14 +650,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-23 20:00, ergänzt 2026-11-25 11:12
 - **Regel:** Kostenpflichtige Ressourcen verbrauchen nur Guthaben; es gibt keinen Zahlungsweg und kein Aufladen in der
-  Oberfläche, das Guthaben setzt der Betreiber (direkt in der Datenbank, gleichwertig ein Befehl mit Audit). Guthaben
+  Oberfläche, das Guthaben setzt der Betreiber (direkt in der Datenbank, gleichwertig ein Befehl mit Audit).
+  Guthaben
   entsteht nur auf zwei Wegen: gekauft oder vom Betreiber manuell verteilt; ein automatisches Startguthaben gibt es
-  nicht, auch nicht für neue Organisationen (Ergänzung vom 2026-11-25). Der Kauf ist heute nicht gebaut (kein
-  Zahlungsweg, siehe oben). Verteilt wird Guthaben durch einen direkten Eingriff des Betreibers auf dem Hub-Gerät; ein
+  nicht, auch nicht für neue Organisationen (Ergänzung vom 2026-11-25).
+  Der Kauf ist heute nicht gebaut (kein
+  Zahlungsweg, siehe oben).
+  Verteilt wird Guthaben durch einen direkten Eingriff des Betreibers auf dem Hub-Gerät; ein
   öffentlicher Endpunkt oder eine Ansicht zum Verteilen wird nicht gebaut (Ergänzung vom 2026-11-25).
 - **Wortlaut:** „zahlungswege gibt es keinen, man kann nur guthaben verbrauchen, guthaben aufladen aktuell nicht
   möglich. guthaben setze ich nach eigenem gutdünken manuell in der db über […]. wir starten einfach mal so.“
-  (interner Zugangsweg gekürzt). Am 2026-11-25 11:12 auf die Frage nach 20 USD Startguthaben je neuer
+  (interner Zugangsweg gekürzt).
+  Am 2026-11-25 11:12 auf die Frage nach 20 USD Startguthaben je neuer
   Organisation: „es gibt kein automatisches startguthaben, guthaben wird nur entweder gekauft oder manuell von mir
   verteilt. das ist alles“; am 2026-11-25 vormittags: „das verteilen mache ich mit direktem remote ssh eingriff auf
   […], kein öffentlicher api endpoint notwneid.g“ (Gerätename gekürzt; gemeint ist das Hub-Gerät, „notwneid.g“ =
@@ -604,7 +706,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Jede Buchung speichert unveränderlich ihren Gegenwert in CHF zusammen mit dem verwendeten
   USD/CHF-Kurs und dessen Datum; der Kurs liegt zentral in einer Tabelle (ein Kurs je Tag, mit Quelle und Zeitpunkt),
   wird außerhalb des Hubs gepflegt (Betreiber-Befehl; ein täglicher Betriebsjob holt ihn aus einer amtlichen Quelle)
-  und nicht je Buchung abgefragt. Bepreist, geführt und angezeigt wird weiter in USD.
+  und nicht je Buchung abgefragt.
+  Bepreist, geführt und angezeigt wird weiter in USD.
 - **Wortlaut:** „aufgrund der buchhaltung sind wir verpflichtet jede buchung immer in CHF gegenwert zu speichern,
   dafür reicht es aber einen USD / CHF Tageskurs einmal zentral zu definieren, bzw in einer db abzulegen der dann
   immer benutzt wird“
@@ -713,7 +816,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   werden!“
 - **Bezug:** ergänzt [E-24](#e-24) und die Arbeits-VM ([E-08](#e-08)) sowie die isolierten Sessions
   ([§3 Punkt 5](#k-3-b5)).
-- **Umsetzung:** gilt für jedes Paket. Zwei geplante zusätzliche Abschottungen (Arbeits-VMs in einer eigenen
+- **Umsetzung:** gilt für jedes Paket.
+  Zwei geplante zusätzliche Abschottungen (Arbeits-VMs in einer eigenen
   Umgebung; zweite Netzgrenze im Gast der Sessions) sind zurückgestellt, bis der Auftraggeber sie bestellt.
 
 <a id="e-26"></a>
@@ -738,18 +842,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-24 09:49
 - **Regel:** Ein KI-Agent kann die Plattform vollständig ohne Mitwirkung eines Menschen nutzen: Er legt mit einer
   Einladung selbst ein Konto an (ohne Passkey und ohne Browser), meldet sich mit seinem eigenen Schlüssel an und
-  kann alles, was ein Mensch in der Oberfläche kann; kein Schritt setzt eine menschliche Geste voraus. Unverändert:
+  kann alles, was ein Mensch in der Oberfläche kann; kein Schritt setzt eine menschliche Geste voraus.
+  Unverändert:
   In das bestehende Konto eines Menschen gelangt ein Agent nur mit dessen Zustimmung.
 - **Wortlaut:** „ein Ki Agent muss alles tun können, auch ihne Mensch!“ (als Antwort auf den Satz „Der Mensch
   bestätigt nur einmal mit dem Passkey.“)
 - **Bezug:** verschärft [E-04](#e-04); [E-12](#e-12) gilt weiter für die Registrierung eines Menschen im Browser;
   ändert [A3](#a-3) (Koppeln und Ersetzen nur mit Passkey-Geste gilt für das Konto eines Menschen) und ergänzt
   [Idee 34](#k-idee-34).
-- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62). **Neu gefasst durch [E-55](#e-55)**
+- **Umsetzung:** gebaut – [ADR-071](adr/071-agent-own-account.md) (KOR-62).
+  **Neu gefasst durch [E-55](#e-55)**
   (2026-12-04): Jedes Konto kann alles ohne Passkey und ohne Browser; es gibt kein „Konto ohne Mensch“ mehr, sondern
-  Konten mit Anmeldemethoden. Das Konto, das ein Agent mit einer Einladung selbst anlegt, ist ein gewöhnliches Konto mit
+  Konten mit Anmeldemethoden.
+  Das Konto, das ein Agent mit einer Einladung selbst anlegt, ist ein gewöhnliches Konto mit
   der Methode Public Key; einen neuen Hauptorchestrator bestätigt jedes Konto mit einer seiner Anmeldemethoden, nie mit
-  dem delegierten Schlüssel allein ([ADR-563](adr/563-one-account-model.md) §10; offen bis AUTH-07). Der Satz „In das
+  dem delegierten Schlüssel allein ([ADR-563](adr/563-one-account-model.md) §10; offen bis AUTH-07).
+  Der Satz „In das
   bestehende Konto eines Menschen gelangt ein Agent nur mit dessen Zustimmung“ lautet damit: Ein delegierter Agent
   kommt in ein Konto nur mit einer frischen Bestätigung durch eine Anmeldemethode dieses Kontos.
 
@@ -789,9 +897,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Ein Nutzer sieht auf der Startseite von agent.dfx.swiss, ohne zuerst eine Organisation zu wählen, das
   verbleibende Kontingent aller seiner Modell-Abos auf einen Blick – je Anbieter eine aufklappbare Zeile mit Zeit bis
   zum Reset, Balken und Anteil, je Abo die Quelle und der Zeitpunkt der Messung, kein Abo doppelt – und auf einer
-  eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle. Gemessen wird zentral durch die Plattform; auf dem
-  Rechner des Nutzers läuft dafür nichts. Seine eigenen Abos sieht nur ihr Inhaber. Die Zeile je Anbieter zeigt den
-  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26). Dazu sieht ein Nutzer jedes Abo eines anderen
+  eigenen Seite alle Abos mit ihren Fenstern und einer Tabelle.
+  Gemessen wird zentral durch die Plattform; auf dem
+  Rechner des Nutzers läuft dafür nichts.
+  Seine eigenen Abos sieht nur ihr Inhaber.
+  Die Zeile je Anbieter zeigt den
+  Gesamtstand aller Konten, nicht das vollste Konto (2026-11-26).
+  Dazu sieht ein Nutzer jedes Abo eines anderen
   Inhabers, das seine Sessions verwenden dürfen (Pool des Operators, Freigaben seiner Organisationen), getrennt von den
   eigenen und in seinem Gesamtstand mitgezählt: dessen gemessenen Stand, seinen eigenen Verbrauch und seine Tasks darauf,
   nie den Inhaber und nichts vom Verbrauch anderer (2026-12-03; für die Abos seines Workspace geändert durch
@@ -801,8 +913,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   einmal ein schönes dashboard gebaut extra dafür, das will ich! und zwar zentral, und zwar für alle meine abos! ich
   will nichts local laufen lassen, soll alles zentral“ · „wie entsteht der balken oben mit den 99% ? ist das korrekt
   berechnet?“ (2026-11-26 09:10, zur Zeile je Anbieter, die das vollste Konto zeigte) · „Scope: every subscription the
-  user's sessions MAY use (operator pool and org shares), not only those used in the current window. The headline "net
-  free" / "usable now x of y" counts them too. Own subscriptions stay visibly separate from foreign ones“ und „Per
+  user's sessions MAY use (operator pool and org shares), not only those used in the current window.
+  The headline "net
+  free" / "usable now x of y" counts them too.
+  Own subscriptions stay visibly separate from foreign ones“ und „Per
   foreign subscription show: a label or stable short ID (no owner email, never a token), remaining 5-hour and weekly
   quota with reset times, which of the user's tasks/sessions use it, and the user's estimated share“ (2026-12-03, zu
   den Abos fremder Inhaber, auf denen die Sessions des Nutzers laufen)
@@ -812,22 +926,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Korrigiert 2026-11-26 ([ADR-091](adr/091-subscriptions-at-a-glance.md) §3): überall das verbleibende Kontingent
   („frei“) statt des verbrauchten, je Abo alle Fenster mit Balken und Reset, das bindende Fenster hervorgehoben und
   ein Abo ohne Rest darin als „gerade nicht nutzbar bis …“ markiert, je Anbieter „jetzt nutzbar: X von N“ und die
-  nächste Freigabe. Aus den vorhandenen Bausteinen: Zustand, bindendes Fenster und Freigabe je Abo nach der einen
+  nächste Freigabe.
+  Aus den vorhandenen Bausteinen: Zustand, bindendes Fenster und Freigabe je Abo nach der einen
   Regel von [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §6 im Hub (auf alle Abos
   erweitert), „frei“ gemeinsam für Seite, Karte und die Einstellungsabschnitte (ein Fenster mit vergangenem Reset
-  gilt als frei). Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
-  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27). **Geändert durch
+  gilt als frei).
+  Die Zeile je Anbieter zeigt als „frei“ das Mittel dessen, was jedes Abo in seinem bindenden Fenster
+  noch frei hat (ein Abo mit vollem 5-Stunden-Fenster oder voller Woche zählt 0 %, 2026-11-27).
+  **Geändert durch
   [E-61](#e-61)** (2026-12-04): Die Abos mit ihrem verbleibenden Kontingent stehen nur noch an einem Ort, der Seite
   „Meine Abos“ (Kategorie „KI-Abos“); die Startseite zeigt statt der Karte den Link „Zu deinen KI-Abos“
-  ([ADR-642](adr/642-every-view-in-one-place.md) §3). Die Abos fremder Inhaber (2026-12-03): gebaut –
+  ([ADR-642](adr/642-every-view-in-one-place.md) §3).
+  Die Abos fremder Inhaber (2026-12-03): gebaut –
   [ADR-703](adr/703-subscriptions-my-tasks-may-use.md) (`shared` von `GET /v1/me/subscriptions`, Seite „Meine Abos“,
-  `agent-platform subscriptions list`). Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
+  `agent-platform subscriptions list`).
+  Geändert 2026-12-07 („If I can use it, it must be shown to me“): ein mit einer
   Organisation geteiltes Abo nennt den Mitgliedern dieser Organisation seinen Besitzer, nach Organisation gruppiert;
   der Pool des Betreibers bleibt ohne Besitzer – [ADR-754](adr/754-the-owner-of-an-organizations-shared-subscription.md).
   **Geschärft durch [E-73](#e-73)** (2026-12-08): Die Zahl „netto frei“ je Abo ist auch die Zahl, nach der der Hub
   das Abo einer Session wählt ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
-  **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende. Die müssen nach
-  oben. Die will ich sehen. Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
+  **Geändert 2026-12-11** (der Owner zur Seite „Meine Abos“: „Die Diagramme sind ja das Spannende.
+  Die müssen nach
+  oben.
+  Die will ich sehen.
+  Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
   (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
@@ -847,7 +969,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** gebaut – [ADR-090](adr/090-every-subscription-logged-in-centrally.md) (KOR-69): mehrere
   Anmeldungen je Inhaber und Messung, Verwendung je Abo und Umzug von den Token-Dateien; die Ansicht in der
   Oberfläche: [ADR-091](adr/091-subscriptions-at-a-glance.md) (KOR-68); Anmeldung auf der Seite „Meine Abos“ („Abo
-  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen. **Geändert durch
+  hinzufügen“, „Jetzt anmelden“) und Verwaltung im Abschnitt „Claude-Abos“ der Einstellungen.
+  **Geändert durch
   [E-61](#e-61)** (2026-12-04): „Abo hinzufügen“ und die Verwaltung stehen auf der Seite „Abos verwalten“
   (`/subscriptions/manage`) der Kategorie „KI-Abos“; „Meine Abos“ verlinkt dorthin und behält „Jetzt anmelden“ für ein
   Abo, das eine Anmeldung braucht ([ADR-642](adr/642-every-view-in-one-place.md) §3, §6).
@@ -862,41 +985,52 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** Auf dem Rechner eines Nutzers läuft und liegt für agent nichts mehr, außer höchstens einer Claude-Sitzung,
-  mit der er agent.dfx.swiss steuert. Alles, was heute lokal läuft oder installiert ist, wird vollständig in
+  mit der er agent.dfx.swiss steuert.
+  Alles, was heute lokal läuft oder installiert ist, wird vollständig in
   agent.dfx.swiss integriert:
   - das Werkzeug `agent` mit Ledger, Koordinator, A38, KI-Konten, `knock` und Dashboard;
   - der alte Hub `agent-core`;
   - die Werkzeuge, mit denen die Plattform selbst gebaut, geprüft, zusammengeführt und ausgerollt wird.
 
   Jeder dieser Bausteine ist dort eine **Arbeitsweise, die man wählt**: nie erzwungen, nie von selbst aktiv, auch nicht
-  über eine Voreinstellung. Gewählt wird je Sitzung oder Task:
+  über eine Voreinstellung.
+  Gewählt wird je Sitzung oder Task:
   - mit einem Satz im Auftrag („halte dich an A38“, „baue Feature xy, nutze den Orchestrator“);
   - in der Oberfläche;
   - mit dem Agentenwerkzeug ([E-04](#e-04)).
 
-  Eine gewählte Arbeitsweise wird vollständig umgesetzt. Ohne Wahl arbeitet eine Sitzung wie bisher.
+  Eine gewählte Arbeitsweise wird vollständig umgesetzt.
+  Ohne Wahl arbeitet eine Sitzung wie bisher.
 
   Die Zugänge, die diese Bausteine brauchen (Apple-Signatur und Notarisierung, Zugriff auf die Server, Postfächer,
-  Abos), ziehen **ohne Rückfrage** mit auf die Plattform. Dienste auf dem Rechner, die nicht aus dem Repository agent
+  Abos), ziehen **ohne Rückfrage** mit auf die Plattform.
+  Dienste auf dem Rechner, die nicht aus dem Repository agent
   stammen, gehören nicht dazu: Sie werden weder aufgenommen noch umgezogen.
 - **Wortlaut:** „ich will local nichts mehr haben, ausser vielleicht eine claude session mit der ich agent.dfx.swiss
   ansteuere. alles was heute local läuft und local installiert ist muss vollständig in agent.dfx.swiss integriert
   werden. wichtig ist, es muss wählbar sein, niemals erzwungen! und auch nicht per default aktiv. aber ich will eine
   session starten können mit sowas wie: halte dich an A38 und dann wird das vollständig umgesetzt. oder baue feature
-  xy, nutze den Orchestrator“ (zu den Bausteinen „orchestrator, ledger und so“ im Repository agent). Zu den Zugängen,
-  denen der Orchestrator zuerst eine Freigabe je Zugang vorschalten wollte: „alles sofort umziehen, ohne zu fragen“. Zu
+  xy, nutze den Orchestrator“ (zu den Bausteinen „orchestrator, ledger und so“ im Repository agent).
+  Zu den Zugängen,
+  denen der Orchestrator zuerst eine Freigabe je Zugang vorschalten wollte: „alles sofort umziehen, ohne zu fragen“.
+  Zu
   den fremden Diensten auf dem Rechner: „nein, nicht in die liste und nicht umziehen“.
-- **Bezug:** verallgemeinert [E-31](#e-31) („nichts läuft lokal“) von den Abos auf alles. Dazu gehören [E-04](#e-04)
-  (Oberfläche und Werkzeug können dasselbe) und [E-27](#e-27) (ein KI-Agent kann alles). Eine Sitzung führt selbst
-  nichts aus, alles läuft über Plattform-Operationen ([§10 Punkt 3](#k-10-b3)). Der delegierte Hauptorchestrator ist
+- **Bezug:** verallgemeinert [E-31](#e-31) („nichts läuft lokal“) von den Abos auf alles.
+  Dazu gehören [E-04](#e-04)
+  (Oberfläche und Werkzeug können dasselbe) und [E-27](#e-27) (ein KI-Agent kann alles).
+  Eine Sitzung führt selbst
+  nichts aus, alles läuft über Plattform-Operationen ([§10 Punkt 3](#k-10-b3)).
+  Der delegierte Hauptorchestrator ist
   [Idee 34](#k-idee-34).
 - **Umsetzung:** offen – Zielbild, Wahl und Abbaupfad [ADR-098](adr/098-working-modes.md) (KOR-72); gebaut wird in
-  den dort in §9 genannten Paketen. Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
+  den dort in §9 genannten Paketen.
+  Schritt 1 (Grundlage: Katalog, Wahl per Oberfläche, Werkzeug und Satz, Ausschalten,
   Treiber-Rahmen, nur ein Testmodus) in KOR-75, [spec/18-working-modes.md](spec/18-working-modes.md).
   **Geändert durch [E-74](#e-74)** (2026-12-10): Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung,
   Telegram und Browserwerkzeugen ziehen auf die Plattform, und die Laptop-Brücke von
   [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 darf auf dem Rechner eines Nutzers laufen,
-  der sie einrichtet. Stand 2026-12-12 (Stufe S4a): Die Brücke ist ein Teil des Agentenwerkzeugs (`agent-platform host
+  der sie einrichtet.
+  Stand 2026-12-12 (Stufe S4a): Die Brücke ist ein Teil des Agentenwerkzeugs (`agent-platform host
   on|off`), nur auf Wunsch des Nutzers eingeschaltet; sie beantwortet `host.exec` und `host.file` seiner eigenen
   Aufgaben und ist kein Ausführungsgerät.
 
@@ -906,9 +1040,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** Was die Plattform für einen Nutzer erledigt, läuft gleichzeitig, wenn die Vorgänge voneinander unabhängig
-  sind, und jeder in seiner eigenen, abgeschotteten Umgebung. Das gilt wie für Sitzungen, Testläufe und Browser auch für
-  Vorgänge der Plattform selbst, etwa die Anmeldung mehrerer Abos. Es gibt keine Einzelplätze, die solche Vorgänge in eine
-  Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm. So hat jedes Abo sein eigenes Postfach statt eines einzigen je
+  sind, und jeder in seiner eigenen, abgeschotteten Umgebung.
+  Das gilt wie für Sitzungen, Testläufe und Browser auch für
+  Vorgänge der Plattform selbst, etwa die Anmeldung mehrerer Abos.
+  Es gibt keine Einzelplätze, die solche Vorgänge in eine
+  Reihe zwingen: Was ein Vorgang braucht, gehört zu ihm.
+  So hat jedes Abo sein eigenes Postfach statt eines einzigen je
   Konto.
 - **Wortlaut:** „agent sollte doch so augebaut sein dass es parallel solche dinge machen kann in parallellen sandboxen“
   (zur Anmeldung von fünf neuen Abos, die nur nacheinander ging, weil die Plattform nur ein Postfach je Konto hält)
@@ -929,9 +1066,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   kann? dann das gesamte Konzept vollständig dokumentieren inkl allem, auch die Lösung für MacOs RUnner inkl der
   Abklärungen von Lizenzen und technischer Machbarkeit, anforderungen an Hardware und co. Das volle SetUp“
 - **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf, [A9](#a-9)); die VM je Job legt [A20](#a-20)
-  aus. In Spannung zu dieser Regel stehen die gerätegebundenen Läufe (Deploy), die heute auf einem Runner ausserhalb
+  aus.
+  In Spannung zu dieser Regel stehen die gerätegebundenen Läufe (Deploy), die heute auf einem Runner ausserhalb
   der Plattform laufen; ob sie das dürfen, ist offen (Entscheid D-1 in
-  [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), [offene Abweichungen](#d-offen)). Ebenfalls
+  [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions), [offene Abweichungen](#d-offen)).
+  Ebenfalls
   in Spannung, Auflösung offen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)):
   [Grundprinzip](#k-gp),
   [§2 Punkt 5](#k-2-b5) und [§16 Punkt 2](#k-16-b2) (ein CI-Job ist keine Nutzeranfrage und gehört zu keiner
@@ -956,12 +1095,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   alle meine server kapazitäten an agent geben und wenn ich einen self hostet runner brauche dann diesen via agent
   beziehen“
 - **Bezug:** dass der Runner auf denselben Geräten wie die Arbeits-VMs läuft, ist durch [E-36](#e-36) entschieden;
-  dass er eine VM ist, bleibt Auslegung [A20](#a-20) (zusammengefasst in [A21](#a-21)). Ergänzt [E-34](#e-34) und [§3 Punkt 3](#k-3-b3) (DFX stellt eigene Ausführungsserver);
+  dass er eine VM ist, bleibt Auslegung [A20](#a-20) (zusammengefasst in [A21](#a-21)).
+  Ergänzt [E-34](#e-34) und [§3 Punkt 3](#k-3-b3) (DFX stellt eigene Ausführungsserver);
   ersetzt die Aufteilung der Ausführungsserver in [§3 Punkt 8](#k-3-b8) (initiale Serverzuordnung: ein Server für die
-  DFX-Cloud-Sessions), soweit sie Kapazität ausserhalb der Plattform voraussetzt; der Hub-Teil bleibt. Betrifft
+  DFX-Cloud-Sessions), soweit sie Kapazität ausserhalb der Plattform voraussetzt; der Hub-Teil bleibt.
+  Betrifft
   [Idee 38](#k-idee-38) (Gerätewahl nach freier Kapazität), [§7 Punkt 6](#k-7-b6) (kapazitätsbasierte Verteilung)
-  und [E-02](#e-02) (klare Meldung bei erreichter Kapazität). In Spannung zu [E-25](#e-25) (Härtung nur auf
-  Bestellung), Auflösung offen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)). In Spannung
+  und [E-02](#e-02) (klare Meldung bei erreichter Kapazität).
+  In Spannung zu [E-25](#e-25) (Härtung nur auf
+  Bestellung), Auflösung offen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)).
+  In Spannung
   zu dieser Regel stehen auch die gerätegebundenen Läufe (Deploy) auf einem Runner ausserhalb der Plattform; Entscheid
   D-1 offen ([offene Abweichungen](#d-offen)).
 - **Umsetzung:** offen – [spec/16-ci-runners.md](spec/16-ci-runners.md).
@@ -974,12 +1117,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** CI-Jobs, auch solche mit fremdem PR-Code, laufen auf denselben Geräten wie die Arbeits-VMs der
   Workgroups; es gibt kein eigenes CI-Gerät, auch nicht innerhalb der Plattform.
 - **Wortlaut:** Frage: „Ich hatte deinen Entscheid ‚alle Kapazität an agent‘ so ausgelegt, dass CI-Jobs (auch fremder
-  PR-Code) auf denselben Geräten laufen wie die Agent-Arbeitsbereiche. Ein eigenes CI-Gerät innerhalb von
-  agent.dfx.swiss wäre aber auch ‚Kapazität von agent‘ und trennt fremden Code von Kundendaten. Was gilt?“ –
+  PR-Code) auf denselben Geräten laufen wie die Agent-Arbeitsbereiche.
+  Ein eigenes CI-Gerät innerhalb von
+  agent.dfx.swiss wäre aber auch ‚Kapazität von agent‘ und trennt fremden Code von Kundendaten.
+  Was gilt?“ –
   Antwort: gewählte Option „Alles teilen“ (Kontext, nicht Worte des Auftraggebers: der Text dieser Option in der
   Frage sagte, dass er damit entscheidet, CI-Jobs laufen auf denselben Geräten wie die Agent-Arbeitsbereiche, und dass
   das als sein Entscheid, als neue Regel, eingetragen wird)
-- **Bezug:** ergänzt [E-35](#e-35); macht den Geräte-Teil von [A21](#a-21) zum Entscheid (die VM bleibt Auslegung [A20](#a-20)). In Spannung mit der Sicherheitsempfehlung der
+- **Bezug:** ergänzt [E-35](#e-35); macht den Geräte-Teil von [A21](#a-21) zum Entscheid (die VM bleibt Auslegung [A20](#a-20)).
+  In Spannung mit der Sicherheitsempfehlung der
   Recherche (Trennung fremden Codes vom Klartext der Workgroups): das Gate U bleibt Empfehlung (D-7, D-20 in
   [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)); [E-25](#e-25) (Härtung nur auf Bestellung).
 - **Umsetzung:** offen – [spec/16-ci-runners.md](spec/16-ci-runners.md).
@@ -990,13 +1136,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** Ein Vorgang, den die Plattform selbst ausführen kann, ist ein Werkzeug der Plattform und braucht keine
-  Arbeits- oder Browser-VM, zum Beispiel ein Postfach lesen. Eine Sitzung nennt nur den Zugang, etwa das Postfach mit
-  Namen oder ID. Den geheimen Teil wie das Passwort sieht sie nicht, die Plattform nutzt ihn auf dem Gerät. Eine VM bekommt
+  Arbeits- oder Browser-VM, zum Beispiel ein Postfach lesen.
+  Eine Sitzung nennt nur den Zugang, etwa das Postfach mit
+  Namen oder ID.
+  Den geheimen Teil wie das Passwort sieht sie nicht, die Plattform nutzt ihn auf dem Gerät.
+  Eine VM bekommt
   nur, was wirklich eine braucht, etwa eine Webseite im Browser bedienen oder Software bauen und testen.
 - **Wortlaut:** „wenn ein agent einen unbuntu braucht um ein e-mail postfach abzurufen dann haben wir was falsch gemacht“
   (als fünf Agenten für neue Abos je eine Arbeits-VM starten mussten, nur um ihre Anmeldemail zu lesen)
 - **Bezug:** ergänzt [E-33](#e-33) (parallel, jeder Vorgang in seiner eigenen Sandbox) und [§10 Punkt 3](#k-10-b3)
-  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen). **Geschärft durch [E-62](#e-62)**
+  (Sitzungen führen selbst nichts aus, alles über Plattform-Operationen).
+  **Geschärft durch [E-62](#e-62)**
   (2026-12-03): „auf dem Gerät“ heisst beim zentralen Ausführungsdienst der Plattform, nie auf einem Runner-Gerät
   ([ADR-538](adr/538-a-runner-is-only-hardware.md)).
 - **Umsetzung:** gebaut für das Postfach – [ADR-099](adr/099-mailboxes-read-by-the-platform.md) (KOR-74,
@@ -1013,13 +1163,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** agent.dfx.swiss bekommt einen eigenen Tresor für die Zugänge der Agenten, getrennt vom internen Tresor des
-  Betreibers für seine Mitarbeiter: eigene Daten, eigene Schlüssel, kein Abgleich. Agenten benutzen die Geheimnisse
-  daraus, ohne sie zu sehen ([E-37](#e-37)). Bisher ist das **nur ein Konzept**
-  ([ADR-101](adr/101-agent-vault.md), Status „Proposed“). Gebaut wird erst, wenn der Auftraggeber es beauftragt.
+  Betreibers für seine Mitarbeiter: eigene Daten, eigene Schlüssel, kein Abgleich.
+  Agenten benutzen die Geheimnisse
+  daraus, ohne sie zu sehen ([E-37](#e-37)).
+  Bisher ist das **nur ein Konzept**
+  ([ADR-101](adr/101-agent-vault.md), Status „Proposed“).
+  Gebaut wird erst, wenn der Auftraggeber es beauftragt.
 - **Wortlaut:** „wir sollten auch sowas anbiten wie dfxvault.com aber nur für agents, überlege dir dafür bitte ein
   konzept. (nein wir nehmen das nicht auf die selbe plattofrm, dfxvault ist nur für dfx intern, agent braucht as
   eigenes)“ und zum vorgelegten Konzept: „nur als Konzept anlegen, noch nicht umsetzen“
-- **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf. Als
+- **Bezug:** baut auf [E-37](#e-37) (eine Sitzung hält nie das Geheimnis, das sie nennt) und [E-33](#e-33) auf.
+  Als
   Arbeitsweise nie Pflicht und nie von selbst an ([E-32](#e-32)).
 - **Umsetzung:** offen – **beauftragt durch [E-74](#e-74)** (2026-12-10): Stufe 1 von
   [ADR-101](adr/101-agent-vault.md) mit persönlichen Sammlungen und der SSH-Weiterleitung, als Stufe S1 von
@@ -1031,9 +1185,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** Stößt ein Agent auf eine Prüfung, die einen Menschen verlangt, etwa ein Bilderrätsel, Cloudflare oder ein
-  Captcha, dann umgeht er sie nicht und bricht nicht einfach ab. Die Plattform hält den Vorgang an und öffnet dem Inhaber
+  Captcha, dann umgeht er sie nicht und bricht nicht einfach ab.
+  Die Plattform hält den Vorgang an und öffnet dem Inhaber
   die Fernsteuerung der betroffenen Sandbox: ein Live-Bild mit Klick- und Eingabeweitergabe, wie VNC, direkt auf
-  agent.dfx.swiss. Er löst die Prüfung selbst, danach läuft der Vorgang weiter. Klicken darf nur der Mensch mit seiner
+  agent.dfx.swiss.
+  Er löst die Prüfung selbst, danach läuft der Vorgang weiter.
+  Klicken darf nur der Mensch mit seiner
   eigenen Identität, nie ein Agent.
 - **Wortlaut:** „bei so einer situation bitte vnc öffnene, dann mach ich das kurz“ (als die Agenten bei der Registrierung
   neuer Claude-Konten vor einem Bilderrätsel anhielten)
@@ -1041,7 +1198,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Die Plattform umgeht nie eine Prüfung.
 - **Umsetzung:** teils – Live-Bild mit Klickweitergabe für die Abo-Anmeldung (KOR-73); echte VNC-Verbindung zur
   Anmelde- und Browser-Sandbox für die eigene Identität des Inhabers über das Agentenwerkzeug
-  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt. **Neu
+  ([ADR-106](adr/106-vnc-when-a-human-is-needed.md)); die Fernsteuerung direkt auf agent.dfx.swiss folgt.
+  **Neu
   gefasst durch [E-55](#e-55)** (2026-12-04): Die Regel gilt für den handelnden Client, nicht für eine Art von Konto –
   die Prüfung löst der Inhaber des Kontos in einem Client, den er selbst bedient, mit welcher Anmeldemethode auch
   immer; ein delegierter Agentenschlüssel übernimmt nie die Fernsteuerung
@@ -1054,8 +1212,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-26
 - **Regel:** Wer sich auf agent.dfx.swiss angemeldet hat, bleibt in diesem Browser angemeldet und entsperrt – nach dem
   Neuladen, nach dem Schliessen und erneuten Öffnen des Tabs und nach einem Neustart des Browsers –, bis er sich
-  abmeldet. Die Anmeldung erneuert sich selbst, solange der Browser genutzt wird. „Angemeldet bleiben“ ist wählbar und
-  voreingestellt an; ausgeschaltet gilt das bisherige Verhalten. Abmelden entfernt alles, was der Browser dafür hält.
+  abmeldet.
+  Die Anmeldung erneuert sich selbst, solange der Browser genutzt wird.
+  „Angemeldet bleiben“ ist wählbar und
+  voreingestellt an; ausgeschaltet gilt das bisherige Verhalten.
+  Abmelden entfernt alles, was der Browser dafür hält.
 - **Wortlaut:** „ich will auf agent eingeloggt bleiben, auch wenn ich reload mache oder tab schliesse und komplett neu
   öffne“
 - **Bezug:** ändert die bisherige Festlegung, dass Identitäts- und Bereichsschlüssel nur im Speicher liegen und ein
@@ -1071,13 +1232,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-41 – Tasks erfassen wie Tickets in Jira
 
 - **Datum:** 2026-11-26
-- **Regel:** Ein Task lässt sich erfassen wie ein Ticket in Jira, ohne dass dabei ein Agent zu arbeiten beginnt. Ein
-  erfasster Task hat einen Titel und eine Beschreibung („Thema xy muss man anschauen“). Er lässt sich einer Person,
+- **Regel:** Ein Task lässt sich erfassen wie ein Ticket in Jira, ohne dass dabei ein Agent zu arbeiten beginnt.
+  Ein
+  erfasster Task hat einen Titel und eine Beschreibung („Thema xy muss man anschauen“).
+  Er lässt sich einer Person,
   einem Thema, einer GitHub-Organisation und einem Repository zuordnen und mit einer Dringlichkeit versehen; sein
-  Status ist todo, inProgress oder completed. Erfassen, Zuordnen und Ändern gehen in der Weboberfläche und mit dem
-  Agentenwerkzeug ([E-04](#e-04)); die Aufgabenübersicht ([E-21](#e-21)) filtert nach diesen Feldern. Ein Agent
+  Status ist todo, inProgress oder completed.
+  Erfassen, Zuordnen und Ändern gehen in der Weboberfläche und mit dem
+  Agentenwerkzeug ([E-04](#e-04)); die Aufgabenübersicht ([E-21](#e-21)) filtert nach diesen Feldern.
+  Ein Agent
   arbeitet an einem erfassten Task erst, wenn ihn jemand startet oder einem Agenten zuordnet; dann ist der Status
-  inProgress, mit dem Abschluss completed. Eine Anfrage an einen Agenten erzeugt weiterhin sofort einen Task mit
+  inProgress, mit dem Abschluss completed.
+  Eine Anfrage an einen Agenten erzeugt weiterhin sofort einen Task mit
   Agent; er trägt dieselben Felder.
 - **Wortlaut:** „das entspricht nicht meinen anforderungen, ich will einen erfassten task, analog einem jira ticket“
   (zu einem Task, der nur aus dem Chat mit einem Agenten bestand) und „ok, das bitte hinzufügen, ich will tasks
@@ -1086,7 +1252,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   können, und status, todo, inProgress, completed.“
 - **Bezug:** erweitert [§2 Punkt 5](#k-2-b5) (Task mit ID, Kurzbeschreibung und Workgroup) um diese Felder und um das
   Erfassen ohne Agent; ändert [Idee 43](#k-idee-43) (jeder Task erhält seinen Hauptagenten) dahin, dass ein erfasster
-  Task seinen Agenten erst beim Start bekommt; ergänzt [E-21](#e-21). Einzelheiten: Auslegung [A22](#a-22).
+  Task seinen Agenten erst beim Start bekommt; ergänzt [E-21](#e-21).
+  Einzelheiten: Auslegung [A22](#a-22).
 - **Umsetzung:** gebaut – [ADR-107](adr/107-captured-tasks.md) (KOR-77); die Aufgabenübersicht als Dashboard über
   alle Organisationen mit diesen Filtern und Zählern [ADR-108](adr/108-task-dashboard.md).
 
@@ -1096,29 +1263,41 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-26
 - **Regel:** agent.dfx.swiss hat eine öffentliche Landing-Page, die das Projekt vorstellt und in etwa aussieht wie
-  dfx.swiss: oben rechts der Login-Button, unten der Footer. Bauen muss sie ein Agent mit dem Modell Fable 5.2. Er sieht
+  dfx.swiss: oben rechts der Login-Button, unten der Footer.
+  Bauen muss sie ein Agent mit dem Modell Fable 5.2.
+  Er sieht
   sich an, was agent kann, und entscheidet selbst, wie man es am besten vermarktet und präsentiert.
 - **Wortlaut:** „auf agent.dfx.swiss soll es in etwa gleich aussehen wie auf dfx.swiss, also eine landing-page welche
   das projekt vorstellt, oben rechts Login Button, unten den Footer und co“ und „die Landing page für agent soll
   zwingend ein Fable 5.2 agent bauen, er soll sich dabei ansehen was agent kann und selber entscheiden wir man das am
   besten vermakrtet und präsentiert“
-- **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran. Einzelheiten: Auslegung [A23](#a-23).
+- **Bezug:** stellt der Anmeldung ([§1](#k-1)) eine öffentliche Seite voran.
+  Einzelheiten: Auslegung [A23](#a-23).
 - **Umsetzung:** teils – die Seite ist gebaut ([spec/06-web.md §2.4a](spec/06-web.md#24a-landing-page));
-  der Weg in die App liegt unter `/app`. Wer sie mit welchem Modell baut, regelt seit 2026-12-03 [E-53](#e-53); die
-  Überarbeitung mit Fable 5.2 ist offen. Die Plattform kennt noch keine Modellwahl je Task.
+  der Weg in die App liegt unter `/app`.
+  Wer sie mit welchem Modell baut, regelt seit 2026-12-03 [E-53](#e-53); die
+  Überarbeitung mit Fable 5.2 ist offen.
+  Die Plattform kennt noch keine Modellwahl je Task.
 
 <a id="e-43"></a>
 
 ### E-43 – Ein Task sieht aus wie Claude Code, lokal gestartet
 
 - **Datum:** 2026-11-27 (Präzisierung am Abend desselben Tages)
-- **Regel:** Die erste Eingabe eines Tasks bleibt, wie sie ist. Sobald die Hauptsession in ihrer VM angelegt ist, ist
+- **Regel:** Die erste Eingabe eines Tasks bleibt, wie sie ist.
+  Sobald die Hauptsession in ihrer VM angelegt ist, ist
   die Task-Seite im Browser vom lokal gestarteten Claude-Code-Terminal nicht zu unterscheiden: die echte Ausgabe der
   TUI über die ganze Fläche, dunkel, in Terminalschrift, Farben und Symbolen von Claude Code, ohne Web-Rahmen, Karten
-  oder Chat-Blasen; die Navigation ist eine schlanke Leiste. Es gibt genau ein Eingabefeld: es sieht aus wie die
-  Eingabebox von Claude Code und steht an ihrer Stelle, darunter die Statuszeile der TUI. Enter sendet, Umschalt+Enter
-  macht einen Zeilenumbruch, Esc unterbricht den laufenden Turn. Auch auf dem Handy wie ein Terminal, lesbar, die
-  Eingabe unten. Eingaben über dieses Eingabefeld bleiben signierte Prompts. Der Chat bleibt als zweite Ansicht. (Der
+  oder Chat-Blasen; die Navigation ist eine schlanke Leiste.
+  Es gibt genau ein Eingabefeld: es sieht aus wie die
+  Eingabebox von Claude Code und steht an ihrer Stelle, darunter die Statuszeile der TUI.
+  Enter sendet, Umschalt+Enter
+  macht einen Zeilenumbruch, Esc unterbricht den laufenden Turn.
+  Auch auf dem Handy wie ein Terminal, lesbar, die
+  Eingabe unten.
+  Eingaben über dieses Eingabefeld bleiben signierte Prompts.
+  Der Chat bleibt als zweite Ansicht.
+  (Der
   frühere Satz „das Terminal selbst nimmt keine Tastendrücke an“ ist mit [E-52](#e-52) aufgehoben.)
 - **Wortlaut:** „ich will auf agent.dfx.swiss die selbe UI Ansicht haben wenn ich eine Claude Session starte wie wenn
   ich claude local starten würde“ und, auf die Wahl zwischen Terminal-Ansicht mit Eingabefeld (A), Chat im
@@ -1126,8 +1305,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   wird eine neue Session in einer VM angelegt und von da an soll alles im Claude Code UI Style angezeigt werden“; am
   Abend als Abnahme: „es soll wirklich gleich aussehen wie das claude terminal, im browser“
 - **Bezug:** ändert [§6 Punkt 6](#k-6-b6) (Standardansicht: Chat) – Standardansicht ist jetzt die Terminalansicht
-  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox. Dass die Terminalansicht read-only bleibt
-  und Prompts nur über dieses Eingabefeld kommen, galt bis [E-52](#e-52) und ist dort aufgehoben. Ein echt
+  von [§6 Punkt 7](#k-6-b7) mit dem Eingabefeld an der Stelle der Eingabebox.
+  Dass die Terminalansicht read-only bleibt
+  und Prompts nur über dieses Eingabefeld kommen, galt bis [E-52](#e-52) und ist dort aufgehoben.
+  Ein echt
   interaktives Terminal (C) hat der Auftraggeber hier nicht gewählt und es ist nicht gebaut; was deshalb anders bleibt
   als lokal (Scrollen in der TUI, Tasten wie Umschalt+Tab, Pfeiltasten, Slash-Befehle), nennt
   [ADR-105](adr/105-claude-code-view-as-task-default.md) („What stays different“) – seit E-52 nicht mehr verboten,
@@ -1137,9 +1318,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-46](#e-46) zeigt der Tab das Textprotokoll im Stil von Claude Code statt der Terminalaufzeichnung.
 - **Änderung 2026-12-02 (Standardansicht):** Der Link eines Tasks ohne Tab öffnet den Task selbst, nicht mehr
   „Claude Code“: Standard und erster Tab der Task-Seite ist „Details“ (der Task als Ticket, [spec/06-web.md](spec/06-web.md)
-  §5.2b); „Claude Code“ wählt man als Tab (`?tab=terminal`), und wer einen Agenten startet, landet dort. Das gilt für
+  §5.2b); „Claude Code“ wählt man als Tab (`?tab=terminal`), und wer einen Agenten startet, landet dort.
+  Das gilt für
   jeden Link auf einen Task (App, Benachrichtigungen, Mails, Werkzeuge, von außen eingefügt); Links mit Tab öffnen
-  weiter diesen Tab. Wortlaut: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ und
+  weiter diesen Tab.
+  Wortlaut: „wenn ich sage gib mir den link zum task dann will ich den task, nicht claude code“ und
   auf das Angebot, Links mit `?tab=details` zu verteilen: „nein, ich will dass es der default der plattform so macht“.
   Damit ändert sich die Standardansicht von [§6 Punkt 6](#k-6-b6) erneut; das Aussehen und die Bedienung des Tabs
   „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
@@ -1147,13 +1330,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Änderung 2026-12-12 (Rahmen und Scrollposition, Pull Request #1014):** Auf den Bericht des Auftraggebers vom
   2026-12-12 hin, als Fehler behoben und ohne Schalter: Der Tab „Claude Code“ steht wie jeder andere Tab im Rahmen der
   Seite – Kopfzeile und Navigation der App bleiben sichtbar – und füllt die Höhe, die darunter frei ist; sein Aussehen
-  (dunkel, Terminalschrift, schlanke Leiste mit Zurück, Titel und Tabs, die Eingabebox unten) bleibt. Der Rahmen behält
-  dabei das Farbschema der App, nur die Fläche des Protokolls ist dunkel. „Über die ganze Fläche“ und „ohne
+  (dunkel, Terminalschrift, schlanke Leiste mit Zurück, Titel und Tabs, die Eingabebox unten) bleibt.
+  Der Rahmen behält
+  dabei das Farbschema der App, nur die Fläche des Protokolls ist dunkel.
+  „Über die ganze Fläche“ und „ohne
   Web-Rahmen“ gelten nur noch auf Wunsch: Die Schaltfläche „Vollbild“ legt das Protokoll über das ganze Fenster, dieselbe
   Schaltfläche („Vollbild verlassen“) oder Esc führt zurück; im Vollbild verlässt Esc zuerst das Vollbild und
-  unterbricht erst ein zweites Esc den laufenden Turn. Das Protokoll öffnet an der neuesten Zeile, wie ein Terminal, und
+  unterbricht erst ein zweites Esc den laufenden Turn.
+  Das Protokoll öffnet an der neuesten Zeile, wie ein Terminal, und
   bleibt dort, während neue Zeilen kommen; hat die Person nach oben gescrollt, springt es nicht, und „Zum neuesten
-  Eintrag springen“ führt zurück. „Mehr laden“ hält die sichtbare Stelle. Dasselbe gilt für die Seite „Orchestrator“,
+  Eintrag springen“ führt zurück.
+  „Mehr laden“ hält die sichtbare Stelle.
+  Dasselbe gilt für die Seite „Orchestrator“,
   die den Task des Orchestrators auf diesem Tab öffnet ([spec/06-web.md](spec/06-web.md) §5.2a).
 
 <a id="e-45"></a>
@@ -1162,9 +1350,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-11-27
 - **Regel:** Wer einem Agenten schreibt, kann dem Prompt – dem ersten eines Tasks wie jedem weiteren – Dateien und
-  Bilder anhängen, nicht nur Text. Die Anhänge sind Ende-zu-Ende verschlüsselt wie der Prompt selbst und werden als
+  Bilder anhängen, nicht nur Text.
+  Die Anhänge sind Ende-zu-Ende verschlüsselt wie der Prompt selbst und werden als
   eigene Objekte beim Hub abgelegt, damit sie in voller Größe und Qualität ankommen (Variante B, keine verkleinerten
-  Bilder im Prompt). Der Agent findet sie als Dateien in seinem Arbeitsbereich, der Prompt nennt ihre Pfade; im
+  Bilder im Prompt).
+  Der Agent findet sie als Dateien in seinem Arbeitsbereich, der Prompt nennt ihre Pfade; im
   Chatverlauf sieht jeder Leser des Tasks die Anhänge, Bilder als Bild.
 - **Wortlaut:** „ich hätte auf […] gern die option nicht nur mit text zu arbeiten sondern auch bilder hochzuladen“ und
   auf die Frage nach der Variante „B, soll für Dateien und Bilder funktionieren“
@@ -1181,15 +1371,20 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Die Plattform speichert und überträgt ausschliesslich Text und versionierten Text, wie bei Git.
   Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
   Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
-  im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
-  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand. Vorhandene
-  Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
+  im Hub, in Checkpoints, in Sicherungen oder im Web.
+  Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
+  Werkzeugaufrufe mit ihren Ergebnissen, Hook-Entscheide und Dateiänderungen als Text oder als Git-Stand.
+  Vorhandene
+  Aufzeichnungen werden vollständig gelöscht.
+  Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
 - **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
   la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
-  speichern alles in Textform. Claude Code muss in Textform protokolliert werden.“
+  speichern alles in Textform.
+  Claude Code muss in Textform protokolliert werden.“
 - **Bezug:** hebt die gespeicherte Terminalansicht ([ADR-016](adr/016-stored-read-only-terminal.md)) und die
   Claude-Code-Ansicht als Standard ([ADR-105](adr/105-claude-code-view-as-task-default.md)) auf, soweit sie auf einer
-  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll. Das Fenster von
+  Terminalaufzeichnung beruhen; die Ansicht einer Session zeigt ihr Textprotokoll.
+  Das Fenster von
   [E-56](#e-56) ist ein `tmux attach` über SSH; nach der Klarstellung vom 2026-12-04 ist das keine Ausnahme: seine
   Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
   gespeichert oder aufgezeichnet.
@@ -1201,9 +1396,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
   `tests/platform/test_text_only.py` ([contracts/changes/E-46.md](../../contracts/changes/E-46.md)).
 - **Klarstellung (2026-12-04):** Verboten sind nur das Aufzeichnen und das Speichern von Bildschirm-, Terminal- oder
-  Videoinhalten. Die Live-Übertragung von Terminaltext (Zeichen und Farben, etwa tmux über SSH), die nirgends
-  gespeichert wird, ist erlaubt. Auf die Erklärung, dass tmux den Bildschirm als Text überträgt und nie speichert,
-  sagte der Auftraggeber: „ja mach, pr ohne review“. REVIEW.md („Text only (E-46)“) hatte die Regel auf
+  Videoinhalten.
+  Die Live-Übertragung von Terminaltext (Zeichen und Farben, etwa tmux über SSH), die nirgends
+  gespeichert wird, ist erlaubt.
+  Auf die Erklärung, dass tmux den Bildschirm als Text überträgt und nie speichert,
+  sagte der Auftraggeber: „ja mach, pr ohne review“.
+  REVIEW.md („Text only (E-46)“) hatte die Regel auf
   „records, transmits or stores“ ausgeweitet und folgt wieder diesem Wortlaut.
 - **Verhältnis zu [E-66](#e-66) (2026-12-08):** Das Löschen gespeicherter Aufzeichnungen durch den Hub
   (`session.terminal`, vorbereitet `browser.action`, `agent-hub storage-cleanup --phase terminal` und `browser`) und das
@@ -1218,12 +1416,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-11-30
 - **Regel:** Ein Icon auf dem macOS-Schreibtisch startet einen lokalen Agenten: Jeder Doppelklick legt eine neue,
   unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
-  meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
+  meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist.
+  Lokal und auf agent.dfx.swiss wird dieselbe
   tmux-Session beobachtet und gesteuert: lokal im Terminal mit tmux, auf agent.dfx.swiss nach [E-46](#e-46) nur als
   Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe mit Ergebnissen) und eine Texteingabe, deren
   Nachricht in dieselbe tmux-Session geschrieben und mit Enter abgeschickt wird; schreiben darf dort nur, wer die
-  Session gestartet hat. Die lokale Session wird nie als Terminal aufgezeichnet. Das Schließen des Terminalfensters
-  beendet Claude Code nicht; bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine
+  Session gestartet hat.
+  Die lokale Session wird nie als Terminal aufgezeichnet.
+  Das Schließen des Terminalfensters
+  beendet Claude Code nicht; bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel.
+  Eine
   Auswahl bestehender Sessions beim Start gehört nicht zu V1.
 - **Wortlaut:**
   > ## 1. Local Agent Desktop Launcher – V1
@@ -1233,19 +1435,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > - Die Session wird automatisch bei `agent.dfx.swiss` registriert und ist dort sichtbar.
   > - Die Ausführung erfolgt vollständig auf dem lokalen Rechner.
   > - Das lokale Terminal öffnet sich automatisch.
-  > - Die Session kann sowohl lokal als auch über `agent.dfx.swiss` überwacht und interaktiv gesteuert werden. Beide
+  > - Die Session kann sowohl lokal als auch über `agent.dfx.swiss` überwacht und interaktiv gesteuert werden.
+  >   Beide
   >   Oberflächen greifen auf dieselbe tmux-Session zu.
   > - Beim Schliessen des lokalen Terminalfensters läuft Claude Code im Hintergrund weiter.
   > - Bestehende Sessions können jederzeit wieder geöffnet werden.
   > - Mehrere Sessions können parallel ausgeführt werden.
-  > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1. Jeder Doppelklick startet eine neue
+  > - Eine Auswahl bestehender Sessions beim Start ist nicht Bestandteil von V1.
+  >   Jeder Doppelklick startet eine neue
   >   Session.
 - **Bezug:** folgt [E-46](#e-46) (nur Text): auf agent.dfx.swiss weder Terminalansicht noch Tastaturweg, die
   Steuerung im Browser ist eine Texteingabe; damit blieb [§6 Punkt 7](#k-6-b7) (kein Tastaturweg ins Terminal) auch
-  für lokale Sessions gewahrt (dieses Verbot ist mit [E-52](#e-52) aufgehoben). Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
+  für lokale Sessions gewahrt (dieses Verbot ist mit [E-52](#e-52) aufgehoben).
+  Ergänzt [§3 Punkt 5](#k-3-b5) (Ausführung in Lima-VMs) und
   [§10](#k-10) (Harness und Ausführungsverbot) um die lokale Session auf dem Rechner des Nutzers, für den das
-  Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35). Für Sessions in
-  Plattform-VMs gelten §6 Punkt 7 und §10 unverändert. Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
+  Ausführungsverbot nach [A3](#a-3) nicht gilt; nutzt das eigene Gerät von [Idee 35](#k-idee-35).
+  Für Sessions in
+  Plattform-VMs gelten §6 Punkt 7 und §10 unverändert.
+  Präzisiert [E-32](#e-32) („nichts läuft lokal“): die
   lokale Session ist eine Arbeitsweise, die der Nutzer mit dem Doppelklick wählt.
 - **Umsetzung:** **ersetzt durch [E-51](#e-51)** (2026-12-02, der Owner auf die Frage nach dem Icon „DFX Agent“: „das
   kann weg“): Die lokale Session ist entfernt, das Programm „DFX Cloud Task“ tritt an die Stelle ihres Icons
@@ -1262,10 +1469,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Ein KI-Agent, der für einen Nutzer handelt, ist diesem Nutzer gleichgestellt: Was der Nutzer auf der
   Plattform darf, darf sein Agent auf dieselbe Weise und mit derselben Wirkung – dieselben Rechte, dieselben
   Prüfungen, dieselbe Zuordnung im Audit, im Verbrauch und bei GitHub (der Agent handelt für seinen Nutzer, und die
-  Folgen gehören dem Nutzer wie bei dessen eigener Anweisung). Das gilt für jede Identität, mit der der Agent
-  auftritt, auch für eine eigene Identität des Agenten. Eine Ungleichbehandlung ist nur erlaubt, wenn eine
+  Folgen gehören dem Nutzer wie bei dessen eigener Anweisung).
+  Das gilt für jede Identität, mit der der Agent
+  auftritt, auch für eine eigene Identität des Agenten.
+  Eine Ungleichbehandlung ist nur erlaubt, wenn eine
   geschriebene Ausnahme in dieser Datei oder in der Spezifikation den Fall und den Grund nennt; jede andere
-  Ungleichbehandlung ist ein Fehler und wird behoben. Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
+  Ungleichbehandlung ist ein Fehler und wird behoben.
+  Dass ein Eingriff über den Agenten kam, darf angezeigt werden;
   es mindert seine Wirkung nicht.
 - **Wortlaut:** „prüfe bitte mit einem eigenen agenten ob es im agent repo nicht unmissverständlich klar geregelt
   ist, dass ein ki agent gleichberechtigt mit einem menschen sein muss, ich bin der meinung das haben wir klar als
@@ -1273,14 +1483,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** fasst [E-04](#e-04) (der Agent kann alles, was ein Mensch mit Passkey in der Oberfläche kann),
   [E-26](#e-26) (KI-Agenten sind Nutzer wie Menschen), [E-27](#e-27) (alles, auch ohne Mensch) und [A3](#a-3) (der
   Agent hält die Identität seines Nutzers) zu einer Regel über Rechte und Zuordnung zusammen, nicht nur über
-  Funktionen; ergänzt [A15](#a-15): die Anweisung des Agenten trägt seinen Nutzer. Die geschriebenen Ausnahmen bleiben
+  Funktionen; ergänzt [A15](#a-15): die Anweisung des Agenten trägt seinen Nutzer.
+  Die geschriebenen Ausnahmen bleiben
   und sind abschließend: die WebAuthn-Zeremonien, die einen Authenticator brauchen
   ([spec/11-agent-access.md](spec/11-agent-access.md) §6); die Passkey-Zustimmung des Menschen zu einem neuen
   Hauptorchestrator seines Kontos ([Idee 34](#k-idee-34), [A3](#a-3), [E-27](#e-27)); das Lösen einer Prüfung für
   Menschen, das nie ein Agent übernimmt ([E-39](#e-39)).
 - **Umsetzung:** teils – die Funktionsgleichheit ist gebaut ([ADR-056](adr/056-delegated-agent-access.md),
   `agent_hub/agents/scope.py`, [agent-parity.md](agent-parity.md)); zwei ungeschriebene Ungleichbehandlungen stehen
-  unter [Offene Abweichungen](#d-offen). **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
+  unter [Offene Abweichungen](#d-offen).
+  **Die geschriebenen Ausnahmen sind durch [E-55](#e-55) neu gefasst**
   (2026-12-04, [ADR-563](adr/563-one-account-model.md) §10.5): (a) eine WebAuthn-Zeremonie braucht einen
   Authenticator – eine Eigenschaft der Methode Passkey, nicht einer Art von Konto; (b) einen neuen Hauptorchestrator
   bestätigt eine frische Bestätigung mit einer Anmeldemethode des Kontos, nie der delegierte Schlüssel allein; (c) eine
@@ -1293,8 +1505,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-02
 - **Regel:** Alles, was eine Sitzung braucht – Passwörter, Tokens, Schlüssel, verbundene Konten, Abos,
   Einstellungen –, ist zentral auf agent.dfx.swiss gespeichert und von dort auf jedem Gerät der Plattform verfügbar,
-  ohne Handgriff eines Benutzers oder Betreibers je Gerät. Nichts davon liegt nur auf einem Gerät, nur in einem
-  Browser oder nur bei einem lokalen Agenten. Ein neues Gerät, ein weiterer Browser oder ein neuer Agent ändert
+  ohne Handgriff eines Benutzers oder Betreibers je Gerät.
+  Nichts davon liegt nur auf einem Gerät, nur in einem
+  Browser oder nur bei einem lokalen Agenten.
+  Ein neues Gerät, ein weiterer Browser oder ein neuer Agent ändert
   daran nichts: Was gespeichert ist, bleibt gültig und ist sofort nutzbar.
 - **Wortlaut:** „bist du sicher dass das die richtige vorgehensweise ist? muss das nicht zentral über
   agent.dfx.swiss gemanaged werden????“ – „ich denke du machst das alles komplett falsch und alles viel zu
@@ -1305,7 +1519,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   können wir nicht effeizient arbeiten“
 - **Bezug:** dehnt [E-31](#e-31) (Abos zentral) und [E-32](#e-32) (nichts läuft lokal) auf alle Zugangsdaten und
   Einstellungen aus; schärft [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile): Die Verschlüsselung bleibt,
-  darf aber keinen Handgriff je Gerät verlangen. Anlass: Am selben Tag kam ein zweites Gerät zur Plattform;
+  darf aber keinen Handgriff je Gerät verlangen.
+  Anlass: Am selben Tag kam ein zweites Gerät zur Plattform;
   Sitzungen anderer Mitglieder konnten dort ihr eigenes GitHub-Konto nicht benutzen, Geheimnisse des Betreibers
   mussten von Hand von Gerät zu Gerät kopiert werden, und ein Wechsel des Haupt-Agenten machte die GitHub-Konten der
   Organisation für alle Aufgaben unbrauchbar.
@@ -1324,7 +1539,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
   **Geändert durch [E-74](#e-74)** (2026-12-10): Die Laptop-Brücke von
   [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §4 erreicht, was nur auf dem Laptop des
-  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet. Stand 2026-12-12 (Stufe
+  Nutzers liegt, und hält ihre Einstellungen dort; nur für den Nutzer, der sie einrichtet.
+  Stand 2026-12-12 (Stufe
   S4a): Auf dem Laptop liegen nur die Bestätigung je Operation (zuerst an) und die befristeten Erlaubnisse je Aufgabe
   und Kategorie (`host.json`); die Liste der abgewiesenen Zugangswerkzeuge ist nach bestem Bemühen, der Rest des
   Kontos bleibt erreichbar (ADR-904 Entscheidung 5).
@@ -1334,15 +1550,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-51 – Ein Programm auf dem Schreibtisch: ein normaler Task in der Cloud, gesteuert aus einem lokalen tmux-Fenster
 
 - **Datum:** 2026-12-02
-- **Regel:** Ein Programm auf dem macOS-Schreibtisch fragt nach einem Text. Dieser Text wird einmal gesendet und ist
+- **Regel:** Ein Programm auf dem macOS-Schreibtisch fragt nach einem Text.
+  Dieser Text wird einmal gesendet und ist
   zugleich der Text des neuen Tasks und der erste Prompt seiner Hauptsession, genau wie bei einem Task aus dem Browser
-  oder mit `task create`. Die Session läuft vollständig auf agent.dfx.swiss, wie jeder andere Task (Planung,
+  oder mit `task create`.
+  Die Session läuft vollständig auf agent.dfx.swiss, wie jeder andere Task (Planung,
   Arbeits-VM, Harness, Hooks, Modellzugang, Abos, Abrechnung, GitHub-Operationen, Checkpoints, Arbeitsweisen, Ende
-  und Schliessen). Auf dem Rechner der Person läuft nur ein tmux-Fenster: Darin liest sie, was die Session tut – live
-  und von Beginn an –, und schreibt weitere Prompts direkt. Schliessen des Fensters, Ruhezustand, Netzverlust oder ein
-  ausgeschalteter Rechner halten die Session nicht an und ändern sie nicht. Das Fenster lässt sich für denselben Task
+  und Schliessen).
+  Auf dem Rechner der Person läuft nur ein tmux-Fenster: Darin liest sie, was die Session tut – live
+  und von Beginn an –, und schreibt weitere Prompts direkt.
+  Schliessen des Fensters, Ruhezustand, Netzverlust oder ein
+  ausgeschalteter Rechner halten die Session nicht an und ändern sie nicht.
+  Das Fenster lässt sich für denselben Task
   später und von einem anderen Rechner derselben Person wieder öffnen, auch für einen Task, der nicht mit dem Programm
-  angelegt wurde; mehrere Fenster laufen nebeneinander. Was die Session nicht kann (Hub nicht erreichbar, Warten auf
+  angelegt wurde; mehrere Fenster laufen nebeneinander.
+  Was die Session nicht kann (Hub nicht erreichbar, Warten auf
   eine VM, Fehler, Ende, Warten auf eine Antwort), sagt das Fenster in Worten.
 - **Wortlaut:**
   > ich drücke auf meinem desktop ein programm
@@ -1360,32 +1582,40 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
   und am selben Tag, auf die Frage, ob das Icon „DFX Agent“ der lokalen Session (E-47) vorerst bleibt: „das kann weg“
 - **Bezug:** **ersetzt [E-47](#e-47)**: Die lokale Session (eigenes Claude Code auf dem eigenen Rechner, das Icon
-  „DFX Agent“, die Bridge und ihre Befehle) wird entfernt; das neue Programm tritt an die Stelle ihres Icons. Folgt
+  „DFX Agent“, die Bridge und ihre Befehle) wird entfernt; das neue Programm tritt an die Stelle ihres Icons.
+  Folgt
   [E-46](#e-46): Das Fenster zeigt das Textprotokoll der Session, das die Plattform ohnehin als Text speichert und
   überträgt; es wird nichts aufgezeichnet, kein Bildschirm- oder Terminalinhalt verlässt den Rechner oder die VM.
   Das Fenster ist eine zweite Darstellung der Ansicht „Claude Code“ von [E-43](#e-43) (seit 2026-12-02 nicht mehr die
   Standardansicht, das ist der Tab „Details“) ausserhalb des Browsers – Textprotokoll oben, eine Eingabezeile unten –;
   ein Prompt aus der Eingabezeile ist derselbe signierte Prompt wie aus dem Eingabefeld im Browser (dieselbe Route,
-  dieselben Rechte, dieselbe Warteschlange). Dass Prompts damit an einer zweiten Stelle eingegeben werden, ist kein
+  dieselben Rechte, dieselbe Warteschlange).
+  Dass Prompts damit an einer zweiten Stelle eingegeben werden, ist kein
   Widerspruch mehr: Das Verbot von [§6 Punkt 7](#k-6-b7) (read-only, Prompts nur über die Standardansicht) ist mit
   [E-52](#e-52) entschieden aufgehoben, ebenso der Satz von [E-47](#e-47) „Für Sessions in Plattform-VMs gelten §6
   Punkt 7 und §10 unverändert“ für §6 Punkt 7; §10 bleibt
-  unverändert. Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
-  `session interrupt`. **Ein Unterschied im Vermerk** (zur Bestätigung mit dem Merge, als einziger Punkt): Das Fenster ist das Agentenwerkzeug
+  unverändert.
+  Esc zum Unterbrechen (E-43) hat das Fenster nicht; unterbrochen wird wie bisher im Browser oder mit
+  `session interrupt`.
+  **Ein Unterschied im Vermerk** (zur Bestätigung mit dem Merge, als einziger Punkt): Das Fenster ist das Agentenwerkzeug
   der Person, und der Hub vermerkt jeden Prompt, der über deren Agenten kommt, als `via_agent` – in der Warteschlange
-  und in der Absenderzeile der Session („kam über ihren Agenten“). Autor, Rechte, Warteschlange und Wirkung sind
+  und in der Absenderzeile der Session („kam über ihren Agenten“).
+  Autor, Rechte, Warteschlange und Wirkung sind
   dieselben wie im Browser ([E-49](#e-49): dass ein Eingriff über den Agenten kam, darf angezeigt werden); sollen
   Prompts aus dem Fenster ohne diesen Vermerk erscheinen, braucht es eine Änderung am Hub.
-  Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code. Für
+  Präzisiert [E-32](#e-32): Auf dem Rechner läuft nur das Fenster, solange es offen ist, kein Claude Code.
+  Für
   [E-50](#e-50) gilt die offene Abweichung „Kopplung und Schlüssel eines lokalen Agenten“ auch hier: Ein weiterer
   Rechner braucht das gekoppelte Agentenwerkzeug.
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md) (CLD-01): `agent-platform window install` legt das
   Programm „DFX Cloud Task“ auf den Schreibtisch, `window new` legt den Task an, `window open` öffnet das Fenster
   wieder; §6 Punkt 7 ist mit [E-52](#e-52) entschieden, mit dem Merge zu bestätigen bleibt nur der Vermerk
-  `via_agent`. Die lokale Session von E-47 ist
+  `via_agent`.
+  Die lokale Session von E-47 ist
   entfernt (ADR-484, Abschnitt „The local session is removed“): `window install` entfernt das Icon „DFX Agent“ und
   beendet den alten tmux-Server der lokalen Sessions mit ihrem Claude Code und die alte Bridge; der Hub beendet noch
-  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`). **Geändert
+  laufende lokale Sessions mit dem Grund `local_session_removed` (Migration `0076_local_sessions_removed`).
+  **Geändert
   durch [E-56](#e-56):** das Fenster ist ein echtes `tmux attach` über SSH an die Pane der Hauptsession, `window new`
   fragt nicht mehr nach einem Text; das Textprotokoll bleibt als `window log`.
 
@@ -1394,12 +1624,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-52 – Direkt ins Terminal einer Plattform-Session zu tippen ist nicht mehr verboten
 
 - **Datum:** 2026-12-02
-- **Regel:** Das Verbot, direkt ins Terminal einer Plattform-Session zu tippen, ist vollständig aufgehoben. Die
+- **Regel:** Das Verbot, direkt ins Terminal einer Plattform-Session zu tippen, ist vollständig aufgehoben.
+  Die
   Terminalansicht einer Session muss nicht read-only sein, und Prompts müssen nicht ausschliesslich über die
   Standardansicht kommen; nichts auf der Plattform verbietet oder verhindert mehr Text, der direkt in die tmux-Pane
-  einer Session getippt wird (der Gast nimmt ihn als Turn ohne signierten Autor an). Gebaut wird damit nichts Neues:
+  einer Session getippt wird (der Gast nimmt ihn als Turn ohne signierten Autor an).
+  Gebaut wird damit nichts Neues:
   ein tippbares Terminal im Browser, Tasten wie Esc, Umschalt+Tab oder Pfeiltasten und Slash-Befehle sind jetzt
-  erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt. Unberührt bleiben, weil sie eigene Regeln sind:
+  erlaubt, entstehen aber erst, wenn der Auftraggeber sie beauftragt.
+  Unberührt bleiben, weil sie eigene Regeln sind:
   wer in einen Task schreiben darf (Rechte), der signierte Nachweis, wer was über die Plattform geschrieben hat
   (Prompts bleiben signierte Ereignisse; geändert durch [E-72](#e-72): ein getippter Turn handelt wie jeder Turn als
   Agent des Tasks, die tippende Person wird nur im Audit genannt),
@@ -1410,9 +1643,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   ([§6 Punkt 7](#k-6-b7) und was daraus folgt): „die regel ist dumm und muss vollständig entfernt werden“
 - **Bezug:** **ersetzt [§6 Punkt 7](#k-6-b7)** in seinem Verbot („ausdrücklich read-only“, „Prompts werden nur über die
   Standardansicht eingegeben“); die zusätzliche Session-Ansicht selbst bleibt, Teil A bleibt wörtlich (Teil D Regel
-  4). Hebt die darauf beruhenden Sätze von [E-43](#e-43) („die Terminalansicht bleibt read-only“, „das Terminal selbst
+  4).
+  Hebt die darauf beruhenden Sätze von [E-43](#e-43) („die Terminalansicht bleibt read-only“, „das Terminal selbst
   nimmt keine Tastendrücke an“), von [E-47](#e-47) („kein Tastaturweg“) und den zur Bestätigung offenen Punkt von
-  [E-51](#e-51) zu §6 Punkt 7 auf. Unverändert: [E-46](#e-46), [E-49](#e-49), [§10](#k-10).
+  [E-51](#e-51) zu §6 Punkt 7 auf.
+  Unverändert: [E-46](#e-46), [E-49](#e-49), [§10](#k-10).
 - **Umsetzung:** gebaut – [ADR-484](adr/484-cloud-task-window.md), Abschnitt „Typing into a session's terminal is
   allowed“: Der UserPromptSubmit-Hook des Gasts nimmt getippten Text an (nur während der Gast selbst einen Prompt
   zustellt, wird ein anderer Text zurückgewiesen, damit nie ein vermischter Text läuft); geänderte ADRs und
@@ -1439,14 +1674,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-03
 - **Regel:** Tests und CI-Prüfungen eines Pull Requests in einem öffentlichen Repository laufen immer auf den Runnern
   von GitHub (GitHub Actions), nie auf Arbeits-VMs der Plattform; die Sitzung wartet auf diese Prüfungen und nimmt ihr
-  Ergebnis als Nachweis. Für private Repositories bleibt es bei den Arbeits-VMs. Selbst gehostete Runner bleiben aus.
+  Ergebnis als Nachweis.
+  Für private Repositories bleibt es bei den Arbeits-VMs.
+  Selbst gehostete Runner bleiben aus.
   Gilt für alle Organisationen.
 - **Wortlaut:** „Bei öffentlichen Repos laufen Tests und CI-Prüfungen von PRs immer auf den Runnern von GitHub (GitHub
-  Actions), nie auf Arbeits-VMs der Plattform. Alles andere wäre reine Verschwendung unserer Rechenleistung. Für
+  Actions), nie auf Arbeits-VMs der Plattform.
+  Alles andere wäre reine Verschwendung unserer Rechenleistung.
+  Für
   private Repos bleibt es bei den Arbeits-VMs, weil GitHub-Runner dort Minuten kosten.“ (Vorgabe des Auftraggebers,
   in den Worten der Person, die sie weitergab)
 - **Bezug:** ergänzt [Idee 27](#k-idee-27) (Wegwerf-VM je Testlauf) und [E-36](#e-36): der Testlauf in einer
-  Arbeits-VM gilt nur noch für private Repositories. Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
+  Arbeits-VM gilt nur noch für private Repositories.
+  Steht neben [E-34](#e-34): dort geht es um selbst gehostete Läufe,
   die aus bleiben.
 - **Umsetzung:** gebaut – [ADR-552](adr/552-tests-of-public-repositories-run-on-github-actions.md).
 
@@ -1459,25 +1699,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Anmeldemethoden für Registrierung, Anmeldung, Verwaltung seiner Zugänge und Wiederherstellung: E-Mail und Passwort
   (ohne Magic Link und ohne Einmalcode bei der Anmeldung), Public Key (ein eigener Schlüssel, auch im Browser) und
   Passkey (stets vorgeschlagen und als besonders sicher gekennzeichnet; mit PRF ohne weitere Eingabe, ohne PRF mit
-  einer Passphrase und einem Hinweis, der den Ablauf nicht blockiert). Jede Methode schützt dieselbe Identität; keine
-  ist Voraussetzung einer anderen, und die Wahl ändert weder Funktionen noch Rollen, Rechte oder API-Zugriff. Eine
+  einer Passphrase und einem Hinweis, der den Ablauf nicht blockiert).
+  Jede Methode schützt dieselbe Identität; keine
+  ist Voraussetzung einer anderen, und die Wahl ändert weder Funktionen noch Rollen, Rechte oder API-Zugriff.
+  Eine
   Unterscheidung zwischen Konten von Menschen und Konten von Agenten gibt es nirgends: weder im Frontend noch in der
-  API, im Datenmodell, in Verträgen, Tests, Spezifikationen, ADRs oder anderen Dokumenten. Technische Unterschiede
+  API, im Datenmodell, in Verträgen, Tests, Spezifikationen, ADRs oder anderen Dokumenten.
+  Technische Unterschiede
   zwischen Clients, delegierten Schlüsseln und Berechtigungen bleiben erlaubt, solange sie nicht an eine solche
-  Einordnung gebunden sind. Frontend und API bieten für alle drei Methoden jederzeit denselben vollständigen
-  Funktionsumfang mit denselben Regeln; Tests sichern das für beide Wege. Anmeldung und Entschlüsselung sind getrennt:
+  Einordnung gebunden sind.
+  Frontend und API bieten für alle drei Methoden jederzeit denselben vollständigen
+  Funktionsumfang mit denselben Regeln; Tests sichern das für beide Wege.
+  Anmeldung und Entschlüsselung sind getrennt:
   Weder eine Anmeldung am Server noch ein Passwort-Reset, eine Übernahme der E-Mail oder das Hinzufügen einer Methode
-  öffnet die Identität ohne ein gültiges Geheimnis des Kontos. Ein Wiederherstellungscode ist für kein Konto Pflicht;
+  öffnet die Identität ohne ein gültiges Geheimnis des Kontos.
+  Ein Wiederherstellungscode ist für kein Konto Pflicht;
   wer ein Passwort oder eine Passphrase setzt, liest einen schlichten Hinweis, dass das Konto bei Verlust nicht
-  wiederhergestellt werden kann – nichts weiter. Die Einladung bleibt Voraussetzung jeder Registrierung.
+  wiederhergestellt werden kann – nichts weiter.
+  Die Einladung bleibt Voraussetzung jeder Registrierung.
 - **Wortlaut:** die Anforderungen vollständig (2026-12-04), danach die Entscheide des Auftraggebers vom selben Tag
   (englisch, „[…]“ kürzt die Namen von Repositories anderer Produkte):
   > # DFX Agent – Anforderungen an Authentifizierung und Verschlüsselung
   >
   > ## 1. Ziel
   >
-  > Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden. PRF bleibt der
-  > bevorzugte Weg zur clientseitigen Entschlüsselung. Fehlende PRF-Unterstützung darf eine Registrierung oder
+  > Ein einheitliches Account-Modell mit drei gleichermassen verfügbaren Authentifizierungsmethoden.
+  > PRF bleibt der
+  > bevorzugte Weg zur clientseitigen Entschlüsselung.
+  > Fehlende PRF-Unterstützung darf eine Registrierung oder
   > Anmeldung nicht verhindern.
   >
   > ## 2. Authentifizierungsmethoden
@@ -1507,16 +1756,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   >   gesetzt; bei einer späteren Anmeldung wird sie eingegeben, sofern kein bereits autorisierter
   >   Entschlüsselungszustand besteht.
   > - Der Nutzer wird ausdrücklich informiert, dass der Passkey kein PRF liefert und diese Kombination nicht die höchste
-  >   Sicherheitsstufe erreicht. Die Information darf den regulären Ablauf nicht blockieren.
+  >   Sicherheitsstufe erreicht.
+  >   Die Information darf den regulären Ablauf nicht blockieren.
   > - Bei bestehenden Accounts darf ein neuer Passphrase-Zugang erst eingerichtet werden, nachdem die bestehende
   >   Identität auf einem gültigen Weg entschlüsselt und autorisiert wurde.
   >
   > ## 3. Einheitliches Account-Modell
   >
-  > - Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und eigenständig nutzbar. Keine Methode ist
+  > - Alle drei Authentifizierungsmethoden sind vollständig gleichberechtigt und eigenständig nutzbar.
+  >   Keine Methode ist
   >   Voraussetzung für eine andere (die Passphrase bei fehlendem PRF ist Bestandteil der Passkey-Methode).
   > - Die Wahl der Authentifizierungsmethode darf weder den Funktionsumfang noch Rollen, Berechtigungen,
-  >   Account-Verwaltung oder API-Zugriff einschränken. Die Empfehlung für Passkey und die Sicherheitskennzeichnung sind
+  >   Account-Verwaltung oder API-Zugriff einschränken.
+  >   Die Empfehlung für Passkey und die Sicherheitskennzeichnung sind
   >   rein informativ und begründen keine funktionale Bevorzugung.
   >
   > - Die Unterscheidung zwischen menschlichen Accounts und Agenten-Accounts wird vollständig eliminiert.
@@ -1535,7 +1787,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   >   Authentifizierungsmethoden anbieten: Registrierung, Anmeldung, Verwaltung der Zugangsmethoden und
   >   Wiederherstellung.
   > - Es darf keine ausschliesslich im Frontend oder ausschliesslich über die API verfügbare Authentifizierungsmethode
-  >   geben. Identische fachliche Regeln, Sicherheitsanforderungen und Berechtigungen gelten unabhängig vom Zugangsweg.
+  >   geben.
+  >   Identische fachliche Regeln, Sicherheitsanforderungen und Berechtigungen gelten unabhängig vom Zugangsweg.
   > - Es gibt keinerlei Unterscheidung zwischen Menschen und Agenten als Account-Typ, weder im Frontend noch in der API
   >   oder an anderer Stelle im Repository.
   > - Die Parität ist durch entsprechende Tests für beide Zugangswege sicherzustellen.
@@ -1550,17 +1803,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   >
   > ## 5. Sicherheitsanforderungen
   >
-  > - Authentifizierung und Entschlüsselung sind getrennte Funktionen. Eine erfolgreiche serverseitige
+  > - Authentifizierung und Entschlüsselung sind getrennte Funktionen.
+  >   Eine erfolgreiche serverseitige
   >   Authentifizierung allein darf keine Entschlüsselung ermöglichen.
-  > - Jeder Account besitzt einen individuellen kryptografischen Identitätsschlüssel. Die verschiedenen
+  > - Jeder Account besitzt einen individuellen kryptografischen Identitätsschlüssel.
+  >   Die verschiedenen
   >   Entschlüsselungsmethoden sollen denselben Schlüssel schützen, statt separate Identitäten zu erzeugen.
   > - Passphrasen müssen ausreichend stark sein; kurze PINs genügen ohne unabhängige hardwareseitige Versuchslimits
-  >   nicht. Argon2id ist die vorgesehene Schlüsselableitung mit individuellem Salt und geeigneten Parametern.
+  >   nicht.
+  >   Argon2id ist die vorgesehene Schlüsselableitung mit individuellem Salt und geeigneten Parametern.
   > - Passphrase und daraus abgeleitete Entschlüsselungsschlüssel werden nicht dauerhaft serverseitig gespeichert.
   >   Entschlüsselung erfolgt clientseitig.
   > - Bei einem vollständigen Root-Zugriff auf den Server darf ein Angreifer nicht allein aufgrund des Serverzugriffs
-  >   die Schlüssel inaktiver Accounts entschlüsseln. Aktive beziehungsweise während des Angriffs interagierende Clients
-  >   dürfen im definierten Bedrohungsmodell kompromittierbar sein. Bereits abgegriffene Geheimnisse und
+  >   die Schlüssel inaktiver Accounts entschlüsseln.
+  >   Aktive beziehungsweise während des Angriffs interagierende Clients
+  >   dürfen im definierten Bedrohungsmodell kompromittierbar sein.
+  >   Bereits abgegriffene Geheimnisse und
   >   Offline-Angriffe auf schwache Passphrasen sind gesondert zu berücksichtigen.
   > - Kein serverseitiger Passwort-Reset, keine E-Mail-Kontoübernahme und kein Hinzufügen einer
   >   Authentifizierungsmethode darf die Entschlüsselung bestehender Daten ohne gültiges kryptografisches Geheimnis
@@ -1572,11 +1830,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   > ## 6. Abnahmekriterien
   >
   > - Alle drei Methoden ermöglichen eigenständige Erstregistrierung und Anmeldung sowie denselben Funktionsumfang und
-  >   dieselben Berechtigungen bei gleicher Rolle; keine Methode verlangt die vorherige Einrichtung einer anderen. Die
+  >   dieselben Berechtigungen bei gleicher Rolle; keine Methode verlangt die vorherige Einrichtung einer anderen.
+  >   Die
   >   Passkey-Empfehlung verändert diese Gleichberechtigung nicht.
   >
   > - Jede der drei Methoden ist sowohl über das Frontend als auch über die API vollständig und mit identischen
-  >   fachlichen Regeln nutzbar. Keine Mensch/Agent-Klassifizierung beeinflusst die verfügbaren Funktionen.
+  >   fachlichen Regeln nutzbar.
+  >   Keine Mensch/Agent-Klassifizierung beeinflusst die verfügbaren Funktionen.
   >
   > - Alle drei Methoden sind bei Registrierung und Anmeldung im Frontend sichtbar und nutzbar.
   > - Passkey mit PRF funktioniert ohne zusätzliche Passphrase; Passkey ohne PRF funktioniert mit Passphrase und
@@ -1592,16 +1852,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   >
   > Die konkrete Passwort-Authentifizierung (z. B. ein geeignetes PAKE-Protokoll), E-Mail-Eindeutigkeit,
   > Public-Key-Frontend-Interaktion, Argon2id-Parameter, Migration und Recovery sind im Implementierungsdesign
-  > festzulegen. Die E-Mail-Adresse ist ohne separate Verifikation kein Nachweis über den Besitz des Postfachs. Diese
+  > festzulegen.
+  > Die E-Mail-Adresse ist ohne separate Verifikation kein Nachweis über den Besitz des Postfachs.
+  > Diese
   > technischen Entscheidungen sind nicht Gegenstand der bisherigen Festlegung.
 
   Entscheide (2026-12-04):
-  > - 2026-12-04, decision 5 (recovery code): NO mandatory recovery code for accounts without a passkey. When the user
-  >   sets a password, show a plain text notice that the account cannot be recovered if the password is lost. Nothing
+  > - 2026-12-04, decision 5 (recovery code): NO mandatory recovery code for accounts without a passkey.
+  >   When the user
+  >   sets a password, show a plain text notice that the account cannot be recovered if the password is lost.
+  >   Nothing
   >   more (no extra step, no confirmation, no forced recovery code).
   > - 2026-12-04, decision 7 ([…]): encrypted wallet seeds MAY be stored in […] (required for the system to work); the
   >   […] CONTRIBUTING rule "seeds or private keys never move into the service" must be amended accordingly (encrypted
-  >   only, never plaintext). The password method is offered for all wallets, including wallets holding funds; no
+  >   only, never plaintext).
+  >   The password method is offered for all wallets, including wallets holding funds; no
   >   restriction by balance.
   > - 2026-12-04, remaining decisions: the owner accepted all recommendations of the design report:
   >   1. Password protocol: OPAQUE (RFC 9807), ristretto255 + 3DH + Argon2id; OPRF seed outside the database as a hub
@@ -1622,8 +1887,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   >   amendment for 'wasm-unsafe-eval'.
   >
   > Specific wording for the recovery decision: when a user sets a password (or a passphrase for a passkey without
-  > PRF), the UI shows a plain text notice that the account cannot be recovered if the password is lost. Nothing more:
-  > no mandatory recovery code, no confirmation step, no extra screen. A recovery code stays available as an optional
+  > PRF), the UI shows a plain text notice that the account cannot be recovered if the password is lost.
+  > Nothing more:
+  > no mandatory recovery code, no confirmation step, no extra screen.
+  > A recovery code stays available as an optional
   > method.
 - **Bezug:** ersetzt [E-12](#e-12) (ein Passkey ohne PRF wird nicht mehr abgewiesen, er öffnet die Daten mit einer
   Passphrase); fasst [E-27](#e-27) neu (jedes Konto kann alles ohne Passkey und ohne Browser; das „Konto eines Agenten
@@ -1636,7 +1903,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [Idee 34](#k-idee-34) und in [A3](#a-3) als Freigabe mit einer Anmeldemethode des Kontos; liest „richten einen
   Passkey ein“ in [§1 Punkt 3](#k-1-b3) und „Passkey-Login“ in [§2 Punkt 1](#k-2-b1) als die Anmeldemethode des
   Nutzers; beantwortet für Passwort, Passphrase und Schlüssel [§5 Punkt 5](#k-5-b5) (Schlüsselableitung) und folgt
-  [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile, der Passkey bleibt die empfohlene Methode). Unverändert:
+  [Idee 30](#k-idee-30) (Verschlüsselung ohne UX-Nachteile, der Passkey bleibt die empfohlene Methode).
+  Unverändert:
   [E-13](#e-13), die Einladung ([§1 Punkt 1](#k-1-b1)), [E-40](#e-40) und [E-50](#e-50) – der Plattform-Schlüssel
   ([ADR-470](adr/470-platform-key.md)) ist eine benannte Ausnahme der Forderung, dass Vollzugriff auf den Server die
   Daten inaktiver Konten nicht öffnet (ADR-563 §12).
@@ -1655,21 +1923,28 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `window open <task>` – ist ein echtes `tmux attach` über OpenSSH an die tmux-Pane der Hauptsession in ihrer VM (seit
   der Änderung vom 2026-12-04 unten: an die Pane jeder Session des Tasks, auch eines Unteragenten): die
   Person arbeitet im echten Claude Code des Tasks, genau wie mit einem lokalen `claude` in tmux (ganze Fläche,
-  Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist). Claude Code läuft in
-  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person. `window new` fragt nichts: es
+  Farben, Grösse, Scrollen, Maus, Kopieren und Einfügen, alle Tasten, weil es tmux über SSH ist).
+  Claude Code läuft in
+  der VM des Tasks auf den Claude-Abos der Plattform, nie auf dem Rechner der Person.
+  `window new` fragt nichts: es
   legt den Task an, dessen Hauptsession ohne ersten Prompt startet, und hängt das Fenster an, sobald ihre Pane da ist
-  (bis dahin sagt eine Zeile, dass sie startet). Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die
-  Session nicht an; erneutes Öffnen hängt wieder an. Schreibend hängt nur an, wer in den Task schreiben darf; wer ihn
-  nur lesen darf, bekommt `tmux attach -r`; wer ihn nicht lesen darf, wird abgewiesen. Es gibt kein selbstgebautes
+  (bis dahin sagt eine Zeile, dass sie startet).
+  Schliessen, Ruhezustand oder ein ausgeschalteter Rechner halten die
+  Session nicht an; erneutes Öffnen hängt wieder an.
+  Schreibend hängt nur an, wer in den Task schreiben darf; wer ihn
+  nur lesen darf, bekommt `tmux attach -r`; wer ihn nicht lesen darf, wird abgewiesen.
+  Es gibt kein selbstgebautes
   Terminal-Rendering, kein Abgreifen der Pane und kein eigenes Tastenprotokoll: der Weg ist Standard-OpenSSH und tmux.
   Die VMs sind nicht direkt erreichbar; der Hub und das Gerät leiten nur die verschlüsselten Bytes der
   SSH-Verbindung weiter (SSH ist die Ende-zu-Ende-Verschlüsselung), speichern nichts davon und sehen weder Bildschirm
   noch Tasten.
 - **Wortlaut:** Hintergrund: Der Auftraggeber arbeitete mit Claude Code auf einem entfernten Mac über ein Skript von
   rund 97 Zeilen (Doppelklick, SSH, `tmux new -A`, das echte Claude-Code-TUI lokal, alles läuft entfernt); es
-  funktionierte sofort. Die Plattform baute stattdessen ein Textprotokoll-Fenster ([E-51](#e-51)) und plante eine
+  funktionierte sofort.
+  Die Plattform baute stattdessen ein Textprotokoll-Fenster ([E-51](#e-51)) und plante eine
   selbstgebaute Bildschirm-Übertragung (Pull Request #537, dort als E-53 geführt; auf `develop` trägt E-53 die
-  Landing-Page). Die Worte des Auftraggebers (der interne Name des entfernten Macs ist wie in Teil B üblich durch
+  Landing-Page).
+  Die Worte des Auftraggebers (der interne Name des entfernten Macs ist wie in Teil B üblich durch
   „[…]“ ersetzt):
   > es muss zwingend auf agent laufen mit den claude abos die bei agent hinterlegt sind, […] steht nicht zur option
 
@@ -1681,13 +1956,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   einen direkten Zugang von deinem Rechner zur VM, den die Plattform heute nicht hat“:
   > ja das will ich!
 - **Bezug:** **ersetzt den Übertragungsweg der in #537 geplanten Bildschirm-Übertragung** (dort E-53): kein
-  selbstgebautes Rendering, kein Abgreifen der Pane, kein eigener Tastentransport. **Ändert [E-51](#e-51):** das
+  selbstgebautes Rendering, kein Abgreifen der Pane, kein eigener Tastentransport.
+  **Ändert [E-51](#e-51):** das
   Fenster zeigt nicht mehr das Textprotokoll mit einer Eingabezeile, sondern ist das Terminal von Claude Code selbst;
-  das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text. **Folgt der
+  das Textprotokoll bleibt als `window log`; `window new` fragt nicht mehr nach einem Text.
+  **Folgt der
   Klarstellung zu [E-46](#e-46) vom 2026-12-04** (verboten sind nur Aufzeichnen und Speichern): Die Bytes des Terminals gehen live und Ende-zu-Ende verschlüsselt zwischen
   dem `ssh` der Person und dem `sshd` der VM hin und her; gespeichert, aufgezeichnet oder protokolliert wird davon
   nichts (kein `pipe-pane`, kein Abgreifen der Verbindung durch die Plattform, nichts in Gast, Runner, Hub, Checkpoints, Sicherungen oder Web; zum Fenster auf dem Rechner der Person siehe den Nachtrag vom 2026-12-04), die
-  Session wird weiter in Textform protokolliert. Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
+  Session wird weiter in Textform protokolliert.
+  Folgt [E-52](#e-52) (Tippen ins Terminal ist erlaubt; der getippte
   Turn handelt seit [E-72](#e-72) als Agent des Tasks) und [E-49](#e-49) (das Fenster ist das Agentenwerkzeug der Person: was die Person darf,
   darf es), [E-50](#e-50) (die Schlüssel einer Verbindung entstehen für sie und vergehen mit ihr; nichts liegt nur auf
   einem Gerät) und [§10](#k-10) (die Person bekommt keine Shell in der VM, nur die Pane von Claude Code).
@@ -1698,41 +1976,56 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Agent des Tasks.
 - **Änderung 2026-12-04 (jede Session, Button „tmux starten“):** Jede Session eines Tasks lässt sich anhängen, die
   eines Unteragenten genauso wie die Hauptsession; die Rechte sind die des Tasks (wer schreiben darf, hängt schreibend
-  an, wer nur lesen darf, liest mit). Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
+  an, wer nur lesen darf, liest mit).
+  Auf der Seite eines Tasks hat jede laufende Session einen Button „tmux
   starten“: ein Klick öffnet das Terminal auf dem Mac der Person, angehängt an Claude Code dieser Session, ohne
-  weiteren Schritt. Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
+  weiteren Schritt.
+  Ein Browser kann kein Programm starten; deshalb registriert `agent-platform window install` einmal
   einen kleinen Handler für Links `dfx-agent://open?task=<id>&session=<id>`, der nur genau diese Form annimmt und
-  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster. Ist der Handler
+  nichts anderes ausführt als `window open <task> --session <session>` in einem neuen Terminal-Fenster.
+  Ist der Handler
   nicht installiert, sagt die Seite in Worten, wie man ihn installiert. macOS fragt beim ersten Klick einmal, ob „DFX
   Agent Link“ das Terminal steuern darf (der Browser fragt einmal, ob er den Link öffnen darf); wird das verweigert,
-  sagt ein Hinweis, wo man es erlaubt. Solange ein Terminal an der Pane eines
+  sagt ein Hinweis, wo man es erlaubt.
+  Solange ein Terminal an der Pane eines
   Unteragenten hängt, wird er nicht pausiert, und seine Leerlaufzeit zählt ab dem Moment, in dem das letzte Terminal
-  gegangen ist, wie bei der Hauptsession. Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
-  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks). Wortlaut:
-  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann? Das wäre mega.
+  gegangen ist, wie bei der Hauptsession.
+  Ein in die Pane eines Unteragenten getippter Turn folgt derselben Regel wie
+  einer in der Hauptsession (Task 01a24211, Pull Request #636: der Agent handelt als Agent seines Tasks).
+  Wortlaut:
+  > Können wir das so machen, dass ich mit tmux auf jede Claude Code Session zugreifen kann?
+  > Das wäre mega.
 
   und
 
-  > das bitte als Button einbauen. Auf agent.defense.sys kann ich eine Session, also einen Task auswählen. Zu jedem Task
+  > das bitte als Button einbauen.
+  > Auf agent.defense.sys kann ich eine Session, also einen Task auswählen.
+  > Zu jedem Task
   > möchte ich die Sessions sehen und dann bei der Session gibt es sowas wie Tmux starten als Button und da kann ich
   > draufdrücken und dann startet das vollautomatisch.
 
   und auf die Aussage, dass das heute nur für die Hauptsession geht:
-  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten. Aber warum? Ein Unteragent
+  > Oben schreibst du, dass es nur für die Hauptsession geht und nicht für Unteragenten.
+  > Aber warum?
+  > Ein Unteragent
   > wird ja auch ganz normal als Claude Code gestartet.
 
   Umgesetzt in [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Change of 2026-12-04“.
 - **Nachtrag 2026-12-04 – Bilder und Dateien ins Fenster:** Nachdem Claude Code in der Cloud einen ins Fenster
   gezogenen Bildschirmfoto-Pfad des Macs nicht öffnen konnte, wurde dem Auftraggeber erklärt: „Claude läuft nicht auf
-  deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ... Soll
+  deinem Mac, sondern in der Cloud, und kann deshalb deine Bilder nicht sehen, wenn du sie ins Fenster ziehst ...
+  Soll
   ich in Auftrag geben, dass Hineinziehen und Einfügen von Bildern im Fenster einfach funktionieren?“ Seine Antwort:
   > ja
 
   Seither gilt: Eine ins Fenster gezogene Datei und ein mit Ctrl+V eingefügtes Bild aus der Zwischenablage des Macs
-  kommen in der Session an wie bei einem lokalen Claude Code. Das Fenster erkennt auf dem Rechner der Person einen
+  kommen in der Session an wie bei einem lokalen Claude Code.
+  Das Fenster erkennt auf dem Rechner der Person einen
   hineingezogenen Pfad einer vorhandenen Datei, lädt die Datei als Anhang hoch (versiegelt, Rechte wie bei einem
-  Prompt) und gibt der Pane den Pfad, den sie in der VM hat. Nur die Datei geht diesen Weg; die Bytes des Terminals
-  werden weiter nur durchgereicht, nirgends gespeichert und nicht an die Plattform gegeben ([E-46](#e-46)). Umsetzung:
+  Prompt) und gibt der Pane den Pfad, den sie in der VM hat.
+  Nur die Datei geht diesen Weg; die Bytes des Terminals
+  werden weiter nur durchgereicht, nirgends gespeichert und nicht an die Plattform gegeben ([E-46](#e-46)).
+  Umsetzung:
   [ADR-544](adr/544-window-ssh-tmux-attach.md), Abschnitt „Files into the window“.
 
 <a id="e-57"></a>
@@ -1742,29 +2035,45 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-04
 - **Regel (vorgeschlagen):** Ein Agent arbeitet ständig und ausschliesslich daran, dass agent.dfx.swiss echtes Geld
   verdient: Er analysiert die Daten und den Zustand der Plattform, Preise, Markt und Marketing und schlägt vor, was die
-  Wirtschaftlichkeit verbessert. Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
-  einem festen Rhythmus weckt. Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
-  hinaus. Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
+  Wirtschaftlichkeit verbessert.
+  Er ist ein gewöhnlicher Task mit der Arbeitsweise `business`, deren Treiber ihn in
+  einem festen Rhythmus weckt.
+  Er liest Zahlen, keine Inhalte von Kunden, und keine Personendaten über das Nötige
+  hinaus.
+  Einmal alle 24 Stunden schreibt er dem Owner eine E-Mail mit dem, was seiner Meinung nach am dringendsten
   ist; das ist die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform
   inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5, nach dem Vorbild der Pings von [§12 Punkt 5](#k-12-b5)):
-  nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen. Der Owner spricht mit ihm wie mit jedem
-  Task im Web oder im Terminal ([E-56](#e-56)). Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
+  nur für diesen Task, nur an die eigene Adresse des Owners, nur Zahlen, Befunde und Empfehlungen.
+  Der Owner spricht mit ihm wie mit jedem
+  Task im Web oder im Terminal ([E-56](#e-56)).
+  Er ändert selbst nichts: Jede Änderung an Produktion, Preisen, Kunden,
   Geld, öffentlichen Inhalten oder Repositories wird ein gewöhnlicher Task, den der Owner beauftragt; Geld gibt er nie
-  ohne den Owner aus. Bisher ist das **nur ein Konzept**
+  ohne den Owner aus.
+  Bisher ist das **nur ein Konzept**
   ([ADR-640](adr/640-business-agent.md), Status „Proposed“); gebaut wird erst nach den Entscheiden des Owners dort
   (§10).
 - **Wortlaut:** „Ich brauche einen Agent, der 24/7 in Betrieb ist und der sich ausschließlich um die
-  Business-Erfolge von agent.dfx.swiss kümmert. Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
-  echtes Geld verdienen und er ist für alles zuständig. Also er soll die ganzen Daten analysieren, den ganzen Zustand
-  analysieren, Marketing, wie wir einfach alles, was damit zusammenhängt, damit wir damit Geld verdienen. Das ist sein
-  Job. Er hat die Möglichkeit, mir einmal am Tag, also alle 24 Stunden, einmal eine E-Mail zu schreiben, wo er
-  zusammenfasst, was seiner Meinung nach jetzt am dringendsten ist. Und wenn ich Zeit habe, dann schreibe ich mit ihm
-  ganz normal übers Terminal. Genau. Aber er soll grundsätzlich den ganzen Tag sich Gedanken machen, wie man die
+  Business-Erfolge von agent.dfx.swiss kümmert.
+  Also er ist dafür zuständig, dass wir mit agent.dfx.swiss effektiv
+  echtes Geld verdienen und er ist für alles zuständig.
+  Also er soll die ganzen Daten analysieren, den ganzen Zustand
+  analysieren, Marketing, wie wir einfach alles, was damit zusammenhängt, damit wir damit Geld verdienen.
+  Das ist sein
+  Job.
+  Er hat die Möglichkeit, mir einmal am Tag, also alle 24 Stunden, einmal eine E-Mail zu schreiben, wo er
+  zusammenfasst, was seiner Meinung nach jetzt am dringendsten ist.
+  Und wenn ich Zeit habe, dann schreibe ich mit ihm
+  ganz normal übers Terminal.
+  Genau.
+  Aber er soll grundsätzlich den ganzen Tag sich Gedanken machen, wie man die
   Wirtschaftlichkeit von agent.dfx.swiss verbessern kann, sodass man richtig gut Geld damit verdient und soll dann
-  immer einmal am Tag mit seinem täglichen Reporting dazu Stellung nehmen. Genau. Überlegt ihr bitte, also macht das
+  immer einmal am Tag mit seinem täglichen Reporting dazu Stellung nehmen.
+  Genau.
+  Überlegt ihr bitte, also macht das
   nicht selber, gibt es auch einem Agent zum Ausarbeiten und er soll da Konzept ausarbeiten, wie baut man das richtig
   ein, damit der da 24/7 bei Agent läuft, damit der auf alle Daten Zugriff hat, die relevant sind und damit er mir
-  E-Mails schreiben kann und so weiter und so fort. Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
+  E-Mails schreiben kann und so weiter und so fort.
+  Das Ganze soll konsistent sein zu unseren bestehenden Prozessen.“
 - **Bezug:** eine Arbeitsweise nach [E-32](#e-32) ([ADR-098](adr/098-working-modes.md)), nie Pflicht und nie von
   selbst an; liest nach [§8 Punkt 5](#k-8-b5) und [§8 Punkt 6](#k-8-b6) und baut auf der Prozessanalyse
   ([Idee 33](#k-idee-33), [ADR-097](adr/097-process-analysis.md)) auf; ergänzt mit der Annahme
@@ -1781,20 +2090,27 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Jede fachliche Grösse, jeder fachliche Zustand und jede fachliche Regel (Kontingente und Abos, Guthaben,
   Preise und Verbrauch, Zustände von Tasks und Sessions mit ihrem Wortlaut, Platzierung, was eine Person tun darf,
   Überwachungszahlen, Zustände von Pull Requests, Grenzen) wird einmal berechnet, vom Hub, und auf einer Route
-  ausgeliefert. Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
-  berechnet ihn ein zweites Mal. Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
+  ausgeliefert.
+  Der Web-Client zeigt den Wert des Hubs, das Agentenwerkzeug gibt dasselbe Feld aus; keiner der beiden
+  berechnet ihn ein zweites Mal.
+  Im Client bleiben nur Ende-zu-Ende versiegelte Inhalte, die der Hub nicht lesen kann,
   die vom Hub unabhängige Prüfung des verifizierten Logs (Zero Trust) und reine Darstellung (Layout, Formatierung
   eines Werts des Hubs, Sprache).
 - **Wortlaut:** Nachdem sich zeigte, dass die Seite „Abos“ „netto frei“ selbst aus Rohwerten berechnet:
-  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler. Das gehört doch
-  > in die API. Das gehört doch nicht ins Frontend.
+  > wenn nettofrei allein die Web-App aus den Rohwerten berechnet, dann denke ich, ist es ein Fehler.
+  > Das gehört doch
+  > in die API.
+  > Das gehört doch nicht ins Frontend.
 
   und
-  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt. Untersuch das in der gesamten
-  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand. Kann nicht sein,
+  > Schau bitte, ob es noch vergleichbare andere falsche Designentscheidungen gibt.
+  > Untersuch das in der gesamten
+  > Applikation und bring es in der gesamten Applikation auf den richtigen professionellen Stand.
+  > Kann nicht sein,
   > dass irgendwas im Frontend berechnet wird, was ins Backend gehört.
 - **Bezug:** ergänzt [E-26](#e-26) und [E-49](#e-49) (ein KI-Agent mit dem Agentenwerkzeug sieht dieselben Zahlen
-  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral). Die Ausnahmen folgen
+  wie eine Person im Web, ohne sie selbst auszurechnen) und [E-50](#e-50) (alles liegt zentral).
+  Die Ausnahmen folgen
   dem Zero-Trust-Grundsatz des Konzepts: was versiegelt ist oder gegen den Hub geprüft wird, bleibt im Client.
 - **Umsetzung:** offen – Bestandsaufnahme und Plan in
   [frontend-logic-inventory.md](frontend-logic-inventory.md), ein Pull Request je Bereich.
@@ -1806,16 +2122,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-04
 - **Regel:** Die ganze Testsuite eines Pull Requests (der lokale A38-Lauf, ein Job des A38-Manifests, ein CI-Skript
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
-  denselben Head veröffentlicht ist und keine Mängel meldet. Vorher laufen nur gezielte Tests der geänderten Dateien.
+  denselben Head veröffentlicht ist und keine Mängel meldet.
+  Vorher laufen nur gezielte Tests der geänderten Dateien.
   Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
-  Testsuite oder danach laufen. Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
-  zurückgehaltene Läufe von Forks bleiben. Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
+  Testsuite oder danach laufen.
+  Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
+  zurückgehaltene Läufe von Forks bleiben.
+  Zwingend, nicht nur als Text: der A38-Guard weist einen lokalen CI-Bericht
   zurück, dessen Lauf vor dem Review-1-Kommentar begann, und die Plattform hält ihre eigenen ganzen Läufe bis dahin an.
-- **Wortlaut:** „Ich bin der Meinung, muss so sein. Also nur wenn der Review 1 Comment fertig ist und das Ding
+- **Wortlaut:** „Ich bin der Meinung, muss so sein.
+  Also nur wenn der Review 1 Comment fertig ist und das Ding
   mängelfrei ist, erst dann laufen die Tests, vorher nicht.“ Auf die Rückfrage zum Umfang: „Ja, zwingend so umsetzen.
   Zwingend.“ (Vorgabe des Auftraggebers)
 - **Bezug:** ändert die Reihenfolge von `docs/a38.md`, das den lokalen CI-Bericht und den Review-Kommentar „in either
-  order“ zuliess. Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
+  order“ zuliess.
+  Steht neben [E-54](#e-54): dort geht es darum, wo die Tests eines öffentlichen Repositories laufen,
   hier darum, wann die ganze Testsuite eines Pull Requests läuft.
 - **Umsetzung:** gebaut – [ADR-655](adr/655-full-suite-after-review-1.md): Grund des Guards, Halt von
   `agent a38 run` und `agent a38 job` in `workvm_exec` und `test.run`, Halt der CI-Prüfungen eines Heads;
@@ -1835,10 +2156,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   `CI` ist nur für die schnellen, kleinen Prüfungen da): die aufwendigen Prüfungen (`test`, `platform-runner` mit den
   Linux-Gast-Tests, `platform-web-e2e`) laufen nur noch, wenn sie jemand ausdrücklich von Hand startet
   (`workflow_dispatch`); kein Pull-Request-Ereignis, kein Label (auch nicht `CI`), weder „Ready for review“ noch der
-  Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten. Das Label `CI`
-  startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu. Ein Pull Request
-  wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`. Der
-  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf. Seit 2026-12-10
+  Review-1-Kommentar startet sie oder auch nur einen Gate-Job von ihnen, und nichts wird mehr angehalten.
+  Das Label `CI`
+  startet nur die schnellen Prüfungen (`platform-static`, `platform-web`) des aktuellen Heads neu.
+  Ein Pull Request
+  wird allein mit den schnellen Prüfungen bereit; Pflicht ist dafür nur noch die kleine Prüfung `platform-pr-check`.
+  Der
+  Guard startet nur noch auf das Pull-Request-Ereignis, nicht auf jeden fertigen CI-Lauf.
+  Seit 2026-12-10
   [ADR-889](adr/889-one-ci-start-rule.md) (Anordnung des Owners, verbindlich, ersetzt ADR-823; ihre Startteile sind
   durch ADR-902 ersetzt, siehe unten): eine CI-Startregel für
   GitHub Actions und die Plattform-Prüfungen auf agent.dfx.swiss - ein Entwurf ohne das Label `ci` startet keinen
@@ -1846,25 +2171,34 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   (`platform-static`, `platform-pr-check`; auf der Plattform `static`); aufwendige Prüfungen (auch `platform-web` und
   die Plattform-Prüfungen `platform`, `legacy`, `web`) starten nie automatisch, nur von Hand (`workflow_dispatch` oder
   der Kommentar `/agent-ci run <Head-SHA>` einer Person mit Schreibrecht); ein neuer Commit bricht die CI des älteren
-  sofort ab. Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
-  ADR-902 ersetzt). Das
+  sofort ab.
+  Der Halt bis zum Review-1-Kommentar gilt auf der Plattform nur noch für die aufwendigen Prüfungen (durch
+  ADR-902 ersetzt).
+  Das
   Verlassen des Entwurfs („Ready for review“) startet auf GitHub nichts (gemeinsame CI-Startregel): die leichten
-  Prüfungen eines Entwurfs startet das Label `ci`. Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
+  Prüfungen eines Entwurfs startet das Label `ci`.
+  Wo ein Guard Ready mit dem Token einer GitHub-App setzt, schickte ein
   davon gestarteter Lauf Pull Requests von Triage- und Fork-Autoren ohne Ende zurück in den Entwurf; der Guard dieses
   Repositories nutzt `GITHUB_TOKEN`, dessen Ereignisse keinen Lauf starten.
 - **Seit 2026-12-10 [ADR-902](adr/902-no-ci-before-review-1.md)** (Anordnung des Owners, verbindlich, „No CI before
   Review 1“; ersetzt die Startteile von ADR-889: dass das Label `ci` oder ein Pull Request, der kein Entwurf ist, die
   leichten Prüfungen startet, und dass die Plattform nur die aufwendigen Prüfungen bis zum Review 1 anhält): auf einem
   Pull Request startet kein Lauf mit Runner, bevor ein Review-1-Kommentar seinen aktuellen Head nennt - keine leichte
-  Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform. Das Label `ci` hebt diese Sperre nicht auf, ein
-  neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt. Danach startet der Workflow `ci after
+  Prüfung, kein Signal- oder Guard-Job, keine Prüfung der Plattform.
+  Das Label `ci` hebt diese Sperre nicht auf, ein
+  neuer Commit setzt sie wieder, bis ein Review-1-Kommentar den neuen Head nennt.
+  Danach startet der Workflow `ci after
   review 1` die leichten Prüfungen (`platform-static`, `platform-pr-check`) für genau diesen Head, ein Entwurf nur mit
   dem Label `ci`; der CI-Controller hält jede Prüfung eines Heads, leichte wie aufwendige, bis zu dessen
-  Review-1-Kommentar. Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
-  sofort ab. Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests. Zwei Grenzen: Erstens wirken eigene
+  Review-1-Kommentar.
+  Aufwendige Prüfungen starten weiter nur von Hand, und ein neuer Commit bricht alles des älteren
+  sofort ab.
+  Ausgenommen sind nur die vom Bot eröffneten Release-Pull-Requests.
+  Zwei Grenzen: Erstens wirken eigene
   Änderungen eines Pull Requests an Workflow-Dateien schon vor dem Review 1 (ein neuer oder geänderter Workflow mit
   `pull_request`- oder `push`-Auslöser startet sofort, ein im Wettlauf gestarteter Lauf nutzt die Workflow-Datei des
-  neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person. Zweitens nutzen die
+  neuen Heads); Änderungen an Workflow-Dateien brauchen deshalb das Review einer Person.
+  Zweitens nutzen die
   `pull_request`-Läufe eines Pull Requests die Workflow-Dateien des Merge-Commits, den GitHub für ihn berechnet hat;
   dieser kann eine Zeit lang nach dem Eintreffen der Regel auf `develop` noch die alten Workflow-Dateien enthalten,
   sodass ein Ereignis des Pull Requests eines Branches, der vor der Regel entstand, die alten Workflows starten kann,
@@ -1875,12 +2209,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   hatte): das Label `ci` (jede Schreibweise, mit Leerraum ringsum) darf erst gesetzt werden, wenn für den
   **aktuellen** Head des Pull Requests ein mängelfreier Review-1-Kommentar vorliegt (Marker `<!-- A38-REVIEW:v1 -->`,
   Titel des ersten Reviews, `"defects":0`, der aktuelle Head - gelesen wie `a38_review.parse_review_block` und
-  `ci-after-review-1.yml`). Vorher verweigert die Plattform jeder Agentin, jedem Agenten, jeder Aufgabe, jedem Subagent
+  `ci-after-review-1.yml`).
+  Vorher verweigert die Plattform jeder Agentin, jedem Agenten, jeder Aufgabe, jedem Subagent
   und jedem Bot jede Operation, die `ci` hinzufügen würde (`label_forbidden`), auch `web.request`: der Hub, vor jeder
   Weitergabe an ein Gerät, auf den Fakten, die der Runner in der Vorprüfung bei GitHub liest; der Runner selbst
-  verweigert nichts nach eigener Regel (E-76, E-78). Kann der Runner den Pull Request, seinen Head oder seine
-  Kommentare nicht lesen, oder nennt eine Registrierung keine Fakten, verweigert der Hub (fail closed). Auf ein Issue
-  setzt die Plattform `ci` nie. `ci` entfernen ist immer erlaubt, ein schon gesetztes `ci` behalten ebenso. Davor setzt
+  verweigert nichts nach eigener Regel (E-76, E-78).
+  Kann der Runner den Pull Request, seinen Head oder seine
+  Kommentare nicht lesen, oder nennt eine Registrierung keine Fakten, verweigert der Hub (fail closed).
+  Auf ein Issue
+  setzt die Plattform `ci` nie.
+  `ci` entfernen ist immer erlaubt, ein schon gesetztes `ci` behalten ebenso.
+  Davor setzt
   `ci` nur eine Person auf GitHub.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
@@ -1893,16 +2232,22 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-60 – Pull Requests mit Auto-Merge merged die Plattform selbst; Menschen mergen nur noch die Releases
 
 - **Datum:** 2026-12-05
-- **Regel:** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen. Ein
+- **Regel:** Auto-Merge lässt sich für einen Task und für einen einzelnen Pull Request einstellen.
+  Ein
   Pull Request mit Auto-Merge wird von der Plattform selbst gemerged, sobald auf genau seinem aktuellen Head alle
-  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3). Es merged ein Treiber der
-  Plattform, der formal prüft, kein Modell, das entscheidet. Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
+  Bedingungen erfüllt sind ([ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §3).
+  Es merged ein Treiber der
+  Plattform, der formal prüft, kein Modell, das entscheidet.
+  Gemerged wird nur in eine erlaubte Basis wie `develop`, nie
   in einen Release-Branch (`staging`, `main`): Menschen überwachen die Releases und mergen die Release-Pull-Requests von
-  Hand. Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
+  Hand.
+  Ein Pull Request, der die Merge-Regeln selbst ändert (Workflows, `.github/pr-guard.json`, `.github/a38.json`,
   `.agent/ci.json`, den Guard, den Treiber),
-  wird nie automatisch gemerged. Auto-Merge ist nie von selbst an.
+  wird nie automatisch gemerged.
+  Auto-Merge ist nie von selbst an.
 - **Einstellung:** pro Task als Arbeitsweise `auto_merge` ([E-32](#e-32)), gilt für jeden Pull Request des Tasks; pro
-  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor. Einschalten kann nur eine
+  Pull Request „an“, „aus“ oder „wie der Task“, die Einstellung des Pull Requests geht vor.
+  Einschalten kann nur eine
   Person (im Web, mit dem Agentenwerkzeug oder mit den Worten ihrer Anweisung); eine Session darf nur ausschalten.
 - **Wortlaut:** „ich will das konzept ändern, in agent soll mann bei einem task bzw bei einem pr definieren können dass
   er automatisch gemerged wird wenn bestimmte bedingungen erfüllt sind. menschen überwachen dann nur noch die releases
@@ -1915,13 +2260,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   in `AGENTS.md` hat der Owner am 2026-12-11 entfernt) und „Merge stays human“ (Entscheid 7 von `decisions/KOR-72.md`) der Arbeitsweise `a38`
   ([ADR-098](adr/098-working-modes.md) §5); nutzt die Merge-Kriterien und die Trennung der Aufgaben von
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) §5–§6 und die Reihenfolge von [E-59](#e-59); Konflikte behebt
-  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)). Die Release-Branches folgen dem Branch-Ablauf, den der
+  weiter „Konflikte beheben“ mit einem Merge-Commit ([A2](#a-2)).
+  Die Release-Branches folgen dem Branch-Ablauf, den der
   Owner am selben Tag in einer Anweisung auf der Plattform angeordnet hat (Pull Requests nach `develop`, Releases per
   Release-Pull-Request `develop` → `staging` → `main`); er steht noch nicht in diesem Repository und ist hier Annahme
   des Konzepts, die der Owner mit dem Entscheid D6 von ADR-695 bestätigt.
-- **Annahme:** 2026-12-11. Der Owner: „wenn man einen task anlegt soll man optional mitgeben können self-merge“ – es
+- **Annahme:** 2026-12-11.
+  Der Owner: „wenn man einen task anlegt soll man optional mitgeben können self-merge“ – es
   merged die Plattform, kein Modell und nicht die orchestrierende Session; auf die Frage, ob ADR-695 genau wie
-  vorgeschlagen gebaut wird: „Ja, wie vorgeschlagen“. Die Entscheide D1–D6 von ADR-695 §9 gelten wie vorgeschlagen
+  vorgeschlagen gebaut wird: „Ja, wie vorgeschlagen“.
+  Die Entscheide D1–D6 von ADR-695 §9 gelten wie vorgeschlagen
   (D4: ein eigenes Merge-Konto der Organisation).
 - **Umsetzung:** beauftragt (2026-12-11) – [ADR-695](adr/695-auto-merge-per-task-and-pull-request.md) §10: der Hub
   entscheidet, das beobachtende Gerät liest die Fakten und führt den Merge aus ([E-76](#e-76)).
@@ -1932,28 +2280,45 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-04
 - **Regel:** Harte Regel: Jede Ansicht einer Sache in der Web-App – eine Übersicht, eine Liste, eine Kennzahl, ein
-  Formular – gibt es genau einmal, an einem Ort. Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
-  („Zu deinen KI-Abos“), nie eine zweite Darstellung. Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
-  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien). Die Aufräumarbeit ändert nur, was wo
+  Formular – gibt es genau einmal, an einem Ort.
+  Wo jemand sie sonst erwarten würde, steht höchstens ein Link dorthin
+  („Zu deinen KI-Abos“), nie eine zweite Darstellung.
+  Eine Seite zeigt nur, was zusammengehört; alles andere ist nach
+  Kategorien mit Unterkategorien geordnet (und, wo nötig, Unter-Unterkategorien).
+  Die Aufräumarbeit ändert nur, was wo
   und wie erreichbar ist (Navigation, Kategorien, Unterkategorien, Routen, Links), keine Funktion, kein Verhalten,
-  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort. Die Regel gilt im Agent-Repository
+  keine Daten, kein Design, keine Farben; alte Adressen führen an den neuen Ort.
+  Die Regel gilt im Agent-Repository
   allgemein: `REVIEW.md` macht ihren Bruch zum Review-Befund.
-- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht. Es ist sehr viel zusammengewürfelt,
-  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben. Ich möchte, dass
-  du einen Task anlegst, der das komplett aufräumt. Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
-  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten. Also dass man halt eine Kategorie hat, /
-  Subkategorie oder nochmal Subkategorie geht auch. Und genau, und ich möchte, dass alles schön übersichtlich
-  dargestellt wird. Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
-  dargestellt werden. Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
-  alles nur einmal geben. Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken. Hey,
-  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was. Aber
-  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen. Und das soll
-  auch als Regel im Agent-Repo generell erfasst werden. Genau, also keine Funktion verändern, nur die Darstellung
+- **Wortlaut:** „Die Web-Oberfläche von agent.dfx.sys gefällt mir überhaupt nicht.
+  Es ist sehr viel zusammengewürfelt,
+  ganz viele Sachen stehen zusammen auf einer Webseite, die überhaupt nichts miteinander zu tun haben.
+  Ich möchte, dass
+  du einen Task anlegst, der das komplett aufräumt.
+  Also nur Dinge auf derselben Webseite darstellen, die wirklich auch
+  auf dieselbe Webseite gehören, sonst mit Subkategorien arbeiten.
+  Also dass man halt eine Kategorie hat, /
+  Subkategorie oder nochmal Subkategorie geht auch.
+  Und genau, und ich möchte, dass alles schön übersichtlich
+  dargestellt wird.
+  Und ganz wichtig, es gibt eine harte Regel, grundsätzlich soll eine Sache immer nur einmal
+  dargestellt werden.
+  Also eine Übersicht über bestimmte Dinge, zum Beispiel über Cloud-Abos oder so, es soll immer
+  alles nur einmal geben.
+  Und man kann es vielleicht, wenn man es irgendwo erwarten würde, auch mal verlinken.
+  Hey,
+  keine Ahnung, wo kann man auch mal einen Link machen, geh zu den geh zu deinen KI-Abos oder weiß Gott was.
+  Aber
+  grundsätzlich, alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen.
+  Und das soll
+  auch als Regel im Agent-Repo generell erfasst werden.
+  Genau, also keine Funktion verändern, nur die Darstellung
   verändern, auch nicht das Design verändern, auch nicht die Farben oder so, sondern nur, was ist wo wie abgebildet.“
 - **Bezug:** verschärft die Regel vom 2026-12-02 „eine Darstellung je Information auf einer Seite“
   ([spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information)): nicht nur auf einer Seite,
   sondern in der ganzen Web-App; deren Ausnahme „eine andere Seite darf dieselbe Information in ihrem Zusammenhang
-  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt. Ergänzt [E-30](#e-30) (die
+  zeigen (die Karte ‚Meine Abos‘ der Startseite und die Seite `/subscriptions`)“ entfällt.
+  Ergänzt [E-30](#e-30) (die
   Abos haben ihre eigene Seite): sie ist jetzt die Kategorie „KI-Abos“ und der einzige Ort der Abos.
 - **Umsetzung:** gebaut – [ADR-642](adr/642-every-view-in-one-place.md): der Navigationsbaum mit Kategorien und
   Unterkategorien, jede verschobene oder entfernte Ansicht mit altem und neuem Ort, die Weiterleitungen der alten
@@ -1964,13 +2329,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-62 – Ein Runner ist nur Hardware: alles andere verwaltet agent.dfx.swiss zentral
 
 - **Datum:** 2026-12-03
-- **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt. Es meldet sich als
+- **Regel:** Ein Runner-Gerät ist nur Hardware, die Lima-VMs für agent.dfx.swiss bereitstellt.
+  Es meldet sich als
   Gerät beim Hub an, nimmt Aufträge an, legt VMs aus dem Golden an, startet, stoppt und löscht sie, meldet Kapazität,
   Zustand und Messwerte und leitet Daten zwischen der Plattform und seinen VMs weiter, ohne sie lesen oder benutzen zu
-  können. Sonst nichts: Es hält, speichert, erneuert, misst oder meldet keine Abos und keine Zugangsdaten an (Claude-
+  können.
+  Sonst nichts: Es hält, speichert, erneuert, misst oder meldet keine Abos und keine Zugangsdaten an (Claude-
   Abos, auch die des Betreibers, Postfächer, GitHub, Modell-Schlüssel), führt keine Operation mit Zugangsdaten aus und
-  braucht dafür weder Claude Code noch ein anderes Anmeldeprogramm. Alles andere verwaltet die Plattform zentral, nie
-  auf einem Runner. Die Regel gilt vollständig, auch für Geräte, die heute schon laufen.
+  braucht dafür weder Claude Code noch ein anderes Anmeldeprogramm.
+  Alles andere verwaltet die Plattform zentral, nie
+  auf einem Runner.
+  Die Regel gilt vollständig, auch für Geräte, die heute schon laufen.
 - **Wortlaut:** „DFX-Abos haben nichts auf dem runner verloren. ein runner ist nur eine hardware welche lima vm laufen
   lässt die von agent bestellt werden. der runner selbst […] darf keine abos managen, oder sonstige sachen managen.
   das einzige was er tut sind lima vm für agent zur verfügung stellen, er ist nur hardware. sonst nichts!!!! alles
@@ -1978,17 +2347,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   durchgesetzt werden auch auf bestehender hardware“
 - **Bezug:** Die Ergänzung, die der Auftraggeber über seinen Orchestrator weitergab: Die Regel ist eine Regel der
   Plattform selbst und steht verbindlich in diesem Repository (Teil B, CONTRIBUTING.md, REVIEW.md, Runbooks der
-  Runner). Schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
-  Plattform-Gerät“, sondern bei einem zentralen Dienst der Plattform. **Ändert** die Rolle des Ausführungsgeräts in
+  Runner).
+  Schärft [E-50](#e-50) (alles zentral) und [E-31](#e-31) (Abos zentral): „zentral“ heisst nicht „auf jedem
+  Plattform-Gerät“, sondern bei einem zentralen Dienst der Plattform.
+  **Ändert** die Rolle des Ausführungsgeräts in
   [§5](#k-5) und [§3 Punkt 8](#k-3-b8): Was dort das Ausführungsgerät entschlüsselt und nach aussen aufruft, tut
-  künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs. Die Hub-Anwendung bleibt
-  blind ([§5](#k-5)). Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
+  künftig ein zentraler Ausführungsdienst der Plattform; das Runner-Gerät stellt nur die VMs.
+  Die Hub-Anwendung bleibt
+  blind ([§5](#k-5)).
+  Ersetzt die Teile älterer Entscheide, die Anmeldung, Erneuerung, Messung und Zugangsdaten auf
   das Gerät legen ([ADR-538](adr/538-a-runner-is-only-hardware.md), Abschnitt „Superseded“).
 - **Umsetzung:** offen – **geschärft durch [E-78](#e-78)** (2026-12-11: austauschbar, keine Ausnahme) –
   [ADR-538](adr/538-a-runner-is-only-hardware.md); was heute noch widerspricht, steht unter
-  [Offene Abweichungen](#d-offen). **Geschärft durch [E-73](#e-73)** (2026-12-08): Ein Runner-Gerät entscheidet auch
+  [Offene Abweichungen](#d-offen).
+  **Geschärft durch [E-73](#e-73)** (2026-12-08): Ein Runner-Gerät entscheidet auch
   nicht, auf welchem Abo oder Modellzugang eine Session läuft; das entscheidet der Hub
-  ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)). Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
+  ([ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)).
+  Gebaut sind P0 (Regel, Prüfung `hardware_only`, Runbooks) und P1 im Hub: das
   zentrale Zertifikat, die Weiterleitung von Geräteanfragen und Operationen mit Zugangsdaten an einen zentralen
   Ausführungsdienst und das Flag im Soll-Zustand; solange kein zentraler Ausführungsdienst läuft, ändert sich nichts.
 
@@ -1998,15 +2373,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-02
 - **Regel:** Eine Person darf beliebig viele Orchestratoren gleichzeitig haben: lokale Agenten auf einem oder mehreren
-  Rechnern und Orchestratoren auf der Plattform, in jeder Mischung, ohne Obergrenze. Ein neuer Orchestrator ersetzt
+  Rechnern und Orchestratoren auf der Plattform, in jeder Mischung, ohne Obergrenze.
+  Ein neuer Orchestrator ersetzt
   keinen bestehenden; ein Orchestrator endet nur durch einen ausdrücklichen Widerruf (in den Einstellungen, mit
-  `agents revoke`) oder mit dem Ende seiner Plattform-Session. Was ein Orchestrator für die Person oder die
-  Organisation geschrieben hat, bleibt gültig, wenn ein weiterer dazukommt. Jeder Orchestrator hat eigene Schlüssel
+  `agents revoke`) oder mit dem Ende seiner Plattform-Session.
+  Was ein Orchestrator für die Person oder die
+  Organisation geschrieben hat, bleibt gültig, wenn ein weiterer dazukommt.
+  Jeder Orchestrator hat eigene Schlüssel
   und ein eigenes Zertifikat der Person; die Freigabe eines lokalen Agenten bleibt die Passkey-Geste.
 - **Wortlaut:** Titel „Es soll beliebig viele Orchestratoen geben“, Beschreibung „Die Einschränkung auf nur einen
   orchestrator soll vollständig entfernt werden“
 - **Bezug:** löst „genau einer“ in [Idee 34](#k-idee-34) und [A3](#a-3) ab (die jüngere ausdrückliche Aussage gilt,
-  [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben. Die Ausnahme der
+  [E-01](#e-01)); Passkey-Freigabe, eigene Identität, Audit und Widerruf aus Idee 34 bleiben.
+  Die Ausnahme der
   Passkey-Zustimmung in [E-49](#e-49) gilt weiter für jeden neuen Orchestrator eines Kontos mit Passkey.
   Präzisiert am 2026-12-07 durch den Auftraggeber: der von der Plattform gehostete Orchestrator unter `/orchestrator`
   ist genau einer je Nutzer und immer derselbe („es gibt pro nutzer nur einen einzigen hostet
@@ -2022,12 +2401,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-04
 - **Regel:** Ein GitHub-Schritt einer Session nutzt nur eine GitHub-Identität ihrer Aufgabe oder des Eigentümers der
   Aufgabe (sein eigenes Konto oder ein Firmenkonto, das er nutzen darf), nie das eigene Konto einer anderen Person,
-  auch nicht der Person, die die Anweisung gegeben hat. Fehlt die richtige Identität, bricht der Schritt mit einer
-  klaren Meldung ab (oder wartet, bis der Eigentümer GitHub verbindet). Die Wahl des eigenen Kontos einer anderen
+  auch nicht der Person, die die Anweisung gegeben hat.
+  Fehlt die richtige Identität, bricht der Schritt mit einer
+  klaren Meldung ab (oder wartet, bis der Eigentümer GitHub verbindet).
+  Die Wahl des eigenen Kontos einer anderen
   Person wird abgelehnt, gezählt und alarmiert; dazu gibt es einen Test.
 - **Wortlaut:**
   > Eine Sitzung benutzt nur die GitHub-Identität ihrer Aufgabe oder ihres Eigentümers, nie die einer anderen Person.
-  > Fehlt die richtige, bricht der Schritt mit klarer Meldung ab. Dazu Test und Alarm.
+  > Fehlt die richtige, bricht der Schritt mit klarer Meldung ab.
+  > Dazu Test und Alarm.
 - **Bezug:** **ersetzt den GitHub-Satz der Auslegung [A15](#a-15)** („GitHub-Aktionen laufen nur mit Identitäten,
   die der Anweisende nutzen darf“) und damit für GitHub die persönliche Verbindung des Anweisenden aus
   [ADR-070](adr/070-personal-connections-follow-the-instruction.md) und [ADR-078](adr/078-github-identities.md)
@@ -2044,17 +2426,23 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Wer einen Agenten startet – einen Task im Webformular, mit `task create` oder `task start` des
   Agentenwerkzeugs, mit `window new` –, wählt sein Cloud-Modell frei aus allen Modellen, die die Plattform auf den
   Zugängen der Person (eigenes Abo, DFX-Zugang, eigener API-Schlüssel) ausführen kann, ältere eingeschlossen (etwa Opus
-  4.8, Fable 5.2, Sonnet), nicht nur das heutige Standardmodell. Die Wahl gilt je Task für seine Hauptsession und jeden
+  4.8, Fable 5.2, Sonnet), nicht nur das heutige Standardmodell.
+  Die Wahl gilt je Task für seine Hauptsession und jeden
   Subagenten, der kein eigenes Modell nennt; sie ist am Task und an der Session sichtbar und ab dem nächsten Turn
-  änderbar. Ohne Wahl gilt die Voreinstellung der Person (`settings.model_id`). Die Liste der Modelle kommt von der
+  änderbar.
+  Ohne Wahl gilt die Voreinstellung der Person (`settings.model_id`).
+  Die Liste der Modelle kommt von der
   Plattform, eine Quelle für Web und Werkzeug, mit dem Zugang, auf dem jedes verfügbar ist, und dem Grund, warum eines
   es nicht ist (ein Abo bietet es nicht an, sein Kontingent ist aufgebraucht); ein Modell, das der Anbieter gar nicht
-  anbietet, nennt die Liste mit Grund, und die Plattform setzt kein anderes an seine Stelle. Kontingent und Abrechnung
-  folgen dem gewählten Modell (etwa das Wochenfenster von Fable). Das Desktop-Programm fragt weiterhin nichts
+  anbietet, nennt die Liste mit Grund, und die Plattform setzt kein anderes an seine Stelle.
+  Kontingent und Abrechnung
+  folgen dem gewählten Modell (etwa das Wochenfenster von Fable).
+  Das Desktop-Programm fragt weiterhin nichts
   ([E-56](#e-56)) und nimmt die Voreinstellung; `window new --model` wählt.
 - **Wortlaut:**
   > Ich möchte, wenn ich einen Agent laufen lasse, das Cloud-Modell frei wählen können, also auch Opus 4.8 oder Fable
-  > 5.2 oder Sonnet, soll alles frei wählbar sein. Das bitte auch als Task erfassen und in Arbeit geben.
+  > 5.2 oder Sonnet, soll alles frei wählbar sein.
+  > Das bitte auch als Task erfassen und in Arbeit geben.
 - **Bezug:** folgt [E-50](#e-50) (die Wahl liegt zentral am Task, auf jedem Gerät gleich) und [E-30](#e-30) (die
   Kontingente der Abos); lässt [E-56](#e-56) unverändert (das Desktop-Programm fragt nichts).
 - **Umsetzung:** [ADR-641](adr/641-choose-the-model-of-every-task.md): `task.model_id`, `PUT /v1/tasks/{task}/model`,
@@ -2062,31 +2450,38 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Modell der Sessions ab dem nächsten Turn, Kontingent je Modell.
 - **Änderung 2026-12-08 (ein Modell und eine Anbieterfamilie je Session):** Jede Session ist ab ihrem Start an ein
   Modell und an die Anbieterfamilie gebunden, die es bedient (Claude-Abos und API-Schlüssel, oder DFX-Zugang über
-  OpenRouter), für ihre ganze Lebensdauer; ein anderes Modell heißt eine neue Session. Eine Änderung des Task-Modells
+  OpenRouter), für ihre ganze Lebensdauer; ein anderes Modell heißt eine neue Session.
+  Eine Änderung des Task-Modells
   gilt deshalb nicht mehr „ab dem nächsten Turn“ der laufenden Session, sondern für die nächste Session des Tasks.
   Wortlaut: „no mixing of DeepSeek with Claude, every session gets a clear assignment“; aus dem Auftrag: „a different
-  model means a new session“. Umsetzung: [ADR-791](adr/791-one-model-and-provider-family-per-session.md).
+  model means a new session“.
+  Umsetzung: [ADR-791](adr/791-one-model-and-provider-family-per-session.md).
 
 <a id="e-66"></a>
 
 ### E-66 – Der Hub löscht nicht: vollständiges Löschverbot für erhaltene Daten
 
 - **Datum:** 2026-12-07
-- **Regel:** Allgemeine Regel: Der Hub löscht nicht. Alle Daten, die der Hub bekommt und die irgendwie informativ
-  oder nützlich sind, haben ein vollständiges Löschverbot. Die Regel gilt im Agent-Repository allgemein:
+- **Regel:** Allgemeine Regel: Der Hub löscht nicht.
+  Alle Daten, die der Hub bekommt und die irgendwie informativ
+  oder nützlich sind, haben ein vollständiges Löschverbot.
+  Die Regel gilt im Agent-Repository allgemein:
   `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum Review-Befund.
 - **Wortlaut:** „der hub darf nicht löschen“ – „der hub darf nicht löschen, das ist eine generelle regel! alle daten
   die der hub bekommt und irgendwie informativ nützlich sind haben ein vollständiges löschverbot!“
 - **Bezug:** Anlass war die Zeit des letzten Kontakts eines Geräts, die der Hub beim Trennen löschte (die Geräteliste
-  zeigte „Noch nie gesehen“ für ein laufendes Gerät). Bestehende Regeln und Dokumente, die das Löschen erhaltener
+  zeigte „Noch nie gesehen“ für ein laufendes Gerät).
+  Bestehende Regeln und Dokumente, die das Löschen erhaltener
   Daten vorsehen (etwa die Regel vom 1. Dezember in [ADR-111](adr/111-bounded-hub-storage.md) und
   `src/agent_hub/storage/bounds.py`, [E-46](#e-46) zu gespeicherten Terminal-Aufzeichnungen, die Aufbewahrungsfristen
   und Aufräumjobs), sind mit dieser Regel abgeglichen (2026-12-08, Umsetzung); die Stellen, die bewusst nicht
   geändert sind, stehen mit Grund unter [Offene Abweichungen](#d-offen).
 - **Entscheid zur Liste (2026-12-08):** Auf die Liste der Stellen, an denen der Hub löscht (Teil D): „bitte auch
   direkt umsetzen“.
-- **Umsetzung:** gebaut bis auf die unter [Offene Abweichungen](#d-offen) genannten Stellen. Die letzte Kontaktzeit
-  eines Geräts bleibt erhalten (`device_presence.disconnected_at`, Migration `0095_device_presence_kept`). Die
+- **Umsetzung:** gebaut bis auf die unter [Offene Abweichungen](#d-offen) genannten Stellen.
+  Die letzte Kontaktzeit
+  eines Geräts bleibt erhalten (`device_presence.disconnected_at`, Migration `0095_device_presence_kept`).
+  Die
   Tabellen des Hubs behalten ihre Zeilen, Spalten, Indizes und Leser; was der Hub löscht oder überschreibt, kopiert
   ein Datenbank-Trigger vor dem Verlust in eine Tabelle, die nur wächst – auch für den Code der Vorversion während
   eines Rollouts und für Kaskaden über `ON DELETE CASCADE`: `hub.row_history` (Trigger `hub.keep_row()`, Migration
@@ -2094,14 +2489,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Geräte, VMs und die übrigen Zeilen, die eine Person oder ein Gerät entfernt oder ersetzt; die Archive
   `hub.<tabelle>_removed` (Migration `20261210092541_removed_archives`) für Kontext-Checkpoints, Anhänge, Outbox-Quittungen,
   Rohmesswerte und Rollups, deren Fristjobs die Zeilen jetzt verschieben statt löschen: die Grenzen von
-  [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7). Keine
+  [ADR-111](adr/111-bounded-hub-storage.md) begrenzen, was Leser laden, nicht was gespeichert ist (ADR-111 §7).
+  Keine
   Schnittstelle liest diese Tabellen: ein entfernter Passkey, Zugang, Agent oder Link bleibt unbrauchbar, nur seine
-  Daten bleiben. Geheime Spalten werden nie kopiert. Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
+  Daten bleiben.
+  Geheime Spalten werden nie kopiert.
+  Die anonymen UI-Zähler (`ui_health_daily`) löscht kein Job mehr, und der Trigger `ui_health_daily_kept` macht ein Löschen der Vorversion wirkungslos; der Export
   nimmt jetzt auch `device_presence` (wiederhergestellte Geräte gelten als offline, ihr letzter Kontakt bleibt),
   `device_vm_queue`, `ui_health_daily`, `row_history`, jedes Archiv (auch `request_nonce_removed`: die Anfrage-Nonces
   werden nach 600 s ins Archiv verschoben statt gelöscht) und die Zeremonien ohne ihre Geheimnisse mit.
   `src/agent_hub/storage/history.py` nennt
-  jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das. Speicher: ohne Löschen wächst
+  jede Tabelle des Hubs als erhalten oder ausgenommen mit Grund; ein Test erzwingt das.
+  Speicher: ohne Löschen wächst
   die Datenbank, am stärksten mit den Kontext-Archiven (Zahlen und Quellen in ADR-111 §7 und unter
   [Offene Abweichungen](#d-offen)).
 
@@ -2111,18 +2510,30 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
-  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code). Ein Kontext-Checkpoint
-  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät. Protokolle behalten
-  ihre eigene Grenze. Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden. Code, der
+  was GitHub hält, nichts doppelt, keine Kopien von Dateien (die `file-history` von Claude Code).
+  Ein Kontext-Checkpoint
+  ist höchstens 32 MiB gross; ein grösserer wird abgelehnt und bleibt auf seinem Runner-Gerät.
+  Protokolle behalten
+  ihre eigene Grenze.
+  Der Hub löscht nichts: [E-66](#e-66) gilt, und von E-66 wird hier nichts entschieden.
+  Code, der
   Daten löscht, wird nicht gebaut; Müll räumt der Betrieb von Hand auf.
 - **Wortlaut:** „Alles, was der Hub macht, muss grundsätzlich gespeichert werden … Aber nichts soll doppelt
-  gespeichert werden. Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein. Wenn etwas schon in der
-  Datenbank ist, muss es nicht nochmal gespeichert werden. Alles soll gespeichert werden. Nichts soll doppelt
+  gespeichert werden.
+  Wenn etwas auf GitHub ist, muss es nicht bei uns in der Datenbank sein.
+  Wenn etwas schon in der
+  Datenbank ist, muss es nicht nochmal gespeichert werden.
+  Alles soll gespeichert werden.
+  Nichts soll doppelt
   gespeichert sein.“ – und auf die Frage, ob der Hub die Checkpoints einer abgeschlossenen Aufgabe sofort löschen
-  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt. Der Code selber, der löscht
-  nichts. Wir bauen keinen Code, der Dinge löscht. Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
+  soll: „wir löschen nichts!“ – präzisiert: „Manuelles Löschen zum Aufräumen ist erlaubt.
+  Der Code selber, der löscht
+  nichts.
+  Wir bauen keinen Code, der Dinge löscht.
+  Wenn du mal aufräumen musst, weil da Müll rumliegt, dann mach das.“
 - **Bezug:** [E-66](#e-66) bleibt unverändert, ebenso ihre offenen Abweichungen ([Offene Abweichungen](#d-offen)).
-  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)). Gemessene
+  Folgt der Regel „nur, was git nicht hält“ vom 30. November ([ADR-111](adr/111-bounded-hub-storage.md)).
+  Gemessene
   Ursache: Kontext-Checkpoints waren 78 von 99 GB der Hub-Datenbank, der grösste (1585 MiB) zu 95 % Claude Codes
   `file-history` (Kopien der Dateien vor jeder Bearbeitung).
 - **Umsetzung:** [ADR-111](adr/111-bounded-hub-storage.md), Nachtrag 2026-12-08: der Gast exportiert `file-history`
@@ -2136,12 +2547,15 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-68 – Entwickelt wird nur auf agent.dfx.swiss: die Regeln und das Wissen des Teams sind in jeder Session
 
 - **Datum:** 2026-12-02
-- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal. Die Regeln und das Wissen,
+- **Regel:** Alle Mitarbeitenden entwickeln ausschließlich auf agent.dfx.swiss, nie lokal.
+  Die Regeln und das Wissen,
   die ein Team heute als Claude-Code-Skills in einem eigenen Repository pflegt, gelten deshalb in jeder Session der
   Plattform, ohne dass eine Person sie in Prompts kopiert: Ein Administrator der Organization nennt die Quelle der
   Skills (für die ganze Organization, wahlweise abweichend für eine Workgroup), und jede Session – Hauptagent,
-  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar. Eine
-  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills. Ohne
+  Subagent, neu gestartete Session – erhält den vollständigen Satz auf einen Commit festgelegt und unveränderbar.
+  Eine
+  Quelle, die nicht gelesen werden kann, fällt laut auf; eine Session startet nie still ohne die Skills.
+  Ohne
   Einstellung eines Administrators gibt es keine Skills, die Plattform setzt keine Quelle voraus.
 - **Wortlaut:** „All DFX employees shall develop exclusively on agent.dfx.swiss, never locally.“ (Entscheid des
   Auftraggebers vom 2026-12-02, im Auftrag des Tasks wiedergegeben)
@@ -2169,31 +2583,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
   > **2. Orchestrator-Architektur**
   >
-  > - Die Anzahl der Orchestratoren darf technisch nicht begrenzt werden. Nutzer können beliebig viele eigene
+  > - Die Anzahl der Orchestratoren darf technisch nicht begrenzt werden.
+  >   Nutzer können beliebig viele eigene
   >   Orchestratoren lokal oder auf eigenen Servern betreiben.
-  > - Die Plattform `agent.dfx.swiss` bietet pro Nutzer genau einen zentralen Hosted Orchestrator an. Es darf nicht
+  > - Die Plattform `agent.dfx.swiss` bietet pro Nutzer genau einen zentralen Hosted Orchestrator an.
+  >   Es darf nicht
   >   möglich sein, mehrere zentrale Hosted Orchestratoren für denselben Nutzer anzulegen.
   > - Diese Beschränkung ist ausschliesslich eine Produktregel des Hosted-Angebots und keine Einschränkung der
   >   allgemeinen Orchestrator-Architektur.
   > - Der Hosted Orchestrator ist die zentrale Anlaufstelle des Nutzers und läuft serverseitig, unabhängig davon, ob
   >   dessen persönliche Geräte eingeschaltet sind.
   > - Bestehende Orchestrator-Berechtigungen bleiben unverändert: Der Orchestrator überwacht andere Sessions und
-  >   erteilt ihnen Anweisungen. Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben.
+  >   erteilt ihnen Anweisungen.
+  >   Die Telegram-Integration darf ihm keine zusätzlichen Arbeitsberechtigungen geben.
   >
   > **3. Telegram-Anbindung**
   >
-  > Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können. Die
+  > Jeder Nutzer soll seinen persönlichen Telegram-Bot mit seinem zentralen Hosted Orchestrator verbinden können.
+  > Die
   > Kommunikation erfolgt über die offizielle Telegram Bot API.
   >
   > - Eingehende Nachrichten werden der bestehenden Hosted-Orchestrator-Session des Nutzers zugeordnet.
-  > - Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext. Es wird keine separate
+  > - Telegram und die Agent-Weboberfläche verwenden denselben Gesprächskontext.
+  >   Es wird keine separate
   >   Orchestrator-Session für Telegram erstellt.
   > - Der Orchestrator kann auf Nachrichten antworten und selbstständig Rückfragen, Statusberichte und
   >   Benachrichtigungen senden.
   > - Nur ausdrücklich autorisierte Telegram-Accounts dürfen mit dem jeweiligen Orchestrator kommunizieren.
   > - Bot-Zugangsdaten müssen geschützt gespeichert werden und dürfen nicht in Gesprächskontexten oder Logs
   >   erscheinen.
-  > - Die Zuordnung zwischen Nutzer, Telegram-Bot und Hosted Orchestrator muss eindeutig sein. Eine Trennung der Daten
+  > - Die Zuordnung zwischen Nutzer, Telegram-Bot und Hosted Orchestrator muss eindeutig sein.
+  >   Eine Trennung der Daten
   >   verschiedener Nutzer ist zwingend.
   >
   > **4. Schritt 1 – Ausschliesslich Textkommunikation**
@@ -2234,11 +2654,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nachtrag 2026-12-10 (Auftraggeber, Regel zum eigenen Agenten):** „everything a user can do on the platform, the
   user's own agent must be able to do as well; a step only a person can do is a bug.“ Der eigene Agent des Nutzers
   verbindet den Bot daher selbst (`agent-platform telegram connect`, auch über das Werkzeug `run` des Connectors) und
-  nimmt das Token entgegen, wie es ihm sein Nutzer gibt – auch im Chat. Die Plattform selbst bringt das Token weiterhin
+  nimmt das Token entgegen, wie es ihm sein Nutzer gibt – auch im Chat.
+  Die Plattform selbst bringt das Token weiterhin
   in keinen Gesprächskontext und kein Log (nur über stdin, nie als Argument, in keiner Ausgabe); ein Token, das der
   Nutzer seinem Agenten im Chat schreibt, steht durch diese Wahl des Nutzers in dessen Gespräch und beim
   Modellanbieter des Agenten (Restrisiko in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md),
-  „Security“). Ob dieser Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für diesen Fall
+  „Security“).
+  Ob dieser Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für diesen Fall
   ausdrücklich ersetzt, bestätigt der Auftraggeber ([Offene Abweichungen](#d-offen)).
 
 <a id="e-70"></a>
@@ -2247,41 +2669,58 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-08
 - **Regel:** Jede Seite der Web-App zeigt beim Aufruf nur, was leicht verständlich, übersichtlich und professionell
-  dargestellt ist: eine kompakte Übersicht, die die Hauptfrage der Seite beantwortet. Was dem nicht entspricht, ist
-  ein Fehler – allen voran eine lange Liste, in der man auf der aufgerufenen Seite scrollen muss. Die ganze Liste gibt
-  es nur auf ausdrücklichen Wunsch, auf einer eigenen Unterseite mit eigener Adresse. Nichts fällt weg: Jede
-  Information und jede Funktion bleibt erreichbar. Filter sind dezent: wenige sichtbar, der Rest hinter einem ruhigen
-  Bedienelement, die aktiven sichtbar. Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt. Was
+  dargestellt ist: eine kompakte Übersicht, die die Hauptfrage der Seite beantwortet.
+  Was dem nicht entspricht, ist
+  ein Fehler – allen voran eine lange Liste, in der man auf der aufgerufenen Seite scrollen muss.
+  Die ganze Liste gibt
+  es nur auf ausdrücklichen Wunsch, auf einer eigenen Unterseite mit eigener Adresse.
+  Nichts fällt weg: Jede
+  Information und jede Funktion bleibt erreichbar.
+  Filter sind dezent: wenige sichtbar, der Rest hinter einem ruhigen
+  Bedienelement, die aktiven sichtbar.
+  Geändert wird nur die Darstellung, nie die Funktion und nie der Inhalt.
+  Was
   „kompakt“ heisst, ist messbar festgelegt (Kriterien C1–C14 in [ADR-796](adr/796-calm-pages.md) und
   [spec/06-web.md §12.3c](spec/06-web.md#123c-calm-pages): Höhe der aufgerufenen Seite, höchstens zehn Einträge je
   Liste, Unterseite mit Suche und Sortierung, Filter, zugeklappte Einzelheiten, Zeit ohne Millisekunden, Zustände in
   Worten, Namen statt IDs, eine Sprache, Befehle nie als einziger Weg, kein seitliches Scrollen, gefährliche Aktionen
-  abgesetzt, Zusammenfassung zuerst). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
+  abgesetzt, Zusammenfassung zuerst).
+  Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md`
   machen ihren Bruch zum Review-Befund.
 - **Wortlaut:** „Jede Seite soll grundsätzlich, wenn man sie aufruft, nur Daten zeigen, die leicht verständlich,
-  übersichtlich, professionell dargestellt sind. Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange
-  Listen, in denen man scrollen muss, sind als Bug zu bewerten. Wenn der Kunde spezifisch eine lange Liste anfordert,
+  übersichtlich, professionell dargestellt sind.
+  Alles, was nicht diesem Grundsatz entspricht, wie zum Beispiel lange
+  Listen, in denen man scrollen muss, sind als Bug zu bewerten.
+  Wenn der Kunde spezifisch eine lange Liste anfordert,
   dann ist das etwas anderes, dann kann man die ganze Liste zeigen. […] wenn ich jetzt zum Beispiel auf Task gehe […]
-  dann will ich eine kompakte, grobe Übersicht über die Tasks haben. Und wenn es dann irgendwo einen Button gibt, der
-  besagt, alle laden oder so, dann muss das eine Subpage sein […] Alle Informationen sollen enthalten bleiben. Es geht
+  dann will ich eine kompakte, grobe Übersicht über die Tasks haben.
+  Und wenn es dann irgendwo einen Button gibt, der
+  besagt, alle laden oder so, dann muss das eine Subpage sein […] Alle Informationen sollen enthalten bleiben.
+  Es geht
   hier nicht darum, Dinge wegzulassen. […] die Filter, die man setzen kann, dass die dezent sind, dass die schön sind.
   Aktuell wird man auch bei der Filterauswahl […] komplett erschlagen von Möglichkeiten. […] Nicht die Funktion
-  ändern, nicht den Inhalt ändern, aber die Art, wie es dargestellt wird, das muss ganz anders sein. Das muss richtig
+  ändern, nicht den Inhalt ändern, aber die Art, wie es dargestellt wird, das muss ganz anders sein.
+  Das muss richtig
   professionell sein, so dass man gerne auf der Plattform ist.“
 - **Bezug:** ergänzt [E-61](#e-61): E-61 legt fest, wo eine Ansicht steht (genau einmal, an einem Ort), E-70, wie viel
-  davon eine Seite beim Aufruf zeigt. Die Unterseite ist der eine Ort der ganzen Liste; die aufgerufene Seite zeigt die
+  davon eine Seite beim Aufruf zeigt.
+  Die Unterseite ist der eine Ort der ganzen Liste; die aufgerufene Seite zeigt die
   Übersichtsebene derselben Darstellung (Summe und erste Einträge), was
   [spec/06-web.md §12.3b](spec/06-web.md#123b-one-presentation-per-piece-of-information) als Ebene einer Darstellung
-  schon erlaubt – keine zweite Darstellung. E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-70 ist jünger und
-  verlangt eine andere Darstellung. Farben, Schriften und Bausteine des Designs „DFX Work“
+  schon erlaubt – keine zweite Darstellung.
+  E-61 verbot seiner Aufräumarbeit, das Design zu ändern; E-70 ist jünger und
+  verlangt eine andere Darstellung.
+  Farben, Schriften und Bausteine des Designs „DFX Work“
   ([spec/06-web.md §12.3a](spec/06-web.md#123a-visual-design-dfx-work)) und der Navigationsbaum aus E-61 bleiben.
   **Ändert** die Zeitangabe in [spec/06-web.md §12.4](spec/06-web.md#124-lists-and-time): Ereigniszeiten stehen ohne
-  Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch. Lässt [E-43](#e-43) (ein Task sieht
+  Millisekunden, Listen zeigen die relative Zeit mit der genauen Zeit auf Wunsch.
+  Lässt [E-43](#e-43) (ein Task sieht
   aus wie Claude Code) und [E-21](#e-21) (Aufgabenübersicht als Menüpunkt) unverändert.
 - **Umsetzung:** teils – [ADR-796](adr/796-calm-pages.md): die Kriterien C1–C14 mit ihrer Begründung, die gemeinsamen
   Bausteine in `web/src/ui/calm/`, die Prüfung im Volumentest an beiden Bildschirmgrössen mit der Ausnahmeliste
   `web/e2e/volume/calm-allow.ts`, die nur kürzer wird, und vier umgebaute Seiten (`/subscriptions`,
-  `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`). Alle übrigen Routen stehen mit ihren Mängeln,
+  `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`).
+  Alle übrigen Routen stehen mit ihren Mängeln,
   ihrem Zielbild und ihrem Arbeitspaket (WP-1 … WP-8) in
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
@@ -2293,66 +2732,93 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 ### E-71 – Eine Auslastung je Gerät, alle 15 Sekunden gemessen; das am wenigsten ausgelastete Gerät bekommt die Session
 
 - **Datum:** 2026-12-08
-- **Regel:** Jedes Gerät bekommt alle 15 Sekunden eine einzige Bewertung seiner Auslastung in Prozent. In sie gehen
-  die CPU-Auslastung und die RAM-Auslastung des ganzen Geräts ein. Jede Messung wird gespeichert. Eine neue Session
-  bekommt immer das Gerät, das prozentual am wenigsten ausgelastet ist. Nichts anderes bestimmt die Reihenfolge der
-  Geräte: keine Stufen, keine Schwellen, keine Schritte, kein Zuschlag, keine weitere Berechnung. Ob ein Gerät die
+- **Regel:** Jedes Gerät bekommt alle 15 Sekunden eine einzige Bewertung seiner Auslastung in Prozent.
+  In sie gehen
+  die CPU-Auslastung und die RAM-Auslastung des ganzen Geräts ein.
+  Jede Messung wird gespeichert.
+  Eine neue Session
+  bekommt immer das Gerät, das prozentual am wenigsten ausgelastet ist.
+  Nichts anderes bestimmt die Reihenfolge der
+  Geräte: keine Stufen, keine Schwellen, keine Schritte, kein Zuschlag, keine weitere Berechnung.
+  Ob ein Gerät die
   Session überhaupt aufnehmen kann (verbunden, zugewiesen, Schlüssel vorhanden, Platz für die VM, bezahlt), ist eine
-  Ja-Nein-Frage vor der Reihenfolge und nie Teil von ihr. Die Entscheidung trifft allein der Hub; das Gerät misst und
+  Ja-Nein-Frage vor der Reihenfolge und nie Teil von ihr.
+  Die Entscheidung trifft allein der Hub; das Gerät misst und
   meldet.
-- **Wortlaut:** „Jeder Server muss im 15-Sekunden-Takt […] eine Bewertung bekommen, wie fest er ausgelastet ist. Da
-  fließt halt CPU und RAM beides hinein. Also wenn CPU 100% ausgelastet ist, dann ist die Auslastung für den Server
-  selbstverständlich auch 100%. Aber wenn beides vielleicht 50% ist, dann ist […] der Wert für die vollständige
+- **Wortlaut:** „Jeder Server muss im 15-Sekunden-Takt […] eine Bewertung bekommen, wie fest er ausgelastet ist.
+  Da
+  fließt halt CPU und RAM beides hinein.
+  Also wenn CPU 100% ausgelastet ist, dann ist die Auslastung für den Server
+  selbstverständlich auch 100%.
+  Aber wenn beides vielleicht 50% ist, dann ist […] der Wert für die vollständige
   Serverauslastung […] die 50%. […] alle 15 Sekunden wird das gemessen und gespeichert und dann wird immer der Server
-  genommen, der einfach prozentual am wenigsten gesamt ausgelastet ist. Punkt. Und nicht irgendwas Komisches oder weiß
-  Gott was, Berechnung […]. Es ist ganz simpel, es ist ganz einfach.“ – zur bisherigen Reihenfolge: „das ist komplett
+  genommen, der einfach prozentual am wenigsten gesamt ausgelastet ist.
+  Punkt.
+  Und nicht irgendwas Komisches oder weiß
+  Gott was, Berechnung […].
+  Es ist ganz simpel, es ist ganz einfach.“ – zur bisherigen Reihenfolge: „das ist komplett
   falsch, das muss richtig gemacht werden“
 - **Bezug:** Anlass war die Reihenfolge der Geräte nach [ADR-626](adr/626-placement-follows-cpu-load.md)
   (`agent_hub.scheduler.core.ranked`: letzter Ausweg, wartende Arbeits-VMs, Aufholen des Postfachs, CPU über der
   Grenze, Speicher knapp, CPU in Schritten von 20 Punkten, RAM in Schritten von 8 GiB, Stufe, freie Plätze,
-  VM-Speicher), die der Auftraggeber als falsch beurteilt hat. **Ersetzt** diese Reihenfolge samt ihren Vorläufern
+  VM-Speicher), die der Auftraggeber als falsch beurteilt hat.
+  **Ersetzt** diese Reihenfolge samt ihren Vorläufern
   in [ADR-471](adr/471-platform-devices-serve-every-organization.md) §4 und
   [ADR-075](adr/075-resource-choice.md) §3 und den Satz „nimmt Sitzungen nach freiem Platz auf“ der Umsetzung von
-  [E-50](#e-50): massgebend ist die Auslastung in Prozent, nicht der freie Platz in GiB. Folgt [E-58](#e-58)
+  [E-50](#e-50): massgebend ist die Auslastung in Prozent, nicht der freie Platz in GiB.
+  Folgt [E-58](#e-58)
   (Berechnungen gehören in den Hub) und [E-62](#e-62) (ein Runner ist nur Hardware: er misst und meldet, er
-  entscheidet nicht); die Messungen fallen unter [E-66](#e-66) (der Hub löscht sie nicht). Wie aus den beiden
+  entscheidet nicht); die Messungen fallen unter [E-66](#e-66) (der Hub löscht sie nicht).
+  Wie aus den beiden
   Beispielen des Wortlauts eine Zahl wird – der grössere der beiden Werte –, ist eine Auslegung der Umsetzung und
   steht mit den übrigen offenen Punkten in
   [ADR-819](adr/819-one-load-score-per-device.md), Abschnitt „Open decisions for the owner“.
-- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md). Der Runner misst bei jedem
+- **Umsetzung:** umgesetzt – [ADR-819](adr/819-one-load-score-per-device.md).
+  Der Runner misst bei jedem
   regulären Heartbeat (alle 15 Sekunden; ein vorgezogener Heartbeat trägt keine Messung) die echte CPU-Auslastung und die RAM-Auslastung des ganzen Geräts
   (`agent_runner/vm/hostload.py`) und meldet beide; der Hub berechnet daraus eine Auslastung je Gerät, den
   grösseren der beiden Werte (`agent_hub.scheduler.core.score`), speichert jede Messung unveränderlich
   (`hub.device_load`, Migration `20261210092700_device_load`) und gibt eine neue Session dem aufnahmefähigen Gerät mit der
-  niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`). Ein Gerät
-  ohne Messung der letzten 30 Sekunden bekommt keine neue Session. Die Reihenfolge von ADR-626 und die eigene
-  Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt. Offen bleibt der zweite Schritt der Umstellung
+  niedrigsten gespeicherten Auslastung, bei Gleichstand dem mit der kleinsten Geräte-ID (`core.choose`).
+  Ein Gerät
+  ohne Messung der letzten 30 Sekunden bekommt keine neue Session.
+  Die Reihenfolge von ADR-626 und die eigene
+  Ablehnung des Runners nach CPU- und Speichergrenzen sind entfernt.
+  Offen bleibt der zweite Schritt der Umstellung
   ([Offene Abweichungen](#d-offen)).
 - **Ergänzt (2026-12-10, Entscheidung des Auftraggebers):** Arbeits-VMs sollen nicht 45 Minuten und mehr auf einem
   vollen kleinen Gerät warten, während andere Geräte freie Plätze haben; ein Gerät mit einer langen Warteschlange
-  bekommt keine neuen Sessions, solange andere Platz haben. Wortlaut (englisch): „Session placement must weigh real
+  bekommt keine neuen Sessions, solange andere Platz haben.
+  Wortlaut (englisch): „Session placement must weigh real
   capacity: free VM slots, memory headroom and the device's queued work-VM demand, so a device with a long queue gets
   no new sessions while others have room.“ Umgesetzt als achter Punkt der Ja-Nein-Frage vor der
   Reihenfolge (ADR-819 §5) ([ADR-910](adr/910-a-strained-device-takes-no-new-session-while-another-has-room.md)): ein Gerät, auf
   dem VMs warten, das keinen freien VM-Platz hat oder dessen RAM knapp ist, ist kein Kandidat, solange ein anderes
-  aufnahmefähiges Gerät nichts davon hat. Die Reihenfolge bleibt die Auslastung allein.
+  aufnahmefähiges Gerät nichts davon hat.
+  Die Reihenfolge bleibt die Auslastung allein.
 
 <a id="e-72"></a>
 
 ### E-72 – Der Agent einer Session handelt als Agent seines Tasks, nicht für die Person, die den Turn anstösst
 
 - **Datum:** 2026-12-04 (Entscheid der drei Freigabe-Fragen am 2026-12-05)
-- **Regel:** Der Agent einer Session handelt als Agent seines Tasks. Welche Plattformoperationen er nutzen darf
+- **Regel:** Der Agent einer Session handelt als Agent seines Tasks.
+  Welche Plattformoperationen er nutzen darf
   (GitHub, Postfächer, Testläufe und jede andere Operation) und mit welchen Verbindungen und Identitäten, folgt aus dem
   Task, seiner Workgroup und seiner Organisation – nie aus der Person, deren Prompt oder getippter Text den Turn
-  angestossen hat, und nie „für niemanden“. Ein im Fenster getippter Turn, ein Prompt irgendeiner Person mit
-  Schreibrecht auf den Task und eine Fortsetzung, die die Plattform selbst startet, haben denselben Zugang. Die
+  angestossen hat, und nie „für niemanden“.
+  Ein im Fenster getippter Turn, ein Prompt irgendeiner Person mit
+  Schreibrecht auf den Task und eine Fortsetzung, die die Plattform selbst startet, haben denselben Zugang.
+  Die
   anstossende Person wird nur noch im Audit genannt (bei einem getippten Turn die schreibend angehängte Person, deren
-  verifizierte SSH-Verbindung die Tasten trug). Tippen darf weiter nur, wer in den Task schreiben darf. Wo eine Regel
+  verifizierte SSH-Verbindung die Tasten trug).
+  Tippen darf weiter nur, wer in den Task schreiben darf.
+  Wo eine Regel
   ohne Person das private Geheimnis einer Person anderen geben würde, gilt (Entscheid 2026-12-05):
   1. **(1B) Persönliche GitHub-Verbindung:** Der Task handelt mit dem eigenen GitHub-Konto seines Besitzers nur, wenn
      der Besitzer es für die Workgroup freigegeben hat (wie ein Postfach); ohne Freigabe handeln nur Firmenkonten der
-     Organisation bzw. das Betreiberkonto. Das persönliche Konto einer anderen Person nutzt ein Task nie.
+     Organisation bzw. das Betreiberkonto.
+     Das persönliche Konto einer anderen Person nutzt ein Task nie.
   2. **(2C) Lesen anderer Workgroups:** Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
      Das gilt auch für die Prozessanalyse ([ADR-097](adr/097-process-analysis.md)): sie liest keine Kennzahlen
      anderer Workgroups mehr; der Umfang „Organisation“ analysiert die Ebene der Organisation aus der Workgroup des
@@ -2360,25 +2826,33 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   3. **(3A) DFX-Debug-Anmeldung:** Jeder Turn eines Tasks des Besitzers der Anmeldung darf sie nutzen; die Freigabe an
      die Workgroup genügt.
 - **Wortlaut:** Im Fenster ([E-56](#e-56)) tippte der Auftraggeber Aufträge; Claude Code antwortete, die Plattform
-  lehne `github.checkout` und andere Operationen ab, weil „Deine Nachricht hat keinen bestätigten Absender“. Auf die
+  lehne `github.checkout` und andere Operationen ab, weil „Deine Nachricht hat keinen bestätigten Absender“.
+  Auf die
   Frage, ob Getipptes als Text der angehängten Person zählen soll:
   > ich verstehe nicht warum das nicht funktioniert, ein agent braucht doch zugriff auf diese dinge, das soll nicht auf mich begrenzt sein
 
   Auf den Vorschlag, den getippten Turn der angehängten Person zuzurechnen:
-  > Nee, das verstehe ich immer noch nicht. Also wenn ich einen Agent habe, dann agiert er ja autonom. Der prüft irgendwelche Sachen, recherchiert, baut Commits, der baut das ja von sich aus. Da muss ich nichts prompten oder so.
+  > Nee, das verstehe ich immer noch nicht.
+  > Also wenn ich einen Agent habe, dann agiert er ja autonom.
+  > Der prüft irgendwelche Sachen, recherchiert, baut Commits, der baut das ja von sich aus.
+  > Da muss ich nichts prompten oder so.
 
-  > Ja, das ist komplett falsch. Also der Agent arbeitet als Agent und die Person, die die Session angestossen hat, ist egal. Das hast du falsch gebaut so.
+  > Ja, das ist komplett falsch.
+  > Also der Agent arbeitet als Agent und die Person, die die Session angestossen hat, ist egal.
+  > Das hast du falsch gebaut so.
 
   Auf die Frage nach den drei Stellen, an denen ohne Person der Zugang einer Person an andere ginge (persönliche
   GitHub-Verbindung, Lesen anderer Workgroups, DFX-Debug-Anmeldung), mit den Optionen und der Empfehlung „1B 2C 3A“:
-  > 1B 2C 3A. Bitte so umsetzen und den PR #636 fertigstellen.
+  > 1B 2C 3A.
+  > Bitte so umsetzen und den PR #636 fertigstellen.
 - **Bezug:** **ändert [E-64](#e-64)** (ein Turn ohne bekannten Anweisenden handelt nicht mehr „mit keiner Identität“,
   und das eigene Konto des Besitzers handelt nur mit Freigabe an die Workgroup, Punkt 1B; Zähler und Alarm für die
   Wahl eines fremden Kontos bleiben), **ändert [E-52](#e-52)** („ein getippter Turn handelt für niemanden: keine
   persönlichen Zugangsdaten“) und den gleichen Satz in [E-56](#e-56); **entscheidet [A11](#a-11)** (Lesen über
   Workgroups: Besitzer **und** anweisende Person – jetzt nur die eigene Workgroup) und gilt für den GitHub-Satz von
   [A15](#a-15), den schon E-64 ersetzt hat; die Folgen einer Anweisung gehören dem Menschen nur noch im Audit
-  („ausgelöst durch“). Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des Anweisenden),
+  („ausgelöst durch“).
+  Ändert die darauf beruhenden Teile von ADR-070 (persönliche Verbindung des Anweisenden),
   ADR-078 Abschnitt 2, ADR-083, ADR-089, ADR-097 Abschnitt 7, ADR-110 Abschnitt 3, ADR-113 Abschnitte 1 und 3,
   ADR-484, ADR-544, ADR-628 Punkte 1 und 2 und ADR-681 Abschnitte 3 und 4.
   Unverändert: wer in einen Task schreiben darf, der signierte Nachweis der Prompts über die Plattform,
@@ -2393,30 +2867,42 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Regel:** Der Hub, nicht das Gerät, wählt für jede Session, auf welchem Abo – und allgemein auf welchem
   Modellzugang – sie läuft, und er entscheidet alles, was daraus folgt: den Wechsel, wenn ein Abo aufgebraucht,
   gesperrt, entzogen oder nicht mehr freigegeben ist, das Warten und die Pausen, die Folgen der Kontingent-Messungen
-  und die Gründe, die Menschen sehen. Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
-  Kontingent: die Zahl „netto frei“ der Seite „Meine Abos“. Ein Runner-Gerät führt die Entscheidung nur aus; es
-  enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge. Jede Entscheidung ist zentral
+  und die Gründe, die Menschen sehen.
+  Unter den Abos, die eine Session nutzen darf, gewinnt das mit dem meisten freien
+  Kontingent: die Zahl „netto frei“ der Seite „Meine Abos“.
+  Ein Runner-Gerät führt die Entscheidung nur aus; es
+  enthält keine Auswahl, keine Rangfolge, keine Schätzung und keine Ausweichreihenfolge.
+  Jede Entscheidung ist zentral
   protokolliert und an der Session sichtbar.
-- **Wortlaut:** „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt. Das ist alles
-  Hub-Arbeit, nicht Gerätearbeit. Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
+- **Wortlaut:** „es kann nicht sein, dass ein Gerät selber entscheidet, welches Abo es benutzt.
+  Das ist alles
+  Hub-Arbeit, nicht Gerätearbeit.
+  Die ganze Logik gehört in den Hub, sicher nicht auf das lokale Gerät. […] Die
   einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu tun, was der
   Hub ihnen vorgibt.“
 - **Bezug:** Anlass war die Frage des Auftraggebers, ob eine neue Session immer das Abo mit dem meisten freien
-  Kontingent nimmt. Sie tat es nicht: Jedes Gerät wählte für sich das Abo mit der geringsten geschätzten Last und
-  zählte dabei nur die Sessions des eigenen Dienstes (`Pool.choose` in `src/agent_runner/model/operator.py`). Schärft
+  Kontingent nimmt.
+  Sie tat es nicht: Jedes Gerät wählte für sich das Abo mit der geringsten geschätzten Last und
+  zählte dabei nur die Sessions des eigenen Dienstes (`Pool.choose` in `src/agent_runner/model/operator.py`).
+  Schärft
   [E-62](#e-62) (ein Runner ist nur Hardware, [ADR-538](adr/538-a-runner-is-only-hardware.md)) und [E-50](#e-50)
-  (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral. Schärft
+  (alles zentral): Nicht nur die Zugangsdaten, auch die Entscheidung über ihre Verwendung liegt zentral.
+  Schärft
   [E-31](#e-31) (Abos zentral) und [E-30](#e-30) (die Kontingente der Abos): Die Zahl, die Menschen auf „Meine Abos“
-  sehen, ist die Zahl, nach der gewählt wird. Folgt [E-58](#e-58) (Berechnungen gehören in den Hub). Ist der erste
+  sehen, ist die Zahl, nach der gewählt wird.
+  Folgt [E-58](#e-58) (Berechnungen gehören in den Hub).
+  Ist der erste
   gebaute Teil von [E-76](#e-76) (ein Gerät entscheidet nichts, [ADR-820](adr/820-a-device-decides-nothing.md)): die
-  Wahl des Abos. Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
+  Wahl des Abos.
+  Die Reihenfolge zwischen den Arten von Zugängen (eigenes Abo, eigener API-Schlüssel, Abos der
   Organisation, DFX-Zugang) und die Regeln der Zustimmung bleiben; der Hub bleibt blind ([§5](#k-5)) und entscheidet
   nur auf Metadaten.
 - **Umsetzung:** gebaut – [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md), Schritte 1–6 (§14):
   Der Hub entscheidet (`agent_hub/models/access.py`), der Runner führt aus und prüft
   (`agent_runner/model/ordered.py`), der Architekturtest `tests/platform/test_runner_decides_nothing.py` hält die
   Wahl aus `src/agent_runner` heraus, und die Session nennt im Web und im Agent-Werkzeug den Grund mit der Zahl
-  „netto frei“ (`agent_hub/models/explain.py`). Formen, die nur ein Runner vor ADR-818 sendet, bleiben zur
+  „netto frei“ (`agent_hub/models/explain.py`).
+  Formen, die nur ein Runner vor ADR-818 sendet, bleiben zur
   Verträglichkeit in den Verträgen (ADR-818 §7); die Zeilen der Tabelle `runner.access_limit` räumt der Rückbau
   nach [ADR-538](adr/538-a-runner-is-only-hardware.md) §6 ab ([E-62](#e-62)).
 
@@ -2426,12 +2912,16 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-10
 - **Regel:** Der Auftraggeber kann auf agent.dfx.swiss eine Session starten, die auf der Plattform läuft und dieselben
-  Ergebnisse erreichen kann wie seine lokale Claude-Code-Session auf dem Laptop, geschäftlich wie privat. Private
+  Ergebnisse erreichen kann wie seine lokale Claude-Code-Session auf dem Laptop, geschäftlich wie privat.
+  Private
   Sessions laufen in seiner privaten Organisation, geschäftliche in der Organisation DFX; er wählt die Organisation beim
-  Anlegen des Tasks. Die Session behält ihre Sandbox und erreicht die Ergebnisse mit Plattform-Operationen, ihrer
+  Anlegen des Tasks.
+  Die Session behält ihre Sandbox und erreicht die Ergebnisse mit Plattform-Operationen, ihrer
   Arbeits-VM und dem Agenten-Tresor; was so nicht erreichbar ist, nennt
-  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §2. Die dreizehn Entscheide von ADR-904 §7
-  gelten wie dort empfohlen. Die frühere persönliche Regel des Auftraggebers, dass Privates nie auf agent.dfx.swiss
+  [ADR-904](adr/904-hosted-session-with-the-owners-full-capabilities.md) §2.
+  Die dreizehn Entscheide von ADR-904 §7
+  gelten wie dort empfohlen.
+  Die frühere persönliche Regel des Auftraggebers, dass Privates nie auf agent.dfx.swiss
   läuft, ist damit ersetzt.
 - **Wortlaut:** „ich will dass ich auf agent.dfx.swiss eine claude session starten kann die auf agent gehostet ist,
   jedoch zu 100% die selben berechtigungen hat und alles tun kann, was du hier tun kannst“ – auf die Wahl zwischen
@@ -2439,14 +2929,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   von ADR-904: „ja, starte die Umsetzung“.
 - **Bezug:** ändert [E-32](#e-32) zweimal: Die Zugänge des Auftraggebers zu Postfächern, Projektverwaltung, Telegram
   und Browserwerkzeugen ziehen trotz des letzten Satzes von E-32 auf die Plattform (ADR-904 Entscheide 2 und 8), und
-  die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5). Ändert [E-50](#e-50) für die
-  Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5). Ändert
+  die Laptop-Brücke von ADR-904 §4 darf auf seinem Rechner laufen (Entscheid 5).
+  Ändert [E-50](#e-50) für die
+  Laptop-Brücke, die erreicht, was nur auf dem Laptop liegt, und ihre Einstellungen dort hält (Entscheid 5).
+  Ändert
   [E-37](#e-37) und den Satz von [E-08](#e-08), dass die Arbeits-VM keine Zugangsdaten enthält, für die Einträge, die
   der Auftraggeber einzeln erlaubt – ausgeschaltet, bis er sie erlaubt, höchstens ein Task und 8 Stunden,
-  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3). Beauftragt [E-38](#e-38)
+  protokolliert, nur in Workgroups ohne anderen Schreibenden (Entscheid 3).
+  Beauftragt [E-38](#e-38)
   ([ADR-101](adr/101-agent-vault.md)) mit persönlichen Sammlungen unter dem Schlüssel `CK` des Nutzers und ändert
-  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3). Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
-  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8). Hält [E-11](#e-11) (jede Bestätigung
+  ADR-101 Entscheide 1 und 2 (Entscheide 2 und 3).
+  Ändert [ADR-098](adr/098-working-modes.md) §5 für Nachrichten,
+  die Sessions des Auftraggebers in seinem Namen senden (Entscheid 8).
+  Hält [E-11](#e-11) (jede Bestätigung
   ist eine freiwillige Einstellung), [E-62](#e-62) (der zentrale Ausführungsdienst öffnet die Zugangsdaten und setzt sie ein; kein Runner-Gerät hält
   sie) und
   [E-72](#e-72) (persönliche Fähigkeiten nur in Workgroups, für die der Auftraggeber sie freigibt, Entscheid 13).
@@ -2459,10 +2954,13 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-10
 - **Regel:** Ein Abo eines anderen Inhabers, das die Sessions eines Nutzers über eine seiner Organisationen verwenden
-  dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace. Jedes Mitglied sieht
+  dürfen (Freigabe seiner Organisation, Pool des Operators für sie), gehört zu seinem Workspace.
+  Jedes Mitglied sieht
   alles vom Verbrauch der Abos seines Workspace durch die Sessions seiner Organisationen: den Gesamtverbrauch, den
-  Verbrauch je Person mit ihrem Namen und ihre Sessions. Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
-  aller auf den Abos, die die Seite zeigt, je Kategorie. Für Abos ausserhalb seines Workspace bleibt es beim eigenen
+  Verbrauch je Person mit ihrem Namen und ihre Sessions.
+  Das Diagramm „Tokenverbrauch pro Stunde“ zählt den Verbrauch
+  aller auf den Abos, die die Seite zeigt, je Kategorie.
+  Für Abos ausserhalb seines Workspace bleibt es beim eigenen
   Verbrauch; der Verbrauch der Sessions einer fremden Organisation auf einem Pool-Abo bleibt verborgen.
 - **Wortlaut:** „dass die Tabelle mit dem Diagramm, mit dem Verbrauch nur meinen eigenen Verbrauch anzeigt und gar
   nicht den Gesamtverbrauch vom DFX Workspace.“ · auf die Frage, ob die Regeln dafür geändert werden: „alle workspace
@@ -2471,8 +2969,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
-  `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
-  und zählen nicht mit. **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
+  `agent-platform subscriptions usage` und `hours`).
+  Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
+  und zählen nicht mit.
+  **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
   genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
   kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes detail“: Die Seite zeigt eine Zeile je
   Person (Mitarbeiter, Kollege, Agent je eigene Zeile), nach Verbrauch geordnet, in Prozent des Kontingents eines Abos
@@ -2487,30 +2987,39 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Nummer:** bis zum 2026-12-11 als zweite E-71 geführt (die Nummer war doppelt vergeben; E-71 behält die Regel
   „Eine Auslastung je Gerät“, ADR-819).
 - **Regel:** Ein Gerät der Plattform – der Runner auf seinem Rechner und der Gast-Agent in jeder seiner VMs – enthält
-  keine Logik ausser der Ausführung dessen, was der Hub ihm vorgibt. Jede Wahl (VM, Abo, Modell, Konto, Gerät, Golden,
+  keine Logik ausser der Ausführung dessen, was der Hub ihm vorgibt.
+  Jede Wahl (VM, Abo, Modell, Konto, Gerät, Golden,
   Grösse), jede Rangfolge, Schätzung, Ausweichregel, Wiederholungsregel, Zulassung oder Ablehnung nach eigener Regel,
   Zeitplanung, Wahl eines Geräts für eine gemeinsame Arbeit und jede Frist oder Schwelle, die eine Vorgabe und keine
   Physik ist, trifft die Plattform zentral und schickt dem Gerät das Ergebnis; das Gerät misst und meldet, führt aus und
-  meldet zurück. Auf dem Gerät bleibt nur, was physisch nur das Gerät kann: sein Hypervisor, seine Hardware, seine
+  meldet zurück.
+  Auf dem Gerät bleibt nur, was physisch nur das Gerät kann: sein Hypervisor, seine Hardware, seine
   Prozesse, die Mechanik der Verbindung zum Hub, die Prüfung, die das Gerät vor einem unehrlichen Hub schützt (Zero
-  Trust), und eine letzte Sperre, die eine physisch unmögliche Ausführung laut ablehnt und meldet. Kann das Gerät eine
-  Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus. „Zentral“ heisst der
+  Trust), und eine letzte Sperre, die eine physisch unmögliche Ausführung laut ablehnt und meldet.
+  Kann das Gerät eine
+  Vorgabe nicht ausführen, scheitert es sichtbar; es weicht nie still auf eine eigene Regel aus.
+  „Zentral“ heisst der
   Hub; wo die Entscheidung Inhalte braucht, die der Hub nicht lesen darf, der zentrale Ausführungsdienst von
-  [E-62](#e-62). Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
+  [E-62](#e-62).
+  Die Regel gilt im Agent-Repository allgemein: `CONTRIBUTING.md` und `REVIEW.md` machen ihren Bruch zum
   Review-Befund, und `tests/platform/test_runner_decisions.py` schlägt bei jedem neuen Namen auf dem Gerät an, der
   die Form einer Entscheidung hat (ein Netz, kein Beweis: den Rest findet der Review).
 - **Wortlaut:** „Stell bitte auch sicher, dass nicht andere Logik-Sachen, die ganz klar zum Hub gehören, auf dem lokalen
-  Gerät sind. Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
-  abläuft. Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu
+  Gerät sind.
+  Bitte alles gründlich prüfen und sicherstellen, dass alles, was grundsätzlich zentral gehört, auch zentral
+  abläuft.
+  Die einzelnen Geräte sind eigentlich nur Runner, die sollten überhaupt keine Logik beinhalten, außer das zu
   tun, was der Hub ihnen vorgibt.“
 - **Bezug:** erweitert [E-62](#e-62) (ein Runner ist nur Hardware: dort Zugangsdaten und Inhalte) um jede Entscheidung;
-  steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub). Ergänzt
+  steht für die Geräte, was [E-58](#e-58) für die Clients ist (fachliche Berechnungen gehören in den Hub).
+  Ergänzt
   [ADR-538](adr/538-a-runner-is-only-hardware.md) §1 (Rolle des Runner-Geräts) durch
   [ADR-820](adr/820-a-device-decides-nothing.md).
 - **Umsetzung:** offen – **geschärft durch [E-78](#e-78)** (2026-12-11, austauschbare Geräte) –
   [ADR-820](adr/820-a-device-decides-nothing.md); Bestandsaufnahme und Arbeitspakete in
   [runner-logic-inventory.md](runner-logic-inventory.md); die Prüfung `tests/platform/test_runner_decisions.py` hält
-  den Stand fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  den Stand fest.
+  Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-77"></a>
 
@@ -2518,7 +3027,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-10
 - **Regel:** Wer Jira kennt, findet sich auf agent.dfx.swiss sofort zurecht: dieselben Konzepte, dieselben Orte,
-  dieselben Abläufe – und dazu ein Agent, der jedes Ticket ausführen kann. Verlangt sind vollständig: (1) ein
+  dieselben Abläufe – und dazu ein Agent, der jedes Ticket ausführen kann.
+  Verlangt sind vollständig: (1) ein
   Statusboard mit Drag and Drop, dessen Spalten die Status des Workflows sind, mit Rang, Swimlanes, WIP-Grenzen und
   Tastaturbedienung; das bestehende Board der Task-Übersicht (im Auftrag „situation board“) bleibt eine eigene
   Ansicht; (2) eigene Status und
@@ -2529,32 +3039,41 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Fälligkeitsdatum und Abhängigkeiten; (6) eine Abfragesprache mit Vervollständigung, Berichte, Dashboards mit
   Gadgets, Automatisierungsregeln ohne Code mit Protokoll jedes Laufs, Beobachter und Benachrichtigungen,
   Zeiterfassung, Sammelbearbeitung, „Erstellen“ von überall und Tastenkürzel – alles auch mit dem Agentenwerkzeug und
-  über die API ([E-04](#e-04)). Das Aussehen ist sauber, modern und einheitlich im bestehenden Design, hell und
-  dunkel, bis zum Telefon; Marke, Name, Logo, Icons und Schrift von Atlassian werden nicht übernommen. Bestehende
-  Tasks, Ansichten und Importe funktionieren weiter; nichts wird gelöscht ([E-66](#e-66)). Neues kommt hinter
+  über die API ([E-04](#e-04)).
+  Das Aussehen ist sauber, modern und einheitlich im bestehenden Design, hell und
+  dunkel, bis zum Telefon; Marke, Name, Logo, Icons und Schrift von Atlassian werden nicht übernommen.
+  Bestehende
+  Tasks, Ansichten und Importe funktionieren weiter; nichts wird gelöscht ([E-66](#e-66)).
+  Neues kommt hinter
   Schaltern in den versionierten Konfigurationsdateien: in develop an, in staging und Produktion aus.
 - **Herkunft und Bestätigung:** Die Regel stammt nicht aus einem Gespräch, sondern aus dem schriftlichen Auftrag des
   Tasks „Jira-level work management on agent.dfx.swiss“ vom 2026-12-10, englisch verfasst und über den Agenten des
-  Auftraggebers erteilt. **Die Bestätigung dieses Eintrags durch den Auftraggeber ist angefragt und steht aus**
+  Auftraggebers erteilt.
+  **Die Bestätigung dieses Eintrags durch den Auftraggeber ist angefragt und steht aus**
   (offener Entscheid D-906-6 in [ADR-906](adr/906-work-management.md) Abschnitt 14); lehnt er ihn ab, wird der
   Eintrag entfernt.
 - **Wortlaut:** Auszug aus dem Auftrag (englisch, in der Reihenfolge des Auftrags; jede Auslassung ist mit „[…]“
   gekennzeichnet, siehe [Kürzungen](#d-kuerzungen)): „[…] New features ship behind feature switches in the versioned
   config files: on in develop, off in staging and production (skill `entwicklungs-und-freigabeworkflow`). […]
   Anyone who knows Jira must find their way around agent.dfx.swiss at once: the same
-  concepts, the same places, the same flows, with an agent that can execute any ticket as the extra. It must also
+  concepts, the same places, the same flows, with an agent that can execute any ticket as the extra.
+  It must also
   look good: a clean, modern, consistent design that fits the existing design system of the web client, works in
   light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1. Status board with drag and drop.
   A board whose columns are the workflow statuses of the topic […]; drag and drop between columns changes the status
   (only allowed transitions), reorder within a column (rank), swimlanes (by assignee, epic, priority or none), WIP
-  limits per column, quick filters, keyboard support. The existing situation board stays available as its own view.
-  2. Custom statuses and workflows. Per topic (or shared): statuses in three categories (to do, in progress, done,
+  limits per column, quick filters, keyboard support.
+  The existing situation board stays available as its own view.
+  2. Custom statuses and workflows.
+  Per topic (or shared): statuses in three categories (to do, in progress, done,
   shown in their colours), transitions between them, optional transition conditions (e.g. assignee required) and the
-  resolution on done. The three existing statuses become the default workflow; existing tasks migrate without loss.
+  resolution on done.
+  The three existing statuses become the default workflow; existing tasks migrate without loss.
   The agent's own state stays separate from the workflow status and both are visible. 3. Issue types and hierarchy.
   Types Epic, Story, Task, Bug, Sub-task (types configurable per topic, with icons). […] Human-readable keys per
   topic (e.g. `KEY-123`) shown everywhere and usable in search, links and chat. 4. Backlog and sprints. […] story
-  points (estimate field), a Scrum and a Kanban mode per board. 5. Timeline. A roadmap view of epics and tasks over
+  points (estimate field), a Scrum and a Kanban mode per board. 5. Timeline.
+  A roadmap view of epics and tasks over
   time (start and due date, both new standard fields), dependencies from the `blocks` links drawn as arrows […]
   6. Everything else a Jira user expects: a query language like JQL with autocomplete […]; reports […]; dashboards
   with gadgets […]; automation rules without code […], with an audit of each run; watchers and notifications for
@@ -2564,18 +3083,24 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   copy Atlassian's brand: no name "Jira", no Atlassian logo, icons or the Atlassian Sans font, no copied artwork.
   […] Existing tasks, views and imports keep working; no data is deleted. […]“
 - **Bezug:** ergänzt [E-41](#e-41) (Tasks erfassen wie Tickets in Jira) und dessen Auslegung [A22](#a-22): der Status
-  eines Tasks bleibt todo, inProgress oder completed als Kategorie, darunter kommen eigene Status. Berührt
+  eines Tasks bleibt todo, inProgress oder completed als Kategorie, darunter kommen eigene Status.
+  Berührt
   [§2 Punkt 6](#k-2-b6) („Eine separate Projektebene existiert nicht“) und [§12 Punkt 1](#k-12-b1) („Keine
-  Projektebene“): Der Auftrag verlangt eine Seitenleiste „with the topic (project) and its views“. Ob ein Thema in
-  Navigation und Wortlaut als Projekt gezeigt wird, ist der offene Entscheid D-906-1. Entscheidet der Auftraggeber
+  Projektebene“): Der Auftrag verlangt eine Seitenleiste „with the topic (project) and its views“.
+  Ob ein Thema in
+  Navigation und Wortlaut als Projekt gezeigt wird, ist der offene Entscheid D-906-1.
+  Entscheidet der Auftraggeber
   dafür, ersetzt diese Regel die beiden Aussagen für Navigation und Wortlaut, und dieser Absatz nennt sie dann als
   ersetzt; Teil A bleibt Wortlaut ([Teil D](#teil-d--pflege) Nr. 4), und eine Ebene zwischen Workgroup und Task
-  entsteht in keinem Fall. Bis dahin gelten beide Aussagen unverändert. Gilt unter [E-58](#e-58) (der Hub rechnet),
+  entsteht in keinem Fall.
+  Bis dahin gelten beide Aussagen unverändert.
+  Gilt unter [E-58](#e-58) (der Hub rechnet),
   [E-61](#e-61) (jede Ansicht an einem Ort), [E-66](#e-66) (der Hub löscht nicht), [E-67](#e-67) (nichts doppelt)
   und [E-70](#e-70) (ruhige Seiten): auch ein Board, ein Backlog und eine Zeitachse sind ruhige Seiten.
 - **Umsetzung:** offen – [ADR-906](adr/906-work-management.md) legt die Entscheide und die Grenzen der Pakete
   WM-01 … WM-26 fest ([work-management-work-packages.md](work-management-work-packages.md)); jedes Paket schreibt
-  seine Spezifikation selbst. Offene Entscheide D-906-1 … D-906-11 in Abschnitt 14 von ADR-906; Stand unter
+  seine Spezifikation selbst.
+  Offene Entscheide D-906-1 … D-906-11 in Abschnitt 14 von ADR-906; Stand unter
   [Offene Abweichungen](#d-offen).
 
 <a id="e-78"></a>
@@ -2584,69 +3109,117 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-11
 - **Regel:** Ein Runner-Gerät der Plattform ist ein Ausführungsgerät: Es bietet Rechenkapazität an und lässt darauf
-  die Lima-VMs laufen, die agent.dfx.swiss vorgibt. Nichts anderes. Im Einzelnen:
-  1. **Identisch und austauschbar.** Alle Runner-Geräte sind gleich und untereinander zu 100 % austauschbar. Sie
-     tragen dieselbe Installation; ein spezifisches Gerät gibt es nicht. Nur die Menge der Rechenkapazität darf sich
+  die Lima-VMs laufen, die agent.dfx.swiss vorgibt.
+  Nichts anderes.
+  Im Einzelnen:
+  1. **Identisch und austauschbar.**
+     Alle Runner-Geräte sind gleich und untereinander zu 100 % austauschbar.
+     Sie
+     tragen dieselbe Installation; ein spezifisches Gerät gibt es nicht.
+     Nur die Menge der Rechenkapazität darf sich
      unterscheiden.
-  2. **Eine Software, sonst nichts.** Auf jedem Gerät läuft dieselbe Runner-Software: Sie spricht mit dem Hub, führt
+  2. **Eine Software, sonst nichts.**
+  Auf jedem Gerät läuft dieselbe Runner-Software: Sie spricht mit dem Hub, führt
      dessen Befehle lokal aus, schreibt immer alles in ihre eigene lokale Datenbank, und ein Hintergrundprozess gleicht
-     diese Daten vollständig mit dem Hub ab. So läuft ein begonnener Task möglichst eigenständig weiter, auch wenn der
-     Hub nicht erreichbar ist. Ihre Logik ist auf das absolute Minimum begrenzt, das dafür nötig ist. Daneben liegt
+     diese Daten vollständig mit dem Hub ab.
+     So läuft ein begonnener Task möglichst eigenständig weiter, auch wenn der
+     Hub nicht erreichbar ist.
+     Ihre Logik ist auf das absolute Minimum begrenzt, das dafür nötig ist.
+     Daneben liegt
      auf dem Gerät nichts Abweichendes, Zusätzliches oder Individuelles: kein weiterer Dienst, keine
      gerätespezifische Konfiguration, kein Zugang, Token oder Schlüssel eines Dienstes.
-  3. **Der Hub entscheidet alles.** Wie die Rechenkapazität genutzt wird, was auf ihr läuft, welche Cloud-Abos
+  3. **Der Hub entscheidet alles.**
+  Wie die Rechenkapazität genutzt wird, was auf ihr läuft, welche Cloud-Abos
      verwendet und welche Konten und Dienste verbunden werden, entscheidet immer der Hub, nie das Gerät
-     ([E-76](#e-76)). Auch ohne Verbindung trifft das Gerät keine eigene Entscheidung; es führt nur zu Ende, was der
+     ([E-76](#e-76)).
+     Auch ohne Verbindung trifft das Gerät keine eigene Entscheidung; es führt nur zu Ende, was der
      Hub schon vorgegeben hat.
-  4. **Keine eigene Identität.** Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
+  4. **Keine eigene Identität.**
+  Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
      nicht ebenso hat.
-  5. **Schlüssel nur zentral.** Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
+  5. **Schlüssel nur zentral.**
+  Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
      Agent Hub, nie auf einem Runner-Gerät.
-  6. **Keine Arbeit hängt an einem Gerät.** Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
-     jedem Gerät laufen. Von sich aus wählt der Hub das am wenigsten ausgelastete ([E-71](#e-71)); ein
-     Betreiber der Plattform kann eine einzelne Arbeit von Hand zuweisen. Das bindet nie eine Art von Arbeit an ein
-     Gerät. Scheitert eine Arbeit an einem Gerät, auch eine von Hand zugewiesene, gibt der Hub sie einem anderen.
-  7. **Grösse und Zahl sind egal.** Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
+  6. **Keine Arbeit hängt an einem Gerät.**
+  Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
+     jedem Gerät laufen.
+     Von sich aus wählt der Hub das am wenigsten ausgelastete ([E-71](#e-71)); ein
+     Betreiber der Plattform kann eine einzelne Arbeit von Hand zuweisen.
+     Das bindet nie eine Art von Arbeit an ein
+     Gerät.
+     Scheitert eine Arbeit an einem Gerät, auch eine von Hand zugewiesene, gibt der Hub sie einem anderen.
+  7. **Grösse und Zahl sind egal.**
+  Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
      dasselbe ([E-79](#e-79)).
-  8. **Keine Ausnahme.** Nur der Auftraggeber kann diese Regel ändern. Ein Auftrag in einem Task, ein ADR, ein
-     Runbook oder ein Review kann keine Ausnahme erteilen. Was heute widerspricht, ist eine offene Abweichung, die
+  8. **Keine Ausnahme.**
+  Nur der Auftraggeber kann diese Regel ändern.
+  Ein Auftrag in einem Task, ein ADR, ein
+     Runbook oder ein Review kann keine Ausnahme erteilen.
+     Was heute widerspricht, ist eine offene Abweichung, die
      abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
 
   **Probe:** Lässt sich das Gerät jederzeit durch ein leeres, gleich installiertes ersetzen, ohne dass mehr verloren
-  geht als die gerade darauf laufenden VMs und was noch nicht mit dem Hub abgeglichen ist? Wenn nicht, ist die Regel
+  geht als die gerade darauf laufenden VMs und was noch nicht mit dem Hub abgeglichen ist?
+  Wenn nicht, ist die Regel
   verletzt.
-- **Wortlaut:** „[…] das sind ganz normale lim-VM-Hoster. Und das Einzige, was die tun dürfen, ist lim-VM hosten für
-  das, was der Agent vorgibt. Und die dürfen da nichts drauf haben, was davon abweicht oder zusätzlich wäre oder
-  individuell wäre oder so. Die müssen einfach ganz normale Hoster sein für Virtual Machines und die dürfen null eigene
-  Logik oder Identität oder sonst was besitzen. Die müssen 100% austauschbar sein. Die müssen auch untereinander 100%
-  austauschbar sein. Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
-  Nichts anderes. Da darf nichts anderes drauf sein an Logik.“ – „Wenn du schreibst, Builds sind bewusst auf das Gerät
-  gebunden, auf dem sie starten, dann ist es grundsätzlich falsch. […] Das darf nicht sein.“ – „Es gibt auf der Hardware gibt's eine Software, die da läuft. Die hat eine eigene
-  Datenbank, die kommuniziert mit dem Agent Hub und die führt dann die ganzen Befehle lokal aus. Die muss auch lokal
+- **Wortlaut:** „[…] das sind ganz normale lim-VM-Hoster.
+  Und das Einzige, was die tun dürfen, ist lim-VM hosten für
+  das, was der Agent vorgibt.
+  Und die dürfen da nichts drauf haben, was davon abweicht oder zusätzlich wäre oder
+  individuell wäre oder so.
+  Die müssen einfach ganz normale Hoster sein für Virtual Machines und die dürfen null eigene
+  Logik oder Identität oder sonst was besitzen.
+  Die müssen 100% austauschbar sein.
+  Die müssen auch untereinander 100%
+  austauschbar sein.
+  Und das Einzige, was die machen, ist einfach eine Virtual Machine hochfahren und laufen lassen.
+  Nichts anderes.
+  Da darf nichts anderes drauf sein an Logik.“ – „Wenn du schreibst, Builds sind bewusst auf das Gerät
+  gebunden, auf dem sie starten, dann ist es grundsätzlich falsch. […] Das darf nicht sein.“ – „Es gibt auf der Hardware gibt's eine Software, die da läuft.
+  Die hat eine eigene
+  Datenbank, die kommuniziert mit dem Agent Hub und die führt dann die ganzen Befehle lokal aus.
+  Die muss auch lokal
   funktionieren, wenn Agent nicht verfügbar ist, und die schreibt immer alles in die eigene Datenbank, und es gibt
   einen Background-Prozess, einen Sync-Prozess, der die ganzen Daten mit dem Hub synchronisiert, so dass das möglichst
-  eigenständig autonom funktionieren kann, um den Task auszuführen. Und die ganze Logik ist auf das absolute Minimum
-  zu begrenzen, die halt dafür notwendig ist. Alles, was mit Entscheidungen zu tun hat, mit Logik zu tun hat, das geht
-  alles über Agent. Alles über den Hub. Und sowas wie ein spezifisches Gerät oder so, das darf es nicht geben. Die
-  Geräte müssen alle identisch und in sich selbst austauschbar sein. Und das Einzige, was die Geräte anbieten, ist halt
-  Rechenkapazität. Und wie die Rechenkapazität genutzt wird, das entscheidet immer Agent. Und welche Cloud-Abos da
+  eigenständig autonom funktionieren kann, um den Task auszuführen.
+  Und die ganze Logik ist auf das absolute Minimum
+  zu begrenzen, die halt dafür notwendig ist.
+  Alles, was mit Entscheidungen zu tun hat, mit Logik zu tun hat, das geht
+  alles über Agent.
+  Alles über den Hub.
+  Und sowas wie ein spezifisches Gerät oder so, das darf es nicht geben.
+  Die
+  Geräte müssen alle identisch und in sich selbst austauschbar sein.
+  Und das Einzige, was die Geräte anbieten, ist halt
+  Rechenkapazität.
+  Und wie die Rechenkapazität genutzt wird, das entscheidet immer Agent.
+  Und welche Cloud-Abos da
   laufen oder welche Entitäten da verbunden werden und was sonst da betrieben werden soll, das entscheidet alles der
-  Agent Hub. Das entscheidet nie das Gerät lokal. Das Gerät lokal ist ein Ausführungsgerät für Hardware.“ –
-  „Alles, was mit Private Keys und mit Schlüsselmanagement zu tun hat, muss immer zentralisiert im Agent liegen. Das
-  muss alles zentralisiert auf dem Agent Hub liegen. Jeder Runner muss 100% austauschbar sein. Darf nicht passieren,
-  dass irgendwas an einem spezifischen Runner hängt. Und es muss egal sein, ob ich einen großen Mac Studio habe oder
-  ob ich 10 kleine Mac Minis habe.“ – „Also Agent soll einfach die VM nehmen, die am wenigsten ausgelastet ist. Und
+  Agent Hub.
+  Das entscheidet nie das Gerät lokal.
+  Das Gerät lokal ist ein Ausführungsgerät für Hardware.“ –
+  „Alles, was mit Private Keys und mit Schlüsselmanagement zu tun hat, muss immer zentralisiert im Agent liegen.
+  Das
+  muss alles zentralisiert auf dem Agent Hub liegen.
+  Jeder Runner muss 100% austauschbar sein.
+  Darf nicht passieren,
+  dass irgendwas an einem spezifischen Runner hängt.
+  Und es muss egal sein, ob ich einen großen Mac Studio habe oder
+  ob ich 10 kleine Mac Minis habe.“ – „Also Agent soll einfach die VM nehmen, die am wenigsten ausgelastet ist.
+  Und
   natürlich musst du auch sowas haben, wie dass du Agent halt manuell irgendwas zuweist.“
 - **Bezug:** schärft [E-62](#e-62) (nur Hardware) und [E-76](#e-76) (entscheidet nichts) und ergänzt [E-50](#e-50).
   **Hebt auf:** die Entscheide D-3 und D-4 vom 2026-11-27, soweit sie den CI-Dienst und seinen Schlüssel auf die
   Runner-Geräte legen ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)); die Ausnahme für das
   Registry-Token des CI-Controllers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6,
-  [ADR-865](adr/865-container-images-of-branch-heads.md) §5); und die Bindung eines Image-Builds an ein Gerät. Was
+  [ADR-865](adr/865-container-images-of-branch-heads.md) §5); und die Bindung eines Image-Builds an ein Gerät.
+  Was
   „Agent Hub“ heisst, womit sich ein Gerät anmeldet und für welche Geräte die Regel gilt, legt bis zu seinem
   Entscheid die Auslegung [A25](#a-25) fest.
 - **Umsetzung:** offen – verbindlich für jede Änderung ab sofort (`AGENTS.md`, `CONTRIBUTING.md`, `REVIEW.md`); die
   Prüfung `tests/platform/test_runner_only_hosts_vms.py` hält die Regeltexte, die Dienste eines Geräts und die Liste
-  der offenen Abweichungen fest. Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
+  der offenen Abweichungen fest.
+  Was heute noch widerspricht, steht unter [Offene Abweichungen](#d-offen).
 
 <a id="e-79"></a>
 
@@ -2655,30 +3228,53 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Datum:** 2026-12-11
 - **Regel:**
   1. **Frei wählbar sind genau zwei Dinge:** die Anzahl CPU-Kerne und der RAM, immer vollständig selbst und für jede
-     VM. Der Kunde bekommt eine VM mit genau diesen Werten. Das gilt auch für die VM einer Session; eine einheitliche
-     Grösse gibt es nicht. Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
-  2. **Obergrenze.** Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt. Wer mehr
+     VM.
+     Der Kunde bekommt eine VM mit genau diesen Werten.
+     Das gilt auch für die VM einer Session; eine einheitliche
+     Grösse gibt es nicht.
+     Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
+  2. **Obergrenze.**
+  Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
+  Wer mehr
      Rechenleistung braucht, nimmt mehrere VMs.
-  3. **Mindesthardware.** Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
+  3. **Mindesthardware.**
+  Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
      jedes Gerät.
-  4. **Hardware nicht wählbar.** Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
-     der Kunde nicht. Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
+  4. **Hardware nicht wählbar.**
+  Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
+     der Kunde nicht.
+     Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
      alles identisch.
-  5. **Preis je Kern nach Generation.** Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
-- **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen. Wir dürfen keine
-  VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen. Das ist das Minimum, was wir an Hardware
-  verlangen, um mitmachen zu können. Und das ist gleichzeitig auch das Maximum, was wir dem Kunden anbieten, was in
-  einer einzelnen VM laufen kann. Wenn er mehr Rechenpower braucht, kann er auch mehrere VMs nehmen. Dann kann es sein,
-  dass wir 2 VMs auf einem großen Mac Studio laufen lassen oder dass er 2 Mac Minis bekommt. Und das muss für den
-  Kunden alles identisch sein. Er bestellt einfach CPU und RAM. Wenn er einen modernen Mac Mini bekommt mit M6, dann
-  kostet ein CPU-Core mehr, wie wenn er einen älteren bekommt. Aber grundsätzlich kann er das nicht auswählen. Er kann
-  nur die Anzahl Kerne auswählen und den RAM auswählen. Und er kann das immer vollständig selbst auswählen. […] Und er
-  bekommt eine Virtual Machine genau mit den Anforderungen. Und wenn man zum Beispiel eine CI laufen lassen muss, dann
-  sagt der CI-Lauf, ich brauche eine Virtual Machine mit so viel CPU und so viel RAM und dann bekommt er genau das. Es
+  5. **Preis je Kern nach Generation.**
+  Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
+- **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen.
+  Wir dürfen keine
+  VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen.
+  Das ist das Minimum, was wir an Hardware
+  verlangen, um mitmachen zu können.
+  Und das ist gleichzeitig auch das Maximum, was wir dem Kunden anbieten, was in
+  einer einzelnen VM laufen kann.
+  Wenn er mehr Rechenpower braucht, kann er auch mehrere VMs nehmen.
+  Dann kann es sein,
+  dass wir 2 VMs auf einem großen Mac Studio laufen lassen oder dass er 2 Mac Minis bekommt.
+  Und das muss für den
+  Kunden alles identisch sein.
+  Er bestellt einfach CPU und RAM.
+  Wenn er einen modernen Mac Mini bekommt mit M6, dann
+  kostet ein CPU-Core mehr, wie wenn er einen älteren bekommt.
+  Aber grundsätzlich kann er das nicht auswählen.
+  Er kann
+  nur die Anzahl Kerne auswählen und den RAM auswählen.
+  Und er kann das immer vollständig selbst auswählen. […] Und er
+  bekommt eine Virtual Machine genau mit den Anforderungen.
+  Und wenn man zum Beispiel eine CI laufen lassen muss, dann
+  sagt der CI-Lauf, ich brauche eine Virtual Machine mit so viel CPU und so viel RAM und dann bekommt er genau das.
+  Es
   kann sein, dass er mal einen M6 bekommt, es kann sein, dass er mal einen M5 bekommt oder einen M3, 4 kann auch sein.
   Das ist alles möglich, das kann er nicht auswählen.“ – „alle Sitzungs-VMs gleich gross muss vollständig entfernt
   werden“
-- **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte). **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
+- **Bezug:** folgt aus [E-78](#e-78) (austauschbare Geräte).
+  **Ändert** [Idee 38](#k-idee-38): Ein Kunde wählt keine
   Hardware; das Zuweisen einer einzelnen Arbeit von Hand bleibt den Betreibern der Plattform ([E-78](#e-78) Punkt 6).
   Ergänzt [E-15](#e-15) (Preise) und [Idee 46](#k-idee-46).
   Was „passt“ und was das Minimum meint: Auslegung [A25](#a-25).
@@ -2690,42 +3286,57 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 - **Datum:** 2026-12-11
 - **Regel:**
-  1. **Kein Text ausser A38-Form.** Der Hub lässt keinen Kommentar und keinen Pull-Request-Text zu, der nicht dem
-     vorgeschriebenen A38-Format entspricht ([docs/a38.md](../a38.md), [docs/a38-guard.md](../a38-guard.md)). Ein
+  1. **Kein Text ausser A38-Form.**
+     Der Hub lässt keinen Kommentar und keinen Pull-Request-Text zu, der nicht dem
+     vorgeschriebenen A38-Format entspricht ([docs/a38.md](../a38.md), [docs/a38-guard.md](../a38-guard.md)).
+     Ein
      Review-Datensatz (Marker `A38-REVIEW:v1` oder `a38_review: true`) wird nur gepostet, wenn der Parser des Guards
      ihn zählen würde; ein Text, dessen Zeile mit einem Review-Titel beginnt (`First review with …`, `Second review
      with …`, `Erster Review mit …`, `Zweiter Review mit …`: die Titel, die der Guard liest), ohne Maschinenblock nie,
      mit dem Grund des Guards; ein lokaler CI-Bericht (Marker `DFX-LOCAL-CI:v1`) nur, wenn die Berichtsprüfung des
      Guards ihn als Bericht des Autors annähme, auch in seiner Reihenfolge zum mängelfreien Review 1 des Heads; ein
      Pull-Request-Text und sein Titel tragen keinen A38-Marker und keinen Review-Titel; jeder andere Kommentar auch
-     nicht. Ein Marker zählt in einem Kommentar wie beim Guard auch innerhalb von Code: kein Bericht und kein
-     Review-Datensatz gelangt in einem Code-Block an der Prüfung vorbei. Die Prüfung ist der Code des Guards selbst,
+     nicht.
+     Ein Marker zählt in einem Kommentar wie beim Guard auch innerhalb von Code: kein Bericht und kein
+     Review-Datensatz gelangt in einem Code-Block an der Prüfung vorbei.
+     Die Prüfung ist der Code des Guards selbst,
      keine zweite Fassung der Regeln.
-     **Das echte Modell.** Jeder Review-Datensatz nennt in Titel und Lane-Feldern das Modell, mit dem seine
+     **Das echte Modell.**
+     Jeder Review-Datensatz nennt in Titel und Lane-Feldern das Modell, mit dem seine
      Review-Session tatsächlich lief: `Provider` (zum Beispiel `Anthropic`), `Model` (die Bezeichnung des
      Modellkatalogs, zum Beispiel `Claude Opus 5.5`) und `Model number` (die Modell-ID, zum Beispiel
-     `claude-opus-5-5`), nie eine Session-ID. Die Plattform prüft das gegen das Modell, das der Hub für eine
-     Subagent-Session der Aufgabe festhält, und lehnt jeden anderen Wert ab. Das ist die einzige Ausnahme von
+     `claude-opus-5-5`), nie eine Session-ID.
+     Die Plattform prüft das gegen das Modell, das der Hub für eine
+     Subagent-Session der Aufgabe festhält, und lehnt jeden anderen Wert ab.
+     Das ist die einzige Ausnahme von
      [ADR-657](adr/657-no-vendor-or-model-names-in-github-texts.md): nur diese drei geprüften Texte, nur in Titel,
      Lane-Zeilen und Maschinenblock des Datensatzes.
-  2. **Unabhängig von der Übernahme.** Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
+  2. **Unabhängig von der Übernahme.**
+  Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
      `.github/a38.json`) oder nicht.
-  3. **Der ganze Standard, nicht nur die Texte.** Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
+  3. **Der ganze Standard, nicht nur die Texte.**
+  Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
      A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
      zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
-  4. **Fail-closed.** Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
-     Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg. Was sich ohne Manifest des
+  4. **Fail-closed.**
+  Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
+     Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
+     Was sich ohne Manifest des
      Repositorys nicht bestimmen lässt, wird nicht durch eine schwächere Fassung ersetzt.
 - **Wortlaut:** „agent hub darf keine comments oder pr beschreibungstexte zulassen die nicht dem vorgeschriebenen a38
-  format entsprechen“ – „ich erwarte dass der DFX Agent auf alle seine arbeiten A38 Qualitätsstandards durchsetzt. Das
+  format entsprechen“ – „ich erwarte dass der DFX Agent auf alle seine arbeiten A38 Qualitätsstandards durchsetzt.
+  Das
   ist eine Entscheidung für das gesamte DFX Workspace auf Agent.“ – Zum Modell und zur Lücke in Code-Blöcken, am selben
   Tag: „Model fields must name the model the review subagent actually ran with, never a session id“, „The hub must
   refuse a review record whose model is a session id or does not match the model the subagent actually ran with“,
   „that gap must be closed in this PR, not left open“.
-- **Geltungsbereich:** die Organisation (der Workspace) DFX auf agent.dfx.swiss. Private Organisationen gehören nicht
-  dazu. Die Formprüfung von Punkt 1 gilt für jeden Text, der sich als A38-Review-Datensatz oder A38-Bericht ausgibt,
+- **Geltungsbereich:** die Organisation (der Workspace) DFX auf agent.dfx.swiss.
+  Private Organisationen gehören nicht
+  dazu.
+  Die Formprüfung von Punkt 1 gilt für jeden Text, der sich als A38-Review-Datensatz oder A38-Bericht ausgibt,
   in jeder Organisation: ein Gerät hält keine eigene Liste von Organisationen ([E-76](#e-76)), und ein solcher Text ist
-  überall nur in A38-Form richtig. Punkt 3 braucht eine Einstellung der Organisation, die der Hub entscheidet und
+  überall nur in A38-Form richtig.
+  Punkt 3 braucht eine Einstellung der Organisation, die der Hub entscheidet und
   mitschickt (offen).
 - **Bezug:** erweitert [ADR-382](adr/382-comment-gate.md) (Kommentar-Gate) und FIX-02 (`a38_review`);
   [ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) (die Plattform als einzige Freigabe-Instanz) ist der
@@ -2740,26 +3351,32 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
-**Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
+**Dies sind Auslegungen, keine Entscheide des Auftraggebers.**
+Sie lösen Widersprüche zwischen Konzept und Regeln und
 offene Fragen nach dem Wortlaut des Konzepts: A1–A7 aus dem Abgleich der vollständigen Fassung vom 2026-11-23 (dem
 Auftraggeber am selben Abend mitgeteilt), A8–A18 aus dem Restplan vom 2026-11-24, A19 aus
-KOR-72 vom 2026-11-26, A20 und A21 aus dem CI-Konzept vom 2026-11-25/26. Sie gelten für alle Arbeiten, bis er
+KOR-72 vom 2026-11-26, A20 und A21 aus dem CI-Konzept vom 2026-11-25/26.
+Sie gelten für alle Arbeiten, bis er
 anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Aussage gilt, [E-01](#e-01)).
 
 <a id="a-1"></a>
 - **A1 – Hilfs-KIs:** Subagenten dürfen dasselbe wie ihr Hauptagent ([E-11](#e-11) ist jünger als
-  [Idee 26](#k-idee-26) und [Idee 31](#k-idee-31)). Rechteprofile und Rollen ([Idee 42](#k-idee-42)) kommen als
-  freiwillig einstellbare Einschränkung, nicht als Voreinstellung. Umgesetzt mit
+  [Idee 26](#k-idee-26) und [Idee 31](#k-idee-31)).
+  Rechteprofile und Rollen ([Idee 42](#k-idee-42)) kommen als
+  freiwillig einstellbare Einschränkung, nicht als Voreinstellung.
+  Umgesetzt mit
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (KOR-51).
 <a id="a-2"></a>
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
-  ([Idee 41](#k-idee-41)). Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
+  ([Idee 41](#k-idee-41)).
+  Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
 <a id="a-3"></a>
 - **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-63](#e-63), vorher genau einer nach
   [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
   der Agent kann alles, was der Nutzer kann ([E-04](#e-04)), und hält dazu dessen Identität.
-  Eine eigene Identität mit Rotation ist eine spätere Härtung. Die Plattform-Schnittstelle mit Audit gilt als
+  Eine eigene Identität mit Rotation ist eine spätere Härtung.
+  Die Plattform-Schnittstelle mit Audit gilt als
   „kontrollierte Operation“; das Ausführungsverbot betrifft Plattform-Sessions, nicht den Rechner des Nutzers.
   Entschieden durch [E-55](#e-55) (2026-12-04): Koppeln und Ersetzen verlangen für jedes Konto eine frische
   Bestätigung mit einer seiner Anmeldemethoden (Passkey, Passwort oder eigener Schlüssel); die Unterscheidung „Konto
@@ -2772,16 +3389,19 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   mit großzügiger Voreinstellung; das Tageslimit wird durch den Saldo ersetzt ([Idee 47](#k-idee-47)); bei erreichter
   Grenze kommt eine klare Meldung ([E-02](#e-02)).
 <a id="a-6"></a>
-- **A6 – Ausführung:** Die Arbeits-VM bleibt frei ([E-08](#e-08)). Zusätzlich kommen Testläufe in Wegwerf-VMs und
+- **A6 – Ausführung:** Die Arbeits-VM bleibt frei ([E-08](#e-08)).
+  Zusätzlich kommen Testläufe in Wegwerf-VMs und
   Browserwerkzeuge mit Live-Bild als Plattformoperationen ([Idee 27](#k-idee-27), [Idee 28](#k-idee-28)); Ergebnisse,
   Logs und Exit-Codes werden außerhalb der VM gespeichert.
 <a id="a-7"></a>
 - **A7 – Hinweis, kein Entscheid:** Läuft eine Aufgabe auf einem DFX-Gerät, liegt ihr Inhalt dort im Klartext
-  (technisch zwingend, [§5 Punkt 4](#k-5-b4)). Die Support-Freigabe ([Idee 29](#k-idee-29)) ist etwas anderes und
+  (technisch zwingend, [§5 Punkt 4](#k-5-b4)).
+  Die Support-Freigabe ([Idee 29](#k-idee-29)) ist etwas anderes und
   kommt als eigenes Paket.
 <a id="a-8"></a>
 - **A8 – Datensatz je Ausführung:** Befehle in der Arbeits-VM sind keine protokollierten Operationen im Sinne von
-  [§11 Punkt 1](#k-11-b1) ([E-09](#e-09)). Ein Testlauf ist eine eigene Operation mit Datensatz, Ergebnis, Exit-Code
+  [§11 Punkt 1](#k-11-b1) ([E-09](#e-09)).
+  Ein Testlauf ist eine eigene Operation mit Datensatz, Ergebnis, Exit-Code
   und verschlüsseltem Log ([Idee 27](#k-idee-27), [A6](#a-6)).
 <a id="a-9"></a>
 - **A9 – Testläufe:** Jeder Testlauf bekommt eine eigene Wegwerf-VM, auch wenn das langsamer ist
@@ -2793,11 +3413,13 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
-  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“). Entschieden durch
+  Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“).
+  Entschieden durch
   [E-72](#e-72) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
 <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
-  Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt. Das Ausführungsgerät ist Technik, kein
+  Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt.
+  Das Ausführungsgerät ist Technik, kein
   Support (ergänzt [A7](#a-7), [§5 Punkt 4](#k-5-b4)).
 <a id="a-13"></a>
 - **A13 – Default-Workgroup:** Schreiben ist dort Voreinstellung ([§8 Punkt 3](#k-8-b3) „standardmässig“), keine
@@ -2809,8 +3431,10 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-15"></a>
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
-  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)). Mit welcher GitHub-Identität ein Schritt
-  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)). Entschieden durch [E-72](#e-72): der Agent
+  Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)).
+  Mit welcher GitHub-Identität ein Schritt
+  handelt, regelt seit dem 2026-12-04 [E-64](#e-64) ([§9 Punkt 3](#k-9-b3)).
+  Entschieden durch [E-72](#e-72): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
 <a id="a-16"></a>
@@ -2819,92 +3443,127 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 <a id="a-17"></a>
 - **A17 – Geschützte Branches:** Die Plattform setzt keine Voreinstellung; maßgeblich ist der Branch-Schutz des
   Repositories, und eine Workgroup kann freiwillig eine eigene Liste setzen ([E-11](#e-11),
-  [Idee 42](#k-idee-42)). Überschrieben wird weiterhin nichts ([A2](#a-2) bleibt).
+  [Idee 42](#k-idee-42)).
+  Überschrieben wird weiterhin nichts ([A2](#a-2) bleibt).
 <a id="a-18"></a>
 - **A18 – Blockierter Versuch:** Jede abgelehnte Aktion, die eine Session beantragt oder ein Hook abfängt, wird
-  protokolliert ([§10 Punkt 8](#k-10-b8)). Ablehnungen einzelner Systemaufrufe durch den Kernel sind die zweite
+  protokolliert ([§10 Punkt 8](#k-10-b8)).
+  Ablehnungen einzelner Systemaufrufe durch den Kernel sind die zweite
   Schutzschicht ([§10 Punkt 5](#k-10-b5)) und werden gezählt, nicht einzeln protokolliert.
 <a id="a-19"></a>
 - **A19 – Grundfunktionen sind keine Arbeitsweisen:** Was ein lokaler Baustein nur ablegt, anzeigt oder weckt
   (Ledger und Session-Store, `knock`, Dashboard, alter Hub), geht in Grundfunktionen der Plattform auf, die es ohne
   Wahl schon gibt (Tasks, Sessions, Operationen, Pings, Oberfläche, Lagebild); sie ändern keine Arbeitsweise und
-  werden nicht wählbar ([E-32](#e-32)). Spine, Checklisten und Done-Gates des Werkzeugs werden nicht nachgebaut, ihre
-  Wirkung tragen Operationen, Prüfurteile, Merge-Kriterien und die Treiber der Arbeitsweisen. Umgesetzt mit
+  werden nicht wählbar ([E-32](#e-32)).
+  Spine, Checklisten und Done-Gates des Werkzeugs werden nicht nachgebaut, ihre
+  Wirkung tragen Operationen, Prüfurteile, Merge-Kriterien und die Treiber der Arbeitsweisen.
+  Umgesetzt mit
   [ADR-098](adr/098-working-modes.md).
 <a id="a-20"></a>
 - **A20 – Eine VM je CI-Job:** Jeder selbst gehostete GitHub-Actions-Job ([E-34](#e-34)) läuft in einer frischen VM,
   die danach gelöscht wird – Empfehlung der Recherche vom 2026-11-25 und GitHubs Empfehlung für Einmal-Runner, nicht
-  Wortlaut des Auftraggebers. Diese Auslegung betrifft nur „eine VM je Job“. Läufe, die das Gerät selbst ändern oder
+  Wortlaut des Auftraggebers.
+  Diese Auslegung betrifft nur „eine VM je Job“.
+  Läufe, die das Gerät selbst ändern oder
   prüfen (gerätegebundene Läufe), erfasst sie nicht: Eine VM ohne Freigaben sieht das Gerät nicht, und ein Rückweg aus
   der VM auf das Gerät höbe die Trennung auf
-  ([spec/16-ci-runners.md §1](spec/16-ci-runners.md#1-purpose-and-scope)). Ob sie ausserhalb der Plattform laufen
+  ([spec/16-ci-runners.md §1](spec/16-ci-runners.md#1-purpose-and-scope)).
+  Ob sie ausserhalb der Plattform laufen
   dürfen, ist offen (Entscheid D-1, [offene Abweichungen](#d-offen)).
 <a id="a-21"></a>
 - **A21 – Runner als VM aus dem gemeinsamen Pool:** Ein über die Plattform bezogener Runner ([E-35](#e-35)) ist eine
-  VM, und sie läuft auf denselben Geräten, aus demselben Pool wie die Arbeits-VMs. Die VM folgt aus [A20](#a-20) (eine
+  VM, und sie läuft auf denselben Geräten, aus demselben Pool wie die Arbeits-VMs.
+  Die VM folgt aus [A20](#a-20) (eine
   VM je Job); dass sie auf denselben Geräten läuft, ist entschieden durch [E-36](#e-36) (2026-11-26) und gilt
   seither als Regel, nicht mehr als Auslegung ([Teil D](#teil-d--pflege) Punkt 4); der Anker bleibt für Verweise
   ([spec/16-ci-runners.md §6.6](spec/16-ci-runners.md#66-shared-capacity)).
 <a id="a-22"></a>
-- **A22 – Einzelheiten der erfassten Tasks:** Zu [E-41](#e-41), nicht Wortlaut des Auftraggebers. Zuständig sein kann
-  jedes Mitglied der Organization, auch ein Agenten-Konto ([E-26](#e-26)). Themen sind eine einfache Liste je
-  Organization, beim Erfassen anlegbar. GitHub-Organisation und Repository kommen aus den verbundenen GitHub-Zugängen
-  ([E-29](#e-29)) und sind optional. Die Dringlichkeit hat vier Stufen: niedrig, normal (voreingestellt), hoch,
-  dringend. Ein laufender Agenten-Task steht auf inProgress, ein geschlossener auf completed.
+- **A22 – Einzelheiten der erfassten Tasks:** Zu [E-41](#e-41), nicht Wortlaut des Auftraggebers.
+  Zuständig sein kann
+  jedes Mitglied der Organization, auch ein Agenten-Konto ([E-26](#e-26)).
+  Themen sind eine einfache Liste je
+  Organization, beim Erfassen anlegbar.
+  GitHub-Organisation und Repository kommen aus den verbundenen GitHub-Zugängen
+  ([E-29](#e-29)) und sind optional.
+  Die Dringlichkeit hat vier Stufen: niedrig, normal (voreingestellt), hoch,
+  dringend.
+  Ein laufender Agenten-Task steht auf inProgress, ein geschlossener auf completed.
 <a id="a-23"></a>
-- **A23 – Was „in etwa gleich wie dfx.swiss“ heisst:** Zu [E-42](#e-42), nicht Wortlaut des Auftraggebers. Aufbau und
+- **A23 – Was „in etwa gleich wie dfx.swiss“ heisst:** Zu [E-42](#e-42), nicht Wortlaut des Auftraggebers.
+  Aufbau und
   Erscheinungsbild wie dfx.swiss: Kopfzeile mit Logo und Login oben rechts, Abschnitte, Footer mit den Einträgen von
   dfx.swiss (etwa Impressum, Datenschutz, Haftungsausschluss, Bedingungen, Support, Status, GitHub, Brand Kit), die auf
-  die bestehenden DFX-Seiten verweisen. Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
-  Aussagen über Vorhandenes. Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
+  die bestehenden DFX-Seiten verweisen.
+  Der Inhalt handelt von agent.dfx.swiss, in Deutsch und Englisch, mit nur wahren
+  Aussagen über Vorhandenes.
+  Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
   wie Einladungen und Links in eine Organization bleiben.
 <a id="a-24"></a>
 - **A24 – Produktionslogs über den Hub:** Ausnahme zu [§5 Punkt 2](#k-5-b2) und [§5 Punkt 4](#k-5-b4), nicht
   Wortlaut des Auftraggebers: Entscheid des CEO vom 2026-12-07, dass Sessions der Plattform die Produktionslogs lesen
-  dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)). Der Hub hält dafür den einzigen Lese-Login am
+  dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)).
+  Der Hub hält dafür den einzigen Lese-Login am
   Log-Speicher, führt jede Abfrage selbst aus und reicht das Ergebnis nur im Speicher an die Session weiter; er sieht
-  es also im Klartext, legt aber keine Logzeile ab. Im Klartext behält er nur den Abfragetext (LogQL) und die
-  Metadaten jeder Abfrage. Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
+  es also im Klartext, legt aber keine Logzeile ab.
+  Im Klartext behält er nur den Abfragetext (LogQL) und die
+  Metadaten jeder Abfrage.
+  Gilt nur für Workgroups, die ein Admin der Organization freigegeben hat, und nur für
   Sessions auf einem Anthropic-Zugang ([E-31](#e-31), [E-62](#e-62)).
 
 <a id="a-25"></a>
 - **A25 – Reichweite der Regel über Runner-Geräte:** Zu [E-78](#e-78), nicht Wortlaut des Auftraggebers und ihm
   vorgelegt. (1) „Agent Hub“ heisst die zentrale Seite der Plattform: die Hub-Anwendung und der zentrale
-  Ausführungsdienst von [E-62](#e-62). Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
+  Ausführungsdienst von [E-62](#e-62).
+  Schlüssel, mit denen man Inhalte lesen kann, liegen beim Ausführungsdienst;
   die Hub-Anwendung bleibt blind ([§5 Punkt 2](#k-5-b2)), bis der Auftraggeber anders entscheidet. (2) Ein Gerät
-  braucht einen Schlüssel, um sich beim Hub anzumelden. Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
-  dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann. Dass der
-  heutige Geräteschlüssel auch Schlüssel von Inhalten empfängt, ist eine offene Abweichung. Schlüssel, die in
+  braucht einen Schlüssel, um sich beim Hub anzumelden.
+  Er verletzt E-78 Punkt 4 und 5 nicht, solange er nur zeigt,
+  dass es ein Gerät der Plattform ist, nichts öffnet und jederzeit ohne Verlust neu ausgestellt werden kann.
+  Dass der
+  heutige Geräteschlüssel auch Schlüssel von Inhalten empfängt, ist eine offene Abweichung.
+  Schlüssel, die in
   einer VM entstehen und mit ihr enden, sind keine Schlüssel des Geräts. (3) E-78 gilt für
-  die Geräte der Plattform. Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
+  die Geräte der Plattform.
+  Für eigene Geräte einer Organisation bleiben bis zum Entscheid D-538-1 nur ihre Zuordnung
   zur Organisation und die Funktionen der Zeile „E-62 Geräte einer Organisation“ in Teil D erlaubt; alles Übrige gilt
   auch dort. (4) Der Grundbetrieb eines Rechners gehört nicht zum Verbotenen, solange er auf allen Geräten derselbe
   ist: Betriebssystem, Fernzugang (auch der des
-  Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber. Er führt keine Arbeit der Plattform aus und
-  öffnet keinen Zugang einer Person, Organisation oder eines angebundenen Dienstes. Neues kommt darunter nicht dazu.
+  Release-Befehls, bis ein Gerät sein Release selbst holt) und Überwachung durch den Betreiber.
+  Er führt keine Arbeit der Plattform aus und
+  öffnet keinen Zugang einer Person, Organisation oder eines angebundenen Dienstes.
+  Neues kommt darunter nicht dazu.
   (5) Zu [E-79](#e-79): Das Minimum meint Kerne und RAM eines M6 Mac Mini mit 32 GB; ältere Chips sind möglich, wenn
-  das Gerät beides hat. Was auf ihn „passt“, rechnet den RAM ab, den sein Betriebssystem und die VM selbst neben dem
+  das Gerät beides hat.
+  Was auf ihn „passt“, rechnet den RAM ab, den sein Betriebssystem und die VM selbst neben dem
   RAM des Kunden brauchen.
 
 ## Teil D – Pflege
 
-1. **Zuerst hier.** Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
+1. **Zuerst hier.**
+   Jede neue Vorgabe des Auftraggebers kommt am selben Tag zuerst in diese Datei: neue Kennung
    (nächste freie Nummer `E-NN`, nie wiederverwendet), Datum (und Uhrzeit, wenn bekannt), die Regel in einem klaren
    Satz, der Wortlaut (gekürzt nur um interne Namen, Adressen, Konten oder Personen; jede Kürzung als „[…]“
    kenntlich), Bezug (welche Idee oder welchen Absatz sie ersetzt oder ergänzt, mit Anker) und Umsetzung (Paket, ADR;
    „offen“, solange nicht gebaut).
 2. **Dann Spezifikation und Code.** [spec/01-requirements.md](spec/01-requirements.md) bekommt eine Zeile im Block
    R-E; neue ADRs und Entscheidungsnotizen verweisen mit einem Link auf den Anker (`KONZEPT.md#e-NN`), nicht mit
-   einer bloßen Abschnittsnummer. Ändert eine Regel
+   einer bloßen Abschnittsnummer.
+   Ändert eine Regel
    eine frühere, wird die frühere nicht gelöscht, sondern unter „Bezug“ der neuen genannt; nur wenn der
-   Auftraggeber es ausdrücklich verlangt, wird sie ganz entfernt. Ihre Nummer bleibt vergeben.
-3. **Kein Widerspruch.** Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen. Eine bekannte,
+   Auftraggeber es ausdrücklich verlangt, wird sie ganz entfernt.
+   Ihre Nummer bleibt vergeben.
+3. **Kein Widerspruch.**
+Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen.
+Eine bekannte,
    noch nicht umgesetzte Abweichung steht in der Liste unten als „offen“, mit dem Paket, das sie schließt; ist sie
    geschlossen, wird die Zeile entfernt und die Regel auf „gebaut“ gesetzt.
-4. **Teil A bleibt Wortlaut.** Das Konzept wird nicht umgeschrieben; Änderungen kommen als Regel in Teil B.
+4. **Teil A bleibt Wortlaut.**
+Das Konzept wird nicht umgeschrieben; Änderungen kommen als Regel in Teil B.
    Auslegungen (Teil C) entfallen, sobald der Auftraggeber entscheidet – sein Entscheid wird eine Regel in Teil B.
-5. **Nichts Internes.** Das Repository ist öffentlich: keine Gerätenamen, Adressen, Konten, Personen oder lokalen
-   Pfade. Den Arbeitsablauf der Entwicklung (wer mergt, welche Geräte, Zeitpläne) enthält diese Datei nicht.
+5. **Nichts Internes.**
+Das Repository ist öffentlich: keine Gerätenamen, Adressen, Konten, Personen oder lokalen
+   Pfade.
+   Den Arbeitsablauf der Entwicklung (wer mergt, welche Geräte, Zeitpläne) enthält diese Datei nicht.
 6. **Geprüft** durch `tests/platform/test_konzept.py` (Kennungen eindeutig und datiert, jeder Link aus
    `spec/01-requirements.md` und den ADRs auf diese Datei trifft einen Anker, jede Anforderungszeile verweist auf
    einen Anker, die Abschnittsnummern der ADRs 001–056 lassen sich über die Zuordnung in Teil A auflösen, neue ADRs
@@ -2915,7 +3574,8 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
 
 ### Kürzungen
 
-- [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt. Gemeint ist:
+- [§3 Punkt 8](#k-3-b8): Die beiden Servernamen der initialen Serverzuordnung sind durch „[…]“ ersetzt.
+  Gemeint ist:
   ein DFX-Server betreibt den Hub (`agent-core`), ein anderer die DFX-Cloud-Sessions (in der Spezifikation „hub
   device“ und „runner device“).
 - [§7 Punkt 3](#k-7-b3) und [§14 Punkt 3](#k-14-b3): Name und Link des privaten Server-Repositorys von DFX sind durch
@@ -2926,11 +3586,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   der Entscheide von [E-55](#e-55) die Namen von Repositories anderer Produkte.
 - Die Zitate von [E-70](#e-70), [E-71](#e-71) und [E-73](#e-73) sind Auszüge aus längeren gesprochenen Anweisungen; jede Auslassung
   ist mit „[…]“ gekennzeichnet.
-- Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss. Jede Auslassung
+- Die Zitate von [E-78](#e-78) und [E-79](#e-79) sind Auszüge aus gesprochenen Anweisungen; „lim-VM“ steht für „Lima-VM“, „Agent“ für agent.dfx.swiss.
+  Jede Auslassung
   ist mit „[…]“ gekennzeichnet; ausgelassen sind unter anderem die Namen der Geräte.
 - Das Zitat von [E-77](#e-77) ist ein Auszug aus einem längeren schriftlichen Auftrag in englischer Sprache; jede
-  Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags. Nicht wiedergegeben ist
-  die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen). Ausgelassen sind, Teil für Teil:
+  Auslassung ist mit „[…]“ gekennzeichnet, und das Zitat folgt der Reihenfolge des Auftrags.
+  Nicht wiedergegeben ist
+  die Auszeichnung des Auftrags (Überschriften, Fettdruck, Aufzählungszeichen).
+  Ausgelassen sind, Teil für Teil:
   der Titel und der Teil über die Rolle des beauftragten Agenten ganz; vom Teil „Repository and rules“ alles ausser
   dem Satz zu den Schaltern (ausgelassen sind
   Repository und Basis-Branch, die zu lesenden Dokumente und Anleitungen, die Aufzählung der Regeln des
@@ -2951,45 +3614,183 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   „Working rules for every package“ ganz; vom Teil „Acceptance“ alles ausser dem letzten Satz (ausgelassen sind der
   erste Punkt – alle sechs Punkte umgesetzt, getestet, dokumentiert, in Web, CLI und API erreichbar und durch beide
   Reviews – und der zweite – die Abläufe, die ein Jira-Nutzer ohne Erklärung kann, mit ihrem Nachweis durch
-  End-to-End-Tests und Screenshots); der Teil „Report“ ganz. Keine Auslassung verbirgt einen Namen, eine Adresse, ein Konto
+  End-to-End-Tests und Screenshots); der Teil „Report“ ganz.
+  Keine Auslassung verbirgt einen Namen, eine Adresse, ein Konto
   oder eine Person: Was hier als ausgelassen genannt ist, fehlt, weil das Zitat ein Auszug ist.
 
 <a id="d-offen"></a>
 
 ### Offene Abweichungen
 
-Stand 2026-12-11. Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
+Stand 2026-12-11.
+Was hier steht, widerspricht dem gebauten Stand noch und wird vom genannten Paket geschlossen, oder
 ist eine erfasste Ausnahme mit ihrem Grund.
 
-| Regel / Stelle | Gebauter Stand heute | Schließt |
-|---|---|---|
-| [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
-| [E-69](#e-69) Token im Gespräch | Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log | Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt |
-| [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
-| [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
-| [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |
-| [E-50](#e-50) Release der Plattform-Geräte ([ADR-618](adr/618-platform-release-in-minutes.md)) | Der Release-Befehl des Betreibers erreicht jedes Plattform-Gerät über SSH als Administrator mit `sudo` ohne Passwort. Dieser Zugang (Schlüssel, sudoers-Regel) wird einmal je Gerät bei der Installation eingerichtet ([runbooks/runner-installation.md](runbooks/runner-installation.md) §3 Schritt 5); der Schlüssel, die Geräteliste und die Einstellungen des Release liegen beim Release-Befehl auf dem Arbeitsplatz des Betreibers, nicht auf agent.dfx.swiss. Ein Release selbst braucht keinen Handgriff auf einem Gerät | Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): das Gerät holt sein Release selbst; Paket noch nicht vergeben |
-| [A13](#a-13) Default-Workgroup | Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen | KOR-55 |
-| [E-32](#e-32) Arbeitsweisen | Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6)) | Pakete nach [ADR-098](adr/098-working-modes.md) §9 |
-| [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator | Eine Person schaltet eine Arbeitsweise im Web ein. Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3). Der gehostete Orchestrator darf aber nur seine lesenden Nachschlage-Operationen ausführen, nicht `task.mode` ([ADR-320](adr/320-hosted-orchestrator.md) §3, [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md)) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt). Auflistung, Ausschalten und Weitergeben sind freigegeben. Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web. Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene. Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten. (B) Die Ausnahme bleibt dauerhaft. Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49) | Entscheid des Owners offen |
-| [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät | teils – Plattform-Geräte: jeder `CK`, den irgendein Plattform-Gerät hält, wird für den Plattform-Schlüssel eingepackt, und jedes zertifizierte Plattform-Gerät öffnet ihn sofort ([ADR-470](adr/470-platform-key.md), [spec/04-crypto.md](spec/04-crypto.md) §4.15). Offen: `CK` einer Person, den noch kein Plattform-Gerät hält, packt erst der Browser bzw. das Agent-Werkzeug der Person ein (ADR-470 §6 b); Geräte einer Organisation bekommen `CK` weiter nur über einen Halter (W2) | ADR-470 Schritt b |
-| [E-50](#e-50) ohne Zustimmung keine Zugangsdaten | teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md)); Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener. Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person) | ADR-470 Schritt b |
-| [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts | Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md); der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`, `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2). Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien. Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md)) | ADR-470 Schritt c |
-| [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten | Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1). Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie | Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket |
-| [E-50](#e-50) Token der lokalen CLI-Brücke | Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff. Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE` | Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket |
-| [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten | Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md), `src/agent_runner/credentials/identities.py` `_author_key`). Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung | Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben |
-| [E-55](#e-55) Ein Kontomodell | Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an; ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10) | AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16) |
-| [E-57](#e-57) Inhaltsfreie Nachrichten nach aussen und der Telegram-Kanal | E-57 nennt die Tages-E-Mail des Business-Agenten die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5). Der Telegram-Kanal des gehosteten Orchestrators ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „What this amends“) spiegelt jeden Text des Orchestrators in die Telegram-Chats der Konten, die seine Person ausdrücklich verknüpft hat, und macht deren Texte zu Prompts; Telegram sieht diese Texte. ADR-706 ändert E-57 nicht und nennt die Frage offen: ob das eine zweite Ausnahme neben E-57 ist, entscheidet der Auftraggeber (die Vorgabe selbst: [E-69](#e-69)) | Entscheid des Auftraggebers zu E-57 und ADR-706 |
-| [E-58](#e-58) Berechnungen im Client | Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md)); Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e) | Die Pull Requests je Bereich in frontend-logic-inventory.md |
-| [E-62](#e-62) Ein Runner ist nur Hardware | Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-, Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf; der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll; auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`, dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm | [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a) |
-| [E-62](#e-62) Geräte einer Organisation | Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen, und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6) | Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket |
-| [E-62](#e-62) Registry-Token des CI-Controllers | Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet). Gebaut ist: Der CI-Controller `agent-ci` auf einem Pool-Gerät hält je Registry ein Token, das an der Registry auf die Image-Repositories seiner Build-Regeln beschränkt ist (nur Lesen und Schreiben), in einer Datei seines eigenen Kontos (0600), und veröffentlicht damit die Images der Köpfe konfigurierter Zweige (`develop`, `staging`, nie Produktion), die seine CI-VMs bauen. Das Token gelangt in keine VM, das Konto des Runners kann es nicht lesen, und keine Pull-Request-Prüfung bekommt es ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6, „Registry token of the CI controller“) | Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6 |
-| [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators | Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen; seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht, seit [ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md) auch eines Bildes oder einer Datei; seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert, und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes. Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“. Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme. Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern | Entscheid des Auftraggebers offen (A oder B). [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt. P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten. Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung |
-| [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7) | **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst; Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`; versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel; der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt; Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`, `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`; neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`); der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports); Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`; `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind; künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung, ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs; ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung, im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien). **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember; mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht), die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller, sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte | (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout |
-| [E-70](#e-70) Ruhige Seiten | Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut. Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen. Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5); die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln. Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer. Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen | Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md)) |
-| [E-71](#e-71) Eine Auslastung je Gerät | Die Regel ist umgesetzt. Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session. Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md) | Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2) |
-| [E-76](#e-76) Ein Gerät entscheidet nichts | Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse; das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md)) | Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md)) |
-| [E-77](#e-77) Arbeitsmanagement wie in Jira | Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)). Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus. Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts | Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist |
-| [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster | Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben; scheitert der Start einer Arbeits-VM oder einer Kind-Session, gibt der Hub sie keinem anderen Gerät (der Fehlstart zählt aber für das Gerät); scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann); ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25)); ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät; ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts) | CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben; Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md) |
-| [E-79](#e-79) CPU-Kerne und RAM | Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`). Die VM einer Session hat eine feste Grösse je Gerät (`VM_CPUS`, `VM_MEMORY_MIB`). Kein Gerät wird auf die Mindesthardware geprüft; der Preis hängt nicht von der Chip-Generation ab | Paket noch nicht vergeben |
-| Ideen 27–47, §16 | Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16 | dort genannt |
+- Regel / Stelle: [E-11](#e-11) übrige Freigaben
+  - Gebauter Stand heute: Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25);
+    welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber
+  - Schließt: Entscheid des Auftraggebers, KOR-47
+- Regel / Stelle: [E-69](#e-69) Token im Gespräch
+  - Gebauter Stand heute: Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log
+  - Schließt: Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt
+- Regel / Stelle: [E-34](#e-34), [A20](#a-20) CI-Runner
+  - Gebauter Stand heute: Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss
+  - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions))
+- Regel / Stelle: [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21))
+  - Gebauter Stand heute: Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM
+  - Schließt: Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity))
+- Regel / Stelle: [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe
+  - Gebauter Stand heute: Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht.
+    Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm
+  - Schließt: Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben
+- Regel / Stelle: [E-50](#e-50) Release der Plattform-Geräte ([ADR-618](adr/618-platform-release-in-minutes.md))
+  - Gebauter Stand heute: Der Release-Befehl des Betreibers erreicht jedes Plattform-Gerät über SSH als Administrator mit `sudo` ohne Passwort.
+    Dieser Zugang (Schlüssel, sudoers-Regel) wird einmal je Gerät bei der Installation eingerichtet ([runbooks/runner-installation.md](runbooks/runner-installation.md) §3 Schritt 5); der Schlüssel, die Geräteliste und die Einstellungen des Release liegen beim Release-Befehl auf dem Arbeitsplatz des Betreibers, nicht auf agent.dfx.swiss.
+    Ein Release selbst braucht keinen Handgriff auf einem Gerät
+  - Schließt: Signiertes Pull-Deployment nach D-1 (c) ([spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): das Gerät holt sein Release selbst; Paket noch nicht vergeben
+- Regel / Stelle: [A13](#a-13) Default-Workgroup
+  - Gebauter Stand heute: Das Schreibrecht in der Default-Workgroup lässt sich nicht herabsetzen
+  - Schließt: KOR-55
+- Regel / Stelle: [E-32](#e-32) Arbeitsweisen
+  - Gebauter Stand heute: Werkzeug `agent`, alter Hub und die Werkzeuge, mit denen die Plattform gebaut wird, laufen lokal; es gibt keine wählbare Arbeitsweise; A38 kann die Slots nicht auf Programme verschiedener Anbieter legen (nur Claude Code, [§4 Punkt 6](#k-4-b6))
+  - Schließt: Pakete nach [ADR-098](adr/098-working-modes.md) §9
+- Regel / Stelle: [E-49](#e-49) Arbeitsweise einschalten im gehosteten Orchestrator
+  - Gebauter Stand heute: Eine Person schaltet eine Arbeitsweise im Web ein.
+    Eine Plattform-Session und ihr Agent tun das nur über die Operation `task.mode` mit dem Zitat der Anweisung ([ADR-098](adr/098-working-modes.md) §3).
+    Der gehostete Orchestrator darf aber nur seine lesenden Nachschlage-Operationen ausführen, nicht `task.mode` ([ADR-320](adr/320-hosted-orchestrator.md) §3, [ADR-912](adr/912-orchestrator-reads-code-and-web-pages.md)) und kann deshalb eine Arbeitsweise auch auf ausdrückliche Anweisung seiner Person nicht einschalten (ausser den Arbeitsweisen, die seine eigene Aufgabe weitergibt).
+    Auflistung, Ausschalten und Weitergeben sind freigegeben.
+    Vorläufig gilt die geschriebene Ausnahme in [ADR-320](adr/320-hosted-orchestrator.md) §3: Der Orchestrator verweist die Person zum Einschalten auf das Web.
+    Varianten: (A) Das Profil `orchestrator` bekommt genau die Operation `task.mode`, nur für andere Aufgaben als die eigene.
+    Die Zitatprüfung des Runners lässt nur die Anweisung der Person einschalten.
+    (B) Die Ausnahme bleibt dauerhaft.
+    Empfehlung: A. Das Einschalten auf ausdrückliche Anweisung gehört zum Verwalten anderer Sessions, die Zitatprüfung schliesst eigenmächtiges Einschalten aus, und nur so ist der Agent der Person gleichgestellt (E-49)
+  - Schließt: Entscheid des Owners offen
+- Regel / Stelle: [E-50](#e-50) Zugangsdaten eines Benutzers auf einem neuen Gerät
+  - Gebauter Stand heute: teils – Plattform-Geräte: jeder `CK`, den irgendein Plattform-Gerät hält, wird für den Plattform-Schlüssel eingepackt, und jedes zertifizierte Plattform-Gerät öffnet ihn sofort ([ADR-470](adr/470-platform-key.md), [spec/04-crypto.md](spec/04-crypto.md) §4.15).
+    Offen: `CK` einer Person, den noch kein Plattform-Gerät hält, packt erst der Browser bzw. das Agent-Werkzeug der Person ein (ADR-470 §6 b); Geräte einer Organisation bekommen `CK` weiter nur über einen Halter (W2)
+  - Schließt: ADR-470 Schritt b
+- Regel / Stelle: [E-50](#e-50) ohne Zustimmung keine Zugangsdaten
+  - Gebauter Stand heute: teils – entschieden und gebaut für Plattform-Geräte: Die Zustimmungsregel von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) Punkt 3 gilt nur noch für Geräte einer Organisation (eigene Hardware eines Kunden; Begründung [ADR-470](adr/470-platform-key.md));
+    Plattform-Geräte öffnen den `CK` jeder Person über den Plattform-Schlüssel, auch per `admit` Aufgenommener.
+    Das wirkt, sobald ein Plattform-Gerät den `CK` der Person hält; sonst erst mit ADR-470 Schritt b (Browser bzw. Agent-Werkzeug der Person)
+  - Schließt: ADR-470 Schritt b
+- Regel / Stelle: [E-50](#e-50) Geheimnisse des Betreibers auf der Platte eines Geräts
+  - Gebauter Stand heute: Die Betreiber-Abos sind Token-Dateien (`OPERATOR_SUBSCRIPTION_DIR`, [ADR-052](adr/052-operator-subscriptions.md);
+    der Umzug auf zentrale Anmeldungen, [ADR-090](adr/090-every-subscription-logged-in-centrally.md) §5, ist nicht abgeschlossen), das Betreiber-GitHub-Token ist eine Datei (`OPERATOR_GITHUB_TOKEN_FILE`, [ADR-053](adr/053-operator-github-account.md), [ADR-078](adr/078-github-identities.md) §7), die Schlüssel des Modell-Zugangs sind Dateien (`OPENROUTER_KEY_FILE`,
+    `AGENT_RUNNER_OPENROUTER_MANAGEMENT_KEY_FILE`, [ADR-081](adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md); [spec/05-runner.md](spec/05-runner.md) §2).
+    Jedes Plattform-Gerät braucht sie von Hand kopiert, und ein Prozess auf einem Rechner des Betreibers erneuert und kopiert die Abo-Dateien.
+    Der Plattform-Schlüssel, unter dem sie zentral liegen werden, steht ([ADR-470](adr/470-platform-key.md))
+  - Schließt: ADR-470 Schritt c
+- Regel / Stelle: [E-50](#e-50) Kopplung und Schlüssel eines lokalen Agenten
+  - Gebauter Stand heute: Die Kopplung und die privaten Schlüssel eines Agenten liegen nur auf seinem Rechner (`~/.agent-platform` oder Schlüsselbund, [spec/11-agent-access.md](spec/11-agent-access.md) §8.1).
+    Ein anderer Rechner oder ein neuer Agent beginnt ohne sie und muss neu gekoppelt werden; bei einem Widerruf löscht das Werkzeug sie
+  - Schließt: Entscheid des Owners (eigener Schlüssel je Agent oder zentral), dann Paket
+- Regel / Stelle: [E-50](#e-50) Token der lokalen CLI-Brücke
+  - Gebauter Stand heute: Die Brücke `agent cli-bridge` des Werkzeugs `agent` legt ihr Token beim Start selbst an und hält es nur in `$AGENT_HOME/cli-bridge.token` auf ihrem Gerät ([DESIGN.md](../../DESIGN.md) §17); auf diesem Gerät braucht es keinen Handgriff.
+    Ein Prozess des Besitzers hinter einem Präfix aus `runtime-targets.json` bekommt es nur, wenn ihm `AGENT_CLI_BRIDGE_TOKEN` von Hand gesetzt wird, wie heute schon `AGENT_CLI_BRIDGE`
+  - Schließt: Entscheid des Owners (Übergabe an solche Prozesse ohne Handgriff oder bleibende Ausnahme), dann Paket
+- Regel / Stelle: [E-50](#e-50), [E-63](#e-63) Konten der Organisation hängen am eintragenden Agenten
+  - Gebauter Stand heute: Ein Firmen-Datensatz (GitHub-Konto mit Signierschlüssel; seit [ADR-681](adr/681-github-app-company-identity.md) die GitHub App der Organisation mit ihrem privaten Schlüssel) gilt nur, solange sein Verfasser ein aktiver Admin oder ein nicht widerrufener Agent eines aktiven Admins ist ([spec/04-crypto.md](spec/04-crypto.md) §4.4, [ADR-078](adr/078-github-identities.md),
+    `src/agent_runner/credentials/identities.py` `_author_key`).
+    Eine neue Kopplung ersetzt seit [ADR-432](adr/432-any-number-of-orchestrators.md) keinen Agenten mehr; ungültig wird ein solcher Datensatz nur noch durch den ausdrücklichen Widerruf seines Verfassers (oder dessen Austritt), und Web und Werkzeug nennen ihn dann „nicht prüfbar“ mit dem einen Schritt zur Behebung
+  - Schließt: Ersetzen behoben ([ADR-432](adr/432-any-number-of-orchestrators.md)); Datensätze, die den Widerruf ihres Verfassers überdauern: Paket noch nicht vergeben
+- Regel / Stelle: [E-55](#e-55) Ein Kontomodell
+  - Gebauter Stand heute: Nur der Passkey meldet im Browser an, ein Passkey ohne PRF wird abgewiesen ([E-12](#e-12)); es gibt weder E-Mail noch Passwort; ein Schlüssel meldet nur über das Agenten-Werkzeug an;
+    ob ein Konto einen aktiven Passkey hat, unterscheidet heute Konten von Menschen und Konten eines Agenten allein (Wiederherstellung zu einem neuen Agenten, Ersetzen des Hauptorchestrators, alte Bestätigungsform; [ADR-071](adr/071-agent-own-account.md) §4, [ADR-082](adr/082-agent-own-identity.md) §9.10)
+  - Schließt: AUTH-02 … AUTH-08 ([ADR-563](adr/563-one-account-model.md) §16)
+- Regel / Stelle: [E-57](#e-57) Inhaltsfreie Nachrichten nach aussen und der Telegram-Kanal
+  - Gebauter Stand heute: E-57 nennt die Tages-E-Mail des Business-Agenten die einzige geschriebene Ausnahme davon, dass Nachrichten an Personen ausserhalb der Plattform inhaltsfrei sind ([ADR-098](adr/098-working-modes.md) §5).
+    Der Telegram-Kanal des gehosteten Orchestrators ([ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „What this amends“) spiegelt jeden Text des Orchestrators in die Telegram-Chats der Konten, die seine Person ausdrücklich verknüpft hat, und macht deren Texte zu Prompts; Telegram sieht diese Texte.
+    ADR-706 ändert E-57 nicht und nennt die Frage offen: ob das eine zweite Ausnahme neben E-57 ist, entscheidet der Auftraggeber (die Vorgabe selbst: [E-69](#e-69))
+  - Schließt: Entscheid des Auftraggebers zu E-57 und ADR-706
+- Regel / Stelle: [E-58](#e-58) Berechnungen im Client
+  - Gebauter Stand heute: Der Web-Client und das Agentenwerkzeug berechnen noch fachliche Grössen, Zustände und Regeln selbst aus Rohwerten des Hubs (Liste mit Stellen und Zielfeldern in [frontend-logic-inventory.md](frontend-logic-inventory.md));
+    Spezifikationstexte, die eine solche Berechnung im Browser beschreiben, gelten bis zu ihrem Umzug (die Zahlen der Seite „Abos“ sind umgezogen: der Hub berechnet sie, [ADR-091](adr/091-subscriptions-at-a-glance.md) §3e)
+  - Schließt: Die Pull Requests je Bereich in frontend-logic-inventory.md
+- Regel / Stelle: [E-62](#e-62) Ein Runner ist nur Hardware
+  - Gebauter Stand heute: Der Runner-Dienst auf jedem Plattform-Gerät hält den Plattform-Schlüssel und die `CK` aller Personen, öffnet jede Zugangsdaten-Aufzeichnung, gibt Modell-Zugangsdaten im Klartext an das Gateway der VM, meldet Claude-Abos an (Setup-Token über Claude Code auf dem Gerät, Postfach-Automation mit Chromium), erneuert und misst sie, führt jede GitHub-,
+    Postfach- und `dfx.debug`-Operation mit Zugangsdaten aus und liest Dateien des Betreibers (`OPERATOR_SUBSCRIPTION_DIR`, `OPERATOR_GITHUB_TOKEN_FILE`, `OPENROUTER_KEY_FILE`, `OPENROUTER_MANAGEMENT_KEY_FILE`); auf einem Mac-Controller ruft er mit dem Konnektor `MAC_MDM_COMMAND` die Programmierschnittstelle des MDM mit dem Zugang des Betreibers auf;
+    der CI-Controller `agent-ci` eines Pool-Geräts hält den privaten Schlüssel der GitHub App „agent CI“ und ruft GitHub damit auf; er hält die Schlüssel der Organisationen und öffnet damit Prompts und Sitzungsdaten, die er nur weiterleiten soll;
+    auch ohne diese Schlüssel liest er in seinem Prozess, was seine Sitzungen durch ihn schicken: die Antworten der Lese-Werkzeuge der Plattform, Parameter und Ergebnisse der Operationen, die er auf seinen VMs ausführt (`workvm.*`, `test.run`, `browser.*` mit dem dort getippten Text, auch Passwörtern, und den Aufzeichnungen `browser.action` und `browser.state`,
+    dem Live-Bild des Browsers und dem Bildschirm von `vnc.open` der Art `session`, `subagent.*`), den Text der Aufgaben-Operationen sowie von `review.verdict` und `security.report`, die Protokolle der Testläufe und Work-VM-Jobs, den gespiegelten Workspace und, auf einem dedizierten Mac, Befehle, Ausgabe und Workspace von `mac.*` und dessen Bildschirm
+  - Schließt: [ADR-538](adr/538-a-runner-is-only-hardware.md), Pakete P1–P7 (P7 erst mit seinen letzten Schritten, §4a und §7); dedizierte Macs: eigener Schritt nach P7, den der Auftraggeber bestellt (§4a)
+- Regel / Stelle: [E-62](#e-62) Geräte einer Organisation
+  - Gebauter Stand heute: Ausnahme bis zum Entscheid: Geräte einer Organisation (eigene Hardware eines Kunden, auch der eigene Mac von [ADR-074](adr/074-own-device-without-terminal.md)) behalten auch nach P6 die `cred`-Schlüssel, die sie mit der Zustimmung von [ADR-060](adr/060-direct-admission-of-existing-accounts.md) bekommen, die Zugangsdaten-Funktionen, die sie heute ausführen,
+    und die Programme dafür ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6)
+  - Schließt: Entscheid D-538-1 des Auftraggebers ([ADR-538](adr/538-a-runner-is-only-hardware.md) §9), dann Paket
+- Regel / Stelle: [E-62](#e-62) Registry-Token des CI-Controllers
+  - Gebauter Stand heute: Offene Abweichung; die Ausnahme vom 2026-12-09 ist durch [E-78](#e-78) aufgehoben (kein Token wird mehr eingerichtet).
+    Gebaut ist: Der CI-Controller `agent-ci` auf einem Pool-Gerät hält je Registry ein Token, das an der Registry auf die Image-Repositories seiner Build-Regeln beschränkt ist (nur Lesen und Schreiben), in einer Datei seines eigenen Kontos (0600), und veröffentlicht damit die Images der Köpfe konfigurierter Zweige (`develop`, `staging`, nie Produktion), die seine CI-VMs bauen.
+    Das Token gelangt in keine VM, das Konto des Runners kann es nicht lesen, und keine Pull-Request-Prüfung bekommt es ([ADR-538](adr/538-a-runner-is-only-hardware.md) §6, „Registry token of the CI controller“)
+  - Schließt: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) (der zentrale Ausführungsdienst hält das Token und schiebt die Images), Neuausstellung mit P6
+- Regel / Stelle: [E-62](#e-62) Telegram-Brücke des gehosteten Orchestrators
+  - Gebauter Stand heute: Der Runner des Geräts, auf dem die neueste Haupt-Session des gehosteten Orchestrators einer Person läuft, öffnet ihren Datensatz `telegram_bot` mit ihrem `CK`, hält das Bot-Token im Klartext im Speicher, ruft Telegram damit auf (`getMe`, `getUpdates`, `sendMessage` und `deleteWebhook`, Letzteres nur, um einen anderswo gesetzten Webhook zu entfernen;
+    seit [ADR-835](adr/835-telegram-voice-messages-and-files.md) auch `getFile` und den Download einer Sprachnachricht, seit [ADR-908](adr/908-telegram-pictures-and-files-as-attachments.md) auch eines Bildes oder einer Datei;
+    seit ADR-706 §11 und §12 auch `sendChatAction`, `setMessageReaction` und `setMyCommands`), liest die Texte der verknüpften Chats im Klartext, lädt deren Sprachnachrichten (seit ADR-908 auch Bilder und Dateien) herunter und trägt den Ton (bei einem Bild oder einer Datei deren Bytes) (im Speicher, nur für die Übergabe) zum Gast der VM des Orchestrators, der ihn transkribiert,
+    und spiegelt die Antworten des Orchestrators im Klartext dorthin; er beantwortet auch die Geräteanfrage `telegram.link` und schreibt dabei neue Versionen des Datensatzes.
+    Benannt in [ADR-706](adr/706-telegram-channel-of-the-hosted-orchestrator.md), Abschnitt „Deviation from E-62 / ADR-538 (open owner decision)“.
+    Bis zum Entscheid des Auftraggebers ist das eine offene Abweichung, keine erteilte Ausnahme.
+    Varianten: (A) eine benannte, offene Abweichung für die Telegram-Brücke, bis der zentrale Ausführungsdienst sie betreibt, spätestens bis P6 von ADR-538, und ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4) in ADR-538; (B) Abfragen, Senden und Verknüpfen zurückhalten, bis der zentrale Ausführungsdienst besteht, und nur die Teile ohne Token ausliefern
+  - Schließt: Entscheid des Auftraggebers offen (A oder B).
+    [ADR-538](adr/538-a-runner-is-only-hardware.md) ordnet die Brücke, ihr Token und `telegram.link` schon dem zentralen Ausführungsdienst zu (Summary, §1, §4: jede Funktion, die einen Zugang hält oder öffnet, und jede Geräteanfrage dieser Art; seine Listen sind Beispiele); es fehlt nur ihr Paketschritt (eine Zeile in §2 und ein Eintrag in P4), den der Entscheid des Auftraggebers ergänzt.
+    P0 gilt auch („nothing new is moved onto a runner device“), und die Abweichung endet spätestens mit P6: der Strip entfernt den Credential-Cache, über den die Brücke den Datensatz liest, und die Scope-Schlüssel `cred` und `platform` von den Runner-Geräten.
+    Die Texte der Session, die der Runner dabei liest, deckt ADR-538 §4a mit P7 schon ab: nach P7 liest oder versiegelt der Runner keinen Session-Inhalt mehr, und die Liste in §4a ist eine Bestandsaufnahme, keine Definition (wer sie dann versiegelt, ist D-538-3); dafür braucht es keine Ergänzung
+- Regel / Stelle: [E-66](#e-66) Der Hub löscht nicht – bewusst nicht geänderte Stellen (Stand 2026-12-08; alle übrigen Stellen der Liste vom 2026-12-07 sind umgesetzt, [ADR-111](adr/111-bounded-hub-storage.md) §7)
+  - Gebauter Stand heute: **(a) Geheimes Material:** Challenge und `hub_value` einer Zeremonie (die Zeremonie-Zeile bleibt ohne sie; der Export nimmt die Zeremonien der Benutzer der Organisation mit 32 Null-Bytes als Challenge, einem Null-Platzhalter statt eines gesetzten `hub_value` und `expires_at` höchstens zur Exportzeit mit, so dass eine wiederhergestellte Zeremonie nie abschliesst;
+    Zeremonien ohne Benutzer gehen mit dem Benutzer oder der Session ihres Pairings oder mit der Organisation ihrer Einladung, die einer Plattform-Einladung in jeden Export, alle übrigen in keinen, siehe (f)); privater Schlüssel von `push_key`;
+    versiegeltes Schlüsselmaterial in erhaltenen Zeilen (Identitäts-Bundles, Agenten-Bundles, Schlüssel-Wraps, Einladungspakete, DFX-Schlüsselumschläge, Wraps von Community-Beitrittsanfragen, Plattform-Wraps von `CK`, Inhalte von Zugangsdaten ausser persönlichen Regeln, Push-Schlüssel;
+    der Push-Endpunkt bleibt nur als `endpoint_sha256`) und das Zurücksetzen abgelaufener Agenten-Übergaben – die Metadaten bleiben, das Geheimnis nicht. **(b) Datenschutzversprechen:** Inhalt gelöschter Community-Nachrichten – [ADR-069](adr/069-community-chat.md) verspricht, dass eine Löschung ihn tilgt;
+    Metadaten bleiben, Inhalt nicht. **(c) Widerspruch zu [E-46](#e-46) und REVIEW.md „Text only“:** Live-Bilder des Browsers (`browser_live`) und Zwischenbilder im Speicher, abgewiesene `session.terminal`-Ereignisse, das Entfernen gespeicherter `session.terminal`- und vorbereitet `browser.action`-Ereignisse (`hub.prune_terminal`, `hub.prune_browser`,
+    `agent-hub storage-cleanup --phase terminal` und `browser`). **(d) Zur Laufzeit abgeleitet, Information anderswo gespeichert:** die Projektionen (`orgs/projection.py` mit `org.platform_access_grant`, `platform/projections.py`, `whiteboards/projection.py`, Support-Freigaben und `support_person`;
+    neu aufgebaut aus den Logs `membership_entry`, `platform_entry`, `event` und `audit`, die nur wachsen), ebenso Schlüssel, Zustand und `certified_seq` eines Plattform-Geräts (das Plattform-Log hält sie; die übrigen Spalten des Geräts sind erhalten); von Migrationen vorbelegte Zeilen (`metric_rollup_cursor`, `prompt_steps_by_time`, `market_price`);
+    der Restore (schreibt nur in eine leere Datenbank; sein einziges `DELETE` entfernt vorbelegte Zeilen; aus mehreren Exportdateien übernimmt er je Zeile nur die neueste Fassung, die älteren Fassungen kommen im Export als `row_history` mit); Leases der Browser-Beobachtung (Audit `read.stream.browser`); `schema_version` (Kopf des Exports);
+    Cursor (`metric_rollup_cursor`, `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`, `prompt_steps_by_time`); additive Zähler (`usage_model_counter`, `usage_daily`, `reservation_counter`, `charge_daily`, `charge_person_daily`, `metric_total`; die Buchungen stehen in `charge` und `credit_entry`); `credit_account`; `platform_policy`;
+    `dedupe_slot` (die Operation behält `dedupe_epoch`/`dedupe_tag` und `operation_transition`); `task_attention`. **(e) Frühere Migrationen:** die einmaligen Datenänderungen von 0022, 0054, 0065, 0076, 0089, 0092 und `0102_github_delivery_sealed` (entfernt Klartextspalten, die 04-crypto.md §7 dem Hub nicht erlaubt) bleiben, wie sie sind;
+    künftige Migrationen folgen E-66. **(f) Exportausnahme:** Zeilen ohne jeden Bezug zu einem Eigentümer in Tabellen mit Personendaten oder Daten anderer Organisationen – offene Agenten-Pairings ohne Benutzer und Session, Zeremonien ohne Benutzer, Pairing und Einladung,
+    ihre Zeilen in `row_history` (`sel_kind` `none`) und die Anfrage-Nonces eines solchen Schlüssels (`owner_kind` `none`) – bleiben erhalten, gehen aber in keinen Export: sie gehören zu keiner Organisation, tragen eine Netzadresse oder IDs einer anderen Organisation und bleiben nur in der Datenbank des Hubs;
+    ebenso geht `device_presence.inbox_drained` in keinen Export (live als NULL, in den Zeilen von `row_history` ohne den Schlüssel): die Spalte nennt Arbeitsgruppen anderer Organisationen, die ein Plattform-Gerät bedient, wird nur gelesen, solange das Gerät verbunden ist, und jedes Verbinden setzt sie zurück (reine Laufzeitbuchhaltung,
+    im Hub selbst samt Verlauf erhalten) (`hub` bleibt den Tabellen vorbehalten, die ausdrücklich hubweit sind: Community-Mitglieder, -Moderatoren und -Beitrittsanfragen sowie Plattform-Einladungen und ihre Zeremonien).
+    **Speicher:** ohne Löschen wächst die Datenbank (Quellen: ADR-111, `tests/platform/hub/storage/test_measured_sizes.py`); erwartet je Tag (Zeilen = Takt × Anzahl, Bytes = Zeilen × Zeilengrösse aus der Spaltenliste; jede Zahl mit Quelle in ADR-111 §7): `outbox_receipt_removed` etwa 514 000 Zeilen / 98 MB und `metric_sample_removed` etwa 575 000 Zeilen / 242 MB (Messung vom 1. Dezember;
+    mit der CPU-Gesundheit von `20261210090918_cpu_health` bis etwa 259 MB), `metric_rollup_removed` ab Tag 90 etwa 28 800 Zeilen / 12 MB, mit der CPU-Gesundheit bis etwa 16 MB (rund 100 Messobjekte × 288 Fünf-Minuten-Fenster), `request_nonce_removed` etwa 0,2 KB je signierte Anfrage, für immer, exportiert mit dem Eigentümer ihres Schlüssels (die Zahl der Anfragen nennt das Repository nicht),
+    die Kontext-Archive höchstens etwa 19 GB (0,8 GB/h am 30. November, seither kleiner, ohne Zahl im Repository – das Hauptrisiko); in `row_history` je Session, die den ganzen Tag Anfragen stellt, bis 8 640 Zeilen / 2,9 MB (`usage_counter`, ein Eintrag je 10 s), je Gerät bis 5 760 Zeilen / 2,9 MB (Kapazität, Herzschlag alle 15 s) und bis 115 MB bei voller,
+    sich mit jeder Messung ändernder VM-Startwarteschlange, je Abo etwa 0,06–0,1 MB (Lesungen alle 900 s) und ab Tag 90 weitere 0,09 MB (Abo-Verlauf); die Zahl der Sessions, Geräte und Abos nennt das Repository nicht; vor dem Rollout misst der Betreiber die Tagessumme der Grössen von `session.context_saved` im Audit, diese Anzahlen und den freien Platz und bemisst die Platte
+  - Schließt: (a), (d), (e), (f): bleiben mit diesem Grund; (b) und (c): Entscheid des Auftraggebers (bei (c) zwischen E-46 und E-66); Speicher: Messung vor dem Rollout
+- Regel / Stelle: [E-70](#e-70) Ruhige Seiten
+  - Gebauter Stand heute: Ausser den vier umgebauten Seiten (`/subscriptions`, `/subscriptions/usage`, `/subscriptions/manage`, `/platform/fleet`) ist keine Route der Web-App an den Kriterien C1–C14 umgebaut.
+    Elf Routen bestehen die Prüfung der Kriterien C2, C3, C7, C8, C9 und C12 schon heute (`*`, `/app`, `/login`, `/invite`, `/recover`, `/connect`, `/o/:org/workgroups`, `/o/:org/skills`, `/o/:org/monitoring`, `/settings/preferences`, `/settings/connections`); ihre übrigen Kriterien gehören zu ihren Arbeitspaketen.
+    Bei den anderen (Stand 2026-12-08, gemessen mit einer grossen echten Organisation bei 1470 × 923 px): Seiten sind beim Aufruf viele Bildschirmhöhen lang (Pull Requests 15, Einträge ohne Gerät im Monitoring 13, Audit 11, Konto und Sicherheit 9, Session 8,5, Task-Tabelle 7, Start 5,8, Benachrichtigungen 4,2, Workgroup-Einstellungen 3,5);
+    die Task-Tabelle beginnt unter 16 Zählern und 11 Auswahlfeldern; Zeiten stehen mit Millisekunden; Zustände, Operationstypen und Audit-Aktionen stehen als roher Code; IDs stehen statt Namen; ein Befehl ist an mehreren Stellen der einzige Weg; Anrede, Begriffe und Schreibweise wechseln.
+    Jede Route, die die Prüfung noch nicht besteht, steht in der Ausnahmeliste `web/e2e/volume/calm-allow.ts` mit ihrem Arbeitspaket; eine Route, die sie besteht, steht nicht darin (sonst schlägt der Lauf fehl), und die Liste wird nur kürzer.
+    Die Telefongrösse und die drei Support-Seiten sind im Browser noch nicht angesehen
+  - Schließt: Arbeitspakete WP-1 … WP-8 in [calm-pages-work-packages.md](calm-pages-work-packages.md) (WP-1 nach dem Umbau der Task-Übersicht im Design „DFX Work“); für Anrede und Begriffe (WP-7, WP-8) vorher die Entscheide D-796-1 und D-796-2 des Auftraggebers ([ADR-796](adr/796-calm-pages.md))
+- Regel / Stelle: [E-71](#e-71) Eine Auslastung je Gerät
+  - Gebauter Stand heute: Die Regel ist umgesetzt.
+    Als einzige alte Form nimmt der Hub in einem Heartbeat noch die beiden entfernten Zähler `cpu_load_pct` und `cpu_load_max_pct` an und verwirft sie (nicht gespeichert, nicht gelesen, nicht ausgeliefert), damit ein Gerät mit dem Runner vor E-71 verbunden bleibt; ein solches Gerät meldet keine Messung und bekommt bis zu seiner Aktualisierung keine neue Session.
+    Die Auslegungen der Umsetzung (unter anderem: der grössere der beiden Werte als Auslastung) stehen als offene Entscheidungen des Auftraggebers in [ADR-819](adr/819-one-load-score-per-device.md)
+  - Schließt: Folgeschritt, sobald jedes Gerät eine Auslastung meldet: die beiden Zähler entfallen aus Vertrag und Hub ([ADR-819](adr/819-one-load-score-per-device.md), Abschnitt 9, Schritt 2)
+- Regel / Stelle: [E-76](#e-76) Ein Gerät entscheidet nichts
+  - Gebauter Stand heute: Runner und Gast-Agent entscheiden heute noch an vielen Stellen selbst: Wahl und Rangfolge (VM, Konto, Golden, Grösse;
+    das Modell auf dem vom Hub vorgegebenen Zugang), Zulassung nach eigener Regel, Ausweich- und Wiederholungsregeln, Zeitpläne, die Wahl des messenden Geräts und Fristen und Schwellen aus Konstanten und Einstellungen des Geräts (Liste mit Stelle, Urteil und Risiko in [runner-logic-inventory.md](runner-logic-inventory.md))
+  - Schließt: Die Arbeitspakete in runner-logic-inventory.md ([ADR-820](adr/820-a-device-decides-nothing.md)); gebaut sind die Wahl des Abos durch den Hub ([E-73](#e-73), [ADR-818](adr/818-the-hub-chooses-the-subscription-of-a-session.md)) und ein Lastwert je Gerät ([ADR-819](adr/819-one-load-score-per-device.md))
+- Regel / Stelle: [E-77](#e-77) Arbeitsmanagement wie in Jira
+  - Gebauter Stand heute: Gebaut ist der Stand von [E-41](#e-41): erfasste Tasks mit drei festen Status, Dringlichkeit, Person, Thema, Labels, eigenen Feldern, Verknüpfungen, Liste, Tabelle, Board der Task-Übersicht, gespeicherten Ansichten, Verlauf und Import ([ADR-107](adr/107-captured-tasks.md), [ADR-108](adr/108-task-dashboard.md), [ADR-455](adr/455-jira-like-tickets.md)).
+    Es fehlen: eigene Status und Workflows, Vorgangstypen, Hierarchie und Schlüssel, Rang und Statusboard, Sprints und Backlog, Start- und Fälligkeitsdatum mit Zeitachse, Abfragesprache, Berichte und Dashboards, Automatisierungsregeln, Beobachter, Zeiterfassung, Sammelbearbeitung, Tastenkürzel, der dunkle Modus.
+    Festgelegt sind die Entscheide und die Grenzen der Pakete; gebaut und spezifiziert ist davon nichts
+  - Schließt: Pakete WM-01 … WM-26 in [work-management-work-packages.md](work-management-work-packages.md) ([ADR-906](adr/906-work-management.md)); vorher die Entscheide D-906-1 … D-906-11 des Auftraggebers (ADR-906 Abschnitt 14), je mit Empfehlung, nach der gebaut wird, solange er nichts anderes entscheidet; darunter D-906-6: die Bestätigung des Eintrags E-77 selbst, die angefragt ist
+- Regel / Stelle: [E-78](#e-78) Runner-Geräte sind austauschbare VM-Hoster
+  - Gebauter Stand heute: Runner-Geräte sind nicht austauschbar: Der CI-Dienst `agent-ci` läuft als eigener Dienst auf einem bestimmten Gerät, mit eigener Konfiguration, eigenem Zustand und dem Schlüssel der GitHub App; ein Image-Build läuft nur auf diesem Gerät und wird nie weitergegeben;
+    scheitert der Start einer Arbeits-VM oder einer Kind-Session, gibt der Hub sie keinem anderen Gerät (der Fehlstart zählt aber für das Gerät);
+    scheitert das Fortsetzen einer Session, die schon gearbeitet hat, gibt der Hub sie keinem anderen Gerät und zählt es nicht (nur der nächste Versuch einer Haupt-Session, deren Start scheiterte, bevor sie je arbeitete, geht an ein anderes Gerät, und ein Gerät mit wiederholt gescheiterten Starts bekommt keine neue Arbeit, solange ein anderes sie nehmen kann);
+    ein Gerät, das dedizierte Macs steuert, hat eine eigene Rolle; Geräte sind einzelnen Organisationen und Workgroups zugeteilt und halten deren Schlüssel, eine Aufgabe läuft nur auf einem zugeteilten; der Geräteschlüssel dient nicht nur der Anmeldung, sondern empfängt auch Schlüssel von Inhalten ([A25](#a-25));
+    ein Checkpoint einer Session über der Grössengrenze des Hubs (32 MiB, [ADR-111](adr/111-bounded-hub-storage.md)) bleibt nur auf seinem Gerät, und die lokale Datenbank des Runners wird nicht vollständig mit dem Hub abgeglichen (etwa `runner.orchestrator_state`, [ADR-320](adr/320-hosted-orchestrator.md), und `runner.ping`); der gehostete Orchestrator bleibt auf seinem Gerät;
+    ein Gerät, das vor dem Strip von [ADR-538](adr/538-a-runner-is-only-hardware.md) installiert wurde, trägt mehr als eines danach; die Runner-Software enthält mehr als das Minimum an Logik und hält Schlüssel von Diensten und Personen (dazu die Zeilen zu [E-62](#e-62) und [E-76](#e-76) sowie die zu [E-50](#e-50) über die Geheimnisse des Betreibers auf der Platte eines Geräts)
+  - Schließt: CI-Dienst und Veröffentlichung der Images weg von den Geräten: Paket P4 von [ADR-538](adr/538-a-runner-is-only-hardware.md) in der Fassung von E-78, vorgezogen; vollständiger Abgleich der lokalen Datenbank und der gehostete Orchestrator: Paket noch nicht vergeben; Builds auf jedem Gerät und Übernahme durch ein anderes: Paket noch nicht vergeben;
+    Arbeits-VM und Kind-Session nach gescheitertem Start und eine Session nach gescheitertem Fortsetzen auf einem anderen Gerät: Paket noch nicht vergeben; Zuteilung an Organisationen und Workgroups und Checkpoints über der Grössengrenze: Pakete noch nicht vergeben; der Rest mit [ADR-538](adr/538-a-runner-is-only-hardware.md) P5–P7 und [ADR-820](adr/820-a-device-decides-nothing.md)
+- Regel / Stelle: [E-79](#e-79) CPU-Kerne und RAM
+  - Gebauter Stand heute: Arbeits- und CI-VMs gibt es nur in drei festen Grössen (4 Kerne/8 GiB, 8/16, 16/32); die grösste passt nicht auf einen Mac Mini mit 32 GB, und die CI dieses Repositorys bestellt sie (`.agent/ci.json`, `platform`).
+    Die VM einer Session hat eine feste Grösse je Gerät (`VM_CPUS`, `VM_MEMORY_MIB`).
+    Kein Gerät wird auf die Mindesthardware geprüft; der Preis hängt nicht von der Chip-Generation ab
+  - Schließt: Paket noch nicht vergeben
+- Regel / Stelle: Ideen 27–47, §16
+  - Gebauter Stand heute: Stand je Idee in [spec/01-requirements.md](spec/01-requirements.md) Block R-16
+  - Schließt: dort genannt

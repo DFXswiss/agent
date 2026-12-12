@@ -9,18 +9,25 @@ row under the header, which wrapped into two lines (06-web.md §12.1)
 
 - [KONZEPT](../KONZEPT.md): [E-61](../KONZEPT.md#e-61)
 - Deviates from DESIGN.md: no
-- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages. Every view of a thing exists in one place; nine second renderings are removed and replaced by a link where a person would look for them. The settings are split into the pages they belong to. Old addresses lead to the new place. Only placement changes: no function, data, API, design or colour. `web/tests/ui/one-place.test.tsx` keeps the rule.
+- Summary: The web client gets a navigation tree: the main navigation shows the top level once (Home, Tasks, Orchestrator, AI subscriptions, Community, Organization, Monitoring and audit, Support), and the pages of a category are its sub-navigation on each of its pages.
+  Every view of a thing exists in one place; nine second renderings are removed and replaced by a link where a person would look for them.
+  The settings are split into the pages they belong to.
+  Old addresses lead to the new place.
+  Only placement changes: no function, data, API, design or colour.
+  `web/tests/ui/one-place.test.tsx` keeps the rule.
 
 The owner, 2026-12-04 (quoted in full in [E-61](../KONZEPT.md#e-61)): "grundsätzlich soll eine Sache immer nur einmal
 dargestellt werden … alles wird immer nur an einem Ort einmal dargestellt und nicht keine doppelten Sachen … keine
-Funktion verändern, nur die Darstellung verändern, auch nicht das Design verändern". (Numbered after its pull request,
+Funktion verändern, nur die Darstellung verändern, auch nicht das Design verändern".
+(Numbered after its pull request,
 `adr/README.md`.)
 
 ## Context
 
 The main navigation listed thirteen entries side by side, and the page `/settings` held fifteen sections of five
 different kinds: the account itself, its preferences, connections to other services, the AI subscriptions with the
-model access, and the credit of the organization. Several things were shown in more than one place: the overview of the
+model access, and the credit of the organization.
+Several things were shown in more than one place: the overview of the
 subscriptions on the page "My subscriptions", as a card on Home and again as a card in the settings section "Model
 access and quotas"; the windows of the own subscription in two settings sections; the usage per person through DFX
 access on "Credit and usage" and on "Who used how much"; the charges of a task on its tabs "Consumption" and "Costs";
@@ -32,11 +39,14 @@ page only and expressly allowed one on another page.
 
 ### 1. The rule
 
-Every view of a thing – an overview, a list, a figure, a form – exists in exactly one place of the web app. Elsewhere
+Every view of a thing – an overview, a list, a figure, a form – exists in exactly one place of the web app.
+Elsewhere
 the app shows at most a link to that place ("Go to your AI subscriptions"); a link may carry the one figure of the
-place it leads to as its label (the credit in the header, the total of a task's charges on its tab "Details"). A page
+place it leads to as its label (the credit in the header, the total of a task's charges on its tab "Details").
+A page
 holds only what belongs together; everything else is a category with subcategories, and a subcategory may have
-subcategories of its own. `REVIEW.md` ("Every view in one place") makes a break of the rule a review
+subcategories of its own.
+`REVIEW.md` ("Every view in one place") makes a break of the rule a review
 defect.
 
 Not a second rendering: the heading of a page that names its object (the title and state of a task above its tabs);
@@ -46,10 +56,12 @@ shows only what it is given (`WindowedList`, `Chart`).
 
 ### 2. The navigation tree
 
-The main navigation (sidebar from `lg`, icon rail from `md`, the bottom bar and "More" on a phone) lists the top level. A
+The main navigation (sidebar from `lg`, icon rail from `md`, the bottom bar and "More" on a phone) lists the top level.
+A
 category is one item that leads to its first visible page and is the current item on each of its pages; on each page of
 a category its pages are a bar above the screen (`shell/CategoryNav.tsx`, in the look of the light tab bar of the task
-page). Each page names its category in its navigation entry (`NavEntry.category`, `also` for the pages of the same
+page).
+Each page names its category in its navigation entry (`NavEntry.category`, `also` for the pages of the same
 place at a smaller scope); the categories are `ui/categories.ts`.
 
 ```
@@ -114,17 +126,51 @@ other items of the top level, the settings and the security page.
 
 ### 3. Second renderings removed (9)
 
-| # | View | Was shown in | Now shown in | In its former place |
-|---|---|---|---|---|
-| 1 | The subscriptions with what is left (card "My subscriptions") | Home (`/o/:org`) | `/subscriptions` | the link "Go to your AI subscriptions" |
-| 2 | The same card | settings section "Model access and quotas" (`/settings#model-quotas`) | `/subscriptions` | the link "Go to your AI subscriptions" |
-| 3 | The windows of the own subscription | "Model access and quotas" and the settings section "My own subscription" (`/settings#quotas`) | `/subscriptions` (the own subscription is a row there, its windows on the third level) | removed; `/settings#quotas` leads to `/subscriptions`; the last observed limit of the own subscription, which only "Model access and quotas" showed, stays there |
-| 4 | The usage through DFX access per person | "Who used how much" (`/subscriptions/usage`) | "Credit and usage" (`/o/:org/billing`) | its heading, sentence and the link |
-| 5 | The charges of a task (total and per session) | task tab "Consumption" | task tab "Costs" | removed from the summary and the rows |
-| 6 | The forms "Add a subscription" and "Add several" | `/subscriptions` and the settings section "Claude subscriptions" | "Manage subscriptions" (`/subscriptions/manage`) | the link "Add subscription" |
-| 7 | The linked pull requests of a task | task tabs "Details" and "Pull requests" | task tab "Pull requests" (with "Paste a pull-request address") | the link "Pull requests" |
-| 8 | The runs and test runs of a session (each with state, exit code, duration, output and log) | the session's chat and the panel "Work VM" of the session page | the session's chat (`workvm.run`, `test.run` items) | removed; the panel keeps the state, size and runtime of the VM |
-| 9 | The summary of a test run with "Open log" | the run's own card in the conversation and the operation card of its `test.run` request, in both looks of the conversation | the run's own card (`test.run`) | removed from the operation card in the conversation; the tab "Operations" keeps it in its register |
+- #: 1
+  - View: The subscriptions with what is left (card "My subscriptions")
+  - Was shown in: Home (`/o/:org`)
+  - Now shown in: `/subscriptions`
+  - In its former place: the link "Go to your AI subscriptions"
+- #: 2
+  - View: The same card
+  - Was shown in: settings section "Model access and quotas" (`/settings#model-quotas`)
+  - Now shown in: `/subscriptions`
+  - In its former place: the link "Go to your AI subscriptions"
+- #: 3
+  - View: The windows of the own subscription
+  - Was shown in: "Model access and quotas" and the settings section "My own subscription" (`/settings#quotas`)
+  - Now shown in: `/subscriptions` (the own subscription is a row there, its windows on the third level)
+  - In its former place: removed; `/settings#quotas` leads to `/subscriptions`; the last observed limit of the own subscription, which only "Model access and quotas" showed, stays there
+- #: 4
+  - View: The usage through DFX access per person
+  - Was shown in: "Who used how much" (`/subscriptions/usage`)
+  - Now shown in: "Credit and usage" (`/o/:org/billing`)
+  - In its former place: its heading, sentence and the link
+- #: 5
+  - View: The charges of a task (total and per session)
+  - Was shown in: task tab "Consumption"
+  - Now shown in: task tab "Costs"
+  - In its former place: removed from the summary and the rows
+- #: 6
+  - View: The forms "Add a subscription" and "Add several"
+  - Was shown in: `/subscriptions` and the settings section "Claude subscriptions"
+  - Now shown in: "Manage subscriptions" (`/subscriptions/manage`)
+  - In its former place: the link "Add subscription"
+- #: 7
+  - View: The linked pull requests of a task
+  - Was shown in: task tabs "Details" and "Pull requests"
+  - Now shown in: task tab "Pull requests" (with "Paste a pull-request address")
+  - In its former place: the link "Pull requests"
+- #: 8
+  - View: The runs and test runs of a session (each with state, exit code, duration, output and log)
+  - Was shown in: the session's chat and the panel "Work VM" of the session page
+  - Now shown in: the session's chat (`workvm.run`, `test.run` items)
+  - In its former place: removed; the panel keeps the state, size and runtime of the VM
+- #: 9
+  - View: The summary of a test run with "Open log"
+  - Was shown in: the run's own card in the conversation and the operation card of its `test.run` request, in both looks of the conversation
+  - Now shown in: the run's own card (`test.run`)
+  - In its former place: removed from the operation card in the conversation; the tab "Operations" keeps it in its register
 
 The settings section "My subscriptions", a link only, is gone with the settings it stood in; `/settings#subscriptions`
 leads to `/subscriptions`.
@@ -151,7 +197,8 @@ much", the panel's run lists with the selectors `selectWorkvmRuns` and `selectTe
 | My subscriptions, Who used how much | the item "Subscriptions" | pages of "AI subscriptions" |
 
 Each settings section names its page (`SettingsSection.page`, `ui/settings/pages.ts`); `SettingsScreen` shows the
-sections of one page as before, each under its heading. The links of the app lead to the new places: the credit of the
+sections of one page as before, each under its heading.
+The links of the app lead to the new places: the credit of the
 header and "Who used how much" to `/o/:org/billing`, "Connect" of Home to `/settings/connections`, the model access of
 Home and of the chat to `/subscriptions/access`, the own subscription's login to `/subscriptions/access#settings-credentials`,
 the third level of a further subscription to `/subscriptions/manage`.
@@ -161,27 +208,32 @@ the third level of a further subscription to `/subscriptions/manage`.
 Every route that existed keeps working, and the hub serves each new page directly like every route of the web client
 (`SPA_ROUTES` of `src/agent_hub/static_routes.py`: a reload or a bookmark of `/settings/preferences`,
 `/settings/connections`, `/subscriptions/manage`, `/subscriptions/access` and `/o/:org/billing` loads with status 200,
-KOR-35). The former anchors of the settings lead to the page of their section: the
+KOR-35).
+The former anchors of the settings lead to the page of their section: the
 anchor of a section is the ID of its heading, `settings-<id>`, and links also used the bare `<id>`; both forms of
 `/settings#…` redirect to the section's page with the anchor of its heading (`/settings#billing` and
 `/settings#settings-billing` to `/o/<active org>/billing#settings-billing`, `/settings#credentials` to
 `/subscriptions/access#settings-credentials`, …), the removed sections to the one place of what they showed
 (`#quotas`, `#subscriptions` to `/subscriptions`), and a section of `/settings` itself or an unknown anchor stays
-(`/settings#settings-passkeys` of the agent tool). On `/o/:org/billing` the choice of the organization in place
+(`/settings#settings-passkeys` of the agent tool).
+On `/o/:org/billing` the choice of the organization in place
 also opens that page of the chosen one.
 
 ### 6. Kept, with the reason
 
 - (Withdrawn by [ADR-760](760-one-presentation-of-a-device.md), 2026-12-07: a device is shown once, as its card on the
   page "Devices", which also holds its measured values, its VMs and its charts; the monitoring page keeps its warnings
-  and links there.) Formerly: Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind,
+  and links there.)
+  Formerly: Devices and Monitoring: the page Devices manages the devices (assignment, labels, kind,
   unpairing) and shows the capacity check by which a device starts new VMs, with its rule; Monitoring shows the
-  measured time series of devices, VMs and sessions with their charts. Different things of the same devices.
+  measured time series of devices, VMs and sessions with their charts.
+  Different things of the same devices.
 - The platform overview of devices and VMs (`/platform/fleet`): every device of the platform for platform admins – a
   different scope than an organization's monitoring.
 - Home and "All tasks": Home lists the open tasks by situation (HOT-53, the user's next step); "All tasks" is the one
   view of every task, with one List | Table | Board switch (ADR-455 section 5), its situation filter, and its board of
-  the hub's `attention.overview` columns (ADR-108) – each classification once. A task's facts remain on its one
+  the hub's `attention.overview` columns (ADR-108) – each classification once.
+  A task's facts remain on its one
   Details tab; the board has no preview.
 - "Needs a decision" on Home lists the subscriptions that wait for their owner (2026-12-01) as requests, each linking to
   its login on the overview.
@@ -192,7 +244,8 @@ also opens that page of the chosen one.
 - "Manage subscriptions" and the overview: the manage page is the form of each subscription record – it shows each
   value next to the control that changes it (name and note with "Edit", the use with its choice, the login state with
   "Log in now" or "Log out", the own mailbox); the overview shows the readings (what is left, usable or not, when) and,
-  on its third level, the facts of the record without any control, with the link to the form. "Log in now" of the
+  on its third level, the facts of the record without any control, with the link to the form.
+  "Log in now" of the
   overview opens the same login dialog for a subscription that needs it (a request from "Needs a decision" or a
   notification leads there).
 - The usage strip above the chat of a task (tokens, cost with its basis and the context share of the main session,
@@ -210,36 +263,44 @@ also opens that page of the chosen one.
   records one per kind – kind, version, change time, "not verifiable", delete – beside the credentials of model access
   it was built for (06-web.md §8.2); the further mailboxes and the several Claude subscriptions are not in this
   register: their records are on "Mailboxes" and "Manage subscriptions" (the overview shows the subscriptions'
-  readings). The form `Mailbox` and the section "Mailboxes" (the mailboxes the platform
+  readings).
+  The form `Mailbox` and the section "Mailboxes" (the mailboxes the platform
   reads for sessions, KOR-74) both set, change and check the same record, the mailbox of the automatic login (ADR-099
   §2): the form is the action at the place of need – where the automatic login of the Claude subscription
   (`LoginFlow`) is set up, which reads that record – like "Connect GitHub" above; "Mailboxes" is the place of every
-  mailbox of the account, with the login's mailbox marked. Removing either would take the register or that step of
-  the login's setup away. (Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): the sections
+  mailbox of the account, with the login's mailbox marked.
+  Removing either would take the register or that step of
+  the login's setup away.
+  (Amended by [ADR-706](706-telegram-channel-of-the-hosted-orchestrator.md): the sections
   where a record is used include "Telegram" on "Connections"; the register's row of the kind `telegram_bot` names the
   record with a link to its one place, the section "Telegram", instead of "delete", as that section connects,
   links and disconnects the bot.)
 - The Claude subscriptions that served a session (`servedText`, ADR-103 §5) in the header of the session page
   (`SessionServed`) and in the session's row on the tab "Consumption": the session page is the detail of one session
-  (its chat, its work VM, what served it); the tab is the task's account of all its sessions. The same facts at
+  (its chat, its work VM, what served it); the tab is the task's account of all its sessions.
+  The same facts at
   another scope, each at the place of its scope.
 - The line of an entry's pull requests on Home (`PullLine`) and the tab "Pull requests" of the task: the situation
   view (HOT-53) names per entry the state of its linked pull requests and offers "Fix conflicts" where the next step
   is decided (at most three lines, "N more" leads to the tab); the tab is the task's list of its pull requests with
-  "Paste a pull-request address". Removing the line would take the action from the place of need.
+  "Paste a pull-request address".
+  Removing the line would take the action from the place of need.
 - The session tree of an opened entry on Home and of an agent on "People" (`SessionTree`) and the tab "Sessions": the
   situation view shows who works on the entry now (handle, state, who triggered it, purpose) for the decision at
   hand; the tab "Sessions" is the task's list where a session is chosen and opened, with its tokens and cost.
 - An operation in the conversation and on the tab "Operations" (`CardBody`): the conversation shows each operation at
   its time as an event of the session, the tab is the task's register of operations with its pages ("Load more") and
   its detail drawer (transitions, parameters, result).
-  Removing either would take a function from the conversation or the register. (The run line of a `test.run`
+  Removing either would take a function from the conversation or the register.
+  (The run line of a `test.run`
   operation is in the register only, row 9 of section 3.)
 - The operator's subscriptions (token files, KOR-50) in "Model access and quotas" and on the overview: the section
   shows every member of the active organization the pool it may draw on (state, what is left, release, last observed
   limit); the overview lists the token files only for a holder of the platform role `operator`, once per label across
-  their organizations, as subscriptions they keep, with the readings and the course of "net free". A different scope
-  and audience; removing either would hide the pool from the members or the files from the operator. (Amended by
+  their organizations, as subscriptions they keep, with the readings and the course of "net free".
+  A different scope
+  and audience; removing either would hide the pool from the members or the files from the operator.
+  (Amended by
   [ADR-703](703-subscriptions-my-tasks-may-use.md), 2026-12-07: the members now also see the pool's further
   subscription records on the overview, under "Used by your tasks, owned by others"; the token files, which have no
   record ID, stay on the overview for the operator only, so the section remains the members' one view of them.)
@@ -252,11 +313,14 @@ also opens that page of the chosen one.
 `web/tests/ui/one-place.test.tsx` checks that every route has exactly one place in the tree (a navigation entry, or one
 of the named pages outside the main navigation), that every category has pages and every settings section a page with
 its route, that every listed view is rendered by its one module, that every view component rendered by several modules
-is named with its reason, and that a link to the one place of a view comes only from the listed places. Every check
+is named with its reason, and that a link to the one place of a view comes only from the listed places.
+Every check
 reads every `.ts` and `.tsx` module of `web/src/ui`; the link check skips the navigation's own (the `routes.tsx` and
-`nav.ts` modules and `settings/pages.ts` with the redirects of section 5), which name every place. A link counts also
+`nav.ts` modules and `settings/pages.ts` with the redirects of section 5), which name every place.
+A link counts also
 when a module takes it from a helper that returns the path (`LINK_HELPERS`: `loginPath`, `notificationTarget`): the
-check reads the paths the helper's body names. A new view, link or link helper is added to the check in the same
+check reads the paths the helper's body names.
+A new view, link or link helper is added to the check in the same
 change.
 
 ## Consequences

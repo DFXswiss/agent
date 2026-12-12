@@ -4523,10 +4523,11 @@ ADOPTER_WRONG = (
 )
 """Review 1 pass 3 (3): an adopter adapts the release pairs and lists its light workflows under `workflow_run`."""
 ADOPTER_ROW = (
-    "| `.github/workflows/a38-pr-event.yml` | Copy [the event signal](../examples/a38-pr-event.yml) and adapt its "
-    "release branch pairs to the repository's release path (trigger, job condition and first step alike). It brings"
+    "- Path: `.github/workflows/a38-pr-event.yml` - Role: Copy [the event signal](../examples/a38-pr-event.yml) and "
+    "adapt its release branch pairs to the repository's release path (trigger, job condition and first step alike). "
+    "It brings"
 )
-"""Review 1 pass 4: the adoption table row of the event signal, as step 5 says."""
+"""Review 1 pass 4: the adoption entry of the event signal (one entry per file, ADR-1040), as step 5 says."""
 GUARD_GUIDE_INSTALL = (
     "and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the "
     "repository's gate dispatches after Review 1. Adapt the event signal's release branch pairs to the repository's "
@@ -4600,9 +4601,10 @@ GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
         "guard never.",
     ),
     "docs/platform/adr/902-no-ci-before-review-1.md": (
-        "| `a38-guard.yml` | every comment, every signal | A38 review and local-report comments of trusted authors or "
-        "the platform App; successful release head runs (signal, light push of develop/staging) and completed "
-        "dispatched light runs, never a run of main; schedule; by hand | point 4 |",
+        # the entry of the workflow table (one entry per workflow, ADR-1040)
+        "- Workflow: `a38-guard.yml` - Before: every comment, every signal - Now: A38 review and local-report comments "
+        "of trusted authors or the platform App; successful release head runs (signal, light push of develop/staging) "
+        "and completed dispatched light runs, never a run of main; schedule; by hand - Reason: point 4",
         "the guard's job only for A38 review and local-report comments of trusted authors or the platform App, "
         "successful release runs and completed dispatched light runs, the schedule and a manual run.",
         "The guard learns of an ordinary pull request's pushes, edits and Ready only from review comments, its "
@@ -5115,7 +5117,8 @@ KONZEPT_SUPERSEDED = (
 def _adr_parts() -> dict[str, str]:
     """The summary, point 1 of section 1 and the consequences of ADR-902, each whitespace-normalised."""
     text = (ROOT / "docs/platform/adr/902-no-ci-before-review-1.md").read_text(encoding="utf-8")
-    summary = next(line for line in text.splitlines() if line.startswith("- Summary:"))
+    # the summary entry with its continuation lines (one sentence per line, ADR-1040)
+    summary = text.split("\n- Summary:", 1)[1].split("\n\n", 1)[0]
     section = text.split("### 1. GitHub Actions of this repository", 1)[1]
     point_1 = section.split("\n1. **Light workflows**", 1)[1].split("\n2. **The gate**", 1)[0]
     return {
