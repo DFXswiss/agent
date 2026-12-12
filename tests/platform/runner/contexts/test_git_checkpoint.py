@@ -14,7 +14,7 @@ from typing import Any
 
 import pytest
 
-from agent_runner.contexts import gitpart, gittree, store
+from agent_runner.contexts import checkpoint, gitpart, gittree, store
 from agent_runner.contexts.checkpoint import Checkpointer, current_key
 from agent_runner.contexts.gittree import Base
 from agent_runner.crypto import context as crypto
@@ -62,7 +62,7 @@ def entries(data: bytes) -> dict[str, bytes | None]:
     }
 
 
-async def checkpoint(ck: Any, sid: str) -> str:
+async def checkpoint_object(ck: Any, sid: str) -> str:
     assert await Checkpointer(ck.contexts).take(await due_now(ck, sid)) == "taken"
     assert await Checkpointer(ck.contexts).upload_round() == 1
     return max(obj.object_id for obj in await objects(ck) if obj.session_id == sid)
@@ -90,7 +90,7 @@ def test_a_checkpoint_holds_no_workspace_only_the_reference_and_what_is_unsaved(
         ck.guest.archives[sid] = archive(work=work, workspace_files=len(work))
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())
-        object_id = await checkpoint(ck, sid)
+        object_id = await checkpoint_object(ck, sid)
         assert ck.guest.trees[sid] is None  # an older guest gets the former request
         stored = uploaded(ck, object_id)
         found = entries(stored)
@@ -171,7 +171,7 @@ def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig
         ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])  # no `work` member
         async with ck.pk.env.pool.connection() as conn:
             await gittree.record_checkout(conn, sid, base())
-        object_id = await checkpoint(ck, sid)
+        object_id = await checkpoint_object(ck, sid)
         assert ck.guest.trees[sid] == [{"dir": REPO_DIR, "files": dict(base().files), "format": "sha1"}]
         head = json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
         assert (head["workspace"], head["workspace_files"], head["unsaved"]) == ("none", 31, unsaved)
@@ -185,6 +185,38 @@ def test_a_guest_without_workspace_gets_the_trees_and_its_count_is_kept(rig: Rig
         async with ck.pk.env.pool.connection() as conn:
             [restored] = [row for row in await store.cache_rows(conn) if row.object_id == object_id]
         assert restored.state == "committed"
+
+    run(rig, body)
+
+
+@pytest.mark.parametrize("limit", ["TREE_DIRS_MAX", "TREE_FILES_MAX"])
+def test_trees_over_the_guest_limits_leave_the_count_out_never_the_checkpoint(
+    rig: Rig, monkeypatch: pytest.MonkeyPatch, limit: str
+) -> None:
+    """Review 1 of #1042: trees above the limits of the guest's export request would make it refuse the export and the
+    conversation would get no checkpoint. The runner sends no trees then; the checkpoint is taken without a count
+    (`git_unsaved`, unsaved unknown), and the restore note says the count was not possible."""
+    monkeypatch.setattr(checkpoint, limit, 0)
+
+    async def body(env: Any) -> None:
+        ck = await ckit(env)
+        sid = await ck.pk.add_session(state="idle")
+        await guest_changes(ck, guest_features.NO_WORKSPACE.name)
+        # what the guest exports without trees: no workspace member, `empty`, nothing counted
+        head_json = json.dumps(context_json(workspace="empty", workspace_files=0, workspace_bytes=0)).encode()
+        ck.guest.archives[sid] = tar_bytes([("context.json", head_json), *_transcript()])
+        async with ck.pk.env.pool.connection() as conn:
+            await gittree.record_checkout(conn, sid, base())
+        object_id = await checkpoint_object(ck, sid)
+        assert ck.guest.trees[sid] is None
+        head = json.loads(entries(uploaded(ck, object_id))["context.json"] or b"")
+        assert head["workspace"] == "none"
+        assert "unsaved" not in head
+        assert await checkpoint_state(ck, sid) == "git_unsaved"
+        assert any(f"checkpoint_uncounted session_id={sid} repos=1" in line for line in ck.lines)
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        assert "could not be counted" in (await start(ck))["restore"]["note"]
 
     run(rig, body)
 
@@ -214,7 +246,7 @@ def test_an_unpushed_commit_is_named_and_counts_against_its_tree(rig: Rig) -> No
             assert not await gittree.record_commit(
                 conn, sid, directory=REPO_DIR, repo="r/r", branch="b", parent="9" * 40, commit="8" * 40, entries=[]
             )
-        object_id = await checkpoint(ck, sid)
+        object_id = await checkpoint_object(ck, sid)
         found = entries(uploaded(ck, object_id))
         assert changed not in uploaded(ck, object_id)
         [repo] = json.loads(found["git.json"] or b"")["repos"]
@@ -268,7 +300,7 @@ def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history
             (f"transcript/file-history/{sid}/f@v1", history),
         ]
         ck.guest.archives[sid] = archive(work={"notes.txt": b"hello"}, extra=extra)
-        stored = uploaded(ck, await checkpoint(ck, sid))
+        stored = uploaded(ck, await checkpoint_object(ck, sid))
         names = list(entries(stored))
         assert not any(name.startswith(gitpart.HISTORY) for name in names)
         assert history not in stored

@@ -128,9 +128,11 @@ copy of code or of a repository's files in any form, also not encrypted. Each of
 - A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
   the task (`unsaved`, ADR-072 addendum 2026-12-12).
 
-Not a defect: paths, counts, sizes and commit or blob IDs; reading a checkpoint that was stored before the rule (rule
-E-66 forbids deleting it); plaintext the runner holds only in its scratch directory while it checks and strips an
-archive.
+Not a defect: paths, counts, sizes and commit or blob IDs; the conversation a checkpoint carries - the transcript with
+its tool results and tool inputs, and the session metadata: by the owner's decision a checkpoint holds what the hub
+needs to continue a session, and this is the only place where file contents the session read or wrote remain; reading
+a checkpoint that was stored before the rule (rule E-66 forbids deleting it); plaintext the runner holds only in its
+scratch directory while it checks and strips an archive.
 
 ## Text only (E-46)
 

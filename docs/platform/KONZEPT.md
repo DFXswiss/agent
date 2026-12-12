@@ -1182,9 +1182,9 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bildschirm-, Terminal- und Videoaufzeichnungen sind verboten: keine Aufzeichnung von Bildschirm- oder
   Terminalinhalten (etwa `session.terminal`, asciicast-Dateien, Screencasts oder Videos), weder im Gast noch im Runner,
   im Hub, in Checkpoints, in Sicherungen oder im Web. Claude Code wird in Textform protokolliert: Prompts, Ausgaben,
-  Werkzeugaufrufe mit den Fakten ihres Ergebnisses (seit dem Entscheid vom 2026-12-12 ohne Ergebnistext und ohne
-  Dateiinhalte, [E-67](#e-67): der Hub speichert keine Kopien von Code), Hook-Entscheide und Dateiänderungen als Pfade
-  und Fakten - den Stand hält Git. Vorhandene
+  Werkzeugaufrufe, Hook-Entscheide und Dateiänderungen als Text; im Journal und in den Ereignissen tragen
+  Werkzeugaufrufe seit dem Entscheid vom 2026-12-12 nur die Fakten ihres Ergebnisses und Dateiänderungen nur Pfade und
+  Fakten, ohne Ergebnistext und ohne Dateiinhalte ([E-67](#e-67)) - den Stand hält Git. Vorhandene
   Aufzeichnungen werden vollständig gelöscht. Eine Prüfung stellt sicher, dass nie wieder eine Aufzeichnung entsteht.
 - **Wortlaut:** „Bildschirmaufzeichnungen sind verboten! wir arbeiten ausschliesslich mit text und versioniertem text a
   la git“ und „alle videodateien vollständig löschen! mittels pr sicherstellen das sowas nie wieder passiert. wir
@@ -2137,7 +2137,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   auch nicht teilweise: kein Arbeitsverzeichnis im Kontext-Checkpoint (er trägt das Gespräch und den Verweis auf die
   Repositorys – Repository, Branch, Commit –, nie Dateiinhalte), keine Dateiinhalte oder Patches in Ereignissen,
   Journal-Einträgen, Protokollen, Ergebnissen oder anderen gespeicherten Objekten, kein Bundle, Archiv oder Blob eines
-  Repositorys. Pfade, Anzahlen, Grössen und Commit-IDs sind keine Kopien. Die frühere Ausnahme „nur, was git nicht
+  Repositorys. Pfade, Anzahlen, Grössen und Commit-IDs sind keine Kopien. **Einzige Stelle, an der Dateiinhalte
+  bleiben, nach Entscheid des Auftraggebers:** Ein Checkpoint trägt nur, was der Hub braucht, um eine Session
+  fortzusetzen – das Gespräch (Transkript) und die Metadaten der Session (Auftrag: „only what the hub needs to continue a
+  session (the conversation/transcript and the session metadata)“). Das Transkript enthält, was die Session gelesen und
+  geschrieben hat (Ergebnisse von Lese-Werkzeugen, Eingaben von Schreib-Werkzeugen, die Werkzeugergebnisse seines
+  Begleitverzeichnisses) – verschlüsselt, als Teil des Gesprächs, nie als Arbeitsverzeichnis oder Repository. Die frühere Ausnahme „nur, was git nicht
   hält“ (geänderte, ungepushte und von git ignorierte Dateien im Checkpoint, ADR-111 §1) entfällt. Was git noch nicht
   hält, pusht die Session selbst (`github.commit`, `github.push`); was beim Verlust einer VM trotzdem verloren geht,
   nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen). Gespeicherte Checkpoints

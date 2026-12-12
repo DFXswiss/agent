@@ -133,6 +133,12 @@ RETRY_CODES = frozenset({"not_found", "unavailable", "rate_limited"})
 UPLOAD_RETRY_CODES = frozenset({"unavailable", "rate_limited"})
 EXPIRED_POINTERS = frozenset({"/manifest/chunks", "/manifest/size", "/manifest/digest"})
 """Commit refusals (`request_invalid` at these pointers) that mean the hub no longer holds every chunk."""
+TREE_DIRS_MAX = 1000
+"""The most repository directories the guest's export request takes (`trees.maxItems` of
+`contracts/guest/session-context-export.request.json`)."""
+TREE_FILES_MAX = 100_000
+"""The most paths of all trees one export request carries: the request's per-tree limit (`files.maxProperties`) and
+a body well within the guest's `EXPORT_REQUEST_BYTES`."""
 SIZE_SECTION = "contexts"
 """The section of `GET /v1/device/state` by which a hub says it takes the object's `size` with a chunk."""
 
@@ -218,11 +224,14 @@ def _reference(tip: gittree.Tip) -> gitpart.Reference:
     return gitpart.Reference(base.dir, base.repo, head.branch, base.commit, head.commit)
 
 
-async def _strip(tar: Path, target: Path, tips: list[gittree.Tip], limits: Any) -> gitpart.Stripping:
-    """`gitpart.strip` of the exported archive `tar` into `target` with the session's references (in a worker)."""
+async def _strip(
+    tar: Path, target: Path, tips: list[gittree.Tip], limits: Any, *, count: bool = True
+) -> gitpart.Stripping:
+    """`gitpart.strip` of the exported archive `tar` into `target` with the session's references (in a worker);
+    `count` False: the guest got no trees (too many, `TREE_DIRS_MAX`), so nothing unsaved was counted."""
     references = [_reference(tip) for tip in tips]
     trees = {tip.base.dir: tip.tree for tip in tips}
-    return await offload.strip(tar, target, references, trees, limits, seal=sealfile.seal_for(tar))
+    return await offload.strip(tar, target, references, trees, limits, count=count, seal=sealfile.seal_for(tar))
 
 
 def _expired(refused: HubRefusal, *, commit: bool, started: bool) -> bool:
@@ -282,7 +291,7 @@ class Checkpointer:
             raise _Stop("vm_gone")
         if vm.state != "running":
             raise _Stop("vm_not_running", wait=True)
-        tips, trees = await self._trees(sid, vm.id)
+        tips, trees, counted = await self._trees(sid, vm.id)
         # sealed with the task's key (`sealfile`, ADR-776 section 2b)
         scratch = await bulkio.run(bulkio.make_scratch, env.scratch, session.task_id, "ctx-")
         try:
@@ -314,7 +323,7 @@ class Checkpointer:
                 raise _Stop("key_missing", postpone=True)
             # no workspace, no file history, the reference of the repositories (ADR-072 addendum 2026-12-12)
             sealed_tar = scratch / "stripped.tar"
-            stripping = await _strip(tar, sealed_tar, tips, limits)
+            stripping = await _strip(tar, sealed_tar, tips, limits, count=counted)
             state = archive.git_state(stripping.unsaved)
             stored = await bulkio.run(self._seal, session, key, sealed_tar)
             async with env.sessions.transaction() as conn:
@@ -343,22 +352,33 @@ class Checkpointer:
         )
         return stored
 
-    async def _trees(self, sid: str, vm_id: str) -> tuple[list[gittree.Tip], list[dict[str, Any]] | None]:
-        """The session's repositories (`gittree.tips`) and, for a guest with `CONTEXT-NO-WORKSPACE`, the trees of the
-        export request it counts the unsaved files against (None for an older guest: `strip` counts them)."""
+    async def _trees(self, sid: str, vm_id: str) -> tuple[list[gittree.Tip], list[dict[str, Any]] | None, bool]:
+        """The session's repositories (`gittree.tips`), for a guest with `CONTEXT-NO-WORKSPACE` the trees of the export
+        request it counts the unsaved files against (None for an older guest: `strip` counts them), and whether the
+        unsaved files are counted at all. Trees above the guest's request limits (`TREE_DIRS_MAX` directories,
+        `TREE_FILES_MAX` paths in all) are not sent - the guest would refuse the request and the conversation would
+        get no checkpoint: the checkpoint is taken without a count (`git_unsaved`, the note says the count was not
+        possible)."""
         async with self.env.sessions.transaction() as conn:
             tips = await gittree.tips(conn, sid)
             counts = await guest_features.current_guest(conn, vm_id, guest_features.NO_WORKSPACE)
         if not counts:
-            return tips, None
-        return tips, [
-            {
-                "dir": tip.base.dir,
-                "files": dict(tip.tree),
-                "format": gitobj.object_format((tip.head or tip.base).commit),
-            }
-            for tip in tips
-        ]
+            return tips, None, True
+        if len(tips) > TREE_DIRS_MAX or sum(len(tip.tree) for tip in tips) > TREE_FILES_MAX:
+            self.env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)}")
+            return tips, None, False
+        return (
+            tips,
+            [
+                {
+                    "dir": tip.base.dir,
+                    "files": dict(tip.tree),
+                    "format": gitobj.object_format((tip.head or tip.base).commit),
+                }
+                for tip in tips
+            ],
+            True,
+        )
 
     async def _watch_turn(self, session: records.LocalSession, vm: Any, found: archive.Context) -> None:
         """A `working` session whose conversation ends with a final answer and did not change since its export before

@@ -289,7 +289,11 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    repository directory the repository, the branch of its newest push (null for a checkout at a commit), that pushed
    commit, and `head`, the newest commit made from the directory with `github.commit` after it that no push moved a
    branch to (null when there is none; GitHub holds it, no branch names it). No file content, no blob list: the
-   restore needs neither. Never a `work/` member. `context.json` names `workspace: "none"`, the workspace's file count
+   restore needs neither. Never a `work/` member. The transcript stays whole: by the owner's decision a checkpoint
+   holds only what the hub needs to continue a session - the conversation (transcript) and the session metadata -, and
+   the conversation is the only place where file contents the session read or wrote remain (tool results such as the
+   output of a read, tool inputs such as the text of a write, the tool results of its companion directory), encrypted
+   and never as a workspace or repository. `context.json` names `workspace: "none"`, the workspace's file count
    and bytes, and `unsaved` (point 4).
 2. **Guest and runner, at once for every VM.** A guest with the change `CONTEXT-NO-WORKSPACE` exports no workspace
    (`agent_guest.contexts`); the runner sends it the trees of the session's repositories (`gittree.tips`: the blobs of

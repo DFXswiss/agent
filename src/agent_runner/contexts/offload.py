@@ -61,12 +61,13 @@ def strip_file(
     references: Sequence[gitpart.Reference],
     trees: Mapping[str, Mapping[str, str]],
     limits: Any,
+    count: bool = True,
     seal: sealfile.Seal | None = None,
 ) -> gitpart.Stripping:
     """`gitpart.strip` (runs in the worker process)."""
     _bind(source, seal)
     try:
-        return gitpart.strip(source, target, references, trees, limits)
+        return gitpart.strip(source, target, references, trees, limits, count=count)
     finally:
         sealfile.unbind(source.parent)
 
@@ -127,11 +128,14 @@ async def strip(
     trees: Mapping[str, Mapping[str, str]],
     limits: Any,
     *,
+    count: bool = True,
     seal: sealfile.Seal | None = None,
 ) -> gitpart.Stripping:
     """`gitpart.strip` in a worker process (module docstring); `seal` the seal of the directory of both files."""
     plain = {directory: dict(files) for directory, files in trees.items()}
-    return await _run(strip_file, source, target, references=list(references), trees=plain, limits=limits, seal=seal)
+    return await _run(
+        strip_file, source, target, references=list(references), trees=plain, limits=limits, count=count, seal=seal
+    )
 
 
 async def unreferenced(source: Path, target: Path, limits: Any, *, seal: sealfile.Seal | None = None) -> None:

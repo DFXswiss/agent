@@ -1,6 +1,7 @@
 # ADR-093: Workgroup VMs move to the current golden by themselves, paused sessions move with them
 
 Status: Accepted (2026-11-25)
+Amended by the [ADR-072 addendum 2026-12-12](072-session-context-resume.md#addendum-2026-12-12-a-checkpoint-holds-no-workspace) (rule E-67, the hub stores no copies of code): a checkpoint carries no workspace, so a paused session's files are no longer carried over to the new VM - the session checks its repositories out from git again; a checkpoint is complete when git holds the whole workspace (`git`), one with work git does not hold (`git_unsaved`) holds the switch (`workspace_incomplete`). §§1 and 4 below are marked where they describe the state before.
 
 - [KONZEPT](../KONZEPT.md): [Idee 40](../KONZEPT.md#k-idee-40), [Idee 39](../KONZEPT.md#k-idee-39), [Idee 32](../KONZEPT.md#k-idee-32), [E-02](../KONZEPT.md#e-02), [E-19](../KONZEPT.md#e-19), [E-25](../KONZEPT.md#e-25), [E-26](../KONZEPT.md#e-26)
 - Deviates from DESIGN.md: no
@@ -33,12 +34,12 @@ device builds its golden).
 | Workspace files, also never committed ones | **no, since the ADR-072 addendum of 2026-12-12** (the hub stores no copies of code): the checkpoint carries the reference of the repositories (`git.json` v2) and the paths and counts of what git does not hold (`unsaved`); the restored session checks its branches out with `github.checkout`. A paused session with unsaved work holds the switch (`checkpoint_state` `git_unsaved` -> `workspace_incomplete`), so no switch loses it unseen; until 2026-12-12 a walk of the file system carried them | `agent_guest.contexts.unsaved`, `agent_runner.contexts.gitpart.strip`, `agent_runner.contexts.store.COMPLETE_STATES` |
 | Repository state | as a reference only since 2026-12-12 (repository, branch, pushed commit, an unpushed one); a checkout is a plain tree without `.git` (`github.checkout`, `files/import`); `.git` can never exist in a workspace (`policy.PROTECTED_DIRS`), commits and pushes are platform operations | `agent_runner.contexts.gittree.tips`, `agent_runner.github.checkout`, `agent_guest.policy` |
 | Large workspaces | no workspace is carried since 2026-12-12; above `files.MAX_ENTRIES` (100 000 entries) the unsaved files are not counted (`unsaved` absent, state `git_unsaved`) | `contexts.unsaved`, `context.json` |
-| Links leaving the workspace, devices, FIFOs, files of another owner, unreadable entries, protected names | not carried and, since 2026-12-12, not counted as unsaved either (a checkpoint sealed before counted them, `workspace_omitted`) | `contexts._UnsavedWalk`, `archive.Context.workspace_state` |
+| Links, devices, FIFOs, files of another owner, unreadable entries, protected names | not carried. Since 2026-12-12 counted as unsaved with their paths: a link like a file whose content is its target (a tracked link git holds is saved), a device, FIFO, file of another owner or unreadable file or directory as `unread`; only protected names (`.git`, `.claude`, `CLAUDE.md`, `AGENTS.md`), which no session writes, are not counted. A checkpoint sealed before counted the entries it left out (`workspace_omitted`) | `contexts._UnsavedWalk`, `gitpart.UnsavedCount`, `archive.Context.workspace_state` |
 | Background processes of the session | no - but they do not survive a pause either: the guest stops the session's unit when it suspends the session | `agent_guest.sessions` (suspend) |
 | The session's home outside the conversation's own files (caches, tools installed there, Claude Code's project memory or plans below `.claude`) | no - tool state; the new golden brings the tools. The same holds for every restore on another VM since KOR-33 | `agent_guest.contexts` (`TRANSCRIPT` members) |
 | Work VMs (test, browser) of the session | not needed: separate Lima instances, not tied to the workgroup VM; the mirror is synchronised again by its manifest | `workvm.manager`, 13-work-vm.md |
 | Child sessions (subagents) | no checkpoint; a child is never moved from the VM it runs on (since ADR-075 addendum 9 that is not necessarily its parent's: a new child is placed by the rules of every session) | `prompts.resume` (child sessions), ADR-088 |
-| Whether a checkpoint was complete | the log line `checkpoint_taken … workspace=… omitted=…`, not stored; a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current | `checkpoint.Checkpointer._checkpoint`, `store.drop_due` |
+| Whether a checkpoint was complete | stored since migration 0034 as `checkpoint_state`; the log line `checkpoint_taken … workspace=<git, git_unsaved or a state of before> … workspace_files=… stored_workspace_bytes=0 … unsaved=<count or unknown>` (until 2026-12-12: `workspace=… omitted=…`); a request that ended without a checkpoint (`dropped`: transcript too large, export refused, eight failed attempts) left the older checkpoint in place as if it were current | `checkpoint.Checkpointer._checkpoint`, `store.drop_due` |
 | The main orchestrator session (ADR-082) | never checkpointed and never suspended while it is the orchestrator (the hosted orchestrator's: paused for a move once its state is kept, ADR-320 §4) | `0031_orchestrator.sql`, `store._NOT_ORCHESTRATOR` |
 
 The reason "unsaved files of paused sessions would be lost" no longer holds for main sessions whose newest checkpoint
@@ -131,13 +132,17 @@ prints the same. Which of these applies (`upgrade.status`) and which sessions a 
 old VM's state (`upgrade.without_state`) the hub derives and serves (addendum E-58); the clients compute neither.
 
 ### 4. What the user notices
-The restore note of the moved session (`restored_line`, place `golden`): "This is your own earlier conversation of
-this task, continued from its checkpoint of … on the new version of the workgroup VM (it was updated while the session
-was paused); your files were carried over: your workspace was restored as it was." Without the work-VM sentence of
-the other places: work VMs are separate and still there.
-The audit `session.context_restored` gains the optional `moved: "golden"`; the hub stores it on the session as
-`context_reason = golden_switch` and the task shows one line: "Continued on the new version of the workgroup VM -
-files carried over."
+Since the ADR-072 addendum of 2026-12-12 the restore note of the moved session (`restored_line`, place `golden`) reads
+"This is your own earlier conversation of this task, continued from its checkpoint of … on the new version of the
+workgroup VM (it was updated while the session was paused); your workspace starts empty, because the platform stores
+no copies of code - git holds it …", followed by the repositories to check out and what git did not hold. The audit
+`session.context_restored` names `workspace` `git` or `git_unsaved` with `unsaved` and the optional `moved: "golden"`;
+the hub stores `context_reason` `workspace_from_git` or `workspace_unsaved` (the workspace reason comes first), and the
+task shows "Continued with the full conversation; the code comes back from git …". Without the work-VM sentence of the
+other places: work VMs are separate and still there.
+Before 2026-12-12 (checkpoints sealed then, restored as before): the note said "your files were carried over: your
+workspace was restored as it was.", the hub stored `context_reason = golden_switch` and the task showed "Continued on
+the new version of the workgroup VM - files carried over."
 
 ### 5. By hand
 `POST /v1/workgroups/{wg}/vms/{vm}/switch` (body `{}`, browser or agent key; `wg:read` and `org:admin` of the

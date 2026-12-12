@@ -543,10 +543,13 @@ def strip(
     references: Sequence[Reference],
     trees: Mapping[str, Mapping[str, str]],
     limits: tarsafe.Limits,
+    *,
+    count: bool = True,
 ) -> Stripping:
     """Write the archive `source` without workspace and file history, with the reference of the repositories, to
     `target` (module docstring); the measurement. `trees` maps each repository directory to the `{path: blob}` of the
-    commit its unsaved files are counted against (only for an archive with workspace members)."""
+    commit its unsaved files are counted against (only for an archive with workspace members); `count` False: the
+    guest got no trees (too many), so nothing was counted - `unsaved` stays unknown."""
     counts = Stripping(repos=len(references))
     formats = {item.dir: gitobj.object_format(item.head or item.commit) for item in references}
     workspace = _measure(source, limits, counts)
@@ -566,7 +569,7 @@ def strip(
                 context = json.loads(_read(entry.reader, entry.size))
                 assert isinstance(context, dict)
                 if workspace or context.get("workspace") != WORKSPACE_NONE:
-                    context = _without_workspace(context, counts)
+                    context = _without_workspace(context, counts, count=count)
                 else:
                     # a guest without workspace counted it itself (`checkpoint_taken` names its counts)
                     counts.workspace_files = _count(context.get("workspace_files", 0))
@@ -605,11 +608,11 @@ def unreferenced(source: Path, target: Path, limits: tarsafe.Limits) -> None:
             written.addfile(_member(entry), reader)
 
 
-def _without_workspace(context: dict[str, Any], counts: Stripping) -> dict[str, Any]:
+def _without_workspace(context: dict[str, Any], counts: Stripping, *, count: bool = True) -> dict[str, Any]:
     """The `context.json` of an older guest's archive as a guest with `CONTEXT-NO-WORKSPACE` writes it: `workspace`
     `none`, the measured workspace, `unsaved` when it was counted (an archive whose workspace the guest left out, too
     large, has none: unknown)."""
-    if counts.unsaved is None and context.get("workspace") == "empty":
+    if counts.unsaved is None and context.get("workspace") == "empty" and count:
         counts.unsaved = Unsaved()  # the guest found nothing in the workspace
     omitted = context.get("workspace_omitted", 0)
     if counts.unsaved is not None and isinstance(omitted, int) and not isinstance(omitted, bool) and omitted > 0:
