@@ -177,9 +177,6 @@ def test_a_child_without_a_model_runs_on_the_executor_model(ops: Ops) -> None:
     assert _requested(ops, team) == "claude-sonnet-5-5"
     own = _child(ops, session, model="claude-haiku-4-5")["child_session_id"]
     assert _requested(ops, own) == "claude-haiku-4-5"  # a model of the request wins
-    # a grandchild is no child of the orchestrator session: as before
-    grandchild = _child(ops, team)["child_session_id"]
-    assert _requested(ops, grandchild) is None
     state = ops.fleet.client(ops.device).get("/v1/device/state").json()
     entries = {item["session_id"]: item for item in state["sessions"]}
     # the executor model the hub chose is a preference (ADR-1012 section 4); the request's own model is required
@@ -189,6 +186,36 @@ def test_a_child_without_a_model_runs_on_the_executor_model(ops: Ops) -> None:
     assert ops.desk.rows(
         "SELECT id::text, requested_by_role FROM hub.session WHERE id IN (%s, %s, %s) ORDER BY id", team, own, default
     ) == sorted([(team, True), (own, False), (default, True)])
+
+
+def _by_role(ops: Ops, session: str) -> tuple[Any, Any]:
+    """`(requested_model, requested_by_role)` of a session."""
+    found = ops.desk.rows("SELECT requested_model, requested_by_role FROM hub.session WHERE id = %s", session)[0]
+    return found[0], found[1]
+
+
+def test_the_executor_model_is_the_default_of_every_subagent_at_any_depth(ops: Ops) -> None:
+    """ADR-1012 section 4: a subagent of an executing subagent - depth 2 and below - that names no model prefers the
+    executor model too (never the orchestrator model of the main session), registered through `subagent.request`; a
+    child of a subagent whose request named its own model inherits that model's binding as before."""
+    _task, session = _orchestrating(ops)
+    child = _child(ops, session)["child_session_id"]
+    grandchild = _child(ops, child)["child_session_id"]  # depth 2
+    assert ops.desk.rows("SELECT depth FROM hub.session WHERE id = %s", grandchild) == [(2,)]
+    assert _by_role(ops, grandchild) == (EXECUTOR, True)
+    great = _child(ops, grandchild)["child_session_id"]  # depth 3
+    assert _by_role(ops, great) == (EXECUTOR, True)
+    # a grandchild that names its model: required, its own
+    named = _child(ops, child, model="claude-haiku-4-5")["child_session_id"]
+    assert _by_role(ops, named) == ("claude-haiku-4-5", False)
+    # below a subagent whose request named its model: nothing named, the binding of that model as before
+    below = _child(ops, named)["child_session_id"]
+    assert _by_role(ops, below) == (None, False)
+    entries = {
+        item["session_id"]: item for item in ops.fleet.client(ops.device).get("/v1/device/state").json()["sessions"]
+    }
+    assert entries[grandchild]["model_id_pref"] == EXECUTOR
+    assert "model_required" not in entries[grandchild]
 
 
 def test_the_device_state_names_the_computed_profile_of_the_main_session_only(ops: Ops) -> None:

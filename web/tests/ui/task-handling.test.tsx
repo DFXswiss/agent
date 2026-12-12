@@ -416,7 +416,9 @@ describe('the form "New task"', () => {
 });
 
 describe('"Capture task"', () => {
-  async function capture(options: { config?: PlatformConfig; default?: string; read?: () => unknown } = {}) {
+  async function capture(
+    options: { config?: PlatformConfig; default?: string; read?: () => unknown; locale?: 'en' | 'de' } = {},
+  ) {
     const t = await taskWorld();
     setConfig(t.store, options.config ?? ON);
     t.client.on(
@@ -428,7 +430,7 @@ describe('"Capture task"', () => {
     t.client.on('POST /v1/tasks', (body) =>
       (body as { events: unknown[] }).events.length === 1 ? captured(t, body) : created(t, body),
     );
-    mountKit(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />);
+    mountKit(t, <CaptureForm org={t.org} wgs={[t.wg]} name={() => 'Default'} />, options.locale);
     fireEvent.click(screen.getByTestId('tickets.capture.open'));
     return t;
   }
@@ -472,13 +474,30 @@ describe('"Capture task"', () => {
         throw new HubError('unavailable', 503);
       },
     });
-    await screen.findByTestId('tickets.capture.handling.failed');
+    const failed = await screen.findByTestId('tickets.capture.handling.failed');
+    // the form says what it does without a choice: a plain to-do, not the organization's setting
+    expect(within(failed).getByRole('alert').textContent).toMatch(
+      /^The organization's preselection could not be loaded: .+\. Without a choice, a plain to-do is captured; no agent starts\.$/,
+    );
     fill();
     fireEvent.click(screen.getByTestId('tickets.capture.submit'));
     await screen.findByTestId('tickets.capture.done');
     expect(posted(t)[0]!.events).toHaveLength(1);
     expect(posted(t)[0]).not.toHaveProperty('handling');
     expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(0);
+  });
+
+  it('says the failed read of the capture form in German', async () => {
+    await capture({
+      locale: 'de',
+      read: () => {
+        throw new HubError('unavailable', 503);
+      },
+    });
+    const failed = await screen.findByTestId('tickets.capture.handling.failed');
+    expect(within(failed).getByRole('alert').textContent).toMatch(
+      /^Die Vorauswahl der Organisation konnte nicht geladen werden: .+\. Ohne Wahl wird ein einfaches To-do erfasst; kein Agent startet\.$/,
+    );
   });
 
   it('starts the task when the person picks a session although the setting cannot be read', async () => {

@@ -10,7 +10,8 @@ clients preselect.
   `hub.row_history`, E-66) and the audit row `org.task_handling` with the changed values.
 - `role_model(connection, org, handling)`: the model of a task handled by `session` or `orchestrator` that is started
   without a model the person chose; `child_model(connection, org, parent, requested)`: the model of a subagent - its
-  own, else the executor model when its parent is an orchestrator session, else none.
+  own, else in an orchestrator task the executor model at any depth below the orchestrator session (unless its parent
+  runs on a model its own request named), else none.
 """
 
 from __future__ import annotations
@@ -139,9 +140,24 @@ def role_model(connection: Connection, org_id: UUID, handling: str) -> str | Non
 
 def child_model(connection: Connection, org_id: UUID, parent: UUID, requested: str | None) -> tuple[str | None, bool]:
     """The model a subagent is started for (module docstring) and whether the hub chose it: its request's own (a
-    required model), else the organization's executor model when its parent is an orchestrator session (ADR-1012
-    section 4; a preference, like a role model: `hub.session.requested_by_role`), else none (the task's model or the
-    owner's default applies as before)."""
-    if requested is not None or not orchestrating(connection, parent):
+    required model); else, in a task handled by `orchestrator`, the organization's executor model at any depth
+    (ADR-1012 section 4; a preference, like a role model: `hub.session.requested_by_role`) - for a child of the
+    orchestrator session and for a child of a subagent that itself runs on the executor model -; else none: a child of
+    a subagent whose request named its own model inherits that model's binding as before (ADR-791), and outside an
+    orchestrator task the task's model or the owner's default applies as before."""
+    if requested is not None:
         return requested, False
-    return current(connection, org_id)["executor_model"], True
+    if orchestrating(connection, parent) or _on_executor_model(connection, parent):
+        return current(connection, org_id)["executor_model"], True
+    return None, False
+
+
+def _on_executor_model(connection: Connection, session: UUID) -> bool:
+    """Whether `session` is a subagent of a task handled by `orchestrator` that runs on the executor model the hub
+    chose for it (`requested_by_role`), so its own children default to the executor model too."""
+    row = connection.execute(
+        "SELECT s.requested_by_role AND t.handling = 'orchestrator' FROM hub.session s"
+        " JOIN hub.task t ON t.id = s.task_id WHERE s.id = %s",
+        (session,),
+    ).fetchone()
+    return row is not None and bool(row[0])

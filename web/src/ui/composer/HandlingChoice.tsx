@@ -4,7 +4,8 @@
 // on (`useHandling`: off, the forms show nothing of it and send no `handling`). Preselected with the organization's
 // `default_handling` (`GET /v1/orgs/{org}/task-handling`, read with every form, never kept). Before it is read, and
 // when it cannot be read, no option is chosen and the form sends no `handling`: the hub applies the organization's
-// preselection to a task that names none. A read that failed is said with "Try again", which reads it again. A choice
+// preselection to a task with its prompt that names none, and the capture form captures a plain to-do. A read that
+// failed is said with "Try again", which reads it again, in the words of the form (`capture`). A choice
 // of the person wins over the preselection and is always sent.
 import { useCallback, useEffect, useId, useState } from 'react';
 import { requestErrorCode } from '../../core/requests/client';
@@ -72,6 +73,7 @@ export function HandlingChoice({
   testId,
   failed = null,
   onRetry,
+  capture = false,
 }: {
   /** The chosen option; null: none is shown as chosen. */
   readonly value: Handling | null;
@@ -83,6 +85,9 @@ export function HandlingChoice({
   /** The code of a failed read of the preselection: said below the options, with "Try again" (`onRetry`). */
   readonly failed?: string | null;
   readonly onRetry?: () => void;
+  /** The capture form: without a choice it captures a plain to-do, which the failed read says (not the hub's
+   *  preselection, which applies only to a task sent with its prompt). */
+  readonly capture?: boolean;
 }) {
   const { t, error } = useI18n();
   const name = useId();
@@ -122,7 +127,9 @@ export function HandlingChoice({
       {failed !== null && (
         <div className="flex flex-wrap items-center gap-2" data-testid={`${testId}.failed`} data-code={failed}>
           <p className="text-sm text-red-800" role="alert">
-            {t('handling.choice.load-failed', { reason: error(failed).title })}
+            {t(capture ? 'handling.choice.load-failed-capture' : 'handling.choice.load-failed', {
+              reason: error(failed).title,
+            })}
           </p>
           <button
             type="button"

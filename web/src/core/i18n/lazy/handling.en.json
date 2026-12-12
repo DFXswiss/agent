@@ -1,6 +1,7 @@
 {
   "choice.label": "How is the task handled?",
   "choice.load-failed": "The organization's preselection could not be loaded: {reason}. Without a choice, the organization's setting applies.",
+  "choice.load-failed-capture": "The organization's preselection could not be loaded: {reason}. Without a choice, a plain to-do is captured; no agent starts.",
   "choice.retry": "Try again",
   "value.todo": "To-do only",
   "value.session": "One session",

@@ -2680,11 +2680,14 @@ what the runner does: it carries the order out and reports facts.
   does not list yet - a subagent starts right after its `subagent.request` - starts on the order the registration
   answer named for it (`child_access`) and on nothing else: no entry of its parent or of its task stands in for a
   decision (the former stand-ins of HOT-31 ended). `sessions[].model_required` (optional, default false; anything
-  but a boolean fails the step) marks `model_id_pref` as the model chosen for the session (its requested model) or for
-  the task, also one the hub stored as a role model (ADR-1012 §4): the runner never replaces
-  it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A subagent's own
-  `model_id` is required the same way; the registration names it to the hub (`child_model`). A subagent that names
-  none runs the task's model as a required model as well: the hub decides its access for that model and names it
+  but a boolean fails the step) marks `model_id_pref` as a model a person chose - the session's requested model that
+  its request named, or a person's model of the task (`agent_hub.models.access.REQUIRED_MODEL`): the runner never
+  replaces it, and its check refuses an ordered access whose catalog does not serve it (`model_not_served`). A role
+  model or an executor model the hub chose (ADR-1012 §4) is a preference: named as `model_id_pref` without
+  `model_required`, like the owner's default. A subagent's own `model_id` is required the same way; the registration
+  names it to the hub (`child_model`). A subagent that names none runs the task's model - required only when a person
+  chose it; in an orchestrator task the executor model, a preference - and the hub decides its access for that model
+  and names it
   with the order (`child_model {model_id, required}` of the registration answer, kept with the order in
   `model.orders` until the device state lists the child), and `subagents.controller.child_desired` and a resume
   before that (`prompts.resume.desired_of`) take it; only an answer that names no model leaves the model its parent

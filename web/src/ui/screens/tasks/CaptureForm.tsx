@@ -235,6 +235,7 @@ export function CaptureForm({
             disabled={fixed}
             failed={handling.failed}
             onRetry={handling.retry}
+            capture
             testId="tickets.capture.handling"
           />
         )}
