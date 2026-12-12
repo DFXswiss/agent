@@ -1,11 +1,11 @@
 """A38 stage 3 (docs/a38.md "Test and review protocol", ADR-1065): the release gate `platform-release-gate.yml`.
 
-The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the pull request, the
-workflow runs of the head, their jobs, the comments and the collaborator permissions, and records every commit status
-the script posts. The status `a38/release-gate` is what the branch protection of main requires: it may end `success`
-only when every light workflow and every heavy suite has a green newest run at the exact head and the newest valid
-release-review and Cloudflare security review records of that head say `pass`. The mutation tests at the end change
-one rule of the script each and show that a test of this file then fails.
+The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` that serves the repository, the list
+of recorders per branch, the pull request, the workflow runs of the head, their jobs, the comments and the collaborator
+permissions, and records every commit status the script posts. The status `a38/release-gate` is what the ruleset of
+main requires: it may end `success` only when every light workflow and every heavy suite has a green newest run at the
+exact head and the newest valid release-review and Cloudflare security review records of that head say `pass`. The
+mutation tests at the end change one rule of the script each and show that a test of this file then fails.
 """
 
 from __future__ import annotations
@@ -24,10 +24,12 @@ import yaml
 ROOT = Path(__file__).resolve().parents[2]
 WORKFLOWS = ROOT / ".github" / "workflows"
 GATE = WORKFLOWS / "platform-release-gate.yml"
+RECORDERS = ROOT / ".github" / "release-recorders.json"
 CONTEXT = "a38/release-gate"
 REPO = "DFXswiss/agent"
 HEAD = "c" * 40
 OLDER = "d" * 40
+CREATED = "2026-12-12T20:00:00Z"
 LIGHT = ("platform-static.yml", "platform-pr-check.yml")
 HEAVY = ("test.yml", "platform-runner.yml", "platform-web.yml", "platform-web-e2e.yml")
 JOBS = {
@@ -50,6 +52,9 @@ def fail(path):
         if part in path:
             sys.stderr.write("gh: Server Error (HTTP 500)\n")
             sys.exit(1)
+def missing():
+    sys.stderr.write("gh: Not Found (HTTP 404)\n")
+    sys.exit(1)
 if "-X" in args:
     assert args[args.index("-X") + 1] == "POST", args
     path = args[args.index("-X") + 2]
@@ -59,9 +64,18 @@ if "-X" in args:
         log.write(json.dumps({"path": path, **fields}) + "\n")
     sys.exit(0)
 paginate = "--paginate" in args
-path = [arg for arg in args[1:] if not arg.startswith("--") and arg not in (".[] | tojson", ".jobs[] | tojson")][0]
+skip = (".[] | tojson", ".jobs[] | tojson", "Accept: application/vnd.github.raw")
+path = [arg for arg in args[1:] if not arg.startswith("-") and arg not in skip][0]
 fail(path)
-if path == "repos/DFXswiss/agent/pulls/7":
+if path == "repos/DFXswiss/agent":
+    print(json.dumps({"full_name": "DFXswiss/agent", "default_branch": state["default_branch"]}))
+elif path.startswith("repos/DFXswiss/agent/contents/.github/release-recorders.json?ref="):
+    assert args[args.index("-H") + 1] == "Accept: application/vnd.github.raw", args
+    text = state["recorder_files"].get(path.split("?ref=", 1)[1])
+    if text is None:
+        missing()
+    sys.stdout.write(text)
+elif path == "repos/DFXswiss/agent/pulls/7":
     print(json.dumps(state["pull"]))
 elif "/actions/workflows/" in path:
     name, _, query = path.split("/actions/workflows/", 1)[1].partition("/runs?")
@@ -83,8 +97,7 @@ elif "/collaborators/" in path and path.endswith("/permission"):
     login = path.split("/collaborators/", 1)[1].rsplit("/", 1)[0]
     answer = state["permissions"].get(login)
     if answer is None:
-        sys.stderr.write("gh: Not Found (HTTP 404)\n")
-        sys.exit(1)
+        missing()
     print(json.dumps(answer))
 else:
     sys.exit(f"unexpected {args}")
@@ -96,11 +109,19 @@ PERMISSIONS = {
     "admin": {"permission": "admin"},
     "reader": {"permission": "read"},
     "triager": {"permission": "triage"},
-    # bots and Apps with write access: their records must still be refused (only a human user counts)
+    "unlisted": {"permission": "admin"},
+    # bots and Apps with write access: their records must still be refused (only a user of type User counts)
     "dfx-agent[bot]": {"permission": "write"},
     "github-actions[bot]": {"permission": "write"},
     "renovate[bot]": {"permission": "write"},
 }
+LISTED = ["releaser", "Maintainer", "admin", "reader", "triager", "stranger", "dfx-agent[bot]", "github-actions[bot]"]
+"""The recorders of the default branch in the fake (`Maintainer`: logins compare without case); every poster the tests
+use is listed except `unlisted` and `renovate[bot]`, so the other rules are tested on their own."""
+
+
+def recorder_file(names: Any) -> str:
+    return json.dumps({"recorders": names})
 
 
 def committed_script() -> str:
@@ -115,9 +136,23 @@ def record_body(kind: str, head: str = HEAD, result: str = "pass", **extra: Any)
 
 
 def comment(
-    body: str, *, ident: int, login: str = "releaser", user_type: str = "User", association: str = "MEMBER"
+    body: str,
+    *,
+    ident: int,
+    login: str = "releaser",
+    user_type: str = "User",
+    updated: str = CREATED,
+    app: Any = None,
 ) -> dict[str, Any]:
-    return {"id": ident, "body": body, "user": {"login": login, "type": user_type}, "author_association": association}
+    return {
+        "id": ident,
+        "body": body,
+        "user": {"login": login, "type": user_type},
+        "author_association": "MEMBER",
+        "created_at": CREATED,
+        "updated_at": updated,
+        "performed_via_github_app": app,
+    }
 
 
 def passing_records() -> list[dict[str, Any]]:
@@ -157,9 +192,13 @@ def run_release_gate(
     jobs: dict[str, list[dict[str, Any]]] | None = None,
     comments: list[dict[str, Any]] | None = None,
     permissions: dict[str, Any] | None = None,
+    recorder_files: dict[str, str] | None = None,
+    default_branch: str = "develop",
     fail: list[str] | None = None,
     unfiltered: bool = False,
     number: str = "7",
+    event: str = "pull_request",
+    ref: str = "refs/pull/7/merge",
     ok: bool = True,
     output: list[str] | None = None,
     script: str | None = None,
@@ -178,6 +217,8 @@ def run_release_gate(
         "jobs": default_jobs if jobs is None else jobs,
         "comments": passing_records() if comments is None else comments,
         "permissions": PERMISSIONS if permissions is None else permissions,
+        "recorder_files": {"develop": recorder_file(LISTED)} if recorder_files is None else recorder_files,
+        "default_branch": default_branch,
         "fail": fail or [],
         "unfiltered": unfiltered,
     }
@@ -188,6 +229,8 @@ def run_release_gate(
         "FAKE_STATE": str(tmp_path / "state.json"),
         "FAKE_LOG": str(log),
         "REPO": REPO,
+        "EVENT": event,
+        "REF": ref,
         "PR": number,
         "RUN_URL": "https://github.com/DFXswiss/agent/actions/runs/1",
     }
@@ -210,11 +253,31 @@ def final(statuses: list[dict[str, str]]) -> str:
 # --- the verdict --------------------------------------------------------------------------------------------------
 
 
-def test_a_complete_stage_3_is_success(tmp_path: Path) -> None:
-    statuses = run_release_gate(tmp_path)
+@pytest.mark.parametrize(
+    ("event", "ref"),
+    [
+        ("pull_request", "refs/pull/7/merge"),
+        ("issue_comment", "refs/heads/develop"),
+        ("workflow_run", "refs/heads/develop"),
+        ("workflow_dispatch", "refs/heads/main"),
+    ],
+)
+def test_a_complete_stage_3_is_success(tmp_path: Path, event: str, ref: str) -> None:
+    statuses = run_release_gate(tmp_path, event=event, ref=ref)
     assert [status["state"] for status in statuses] == ["pending", "success"]
     assert all(len(status["description"]) <= 140 for status in statuses)
     assert statuses[-1]["target_url"] == "https://github.com/DFXswiss/agent/actions/runs/1"
+
+
+@pytest.mark.parametrize(
+    "ref", ["refs/heads/develop", "refs/heads/staging", "refs/heads/feature", "refs/heads/Main", ""]
+)
+def test_a_dispatch_outside_main_is_refused_and_posts_nothing(tmp_path: Path, ref: str) -> None:
+    """A dispatch runs the workflow file of its branch: only main's copy may judge (a feature branch could carry a
+    changed one). The job condition skips such a dispatch; the script refuses it as well."""
+    output: list[str] = []
+    assert run_release_gate(tmp_path, event="workflow_dispatch", ref=ref, ok=False, output=output) == []
+    assert "a dispatch runs only on refs/heads/main" in output[0]
 
 
 @pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
@@ -271,23 +334,25 @@ def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("conclusion", ["skipped", "cancelled", "failure", None])
 @pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
-def test_a_job_that_did_not_succeed_fails_a_green_run(tmp_path: Path, workflow: str, conclusion: str | None) -> None:
-    """A run's conclusion is `success` also when a job was skipped: the light jobs and the final jobs of the suites
-    (`static`, `check`, `pytest`, `combine`, `web`, `e2e`) must have run and passed themselves."""
+@pytest.mark.parametrize("position", [0, -1])
+def test_a_job_that_did_not_succeed_fails_a_green_run(
+    tmp_path: Path, workflow: str, conclusion: str | None, position: int
+) -> None:
+    """A run's conclusion is `success` also when a job was skipped: every job of the latest attempt must have run and
+    passed, the first and the final one alike."""
     runs, jobs = green_runs()
-    run_id = str(runs[workflow][0]["id"])
-    jobs[run_id][-1]["conclusion"] = conclusion
+    jobs[str(runs[workflow][0]["id"])][position]["conclusion"] = conclusion
     assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs)) == "failure"
 
 
-def test_only_the_guest_tests_of_platform_runner_may_be_skipped(tmp_path: Path) -> None:
-    """`combine` judges a skip of the guest tests itself (only where `plan` left them out)."""
+def test_skipped_guest_linux_fails(tmp_path: Path) -> None:
+    """A manual run of platform-runner always selects the Linux guest tests (scripts/affected_tests.py,
+    scripts/ci_plan.py), so a skipped `guest-linux` is no complete suite."""
     runs, jobs = green_runs()
     jobs[str(runs["platform-runner.yml"][0]["id"])][2]["conclusion"] = "skipped"
-    assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs)) == "success"
-    runs, jobs = green_runs()
-    jobs[str(runs["platform-runner.yml"][0]["id"])][0]["conclusion"] = "skipped"
-    assert final(run_release_gate(tmp_path / "plan", runs=runs, jobs=jobs)) == "failure"
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs, output=output)) == "failure"
+    assert "job 'guest-linux / guest-linux' of run 1004 ended skipped" in output[0]
 
 
 @pytest.mark.parametrize("workflow", [*LIGHT, *HEAVY])
@@ -328,12 +393,13 @@ def test_a_record_of_another_head_does_not_count(tmp_path: Path) -> None:
     ("login", "user_type", "counts"),
     [
         ("releaser", "User", True),
-        ("maintainer", "User", True),
+        ("maintainer", "User", True),  # listed as `Maintainer`: logins compare without case
         ("admin", "User", True),
         ("reader", "User", False),
         ("triager", "User", False),
-        ("stranger", "User", False),  # no collaborator: 404
-        # a bot or an App never counts, also when the permission API answers write for its login (fake `gh` below)
+        ("stranger", "User", False),  # listed, but no collaborator: 404
+        ("unlisted", "User", False),  # admin, but not in the list of recorders
+        # a bot or an App never counts, also when it is listed and has write permission
         ("dfx-agent[bot]", "Bot", False),
         ("github-actions[bot]", "Bot", False),
         ("renovate[bot]", "Bot", False),
@@ -342,7 +408,7 @@ def test_a_record_of_another_head_does_not_count(tmp_path: Path) -> None:
         ("releaser", "", False),
     ],
 )
-def test_only_a_human_user_with_write_access_counts(tmp_path: Path, login: str, user_type: str, counts: bool) -> None:
+def test_only_a_listed_user_with_write_access_counts(tmp_path: Path, login: str, user_type: str, counts: bool) -> None:
     comments = [
         comment(record_body("release-review"), ident=101, login=login, user_type=user_type),
         comment(record_body("cloudflare-security-review"), ident=102),
@@ -350,17 +416,71 @@ def test_only_a_human_user_with_write_access_counts(tmp_path: Path, login: str, 
     assert final(run_release_gate(tmp_path, comments=comments)) == ("success" if counts else "failure")
 
 
-def test_a_record_of_the_platform_app_is_refused_even_with_write_permission(tmp_path: Path) -> None:
-    """Fail closed and the same in every repository: a release record counts only from a human GitHub user; the platform
-    App `dfx-agent[bot]` is refused although its login has write permission here, and its pass changes nothing."""
+def test_a_record_of_the_platform_app_is_refused_even_listed_with_write_permission(tmp_path: Path) -> None:
     comments = [
         comment(record_body("release-review"), ident=101, login="dfx-agent[bot]", user_type="Bot"),
         comment(record_body("cloudflare-security-review"), ident=102),
     ]
     output: list[str] = []
     assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
-    assert "comment 101: the poster has no write access; ignored" in output[0]
+    assert "comment 101: the poster is no user; ignored" in output[0]
     assert f"no release-review record for {HEAD[:12]}" in output[0]
+
+
+def test_an_edited_record_does_not_count(tmp_path: Path) -> None:
+    """A correction is a new comment: an edited record (also an edit of a `fail` into a `pass`) is ignored."""
+    comments = [
+        comment(record_body("release-review"), ident=101, updated="2026-12-12T21:00:00Z"),
+        comment(record_body("cloudflare-security-review"), ident=102),
+    ]
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
+    assert "comment 101: edited (a correction is a new comment); ignored" in output[0]
+    # an edited later `fail` does not withdraw anything either, a new `fail` comment does
+    edited_fail = comment(record_body("release-review", result="fail"), ident=200, updated="2026-12-12T21:00:00Z")
+    assert final(run_release_gate(tmp_path / "fail", comments=[*passing_records(), edited_fail])) == "success"
+
+
+@pytest.mark.parametrize("app", [{"id": 1, "slug": "some-app"}, {}, "x"])
+def test_a_record_posted_through_an_app_does_not_count(tmp_path: Path, app: Any) -> None:
+    comments = [
+        comment(record_body("release-review"), ident=101, app=app),
+        comment(record_body("cloudflare-security-review"), ident=102),
+    ]
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
+    assert "comment 101: posted through an App; ignored" in output[0]
+
+
+@pytest.mark.parametrize(
+    ("files", "note"),
+    [
+        ({}, "no .github/release-recorders.json on develop"),
+        ({"develop": recorder_file([])}, "lists no recorder"),
+        ({"develop": "[]"}, "is not a list of recorders"),
+        ({"develop": "not json"}, "is not a list of recorders"),
+        ({"develop": json.dumps({"recorders": "releaser"})}, "is not a list of recorders"),
+        ({"develop": json.dumps({"recorders": ["releaser", ""]})}, "is not a list of recorders"),
+        ({"develop": json.dumps({"recorders": ["releaser", 7]})}, "is not a list of recorders"),
+        ({"develop": json.dumps({"recorders": ["releaser"], "extra": 1})}, "is not a list of recorders"),
+        ({"develop": '{"recorders":["x"],"recorders":["releaser"]}'}, "is not a list of recorders"),
+        # a list on the pull request's head branch or any branch but the default one does not count
+        ({"staging": recorder_file(LISTED), "main": recorder_file(LISTED)}, "no .github/release-recorders.json"),
+    ],
+)
+def test_no_usable_list_of_recorders_lets_no_record_count(tmp_path: Path, files: dict[str, str], note: str) -> None:
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, recorder_files=files, output=output)) == "failure"
+    assert note in output[0]
+
+
+def test_the_list_is_read_from_the_default_branch_whatever_its_name(tmp_path: Path) -> None:
+    files = {"trunk": recorder_file(["releaser"]), "develop": recorder_file([])}
+    assert final(run_release_gate(tmp_path, recorder_files=files, default_branch="trunk")) == "success"
+
+
+def test_a_read_error_of_the_list_leaves_the_status_pending(tmp_path: Path) -> None:
+    assert final(run_release_gate(tmp_path, fail=["release-recorders.json"], ok=False)) == "pending"
 
 
 def test_a_fail_record_of_a_poster_without_write_access_changes_nothing(tmp_path: Path) -> None:
@@ -402,36 +522,50 @@ def test_a_malformed_record_does_not_count(tmp_path: Path, label: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("changes", "reason"),
+    "changes",
     [
-        ({"base": {"ref": "develop"}}, "the base is develop, not main"),
-        ({"base": {"ref": "Main"}}, "the base is Main, not main"),
-        ({"head": {"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}}}, "the head is not staging"),
-        ({"head": {"sha": HEAD, "ref": "Staging", "repo": {"full_name": REPO}}}, "the head is not staging"),
-        ({"head": {"sha": HEAD, "ref": "staging", "repo": {"full_name": "someone/agent"}}}, "the head is not staging"),
-        ({"head": {"sha": HEAD, "ref": "staging", "repo": None}}, "the head is not staging"),
+        {"head": {"sha": HEAD, "ref": "develop", "repo": {"full_name": REPO}}},
+        {"head": {"sha": HEAD, "ref": "Staging", "repo": {"full_name": REPO}}},
+        {"head": {"sha": HEAD, "ref": "staging", "repo": {"full_name": "someone/agent"}}},
+        {"head": {"sha": HEAD, "ref": "staging", "repo": None}},
     ],
 )
-def test_only_the_release_pull_request_staging_to_main_passes(
-    tmp_path: Path, changes: dict[str, Any], reason: str
+def test_a_pull_request_into_main_that_is_no_release_pull_request_fails(
+    tmp_path: Path, changes: dict[str, Any]
 ) -> None:
     output: list[str] = []
     assert final(run_release_gate(tmp_path, pull=release_pull(**changes), output=output)) == "failure"
-    assert reason in output[0]
+    assert "the head is not staging of this repository" in output[0]
+
+
+@pytest.mark.parametrize("base", ["develop", "staging", "Main", None])
+def test_a_pull_request_into_another_base_gets_no_status(tmp_path: Path, base: str | None) -> None:
+    """A record comment on a pull request into develop starts the job (its condition cannot read the base): the
+    script reads the pull request and posts nothing."""
+    pull = release_pull(base={"ref": base} if base is not None else {})
+    output: list[str] = []
+    assert run_release_gate(tmp_path, pull=pull, event="issue_comment", output=output) == []
+    assert "does not target main; nothing posted" in output[0]
 
 
 def test_a_closed_pull_request_gets_no_status(tmp_path: Path) -> None:
     assert run_release_gate(tmp_path, pull=release_pull(state="closed")) == []
 
 
-@pytest.mark.parametrize("number", ["", "x", "7 ", "-7"])
+@pytest.mark.parametrize("number", ["", "x", "-7", "7a"])
 def test_no_pull_request_number_fails_and_posts_nothing(tmp_path: Path, number: str) -> None:
     assert run_release_gate(tmp_path, number=number, ok=False) == []
 
 
 @pytest.mark.parametrize(
     "path",
-    ["/actions/workflows/platform-web.yml/runs", "/actions/runs/1003/jobs", "/issues/7/comments", "/collaborators/"],
+    [
+        "/actions/workflows/platform-web.yml/runs",
+        "/actions/runs/1003/jobs",
+        "/issues/7/comments",
+        "/collaborators/",
+        "release-recorders.json",
+    ],
 )
 def test_a_read_error_fails_the_run_and_leaves_the_status_pending(tmp_path: Path, path: str) -> None:
     """Fail closed: the run breaks after `pending`, which blocks the merge."""
@@ -454,6 +588,10 @@ def triggers(data: dict[Any, Any]) -> dict[str, Any]:
     return dict.fromkeys(on) if isinstance(on, list) else ({on: None} if isinstance(on, str) else dict(on))
 
 
+def normal(text: str) -> str:
+    return " ".join(text.split())
+
+
 def script_constant(name: str) -> Any:
     for node in ast.parse(committed_script()).body:
         if isinstance(node, ast.Assign) and any(getattr(t, "id", None) == name for t in node.targets):
@@ -463,7 +601,7 @@ def script_constant(name: str) -> Any:
 
 def test_the_gate_covers_every_heavy_suite_of_the_repository() -> None:
     """No gap: every workflow that starts only by hand and is no control or gate workflow is a heavy suite the gate
-    requires (`platform-guest-linux` runs inside `platform-runner`, whose `combine` requires it). A heavy suite added
+    requires (`platform-guest-linux` runs inside `platform-runner`, whose every job must succeed). A heavy suite added
     later fails here until the gate requires it."""
     manual = {name for name, data in workflows().items() if set(triggers(data)) == {"workflow_dispatch"}}
     assert set(script_constant("HEAVY")) == manual
@@ -482,10 +620,22 @@ def test_the_gate_covers_every_light_workflow() -> None:
     assert set(script_constant("LIGHT")) == light
 
 
-def test_the_gate_requires_both_records() -> None:
+def test_the_gate_requires_both_records_and_reads_the_list_of_the_default_branch() -> None:
     assert script_constant("KINDS") == ("release-review", "cloudflare-security-review")
     assert script_constant("RESULTS") == ("pass", "fail")
     assert script_constant("CONTEXT") == CONTEXT
+    assert script_constant("RECORDERS_FILE") == ".github/release-recorders.json"
+    assert script_constant("DISPATCH_REF") == "refs/heads/main"
+    assert "MAY_SKIP" not in committed_script()
+
+
+def test_the_committed_list_of_recorders_has_the_schema() -> None:
+    """The list ships empty (no record counts until the owner names the recorders); whatever it holds, it is an object
+    with exactly the key `recorders`, a list of logins."""
+    data = json.loads(RECORDERS.read_text(encoding="utf-8"))
+    assert set(data) == {"recorders"}
+    assert isinstance(data["recorders"], list)
+    assert all(isinstance(name, str) and name for name in data["recorders"])
 
 
 def test_the_gate_starts_nothing_and_checks_out_nothing() -> None:
@@ -507,9 +657,11 @@ def test_the_gate_starts_nothing_and_checks_out_nothing() -> None:
     }
 
 
-def test_no_other_workflow_may_write_a_status() -> None:
-    """Only the gate posts `a38/release-gate`: every workflow declares its permissions, and no other workflow or job
-    asks for `statuses: write` (or `write-all`), so no other run's token can post the status main requires."""
+def test_no_other_workflow_of_this_repository_asks_for_statuses() -> None:
+    """No other committed workflow or job asks for `statuses: write` (or `write-all`). This does not make the status
+    unforgeable: a token outside this repository's workflows (an App, a personal or repository token) or a workflow of
+    a feature branch can post it; the ruleset of main pins its source to GitHub Actions and, where available, requires
+    this workflow file of main to pass (the admin settings of the pull request)."""
     for name, data in workflows().items():
         assert "permissions" in data, name
         scopes = [data.get("permissions")] + [job.get("permissions") for job in data["jobs"].values()]
@@ -528,13 +680,44 @@ def test_no_job_carries_the_name_of_the_required_status() -> None:
 
 
 def test_the_gate_runs_on_every_new_head_of_the_release_pull_request() -> None:
-    """A newer commit of staging is a newer head: the pull request's `synchronize` runs the gate, which posts `pending`
-    first, so the newer head is never without a judgement for longer than the run, and it starts without any status."""
-    trigger = triggers(workflows()["platform-release-gate.yml"])["pull_request"]
-    assert trigger == {
+    """The gate judges again on every event that can change the verdict: a newer head (`synchronize`), a record
+    comment created, edited or deleted, a completed run of any of the six judged workflows, and a dispatch."""
+    on = triggers(workflows()["platform-release-gate.yml"])
+    assert on["pull_request"] == {
         "branches": ["main"],
         "types": ["opened", "reopened", "synchronize", "edited", "ready_for_review"],
     }
+    assert on["issue_comment"] == {"types": ["created", "edited", "deleted"]}
+    names = [workflows()[name]["name"] for name in (*LIGHT, *HEAVY)]
+    assert on["workflow_run"] == {"workflows": names, "types": ["completed"]}
+    assert set(on) == {"pull_request", "issue_comment", "workflow_run", "workflow_dispatch"}
+    condition = normal(workflows()["platform-release-gate.yml"]["jobs"]["gate"]["if"])
+    assert "(github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main')" in condition
+    assert "github.event.issue.pull_request && contains(github.event.comment.body, '<!-- A38-RELEASE-RECORD:v1 ')" in (
+        condition
+    )
+    assert "github.event.workflow_run.head_branch == 'staging'" in condition
+
+
+def test_every_judging_run_of_a_pull_request_shares_one_group() -> None:
+    """All judging runs of one pull request (its event, a record comment, a completed suite naming it, a dispatch)
+    serialize in `pr-<number>` and the newest judges last; every skipped run has a group of its own and cancels
+    nothing."""
+    data = workflows()["platform-release-gate.yml"]
+    group = normal(data["concurrency"]["group"])
+    condition = normal(data["jobs"]["gate"]["if"])
+    # the group's choice between `pr-<number>` and `none-<run id>` is the job condition itself
+    assert f"${{{{ github.workflow }}}}-${{{{ ({condition}) && " in group
+    assert (
+        "format('pr-{0}', github.event.pull_request.number || github.event.issue.number || inputs.pr || "
+        "github.event.workflow_run.pull_requests[0].number) || format('none-{0}', github.run_id)"
+    ) in group
+    assert data["concurrency"]["cancel-in-progress"] is True
+    env = data["jobs"]["gate"]["steps"][0]["env"]
+    assert normal(env["PR"]) == (
+        "${{ github.event.pull_request.number || github.event.issue.number || inputs.pr || "
+        "github.event.workflow_run.pull_requests[0].number }}"
+    )
 
 
 # --- mutation proof: each change of one rule of the script makes a test of this file fail -------------------------
@@ -548,11 +731,24 @@ MUTATIONS = (
     ("no-head-filter", 'if run.get("head_sha") == head]', "]"),
     ("no-job-check", "for job in jobs:", "for job in []:"),
     ("no-jobs-allowed", "if not jobs:", "if False:"),
-    ("any-skip", "and allowed and name.startswith(allowed):", ":"),
-    ("no-writer-check", "if not may_write(repo, comment, known):", "if False:"),
+    (
+        "skip-allowed",
+        'if job.get("conclusion") != "success":',
+        'if job.get("conclusion") not in ("success", "skipped"):',
+    ),
+    ("no-writer-check", 'return None if known[login] else f"{login} has no write access"', "return None"),
     ("reader-counts", 'WRITERS = {"write", "maintain", "admin"}', 'WRITERS = {"read", "write", "maintain", "admin"}'),
-    ("bot-by-permission", 'if kind != "User":', "if False:"),
-    ("platform-app-allowed", 'if kind != "User":', 'if kind != "User" and login != "dfx-agent[bot]":'),
+    ("bot-by-permission", 'if user.get("type") != "User" or', "if False or"),
+    (
+        "platform-app-allowed",
+        'if user.get("type") != "User" or',
+        'if (user.get("type") != "User" and login != "dfx-agent[bot]") or',
+    ),
+    ("edited-counts", 'if comment.get("updated_at") != comment.get("created_at"):', "if False:"),
+    ("app-counts", 'if comment.get("performed_via_github_app") is not None:', "if False:"),
+    ("no-recorder-check", "if login.lower() not in allowed:", "if False:"),
+    ("list-from-head", 'default = api(f"repos/{repo}")["default_branch"]', 'default = "staging"'),
+    ("dispatch-any-ref", 'if os.environ.get("EVENT") == "workflow_dispatch" and', "if False and"),
     (
         "first-record",
         'newest[found[0]] = (comment["id"], found[2])',
@@ -581,6 +777,12 @@ def scenario(func: Any) -> Any:
     return func
 
 
+def _with_release_review(tmp_path: Path, script: str, item: dict[str, Any], **kwargs: Any) -> bool:
+    """The gate fails when the release review record is `item` and the Cloudflare record is valid."""
+    comments = [item, comment(record_body("cloudflare-security-review"), ident=102)]
+    return final(run_release_gate(tmp_path, comments=comments, script=script, **kwargs)) == "failure"
+
+
 @scenario
 def e2e_missing(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
@@ -603,11 +805,7 @@ def cloudflare_missing(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def record_of_older_head(tmp_path: Path, script: str) -> bool:
-    comments = [
-        comment(record_body("release-review", head=OLDER), ident=101),
-        comment(record_body("cloudflare-security-review"), ident=102),
-    ]
-    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+    return _with_release_review(tmp_path, script, comment(record_body("release-review", head=OLDER), ident=101))
 
 
 @scenario
@@ -635,6 +833,13 @@ def final_job_skipped(tmp_path: Path, script: str) -> bool:
 
 
 @scenario
+def guest_linux_skipped(tmp_path: Path, script: str) -> bool:
+    runs, jobs = green_runs()
+    jobs[str(runs["platform-runner.yml"][0]["id"])][2]["conclusion"] = "skipped"
+    return final(run_release_gate(tmp_path, runs=runs, jobs=jobs, script=script)) == "failure"
+
+
+@scenario
 def run_without_jobs(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     jobs[str(runs["platform-web.yml"][0]["id"])] = []
@@ -643,21 +848,49 @@ def run_without_jobs(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def reader_record(tmp_path: Path, script: str) -> bool:
-    comments = [
-        comment(record_body("release-review"), ident=101, login="reader"),
-        comment(record_body("cloudflare-security-review"), ident=102),
-    ]
-    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+    return _with_release_review(tmp_path, script, comment(record_body("release-review"), ident=101, login="reader"))
 
 
 @scenario
 def platform_app_record(tmp_path: Path, script: str) -> bool:
-    """The platform App's record is refused although its login has write permission in the fake `gh`."""
-    comments = [
-        comment(record_body("release-review"), ident=101, login="dfx-agent[bot]", user_type="Bot"),
-        comment(record_body("cloudflare-security-review"), ident=102),
-    ]
-    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+    """The platform App's record is refused although it is listed and its login has write permission in the fake."""
+    item = comment(record_body("release-review"), ident=101, login="dfx-agent[bot]", user_type="Bot")
+    return _with_release_review(tmp_path, script, item)
+
+
+@scenario
+def edited_record(tmp_path: Path, script: str) -> bool:
+    item = comment(record_body("release-review"), ident=101, updated="2026-12-12T21:00:00Z")
+    return _with_release_review(tmp_path, script, item)
+
+
+@scenario
+def app_posted_record(tmp_path: Path, script: str) -> bool:
+    item = comment(record_body("release-review"), ident=101, app={"id": 1, "slug": "some-app"})
+    return _with_release_review(tmp_path, script, item)
+
+
+@scenario
+def unlisted_admin_record(tmp_path: Path, script: str) -> bool:
+    return _with_release_review(tmp_path, script, comment(record_body("release-review"), ident=101, login="unlisted"))
+
+
+@scenario
+def list_only_on_the_head(tmp_path: Path, script: str) -> bool:
+    """The default branch lists nobody; the pull request's head branch `staging` lists the poster: no record counts."""
+    files = {"develop": recorder_file([]), "staging": recorder_file(LISTED)}
+    return final(run_release_gate(tmp_path, recorder_files=files, script=script)) == "failure"
+
+
+@scenario
+def dispatch_from_a_feature_branch(tmp_path: Path, script: str) -> bool:
+    try:
+        statuses = run_release_gate(
+            tmp_path, event="workflow_dispatch", ref="refs/heads/feature", ok=False, script=script
+        )
+    except AssertionError:
+        return False
+    return statuses == []
 
 
 @scenario
@@ -668,17 +901,13 @@ def later_fail_record(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def fail_record_only(tmp_path: Path, script: str) -> bool:
-    comments = [
-        comment(record_body("release-review", result="fail"), ident=101),
-        comment(record_body("cloudflare-security-review"), ident=102),
-    ]
-    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+    return _with_release_review(tmp_path, script, comment(record_body("release-review", result="fail"), ident=101))
 
 
 @scenario
 def base_develop(tmp_path: Path, script: str) -> bool:
     pull = release_pull(base={"ref": "develop"})
-    return final(run_release_gate(tmp_path, pull=pull, script=script)) == "failure"
+    return run_release_gate(tmp_path, pull=pull, event="issue_comment", script=script) == []
 
 
 @scenario
@@ -695,11 +924,7 @@ def read_error_leaves_pending(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def extra_key_record(tmp_path: Path, script: str) -> bool:
-    comments = [
-        comment(record_body("release-review", note="x"), ident=101),
-        comment(record_body("cloudflare-security-review"), ident=102),
-    ]
-    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+    return _with_release_review(tmp_path, script, comment(record_body("release-review", note="x"), ident=101))
 
 
 MUTATION_SCENARIO = {
@@ -711,11 +936,16 @@ MUTATION_SCENARIO = {
     "no-head-filter": "run_of_older_head_unfiltered",
     "no-job-check": "final_job_skipped",
     "no-jobs-allowed": "run_without_jobs",
-    "any-skip": "final_job_skipped",
+    "skip-allowed": "guest_linux_skipped",
     "no-writer-check": "reader_record",
     "reader-counts": "reader_record",
     "bot-by-permission": "platform_app_record",
     "platform-app-allowed": "platform_app_record",
+    "edited-counts": "edited_record",
+    "app-counts": "app_posted_record",
+    "no-recorder-check": "unlisted_admin_record",
+    "list-from-head": "list_only_on_the_head",
+    "dispatch-any-ref": "dispatch_from_a_feature_branch",
     "first-record": "later_fail_record",
     "fail-counts": "fail_record_only",
     "any-base": "base_develop",

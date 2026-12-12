@@ -158,7 +158,7 @@
     {
       "workflow": ".github/workflows/platform-release-gate.yml",
       "job": "gate",
-      "reason": "Release gate of A38 stage 3 (ADR-1065): on the release pull request staging to main, or a person's dispatch, it reads the workflow runs of the head and the release records through the API and posts the commit status a38/release-gate that main requires; checks out nothing, starts no suite and tests nothing of the change."
+      "reason": "Release gate of A38 stage 3 (ADR-1065): on the release pull request staging to main, a release-record comment, a completed run of a judged workflow on staging or a person's dispatch on main, it reads the workflow runs of the head, the release records and the recorder list through the API and posts the commit status a38/release-gate that main requires; checks out nothing, starts no suite and tests nothing of the change."
     },
     {
       "workflow": ".github/workflows/platform-web.yml",
