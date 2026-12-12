@@ -425,11 +425,14 @@ The
      comment as already posted.
      The posted body is
      `Analysis at \`<head[:12]>\`: <done|blocked>`, a blank line, then the
-     remaining text. It names neither the driver nor the model (ADR-657).
+     remaining text.
+     It names neither the driver nor the model (ADR-657).
 9. Insert a deterministic activity bound to the GitHub account validated before
-   the lane. Its id includes the job generation (`created_at`), the attempt
+   the lane.
+   Its id includes the job generation (`created_at`), the attempt
    count and the head, so a re-queued generation and a retry each get their own
-   row while re-running one attempt of one generation reuses its own. A row
+   row while re-running one attempt of one generation reuses its own.
+   A row
    already `done` is not executed again; an `error` row is reset to `pending`.
    Because the row carries that account binding, a session binding that changes
    during the lane cannot post through another login: the executor refuses the
