@@ -4,8 +4,8 @@
 // - Rows are `React.memo` with the list's own comparison (`same`), so new items render only the new rows; rows off
 //   screen skip layout and paint (`content-visibility: auto` with an intrinsic size).
 // - Both ends show what is not rendered as a button with its count ("4 812 more entries – show"), "Jump to the newest"
-//   and – when the window reaches the loaded end and the server has more – "Load more" (server paging). Real buttons
-//   of at least 44 × 44 px.
+//   and – when the window reaches the loaded end and the server has more – "Load more" (server paging), also below the
+//   empty state of a list without a row to show. Real buttons of at least 44 × 44 px.
 // - Live inflow never takes focus away: when follow mode would drop the row that has focus (or a dialog it opened, such
 //   as an (i) sheet), the window becomes
 //   anchored (`keepRow`). When the focused row leaves the list itself (its item was deleted), focus moves to the
@@ -111,7 +111,7 @@ export interface WindowedListProps<T> {
   readonly onLoadMore?: () => void;
   /** Size of the whole list when the server says it (else the loaded items, or unknown while `hasMore`). */
   readonly total?: number;
-  /** Shown instead of the list when there are no items. */
+  /** Shown instead of the list when there are no items; "Load more" follows it while `hasMore` (with `onLoadMore`). */
   readonly empty?: ReactNode;
   /** Renders the shared window in a presentation other than rows (for example a board). */
   readonly renderWindow?: (items: readonly T[], context: WindowRenderContext) => ReactNode;
@@ -315,7 +315,28 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [keys, props.loading, hasMore]);
 
-  if (n === 0) return <>{props.empty ?? null}</>;
+  const loadButton = range.older === 0 && hasMore && props.onLoadMore !== undefined && (
+    <button
+      type="button"
+      className={BUTTON}
+      onClick={loadMore}
+      disabled={props.loading === true}
+      aria-busy={props.loading === true}
+      data-testid={id('loadMore', 'load-more')}
+    >
+      {t(props.loading === true ? 'lists.loading' : 'lists.load-more')}
+    </button>
+  );
+
+  // no row to show: the empty state and, while the server has more, "Load more" – the next page stays reachable
+  if (n === 0) {
+    return (
+      <>
+        {props.empty ?? null}
+        {loadButton}
+      </>
+    );
+  }
 
   const olderButton = range.older > 0 && (
     <button
@@ -340,18 +361,6 @@ export function WindowedList<T>(props: WindowedListProps<T>) {
   const newestButton = (
     <button type="button" className={BUTTON} onClick={toNewest} data-testid={id('newest', 'newest')}>
       {t(labels.newest ?? 'lists.newest')}
-    </button>
-  );
-  const loadButton = range.older === 0 && hasMore && props.onLoadMore !== undefined && (
-    <button
-      type="button"
-      className={BUTTON}
-      onClick={loadMore}
-      disabled={props.loading === true}
-      aria-busy={props.loading === true}
-      data-testid={id('loadMore', 'load-more')}
-    >
-      {t(props.loading === true ? 'lists.loading' : 'lists.load-more')}
     </button>
   );
   // "Jump to the newest" sits at the newest end while newer rows are hidden, else at the oldest end
