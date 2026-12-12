@@ -38,8 +38,9 @@ ROUTED_ONLY = frozenset({"session.input", "milestone.profile", "milestone.item"}
 stored, never appended), and the sealed kinds of milestones, which only the milestone routes take - they check the
 manager's or contributor's right of ADR-1049 section 5, which the kind matrix cannot express."""
 KINDS_MAX = 64
-"""The most kinds one read names: the web client's pull after a resync frame names every kind it keeps (34 with
-milestones, ADR-1049; `contracts/vectors/features/kinds.json`), with room for the kinds still to come."""
+"""The most kinds one read names: every kind of the matrix fits in one read, which the web client's pull after
+`resync` names (all kinds but the bulk ones, `web/src/core/store/focus.ts` `OTHER_KINDS`, with milestones ADR-1049);
+the text is at most 1024 characters (the contract's `maxLength`)."""
 _KINDS_RE = re.compile(rf"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){{0,{KINDS_MAX - 1}}}")
 
 

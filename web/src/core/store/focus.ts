@@ -78,6 +78,9 @@ export const OTHER_KINDS: readonly string[] = [
   'whiteboard.delete',
   'whiteboard.edit',
   'whiteboard.entry',
+  // the names of a workflow and of a resolution (ADR-906 section 1): one per change by an admin, never in masses
+  'resolution.profile',
+  'workflow.profile',
   'workvm.state',
 ];
 

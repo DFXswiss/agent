@@ -4960,6 +4960,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "orchestrator_claim"
+            },
+            "body": {
+              "$ref": "#/$defs/body_orchestrator_claim"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5499,6 +5520,50 @@
         "session_id",
         "seq",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "body_orchestrator_claim": {
+      "description": "the claim of the session's orchestrator pairing_id in the session's VM as the device measured it (ADR-320 section 4): claimed (the guest serves the orchestrator) or missing (not claimed in the VM) with kept (the device keeps the orchestrator's state for a restore); outcome is the outcome of the device's last restore the hub ordered (step restore of orchestrators in the device state), null for none. Sent when the measured claim or the outcome changes. The hub orders the restore while it is missing and kept, and revokes the agent when it is missing and nothing is kept",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "pairing_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "claim": {
+          "type": "string",
+          "enum": [
+            "claimed",
+            "missing"
+          ]
+        },
+        "kept": {
+          "type": "boolean"
+        },
+        "outcome": {
+          "oneOf": [
+            {
+              "$ref": "../common.json#/$defs/error_code"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "session_id",
+        "pairing_id",
+        "claim",
+        "kept",
+        "outcome",
+        "at"
       ],
       "additionalProperties": false
     }

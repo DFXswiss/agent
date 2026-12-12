@@ -448,6 +448,32 @@
           "type": "integer",
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
+        },
+        "status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the own status of the task in the workflow of its topic (ADR-906 section 1), as the row stores it: null is the default status of the category `status` in that workflow, also under the built-in default workflow; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "resolution_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the resolution of a completed task (ADR-906 section 1): null on a completed task is the built-in resolution, on any other task none; only while the hub serves work management, absent otherwise and from an older hub"
+        },
+        "status_at": {
+          "$ref": "../common.json#/$defs/time",
+          "description": "the time of the task's last status change (ADR-906 section 1); only while the hub serves work management, absent otherwise and from an older hub"
         }
       },
       "required": [
@@ -4951,12 +4977,10 @@
         "via",
         "reading",
         "state",
-        "fable_state",
-        "mine",
-        "tasks"
+        "fable_state"
       ],
       "additionalProperties": false,
-      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use."
+      "description": "ADR-703: a subscription of another owner the caller's sessions may use (its use names an organization the caller and its owner are both active members of, or the operator's pool for a granted organization): via - the pool and the organizations its use names that the caller and the owner are both active members of; its newest reading and the hub's states (null without a reading); mine - the caller's own use per running window; tasks - the caller's tasks (with their organization) whose workgroup the caller reads, with their sessions on it in the running week, the newest use first (tasks_truncated when the bound cut them). The owner only as owner_id of an organization share (ADR-754); no name, no address, no device, no other person's use. mine and tasks (with tasks_truncated) are in every row unless the request asked for shared=brief, which leaves all three out (SUB-SHARED-BRIEF)."
     },
     "subscription_need": {
       "type": "object",
@@ -6928,6 +6952,361 @@
         "truncated",
         "tasks",
         "tasks_truncated"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_summary": {
+      "type": "object",
+      "description": "a workflow of an organization without its structure (ADR-906 section 1, hub.workflow): IDs, numbers and times only; its name is the sealed event workflow.profile of the same ref",
+      "properties": {
+        "workflow_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "raised by every change of the workflow; the expected_version of its next PUT"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the workflow is live"
+        },
+        "live_statuses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "the hub's number of the workflow's live statuses"
+        },
+        "live_transitions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "the hub's number of the workflow's live transitions"
+        },
+        "topics": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the hub's number of the topics that use the workflow"
+        }
+      },
+      "required": [
+        "workflow_id",
+        "version",
+        "created_by",
+        "created_at",
+        "archived_at",
+        "live_statuses",
+        "live_transitions",
+        "topics"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_status": {
+      "type": "object",
+      "description": "a status of a workflow (ADR-906 section 1, hub.workflow_status); its place in the list is its position",
+      "properties": {
+        "status_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "category": {
+          "$ref": "../common.json#/$defs/task_status",
+          "description": "the category of the status: one of the three status codes of a task; set once"
+        },
+        "category_default": {
+          "type": "boolean",
+          "description": "true: the default status of its category in this workflow (exactly one per category, set when the workflow is created, never archived); a task whose status_id is null stands in it"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the status is live"
+        }
+      },
+      "required": [
+        "status_id",
+        "category",
+        "category_default",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "workflow_transition": {
+      "type": "object",
+      "description": "a transition of a workflow (ADR-906 section 1, hub.workflow_transition); its place in the list is its position",
+      "properties": {
+        "transition_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from_status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null: from every status"
+        },
+        "to_status_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "conditions": {
+          "type": "array",
+          "items": {
+            "$ref": "../common.json#/$defs/workflow_condition"
+          },
+          "minItems": 0,
+          "maxItems": 8,
+          "uniqueItems": true
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the transition is live"
+        }
+      },
+      "required": [
+        "transition_id",
+        "from_status_id",
+        "to_status_id",
+        "conditions",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "workflow": {
+      "type": "object",
+      "description": "a workflow of an organization with every stored status and transition in their order, archived ones included (ADR-906 section 1)",
+      "properties": {
+        "workflow_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "version": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 2147483647,
+          "description": "raised by every change of the workflow; the expected_version of its next PUT"
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the workflow is live"
+        },
+        "live_statuses": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 30,
+          "description": "the hub's number of the workflow's live statuses"
+        },
+        "live_transitions": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 200,
+          "description": "the hub's number of the workflow's live transitions"
+        },
+        "topics": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the hub's number of the topics that use the workflow"
+        },
+        "statuses": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workflow_status"
+          },
+          "minItems": 3,
+          "maxItems": 100
+        },
+        "transitions": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/workflow_transition"
+          },
+          "minItems": 0,
+          "maxItems": 400
+        }
+      },
+      "required": [
+        "workflow_id",
+        "version",
+        "created_by",
+        "created_at",
+        "archived_at",
+        "live_statuses",
+        "live_transitions",
+        "topics",
+        "statuses",
+        "transitions"
+      ],
+      "additionalProperties": false
+    },
+    "resolution": {
+      "type": "object",
+      "description": "a resolution of an organization (ADR-906 section 1, hub.resolution); its name is the sealed event resolution.profile of the same ref",
+      "properties": {
+        "resolution_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "position": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 9999
+        },
+        "created_by": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "archived_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "null while the resolution is live"
+        }
+      },
+      "required": [
+        "resolution_id",
+        "position",
+        "created_by",
+        "created_at",
+        "archived_at"
+      ],
+      "additionalProperties": false
+    },
+    "topic_work": {
+      "type": "object",
+      "description": "what the hub holds about a topic (ADR-906 section 1, hub.topic_workflow). Closed; the packages of the data add its fields.",
+      "properties": {
+        "topic_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "workflow_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the workflow the topic uses; null: the built-in default workflow"
+        }
+      },
+      "required": [
+        "topic_id",
+        "workflow_id"
+      ],
+      "additionalProperties": false
+    },
+    "task_move": {
+      "type": "object",
+      "description": "one move a task may take now (ADR-906 section 1): judged by the hub, so no client judges a transition",
+      "properties": {
+        "transition_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the transition the hub would take; null under the built-in default workflow, which has no rows"
+        },
+        "to_status_id": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "the status the move leads to; null under the built-in default workflow: the default status of `category`"
+        },
+        "category": {
+          "$ref": "../common.json#/$defs/task_status"
+        },
+        "blocked_by": {
+          "type": "array",
+          "description": "the conditions of the transition that fail for the task as it is now; empty: the move passes",
+          "items": {
+            "type": "object",
+            "properties": {
+              "condition": {
+                "$ref": "../common.json#/$defs/workflow_condition"
+              },
+              "field": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z][a-z0-9_]{0,62}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "the field of PUT /v1/tasks/{task}/fields whose value in the same request can satisfy the condition; null: nothing of the request can"
+              }
+            },
+            "required": [
+              "condition",
+              "field"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 8
+        }
+      },
+      "required": [
+        "transition_id",
+        "to_status_id",
+        "category",
+        "blocked_by"
       ],
       "additionalProperties": false
     },

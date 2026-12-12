@@ -270,6 +270,10 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     expected.append(("task", "task_number", "O", 1 | 2 | 4, "task_number"))
     # and closed ⇔ completed of the ticket status before every insert and update (KOR-77, migration 0044)
     expected.append(("task", "task_status", "O", 1 | 2 | 4 | 16, "task_status"))
+    # and the workflow status of a task (a status_id that is no live status of its category in its topic's workflow
+    # cleared, the resolution cleared outside completed, status_at set) before every insert and update (ADR-906
+    # section 1, migration 20261211180655_workflows)
+    expected.append(("task", "task_workflow_status", "O", 1 | 2 | 4 | 16, "task_workflow_status"))
     # rule E-66: the keep tables are append-only as well (migrations 20261210092540_row_history,
     # 20261210092541_removed_archives); the history of a deleted or overwritten row after the change
     # (`agent_hub.storage.history`, 0 = after) ...

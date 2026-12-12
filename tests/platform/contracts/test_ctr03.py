@@ -233,6 +233,9 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "view.profile",
             "filter.profile",
             "task.fields",
+            # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
+            "workflow.profile",
+            "resolution.profile",
             # ADR-1049 section 2: no device reads a milestone
             "milestone.profile",
             "milestone.item",

@@ -59,7 +59,7 @@ def test_switched_off_a_device_names_a_kind_of_the_feature_like_an_unknown_one(
     scene = org_device_scene(world)
     fill(scene)
     client = fleet.client(scene.device)
-    assert event_store.switched_off() == frozenset({"filter.profile"})
+    assert "filter.profile" in event_store.switched_off()
     assert "filter.profile" in pull.KNOWN_KINDS
     cursor = [f"{scene.wg}:0", f"{scene.org}:0"]
     for named in ("{}", "prompt,{}", "{},org.profile"):

@@ -24,6 +24,10 @@ export const MILESTONE_ITEM = 'milestone.item';
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // a saved filter (ADR-906 section 6)
   'filter.profile': WORK_MANAGEMENT,
+  // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)
+  'workflow.profile': WORK_MANAGEMENT,
+  'resolution.profile': WORK_MANAGEMENT,
+  // the title and goal of a milestone and its checklist texts (ADR-1049 section 2)
   [MILESTONE_PROFILE]: MILESTONES,
   [MILESTONE_ITEM]: MILESTONES,
 };

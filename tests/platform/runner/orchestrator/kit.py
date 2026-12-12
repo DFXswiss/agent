@@ -22,11 +22,12 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.keys import Identity
 from agent_runner.crypto.log import vectors as v
 from agent_runner.crypto.log.state import Principal
-from agent_runner.guestlink.errors import GuestUnreachable
+from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
 from agent_runner.orchestrator.env import OrchestratorEnv
 from agent_runner.sessions import records
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.store.pool import open_pool
+from agent_runner.sync import outbox as sync_outbox
 from agent_runner.vm import records as vm_records
 
 ORG = v.pid("orch/org")
@@ -91,6 +92,9 @@ class Guest:
     answered: asyncio.Event = field(default_factory=asyncio.Event)
     exported: Json | None = None
     """The answer of `orchestrator_export` (default: this guest's pairing with one file)."""
+    claimed_on: set[str] | None = None
+    """The VMs whose guest serves the claimed orchestrator (None: every VM); `vm` is the VM of the current client."""
+    vm: str | None = None
 
     def keys(self) -> Json:
         return {
@@ -124,11 +128,16 @@ class Guest:
     async def orchestrator_export(self, sid: str) -> Json:
         self.calls.append(("export", sid))
         self._maybe_fail("export")
+        if self.claimed_on is not None and self.vm not in self.claimed_on:
+            # the guest of this VM has no claimed orchestrator (a new VM): `state_conflict`, as the real route
+            raise GuestRefused("orchestrator", 409, "state_conflict")
         return dict(self.exported or {"pairing_id": self.pairing_id, "files": {"agent.key": "a2V5"}})
 
     async def orchestrator_import(self, sid: str, state: Json) -> None:
         self.calls.append(("import", (sid, state)))
         self._maybe_fail("import")
+        if self.claimed_on is not None:
+            self.claimed_on.add(str(self.vm))  # the guest of this VM serves the imported orchestrator
 
     async def answer_relay(self, pending_id: str, answer: Json) -> None:
         self.calls.append(("relay", (pending_id, answer)))
@@ -174,12 +183,28 @@ class Hub:
 
 
 @dataclass
+class Outbox:
+    """The session area's outbox: every item goes into the real `runner.outbox` (checked against its contract and the
+    table's kinds) and is recorded as `(kind, body)`."""
+
+    items: list[tuple[str, Json]] = field(default_factory=list)
+
+    async def enqueue(self, conn: Any, item_kind: str, body: Json) -> int:
+        self.items.append((item_kind, dict(body)))
+        return await sync_outbox.enqueue(conn, STORAGE_KEY, item_kind, body)
+
+    def of(self, kind: str) -> list[Json]:
+        return [body for found, body in self.items if found == kind]
+
+
+@dataclass
 class Kit:
     env: OrchestratorEnv
     guest: Guest
     hub: Hub
     book: Book
     lines: list[str]
+    outbox: Outbox = field(default_factory=Outbox)
 
     async def add_session(
         self, n: int = 1, *, state: str = "idle", depth: int = 0, vm_id: str | None = VM, owner: str = OWNER
@@ -253,6 +278,7 @@ class _Vms:
 
     async def client(self, row: Any) -> Guest:
         self.clients.append(row.id)
+        self.guest.vm = row.id
         return self.guest
 
 
@@ -264,9 +290,10 @@ async def kit(dsn: str, **settings: Any) -> AsyncIterator[Kit]:
     device = v.identity("rdev")
     hub = Hub(device_pub=device.sig_public())
     book = Book()
+    outbox = Outbox()
     sessions = SessionEnv(
         db=pool,
-        outbox=cast(Any, None),
+        outbox=cast(Any, outbox),
         vms=cast(Any, _Vms(guest)),
         book=book,
         device_id=DEVICE,
@@ -289,7 +316,7 @@ async def kit(dsn: str, **settings: Any) -> AsyncIterator[Kit]:
         **settings,
     )
     try:
-        yield Kit(env=env, guest=guest, hub=hub, book=book, lines=lines)
+        yield Kit(env=env, guest=guest, hub=hub, book=book, lines=lines, outbox=outbox)
     finally:
         await pool.close()
 
