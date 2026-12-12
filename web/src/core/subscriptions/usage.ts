@@ -347,7 +347,7 @@ export async function loadUsage(
   return parseUsage(await context.client.request('GET', usageTarget(period, span)));
 }
 
-/** A token count as a short number of the locale (`12.3k`, `4.1M`), grouped like the chart axis (German "2.500"). */
+/** A token count as a short number of the locale (`12.3K`, `4.1M`), grouped like the chart axis (German "2.500"). */
 export function formatTokens(value: number, locale: string): string {
   return new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1, useGrouping: 'always' }).format(
     value,
