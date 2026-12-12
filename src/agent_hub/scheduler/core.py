@@ -57,8 +57,10 @@ device the failed start was on is left out of the devices the whole judgment (po
 eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
 eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
-Nothing eligible: `device_outdated` when no candidate runs the task's model (every device must be updated first, or
-the task's model cleared; the devices that do not run it count for no other reason); `device_offline` without an
+Nothing eligible: `device_outdated` when no candidate runs the task's model - no device the task may run on: none of
+the workgroup, or the chosen device (`pinned`) while it does not run it although another device may (a device must be
+updated, the task's model cleared, or for a chosen device the platform let choose; the devices that do not run it
+count for no other reason); `device_offline` without an
 online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
 have no fresh score; `keys_pending` when only devices without the key had room; else `capacity_exhausted`. A chosen
@@ -126,8 +128,9 @@ PLATFORM_ACCESS_REQUIRED = "platform_access_required"
 LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
 DEVICE_OUTDATED = "device_outdated"
-"""The task's model is chosen and no device of the workgroup announced `task.model` (ADR-641 section 2 as amended
-2026-12-12): the task waits until a device is updated, or until its model is cleared."""
+"""The task's model is chosen and no device the task may run on announced `task.model` (ADR-641 section 2 as amended
+2026-12-12) - none of the workgroup, or the device chosen for the task: the task waits until such a device is updated,
+its model is cleared or, for a chosen device, the platform may choose (`waiting_action` `automatic`)."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"

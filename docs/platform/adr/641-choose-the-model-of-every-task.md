@@ -148,16 +148,28 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
   (ADR-087, ADR-631) and a child placed on another device than its parent (`agent_hub.scheduler.load.with_model`; a
   device that did not announce it is not eligible, `outdated` in the placement log). A task without a chosen model is
   placed as before.
-- While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
-  (category `waiting_for_device`); it starts by itself once a device announces the feature on its next connection, or
-  once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
+- While no device the task may run on runs the model - none of the workgroup, or the device chosen for the task - the
+  task waits `scheduling` with the reason `device_outdated` (category `waiting_for_device`); it starts by itself once
+  such a device announces the feature on its next connection, or once its model is cleared. A task chosen onto a
+  device that does not run the model gets the waiting action `automatic` (let the platform choose,
+  `agent_hub.attention.derive.waiting_action`), as for a chosen device that failed. The hub decides; the device decides
+  nothing (KONZEPT E-76).
+- **A subagent** of a task whose model is chosen never starts on a device that does not run the model, whatever
+  `AGENT_HUB_CAPACITY_MOVE` says: when the parent runs on such a device (it started there before the model was chosen
+  and keeps running, ADR-791), the hub places the child on a device that runs the model and has room
+  (`agent_hub.operations.placement.device_for`, `agent_hub.operations.children.child_device`); with none, or for a
+  child bound to its parent's device (a test workgroup, a dedicated Mac), the registration denies the
+  `subagent.request` with `model_not_allowed` - an existing code, which that parent's older runner reads - and creates
+  no child. It never falls back to the parent's device.
 - When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
   device without `task.model` and whose start the hub has not seen begin (`requested`) is ended by the hub - `failed`
   with the hub's own reason `model_outdated` - and its device gets the hint `reconcile`. The reason is no start failure
   of the device (not counted by `agent_hub.scheduler.health`, so the device stays a candidate for tasks without a
   model) and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). Its successor
   (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
-  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); its session row
+  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
+  carried over (a start without a waiting instruction that a person interrupted) none follows and the task continues
+  with the next prompt; its session row
   names `failover_of` with `model_outdated: true`, so the task page and `task show` say it continues on a device that
   runs the model, not after a device failure. The session ID never goes to a second device. The device may already
   have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly

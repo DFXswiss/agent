@@ -27,7 +27,7 @@
   "reason.placement_offline": "The chosen device {device} is offline – the task starts as soon as it is back.",
   "reason.keys_pending": "The device with room is still receiving the keys of this workgroup – the task starts as soon as they are there.",
   "reason.load_unknown": "No device reports its load – the task starts as soon as one sends a current measurement.",
-  "reason.device_outdated": "No device of the workgroup runs the chosen model yet – the task starts as soon as one is updated.",
+  "reason.device_outdated": "No device this task may run on runs the chosen model yet – the task starts as soon as one is updated.",
   "reason.platform_access_required": "This organization has no execution device yet – DFX has been notified.",
   "reason.device_failed": "Interrupted: the device failed – the task continues once the device is back or another suitable device can take it over.",
   "chosen-device": "device",

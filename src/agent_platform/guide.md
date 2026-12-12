@@ -378,8 +378,10 @@ access of your user offers it, the start fails `model_access_unavailable`. `task
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
 with `task_owner_only`. A task with a chosen model runs only on an execution device whose runner knows chosen models;
-while no device of its workgroup does, the task waits with the reason `device_outdated`: tell your user that a device
-needs a newer runner, or clear the model (`task model --task <task_id> --model default`).
+while no device the task may run on does (the device chosen for it, else every device of its workgroup), the task
+waits with the reason `device_outdated`: tell your user that a device needs a newer runner, or clear the model
+(`task model --task <task_id> --model default`). A subagent it asks for is refused with `model_not_allowed` while no
+device that could take the subagent runs the model.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:

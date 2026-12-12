@@ -328,7 +328,10 @@ WAITING_ACTIONS: Mapping[str, str] = MappingProxyType(
 )
 """The next step of a task that waits for a place to run (task state `scheduling`, 06-web.md section 4.4): assign a
 device while none is, let the platform choose while the chosen device is full or offline; `device_failed` only while
-the task is pinned to the failed device (`waiting_action`)."""
+the task is pinned to the failed device, and `device_outdated` only while the task is pinned to a device that does not
+run its chosen model (ADR-641 section 2 as amended: another device may run it) (`waiting_action`)."""
+PINNED_ONLY = frozenset({"device_failed", "device_outdated"})
+"""Waiting reasons whose next step is to let the platform choose only while the task is pinned (`waiting_action`)."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -350,7 +353,7 @@ def waiting_action(state: str, reason: str | None, pinned: bool) -> str | None:
     """The next step of a task that waits for a place to run (`WAITING_ACTIONS`), None for every other task."""
     if state != "scheduling":
         return None
-    if reason == "device_failed":
+    if reason in PINNED_ONLY:
         return AUTOMATIC if pinned else None
     return WAITING_ACTIONS.get(reason or "")
 

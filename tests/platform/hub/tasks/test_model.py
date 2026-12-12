@@ -7,7 +7,9 @@ it, and the task waits `device_outdated` while none does (ADR-641 section 2 as a
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -294,10 +296,10 @@ def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> 
 def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk, published: MemoryPublisher) -> None:
     """The risk the old gate covered: a main session placed on a device without `task.model` whose start the hub has
     not seen begin (`requested`) when the task's model is chosen would start there on the access default. The hub ends
-    it (`failed`, `stalled`, `reconcile` to that device) and its successor - a new session ID with the undelivered
-    prompt - goes to a device that runs the model (`session.start` there), else it waits `device_outdated`; the session
-    ID never goes to a second device, and a late report of the outdated device (it had begun the start) is refused. A
-    session that started keeps its device; clearing a model moves nothing."""
+    it (`failed`, `model_outdated`, `reconcile` to that device) and its successor - a new session ID with the
+    undelivered prompt - goes to a device that runs the model (`session.start` there), else it waits
+    `device_outdated`; the session ID never goes to a second device, and a late report of the outdated device (it had
+    begun the start) is refused. A session that started keeps its device; clearing a model moves nothing."""
     writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
     _announce(desk, current)
     desk.online(old, load=(1, 1))
@@ -407,6 +409,47 @@ def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: De
     assert _put(writer, alone, OPUS_48).status_code == 200
     assert _newest_main(desk, alone) == (bare, old.id)
     assert (desk.session(bare)["state"], desk.task(alone)["state"]) == ("failed", "failed")
+
+
+def test_a_task_chosen_onto_an_outdated_device_offers_to_let_the_platform_choose(desk: Desk) -> None:
+    """A task pinned to OLD with a model while NEW runs it: it waits `device_outdated` - the texts hold for a chosen
+    device as well - with the waiting action `automatic`; once the platform may choose (`PUT
+    /v1/tasks/{task}/placement` with nulls) the session goes to NEW."""
+    writer, old, new = desk.scene.writer, desk.scene.other_device, desk.scene.device
+    _announce(desk, new)
+    desk.online(old, load=(1, 1))
+    desk.online(new, load=(90, 20))
+    response, body = _create(desk, writer, OPUS_48, placement={"device_id": old.id})
+    assert response.status_code == 200, response.text
+    task, session = body["task_id"], response.json()["session"]["session_id"]
+    detail = desk.task(task)
+    assert (detail["state"], detail["state_reason"], detail.get("waiting_action")) == (
+        "scheduling",
+        "device_outdated",
+        "automatic",
+    )
+    automatic = writer.browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
+    assert automatic.status_code == 200, automatic.text
+    jobs.sweep(desk.hub.app.state.hub)
+    assert desk.session(session)["device_id"] == new.id
+    # a task that is not pinned and finds no device that runs the model has no step to offer
+    desk.execute("UPDATE hub.device SET features = '{}'")
+    response, body = _create(desk, writer, OPUS_48)
+    detail = desk.task(body["task_id"])
+    assert (detail["state_reason"], detail.get("waiting_action")) == ("device_outdated", None)
+
+
+def test_the_texts_of_model_outdated_name_both_outcomes() -> None:
+    """The ended start's text promises no successor that may not come (`failover.successor` creates none when nothing
+    waited): the task goes on by itself when an instruction waited, otherwise with the next prompt - in both
+    languages, and the web catalogs are generated from the source texts."""
+    root = Path(__file__).resolve().parents[4]
+    source = json.loads((root / "web" / "scripts" / "error-texts.json").read_text(encoding="utf-8"))["model_outdated"]
+    assert "by itself when an instruction was waiting, otherwise with your next prompt" in source["en"]["body"]
+    assert "von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt" in source["de"]["body"]
+    for locale in ("en", "de"):
+        catalog = json.loads((root / "web" / "src" / "core" / "i18n" / f"errors.{locale}.json").read_text("utf-8"))
+        assert catalog["model_outdated"] == source[locale]
 
 
 def test_the_task_model_of_a_task(desk: Desk) -> None:

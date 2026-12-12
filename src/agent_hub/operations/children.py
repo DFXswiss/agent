@@ -27,6 +27,11 @@ placed on another device gets no VM of its parent's, its `subagent.request` is r
 (`agent_hub.operations.remote.record_start`), the hint `session.start` goes to its device and the hint `reconcile` to
 its parent's, whose device state lists it in `remote_children`; the audit row keeps naming the parent's device, which
 reported the request.
+
+The task's model (ADR-641 section 2 as amended 2026-12-12), whatever the switch: when the task's model is chosen and the
+parent's device has not announced `task.model`, the child goes only to a device that runs the model
+(`child_device`, `agent_hub.operations.placement.device_for`); when none can take it, or the child is bound to its
+parent's device, the registration denies the `subagent.request` with `model_not_allowed` and no child is created.
 """
 
 from __future__ import annotations
@@ -69,6 +74,17 @@ def child_of(connection: Connection, operation_id: UUID) -> UUID | None:
     return None if row is None else UUID(str(row[0]))
 
 
+def child_device(
+    connection: Connection, task: TaskRow, parent: Parent, now: datetime, *, capacity_move: bool = False
+) -> UUID | None:
+    """The device of the child of a `subagent.request` the registration is about to accept (module docstring), decided
+    before the decision is written; None: no device that runs the task's chosen model can take it, and the registration
+    denies the request (`agent_hub.operations.placement.device_for`)."""
+    if capacity_move or placement.outdated_parent(connection, task, parent.device_id):
+        return placement.device_for(connection, task, parent.device_id, now, binding.online_window())
+    return parent.device_id
+
+
 def create_child(
     connection: Connection,
     task: TaskRow,
@@ -76,20 +92,16 @@ def create_child(
     operation_id: UUID,
     now: datetime,
     *,
+    device: UUID,
     effects: Effects,
     github_identity: str | None = None,
     triggered_by: UUID | None = None,
     agent_profile: Profile | None = None,
     requested_model: str | None = None,
-    capacity_move: bool = False,
 ) -> UUID:
-    """Create the child session of an accepted `subagent.request` (module docstring); its ID."""
+    """Create the child session of an accepted `subagent.request` on `device` (`child_device`; module docstring); its
+    ID."""
     child = UUID(uuid7(int(now.timestamp() * 1000)))
-    device = (
-        placement.device_for(connection, task, parent.device_id, now, binding.online_window())
-        if capacity_move
-        else parent.device_id
-    )
     elsewhere = device != parent.device_id
     connection.execute(
         "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id,"

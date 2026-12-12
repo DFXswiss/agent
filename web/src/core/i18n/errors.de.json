@@ -180,9 +180,9 @@
     "action": "Keine Aktion nötig."
   },
   "device_outdated": {
-    "title": "Noch kein Gerät führt das gewählte Modell aus",
-    "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt – die Aufgabe startet, sobald eines das tut.",
-    "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    "title": "Noch kein Gerät, auf dem diese Aufgabe laufen darf, führt das gewählte Modell aus",
+    "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät, auf dem sie laufen darf – das für sie gewählte Gerät, sonst jedes Gerät der Workgroup –, hat eine Runner-Version, die gewählte Modelle kennt. Die Aufgabe startet, sobald eines das tut.",
+    "action": "Aktualisiere ein solches Gerät, setze das Modell der Aufgabe auf die Voreinstellung zurück oder lass – wenn für die Aufgabe ein Gerät gewählt ist – die Plattform wählen."
   },
   "device_short": {
     "title": "Für einen Umzug auf ein Gerät mit Platz beendet",
@@ -461,13 +461,13 @@
   },
   "model_not_allowed": {
     "title": "Modell nicht erlaubt",
-    "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
-    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
+    "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde. Auch ein Subagent wird damit abgelehnt, wenn kein Gerät, das ihn übernehmen könnte, das gewählte Modell der Aufgabe ausführt.",
+    "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter. Für einen abgelehnten Subagenten: Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
   },
   "model_outdated": {
     "title": "Für das gewählte Modell verschoben",
-    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet; eine neue Session setzt die Aufgabe auf einem Gerät fort, das das Modell ausführt.",
-    "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt.",
+    "action": "Keine Aktion nötig. Führt noch kein Gerät, auf dem die Aufgabe laufen darf, das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
   },
   "model_quota_exhausted": {
     "title": "Modellkontingent erschöpft",

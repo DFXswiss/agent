@@ -864,6 +864,13 @@ def test_without_a_device_that_runs_the_model_the_task_waits_device_outdated(
     assert choose([], now=NOW) == NoPlacement("device_offline")
 
 
+def test_a_chosen_device_that_does_not_run_the_model_waits_device_outdated() -> None:
+    """A task pinned to a device that does not run its model waits with the same reason - also when another device
+    of the workgroup would run it (the chosen device is the only candidate)."""
+    assert choose([outdated(A)], now=NOW, pinned=True) == NoPlacement(DEVICE_OUTDATED)
+    assert choose([outdated(A, online=False)], now=NOW, pinned=True) == NoPlacement(DEVICE_OUTDATED)
+
+
 def test_device_outdated_is_a_reason_of_the_contract() -> None:
     enum = json.loads((ROOT / "contracts" / "enums" / "task-states.json").read_text())
     assert DEVICE_OUTDATED in enum["scheduling_reasons"]

@@ -12,13 +12,16 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
 ## Added
 
 - `enums/task-states.json`: the scheduling reason `device_outdated`, category `waiting_for_device` - the task's model
-  is chosen and no device of the workgroup announced `task.model`, so none runs it. The task starts by itself once a
-  device announces it (its next connection after the update), or once its model is cleared.
+  is chosen and no device the task may run on (the device chosen for it, else every device of the workgroup) announced
+  `task.model`, so none of them runs it. The task starts by itself once such a device announces it (its next
+  connection after the update), once its model is cleared, or - for a chosen device, whose task row then names the
+  waiting action `automatic` - once the platform may choose.
 - `common.json#/$defs/task_waiting_reason`: the value `device_outdated`.
 - `enums/session-failure-reasons.json` and `common.json#/$defs/session_failure_reason`: `model_outdated` - the hub
   ended a main session that still waited to start (`requested`) on a device without `task.model` when the task's model
-  was chosen (`agent_hub.models.choice.replace_outdated`); a successor with a new session ID continues the task on a
-  device that runs the model. It is no start failure of the device (`agent_hub.scheduler.health` does not count it)
+  was chosen (`agent_hub.models.choice.replace_outdated`); the task continues in a new session on a device that runs
+  the model - by itself when an instruction was waiting (a successor with a new session ID), otherwise with the next
+  prompt. It is no start failure of the device (`agent_hub.scheduler.health` does not count it)
   and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). The guest's contracts
   reference the list, so the guest gets a contract change file (`src/agent_guest/contract_changes/MODEL-OUTDATED.json`);
   the guest never writes the reason.
@@ -34,6 +37,14 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   with `model_outdated` (the device gets the existing hint `reconcile`) and continued by a successor with a new session
   ID placed for the model. A start the device already began may still run there briefly on the access default until
   the device reconciles; its later reports are refused.
+
+## Unchanged codes, a new use
+
+- `enums/operation-error-codes.json` `model_not_allowed`: a `subagent.request` is also `denied` with it when the task's
+  model is chosen, the requesting session's device has not announced `task.model` and no device that runs the model
+  can take the child (or the child is bound to its parent's device: a test workgroup, a dedicated Mac); no child is
+  created, never one on the parent's device, whatever `AGENT_HUB_CAPACITY_MOVE` says. An existing code, so the older
+  runner of that device reads the answer (its copy of the list refuses a code it does not know).
 
 ## Old data
 

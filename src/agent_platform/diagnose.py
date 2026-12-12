@@ -77,9 +77,11 @@ WAITING: dict[str, str] = {
         " reports one runs an older runner and must be updated (`agent-platform device list` shows the load)."
     ),
     "device_outdated": (
-        "The task's model is chosen and no device of the workgroup runs a runner that knows chosen models yet. Update"
-        " a device of the workgroup, or clear the model (`agent-platform task model --task <task_id> --model"
-        " default`); the task starts by itself then."
+        "The task's model is chosen and no device this task may run on (the device chosen for it, else every device of"
+        " the workgroup) runs a runner that knows chosen models yet. Update such a device, clear the model"
+        " (`agent-platform task model --task <task_id> --model default`) or, for a chosen device, let the platform"
+        ' choose (`agent-platform api PUT /v1/tasks/<task_id>/placement --body \'{"device_id":null,"vm_id":null}\'`);'
+        " the task starts by itself then."
     ),
     "device_failed": (
         "Interrupted: the device the task ran on failed. It continues by itself on another device as soon as one is"
