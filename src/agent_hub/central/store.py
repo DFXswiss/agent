@@ -25,7 +25,10 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
 - `operations` (`central.operations`): the credential operations of sessions on platform devices are routed to it
   (`route_operation`);
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
-  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`).
+  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
+- `measurement` (`central.measurement`, step P2): the election of the device that measures and renews an owner's
+  subscriptions runs among such executors only (`measuring`, `agent_hub.usage.polling`), and the runner devices of
+  the platform hand their pending renewals to them (`agent_hub.central.renewals`).
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -64,11 +67,12 @@ from agent_hub.platformjoin.sql import self_joined
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
-REQUESTS, OPERATIONS, PULL_OUTCOMES = "requests", "operations", "pull_outcomes"
+REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
 FEATURES = {
     REQUESTS: "central.requests",
     OPERATIONS: "central.operations",
     PULL_OUTCOMES: "central.pull_outcomes",
+    MEASUREMENT: "central.measurement",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"
@@ -132,6 +136,12 @@ def _announced(connection: Connection, devices: Iterable[UUID], feature: str) ->
 def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
     """The valid central executors that take `function` (their runner announced its feature), by ID."""
     return _announced(connection, executors(connection, root_key), FEATURES[function])
+
+
+def measuring(connection: Connection, root_key: bytes | None) -> list[UUID]:
+    """The valid central executors that take the measurement and renewal of subscriptions (ADR-538 step P2), by ID;
+    none while the hub's root key is not bound yet (`agent_hub.usage.binding`)."""
+    return [] if root_key is None else serving(connection, root_key, MEASUREMENT)
 
 
 def is_platform_device(connection: Connection, device: UUID) -> bool:

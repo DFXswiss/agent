@@ -15,6 +15,7 @@ from typing import Any, cast
 import pytest
 
 from agent_runner import admission, registry
+from agent_runner.central import role
 from agent_runner.config import POOL_SIZE
 from agent_runner.errors import RunnerError
 from agent_runner.store.pool import open_pool
@@ -233,6 +234,12 @@ def test_manager_for_builds_one_manager(fake_clock: Any, tmp_path: Path, monkeyp
     assert manager.env.stopping() is False
     ctx.stopping.set()
     assert manager.env.stopping() is True
+    # the warm pool follows this installation's central role (ADR-538 section 1): `role.current` of this context
+    bound = cast(Any, manager.env.central)
+    assert (bound.func, bound.args, bound.keywords) == (role.current, (ctx,), {})
+    assert manager.env.central() is False  # no session service, so no desired state: no central executor
+    monkeypatch.setattr(role, "current", lambda found: found is ctx)
+    assert manager.env.central() is False  # bound to the function itself, not to a later replacement
     # a platform device builds and pools as before; an own device only on demand (`vm.on_demand`)
     assert manager.on_demand is None
     own = context(fake_clock)

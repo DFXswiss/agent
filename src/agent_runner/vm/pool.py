@@ -144,6 +144,10 @@ def _not_stopping() -> bool:
     return False
 
 
+def _not_central() -> bool:
+    return False
+
+
 async def _no_usage() -> Usage:
     return NO_USAGE
 
@@ -273,6 +277,13 @@ class VmEnv:
     whole device, both or neither) from the installed RAM and `measured_now_mib`; default: no measurement."""
     # The build records of the goldens (`$AGENT_RUNNER_HOME/golden`), removed with an unused golden (HOT-38).
     golden_records: Path | None = None
+    central: Callable[[], bool] = _not_central
+    """This installation is a central executor now (`central.role.current`, ADR-538 section 1): it runs no session VM,
+    so it keeps no warm one (`pool_size`); default: never."""
+
+    def pool_size(self) -> int:
+        """The warm VMs to keep now: `VmSettings.pool_size`, none while this installation is a central executor."""
+        return 0 if self.central() else self.settings.pool_size
 
     # -- helpers shared by pool and lifecycle ------------------------------------------------------------------
 
@@ -641,7 +652,7 @@ class Pool:
         if golden is None or self.env.stopping():
             return 0
         ready = len(await records.live(self.env.db, "pool"))
-        wanted = self.env.settings.pool_size - ready - self.filling
+        wanted = self.env.pool_size() - ready - self.filling
         if wanted > 0 and not await self.env.admission.cpu_ok(SESSION):
             return (
                 0  # a warm VM for sessions starts by the sessions' CPU rule, never into a saturated host (Release 44)
@@ -660,8 +671,9 @@ class Pool:
         (`expect`) never takes one a session just took."""
         removed = 0
         settings = self.env.settings
+        disabled = self.env.pool_size() == 0
         for row in await records.live(self.env.db, "pool"):
-            outdated = golden is None or row.golden_version != golden.version or settings.pool_size == 0
+            outdated = golden is None or row.golden_version != golden.version or disabled
             resized = not settings.current_size(row)
             switched = not (outdated or resized) and await self.env.operator_root_stale(row.lima_name)
             if (outdated or resized or switched) and await self.env.delete(row, expect=("pool",)) is not None:
