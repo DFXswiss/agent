@@ -1558,9 +1558,13 @@ def test_a_timer_of_the_page_stops_after_the_operation_and_at_off_in_the_real_ch
     (the frozen tab) and the tab is gone at `host off` (`close_all`)."""
     operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
     _Pages.ticks.clear()
-    ticking = "setInterval(() => fetch('/tick?' + Date.now()), 50); fetch('/tick'); 1"
+    # the expression settles only after two of the timer's requests were answered: the timer ran before the freeze
+    ticking = (
+        "new Promise((resolve) => { let answered = 0; setInterval(() => fetch('/tick?' + Date.now())"
+        ".then(() => { answered += 1; if (answered === 2) resolve(1); }), 50); })"
+    )
     assert operate(home, user_home, "host.browser.evaluate", {"expression": ticking, "snapshot": False})["ok"] is True
-    assert _Pages.ticks, "the timer never ran"
+    assert len(_Pages.ticks) >= 2, "the timer never ran"
     assert _stopped_ticking()
     target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
     assert hostchrome.close_all(home, {}, user_home) is True  # host off
@@ -1986,6 +1990,9 @@ def test_the_owners_shared_worker_in_another_tab_keeps_working_in_the_real_chrom
         operate(home, user_home, "host.browser.evaluate", {"expression": waiting, "snapshot": False})
     finally:
         opening.join()
+    until = time.monotonic() + 5.0  # its first beat may come only after the operation on a busy machine
+    while not _Pages.owner_ticks and time.monotonic() < until:
+        time.sleep(0.05)
     assert _Pages.owner_ticks, "the owner's worker never beat"
     time.sleep(0.5)
     after = len(_Pages.owner_ticks)
