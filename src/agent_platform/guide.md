@@ -1496,7 +1496,16 @@ contracts/changes/HOME-TOTALS.md): the numbers of the web client's start page an
 can name them (more than 100 workgroups, or more than 100 organizations left out without a workgroup to name instead),
 as the web client's counters wait then.
 
-Answer or approve only what your user decided; never decide for them.
+Answer or approve only what your user decided; never decide a business decision for them. What follows plainly from
+their instructions is decided already (ADR-989): restart a task they asked for that failed or was stopped without its
+result, continue work they ordered, choose repository, branch, base, reviews, tests and scope, and follow the rules
+and decisions they gave - without asking them back. Record each such decision with its reason in the prompt of the
+task it concerns and tell your user briefly what you decided. Ask your user only where the answer does not follow
+from their instructions and the options differ materially (money, a release to production, an irreversible or
+outward-facing action, instructions that contradict each other): one question at a time, with your recommendation.
+Never let a task merge into `main` or release to production without your user's explicit order, keep a repository's
+own merge rules (for example: only the owner merges into `main`, an agent never merges), and confirm a risky or
+destructive action with your user first.
 
 **Main agents, their helpers and their people.** The agent of a task is its main agent: it has a handle, `#42` (the
 task's number in the organization), and a name – the one a person gave it, or else the first words of the task title.
