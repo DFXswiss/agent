@@ -21,9 +21,10 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
   `openrouter`) and one model; [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) lets the hub decide the
   model access of every session; [ADR-538](538-a-runner-is-only-hardware.md) (rule [E-62](../KONZEPT.md#e-62)) takes
   every credential off the runner devices and routes model requests through a central model relay (§3, package P3).
-- Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) integrated Codex and a
-  Gemini runtime into the guest and the runner. It provisioned the provider keys on the runner device, which E-62
-  forbids, and its draft ADR-431 never landed. Pull request #1027 replaces it; section 10 lists what was carried over.
+- Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) worked on the integration
+  of further agent programs (Codex and a Gemini runtime). Its draft ADR-431 never landed, and it did not follow the
+  rules decided since (E-62 with ADR-538, ADR-791, ADR-818). Pull request #1027 replaces it; section 10 lists what
+  was carried over.
 - On 2026-12-12 the owner decided the seven points of the next section. They are rule
   [E-81](../KONZEPT.md#e-81) of KONZEPT part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
   wording, KONZEPT part D rule 4).
@@ -170,8 +171,8 @@ Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b2127153
 ADR-431 never landed and is superseded by this decision. Carried over, each named in its commit ("Carried over from
 #431 by joshuakrueger-dfx."): the guest-side parts that drive the Codex app server and map its events onto the
 session's event stream, the driver structure for a further program, and their tests, where they fit this decision; the
-commits name each part. Not carried over: the provisioning of provider keys on the runner device (against E-62), any
-fallback between programs, and the Gemini CLI as the Google runtime (it no longer serves consumer plans, sources).
+commits name each part. Not carried over: any provisioning, check or storage of a provider key or login on a runner
+device (against E-62), any fallback between programs, and the Gemini CLI as the Google runtime (it no longer serves consumer plans, sources).
 
 ### 11. Sources and open points
 
@@ -241,7 +242,7 @@ Read 2026-12-12; official pages of the providers only.
 
 ## Alternatives
 
-- **Provision the provider keys on the runner device, as #431 did.** Rejected by the owner (decision 1): no exception
+- **Provision the provider keys on the runner device.** Rejected by the owner (decision 1): no exception
   to E-62.
 - **Fall back to Claude Code when a new program cannot run.** Rejected (decision 6): a task keeps its combination; a
   fallback would mix families (ADR-791) and spend another access than the one the owner chose.
