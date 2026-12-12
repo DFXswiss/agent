@@ -295,19 +295,30 @@ def test_a_subscription_the_provider_refused_is_named_apart_in_the_preview(keys:
 
     assert preview()["held"] == []
     clock = meter.hub.clock()
-    # the pool's further record and the writer's own subscription are refused
-    for key in (POOL, f"own:{writer.id}"):
+
+    def limit(key: str, kind: str, until: datetime | None) -> None:
         meter.execute(
             "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
-            " VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s)",
+            " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)",
             new_id(),
             key,
+            kind,
             clock - timedelta(minutes=5),
+            until,
             keys.org,
             new_id(),
             new_id(),
             clock,
         )
+
+    # a limit of another kind (used up for 3 hours) ends: the pool's further record is not held
+    limit(POOL, "exhausted", clock + timedelta(hours=3))
+    assert preview()["held"] == []
+    # refused: the pool's further record (not the primary one) by its own record ID
+    limit(POOL, "blocked", None)
+    assert preview()["held"] == [{"reason": "blocked", "count": 1}]
+    # and the writer's own subscription (the primary record) by the owner's key
+    limit(f"own:{writer.id}", "blocked", None)
     found = preview()
     assert found["held"] == [{"reason": "blocked", "count": 2}]
     # the others recover to 100 % within the week

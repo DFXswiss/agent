@@ -657,8 +657,9 @@ def outlook(row: Row, now: int) -> Outlook | None:
     """The outlook of a subscription (`Outlook`); None for one its line leaves out now (`_part`: unmeasured,
     unreadable, not verifiable, no figure).
 
+    - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its state and windows say - also a record
+      that takes the reading and the state of a usable token file named like it;
     - usable: its windows recover at their latest resets;
-    - refused by the provider (`blocked`): held (`HELD_BLOCKED`), whatever its windows say;
     - not usable with a known release: 0 % until the release (a passed one just after now), then its windows;
     - a token file the hub defers (`deferred`, a few minutes): 0 % until the deferral ends, then its windows;
     - not usable without a known release: 0 % until the latest reset of its used-up counted windows (with a week of
@@ -673,10 +674,10 @@ def outlook(row: Row, now: int) -> Outlook | None:
     windows = tuple(
         replace(window, resets=latest_reset(window, reading.at, now)) for window in counted_windows(reading.windows)
     )
-    if usage.state == "usable":
-        return Outlook(None, None, windows)
     if row.blocked:
         return Outlook(HELD_BLOCKED, None, windows)
+    if usage.state == "usable":
+        return Outlook(None, None, windows)
     if usage.state == "other":
         until = row.deferred_until
         return Outlook(HELD_UNKNOWN, None, windows) if until is None else Outlook(None, _due(until, now), windows)
@@ -722,12 +723,6 @@ def changes(rows: Sequence[Row], now: int, length: int = PREVIEW_MS) -> list[int
     for row in rows:
         found.update(moments_of(row, now, length))
     return sorted(found)
-
-
-def preview_figure(row: Row, now: int, at: int) -> float | None:
-    """The figure of one subscription in its line's headline at `at` of the preview: at now the page's (`_part`), after
-    it by its outlook (`outlook_figure`)."""
-    return _part(row, now)[1] if at <= now else outlook_figure(outlook(row, now), at)
 
 
 def held_of(rows: Sequence[Row], outlooks: Sequence[Outlook | None], category: str) -> list[dict[str, Any]]:
@@ -808,7 +803,7 @@ def preview(
                 "provider": line[1],
                 "values": values[index],
                 "milestones": milestones(x, values[index]),
-                "held": held_of(rows, current.outlooks, line[0]) if line[1] == PROVIDER else [],
+                "held": held_of(rows, current.outlooks, line[0]),
             }
             for index, line in enumerate(lines)
         ],

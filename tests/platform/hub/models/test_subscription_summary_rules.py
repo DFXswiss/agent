@@ -496,7 +496,7 @@ def _many(count: int, seed: int) -> list[Row]:
 
 def _every_moment(rows: list[Row], lines: list[tuple[str, str]]) -> list[list[float | None]]:
     """The values of the lines at every moment of the preview, each computed from all rows anew: at now the page's
-    headline (`line_totals`), after it the mean of every subscription's figure then (`preview_figure`)."""
+    headline (`line_totals`), after it the mean of every subscription's figure then (`outlook_figure`)."""
     end = NOW + summary.PREVIEW_MS
     moments = [NOW, *(at for at in summary.changes(rows, NOW) if at < end), end]
     totals = summary.line_totals(rows, NOW)
@@ -504,7 +504,9 @@ def _every_moment(rows: list[Row], lines: list[tuple[str, str]]) -> list[list[fl
     for at in moments:
         point: list[float | None] = []
         for category, provider in lines:
-            figures = [summary.preview_figure(item, NOW, at) for item in rows if item.category == category]
+            figures = [
+                summary.outlook_figure(summary.outlook(item, NOW), at) for item in rows if item.category == category
+            ]
             counted = [figure for figure in figures if figure is not None]
             mean = sum(counted) / len(counted) if counted and provider == "claude" else None
             point.append(totals.get((category, provider)) if at == NOW else mean)

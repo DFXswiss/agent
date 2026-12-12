@@ -299,6 +299,29 @@ def test_the_course_and_its_preview_are_the_hubs(tool: Tool, hub: HubFake, accou
     assert "preview" not in fable
 
 
+def test_the_subscriptions_that_do_not_recover_are_the_hubs(tool: Tool, hub: HubFake, account: User) -> None:
+    """The hub's `held` of a line (ADR-091 section 3d as of 2026-12-12) ends the category's line of `summary`, is its
+    `not_recovering`, and comes with the line of `history --preview`."""
+    seed(hub, account)
+    held = [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
+    answer = json.loads(json.dumps(ANSWER))
+    for name in ("general", "fable"):
+        answer[name]["preview"]["lines"][0]["held"] = held
+    state_of(hub).summary = answer
+    code, found = tool.run("subscriptions", "summary")
+    assert code == 0, found
+    workspace, view = found["categories"]
+    assert (workspace["category"], workspace["not_recovering"], view["not_recovering"]) == ("workspace", held, [])
+    assert found["lines"][0].endswith(
+        ", not recovering without an action (left out of the preview): 3 refused by the provider (a new login),"
+        " 1 not usable without a known end"
+    )
+    assert "not recovering" not in found["lines"][1]
+    code, found = tool.run("subscriptions", "history", "--preview")
+    assert code == 0, found
+    assert [line["held"] for line in found["preview"]["lines"]] == [held, []]
+
+
 def test_a_course_is_refused_for_an_unknown_range_or_without_it(tool: Tool, hub: HubFake, account: User) -> None:
     code, found = tool.run("subscriptions", "history", "--range", "2d")
     assert (code != 0, found["error"], found.get("reason")) == (True, "invalid_argument", "range")

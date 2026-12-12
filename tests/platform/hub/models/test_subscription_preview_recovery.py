@@ -280,7 +280,58 @@ def test_the_page_figure_at_now_is_kept_in_both_variants() -> None:
 
 
 def _single(row: Row, at: int) -> float | None:
-    return summary.preview_figure(row, NOW, at)
+    """The figure of one subscription in its line at `at`: at now the page's (`_part`), after it by its outlook."""
+    return summary._part(row, NOW)[1] if at <= NOW else summary.outlook_figure(summary.outlook(row, NOW), at)
+
+
+def _course(row: Row) -> tuple[list[int], list[float | None]]:
+    """The points of the 7-day preview of a line that holds `row` alone, and its values."""
+    found = summary.preview([row], LINES[:1] if row.category == WORKSPACE else LINES[1:], NOW)
+    return [summary.ms_text(at) for at in found["x"]], found["lines"][0]["values"]
+
+
+def test_a_5_hour_window_without_a_reset_resets_at_the_latest_5_hours_after_its_reading() -> None:
+    row = record("f5", (Window("five_hour", 50, None),), read=NOW - H)
+    found = summary.outlook(row, NOW)
+    assert found == summary.Outlook(None, None, (Window("five_hour", 50, NOW + 4 * H),))
+    assert _course(row) == ([NOW, NOW + 4 * H, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
+
+
+def test_a_window_without_a_reset_whose_latest_reset_passed_is_free_again_just_after_now() -> None:
+    """Read 6 hours ago, its 5 hours have reset by now at the latest: the page still shows the reading (50 %), the
+    preview 100 % just after now."""
+    row = record("f6", (Window("five_hour", 50, None),), read=NOW - 6 * H)
+    assert summary.outlook(row, NOW) == summary.Outlook(None, None, (Window("five_hour", 50, NOW + summary.SETTLE_MS),))
+    assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
+
+
+def test_a_deferral_that_already_ended_counts_just_after_now() -> None:
+    row = summary.file_row(file_entry("seat-late", "deferred", 30, NOW + 2 * H, until=summary.when(NOW - MINUTE)))
+    assert summary.outlook(row, NOW) == summary.Outlook(
+        None, NOW + summary.SETTLE_MS, (Window(summary.FULLEST, 30, NOW + 2 * H),)
+    )
+    assert _course(row) == (
+        [NOW, NOW + summary.SETTLE_MS, NOW + 2 * H, NOW + summary.PREVIEW_MS],
+        [0.0, pytest.approx(70.0), 100.0, 100.0],
+    )
+
+
+def test_a_used_up_subscription_whose_used_up_window_already_reset_is_held_without_a_known_end() -> None:
+    """Used up without a release, and its only window at 100 % has reset already: that window is free now and does
+    not hold it, so nothing foreseeable ends what does - held (`unknown_release`), as the rule of `outlook` says."""
+    row = record("r0", (Window("seven_day", 100, NOW - H),), state="exhausted")
+    found = summary.outlook(row, NOW)
+    assert found is not None
+    assert (found.held, found.release) == (summary.HELD_UNKNOWN, None)
+    assert summary.preview([row], LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "unknown_release", "count": 1}]
+
+
+def test_a_used_up_subscription_without_a_release_waits_for_the_last_of_its_used_up_windows() -> None:
+    row = record("r1", (Window("five_hour", 100, NOW + H), Window("seven_day", 100, NOW + 2 * D)), state="exhausted")
+    found = summary.outlook(row, NOW)
+    assert found is not None
+    assert (found.held, found.release) == (None, NOW + 2 * D)
+    assert _course(row) == ([NOW, NOW + 2 * D, NOW + summary.PREVIEW_MS], [0.0, 100.0, 100.0])
 
 
 def test_a_token_file_the_hub_defers_is_usable_again_when_the_deferral_ends() -> None:
@@ -338,17 +389,33 @@ def test_a_record_named_like_a_refused_token_file_is_held(fable: bool) -> None:
 
 
 @pytest.mark.parametrize("fable", [False, True])
-def test_a_refused_record_named_like_a_usable_token_file_stays_held(fable: bool) -> None:
+@pytest.mark.parametrize(
+    "entry",
+    [
+        file_entry("seat-usable", "usable", 40, NOW + 2 * H),
+        file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D)),
+    ],
+    ids=lambda entry: entry["state"],
+)
+def test_a_refused_record_named_like_a_token_file_that_is_not_refused_stays_held(
+    entry: dict[str, Any], fable: bool
+) -> None:
     """The hub's own block of the record (`Row.blocked` from `hub.access_limit`) stays when the record takes the reading
-    of a token file that is not refused (the other half of `subscription_rows`' rule)."""
-    entry = file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D))
+    and the state of a token file that is not refused (the other half of `subscription_rows`' rule) - also when the
+    file is usable: the block counts before the state (`outlook`)."""
     row = _named_like(entry, blocked=True)
     assert row.blocked
-    found = summary.outlook(summary.for_fable([row], fable)[0], NOW)
+    assert row.usage is not None
+    assert row.usage.state == entry["state"]
+    shown = summary.for_fable([row], fable)
+    found = summary.outlook(shown[0], NOW)
     assert found is not None
     assert found.held == summary.HELD_BLOCKED
-    # without the block it recovers at the file's release
-    assert summary.outlook(summary.for_fable([_named_like(entry)], fable)[0], NOW).held is None  # type: ignore[union-attr]
+    assert summary.preview(shown, LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "blocked", "count": 1}]
+    # without the block it recovers
+    unblocked = summary.outlook(summary.for_fable([_named_like(entry)], fable)[0], NOW)
+    assert unblocked is not None
+    assert unblocked.held is None
 
 
 @pytest.mark.parametrize("fable", [False, True])
