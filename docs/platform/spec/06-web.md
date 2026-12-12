@@ -3081,7 +3081,9 @@ One live stream per browser profile (`core/net/shared.ts`): the tabs of a browse
 per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
 is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
 heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
-frames; a tab that joins gets a replay of the leader's newest `hello`: its heads raised by every `event` frame relayed
+frames. Like a stream of the hub, a relayed stream begins with `hello`: a tab that joins reads no frame before its
+`hello` (frames relayed meanwhile are pulled or reloaded on it; heartbeats and the leader's wait reach it), and gets
+a replay of the leader's newest `hello`: its heads raised by every `event` frame relayed
 since, its `hub_time` moved forward by the time since the leader got it (the joining tab's hub clock offset is the
 leader's). In every tab, a `hello` head below a cursor moves the cursor back only when the hub's own head, read with
 a pull from that cursor, is below it too (a restored hub): a relayed or replayed `hello` can be older than a cursor

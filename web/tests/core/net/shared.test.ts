@@ -312,6 +312,44 @@ describe('shared stream', () => {
     expect(a.client.connections).toHaveLength(2);
   });
 
+  it('a tab that joins reads no frame before its hello; heartbeats reach it meanwhile', async () => {
+    const w = world();
+    // the leader is another tab that answers by hand, so a frame can come between a join and its answer
+    void w.locks.request(NAME, {}, () => new Promise<void>(() => undefined));
+    await settle();
+    const leader = w.bus.channel(NAME);
+    const b = w.tab('b');
+    const body = await b.open();
+    expect(w.bus.posted.at(-1)![1]).toEqual({ kind: 'join', from: 'b' });
+    // relayed after the join was posted, before the answer: a new scope's event would give it the cursor 0
+    leader.postMessage({ kind: 'frame', event: 'event', data: '{"scope_id":"s","scope_seq":9000}' });
+    leader.postMessage({ kind: 'frame', event: 'task', data: '{}' });
+    leader.postMessage({ kind: 'comment' });
+    await settle();
+    expect(body.text).toBe(':\n');
+    // the answer greets the stream; from then on every frame comes through
+    const hello = '{"heads":{"s":9000}}';
+    const next = '{"scope_id":"s","scope_seq":9001}';
+    leader.postMessage({ kind: 'frame', event: 'hello', data: hello, to: 'b' });
+    leader.postMessage({ kind: 'frame', event: 'event', data: next });
+    await settle();
+    expect(body.text).toBe(':\n' + frameText('hello', hello) + frameText('event', next));
+    // a tab that joins while the leader has no hello yet is greeted by the leader's live hello
+    const c = w.tab('c');
+    const other = await c.open();
+    leader.postMessage({ kind: 'frame', event: 'task', data: '{}' });
+    leader.postMessage({ kind: 'frame', event: 'hello', data: '{"heads":{}}' });
+    leader.postMessage({ kind: 'frame', event: 'task', data: '{"t":1}' });
+    await settle();
+    expect(other.text).toBe(frameText('hello', '{"heads":{}}') + frameText('task', '{"t":1}'));
+    // a new stream of the same tab (after its channel reconnected) waits for its own hello again
+    other.abort.abort();
+    const again = await c.open();
+    leader.postMessage({ kind: 'frame', event: 'task', data: '{"t":2}' });
+    await settle();
+    expect(again.text).toBe('');
+  });
+
   it('a follower reads only what is for it and leaves a message without a code as unavailable', async () => {
     const w = world();
     const a = w.tab('a');
@@ -320,11 +358,12 @@ describe('shared stream', () => {
     const body = await b.open();
     const raw = w.bus.channel(NAME);
     raw.postMessage('noise');
+    raw.postMessage({ kind: 'frame', event: 'hello', data: '{}', to: 'b' });
     raw.postMessage({ kind: 'frame', event: 'x', data: '1', to: 'c' });
     raw.postMessage({ kind: 'frame', event: 'y', data: '2', to: 'b' });
     raw.postMessage({ kind: 'comment' });
     await settle();
-    expect(body.text).toBe(frameText('y', '2') + ':\n');
+    expect(body.text).toBe(frameText('hello', '{}') + frameText('y', '2') + ':\n');
     raw.postMessage({ kind: 'down', code: null, retryAt: null, to: 'b' });
     await settle();
     expect(body.error).toEqual(new HubError('unavailable', 0));

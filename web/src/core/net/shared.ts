@@ -8,8 +8,10 @@
 //   wait in the lock's queue; their channel reads a stream made of the relayed frames, so `LiveChannel` runs unchanged
 //   in every tab: each tab keeps its own cursors, pulls its own gaps and loads its own data from the hub (push is a
 //   hint, pull is the truth) – only the frames travel between the tabs, never a hub answer.
-// - A follower's stream asks the leader for its newest `hello` (`join`). The answer, to that tab only, is a replay of
-//   that `hello` (`replayHello`): its heads raised by every `event` frame relayed since, its `hub_time` moved forward
+// - A follower's stream asks the leader for its newest `hello` (`join`) and, like a stream of the hub, reads no frame
+//   before its `hello` (`Member.greeted`): frames relayed between the `join` and the answer are left out (the tab
+//   pulls or reloads them on its `hello`), only heartbeats and the leader's wait reach it. The answer, to that tab
+//   only, is a replay of that `hello` (`replayHello`): its heads raised by every `event` frame relayed since, its `hub_time` moved forward
 //   by the time since the leader got it (so the joining tab's hub clock offset is the leader's). A relayed or
 //   replayed `hello` can still name a head below a cursor that came from a pull to the hub head (seqs never sent as
 //   `event` frames, frames dropped before a `resync`, or another tab's pull: the profile's tabs share the stored
@@ -186,6 +188,14 @@ interface Member {
   left: boolean;
   /** The open streams this tab's channel reads (relayed frames, or the leader's own copy of the real stream). */
   readonly bodies: Set<ReadableStreamDefaultController<Uint8Array>>;
+  /**
+   * Follower: the relayed streams that got their `hello` (the replay for their `join`, or a live `hello`). A stream
+   * reads no frame before it, as a stream of the hub begins with `hello`: an `event` frame first would give a new
+   * scope the cursor 0, and the `hello` after it would then pull up to `MAX_BACKFILL` old events instead of starting
+   * at the head. What a stream misses before its `hello` it pulls (the replay's heads are raised by every relayed
+   * event) or reloads (views read again on `hello`). Heartbeats and the leader's wait reach every stream.
+   */
+  readonly greeted: WeakSet<ReadableStreamDefaultController<Uint8Array>>;
   /** The leader's requests of the real stream. */
   readonly streams: Set<AbortController>;
   /**
@@ -346,6 +356,7 @@ export class SharedStream {
       leader: false,
       left: false,
       bodies: new Set(),
+      greeted: new WeakSet(),
       streams: new Set(),
       hello: null,
       down: null,
@@ -479,7 +490,13 @@ export class SharedStream {
       return;
     }
     const bytes = this.#encoder.encode(message.kind === 'comment' ? ':\n' : frameText(message.event, message.data));
-    for (const body of member.bodies) body.enqueue(bytes);
+    const hello = message.kind === 'frame' && message.event === 'hello';
+    for (const body of member.bodies) {
+      // no frame before the stream's `hello` (`Member.greeted`); a heartbeat keeps a waiting stream alive
+      if (message.kind === 'frame' && !hello && !member.greeted.has(body)) continue;
+      if (hello) member.greeted.add(body);
+      body.enqueue(bytes);
+    }
   }
 
   /** A tab joined: it gets the replay of the open stream's newest `hello` (`replayHello`), or the leader's wait. */
