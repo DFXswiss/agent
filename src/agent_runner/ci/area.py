@@ -48,7 +48,9 @@ runner runs itself in a fresh work VM of scope `ci`, like a `test.run` (ADR-080)
   area:
   1. a fresh VM (`WorkVms.obtain` with scope `ci` and kind `ci`: the warm pool, else the device's queue and admission
      and a cold clone; an organization without credit gets none). Its row names the owner, so its runtime is billed
-     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`);
+     along the pull request's chain (decision D-13). The bearer is a stand-in of the owner's session (`bearer`). A
+     refusal ends the check `error` with the refusal's own code (`upstream_error`, `device_short`, `timeout`, ...; the
+     task volume's `volume_failed` instead of `workvm_unavailable`), so its status names the real fault;
   2. the head archive `<spool>/<archive>` (written by the controller, `.tar.gz` of GitHub's tarball) is unpacked into
      `/workspace` (`UNPACK_SCRIPT`, the top directory of GitHub's archive stripped);
   3. the command runs with `bash -lc` as root in `/workspace/<cwd>` (the job helper of the work VMs), with the head it
@@ -205,7 +207,6 @@ that ended asks for the first key again (post-merge Review 1 of #895): joining w
 RESULTS = frozenset({"ok", "denied", "failed"})
 DETAIL_KEYS = ("stage", "event", "basis", "reason", "result", "size", "duration_ms", "workvm_id", "job_id")
 """The keys of a `ci.job` detail; `job_id` (JOB-TIMELINE) may be absent (a controller of an earlier version)."""
-REFUSALS = frozenset({"workvm_unavailable", "timeout", "limit_exceeded", "credit_exhausted"})
 FINAL = frozenset({"passed", "failed", "timed_out", "cancelled", "error"})
 BROWSER_TOOLS = frozenset({"browser_navigate", "browser_evaluate", "browser_click", "browser_snapshot", "browser_wait"})
 """The actions `agent-ci setup` needs; never typing, uploads or downloads."""
@@ -903,7 +904,10 @@ class Area:
             await asyncio.shield(self._report(found, "ended"))
             return
         except OperationFailed as failed:
-            code = failed.code if failed.code in REFUSALS else "workvm_unavailable"
+            # the refusal's own code (`upstream_error` of a start that failed, `device_short`, the task volume's
+            # `volume_failed` behind `workvm_unavailable`), never one code for all of them: the commit status and the
+            # `ci.job` audit name the real fault (the `ci.check` event reports a code off its list as `other`)
+            code = failed.cause or failed.code
             found.end("error", reason=code)
             self._closed(found)
             self.log(f"runner.ci vm_refused check_id={found.check_id} code={code}")

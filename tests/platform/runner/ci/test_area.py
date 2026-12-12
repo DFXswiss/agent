@@ -894,19 +894,38 @@ def test_refusals_of_the_work_vms_end_the_check_with_their_code(world: World, sp
     assert _run(world, body, spool=spool) == [
         ("error", "credit_exhausted", None),
         ("error", "limit_exceeded", None),
-        ("error", "workvm_unavailable", None),
+        ("error", "upstream_error", None),  # a start Lima failed is no missing VM: never `workvm_unavailable`
     ]
 
 
-def test_an_unknown_refusal_of_the_work_vms_is_workvm_unavailable(world: World, spool: Path) -> None:
+@pytest.mark.parametrize("code", ["device_short", "upstream_error", "timeout", "workvm_unavailable", "params_invalid"])
+def test_every_refusal_of_the_work_vms_ends_the_check_with_its_own_code(world: World, spool: Path, code: str) -> None:
     async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
         async def refuse(*_args: Any, **_kwargs: Any) -> Any:
-            raise OperationFailed("params_invalid", message="x")
+            raise OperationFailed(code, message="x")
 
         area.workvms.obtain = refuse  # type: ignore[method-assign]
         return await _ended(area, (await area.handle("check", request()))["check_id"])
 
-    assert _run(world, body, spool=spool)["reason"] == "workvm_unavailable"
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"]) == ("error", code)
+    assert any(line.startswith("runner.ci vm_refused ") and line.endswith(f" code={code}") for line in world.logs)
+
+
+def test_a_task_volume_that_did_not_open_ends_the_check_volume_failed(world: World, spool: Path) -> None:
+    async def body(area: Area, _audits: list[Mapping[str, Any]]) -> dict[str, Any]:
+        world.helper_fail["crypt"] = ShellResult(1, b"", False)
+        return await _ended(area, (await area.handle("check", request()))["check_id"])
+
+    found = _run(world, body, spool=spool)
+    assert (found["state"], found["reason"], found["workvm_id"]) == ("error", "volume_failed", None)
+
+
+def test_the_cause_of_a_refusal_is_never_its_operation_error() -> None:
+    plain = OperationFailed("workvm_unavailable", message="x")
+    assert (plain.code, plain.cause) == ("workvm_unavailable", None)
+    caused = OperationFailed("workvm_unavailable", message="x", cause="volume_failed")
+    assert (caused.code, caused.cause, str(caused)) == ("workvm_unavailable", "volume_failed", "workvm_unavailable")
 
 
 def test_a_check_waiting_for_its_vm_is_cancelled_without_a_vm(world: World, spool: Path) -> None:
