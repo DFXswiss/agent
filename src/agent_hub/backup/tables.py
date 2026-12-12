@@ -231,6 +231,13 @@ RULES: tuple[TableRule, ...] = (
     TableRule("device_vm_queue", OWNED_DEVICE_ROWS, columns=QUEUE_ENTRIES),
     TableRule("outbox_receipt", DEVICE_ROWS),
     TableRule("outbox_receipt_removed", DEVICE_ROWS, append_only=True),
+    # the workflows of the org with their statuses and transitions, its resolutions and the workflow of each topic
+    # (ADR-906 section 1): before the task rows, whose own status and resolution refer to them
+    TableRule("workflow", ORG_ROWS),
+    TableRule("workflow_status", ORG_ROWS),
+    TableRule("workflow_transition", ORG_ROWS),
+    TableRule("resolution", ORG_ROWS),
+    TableRule("topic_workflow", ORG_ROWS),
     TableRule("task", ORG_ROWS),
     # the numbering of the org's tasks (ADR-095 section 1): exported rows keep their numbers, so the counter continues
     TableRule("task_counter", ORG_ROWS),
@@ -256,6 +263,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
+    TableRule("task_watcher", ORG_ROWS),
+    TableRule("task_mention", ORG_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)

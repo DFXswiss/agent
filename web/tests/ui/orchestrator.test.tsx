@@ -8,6 +8,7 @@ import type { ReactNode } from 'react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { CeremonyCancelled } from '../../src/core/account/ceremony';
+import { WAIT_MS } from '../../src/core/agents/orchestrator';
 import {
   fingerprint,
   orchestratorHandoverText,
@@ -393,6 +394,53 @@ describe('OrchestratorDialog', { timeout: 20_000 }, () => {
     await openDialog();
     fireEvent.click(screen.getByTestId('orchestrator.confirm'));
     expect(await screen.findByTestId('orchestrator.error')).toHaveAttribute('data-code', 'signature_invalid');
+  });
+
+  it('says that the session registered no keys in time, never an unreachable platform, and tries again', async () => {
+    const s = await scene();
+    hub(s);
+    let keys = false;
+    s.t.client.on(`GET ${PATH}`, () => (keys ? s.view : { ...s.view, pairing: null }));
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
+      fireEvent.click(await screen.findByTestId('orchestrator.make'));
+      expect(await screen.findByTestId('orchestrator.preparing')).toBeInTheDocument();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(WAIT_MS + 2_000);
+      });
+      const shown = await screen.findByTestId('orchestrator.error');
+      expect(shown).toHaveAttribute('data-stop', 'keys');
+      expect(shown).toHaveAttribute('role', 'status');
+      // the words of the page "Orchestrator"
+      expect(shown).toHaveTextContent('The session has not answered yet');
+      expect(shown).not.toHaveTextContent('not reachable');
+      expect(screen.queryByTestId('orchestrator.confirm')).toBeNull();
+      expect(s.t.client.of(`POST ${PATH}`)).toHaveLength(1);
+      // "Try again" asks the runner for keys again; now they come
+      keys = true;
+      fireEvent.click(screen.getByTestId('orchestrator.retry'));
+      await waitFor(() => expect(screen.getByTestId('orchestrator.confirm')).toBeEnabled());
+      expect(s.t.client.of(`POST ${PATH}`)).toHaveLength(2);
+      expect(screen.queryByTestId('orchestrator.error')).toBeNull();
+      expect(screen.queryByTestId('orchestrator.retry')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a refusal with an answer an alert without "Try again"', async () => {
+    const s = await scene();
+    hub(s);
+    s.t.client.on(`POST ${PATH}`, () => {
+      throw new HubError('unavailable', 0);
+    });
+    mount(s, <OrchestratorAction entry={s.entry} depth={0} />);
+    fireEvent.click(await screen.findByTestId('orchestrator.make'));
+    const alert = await screen.findByTestId('orchestrator.error');
+    expect(alert).toHaveAttribute('role', 'alert');
+    expect(alert).not.toHaveAttribute('data-stop');
+    expect(screen.queryByTestId('orchestrator.retry')).toBeNull();
   });
 
   it('stops waiting for keys when it is closed', async () => {

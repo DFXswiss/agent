@@ -68,6 +68,21 @@
                   "type": "null"
                 }
               ]
+            },
+            "claim": {
+              "oneOf": [
+                {
+                  "type": "string",
+                  "enum": [
+                    "claimed",
+                    "missing"
+                  ]
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "the hub's stored measurement of the claim in the session's VM (hub.agent.vm_claim, ADR-320 section 4): claimed, missing (the hub orders the restore) or null while the device reported nothing; optional for a hub before the field"
             }
           },
           "required": [
