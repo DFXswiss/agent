@@ -403,6 +403,46 @@ describe('the course of "net free"', () => {
     expect(within(section_).getByTestId('subscriptions.preview.milestones')).toBeVisible();
   });
 
+  it('names below the chart, unfolded, the subscriptions of a line that do not recover without an action', async () => {
+    const t = await world();
+    const served = t.client.routes.get(SUMMARY)!;
+    const held = [
+      { reason: 'blocked', count: 3 },
+      { reason: 'unknown_release', count: 1 },
+    ];
+    type Line = { held?: unknown };
+    type Shown = { preview: { lines: Line[] }; ahead: { lines: Line[] } | null };
+    const withHeld = (found: Shown): Shown => ({
+      ...found,
+      preview: { ...found.preview, lines: found.preview.lines.map((line) => ({ ...line, held })) },
+      ahead: found.ahead && { ...found.ahead, lines: found.ahead.lines.map((line) => ({ ...line, held })) },
+    });
+    t.client.on(SUMMARY, async (body, target) => {
+      const found = (await served(body, target)) as { general: Shown; fable: Shown };
+      return { ...found, general: withHeld(found.general), fable: withHeld(found.fable) };
+    });
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    const note = within(section_).getByTestId('subscriptions.preview.held');
+    expect(note).toBeVisible();
+    expect(note).toHaveTextContent(
+      'not recovering without an action, so not in the preview after “now”: 3 refused by the provider (log in again),' +
+        ' 1 blocked without a known end.',
+    );
+    // switched off, the chart is the course alone and names nothing of the preview
+    fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
+    await waitFor(() => expect(within(section_).queryByTestId('subscriptions.preview.held')).toBeNull());
+  });
+
+  it('names nothing below the chart while every subscription recovers', async () => {
+    const t = await world();
+    page(t);
+    const section_ = await screen.findByTestId('subscriptions.history');
+    await within(section_).findByTestId('uplot');
+    expect(within(section_).queryByTestId('subscriptions.preview.held')).toBeNull();
+  });
+
   it('says "not within 7 days" for a mark a line does not reach', () => {
     const found = {
       from: T0,
@@ -419,6 +459,7 @@ describe('the course of "net free"', () => {
           ],
         ],
       ]),
+      held: new Map(),
     };
     render(
       <I18nProvider value={createI18n('de')}>

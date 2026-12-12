@@ -25,7 +25,8 @@ tool's.
   and provider (the chart of the page, ADR-091 section 3c) in the steps of the web (1, 5, 24 h in 5 min, 7 days in 30
   min, 30 days in 2 h, 90 days in 6 h; the window ends with the step that holds now), `null` for a step without a
   measurement; with `--preview` also the next 7 days without further use and when each line is 50, 75 and 100 % free
-  (ADR-091 section 3d).
+  (ADR-091 section 3d), with the subscriptions that do not recover without an action per reason (`held`; in `summary`
+  each category's `not_recovering` and the end of its line).
 - A subscription of another owner the user's sessions may use (ADR-703; the hub's source `shared`) counts in "DFX
   Workspace" as on the page: it is named by its label of `subscriptions list` (`shared_label`: `shared-` and the
   last eight characters of its ID), never by its owner, and marked `shared`; every one counts (the hub cuts none,
@@ -220,7 +221,22 @@ def _milestones(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
     return next((line["milestones"] or [] for line in lines if line["category"] == category), [])
 
 
-def _sentence(section: dict[str, Any], milestones: list[dict[str, Any]]) -> str:
+HELD_TEXTS = {
+    "blocked": "refused by the provider (a new login)",
+    "unknown_release": "not usable without a known end",
+}
+"""Why a subscription does not recover without further use (the hub's `held` of a line of the preview)."""
+
+
+def _held(variant: dict[str, Any], category: str) -> list[dict[str, Any]]:
+    """The subscriptions of a category that do not recover without an action, per reason (an older hub: none)."""
+    lines = variant.get("preview", {}).get("lines", [])
+    return next((line.get("held", []) for line in lines if line["category"] == category), [])
+
+
+def _sentence(
+    section: dict[str, Any], milestones: list[dict[str, Any]], held: list[dict[str, Any]] | None = None
+) -> str:
     """The line of a category as the page shows it."""
     count = len(section["subscriptions"])
     parts = [f"{count} subscription{'s' if count != 1 else ''}"]
@@ -235,6 +251,11 @@ def _sentence(section: dict[str, Any], milestones: list[dict[str, Any]]) -> str:
     reached = [f"{item['mark']}% at {item['at']}" for item in milestones if item["at"] is not None]
     if reached:
         parts.append("free again without further use: " + ", ".join(reached))
+    if held:
+        parts.append(
+            "not recovering without an action (left out of the preview): "
+            + ", ".join(f"{item['count']} {HELD_TEXTS.get(item['reason'], item['reason'])}" for item in held)
+        )
     return f"{CATEGORY_NAMES.get(section['category'], section['category'])}: " + ", ".join(parts)
 
 
@@ -248,11 +269,12 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
         keys = _order([part["key"] for part in section["subscriptions"]], variant, sort, by_id)
         headline = section["headline"]
         milestones = _milestones(variant, section["category"])
+        held = _held(variant, section["category"])
         categories.append(
             {
                 "category": section["category"],
                 "name": CATEGORY_NAMES.get(section["category"], section["category"]),
-                "line": _sentence(section, milestones),
+                "line": _sentence(section, milestones, held),
                 "subscriptions": len(section["subscriptions"]),
                 "usable": section["usable"],
                 "counted": section["counted"],
@@ -262,6 +284,7 @@ def overview(answer: dict[str, Any], entries: list[dict[str, Any]], *, fable: bo
                 "unreadable": section["unreadable"],
                 "unverifiable": section["unverifiable"],
                 "free_again": milestones,
+                "not_recovering": held,
                 "accounts": [_account(items[key], by_id) for key in keys],
             }
         )
@@ -342,6 +365,7 @@ def history(account: Account, range_id: str, fable: bool, ahead: bool) -> dict[s
                     **_line(line),
                     "points": _points(preview["x"], line["values"]),
                     "milestones": line["milestones"] or [],
+                    "held": line.get("held", []),
                 }
                 for line in preview["lines"]
             ],

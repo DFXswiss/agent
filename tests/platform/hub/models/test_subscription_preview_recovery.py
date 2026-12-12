@@ -1,0 +1,311 @@
+"""U-HUB-subscriptions (summary, SUB-SUMMARY, ADR-091 section 3d as of 2026-12-12): the preview of "net free over time"
+recovers to the value every subscription has once all its windows reset.
+
+The owner's report of 2026-12-12 (page "My subscriptions", 30 days, preview on): the line of "DFX Workspace" stood at
+4.8 %, 40 of 74 usable, the next release in 2 minutes; its preview rose over about four days and then stayed at about
+92 %, never 100 %, while the line "View only" reached 100 % within two days. Without further use every 5-hour and weekly
+window resets within at most 7 days, so the line must reach 100 % - apart from the subscriptions that cannot recover
+without an action (refused by the provider, or not usable without any known end), which the hub names per line
+(`held`) and leaves out of the line after now.
+
+`case()` builds that page from fixed fixtures: 74 subscriptions of "DFX Workspace" - usable ones with 5-hour and weekly
+windows, ones whose reset passed already, one without a reset, weeks per model (Fable, Opus), used-up ones with a
+release, ones the provider refused, one limited without an end, a token file whose release passed, unmeasured and
+unreadable ones - and 10 of "View only". Each fixture states from first principles how its figure develops (`Expect`);
+the preview of the hub must equal the mean of those figures at every point, for the 7 days of the milestones, the chart
+of 24 hours and of 30 days, with the switch "Fable" off and on. The rules one by one are in
+`test_subscription_summary_rules.py`."""
+
+from __future__ import annotations
+
+import itertools
+from dataclasses import dataclass
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto.encoding import parse_time
+from agent_hub.subscriptions import summary
+from agent_hub.subscriptions.summary import VERIFIED, VIEW, WORKSPACE, Reading, Row, Usage, Window
+
+NOW = summary.ms_of(parse_time("2026-12-12T10:48:00.000Z"))
+MINUTE = 60_000
+H = 60 * MINUTE
+D = 24 * H
+LINES = [(WORKSPACE, "claude"), (VIEW, "claude")]
+WORKSPACE_LINE = 0
+
+
+Planned = tuple[tuple[str, float, int], ...]
+"""The windows of a plan: `(window, used, resets)`."""
+Plan = tuple[int | None, Planned] | None
+"""How one subscription's figure develops (`Expect`)."""
+
+
+@dataclass(frozen=True)
+class Expect:
+    """How one subscription's figure develops after now from first principles, per variant (`False`: the switch
+    "Fable" off): `None` it is left out of its line, else `(free_from, windows)` - 0 % before `free_from` (None: usable
+    now), from then on the product of what is left of `windows`, each `(used, resets)` fully free from `resets` on, the
+    week and the week of Fable one period (the tighter binds)."""
+
+    general: Plan
+    fable: Plan
+
+
+def figure(expected: Plan, at: int) -> float | None:
+    if expected is None:
+        return None
+    free_from, windows = expected
+    if free_from is not None and at < free_from:
+        return 0.0
+    frees = {name: 100.0 if at >= resets else max(0.0, 100.0 - used) for name, used, resets in windows}
+    if not frees:
+        return None
+    five = frees.pop("five_hour", None)
+    # the week, the week of Fable (a cap inside the week) or a token file's fullest window: the tightest binds
+    week = min(frees.values()) if frees else None
+    product = 100.0
+    for free in (five, week):
+        if free is not None:
+            product = product * free / 100
+    return product
+
+
+def record(
+    key: str,
+    windows: tuple[Window, ...],
+    *,
+    state: str = "usable",
+    release: int | None = None,
+    read: int = NOW - 10 * MINUTE,
+    category: str = WORKSPACE,
+    fable: Usage | None = None,
+    blocked: bool = False,
+    measured: bool = True,
+    unreadable: bool = False,
+) -> Row:
+    usage = Usage(state, None, release)
+    return Row(
+        key=key,
+        source="record",
+        category=category,
+        verdict=VERIFIED,
+        reading=Reading(read, unreadable, windows) if measured else None,
+        usage=usage,
+        fable_usage=fable or usage,
+        fable_windows=None,
+        name=None,
+        entry=None,
+        blocked=blocked,
+    )
+
+
+def file_entry(label: str, state: str, used: float, resets: int, **fields: Any) -> dict[str, Any]:
+    found: dict[str, Any] = {
+        "label": label,
+        "state": state,
+        "readable": True,
+        "used_percent": used,
+        "resets_at": summary.when(resets),
+        "limited_at": None,
+        "until": None,
+        "fetched_at": summary.when(NOW - 2 * H),
+        "fable": {"used_percent": used, "resets_at": summary.when(resets), "release": None},
+    }
+    found.update(fields)
+    return found
+
+
+Case = list[tuple[Row, Expect]]
+
+
+def case() -> Case:
+    """The page of the owner's report (module docstring), in the order the hub lists it."""
+    found: Case = []
+
+    def add(row: Row, general: Plan, fable: Plan | str = "same") -> None:
+        found.append((row, Expect(general, general if isinstance(fable, str) else fable)))
+
+    def planned(windows: tuple[Window, ...]) -> Planned:
+        """The windows as a plan; each names its reset here."""
+        return tuple((window.window, window.used, window.resets or 0) for window in windows)
+
+    # 32 usable with a 5-hour and a weekly window, the weeks resetting over the next four days
+    windows: tuple[Window, ...]
+    for index in range(32):
+        windows = (
+            Window("five_hour", (index * 7) % 40, NOW + (5 + (index * 9) % 290) * MINUTE),
+            Window("seven_day", 88 + index % 6, NOW + H + index * (4 * D - 2 * H) // 31),
+        )
+        if index < 2:
+            # the week of Fable used up without a known reset: for Fable used up for an unknown time - it resets at the
+            # latest a week after the reading that measured it
+            read = NOW - 3 * D
+            fable_usage = Usage("exhausted", "weekly:Fable", None)
+            row = record(f"a{index:02d}", (*windows, Window("weekly:Fable", 100, None)), read=read, fable=fable_usage)
+            latest = read + 7 * D
+            add(row, (None, planned(windows)), (latest, (*planned(windows), ("weekly:Fable", 100, latest))))
+        else:
+            add(record(f"a{index:02d}", windows), (None, planned(windows)))
+    # 2 whose 5 hours reset before now (a reading of yesterday): the 5 hours are free again already
+    for index in range(2):
+        windows = (Window("five_hour", 80, NOW - 3 * H), Window("seven_day", 97, NOW + (30 + 20 * index) * H))
+        add(record(f"s{index}", windows, read=NOW - D), (None, planned(windows)))
+    # 1 whose week names no reset (the provider left it out): it resets at the latest a week after its reading
+    read = NOW - 5 * D
+    row = record("m0", (Window("five_hour", 0, None), Window("seven_day", 50, None)), read=read)
+    add(row, (None, (("five_hour", 0, read + 5 * H), ("seven_day", 50, read + 7 * D))))
+    # 5 with weeks per model: Opus used up limits only Opus (no factor), the week of Fable counts for Fable only
+    for index in range(5):
+        whole = (Window("five_hour", 10, NOW + 2 * H), Window("seven_day", 96, NOW + (10 + 12 * index) * H))
+        fable_week = Window("weekly:Fable", 90, NOW + 3 * D)
+        windows = (*whole, fable_week, Window("weekly:opus", 100, NOW + D))
+        add(record(f"p{index}", windows), (None, planned(whole)), (None, planned((*whole, fable_week))))
+    # 24 used up with a known release: the release in 2 minutes first, the others over the next four days
+    for index in range(24):
+        release = NOW + 2 * MINUTE + index * (4 * D - H) // 23
+        if index == 0:
+            # the 5 hours used up, the week not: 30 % left from the release until the week resets
+            windows = (Window("five_hour", 100, release), Window("seven_day", 70, NOW + 2 * D))
+        else:
+            windows = (Window("five_hour", 40, NOW + 3 * H), Window("seven_day", 100, release))
+        add(record(f"x{index:02d}", windows, state="exhausted", release=release), (release, planned(windows)))
+    # 3 the provider refused ("needs action": a new login), read three days ago: never usable again by a reset
+    for index in range(3):
+        windows = (Window("five_hour", 0, NOW - 2 * D), Window("seven_day", 20, NOW - D))
+        add(record(f"b{index}", windows, state="exhausted", blocked=True, read=NOW - 3 * D), None)
+    # 1 limited without a known end and no window used up: nothing foreseeable ends it
+    windows = (Window("five_hour", 20, NOW + H), Window("seven_day", 30, NOW + 2 * D))
+    add(record("l0", windows, state="exhausted"), None)
+    # 1 token file its device still calls used up although its release passed an hour ago
+    passed = summary.file_row(file_entry("seat-passed", "exhausted", 100, NOW - H, until=summary.when(NOW - H)))
+    add(passed, (NOW + summary.SETTLE_MS, ((summary.FULLEST, 100, NOW - H),)))
+    # 3 not measured and 2 unreadable ("needs action": a login): in no figure, as on the page
+    for index in range(3):
+        add(record(f"u{index}", (), state="exhausted", measured=False), None)
+    for index in range(2):
+        add(record(f"r{index}", (), state="exhausted", unreadable=True), None)
+    # 10 only to look at, back to 100 % within two days
+    for index in range(10):
+        windows = (Window("seven_day", 50, NOW + (4 + 4 * index) * H),)
+        add(record(f"v{index}", windows, category=VIEW), (None, planned(windows)))
+    return found
+
+
+def rows_of(found: Case) -> list[Row]:
+    return [row for row, _expect in found]
+
+
+def expected_line(found: Case, category: str, at: int, fable: bool) -> float | None:
+    figures = [
+        figure(expect.fable if fable else expect.general, at) for row, expect in found if row.category == category
+    ]
+    counted = [value for value in figures if value is not None]
+    return sum(counted) / len(counted) if counted else None
+
+
+def test_the_case_is_the_page_of_the_report() -> None:
+    rows = summary.for_fable(rows_of(case()), False)
+    sections = summary.sections(rows, NOW)
+    workspace = sections[0]
+    assert (workspace["category"], workspace["counted"], workspace["usable"]) == (WORKSPACE, 74, 40)
+    assert workspace["next_release"] == summary.when(NOW + 2 * MINUTE)
+    assert workspace["headline"]["free_percent"] == pytest.approx(4.8, abs=0.05)
+    assert workspace["headline"]["accounts"] == 69
+
+
+@pytest.mark.parametrize("fable", [False, True])
+@pytest.mark.parametrize("length", [summary.PREVIEW_MS, D, 30 * D])
+def test_the_preview_is_the_mean_of_every_subscription_recovering(fable: bool, length: int) -> None:
+    found = case()
+    shown = summary.for_fable(rows_of(found), fable)
+    preview = summary.preview(shown, LINES, NOW, length)
+    x = [summary.ms_text(at) for at in preview["x"]]
+    assert (x[0], x[-1]) == (NOW, NOW + length)
+    totals = summary.line_totals(shown, NOW)
+    for index, (category, provider) in enumerate(LINES):
+        values = preview["lines"][index]["values"]
+        # at now the figure the page shows, after it every point the mean of the figures from first principles
+        assert values[0] == pytest.approx(totals[(category, provider)])
+        for at, value in zip(x[1:], values[1:], strict=True):
+            assert value == pytest.approx(expected_line(found, category, at, fable)), summary.when(at)
+        # the line is constant between its points: half-way between two points it has the value of the earlier
+        for start, stop, value in zip(x, x[1:], values, strict=False):
+            if start > NOW:
+                assert expected_line(found, category, (start + stop) // 2, fable) == pytest.approx(value)
+
+
+@pytest.mark.parametrize("fable", [False, True])
+def test_the_preview_reaches_100_percent_and_names_who_cannot_recover(fable: bool) -> None:
+    shown = summary.for_fable(rows_of(case()), fable)
+    week = summary.preview(shown, LINES, NOW)
+    workspace, view = week["lines"]
+    # 3 refused by the provider, 1 limited without an end: named apart, out of the line after now
+    assert workspace["held"] == [{"reason": "blocked", "count": 3}, {"reason": "unknown_release", "count": 1}]
+    assert view["held"] == []
+    assert workspace["values"][-1] == pytest.approx(100.0)
+    assert view["values"][-1] == pytest.approx(100.0)
+    reached = {mark["mark"]: mark["at"] for mark in workspace["milestones"]}
+    assert reached[100] is not None
+    # without Fable every week resets within four days; for Fable the two weeks of Fable without a reset last until a
+    # week after their reading (three days ago): four days
+    assert summary.ms_text(reached[100]) <= NOW + 4 * D
+    assert summary.ms_text(view["milestones"][2]["at"]) <= NOW + 2 * D
+
+
+def test_24_hours_and_30_days_end_at_the_value_then() -> None:
+    found = case()
+    rows = summary.for_fable(rows_of(found), False)
+    day = summary.preview(rows, LINES, NOW, D)["lines"][WORKSPACE_LINE]["values"]
+    month = summary.preview(rows, LINES, NOW, 30 * D)["lines"][WORKSPACE_LINE]["values"]
+    assert day[0] == pytest.approx(4.8, abs=0.05)
+    assert day[-1] == pytest.approx(expected_line(found, WORKSPACE, NOW + D, False))
+    assert 20 < day[-1] < 40
+    assert month[-1] == pytest.approx(100.0)
+    # monotone: without further use nothing gets less free
+    for values in (day, month):
+        assert all(later >= earlier - 1e-9 for earlier, later in itertools.pairwise(values[1:]))
+
+
+def test_the_page_figure_at_now_is_kept_in_both_variants() -> None:
+    rows = rows_of(case())
+    for fable in (False, True):
+        shown = summary.for_fable(rows, fable)
+        assert summary.preview(shown, LINES, NOW)["lines"][WORKSPACE_LINE]["values"][0] == pytest.approx(
+            summary.line_totals(shown, NOW)[(WORKSPACE, "claude")]
+        )
+
+
+def _single(row: Row, at: int) -> float | None:
+    return summary.preview_figure(row, NOW, at)
+
+
+def test_a_token_file_the_hub_defers_is_usable_again_when_the_deferral_ends() -> None:
+    until = NOW + 4 * MINUTE
+    row = summary.file_row(file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(until)))
+    assert _single(row, NOW) == 0.0
+    assert _single(row, until - 1) == 0.0
+    assert _single(row, until) == pytest.approx(70.0)
+    assert _single(row, NOW + 2 * H) == pytest.approx(100.0)
+    assert summary.moments_of(row, NOW) == {until, NOW + 2 * H}
+    # blocked: refused, a new reading is needed - named apart
+    blocked = summary.file_row(file_entry("seat-blocked", "blocked", 30, NOW + 2 * H))
+    assert summary.outlook(blocked, NOW) == summary.Outlook(
+        summary.HELD_BLOCKED, None, (Window(summary.FULLEST, 30, NOW + 2 * H),)
+    )
+
+
+def test_a_used_up_token_file_without_a_release_recovers_at_the_reset_of_its_window() -> None:
+    row = summary.file_row(file_entry("seat-unknown", "exhausted", 100, NOW + 3 * D))
+    assert row.usage == Usage("exhausted", summary.FULLEST, None)
+    assert _single(row, NOW + 3 * D - 1) == 0.0
+    assert _single(row, NOW + 3 * D) == pytest.approx(100.0)
+
+
+def test_a_used_up_subscription_without_a_counted_window_leaves_the_line_at_its_release() -> None:
+    row = record("o0", (Window("weekly:opus", 100, NOW + D),), state="exhausted", release=NOW + D)
+    assert _single(row, NOW) == 0.0
+    assert _single(row, NOW + D - 1) == 0.0
+    # usable then without a counted window: no figure, as the page counts it
+    assert _single(row, NOW + D) is None

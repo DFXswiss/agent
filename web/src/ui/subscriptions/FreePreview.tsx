@@ -11,6 +11,10 @@
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
 // table named by the line, with the colour and the dashes of its line in the chart. The tables are closed behind the
 // line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8).
+//
+// The subscriptions that do not recover without an action (`PreviewHeld`, the hub's `held` of each line, 2026-12-12):
+// one sentence per line below the chart, never folded, with their count and reasons - they count at "now" and are left
+// out of the preview after it, so the line reaches the value of the subscriptions that recover.
 import type { ReactNode } from 'react';
 import { logTime } from '../../core/calm/time';
 import { localTimeZone } from '../../core/i18n';
@@ -53,6 +57,8 @@ export function ChartWithPreview({
 }) {
   const { t, locale, percent } = useTexts();
   const units = useUnits();
+  // the subscriptions that do not recover are the same in both previews (the hub's state at now)
+  const held = ahead ?? marks;
   return (
     <>
       <Chart
@@ -81,8 +87,40 @@ export function ChartWithPreview({
               }
         }
       />
+      {held !== null && <PreviewHeld preview={held} labels={labels} />}
       {marks !== null && <PreviewMilestones preview={marks} labels={labels} now={now} />}
     </>
+  );
+}
+
+/** Below the chart, never folded (2026-12-12): per line the subscriptions that do not recover without an action (the
+ *  hub's `held`) - they count at "now", as the list does, and are left out of the preview after it, so the line reaches
+ *  the value of the ones that recover; this sentence says how many are left out and why. Nothing without any. */
+export function PreviewHeld({
+  preview,
+  labels,
+}: {
+  readonly preview: Preview;
+  /** The label of every line of the chart, in its order. */
+  readonly labels: readonly string[];
+}) {
+  const { t } = useTexts();
+  const shown = [...preview.lines.keys()].flatMap((line, index) => {
+    const held = preview.held.get(line) ?? [];
+    return held.length === 0 ? [] : [{ line, index, held }];
+  });
+  if (shown.length === 0) return null;
+  return (
+    <ul className="text-sm text-gray-700" data-testid="subscriptions.preview.held">
+      {shown.map(({ line, index, held }) => (
+        <li key={line} data-line={line}>
+          {t('subscriptions.preview.held', {
+            line: labels[index] ?? line,
+            reasons: held.map((item) => t(`subscriptions.preview.held.${item.reason}`, { n: item.count })).join(', '),
+          })}
+        </li>
+      ))}
+    </ul>
   );
 }
 

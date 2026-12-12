@@ -418,7 +418,7 @@ def test_the_orders_of_sorted_by() -> None:
 def test_the_preview_recovers_at_the_resets_and_releases() -> None:
     rows = [
         row("a", win("five_hour", 100, NOW + H), win("seven_day", 50, NOW + 2 * H), state="exhausted", release=NOW + H),
-        # exhausted without a counted window: stays at its 0 %
+        # exhausted without a counted window: 0 % until its release, then without a figure, as the page counts it
         row("b", win("weekly:opus", 100), state="exhausted", release=NOW + H),
         # a change after the preview is no point
         row("c", win("seven_day", 0, NOW + 8 * 24 * H)),
@@ -428,15 +428,18 @@ def test_the_preview_recovers_at_the_resets_and_releases() -> None:
     assert (found["from"], found["to"]) == (summary.when(NOW), summary.when(NOW + summary.PREVIEW_MS))
     assert found["x"] == [summary.when(NOW), summary.when(NOW + H), summary.when(NOW + 2 * H), found["to"]]
     workspace, view = found["lines"]
-    assert workspace["values"] == [
-        pytest.approx(100 / 3),
-        pytest.approx(150 / 3),
-        pytest.approx(200 / 3),
-        pytest.approx(200 / 3),
+    assert workspace["values"] == [pytest.approx(100 / 3), 75.0, 100.0, 100.0]
+    assert [item["at"] for item in workspace["milestones"]] == [
+        summary.when(NOW + H),
+        summary.when(NOW + H),
+        summary.when(NOW + 2 * H),
     ]
-    assert [item["at"] for item in workspace["milestones"]] == [summary.when(NOW + H), None, None]
-    assert (view["values"], view["milestones"]) == ([None, None, None, None], None)
-    assert summary.changes([row("x", read=False, state="exhausted", release=NOW + H)], NOW) == [NOW + H]
+    assert (view["values"], view["milestones"], view["held"]) == ([None, None, None, None], None, [])
+    assert workspace["held"] == []
+    # a subscription the page leaves out (here: not measured) has no moment of its own
+    assert summary.changes([row("x", read=False, state="exhausted", release=NOW + H)], NOW) == []
+    measured = row("x", win("seven_day", 1, NOW + 2 * H), state="exhausted", release=NOW + H)
+    assert summary.changes([measured], NOW) == [NOW + H, NOW + 2 * H]
     # a moment at which no line changes is no point of its own
     steady = summary.preview(
         [row("a", win("seven_day", 0)), row("v", win("seven_day", 50, NOW + H), category=VIEW)], lines[:1], NOW
@@ -492,10 +495,21 @@ def _many(count: int, seed: int) -> list[Row]:
 
 
 def _every_moment(rows: list[Row], lines: list[tuple[str, str]]) -> list[list[float | None]]:
-    """The values of the lines at every moment of the preview, each computed from all rows anew (`line_totals`)."""
+    """The values of the lines at every moment of the preview, each computed from all rows anew: at now the page's
+    headline (`line_totals`), after it the mean of every subscription's figure then (`preview_figure`)."""
     end = NOW + summary.PREVIEW_MS
     moments = [NOW, *(at for at in summary.changes(rows, NOW) if at < end), end]
-    return [[summary.line_totals(summary.released_at(rows, NOW, at), at).get(line) for line in lines] for at in moments]
+    totals = summary.line_totals(rows, NOW)
+    found = []
+    for at in moments:
+        point: list[float | None] = []
+        for category, provider in lines:
+            figures = [summary.preview_figure(item, NOW, at) for item in rows if item.category == category]
+            counted = [figure for figure in figures if figure is not None]
+            mean = sum(counted) / len(counted) if counted and provider == "claude" else None
+            point.append(totals.get((category, provider)) if at == NOW else mean)
+        found.append(point)
+    return found
 
 
 @pytest.mark.parametrize("seed", range(5))
@@ -516,7 +530,7 @@ def test_the_preview_kept_per_moment_equals_every_moment_computed_anew(seed: int
 @pytest.mark.timing  # it bounds the time of the figures of 200 subscriptions (CONTRIBUTING: `timing`)
 def test_the_figures_of_200_subscriptions_take_little_time() -> None:
     rows = _many(MAX_SUBSCRIPTIONS, 7)
-    assert len(summary.changes(rows, NOW)) > 2 * MAX_SUBSCRIPTIONS
+    assert len(summary.changes(rows, NOW)) > MAX_SUBSCRIPTIONS
     now = summary.EPOCH + timedelta(milliseconds=NOW)
     started = time.perf_counter()
     summary.compute(summary.Inputs(rows), summary.checked({}, now), now)

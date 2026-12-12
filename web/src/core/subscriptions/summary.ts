@@ -188,6 +188,18 @@ export interface Milestone {
   readonly at: number | null;
 }
 
+/** Why a subscription does not recover without further use (the hub's `held`, ADR-091 section 3d as of 2026-12-12):
+ *  the provider refused it (a new login is needed), or it is not usable without any known end. */
+export type HeldReason = 'blocked' | 'unknown_release';
+export const HELD_REASONS: readonly HeldReason[] = ['blocked', 'unknown_release'];
+
+/** The subscriptions of a line that do not recover without an action, of one reason: they count at now, as on the
+ *  page, and are left out of every later point of the preview. */
+export interface Held {
+  readonly reason: HeldReason;
+  readonly count: number;
+}
+
 /** The preview of the next 7 days (ADR-091 section 3d). */
 export interface Preview {
   /** Unix ms of the hub's now: the first point. */
@@ -199,6 +211,8 @@ export interface Preview {
   readonly lines: ReadonlyMap<string, readonly (number | null)[]>;
   /** Per line its milestones, null for a line without a figure in the whole preview. */
   readonly milestones: ReadonlyMap<string, readonly Milestone[] | null>;
+  /** Per line the subscriptions that do not recover without an action (`Held`), empty when none (or an older hub). */
+  readonly held: ReadonlyMap<string, readonly Held[]>;
 }
 
 /** The orders of "Sort by" that follow a figure (2026-12-04): the rank of every subscription by its key. The
@@ -470,6 +484,18 @@ function milestones(value: unknown): Milestone[] | null | undefined {
   return found.every((item) => item !== null) ? found : undefined;
 }
 
+const isHeldReason = (value: unknown): value is HeldReason => HELD_REASONS.includes(value as HeldReason);
+
+/** The `held` of a line: absent (an older hub) is none; a part that is not a known reason with a count is left out. */
+function held(value: unknown): Held[] {
+  if (!Array.isArray(value)) return [];
+  return value.flatMap((item): Held[] =>
+    isRecord(item) && isHeldReason(item.reason) && Number.isInteger(item.count) && (item.count as number) > 0
+      ? [{ reason: item.reason, count: item.count as number }]
+      : [],
+  );
+}
+
 function preview(value: unknown): Preview {
   if (!isRecord(value)) return unavailable();
   const from = time(value.from);
@@ -478,6 +504,7 @@ function preview(value: unknown): Preview {
   if (from === null || to === null) return unavailable();
   const lines = new Map<string, readonly (number | null)[]>();
   const marks = new Map<string, readonly Milestone[] | null>();
+  const kept = new Map<string, readonly Held[]>();
   for (const line of Array.isArray(value.lines) ? value.lines : unavailable()) {
     if (!isRecord(line) || !isCategory(line.category) || !isProvider(line.provider)) continue;
     const found = values(line.values, x.length);
@@ -485,8 +512,9 @@ function preview(value: unknown): Preview {
     if (found === null || reached === undefined) continue;
     lines.set(lineOf(line.category, line.provider), found);
     marks.set(lineOf(line.category, line.provider), reached);
+    kept.set(lineOf(line.category, line.provider), held(line.held));
   }
-  return { from, to, x, lines, milestones: marks };
+  return { from, to, x, lines, milestones: marks, held: kept };
 }
 
 /** The course as chart data: x the start of each step in Unix seconds, a series per line (`lineOf`). */
