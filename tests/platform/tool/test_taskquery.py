@@ -251,10 +251,11 @@ def test_the_parser_takes_every_text_of_the_grammar_inside_its_bounds() -> None:
 
 MOVED = (
     "The Unicode data of this interpreter classes a swept code point otherwise than contracts/vectors/query/"
-    "letters.json: a newer Unicode moved it into or out of the category L (or changed its normal form). Generate "
-    "the file again with this interpreter - the swept set is what Unicode 3.2 and the generating runtime agree on, "
-    "so the set left out grows by the moved code points - and correct `generated_with`, `dropped` and the "
-    "numbers in ADR-906 section 6 and contracts/changes/WM-10.md."
+    "letters.json: a newer Unicode moved it into or out of the category L (or changed its normal form). Replace "
+    "`swept`, `letters`, `identifiers`, `generated_with` and `dropped` of the file with what `generated_letters()` "
+    "of this module answers - the swept set is what Unicode 3.2 and the generating runtime agree on, so the set "
+    "left out grows by the moved code points - and correct the version and the numbers in ADR-906 section 6 and "
+    "contracts/changes/WM-10.md."
 )
 
 
@@ -262,27 +263,51 @@ def _points(ranges: list[list[int]]) -> set[int]:
     return {point for first, last in ranges for point in range(first, last + 1)}
 
 
-def test_a_letter_is_a_character_of_the_category_l() -> None:
-    """The sweep of `letters.json`, generated again with the running interpreter: over the code points of the Basic
-    Multilingual Plane that Unicode 3.2 assigned and whose letter status is the same there and in the Unicode data
-    of the runtime that wrote the file, `letter` answers what the file says, and a character alone is a field name
-    exactly where the file says so (a letter whose normal form ends in a mark is none). The code points whose
-    status changed between the two tables are left out of the file - found by comparing the tables, as here."""
-    swept, letters, identifiers = (_points(LETTERS[key]) for key in ("swept", "letters", "identifiers"))
+def _ranges(points: set[int]) -> list[list[int]]:
+    found: list[list[int]] = []
+    for point in sorted(points):
+        if found and found[-1][1] == point - 1:
+            found[-1][1] = point
+        else:
+            found.append([point, point])
+    return found
+
+
+def generated_letters() -> dict[str, Any]:
+    """What `letters.json` holds beside its description, generated with the running interpreter: the code points of
+    the Basic Multilingual Plane that Unicode 3.2 assigned (no surrogate, no private use) and whose letter status
+    is the same there and here, the letters among them, and those that alone are a field name."""
     old = unicodedata.ucd_3_2_0
     assigned = {point for point in range(0x10000) if old.category(chr(point)) not in ("Cn", "Cs", "Co")}
-    stable = {point for point in assigned if old.category(chr(point)).startswith("L") == taskquery.letter(chr(point))}
+    swept = {point for point in assigned if old.category(chr(point)).startswith("L") == taskquery.letter(chr(point))}
+    letters = {point for point in swept if taskquery.letter(chr(point))}
+    return {
+        "generated_with": unicodedata.unidata_version,
+        "dropped": len(assigned - swept),
+        "swept": _ranges(swept),
+        "letters": _ranges(letters),
+        "identifiers": _ranges({point for point in letters if _answer(f"{chr(point)} = 1")[1] is None}),
+    }
+
+
+def test_a_letter_is_a_character_of_the_category_l() -> None:
+    """The sweep of `letters.json`, generated again with the running interpreter (`generated_letters`): over the
+    code points of the Basic Multilingual Plane that Unicode 3.2 assigned and whose letter status is the same there
+    and in the Unicode data of the runtime that wrote the file, `letter` answers what the file says, and a character
+    alone is a field name exactly where the file says so (a letter whose normal form ends in a mark is none). The
+    code points whose status changed between the two tables are left out of the file."""
+    swept, letters, identifiers = (_points(LETTERS[key]) for key in ("swept", "letters", "identifiers"))
+    generated = generated_letters()
     assert len(swept) > 50000
-    assert letters <= swept <= assigned
-    assert identifiers <= letters
-    assert LETTERS["dropped"] == len(assigned - swept) > 0
-    assert {point for point in swept if old.category(chr(point)).startswith("L")} == letters
-    assert unicodedata.unidata_version != LETTERS["generated_with"] or stable == swept, (
-        "letters.json is not what its own Unicode version gives: generate it again (scripts of the package)"
-    )
+    assert identifiers <= letters <= swept
+    assert LETTERS["dropped"] > 0
+    if unicodedata.unidata_version == LETTERS["generated_with"]:
+        assert {key: LETTERS[key] for key in generated} == generated, (
+            "letters.json is not what generated_letters() gives"
+        )
+    assert _points(generated["letters"]) & swept == letters, MOVED
     assert {point for point in swept if taskquery.letter(chr(point))} == letters, MOVED
-    alone = {point for point in swept if _answer(f"{chr(point)} = 1")[1] is None}
-    assert alone == identifiers, MOVED
+    assert {point for point in swept if _answer(f"{chr(point)} = 1")[1] is None} == identifiers, MOVED
     # digits of other scripts, letter numbers, marks, joiners and symbols are no letters; the digits are 0-9 only
     for char in "\u0663\uff12\u2177\u00b2\u0301\u0308\u200d\u20ac_":
         assert not taskquery.letter(char), ascii(char)

@@ -3,7 +3,7 @@
 The grammar is the one of ADR-906 section 6. This module only reads the text: it knows no field, no function and no
 name. `agent_platform.queryplan` resolves the tree against the field lists and the sealed names and splits it into
 the hub's part and the client's rest. Both are tested against the shared vectors `contracts/vectors/query/`
-(`parse.json` for this module), which the web client's parser reads as well; the vectors fix which reading wins where
+(`parse.json` for this module), which the web client's parser (WM-11) reads; the vectors fix which reading wins where
 a text fits several productions.
 
 The tree (`parse`):

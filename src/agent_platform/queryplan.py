@@ -4,8 +4,8 @@
 
 1. **Resolve** (`resolve`): every field is looked up in the field lists, every operator and value checked against
    the field's kind, and every name - a workgroup, a topic, a person, a label, a custom field with its options -
-   replaced by its ID through the sealed profiles the client opened (`Names`). After this step the tree holds IDs,
-   codes, numbers and dates only, so its hub part can go to the hub, which never sees a name or the text.
+   replaced by its ID through the sealed profiles the client opened (`Names`). After this step a clause over a
+   hub field holds IDs, codes, numbers and dates only, so the hub part goes to the hub without a name or the text.
 2. **Split** (`split`): the top-level `AND` parts whose clauses are all over hub fields form the hub part, the others
    the client part. A query that cannot be split that way (an `OR` or `NOT` over both kinds) has no hub part.
    **The client can evaluate a predicate over a hub field only when the rows the hub answers carry its value**
@@ -25,7 +25,7 @@ a field to tasks adds it here, to the contract file and to the hub's registry in
 
 A row the evaluator reads is `{"row": <task_row of the hub>, "sealed": {title, description, labels, repository,
 github_org, values, locked}}`; the shared vectors `contracts/vectors/query/split.json` and `evaluate.json` are in the
-forms of this module and are read by the web client's twin as well.
+forms of this module; the web client's twin reads them as well (work package WM-11).
 """
 
 from __future__ import annotations
@@ -198,7 +198,7 @@ _FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
 
 
 def folded(text: str) -> str:
-    """The form names and texts are compared in: the normal form NFC (as a query is read), trimmed, lower case."""
+    """`agent_platform.customfields.folded` (trimmed, lower case; ADR-455 section 2) in the normal form NFC."""
     return unicodedata.normalize("NFC", text).strip().lower()
 
 

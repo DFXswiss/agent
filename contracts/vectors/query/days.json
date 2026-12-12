@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of the one rule of days (ADR-906 section 12, invariant 15), for the hub (agent_hub.tasks.days), the agent tool (agent_platform.querydays) and the web client: day_start - the first instant of a calendar day in a time zone; shifted - now moved by a duration (d and w move the wall clock of the zone, h and m the instant); start_of and end_of - the first instant of the reader's day or week (Monday to Sunday) that holds now, and the first instant after it. Hand-maintained data.",
+  "description": "Shared vectors of the one rule of days (ADR-906 section 12, invariant 15), for the hub (agent_hub.tasks.days), the agent tool (agent_platform.querydays) and, with work package WM-11, the web client: day_start - the first instant of a calendar day in a time zone; shifted - now moved by a duration (d and w move the wall clock of the zone, h and m the instant); start_of and end_of - the first instant of the reader's day or week (Monday to Sunday) that holds now, and the first instant after it. Hand-maintained data.",
   "cases": [
     {
       "rule": "day_start",

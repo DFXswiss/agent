@@ -465,7 +465,8 @@ their routes, commands and options, tests.
   `contracts/query/fields.json`): `task`, `number`, `workgroup`, `topic` (alias `project`, D-906-1), `status`,
   `priority` (alias `urgency`), `assignee`, `reporter` (alias `owner`), `created`, `updated` (alias `activity`),
   `closed`, `state`, `overview`, `situation`. The rows carry every one of them. Sealed, evaluated by the client:
-  `title` (alias `summary`), `description`, `text` (both), `label`, `repository`, `github_org` and `cf["<name>"]`.
+  `title` (alias `summary`), `description`, `text` (both), `label` (alias `labels`), `repository` (alias `repo`),
+  `github_org` and `cf["<name>"]`.
 - **Functions** (`FUNCTIONS` of the same files): one value - `currentUser()`, `now()`, `startOfDay()`, `endOfDay()`,
   `startOfWeek()`, `endOfWeek()` (a week is Monday to Sunday; each of the four of a day or week takes an optional duration that moves now first;
   an end is the first instant after the day or week) -; a list - `linkedTasks(task[, kind])`, whose rows the task rows
@@ -507,7 +508,7 @@ their routes, commands and options, tests.
     in the client and never becomes a pattern of the database;
   - a list: one to 100 values, each checked as a value; the same value twice is the value once;
   - an argument of a function: a duration, a task, a code of the function's list, or a person (below);
-  - `tz`: `UTC` or a region's zone the zone database holds (above);
+  - `tz`: `UTC` or a region's zone the zone database lists (below);
   - a cursor: its shape, and that the hub's own writing of its values is the text it was given.
   A test with a fixed seed builds queries from the grammar with values from these edges and runs each one the
   client accepts through the hub's statement on PostgreSQL and through the client's evaluation, and compares the
@@ -558,7 +559,7 @@ their routes, commands and options, tests.
   one its option names, and every answer names the zone that was used.
 - **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
   part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
-  the parser with the code `not_evaluable`.
+  the client's splitter with the code `not_evaluable`.
 - **Order.** `ORDER BY` goes to the hub when the query has no client part and every field is one the hub orders by -
   `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
   comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
@@ -655,8 +656,15 @@ their routes, commands and options, tests.
   - *Without case.* Keywords, field names and function names are compared in lower case by the default
     mapping of Unicode without a language (`toLowerCase()`, `str.lower()`), after the normal form - not by a
     case folding: `straße` and `STRASSE` are two names. Every name of the language is ASCII; the rule decides
-    how a name that is none is reported. The names inside values are compared by the rules they had before
-    (ADR-455 section 2).
+    how a name that is none is reported.
+  - *The names inside values* - of people, topics, workgroups and labels, of custom fields and of their options -
+    are compared by the rule of ADR-455 section 2 (trimmed, lower case; `agent_platform.customfields.folded`)
+    and, like the whole query text, in the normal form NFC (`agent_platform.queryplan.folded`). **A deviation
+    from ADR-455 section 2, recorded here with its reason:** a query is read in NFC, so a name written in a
+    query could never equal a name stored in the other writing. ADR-455's own uniqueness of a name stays as it
+    is, without the normal form; so two names of an organization that differ only in their Unicode writing are
+    two names there and one name in a query, which is refused as `value_ambiguous` (`field_ambiguous` for the
+    name of a custom field) with the field or name it stands for.
   - *The version of Unicode is the runtime's - a known limit.* A letter is what the Unicode data of the reading
     runtime classes as general category L. The shared vectors (`contracts/vectors/query/letters.json`) fix it for
     the code points of the Basic Multilingual Plane that Unicode 3.2 assigned and whose letter status has not
@@ -1014,8 +1022,8 @@ pull request #914. The names below are that pull request's; they are on `develop
   - Every place of the hub that takes the name of an event kind from a request asks one function, `served` of
     `agent_hub.events.store`: the read of a scope's events (`kinds` of `GET /v1/scopes/{scope}/events`, also for
     a support person and an agent) and the device pull (`kinds` of `GET /v1/device/pull`). An event that is
-    written names its kind in its header and passes the same gate in the event store, whichever route carries
-    it. The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
+    written names its kind in its header and is refused by rule E3 of the kind matrix, to which the event
+    store names the switched-off kinds (`switched_off`), whichever route carries it. The hub has no other such place: the live stream takes no kind (it carries the events that are stored,
     and none of a switched-off kind is stored anew), the audit routes filter by action, the backup takes whole
     tables, and no route of subscriptions, exports or administration takes the name of an event kind.
   - The gate is one per hub process (`configure` of `agent_hub.events.store`), set when the app is built, like the

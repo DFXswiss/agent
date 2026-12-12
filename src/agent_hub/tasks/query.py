@@ -58,7 +58,7 @@ derived from other rows of a task is joined once per task, whatever the number o
 (`QueryField.derived`); the tasks a clause names are compared as two arrays. A statement that still takes longer
 than `STATEMENT_TIMEOUT_MS` is stopped and refused (`bounded`).
 
-Every refusal is `400 request_invalid` with the pointer of the place inside the parameter (`/query/where/and/1/value`).
+Every refusal of a tree is `400 request_invalid` with the pointer of its place (`/query/where/and/1/value`).
 """
 
 from __future__ import annotations

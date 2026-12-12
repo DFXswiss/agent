@@ -17,8 +17,8 @@ The answer says which side did what: `plan` holds the hub's tree and whether a c
 `source: "hub"`) for a query without a client part - with `--group-by <hub field>` also the hub's `groups` - and
 otherwise the number of rows the client matched among those it scanned (`source: "scan"`, with `scanned` and
 `complete`): that number says how far the client searched and never stands for a figure of the hub (ADR-906 section
-14, D-906-11, case 1). The hub has no default filter today, so the same query selects the same rows in the web
-client and here (whether a later default of the hub applies to a query is the open decision D-906-12 of ADR-906).
+14, D-906-11, case 1). The hub has no default filter today, so the same query selects the same rows in every
+client of it (whether a later default of the hub applies to a query is the open decision D-906-12 of ADR-906).
 
 A saved filter is a sealed org-scope `filter.profile` event (`body_filter_profile` of `contracts/events/objects.json`)
 with the filter ID as `ref` and the body `{name, shared, query, deleted?}`: owned by its author - the first event of a

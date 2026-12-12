@@ -505,7 +505,7 @@ off, for a character that is none of a query (white space other than space, tab,
 half of a surrogate pair; a mark or a digit of another script in a word), for a text nested deeper than the
 language (`too_deep`: more than eight brackets, a function inside a function inside a function), and for a day or
 an instant that is none of the calendar in the years 1900 to 2999. The text is read in its normal form NFC; a
-custom field is `cf["<name>"]` or, for a name without spaces, `cf[<name>]`. A search whose statement the hub
+custom field is `cf["<name>"]` or, for a name of letters, digits, `_`, `.` and `-`, `cf[<name>]`. A search whose statement the hub
 stops after its time (`413 quota_exceeded`, scope `query`) ends as `hub_refused` with `query_too_expensive`. The
 tool takes now once per search for the part it evaluates; each request is answered at the hub's instant. A
 task row of the hub whose value is of another kind than its field ends the search as `hub_refused` with

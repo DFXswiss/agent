@@ -14,7 +14,7 @@ functions below are the one rule of days that every day-dependent value of the h
   `< endOfDay()`.
 
 The agent tool has the twin of this module (`agent_platform.querydays`); both are tested against the shared vectors
-`contracts/vectors/query/days.json`, which the web client's implementation reads as well.
+`contracts/vectors/query/days.json`, which the web client's implementation (WM-11) reads as well.
 """
 
 from __future__ import annotations
