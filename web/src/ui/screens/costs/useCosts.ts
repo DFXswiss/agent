@@ -1,0 +1,257 @@
+// What the pages of the cost monitoring share (ADR-1010, 06-web.md section 9.3): the period in the address
+// (`?period=&from=&to=&bucket=`, the default period leaves the address as it is), so a link and a reload lead to the
+// same figures and the sub-pages keep the period of the page they were opened from; and the hub's answer for it, read
+// on every visit, on every change of the period and every `REFRESH_MS` while the page is visible. An answer is held
+// only by the page that shows it and only for the request it was read for: one that arrives after the period changed
+// or the page was left is dropped; nothing is kept between two visits (CONTRIBUTING.md "The frontend shows what the
+// database holds").
+import { useEffect, useState } from 'react';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { readAddress, withAddress } from '../../../core/calm/query';
+import {
+  type CostOverview,
+  type OverviewScope,
+  overviewTarget,
+  type PersonTask,
+  type PersonView,
+  personTarget,
+  readOverview,
+  readPerson,
+} from '../../../core/costs/costs';
+import {
+  BUCKET_KEY,
+  bucketOf,
+  type CostBucket,
+  type CostPeriod,
+  type CostQuery,
+  costQuery,
+  DEFAULT_PERIOD,
+  FROM_KEY,
+  PERIOD_KEY,
+  PERIOD_KEYS,
+  periodOf,
+  periodSearch,
+  proposedSpan,
+  TO_KEY,
+} from '../../../core/costs/period';
+import { localTimeZone } from '../../../core/i18n';
+import { requestErrorCode } from '../../../core/requests/client';
+import { useAppEnv } from '../../shell/context';
+
+/** How often an open page reads the hub again (06-web.md section 9.3: every 60 s while the page is visible). */
+export const REFRESH_MS = 60_000;
+
+/** The fields of a chosen span (local date-time values). */
+export interface FieldSpan {
+  readonly from: string;
+  readonly to: string;
+}
+
+export interface CostPeriodState {
+  readonly period: CostPeriod;
+  /** The bucket chosen in the address, null: the hub's default. */
+  readonly bucket: CostBucket | null;
+  /** The fields of a chosen span (the last seven days until the viewer chose one). */
+  readonly span: FieldSpan;
+  /** What the hub is asked for; null while the fields of a chosen span are no times. */
+  readonly query: CostQuery | null;
+  /** The query that keeps this period on another page of the cost monitoring ('' for the default period). */
+  readonly search: string;
+  readonly setPeriod: (period: CostPeriod) => void;
+  readonly setBucket: (bucket: CostBucket) => void;
+  readonly setSpan: (span: FieldSpan) => void;
+}
+
+/** The period of the page in its address (module comment). */
+export function useCostPeriod(): CostPeriodState {
+  const { search, hash } = useLocation();
+  const navigate = useNavigate();
+  const [proposed] = useState(() => proposedSpan(Date.now()));
+  const values = readAddress({ search, hash }, PERIOD_KEYS);
+  const period = periodOf(values[PERIOD_KEY]);
+  const bucket = bucketOf(values[BUCKET_KEY]);
+  const span: FieldSpan = { from: values[FROM_KEY] || proposed.from, to: values[TO_KEY] || proposed.to };
+  const query = costQuery(
+    { [PERIOD_KEY]: period, [FROM_KEY]: span.from, [TO_KEY]: span.to, [BUCKET_KEY]: bucket ?? '' },
+    localTimeZone(),
+  );
+  // at once, not as a transition of the router: the address is the state of the period's controls (`calm/useQuery.ts`)
+  const write = (changes: Readonly<Record<string, string | null>>) =>
+    void navigate(withAddress({ search, hash }, changes), { replace: true, flushSync: true });
+  return {
+    period,
+    bucket,
+    span,
+    query,
+    search: periodSearch(values),
+    setPeriod: (next) =>
+      write({
+        [PERIOD_KEY]: next === DEFAULT_PERIOD ? null : next,
+        // a span belongs to the chosen span only; the bucket is chosen again for the new span
+        [FROM_KEY]: next === 'range' ? span.from : null,
+        [TO_KEY]: next === 'range' ? span.to : null,
+        [BUCKET_KEY]: null,
+      }),
+    setBucket: (next) => write({ [BUCKET_KEY]: next }),
+    setSpan: (next) => write({ [FROM_KEY]: next.from, [TO_KEY]: next.to }),
+  };
+}
+
+export interface CostRead<T> {
+  /** The answer for the period, null until it is read (and while another period's answer is the newest). */
+  readonly answer: T | null;
+  /** The code of the failed read of the period, null without one. */
+  readonly error: string | null;
+  readonly reload: () => void;
+}
+
+/** Calls `read` every `REFRESH_MS` while the document is visible; returns the stop. */
+function every(read: () => void): () => void {
+  const timer = setInterval(() => {
+    if (document.visibilityState === 'visible') read();
+  }, REFRESH_MS);
+  return () => clearInterval(timer);
+}
+
+/** A value of the request `key` (an answer, or the code of a failed read). */
+interface Keyed<T> {
+  readonly key: string;
+  readonly value: T;
+}
+
+const ofKey = <T>(found: Keyed<T> | null, key: string | null): T | null =>
+  found !== null && found.key === key ? found.value : null;
+
+/** The overview of `org` for `query` (`scope`: the first rows of each list, every person or every task). */
+export function useCostOverview(org: string, query: CostQuery | null, scope: OverviewScope): CostRead<CostOverview> {
+  const { app } = useAppEnv();
+  // the request is the key of everything read for it
+  const target = query === null ? null : overviewTarget(org, query, scope);
+  const [found, setFound] = useState<Keyed<CostOverview> | null>(null);
+  const [error, setError] = useState<Keyed<string> | null>(null);
+  const [round, setRound] = useState(0);
+  useEffect(() => {
+    if (target === null) return;
+    let live = true;
+    const read = () =>
+      void readOverview(app.tasks, target).then(
+        (value) => {
+          if (!live) return;
+          setFound({ key: target, value });
+          setError(null);
+        },
+        (failure: unknown) => live && setError({ key: target, value: requestErrorCode(failure) }),
+      );
+    read();
+    const stop = every(read);
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [app, target, round]);
+  const reload = () => {
+    setError(null);
+    setRound(round + 1);
+  };
+  return { answer: ofKey(found, target), error: ofKey(error, target), reload };
+}
+
+export interface PersonRead extends CostRead<PersonView> {
+  /** The person's tasks of every page read so far, in the hub's order. */
+  readonly tasks: readonly PersonTask[];
+  /** Whether the hub has a further page. */
+  readonly hasMore: boolean;
+  readonly loadingMore: boolean;
+  readonly loadMore: () => void;
+}
+
+interface Pages {
+  readonly first: PersonView;
+  readonly tasks: readonly PersonTask[];
+  readonly next: string | null;
+}
+
+/** Reads the first page of a person at `target` into `setPages` (its failure into `setError`) while `live`. */
+function readFirst(
+  context: Parameters<typeof readPerson>[0],
+  target: string,
+  live: () => boolean,
+  setPages: (pages: Keyed<Pages>) => void,
+  setError: (error: Keyed<string> | null) => void,
+): void {
+  void readPerson(context, target).then(
+    (value) => {
+      if (!live()) return;
+      setPages({ key: target, value: { first: value, tasks: value.tasks, next: value.next } });
+      setError(null);
+    },
+    (failure: unknown) => live() && setError({ key: target, value: requestErrorCode(failure) }),
+  );
+}
+
+/** One person's figures and tasks for `query`:the first page read as the overview is, further pages on request
+ *  ("Load more" with the hub's cursor). While more than the first page is shown the page is not read again by itself
+ *  (that would drop the pages the viewer asked for); a change of the period or "Reload" starts at the first page. */
+export function useCostPerson(org: string, user: string, query: CostQuery | null): PersonRead {
+  const { app } = useAppEnv();
+  const target = query === null ? null : personTarget(org, user, query);
+  const [pages, setPages] = useState<Keyed<Pages> | null>(null);
+  const [error, setError] = useState<Keyed<string> | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [round, setRound] = useState(0);
+  const current = ofKey(pages, target);
+  const paged = current !== null && current.tasks.length > current.first.tasks.length;
+  // the first page: on every visit, change of the period and "Reload", then every `REFRESH_MS` while it is the only one
+  useEffect(() => {
+    if (target === null) return;
+    let live = true;
+    readFirst(app.tasks, target, () => live, setPages, setError);
+    return () => void (live = false);
+  }, [app, target, round]);
+  useEffect(() => {
+    if (target === null || paged) return;
+    let live = true;
+    const stop = every(() => readFirst(app.tasks, target, () => live, setPages, setError));
+    return () => {
+      live = false;
+      stop();
+    };
+  }, [app, target, paged]);
+  const before = current?.next ?? null;
+  const more = query === null || before === null ? null : personTarget(org, user, query, before);
+  // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `more` and the
+  // period's `target` are set then
+  const loadMore = () => {
+    const key = target!;
+    setLoadingMore(true);
+    void readPerson(app.tasks, more!).then(
+      (value) => {
+        // a page of another period, or one whose place was already filled, is dropped
+        setPages((old) =>
+          old === null || old.key !== key || old.value.next !== before
+            ? old
+            : { key, value: { ...old.value, tasks: [...old.value.tasks, ...value.tasks], next: value.next } },
+        );
+        setLoadingMore(false);
+      },
+      (failure: unknown) => {
+        setError({ key, value: requestErrorCode(failure) });
+        setLoadingMore(false);
+      },
+    );
+  };
+  const reload = () => {
+    setError(null);
+    setPages(null);
+    setRound(round + 1);
+  };
+  return {
+    answer: current?.first ?? null,
+    tasks: current?.tasks ?? [],
+    hasMore: before !== null,
+    loadingMore,
+    loadMore,
+    error: ofKey(error, target),
+    reload,
+  };
+}

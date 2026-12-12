@@ -1,0 +1,142 @@
+// The lists of the cost monitoring (ADR-1010, 06-web.md section 9.3): the people by cost and the tasks by cost – the
+// first rows on the overview (`OverviewList`), every one on the sub-pages (`FullListPage`) – and the tasks of one
+// person. Each row is the hub's row as it is: the person by name with the link to the person's page, the task by its
+// number and title with the link to its tab "Consumption" where the caller reads it, the real and the computed amount
+// apart and labeled, the hub's share as a bar and the hub's number of tasks. The order is the hub's.
+import { formatNumber } from '../../../core/i18n';
+import type { PersonCosts, PersonTask, TopTask } from '../../../core/costs/costs';
+import { UsageBar } from '../../calm/UsageBar';
+import { useI18n } from '../../i18n';
+import type { RowProps } from '../../lists/WindowedList';
+import { costsPath, PersonLink, TaskName, useMoney, usePersonName } from './parts';
+
+/** A person of a list with what the page shows of it besides the hub's figures. */
+export interface PersonItem {
+  readonly person: PersonCosts;
+  readonly name: string;
+  /** The person's page, with the period of the list. */
+  readonly to: string;
+}
+
+/** A task of a list with the organization its links lead into and its responsible person. */
+export interface TaskItem {
+  readonly task: TopTask | PersonTask;
+  readonly org: string;
+  /** The responsible person (the overview's tasks; null on a person's page, whose tasks are all that person's). */
+  readonly responsible: { readonly id: string; readonly name: string; readonly to: string } | null;
+}
+
+/** The task states the catalog names (contracts/enums/task-states.json). */
+const TASK_STATES: readonly string[] = ['scheduling', 'starting', 'working', 'idle', 'failed', 'closed'];
+
+/** The address of a person's page of `org` with the period `search`. */
+export const personPath = (org: string, user: string, search: string): string =>
+  `${costsPath(org)}/people/${encodeURIComponent(user)}${search}`;
+
+/** Names people by the organization's member list: the items of `list` and the name of any person. */
+export function usePeople(
+  org: string,
+  list: readonly PersonCosts[],
+  search: string,
+): { readonly items: readonly PersonItem[]; readonly name: (id: string) => string } {
+  const name = usePersonName(org);
+  return {
+    items: list.map((person) => ({ person, name: name(person.userId), to: personPath(org, person.userId, search) })),
+    name,
+  };
+}
+
+/** The tasks of `list` as items; `name` names the responsible person of a task of the overview. */
+export function taskItems(
+  org: string,
+  list: readonly (TopTask | PersonTask)[],
+  name: ((id: string) => string) | null,
+  search: string,
+): TaskItem[] {
+  return list.map((task) => ({
+    task,
+    org,
+    responsible:
+      name === null || !('responsibleId' in task)
+        ? null
+        : { id: task.responsibleId, name: name(task.responsibleId), to: personPath(org, task.responsibleId, search) },
+  }));
+}
+
+export const personKey = (item: PersonItem): string => item.person.userId;
+export const personAttributes = (item: PersonItem) => ({ 'data-user': item.person.userId });
+export const personText = (item: PersonItem): string => item.name;
+export const taskKey = (item: TaskItem): string => item.task.taskId;
+export const taskAttributes = (item: TaskItem) => ({
+  'data-task': item.task.taskId,
+  'data-readable': item.task.readable ? 'yes' : 'no',
+});
+
+/** The real and the computed amount of a row, apart and labeled. */
+function Amounts({ real, computed }: { readonly real: number; readonly computed: number }) {
+  const { t } = useI18n();
+  const money = useMoney();
+  return (
+    <span className="flex min-w-0 flex-wrap gap-x-4 text-sm">
+      <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(real) })}</span>
+      <span data-testid="costs.row.computed">{t('costs.row.computed', { amount: money(computed) })}</span>
+    </span>
+  );
+}
+
+/** One person: name with the link to the person's page and the number of tasks, the amounts, the hub's share of the
+ *  computed costs as a bar. */
+export function PersonRow({ item }: RowProps<PersonItem>) {
+  const { t, locale } = useI18n();
+  return (
+    <div
+      className="grid min-w-0 grid-cols-1 items-center gap-x-4 md:grid-cols-[minmax(0,3fr)_minmax(0,4fr)_minmax(8rem,2fr)]"
+      data-testid="costs.person.row"
+    >
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <PersonLink name={item.name} id={item.person.userId} to={item.to} />
+        <span className="text-sm text-gray-600" data-testid="costs.person.tasks">
+          {item.person.tasks === 1
+            ? t('costs.tasks.one')
+            : t('costs.tasks.many', { count: formatNumber(item.person.tasks, locale) })}
+        </span>
+      </span>
+      <Amounts real={item.person.realMicroUsd} computed={item.person.computedMicroUsd} />
+      <UsageBar
+        share={item.person.computedShare}
+        label={t('costs.share.person', { name: item.name, kind: t('costs.kind.computed') })}
+        testId="costs.person.computed-share"
+      />
+    </div>
+  );
+}
+
+/** One task: its name (and on a person's page its state where the caller reads it), its responsible person on the
+ *  lists of every task, and its amounts. */
+export function TaskRow({ item }: RowProps<TaskItem>) {
+  const { t } = useI18n();
+  const { task } = item;
+  // a state this client has no word for is left out
+  const state = 'state' in task && TASK_STATES.includes(task.state ?? '') ? task.state : null;
+  return (
+    <div
+      className="grid min-w-0 grid-cols-1 items-center gap-x-4 md:grid-cols-[minmax(0,4fr)_minmax(0,3fr)_minmax(0,4fr)]"
+      data-testid="costs.task.row"
+    >
+      <span className="flex min-w-0 flex-wrap items-center gap-x-2">
+        <TaskName task={task} org={item.org} />
+        {state !== null && (
+          <span className="text-sm text-gray-600" data-testid="costs.task.state">
+            {t(`costs.state.${state}`)}
+          </span>
+        )}
+      </span>
+      <span className="min-w-0 text-sm">
+        {item.responsible !== null && (
+          <PersonLink name={item.responsible.name} id={item.responsible.id} to={item.responsible.to} />
+        )}
+      </span>
+      <Amounts real={task.realMicroUsd} computed={task.computedMicroUsd} />
+    </div>
+  );
+}

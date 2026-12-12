@@ -1,0 +1,630 @@
+// The parts of the pages of the cost monitoring (ADR-1010, 06-web.md section 9.3), built from the calm blocks of
+// `ui/calm/` and the charts of the monitoring screens: the period switch, the state of a read, the two headline
+// figures – real and computed costs, side by side and never added together, each with an (i) that names its formula
+// and the hub's rates –, the split by cost type with the share of each type as a bar and the split by model, the
+// course per bucket stacked by type, and the names of people and tasks. Every figure, share, count and order is the
+// hub's answer as it is; money is shown in US dollars from the hub's micro-dollars.
+import { type ReactNode, useCallback } from 'react';
+import { Link } from 'react-router-dom';
+import { formatUsd } from '../../../core/billing/billing';
+import {
+  COMPUTED_TYPES,
+  type CostView,
+  type ModelRow,
+  REAL_TYPES,
+  type TaskCosts,
+  type TypeRow,
+} from '../../../core/costs/costs';
+import { BUCKETS, type CostPeriod, PERIODS } from '../../../core/costs/period';
+import { formatCompact, formatNumber } from '../../../core/i18n';
+import type { ChartData } from '../../../core/monitoring/series';
+import { personName } from '../../names/names';
+import { Disclosure } from '../../calm/Disclosure';
+import { NameWithId } from '../../calm/NameWithId';
+import { type Column, ResponsiveTable } from '../../calm/ResponsiveTable';
+import { UsageBar } from '../../calm/UsageBar';
+import { Chart } from '../../charts/Chart';
+import { useI18n } from '../../i18n';
+import { useTaskTitle } from '../../pulls/hooks';
+import { Explain } from '../../responsive/Explain';
+import { useReason } from '../../settings/sections/github/reason';
+import { useUnits } from '../monitoring/units';
+import { useDirectory, useOrgView } from '../tasks/hooks';
+import type { CostPeriodState, CostRead } from './useCosts';
+
+export const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
+export const LINK = 'inline-flex min-h-11 min-w-0 items-center text-blue-800 underline [overflow-wrap:anywhere]';
+const QUIET = 'text-sm text-gray-600';
+const CHOICE = 'min-h-11 min-w-11 rounded border px-2 text-sm';
+const FIELD = 'min-h-11 min-w-0 rounded border border-gray-300 bg-white px-2';
+
+/** The address of the overview of `org`. */
+export const costsPath = (org: string): string => `/o/${encodeURIComponent(org)}/costs`;
+
+/** The address of a task's tab "Consumption" (ADR-477). */
+export const consumptionPath = (org: string, task: string): string =>
+  `/o/${encodeURIComponent(org)}/t/${encodeURIComponent(task)}?tab=consumption`;
+
+/** US dollars of the hub's micro-dollars, in the locale of the page. */
+export function useMoney(): (micro: number) => string {
+  const { locale } = useI18n();
+  return useCallback((micro: number) => formatUsd(micro, locale), [locale]);
+}
+
+/** A person by the organization's member list (`NameWithId`: the name, its ID only on request). */
+export function usePersonName(org: string): (id: string) => string {
+  const { t } = useI18n();
+  const { state } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  return useCallback((id: string) => personName(t, directory, id), [t, directory]);
+}
+
+/** One radio button of a switch. */
+function Choice(props: {
+  readonly checked: boolean;
+  readonly label: string;
+  readonly onChoose: () => void;
+  readonly testId: string;
+}) {
+  return (
+    <button
+      type="button"
+      role="radio"
+      aria-checked={props.checked}
+      className={`${CHOICE} ${props.checked ? 'border-blue-700 bg-blue-700 text-white' : 'border-gray-300 bg-white'}`}
+      onClick={props.onChoose}
+      data-testid={props.testId}
+    >
+      {props.label}
+    </button>
+  );
+}
+
+/** The period switch: Today, 7 days, 30 days, a chosen span with its two date-time fields, and Hour or Day for the
+ *  spans of up to 7 days (the hub refuses an hour bucket for a longer chosen span and says so). `bucket`: the bucket
+ *  of the hub's answer, checked while the address names none. */
+export function PeriodBar({
+  state,
+  bucket,
+}: {
+  readonly state: CostPeriodState;
+  readonly bucket: 'hour' | 'day' | null;
+}) {
+  const { t } = useI18n();
+  const shown = state.bucket ?? bucket;
+  return (
+    <div
+      role="group"
+      aria-label={t('costs.period.label')}
+      className="flex min-w-0 flex-col gap-2"
+      data-testid="costs.period"
+      data-period={state.period}
+    >
+      <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2">
+        <div role="radiogroup" aria-label={t('costs.period.label')} className="flex flex-wrap gap-1">
+          {PERIODS.map((period: CostPeriod) => (
+            <Choice
+              key={period}
+              checked={state.period === period}
+              label={t(`costs.period.${period}`)}
+              onChoose={() => state.setPeriod(period)}
+              testId={`costs.period.${period}`}
+            />
+          ))}
+        </div>
+        {state.period !== '30d' && (
+          <div
+            role="radiogroup"
+            aria-label={t('costs.bucket.label')}
+            className="flex flex-wrap items-center gap-1"
+            data-testid="costs.bucket"
+          >
+            <span className={QUIET} aria-hidden="true">
+              {t('costs.bucket.label')}
+            </span>
+            {BUCKETS.map((item) => (
+              <Choice
+                key={item}
+                checked={shown === item}
+                label={t(`costs.bucket.${item}`)}
+                onChoose={() => state.setBucket(item)}
+                testId={`costs.bucket.${item}`}
+              />
+            ))}
+          </div>
+        )}
+      </div>
+      {state.period === 'range' && (
+        <div className="flex min-w-0 flex-wrap gap-x-4 gap-y-1">
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            {t('costs.from')}
+            <input
+              type="datetime-local"
+              className={FIELD}
+              value={state.span.from}
+              onChange={(event) => state.setSpan({ ...state.span, from: event.target.value })}
+              data-testid="costs.from"
+            />
+          </label>
+          <label className="flex min-h-11 items-center gap-2 text-sm">
+            {t('costs.to')}
+            <input
+              type="datetime-local"
+              className={FIELD}
+              value={state.span.to}
+              onChange={(event) => state.setSpan({ ...state.span, to: event.target.value })}
+              data-testid="costs.to"
+            />
+          </label>
+        </div>
+      )}
+      {state.query === null && (
+        <p role="alert" className="text-sm text-red-800" data-testid="costs.range-invalid">
+          {t('costs.range.invalid')}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** While the answer is not there: a failed read with its reason and "Reload", else "Loading"; nothing once it is
+ *  read, and nothing while the chosen span is no span (the period switch says that). */
+export function ReadState({ read, asked }: { readonly read: CostRead<unknown>; readonly asked: boolean }) {
+  const { t } = useI18n();
+  const reason = useReason();
+  if (!asked) return null;
+  if (read.error !== null)
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid="costs.failed" data-code={read.error}>
+        {t('costs.failed', { reason: reason(read.error) })}{' '}
+        <button type="button" className="min-h-11 underline" onClick={read.reload} data-testid="costs.reload">
+          {t('costs.reload')}
+        </button>
+      </p>
+    );
+  if (read.answer === null)
+    return (
+      <p role="status" className={QUIET} data-testid="costs.loading">
+        {t('costs.loading')}
+      </p>
+    );
+  return null;
+}
+
+/** The (i) of a figure: the button and, opened, the sheet with how it is computed. */
+export function CostInfo({
+  title,
+  testId,
+  children,
+}: {
+  readonly title: string;
+  readonly testId: string;
+  readonly children: ReactNode;
+}) {
+  const { t } = useI18n();
+  return (
+    <Explain label={t('costs.info.about', { title })} closeLabel={t('costs.info.close')} title={title} testId={testId}>
+      {children}
+    </Explain>
+  );
+}
+
+/** A time of the hub in the viewer's words (date and time of the answer's time zone). */
+export function useTimeText(view: CostView): (at: number) => string {
+  const { locale } = useI18n();
+  return useCallback(
+    (at: number) =>
+      new Intl.DateTimeFormat(locale, { dateStyle: 'medium', timeStyle: 'short', timeZone: view.timeZone }).format(at),
+    [locale, view.timeZone],
+  );
+}
+
+/** The units of the hub's quantities and prices (contracts/api/org-costs.response.json). */
+const UNITS: readonly string[] = ['tokens', 'vcpu_hour', 'gib_hour', 'gib_month', 'hour', 'gib'];
+
+/** A unit in words: `many` for a quantity ("vCPU hours"), else one of it for a price ("per vCPU hour"); a unit this
+ *  client has no word for is shown as the hub names it. */
+export const unitText = (t: (key: string) => string, unit: string, many: boolean): string =>
+  UNITS.includes(unit) ? t(`costs.${many ? 'unit' : 'per'}.${unit}`) : unit;
+
+/** The market prices of the span, of one resource or of all. */
+function MarketPrices({ view, resource }: { readonly view: CostView; readonly resource: string | null }) {
+  const { t } = useI18n();
+  const time = useTimeText(view);
+  // one person's page names no rates: they are the overview's
+  if (view.rates === null) return null;
+  const prices = view.rates.marketPrices.filter((price) => resource === null || price.resource === resource);
+  if (prices.length === 0)
+    return (
+      <p className={QUIET} data-testid="costs.rates.none">
+        {t('costs.rates.none')}
+      </p>
+    );
+  return (
+    <ul className="flex flex-col gap-1" data-testid="costs.rates.prices">
+      {prices.map((price) => (
+        <li key={price.priceId} data-testid="costs.rates.price" data-resource={price.resource}>
+          {t('costs.rates.price', {
+            resource: t(`costs.type.${price.resource}`),
+            price: price.priceUsd,
+            unit: unitText(t, price.unit, false),
+            provider: price.provider,
+            product: price.product,
+            region: price.region,
+            day: price.readOn,
+            from: time(Date.parse(price.validFrom)),
+          })}{' '}
+          <a className="underline" href={price.url} target="_blank" rel="noreferrer noopener">
+            {t('costs.rates.source')}
+          </a>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The bases of the token values of the span (`provider`, `list_price`, `subscription_equivalent`). */
+function TokenBases({ view }: { readonly view: CostView }) {
+  const { t } = useI18n();
+  if (view.rates === null || view.rates.tokenBases.length === 0) return null;
+  const bases = view.rates.tokenBases.map((basis) => t(`costs.basis.${basis}`)).join(', ');
+  return <p data-testid="costs.rates.bases">{t('costs.rates.bases', { bases })}</p>;
+}
+
+/** The price list versions of the charges of the span. */
+function PriceLists({ view }: { readonly view: CostView }) {
+  const { t, locale } = useI18n();
+  if (view.rates === null || view.rates.priceListVersions.length === 0) return null;
+  const versions = view.rates.priceListVersions.map((version) => formatNumber(version, locale)).join(', ');
+  return <p data-testid="costs.rates.versions">{t('costs.rates.versions', { versions })}</p>;
+}
+
+/** What the computed costs are, with every rate of the span. */
+export function ComputedFormula({ view }: { readonly view: CostView }) {
+  const { t } = useI18n();
+  const time = useTimeText(view);
+  return (
+    <>
+      <p data-testid="costs.formula.computed">{t('costs.formula.computed')}</p>
+      <TokenBases view={view} />
+      <MarketPrices view={view} resource={null} />
+      {view.egressThrough !== null && (
+        <p data-testid="costs.egress-through">{t('costs.egress.through', { time: time(view.egressThrough) })}</p>
+      )}
+    </>
+  );
+}
+
+/** What the real costs are, with the price lists of the span. */
+export function RealFormula({ view }: { readonly view: CostView }) {
+  const { t } = useI18n();
+  return (
+    <>
+      <p data-testid="costs.formula.real">{t('costs.formula.real')}</p>
+      <PriceLists view={view} />
+    </>
+  );
+}
+
+/** The two headline figures, side by side and never added: real (charged) and computed (equivalent). */
+export function Headline({ view }: { readonly view: CostView }) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  const time = useTimeText(view);
+  const { totals } = view;
+  const realTitle = t('costs.real.title');
+  const computedTitle = t('costs.computed.title');
+  const without = totals.withoutTask;
+  return (
+    <div className="flex min-w-0 flex-col gap-2" data-testid="costs.headline">
+      <dl className="grid min-w-0 grid-cols-1 gap-3 sm:grid-cols-2">
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-3" data-testid="costs.real">
+          <dt className="flex items-center gap-1 text-sm text-gray-700">
+            <span data-testid="costs.real.label">{realTitle}</span>
+            <CostInfo title={realTitle} testId="costs.real.info">
+              <RealFormula view={view} />
+            </CostInfo>
+          </dt>
+          <dd className="break-words text-2xl font-semibold" data-testid="costs.real.value">
+            {money(totals.realMicroUsd)}
+          </dd>
+          {without !== null && without.realMicroUsd > 0 && (
+            <dd className={QUIET} data-testid="costs.without-task">
+              {t('costs.without-task', {
+                amount: money(without.realMicroUsd),
+                count: formatNumber(without.charges, locale),
+              })}
+            </dd>
+          )}
+        </div>
+        <div className="min-w-0 rounded-lg border border-gray-200 bg-white p-3" data-testid="costs.computed">
+          <dt className="flex items-center gap-1 text-sm text-gray-700">
+            <span data-testid="costs.computed.label">{computedTitle}</span>
+            <CostInfo title={computedTitle} testId="costs.computed.info">
+              <ComputedFormula view={view} />
+            </CostInfo>
+          </dt>
+          <dd className="break-words text-2xl font-semibold" data-testid="costs.computed.value">
+            {money(totals.computedMicroUsd)}
+          </dd>
+          <dd className={QUIET} data-testid="costs.quantities">
+            {t('costs.quantities', { tokens: formatCompact(totals.tokens, locale) })}
+          </dd>
+        </div>
+      </dl>
+      {view.recordedSince !== null && view.from < view.recordedSince && (
+        <p className={QUIET} data-testid="costs.spread">
+          {t('costs.spread', { time: time(view.recordedSince) })}
+        </p>
+      )}
+    </div>
+  );
+}
+
+/** A cost type in words. */
+const typeName = (t: (key: string) => string, type: string): string => t(`costs.type.${type}`);
+
+/** The compact rows of one kind of the split by type: each type (with the (i) of its formula and rates), the hub's
+ *  share as a bar with its percent, and the amount – one line per type. */
+function TypeList({
+  view,
+  rows,
+  kind,
+}: {
+  readonly view: CostView;
+  readonly rows: readonly TypeRow[];
+  readonly kind: 'computed' | 'real';
+}) {
+  const { t } = useI18n();
+  const money = useMoney();
+  return (
+    <ul
+      aria-label={t(`costs.types.${kind}`)}
+      className="flex min-w-0 flex-col divide-y divide-gray-100 rounded-lg border border-gray-200 bg-white"
+      data-calm-list=""
+      data-testid={`costs.types.${kind}`}
+    >
+      {rows.map((row) => (
+        <li
+          key={row.type}
+          className="grid min-h-11 min-w-0 grid-cols-[minmax(0,2fr)_minmax(0,3fr)_minmax(0,2fr)] items-center gap-x-3 px-3 py-1"
+          data-calm-item=""
+          data-testid="costs.type"
+          data-type={row.type}
+        >
+          <span className="inline-flex min-w-0 items-center gap-1">
+            <span className="min-w-0 break-words text-sm" data-testid="costs.type.name">
+              {typeName(t, row.type)}
+            </span>
+            <CostInfo title={typeName(t, row.type)} testId={`costs.type.info.${kind}.${row.type}`}>
+              <p data-testid="costs.type.formula">{t(`costs.formula.${kind}.${row.type}`)}</p>
+              {kind === 'computed' && row.type !== 'tokens' && <MarketPrices view={view} resource={row.type} />}
+              {kind === 'computed' && row.type === 'tokens' && <TokenBases view={view} />}
+              {kind === 'real' && <PriceLists view={view} />}
+            </CostInfo>
+          </span>
+          <UsageBar
+            share={row.share}
+            label={t('costs.share.type', { type: typeName(t, row.type), kind: t(`costs.kind.${kind}`) })}
+            testId="costs.type.share"
+          />
+          <span className="text-right text-sm tabular-nums" data-testid="costs.type.amount">
+            {money(row.amountMicroUsd)}
+          </span>
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+/** The quantities of every type beside their amounts (closed until asked for): the quantity with its unit and, for a
+ *  computed type, the quantity for which no market price was in force ("without a price"). */
+function Quantities({ view }: { readonly view: CostView }) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  const rows = [
+    ...view.byType.computed.map((row) => ({ row, kind: 'computed' as const })),
+    ...view.byType.real.map((row) => ({ row, kind: 'real' as const })),
+  ];
+  const columns: Column<(typeof rows)[number]>[] = [
+    {
+      id: 'type',
+      header: t('costs.col.type'),
+      cell: ({ row, kind }) => t('costs.type.of-kind', { type: typeName(t, row.type), kind: t(`costs.kind.${kind}`) }),
+    },
+    { id: 'amount', header: t('costs.col.amount'), align: 'end', cell: ({ row }) => money(row.amountMicroUsd) },
+    {
+      id: 'quantity',
+      header: t('costs.col.quantity'),
+      cell: ({ row }) => (
+        <span className="flex flex-col">
+          <span data-testid="costs.type.quantity">
+            {t('costs.quantity', { quantity: formatNumber(row.quantity, locale), unit: unitText(t, row.unit, true) })}
+          </span>
+          {row.unpricedQuantity > 0 && (
+            <span className={QUIET} data-testid="costs.type.unpriced">
+              {t('costs.unpriced', {
+                quantity: formatNumber(row.unpricedQuantity, locale),
+                unit: unitText(t, row.unit, true),
+              })}
+            </span>
+          )}
+        </span>
+      ),
+    },
+  ];
+  return (
+    <Disclosure summary={t('costs.quantities.title')} urlKey="quantities" testId="costs.quantities-detail">
+      <ResponsiveTable
+        label={t('costs.quantities.title')}
+        columns={columns}
+        rows={rows}
+        getKey={({ row, kind }) => `${kind}.${row.type}`}
+        testId="costs.quantities.table"
+      />
+    </Disclosure>
+  );
+}
+
+/** The split by model of the token costs: the hub's rows, the first ten. */
+function Models({ view }: { readonly view: CostView }) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  const columns: Column<ModelRow>[] = [
+    {
+      id: 'model',
+      header: t('costs.col.model'),
+      cell: (row) => (row.modelId === null ? t('costs.models.unknown') : row.modelId),
+    },
+    { id: 'computed', header: t('costs.col.computed'), align: 'end', cell: (row) => money(row.computedMicroUsd) },
+    {
+      id: 'share',
+      header: t('costs.col.share'),
+      cell: (row) => (
+        <UsageBar
+          share={row.share}
+          label={t('costs.share.model', { model: row.modelId ?? t('costs.models.unknown') })}
+          testId="costs.model.share"
+        />
+      ),
+    },
+    { id: 'real', header: t('costs.col.real'), align: 'end', priority: 2, cell: (row) => money(row.realMicroUsd) },
+    {
+      id: 'tokens',
+      header: t('costs.col.tokens'),
+      align: 'end',
+      priority: 3,
+      cell: (row) => formatCompact(row.tokens, locale),
+    },
+  ];
+  return (
+    <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
+      {view.models.length === 0 ? (
+        <p className={QUIET} data-testid="costs.models.none">
+          {t('costs.models.none')}
+        </p>
+      ) : (
+        <ResponsiveTable
+          label={t('costs.models.title')}
+          columns={columns}
+          rows={view.models}
+          getKey={(row) => row.modelId ?? ''}
+          testId="costs.models.table"
+        />
+      )}
+    </Disclosure>
+  );
+}
+
+/** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model on request. */
+export function ByType({ view }: { readonly view: CostView }) {
+  const { t } = useI18n();
+  return (
+    <section className="flex min-w-0 flex-col gap-3" data-testid="costs.types">
+      <h2 className="font-semibold">{t('costs.types.title')}</h2>
+      <h3 className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</h3>
+      <TypeList view={view} rows={view.byType.computed} kind="computed" />
+      <h3 className="text-sm font-medium text-gray-700">{t('costs.types.real')}</h3>
+      <TypeList view={view} rows={view.byType.real} kind="real" />
+      <Models view={view} />
+      <Quantities view={view} />
+    </section>
+  );
+}
+
+/** The course: one stacked bar chart of the computed costs per bucket and one of the real costs, in the type
+ *  colours, the hub's buckets as the time axis. */
+export function Course({ view }: { readonly view: CostView }) {
+  const { t, locale } = useI18n();
+  const units = useUnits();
+  const money = useMoney();
+  const x = view.series.buckets.map((at) => at / 1000);
+  const computed: ChartData = {
+    x,
+    series: COMPUTED_TYPES.map((type) => ({ metric: type, values: view.series.computed[type] })),
+  };
+  const real: ChartData = { x, series: REAL_TYPES.map((type) => ({ metric: type, values: view.series.real[type] })) };
+  const time = new Intl.DateTimeFormat(locale, {
+    dateStyle: 'medium',
+    ...(view.bucket === 'hour' && { timeStyle: 'short' }),
+    timeZone: view.timeZone,
+  });
+  const seconds = view.bucket === 'hour' ? 3600 : 86_400;
+  const per = t(`costs.bucket.per.${view.bucket}`);
+  const shared = {
+    format: money,
+    formatTime: (value: number) => time.format(value * 1000),
+    formatTick: units.tick,
+    bars: seconds,
+    // the value axis in short dollars ("1.2K")
+    formatAxis: (value: number) => formatCompact(value / 1_000_000, locale),
+  };
+  const computedTitle = t('costs.course.computed', { per });
+  const realTitle = t('costs.course.real', { per });
+  return (
+    <section className="flex min-w-0 flex-col gap-3" data-testid="costs.course" data-bucket={view.bucket}>
+      <h2 className="font-semibold">{t('costs.course.title')}</h2>
+      <Chart
+        id="costs-computed"
+        title={computedTitle}
+        info={
+          <CostInfo title={computedTitle} testId="costs.course.computed.info">
+            <ComputedFormula view={view} />
+          </CostInfo>
+        }
+        data={computed}
+        labels={COMPUTED_TYPES.map((type) => typeName(t, type))}
+        {...shared}
+      />
+      <Chart
+        id="costs-real"
+        title={realTitle}
+        info={
+          <CostInfo title={realTitle} testId="costs.course.real.info">
+            <RealFormula view={view} />
+          </CostInfo>
+        }
+        data={real}
+        labels={REAL_TYPES.map((type) => typeName(t, type))}
+        {...shared}
+      />
+    </section>
+  );
+}
+
+/** A person's name that leads to the person's page, with the ID on request. */
+export function PersonLink({ name, id, to }: { readonly name: string; readonly id: string; readonly to: string }) {
+  return (
+    <NameWithId name={name} id={id} testId="costs.person.name">
+      <Link className={LINK} to={to} data-testid="costs.person.link">
+        {name}
+      </Link>
+    </NameWithId>
+  );
+}
+
+/** The title of a task the caller reads, read once it is shown. */
+function ReadableTitle({ task }: { readonly task: TaskCosts }) {
+  const { t } = useI18n();
+  const title = useTaskTitle(task.taskId);
+  const number = t('costs.task.number', { number: task.number });
+  return <>{title.status === 'verified' ? t('costs.task.titled', { number, title: title.text }) : number}</>;
+}
+
+/** A task by its number and, where the caller reads it, its title, linking to its tab "Consumption"; a task of a
+ *  workgroup the caller does not read is its number alone, without a link (ADR-1010 section 5). */
+export function TaskName({ task, org }: { readonly task: TaskCosts; readonly org: string }) {
+  const { t } = useI18n();
+  if (!task.readable)
+    return (
+      <span className="flex flex-col" data-testid="costs.task.hidden">
+        <span>{t('costs.task.number', { number: task.number })}</span>
+        <span className={QUIET}>{t('costs.task.unreadable')}</span>
+      </span>
+    );
+  return (
+    <Link className={LINK} to={consumptionPath(org, task.taskId)} data-testid="costs.task.link">
+      <ReadableTitle task={task} />
+    </Link>
+  );
+}

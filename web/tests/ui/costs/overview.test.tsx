@@ -1,0 +1,414 @@
+// U-WEB-ui-costs (ADR-1010, 06-web.md section 9.3): the overview `/o/:org/costs` of the cost monitoring - the two
+// headline figures labeled "Real costs (charged)" and "Computed costs (equivalent at market prices)", side by side and
+// never added, each with its (i) naming the formula and the hub's rates; "Charged without a task"; the note on the even
+// spread before the exact recording; the split by type with the hub's shares as bars, the formula of each type, by
+// model and the quantities on request; the course per bucket; the people and the most expensive tasks with their
+// links (person's page, the task's tab "Consumption" only where readable) and "Show all"; the period in the address,
+// every change read again from the hub, and every 60 s while the page is visible; loading, failure, the feature off,
+// a refusal, and the empty period.
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { localTimeZone } from '../../../src/core/i18n';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { REFRESH_MS } from '../../../src/ui/screens/costs/useCosts';
+import { ADA, BOB, ORG, overview, person, TASK_A, TASK_B, topTask } from '../../core/costs/fixtures';
+import { open, paramsOf } from './world';
+
+// the canvas chart is drawn in the browser specs; here it names its series
+vi.mock('../../../src/ui/charts/UPlotChart', () => ({
+  default: (props: { title: string; labels: readonly string[]; formatAxis: (value: number) => string }) => (
+    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}; axis ${props.formatAxis(1_200_000)}`}</p>
+  ),
+}));
+
+vi.mock('../../../src/ui/pulls/hooks', () => ({
+  useTaskTitle: (task: string) =>
+    task === '0190f000-0000-7000-8000-0000000000d1'
+      ? { status: 'verified', text: 'Build the cost page' }
+      : { status: 'missing' },
+}));
+
+const COSTS = `/o/${ORG}/costs`;
+const text = (id: string) => screen.getByTestId(id).textContent;
+
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
+
+describe('the overview of the costs', () => {
+  it('shows real and computed costs as two labeled figures, never added together', async () => {
+    const { targets } = open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    expect(text('costs.real.label')).toBe('Real costs (charged)');
+    expect(text('costs.real.value')).toBe('$12.34');
+    expect(text('costs.computed.label')).toBe('Computed costs (equivalent at market prices)');
+    expect(text('costs.computed.value')).toBe('$56.78');
+    // the sum of both ($69.12) stands nowhere on the page
+    expect(document.body.textContent).not.toContain('69.12');
+    expect(text('costs.without-task')).toBe('Charged without a task: $0.34 (3 charges)');
+    expect(text('costs.quantities')).toBe('4.5M tokens');
+    expect(text('costs.spread')).toBe(
+      "Before Dec 8, 2026, 12:00 AM the course is spread evenly over each session's lifetime.",
+    );
+    // Today by default, in the viewer's time zone
+    expect(paramsOf(targets()[0]!)).toEqual({ period: 'today', tz: localTimeZone() });
+    expect(targets()[0]!.startsWith(`/v1/orgs/${ORG}/costs?`)).toBe(true);
+    expect(screen.getByTestId('costs.period.today')).toHaveAttribute('aria-checked', 'true');
+    // the hub's bucket is the one checked
+    expect(screen.getByTestId('costs.bucket.day')).toHaveAttribute('aria-checked', 'true');
+  });
+
+  it('explains each headline figure with its formula and the hub rates', async () => {
+    open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    fireEvent.click(screen.getByRole('button', { name: 'How “Real costs (charged)” is computed' }));
+    const real = screen.getByTestId('costs.real.info.text');
+    expect(within(real).getByTestId('costs.formula.real')).toHaveTextContent(
+      "The money booked to the organization's credit.",
+    );
+    expect(within(real).getByTestId('costs.rates.versions')).toHaveTextContent(
+      'Price list versions of the charges: 3.',
+    );
+    fireEvent.click(screen.getByTestId('costs.real.info.close'));
+    fireEvent.click(screen.getByTestId('costs.computed.info'));
+    const computed = screen.getByTestId('costs.computed.info.text');
+    expect(within(computed).getByTestId('costs.formula.computed')).toHaveTextContent(
+      'What the consumption would cost at market prices – a comparison value, never money spent.',
+    );
+    expect(within(computed).getByTestId('costs.rates.bases')).toHaveTextContent(
+      'Bases of the token values in this period: reported by the provider, list price.',
+    );
+    expect(
+      within(computed)
+        .getAllByTestId('costs.rates.price')
+        .map((item) => item.textContent),
+    ).toEqual([
+      'vCPU: 0.0400 USD per vCPU hour, valid from Dec 1, 2026, 12:00 AM – Hetzner, CCX vcpu, fsn1, read on 2026-12-01. Price list',
+      'Memory: 0.0400 USD per GiB hour, valid from Dec 1, 2026, 12:00 AM – Hetzner, CCX memory, fsn1, read on 2026-12-01. Price list',
+    ]);
+    expect(within(computed).getByTestId('costs.egress-through')).toHaveTextContent(
+      'Network egress after Dec 11, 2026, 6:00 PM is not in the figures yet.',
+    );
+  });
+
+  it('splits the costs by type with the hub shares and explains each type', async () => {
+    open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.types')).toBeInTheDocument());
+    const computed = within(screen.getByTestId('costs.types.computed')).getAllByTestId('costs.type');
+    expect(computed.map((row) => row.dataset.type)).toEqual(['tokens', 'vcpu', 'egress']);
+    expect(within(computed[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '53%');
+    expect(within(computed[0]!).getByRole('meter')).toHaveAccessibleName('Share of Tokens of the computed costs');
+    expect(within(computed[0]!).getByTestId('costs.type.amount')).toHaveTextContent('$30.00');
+    const real = within(screen.getByTestId('costs.types.real')).getAllByTestId('costs.type');
+    expect(real.map((row) => within(row).getByTestId('costs.type.name').textContent)).toEqual(['Tokens', 'Runtime']);
+    // the formula of vCPU with its market price only
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.vcpu'));
+    const vcpu = screen.getByTestId('costs.type.info.computed.vcpu.text');
+    expect(within(vcpu).getByTestId('costs.type.formula')).toHaveTextContent(
+      'vCPUs reserved × the hours they were held × the price per vCPU hour.',
+    );
+    expect(
+      within(vcpu)
+        .getAllByTestId('costs.rates.price')
+        .map((item) => item.dataset.resource),
+    ).toEqual(['vcpu']);
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.vcpu.close'));
+    // egress has no price in force in this span
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.egress'));
+    expect(
+      within(screen.getByTestId('costs.type.info.computed.egress.text')).getByTestId('costs.rates.none'),
+    ).toBeVisible();
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.egress.close'));
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.tokens'));
+    expect(
+      within(screen.getByTestId('costs.type.info.computed.tokens.text')).getByTestId('costs.rates.bases'),
+    ).toBeVisible();
+    fireEvent.click(screen.getByTestId('costs.type.info.computed.tokens.close'));
+    fireEvent.click(screen.getByTestId('costs.type.info.real.runtime'));
+    expect(
+      within(screen.getByTestId('costs.type.info.real.runtime.text')).getByTestId('costs.type.formula'),
+    ).toHaveTextContent("VM hours × the price list's US dollars per hour of the VM's size.");
+  });
+
+  it('opens the models and the quantities on request, with the quantity without a price', async () => {
+    const { address } = open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
+    expect(screen.queryByTestId('costs.models.table')).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.models.toggle'));
+    const models = within(screen.getByTestId('costs.models.table')).getAllByTestId('costs.models.table.row');
+    expect(models.map((row) => row.textContent)).toEqual([
+      expect.stringContaining('model-large'),
+      expect.stringContaining('Model not known'),
+    ]);
+    expect(address()).toContain('models=1');
+    fireEvent.click(screen.getByTestId('costs.quantities-detail.toggle'));
+    expect(screen.getByTestId('costs.type.unpriced')).toHaveTextContent('5.5 GiB without a price');
+    expect(
+      within(screen.getByTestId('costs.quantities.table')).getAllByTestId('costs.quantities.table.row'),
+    ).toHaveLength(5);
+    expect(screen.getAllByTestId('costs.type.quantity').map((item) => item.textContent)).toEqual([
+      '4,500,000 tokens',
+      '250.5 vCPU hours',
+      '20 GiB',
+      '4,000,000 tokens',
+      '0 hours',
+    ]);
+  });
+
+  it('names a unit this client has no word for as the hub names it', async () => {
+    const body = overview();
+    const row = { type: 'disk', amount_micro_usd: 1, share: 0.1, quantity: 2, unit: 'tib_year', unpriced_quantity: 0 };
+    open(`${COSTS}?quantities=1`, () => ({ ...body, by_type: { ...body.by_type, computed: [row] } }));
+    expect((await screen.findAllByTestId('costs.type.quantity'))[0]).toHaveTextContent('2 tib_year');
+  });
+
+  it('says when the span has no tokens', async () => {
+    open(COSTS, () => ({ ...overview(), models: [] }));
+    await waitFor(() => expect(screen.getByTestId('costs.models')).toBeInTheDocument());
+    fireEvent.click(screen.getByTestId('costs.models.toggle'));
+    expect(screen.getByTestId('costs.models.none')).toHaveTextContent('No tokens in this period.');
+  });
+
+  it('draws the course of the computed and the real costs per bucket', async () => {
+    open(COSTS, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.course')).toBeInTheDocument());
+    expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'day');
+    const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
+    expect(charts.map((chart) => chart.dataset.chart)).toEqual(['costs-computed', 'costs-real']);
+    expect(within(charts[0]!).getByRole('heading')).toHaveTextContent('Computed costs per day');
+    // one series per type in the order of the page, the value axis in short dollars
+    expect(await within(charts[0]!).findByTestId('uplot')).toHaveTextContent(
+      'Computed costs per day: Tokens, vCPU, Memory, Disk, Mac, Network egress; axis 1.2',
+    );
+    expect(await within(charts[1]!).findByTestId('uplot')).toHaveTextContent('Real costs per day: Tokens, Runtime');
+    fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
+    const table = within(charts[0]!).getByRole('table');
+    expect(table).toHaveTextContent('Tokens');
+    expect(table).toHaveTextContent('Network egress');
+    expect(table).toHaveTextContent('$20.00');
+    fireEvent.click(within(charts[1]!).getByTestId('costs.course.real.info'));
+    expect(screen.getByTestId('costs.course.real.info.text')).toHaveTextContent(
+      "The money booked to the organization's credit.",
+    );
+    fireEvent.click(screen.getByTestId('costs.course.real.info.close'));
+    fireEvent.click(within(charts[0]!).getByTestId('costs.course.computed.info'));
+    expect(screen.getByTestId('costs.course.computed.info.text')).toHaveTextContent('market prices');
+  });
+
+  it('draws hours when the hub sums hours, and names no rate the span has none of', async () => {
+    open(COSTS, () => ({ ...overview(), bucket: 'hour', rates: {}, egress_through: null }));
+    await waitFor(() => expect(screen.getByTestId('costs.course')).toHaveAttribute('data-bucket', 'hour'));
+    const charts = within(screen.getByTestId('costs.course')).getAllByTestId('monitoring.chart');
+    expect(within(charts[1]!).getByRole('heading')).toHaveTextContent('Real costs per hour');
+    fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
+    expect(within(charts[0]!).getByRole('table')).toHaveTextContent('Dec 10, 2026, 12:00 AM');
+    expect(screen.getByTestId('costs.bucket.hour')).toHaveAttribute('aria-checked', 'true');
+    fireEvent.click(screen.getByTestId('costs.computed.info'));
+    const computed = screen.getByTestId('costs.computed.info.text');
+    expect(within(computed).queryByTestId('costs.rates.bases')).toBeNull();
+    expect(within(computed).getByTestId('costs.rates.none')).toHaveTextContent('No market price was in force');
+    expect(within(computed).queryByTestId('costs.egress-through')).toBeNull();
+    fireEvent.click(screen.getByTestId('costs.computed.info.close'));
+    fireEvent.click(screen.getByTestId('costs.real.info'));
+    expect(within(screen.getByTestId('costs.real.info.text')).queryByTestId('costs.rates.versions')).toBeNull();
+  });
+
+  it('names the people by the member list and links each to their page with the period', async () => {
+    const { router } = open(`${COSTS}?period=30d`, () => overview());
+    await waitFor(() => expect(screen.getByTestId('costs.people.list')).toBeInTheDocument());
+    const rows = within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.row');
+    expect(rows.map((row) => within(row).getByTestId('costs.person.link').textContent)).toEqual([
+      'Ada Lovelace',
+      'Bob Builder',
+    ]);
+    expect(within(rows[0]!).getByTestId('costs.row.real')).toHaveTextContent('Real $9.00');
+    expect(within(rows[0]!).getByTestId('costs.row.computed')).toHaveTextContent('Computed $40.00');
+    expect(within(rows[0]!).getByTestId('costs.person.tasks')).toHaveTextContent('3 tasks');
+    expect(within(rows[1]!).getByTestId('costs.person.tasks')).toHaveTextContent('1 task');
+    expect(within(rows[0]!).getByRole('meter')).toHaveAttribute('aria-valuetext', '50%');
+    expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveAttribute(
+      'href',
+      `${COSTS}/people/${ADA}?period=30d`,
+    );
+    // the hub counts 7 people: the full list is one link away
+    expect(screen.getByTestId('costs.people.overview.show-all')).toHaveTextContent('Show all 7');
+    expect(screen.getByTestId('costs.people.overview.show-all')).toHaveAttribute('href', `${COSTS}/people?period=30d`);
+    expect(screen.getByTestId('costs.people.without-task')).toBeVisible();
+    fireEvent.click(within(rows[1]!).getByTestId('costs.person.link'));
+    await waitFor(() => expect(router.state.location.pathname).toBe(`${COSTS}/people/${BOB}`));
+    expect(router.state.location.search).toBe('?period=30d');
+  });
+
+  it('links a task the caller reads to its consumption, and names one it does not read by its number only', async () => {
+    const { router } = open(COSTS, () => overview({ extra: {} }));
+    await waitFor(() => expect(screen.getByTestId('costs.tasks.list')).toBeInTheDocument());
+    const rows = within(screen.getByTestId('costs.tasks.list')).getAllByTestId('costs.task.row');
+    expect(rows.map((row) => row.parentElement!.dataset.task)).toEqual([TASK_A, TASK_B]);
+    const link = within(rows[0]!).getByTestId('costs.task.link');
+    expect(link).toHaveTextContent('Task 41: Build the cost page');
+    expect(link).toHaveAttribute('href', `/o/${ORG}/t/${TASK_A}?tab=consumption`);
+    expect(within(rows[0]!).getByTestId('costs.person.link')).toHaveTextContent('Ada Lovelace');
+    expect(within(rows[1]!).queryByTestId('costs.task.link')).toBeNull();
+    expect(within(rows[1]!).getByTestId('costs.task.hidden')).toHaveTextContent(
+      'Task 42In a workgroup you do not read',
+    );
+    expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);
+    fireEvent.click(link);
+    await waitFor(() => expect(router.state.location.pathname).toBe(`/o/${ORG}/t/${TASK_A}`));
+    expect(router.state.location.search).toBe('?tab=consumption');
+  });
+
+  it('shows a readable task without a title yet by its number', async () => {
+    const body = overview({ topTasks: [topTask(TASK_B, 7, true, BOB)] });
+    body.totals.tasks = 1;
+    open(COSTS, () => body);
+    await waitFor(() => expect(screen.getByTestId('costs.task.link')).toHaveTextContent(/^Task 7$/));
+    // the hub counts no more tasks than the overview shows: no "Show all"
+    expect(screen.queryByTestId('costs.tasks.overview.show-all')).toBeNull();
+  });
+
+  it('reads the costs again for every change of the period, kept in the address', async () => {
+    const { targets, address } = open(COSTS, () => overview());
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    expect(paramsOf(targets()[1]!)).toMatchObject({ period: '7d' });
+    expect(address()).toBe(`${COSTS}?period=7d`);
+    fireEvent.click(screen.getByTestId('costs.bucket.hour'));
+    await waitFor(() => expect(targets()).toHaveLength(3));
+    expect(paramsOf(targets()[2]!)).toMatchObject({ period: '7d', bucket: 'hour' });
+    expect(screen.getByTestId('costs.bucket.hour')).toHaveAttribute('aria-checked', 'true');
+    // 30 days: no hour buckets to choose, the bucket of the former period goes
+    fireEvent.click(screen.getByTestId('costs.period.30d'));
+    await waitFor(() => expect(targets()).toHaveLength(4));
+    expect(paramsOf(targets()[3]!)).toEqual({ period: '30d', tz: localTimeZone() });
+    expect(screen.queryByTestId('costs.bucket')).toBeNull();
+    // a chosen span: the two fields, sent as header times
+    fireEvent.click(screen.getByTestId('costs.period.range'));
+    await waitFor(() => expect(targets()).toHaveLength(5));
+    expect(paramsOf(targets()[4]!).period).toBe('range');
+    fireEvent.change(screen.getByTestId('costs.from'), { target: { value: '2026-12-01T08:00' } });
+    await waitFor(() => expect(targets()).toHaveLength(6));
+    expect(paramsOf(targets()[5]!).from).toBe(new Date(2026, 11, 1, 8, 0).toISOString());
+    fireEvent.change(screen.getByTestId('costs.to'), { target: { value: '2026-12-02T20:00' } });
+    await waitFor(() => expect(targets()).toHaveLength(7));
+    expect(paramsOf(targets()[6]!).to).toBe(new Date(2026, 11, 2, 20, 0).toISOString());
+    expect(address()).toBe(`${COSTS}?period=range&from=2026-12-01T08%3A00&to=2026-12-02T20%3A00`);
+    // back to the default: the address is clean again
+    fireEvent.click(screen.getByTestId('costs.period.today'));
+    await waitFor(() => expect(address()).toBe(COSTS));
+  });
+
+  it('asks nothing for a chosen span whose fields are no times, and says so', async () => {
+    const { targets } = open(`${COSTS}?period=range&from=soon&to=2026-12-02T20:00`, () => overview());
+    expect(await screen.findByTestId('costs.range-invalid')).toHaveTextContent('Enter a start and an end of the span.');
+    expect(screen.getByTestId('costs.from')).toHaveValue('');
+    expect(screen.queryByTestId('costs.loading')).toBeNull();
+    expect(targets()).toEqual([]);
+  });
+
+  it('reads again every 60 s while the page is visible, and not while it is hidden', async () => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    const { targets } = open(COSTS, () => overview());
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    const visibility = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    act(() => void vi.advanceTimersByTime(REFRESH_MS));
+    expect(targets()).toHaveLength(2);
+    visibility.mockRestore();
+  });
+
+  it('shows the loading line, then a failure with its reason, and reads again on request', async () => {
+    let fail = true;
+    let release = () => {};
+    const { targets } = open(COSTS, () => {
+      if (fail) return new Promise((_, reject) => (release = () => reject(new HubError('forbidden', 403))));
+      return overview();
+    });
+    await waitFor(() => expect(screen.getByTestId('costs.loading')).toHaveTextContent('Loading the costs …'));
+    await act(async () => release());
+    await waitFor(() => expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'forbidden'));
+    expect(text('costs.failed')).toMatch(/^The costs could not be read: /);
+    fail = false;
+    fireEvent.click(screen.getByTestId('costs.reload'));
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    expect(targets()).toHaveLength(2);
+    expect(screen.queryByTestId('costs.failed')).toBeNull();
+  });
+
+  it('says so when the hub has the cost monitoring off (its path answers as unknown)', async () => {
+    open(COSTS, () => {
+      throw new HubError('not_found', 404);
+    });
+    await waitFor(() => expect(screen.getByTestId('costs.failed')).toHaveAttribute('data-code', 'not_found'));
+    expect(screen.queryByTestId('costs.headline')).toBeNull();
+  });
+
+  it('drops an answer of a period that is no longer chosen', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    const { targets } = open(COSTS, () => new Promise((resolve) => pending.push(resolve)));
+    await waitFor(() => expect(targets()).toHaveLength(1));
+    fireEvent.click(screen.getByTestId('costs.period.7d'));
+    await waitFor(() => expect(targets()).toHaveLength(2));
+    // the answer of Today arrives late: not shown
+    await act(async () => pending[0]!({ ...overview({ real: 1_000_000 }), period: 'today' }));
+    expect(screen.queryByTestId('costs.headline')).toBeNull();
+    await act(async () => pending[1]!(overview()));
+    await waitFor(() => expect(text('costs.real.value')).toBe('$12.34'));
+  });
+
+  it('shows no figure of the former period while the new one is read', async () => {
+    const pending: ((value: unknown) => void)[] = [];
+    open(COSTS, (target) => (paramsOf(target).period === 'today' ? overview() : new Promise((r) => pending.push(r))));
+    await waitFor(() => expect(text('costs.real.value')).toBe('$12.34'));
+    fireEvent.click(screen.getByTestId('costs.period.30d'));
+    await waitFor(() => expect(screen.getByTestId('costs.loading')).toBeVisible());
+    expect(screen.queryByTestId('costs.headline')).toBeNull();
+    await act(async () => pending[0]!(overview({ real: 5_000_000 })));
+    await waitFor(() => expect(text('costs.real.value')).toBe('$5.00'));
+  });
+
+  it('shows the headline figures at 0 and says that the period has no costs', async () => {
+    open(COSTS, () => ({
+      ...overview({ real: 0, computed: 0, people: [], topTasks: [] }),
+      totals: {
+        ...overview().totals,
+        real_micro_usd: 0,
+        computed_micro_usd: 0,
+        without_task: { real_micro_usd: 0, charges: 0 },
+      },
+      recorded_since: '2026-12-01T00:00:00.000Z',
+    }));
+    await waitFor(() => expect(screen.getByTestId('costs.empty')).toHaveTextContent('No costs in this period.'));
+    expect(text('costs.real.value')).toBe('$0.00');
+    expect(text('costs.computed.value')).toBe('$0.00');
+    expect(screen.queryByTestId('costs.without-task')).toBeNull();
+    expect(screen.queryByTestId('costs.spread')).toBeNull();
+    expect(screen.getByTestId('costs.people.none')).toHaveTextContent('Nobody has costs in this period.');
+    expect(screen.getByTestId('costs.tasks.none')).toHaveTextContent('No task has costs in this period.');
+    expect(screen.queryByTestId('costs.people.without-task')).toBeNull();
+  });
+
+  it('shows the first five people, and points to the quotas of the subscriptions', async () => {
+    const many = Array.from({ length: 10 }, (_, index) =>
+      person(`0190f000-0000-7000-8000-0000000001${String(index).padStart(2, '0')}`, 1, 2, 1),
+    );
+    open(COSTS, () => overview({ people: many }));
+    await waitFor(() => expect(screen.getByTestId('costs.people.list')).toBeInTheDocument());
+    expect(within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.row')).toHaveLength(5);
+    // a person the member list does not name
+    expect(within(screen.getByTestId('costs.people.list')).getAllByTestId('costs.person.link')[0]).toHaveTextContent(
+      'Name not known yet',
+    );
+    expect(screen.getByTestId('costs.quotas')).toHaveAttribute('href', '/subscriptions/usage');
+  });
+
+  it('speaks German', async () => {
+    open(COSTS, () => overview(), 'de');
+    await waitFor(() => expect(screen.getByTestId('costs.headline')).toBeInTheDocument());
+    expect(text('costs.real.label')).toBe('Echte Kosten (belastet)');
+    expect(text('costs.computed.label')).toBe('Berechnete Kosten (Gegenwert zu Marktpreisen)');
+  });
+});
