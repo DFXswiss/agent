@@ -554,10 +554,9 @@ of the changed files, named by file or test ID. A new head needs a new Review 1 
   on a pull request no run that takes a runner starts before a Review 1 comment names its current head - no light
   check, no signal or guard job, no platform check; the label `ci` does not lift that, and a new commit voids it until a
   Review 1 comment names the new head. Then only the light checks (format, lint, types, build, unit tests without
-  services) start automatically, a draft only with the label `ci`. On a draft, set the label `ci` first, then post the
-  Review 1 comment. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand
+  services) start automatically, a draft only with the label `ci`. On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the comment, nothing starts on GitHub: a person starts the gate by hand
   (`gh workflow run ci-after-review-1.yml -f pr=<n>`) or posts the Review 1 comment again. The CI controller polls, so
-  for the checks of `.agent/ci.json` either order works. Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
+  for the checks of `.agent/ci.json` either order works. Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by hand or the Review 1 comment is posted again. Heavy suites never start automatically - only by hand (`workflow_dispatch`, or the platform command
   `/agent-ci run <head sha> [<check> ...]` as a pull request comment). A newer commit cancels the CI of the older one.
   Only the bot-opened release pull requests (`develop` -> `staging`, `staging` -> `main` from the repository's own
   branch) keep their light checks without a Review 1 comment. A pull request becomes ready on its light checks alone;
@@ -747,6 +746,21 @@ pull request from a fork and a change of the merge rules themselves (workflows, 
 `.github/a38.json`, `.agent/ci.json`, the guard) stay with a person. The task's pull request page shows why a pull
 request still waits ("Auto-merge: waiting - <reason>"); tell the person when it waits for something only a person can
 give. You may switch the mode off (`task.mode` with `on: false`) when the person asks for it.
+
+## Working mode: monitor
+
+Your task is a monitor (ADR-940): a check runs on the platform's schedule without you, and you are woken only when it
+finds something new.
+
+1. Write the check once, for example `monitor/check.py`, and publish it with the operation `monitor.set_check`. It
+   reads its input as JSON on stdin, queries only through `dfx.debug` and `loki.query` on its socket, keeps what it
+   must remember in `state` and prints one JSON object with its `hits` (key, severity, text, data). Never loop, sleep
+   or wait in your session for the next run: the platform runs it.
+2. When the platform wakes you, the prompt names the run and its new, changed and cleared hits. Read the data with
+   `monitor.result` and analyse with `dfx.debug` and `loki.query` as needed. Report each new or changed hit once: end
+   with `result: ❗ …` when the user must act or know at once. Report each cleared hit once without ❗.
+3. A false alarm or a failed check: fix the check and publish the next version. A hit the user wants silenced:
+   `monitor.mute`. Then end your turn; the platform wakes you again.
 
 ## Process analysis
 

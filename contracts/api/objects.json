@@ -2106,6 +2106,7 @@
         "subscription.attention",
         "task.reply",
         "skills.failed",
+        "monitor.alert",
         "host.waiting"
       ]
     },
@@ -2148,6 +2149,11 @@
           "type": "string",
           "pattern": "^(joined|left):[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
           "description": "support.people (ADR-096): joined:<user> or left:<user>"
+        },
+        {
+          "type": "string",
+          "pattern": "^(degraded|stale|wake_cap|cost_cap|recovered)$",
+          "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
         },
         {
           "type": "null"
@@ -2493,6 +2499,26 @@
           "required": [
             "setting",
             "error"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "monitor.alert (ADR-940 section 7): the event of the monitor of the task",
+          "properties": {
+            "event": {
+              "type": "string",
+              "enum": [
+                "degraded",
+                "stale",
+                "wake_cap",
+                "cost_cap",
+                "recovered"
+              ]
+            }
+          },
+          "required": [
+            "event"
           ],
           "additionalProperties": false
         },

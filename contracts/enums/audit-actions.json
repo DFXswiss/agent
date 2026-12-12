@@ -1278,11 +1278,39 @@
       "group": "task"
     },
     {
+      "action": "monitor.update",
+      "group": "task"
+    },
+    {
+      "action": "monitor.state",
+      "group": "task"
+    },
+    {
+      "action": "monitor.wake",
+      "group": "task"
+    },
+    {
+      "action": "monitor.run",
+      "group": "task"
+    },
+    {
+      "action": "monitor.delivered",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
     {
       "action": "read.modes",
+      "group": "read"
+    },
+    {
+      "action": "read.task.monitor",
+      "group": "read"
+    },
+    {
+      "action": "read.monitors",
       "group": "read"
     },
     {

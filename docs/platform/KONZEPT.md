@@ -1823,7 +1823,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [ADR-692](adr/692-pull-request-ci-of-this-repository-after-review-1.md): Halt der GitHub-Actions-Prüfungen der Pull
   Requests dieses Repositories; seit 2026-12-08
   [ADR-823](adr/823-heavy-ci-only-with-the-label-ci-or-ready-for-review.md) (Anordnung des Owners): die aufwendigen
-  Prüfungen starten mit dem Label `CI` (gesetzt, sobald das mängelfreie Review 1 vorliegt) oder mit „Ready for review“,
+  Prüfungen starten mit dem Label `CI` (gesetzt, sobald das mängelfreie Review 1 vorliegt - seit ADR-983 setzt die
+  Plattform es nur dann und verweigert es sonst, siehe unten) oder mit „Ready for review“,
   ein angehaltener Lauf überspringt sie statt sie fehlschlagen zu lassen, Lint und Typprüfung laufen bei jedem Push;
   seit 2026-12-09 [ADR-854](adr/854-only-lean-checks-run-automatically.md) (Anordnung des Owners, sinngemäss: nur
   schlanke Tests automatisch, jeder automatische Lauf unter zehn Minuten, aufwendige Tests nur auf ausdrückliche
@@ -1870,6 +1871,18 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   sodass ein Ereignis des Pull Requests eines Branches, der vor der Regel entstand, die alten Workflows starten kann,
   bis GitHub den Merge-Commit neu berechnet (ein neuer Push auf den Branch oder `develop` übernommen); Abhilfe:
   `develop` einmal in einen solchen Branch übernehmen.
+- **Seit 2026-12-11 [ADR-983](adr/983-label-ci-only-after-a-defect-free-review-1.md)** (Entscheid des Owners nach
+  DFXswiss/agent#980, wo `dfx-agent[bot]` das Label `CI` setzte, während Review 1 des Heads zwei Mängel gefunden
+  hatte): das Label `ci` (jede Schreibweise, mit Leerraum ringsum) darf erst gesetzt werden, wenn für den
+  **aktuellen** Head des Pull Requests ein mängelfreier Review-1-Kommentar vorliegt (Marker `<!-- A38-REVIEW:v1 -->`,
+  Titel des ersten Reviews, `"defects":0`, der aktuelle Head - gelesen wie `a38_review.parse_review_block` und
+  `ci-after-review-1.yml`). Vorher verweigert die Plattform jeder Agentin, jedem Agenten, jeder Aufgabe, jedem Subagent
+  und jedem Bot jede Operation, die `ci` hinzufügen würde (`label_forbidden`), auch `web.request`: der Hub, vor jeder
+  Weitergabe an ein Gerät, auf den Fakten, die der Runner in der Vorprüfung bei GitHub liest; der Runner selbst
+  verweigert nichts nach eigener Regel (E-76, E-78). Kann der Runner den Pull Request, seinen Head oder seine
+  Kommentare nicht lesen, oder nennt eine Registrierung keine Fakten, verweigert der Hub (fail closed). Auf ein Issue
+  setzt die Plattform `ci` nie. `ci` entfernen ist immer erlaubt, ein schon gesetztes `ci` behalten ebenso. Davor setzt
+  `ci` nur eine Person auf GitHub.
 - **Ausnahme seit 2026-12-06** (Anordnung des Owners, sinngemäss: „Ich möchte, dass dort CI wieder läuft“, zum
   Release-Pull-Request eines konfigurierten Repositories; Erweiterung von D-12,
   [spec 16 §18.2](spec/16-ci-runners.md#182-release-develop--main)): die CI-Prüfungen des Release-Pull-Requests einer

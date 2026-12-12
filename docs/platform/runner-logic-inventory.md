@@ -1104,6 +1104,8 @@ covers that.
 | `src/agent_runner/github/identity.py` | GA-30, GA-31, GA-32, GA-33, GA-34, GA-35, GA-36 |
 | `src/agent_runner/github/issues.py` | GA-37 |
 | `src/agent_runner/github/joblogs.py` | GA-03 |
+| `src/agent_runner/github/label_ci.py` | none - reads the facts of the label `ci` at GitHub for the hub, which decides (ADR-983); refuses nothing |
+| `src/agent_runner/github/label_names.py` | none - tells whether a label list or a request names the label `ci` (facts for the hub) |
 | `src/agent_runner/github/keeper.py` | DW-04, GA-38, GA-39, GA-40, GA-41, GA-42, GA-43, GA-44 |
 | `src/agent_runner/github/keeper_migrations.py` | DY-01, GA-45 |
 | `src/agent_runner/github/listing.py` | GA-46 |

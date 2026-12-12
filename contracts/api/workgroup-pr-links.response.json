@@ -21,6 +21,24 @@
           "type": "null"
         }
       ]
+    },
+    "titles": {
+      "type": "object",
+      "maxProperties": 200,
+      "description": "PR-LIST-OPEN: per task of the page its newest task.meta event exactly as stored, null without one (the client opens it); absent from an older hub",
+      "propertyNames": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "additionalProperties": {
+        "anyOf": [
+          {
+            "$ref": "../common.json#/$defs/stored_event"
+          },
+          {
+            "type": "null"
+          }
+        ]
+      }
     }
   },
   "required": [

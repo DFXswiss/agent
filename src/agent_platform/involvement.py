@@ -50,7 +50,7 @@ from agent_platform.orgs import find_org, seal_epoch
 from agent_runner.crypto import context as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import is_uuid7, uuid7
-from agent_runner.crypto.log.state import AGENT, USER, WG
+from agent_runner.crypto.log.state import AGENT, DEVICE, USER, WG
 
 WHO = "/v1/me/pr-involvement"
 PLACES_MAX = 200
@@ -335,11 +335,15 @@ def read(
     open_link: OpenLink,
     *,
     commits: bool = True,
+    rows_out: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     """`{links, entries, tasks, platform, note, unverified, truncated, unread}` of the pull request (module docstring)
-    in `places`; `commits`: read the commits of each push."""
+    in `places`; `commits`: read the commits of each push; `rows_out` receives the task rows of the one read by task ID
+    (`responsible` reads them)."""
     found = _Found(open_link, pull_request)
     answers, rows, unread = answered(account, slots(account, places, pull_request))
+    if rows_out is not None:
+        rows_out.update(rows)
     for (org, wg, epoch, tag), answer in answers:
         found.add(account, (org, wg), (epoch, tag), answer, commits=commits)
     links, entries = found.links, found.entries
@@ -367,7 +371,7 @@ def read(
     }
 
 
-def _title(account: Account, place: tuple[str, str], task_id: str, item: object) -> str | None:
+def open_title(account: Account, place: tuple[str, str], task_id: str, item: object) -> str | None:
     """The title of the task's newest `task.meta` event the hub sent, None when it does not verify or is locked."""
     org, wg = place
     opened = open_item(account, org, (WG, wg), item) if isinstance(item, dict) else None
@@ -402,6 +406,73 @@ def _person(
     }
 
 
+RESPONSIBLE_ERRORS = ("older_hub", "assignee_unresolved", "opener_unresolved", "task_unread")
+"""Why a task's responsible person is not named - never a silent "unknown" (PR-LIST-OPEN): the hub sent no
+`assignee_id`/`opened` (an older hub), the assignee is no person of the organization's verified log, none of the
+task's oldest `task.meta` events verifies with a person or an agent account as its author, or the one read named no
+row of the task in its workgroup."""
+
+
+def _named_person(account: Account, org: str, user: str, names: dict[str, dict[str, str]]) -> dict[str, Any]:
+    if org not in names:
+        names[org] = account.names(org).members
+    return {"user_id": user, "name": names[org].get(user), "you": user == account.user_id}
+
+
+def responsible(
+    account: Account, place: tuple[str, str], task_id: str, row: dict[str, Any] | None, names: dict[str, dict[str, str]]
+) -> tuple[dict[str, Any] | None, str | None]:
+    """The person responsible for the task and None, or None and the code of `RESPONSIBLE_ERRORS`: the task's
+    assignee (`rule: assignee`), else the person who opened it (`rule: opener`) - the signed author of the first of its
+    oldest `task.meta` events that verifies and was written by a person or an agent account (a device's is skipped),
+    an agent account resolved to its person through the organization's verified log (`via` the agent), as "only mine"
+    does. The hub's `owner_id` is not used."""
+    if row is None or (row.get("org_id"), row.get("wg_id")) != place:
+        return None, "task_unread"
+    if "assignee_id" not in row or not isinstance(row.get("opened"), list):
+        return None, "older_hub"
+    state = account.org_log(place[0]).state
+    if row["assignee_id"] is not None:
+        principal = _principal(state, row["assignee_id"])
+        if principal is None:
+            return None, "assignee_unresolved"
+        return _resolved(account, place[0], state, principal, rule="assignee", names=names), None
+    author = _opener(account, place, task_id, row["opened"], state)
+    if author is None:
+        return None, "opener_unresolved"
+    return _resolved(account, place[0], state, author, rule="opener", names=names), None
+
+
+def _principal(state: Any, value: object) -> str | None:
+    """`value` when the verified log knows it as a person or an agent account, else None."""
+    found = state.principals.get(str(value)) if is_uuid7(value) else None
+    return str(value) if found is not None and found.kind in (USER, AGENT) else None
+
+
+def _resolved(
+    account: Account, org: str, state: Any, principal: str, *, rule: str, names: dict[str, dict[str, str]]
+) -> dict[str, Any]:
+    """The person behind a principal of the log (an agent account's person, `via` the agent)."""
+    user = str(state.acting(principal))
+    via = None if user == principal else principal
+    return {**_named_person(account, org, user, names), "rule": rule, "via": via}
+
+
+def _opener(account: Account, place: tuple[str, str], task_id: str, items: list[Any], state: Any) -> str | None:
+    """The signed author of the first of `items` (the task's oldest `task.meta` events) that verifies, written by a
+    person or an agent account; a device's title is skipped, an author the log does not know ends the search (None)."""
+    for item in items:
+        opened = open_item(account, place[0], (WG, place[1]), item) if isinstance(item, dict) else None
+        if opened is None or opened["kind"] != "task.meta" or opened["task"] != task_id:
+            continue
+        author = str(opened["author"])
+        found = state.principals.get(author)
+        if found is not None and found.kind == DEVICE:
+            continue  # a device's title: the next event names the person
+        return _principal(state, author)
+    return None
+
+
 def _number(row: dict[str, Any]) -> int | None:
     value = row.get("number")
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else None
@@ -425,7 +496,7 @@ def _tasks(
         place = (str(mine[0]["org_id"]), str(mine[0]["wg_id"]))
         owner = owners.get(task_id)
         if owner is not None and (owner.get("org_id"), owner.get("wg_id")) == place:
-            title = _title(account, place, task_id, owner.get("title"))
+            title = open_title(account, place, task_id, owner.get("title"))
             person, number = _person(account, place[0], owner, names), _number(owner)
         else:
             if place not in titles:
