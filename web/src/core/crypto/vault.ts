@@ -32,7 +32,16 @@ export const HEADER_KEYS = [
 /** The keys a collection is sealed under: the owner's `CK` (personal), a workgroup's `WK`, an organization's `OK`. */
 export const SCOPES = ['cred', 'wg', 'org'] as const;
 /** The kinds of an item (ADR-101 decision 1; `api_key` holds an API key or a token). */
-export const KINDS = ['login', 'api_key', 'mailbox', 'ssh_key', 'totp', 'certificate', 'secure_note'] as const;
+export const KINDS = [
+  'login',
+  'api_key',
+  'mailbox',
+  'ssh_key',
+  'totp',
+  'certificate',
+  'secure_note',
+  'telegram_account',
+] as const;
 /** The sealed body of one item (the `ct` bound of `contracts/common.json` `vault_record`). */
 export const MAX_CT_BYTES = 64 * 1024;
 

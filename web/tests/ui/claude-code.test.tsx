@@ -13,6 +13,7 @@ import { SessionScreen } from '../../src/ui/screens/session/SessionScreen';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
 import { THEME } from '../../src/ui/task-tabs/terminal/theme';
+import { ownLookShown } from '../../src/ui/theme/ownLook';
 import { sessionRow, taskRow, type TaskWorld, taskWorld } from '../core/tasks/world';
 import { MAIN, mount, TASK, verified } from './chat-world';
 
@@ -51,6 +52,8 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
     expect(screen.queryByTestId('task.terminal')).toBeNull();
     expect(screen.getByTestId('task.screen')).not.toHaveAttribute('data-layout');
+    // the other tabs of the task take part in the theme (`ui/theme/ownLook.tsx`)
+    expect(ownLookShown()).toBe(false);
     // an unknown tab opens the task too; a link that names the tab opens "Claude Code"
     await act(() => router.navigate(`/o/${t.org}/t/${TASK}?tab=nope`));
     expect(screen.getByTestId('task.tabs.details')).toHaveAttribute('aria-current', 'page');
@@ -63,6 +66,10 @@ describe('task tab "Claude Code" (KONZEPT E-43, E-46)', () => {
     const { targets } = await taskPage(t);
     expect(screen.getByTestId('task.screen')).toHaveAttribute('data-layout', 'terminal');
     expect(screen.getByTestId('task.screen')).toHaveClass('fixed', 'inset-0');
+    // the page keeps its own dark look in both themes: it carries the light set of tokens itself (06-web.md 12.3a)
+    expect(screen.getByTestId('task.screen')).toHaveClass('theme-base');
+    // and no theme is applied to the document while it is shown (`ui/theme/ownLook.tsx`)
+    expect(ownLookShown()).toBe(true);
     expect(screen.getByTestId('task.tabs.terminal')).toHaveAttribute('aria-current', 'page');
     expect(screen.getByTestId('task.back')).toHaveAttribute('href', `/o/${t.org}/w/${t.wg}`);
     expect(screen.queryByTestId('task.menu')).toBeNull();

@@ -77,9 +77,9 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
     """Only a linked account's own text in its private chat reaches the orchestrator (its voice messages too, ADR-835,
     `test_voice`; a voice of another form - no `duration` - is no voice message); a document, a photo or an audio file
     gets, from a guest without the change `ADR-908`, the fixed text that files are not accepted yet (a guest with it
-    gets the file, `test_files`); an authorized message of another kind - a forwarded one too (`forward_origin`:
-    another person wrote it) - gets the fixed text-only answer; everybody and everything else gets no answer and is
-    counted `refused`."""
+    gets the file, `test_files`); an authorized message of another kind gets the fixed text-only answer; everybody and
+    everything else gets no answer and is counted `refused`. (A forwarded message is a prompt of its own kind since
+    ADR-911: `test_forwarded`.)"""
 
     async def body(rig: Rig) -> None:
         await ready(rig)
@@ -108,25 +108,24 @@ def test_every_update_kind(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> N
             message(18, "odd sender", extra={"from": {"id": "5001", "is_bot": False}}),
             {"update_id": 19, "callback_query": {"id": "1", "from": {"id": USER, "is_bot": False}}},
             message(20, "hello orchestrator"),
-            message(21, "a text of someone else", extra={"forward_origin": {"type": "hidden_user", "date": 1}}),
         ]
         assert await poll(rig) == 0.0
         files = [(CHAT, texts.FILES_NOT_YET)] * 3  # the audio, the photo and the document
-        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY), *files] + [(CHAT, texts.TEXT_ONLY)] * 5
+        assert rig.bot.sent == [(CHAT, texts.TEXT_ONLY), *files] + [(CHAT, texts.TEXT_ONLY)] * 4
         assert delivery.env.handed == [(MAIN, "hello orchestrator")]
         assert delivery.env.voices == []
         found = await updates(rig)
-        assert {u for u, (state, _a, _e) in found.items() if state == store.ANSWERED} == {*range(1, 9), 21}
+        assert {u for u, (state, _a, _e) in found.items() if state == store.ANSWERED} == set(range(1, 9))
         assert {u for u, (state, _a, _e) in found.items() if state == store.REFUSED} == set(range(9, 20))
         assert found[20] == (store.ACCEPTED, 0, EVENT)
         current = await row(rig)
-        assert (current.update_offset, current.state, current.refused, current.blocked) == (22, "ok", 11, 0)
-        # right after the batch `getUpdates(22, 0)` confirmed the offset at Telegram, which forgets every update below
+        assert (current.update_offset, current.state, current.refused, current.blocked) == (21, "ok", 11, 0)
+        # right after the batch `getUpdates(21, 0)` confirmed the offset at Telegram, which forgets every update below
         # it; the next long poll asks from there, and the store forgets the settled rows
-        assert rig.bot.offsets == [0, 22]
+        assert rig.bot.offsets == [0, 21]
         assert rig.bot.updates == []
         assert await poll(rig) == 0.0
-        assert rig.bot.offsets == [0, 22, 22]
+        assert rig.bot.offsets == [0, 21, 21]
         assert await updates(rig) == {}
         assert delivery.env.handed == [(MAIN, "hello orchestrator")]
 
@@ -688,19 +687,16 @@ def test_a_hub_that_still_sees_the_orchestrator_starting_keeps_the_text(
     run(store_dsn, monkeypatch, body)
 
 
-@pytest.mark.parametrize("hub", ["requested", "pairing"])
-def test_a_connecting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch, hub: str) -> None:
+def test_a_connecting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
     """The session runs, its orchestrator's keys are not registered here yet (no `runner.orchestrator` row) and the hub
-    names its connection on its way - a request of the owner's browser that waits for keys, or a live pairing: the text
-    is kept with its reason in the log - never answered "not running" or "not connected" - and handed over once the
-    orchestrator is claimed, which is logged with its event ID."""
+    names a request of the owner's browser that waits for keys: the text is kept with its reason in the log - never
+    answered "not running" or "not connected" - and handed over once the keys are registered here and the hub names
+    their pairing `active` (claimed), which is logged with its event ID."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, claimed=False)
         delivery = guest(rig, monkeypatch)
-        rig.hub.orchestrator_views[MAIN] = (
-            connection(requested=True) if hub == "requested" else connection(pairing=pairing_of(MAIN))
-        )
+        rig.hub.orchestrator_views[MAIN] = connection(requested=True)
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == bridge.HOLD_S
         assert rig.bot.sent == []
@@ -709,6 +705,7 @@ def test_a_connecting_orchestrator_keeps_the_text(store_dsn: str, monkeypatch: p
         assert held in rig.env.log()
         async with rig.env.pool.connection() as conn:
             await orchestrator_store.register(conn, MAIN, pairing_of(MAIN), datetime(2026, 11, 25, tzinfo=UTC))
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active")
         assert await poll(rig) == 0.0
         assert delivery.env.handed == [(MAIN, "are you there?")]
         assert rig.bot.sent == []
@@ -859,13 +856,15 @@ def test_a_device_without_its_sync_runtime_keeps_the_text(store_dsn: str, monkey
 
 
 def test_a_suspended_session_whose_connection_runs_is_woken(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    """A paused session without a row whose connection the hub names on its way (a hosted orchestrator's pairing, which
-    the hub keeps across a pause, with the row not on this device) is resumed as before and the text kept."""
+    """A paused session whose keys are registered here and whose pairing the hub names `confirmed` (the owner approved
+    it; the hub keeps a hosted orchestrator's pairing across a pause) is resumed as before and the text kept."""
 
     async def body(rig: Rig) -> None:
         await ready(rig, claimed=False, state="suspended")
+        async with rig.env.pool.connection() as conn:
+            await orchestrator_store.register(conn, MAIN, pairing_of(MAIN), datetime(2026, 11, 25, tzinfo=UTC))
         delivery = guest(rig, monkeypatch)
-        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="active")
+        rig.hub.orchestrator_views[MAIN] = connection(pairing=pairing_of(MAIN), state="confirmed")
         rig.bot.updates = [message(1, "are you there?")]
         assert await poll(rig) == bridge.HOLD_S
         assert delivery.resumed == [MAIN]

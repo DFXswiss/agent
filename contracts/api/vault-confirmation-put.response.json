@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/vault-confirmation-put.response.json",
+  "title": "PUT /v1/vault/items/{id}/confirmations/{operation} response",
+  "description": "The confirmation now.",
+  "type": "object",
+  "properties": {
+    "confirmation": {
+      "$ref": "objects.json#/$defs/vault_confirmation"
+    }
+  },
+  "required": [
+    "confirmation"
+  ],
+  "additionalProperties": false
+}

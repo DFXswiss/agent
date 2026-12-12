@@ -18,8 +18,8 @@ mängelfrei ist, erst dann laufen die Tests, vorher nicht." Confirmed: "Ja, zwin
 ## Context
 
 `docs/a38.md` let the local CI report and the review comment appear "in either order", and a plugin of the platform's
-users told sessions that CI runs in parallel to the reviews. On 2026-12-04 four full backend runs were running at once,
-one of them for a pull request without any review comment. A full backend run holds about five cores for minutes, and
+users told sessions that CI runs in parallel to the reviews. On 2026-12-04 four full runs of a private product
+repository were running at once, one of them for a pull request without any review comment. Such a full run holds about five cores for minutes, and
 it is wasted whenever Review 1 then finds a defect, because the fix is a new head that needs a new run.
 
 ## Decision
@@ -99,7 +99,7 @@ and head; it is asked once per tick while a check of the head is queued and the 
 16 section 18.6) the controller also reads the pull request's comments at GitHub, at most once per poll interval while
 the runner says no. Such a comment releases the checks of a head only when **all** of these hold (decided by the
 orchestrator on 2026-12-05 under the owner's order to finish the work without him - in translation: "Report when CI
-runs in the backend, do everything on your own!"): it was posted by the same account as the pull request's author, compared by the numeric GitHub
+runs in the [private product repository], do everything on your own!"): it was posted by the same account as the pull request's author, compared by the numeric GitHub
 user ID, never by the login; its machine block is well-formed and names exactly that head SHA; it is the first run;
 it reports 0 defects - and the guard's own check (`agent_cli.a38_review.check_comment`, the check `github.comment` runs
 before it posts) counts it as the first run on that head. Anything else releases nothing. So a Review 1 comment a
