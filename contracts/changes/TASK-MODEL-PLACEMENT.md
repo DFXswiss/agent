@@ -36,7 +36,11 @@ code, which it never meets: the hub sets it and lists no ended session in a devi
   (`409 peer_outdated` is no longer answered for it); the task's sessions go only to a device that announced it, and a
   main session placed on a device without it whose start the hub has not seen begin (`requested`) is ended `failed`
   with `model_outdated` (the device gets the existing hint `reconcile`) and continued by a successor with a new session
-  ID placed for the model. A start the device already began may still run there briefly on the access default until
+  ID placed for the model - also a start without a prompt (`start: true`) that nobody interrupted. The successor's
+  first transition `requested` and its audit `session.requested` carry the reason `model_outdated`, not
+  `device_failed`; like the successor after a device failure it takes over the prompts the ended start did not
+  deliver, and it acts for the author of the first prompt it takes, else for the person the ended start was for
+  (`triggered_by`). A start the device already began may still run there briefly on the access default until
   the device reconciles; its later reports are refused.
 
 ## Unchanged codes, a new use

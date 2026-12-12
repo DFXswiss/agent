@@ -171,6 +171,17 @@ def _newest_main(desk: Desk, task: str) -> tuple[str, str | None]:
     return session, device
 
 
+def _first_reason(desk: Desk, session: str) -> str | None:
+    """The reason of the session's first transition (`requested`)."""
+    ((reason,),) = desk.rows("SELECT reason FROM hub.session_transition WHERE session_id = %s AND seq = 1", session)
+    return None if reason is None else str(reason)
+
+
+def _requested(desk: Desk, session: str) -> list[tuple[str, str | None]]:
+    """`(actor_kind, reason)` of the session's audit rows `session.requested`."""
+    return [(row[0], row[3]["reason"]) for row in audit_rows(desk, "session.requested") if row[2] == session]
+
+
 def test_an_outdated_device_holds_no_model_back_and_takes_no_task_with_one(desk: Desk) -> None:
     """ADR-641 section 2 as amended 2026-12-12 (bug: one device without `task.model` refused every chosen model of
     the org with `409 peer_outdated`): with one outdated device a model is accepted at creation and as a change, the
@@ -326,15 +337,24 @@ def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk,
     assert desk.task(task)["state"] == "starting"
     assert reconciles(old) == 1
     assert [hint["session_id"] for hint in hints(published, current, "session.start")] == [successor]
-    # the prompt it had not received goes with the successor
+    # its first transition and its audit name the task's model, no device failure
+    assert _first_reason(desk, successor) == "model_outdated"
+    assert _requested(desk, successor) == [("hub", "model_outdated")]
+    # the prompt it had not received goes with the successor (`prompts.RETRY_REASONS` names `model_outdated`)
     with desk.hub.pool.connection() as connection:
         routed = prompts.routing(connection, [task])
-    assert len(routed[successor].pending) == 1
+    taken = [prompt.event_id for prompt in routed[session].pending]
+    assert (len(taken), [prompt.event_id for prompt in routed[successor].pending]) == (1, taken)
     # the outdated device had already begun the start: its late report is refused, nothing moves back
     with pytest.raises(TransitionRefused):  # `failed` is final: the device's outbox item is refused
         desk.transition(session, "vm_assigning", device=old)
     assert desk.session(session)["state"] == "failed"
     assert _newest_main(desk, task) == (successor, current.id)
+    # the successor's device delivers that prompt
+    desk.walk(successor, "vm_assigning", "prompt_delivering", "working", device=current)
+    with desk.hub.pool.connection() as connection:
+        routed = prompts.routing(connection, [task])
+    assert ([prompt.event_id for prompt in routed[successor].delivered], routed[successor].pending) == (taken, ())
     # a start on a device that runs the model stays where it is
     published.clear()
     assert _put(writer, task, FABLE).status_code == 200
@@ -413,6 +433,45 @@ def test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows(desk: De
     assert _put(writer, alone, OPUS_48).status_code == 200
     assert _newest_main(desk, alone) == (bare, old.id)
     assert (desk.session(bare)["state"], desk.task(alone)["state"]) == ("failed", "failed")
+
+
+@pytest.mark.parametrize("capable", [True, False])
+def test_a_start_without_a_prompt_on_an_outdated_device_continues_for_its_person(desk: Desk, capable: bool) -> None:
+    """A start without a first prompt (`start: true`) that nobody interrupted, still `requested` on a device without
+    `task.model`, when the model is chosen: the choice is answered 200 (a successor that takes no prompt is created at
+    once, not a 503 and a rolled back choice), the start ends `failed`/`model_outdated` and its successor - first
+    transition and audit `model_outdated`, acting for the person the start was for - runs on the device that runs the
+    model, else waits `device_outdated`."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    if capable:
+        _announce(desk, current)
+        desk.online(current, load=(90, 20))
+    desk.online(old, load=(1, 1))
+    alone = new_id()
+    response = writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": alone, "wg_id": desk.wg, "events": desk.task_events(writer, alone)[:1], "start": True},
+    )
+    assert response.status_code == 200, response.text
+    bare = response.json()["session"]["session_id"]
+    assert desk.session(bare)["device_id"] == old.id
+    chosen = _put(writer, alone, OPUS_48)
+    assert chosen.status_code == 200, chosen.text
+    assert desk.rows("SELECT model_id FROM hub.task WHERE id = %s", alone) == [(OPUS_48,)]
+    ended = desk.session(bare)
+    assert (ended["state"], ended["state_reason"]) == ("failed", "model_outdated")
+    successor, device = _newest_main(desk, alone)
+    assert (successor != bare, device) == (True, current.id if capable else None)
+    assert desk.rows("SELECT triggered_by::text, failover_of::text FROM hub.session WHERE id = %s", successor) == [
+        (writer.id, bare)
+    ]
+    assert (_first_reason(desk, successor), _requested(desk, successor)) == (
+        "model_outdated",
+        [("hub", "model_outdated")],
+    )
+    detail = desk.task(alone)
+    expected = ("starting", None) if capable else ("scheduling", "device_outdated")
+    assert (detail["state"], detail["state_reason"]) == expected
 
 
 def test_an_operators_choice_of_an_outdated_device_is_left_for_one_that_runs_the_model(

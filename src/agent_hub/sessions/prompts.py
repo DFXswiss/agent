@@ -15,7 +15,9 @@ The hub keeps no prompt table: everything is derived from rows it already has.
   whose first transition `requested` carries that reason, `agent_hub.sessions.retry`) takes them over (KOR-14); the
   same holds for a session that failed `model_access_unavailable` and the attempt the hub creates once the owner
   connected model access (`agent_hub.sessions.model_retry`, ADR-079), for the successor after a device failure
-  (first transition `requested` with `device_failed`, `agent_hub.sessions.failover`) and for the hub's attempt after a
+  (first transition `requested` with `device_failed`, `agent_hub.sessions.failover`), for the successor of a start the
+  hub ended on a device without the task's chosen model (first transition `requested` with `model_outdated`,
+  `agent_hub.models.choice.replace_outdated`) and for the hub's attempt after a
   failure the platform is responsible for (`platform_recovery`, `agent_hub.sessions.recovery`, HOT-51) and for the
   session the conflict watch starts in its place (`platform_branch`, `agent_hub.contexts.watch`, ADR-608). **Device
   failure (ADR-087 section 3) and platform recovery:** a lost session whose turn was running hands on the prompt
@@ -73,7 +75,7 @@ from agent_hub.capacity import room
 from agent_hub.crypto.ids import uuid7
 from agent_hub.scheduler import load
 from agent_hub.scheduler.core import Decision, Placement
-from agent_hub.sessions.derive import DEVICE_FAILED, STOPPED, STOPPING
+from agent_hub.sessions.derive import DEVICE_FAILED, MODEL_OUTDATED, STOPPED, STOPPING
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.lifecycle import NOTHING, Continues, create_main_session
 from agent_hub.sessions.taskstate import HUB, TaskRow, audit
@@ -130,9 +132,19 @@ how long the end of a released session that created no next session stays a pend
 `task.moved`."""
 MOVED = "task.moved"
 """The audit row of a next session a move placed on another device (ADR-631 section 9)."""
-RETRY_REASONS = (RETRY_REASON, MODEL_RETRY_REASON, DEVICE_FAILED, RECOVERY_REASON, BRANCH_REASON, MOVE_REASON)
+RETRY_REASONS = (
+    RETRY_REASON,
+    MODEL_RETRY_REASON,
+    DEVICE_FAILED,
+    MODEL_OUTDATED,
+    RECOVERY_REASON,
+    BRANCH_REASON,
+    MOVE_REASON,
+)
 """First-transition reasons of a main session that takes over the undelivered prompts of the one before it, also when
-that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3), the conflict watch's
+that one `failed`: the hub's attempts, the successor after a device failure (ADR-087 section 3) and the successor of a
+start the hub ended on a device without the task's chosen model (`model_outdated`, ADR-641 section 2 as amended,
+`agent_hub.models.choice.replace_outdated`), the conflict watch's
 start (ADR-608; `agent_hub.sessions.recovery.attempt_number` counts on across it) and the next session of a task that
 moved off a device short of room (ADR-631 section 3 step 4)."""
 

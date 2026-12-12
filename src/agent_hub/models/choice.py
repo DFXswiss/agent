@@ -132,11 +132,12 @@ def set_task_model(
 
 
 OUTDATED_STARTS = (
-    "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    "SELECT s.id, s.device_id, s.triggered_by FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = %s AND s.depth = 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
     " ORDER BY s.created_at, s.id FOR UPDATE OF s"
 )
-"""The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet."""
+"""The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet, with
+the person each was started for (`triggered_by`: its successor acts for that person when it takes no prompt)."""
 OUTDATED_CHILDREN = (
     "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
     " WHERE s.task_id = %s AND s.depth > 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
@@ -156,13 +157,15 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
     whose start the hub has not seen begin (`requested`) is ended by the hub - `failed` with its own reason
     `TAKEN_BACK` (`model_outdated`), which is no start failure of the device - and its device gets the hint
     `reconcile`, so it no longer finds the session in its desired state. Its successor
-    (`agent_hub.sessions.failover.successor`, a new session ID carrying the undelivered prompts) is placed by the
-    scheduler for the task's model (`load.decide` with `model`): on a device that runs it, else it waits
-    `device_outdated`. The session ID never goes to a second device. The device may already have begun the start it
-    was sent (`session.start`) before the hub sees it leave `requested`: that start may still run there briefly on the
-    access default until the device reconciles; its later reports are refused (the session ended). A session that
-    started keeps running on the model it is bound to (ADR-791); the model serves the task's next session, which the
-    placement sends to a device that runs it. The caller holds the task row (`lock_task`).
+    (`agent_hub.sessions.failover.successor`, a new session ID carrying the undelivered prompts - its first transition
+    `requested` and audit `session.requested` name `model_outdated`, no device failure, and it acts for the author of
+    the first prompt it takes, else for the person the ended start was for) is placed by the scheduler for the task's
+    model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
+    never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
+    the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
+    reconciles; its later reports are refused (the session ended). A session that started keeps running on the model
+    it is bound to (ADR-791); the model serves the task's next session, which the placement sends to a device that
+    runs it. The caller holds the task row (`lock_task`).
 
     A subagent the hub accepted before the model was chosen and that still waits to start (`requested`) on a device
     without `task.model` is ended the same way (`OUTDATED_CHILDREN`), but nothing continues it: a child is no task of
@@ -180,7 +183,7 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
         LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model child=yes", session_id, device)
     if ended_children:
         refresh_task(connection, task, now, HUB, effects)
-    for session_id, device in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
+    for session_id, device, triggered_by in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
         row = transitions.SessionRow(session_id, task.id, device, WAS)
         # the task is derived once, with the successor (as the watchdog does when an attempt follows)
         transitions.record(
@@ -198,7 +201,15 @@ def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, ef
             model=True,
         )
         found = failover.successor(
-            connection, task, session_id, was=WAS, triggered_by=None, decision=decision, now=now, effects=effects
+            connection,
+            task,
+            session_id,
+            was=WAS,
+            triggered_by=triggered_by,
+            decision=decision,
+            now=now,
+            effects=effects,
+            reason=TAKEN_BACK,
         )
         if found is None:  # a person stopped the session meanwhile: nothing follows
             refresh_task(connection, task, now, HUB, effects)
