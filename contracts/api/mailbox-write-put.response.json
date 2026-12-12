@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/mailbox-write-put.response.json",
+  "title": "PUT /v1/mailboxes/{id}/write response",
+  "description": "The settings now.",
+  "type": "object",
+  "properties": {
+    "write": {
+      "$ref": "objects.json#/$defs/mailbox_write"
+    }
+  },
+  "required": [
+    "write"
+  ],
+  "additionalProperties": false
+}

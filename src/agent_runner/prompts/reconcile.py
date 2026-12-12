@@ -5,7 +5,8 @@ Runs after the sessions step (50), so new sessions are known locally. The hub's 
 `pending_prompts` are applied by `deliver.Deliverer.apply_desired` (checked routings, rows, a wake-up of the delivery
 task); a malformed list fails the step like any malformed answer (`wire.ResponseInvalid`). The release requests come
 after the routings of the same answer, so a prompt routed to a session in the same round is an open row when the
-release decides. Before a hub sends `capacity_move` the step builds nothing and sends nothing; it only drops the marks
+release decides. Before a hub sends `capacity_move` or `queue_move` (ADR-953) the step builds nothing and sends
+nothing; it only drops the marks
 a former daemon left once their sessions ended (`sessions.moving.drop_marks`), and stops looking when none is left.
 """
 
@@ -34,8 +35,9 @@ MARKS_CHECKED = "_moving_marks_checked"
 async def release_step(run: Run) -> None:
     if run.desired is None:
         return
-    if run.desired.get("capacity_move") is None and release.existing(run.context) is None:
-        # a hub without `capacity_move` asks nothing: nothing is built, kept or sent (ADR-631 compatibility); the
+    if not release.answers(run.desired) and release.existing(run.context) is None:
+        # a hub without `capacity_move` or `queue_move` asks nothing: nothing is built, kept or sent (ADR-631 and
+        # ADR-953 compatibility); the
         # marks a former daemon left go once their sessions ended - one that still stops keeps its refusal and its end
         await _drop_old_marks(run)
         return

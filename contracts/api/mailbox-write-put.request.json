@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/mailbox-write-put.request.json",
+  "title": "PUT /v1/mailboxes/{id}/write request",
+  "description": "The owner's settings of the writing operations on an own mailbox (ADR-904 stage S2a): business or personal, and the optional confirmation per message of mail.send; both replace the stored ones (a repeat changes nothing), audited as mail.settings.",
+  "type": "object",
+  "properties": {
+    "business": {
+      "type": "boolean"
+    },
+    "confirm": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "business",
+    "confirm"
+  ],
+  "additionalProperties": false
+}

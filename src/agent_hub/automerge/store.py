@@ -11,15 +11,41 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
 - **Candidate** (`Link.candidate`): the link's setting is `on`, or `inherit` while the working mode `auto_merge` is on
   for its task; the workgroup switch is on and names a merge account that is still a company GitHub record of the
   organization enabled for the workgroup (ADR-681); the task is open; the pull request has no outcome; and the hub has
-  not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item, and that of a link with
-  an open attempt, carries `auto_merge` (`assignments`).
-- **Open attempt** (`Link.attempt_open`, `OPEN_ATTEMPT`): the hub ordered an attempt (`merging`) whose outcome it has
-  not taken, and the workgroup switch is on and names a merge account. The device merges right after the report that
-  ordered it, and `POST /v1/device/pr-outcomes` or the closing of the task (ADR-387) may come before its next report:
-  such a link stays assigned with its attempt (`agent_hub.contexts.watch`), also with an outcome, a merged watch state
-  or a closed task, its report is taken and its state shown as `merging` until the device reports the outcome. The
-  outcome is decided as always, but a link that is no candidate any more gets no new order. A switch turned off holds
-  the attempt (no device carries it out) until it is on again.
+  not ended auto-merge of the link (`merged`, `stopped`). Only a candidate's assignment item, and that of a link whose
+  outcome is pending, carries `auto_merge` (`assignments`).
+- **Outcome pending** (`Link.outcome_pending`, `OUTCOME_PENDING`): the hub ordered an attempt (`merging`) whose outcome
+  it has not taken. The device merges right after the report that ordered it, and `POST /v1/device/pr-outcomes`, the
+  closing of the task (ADR-387), a person's setting of the link (below), a session's `off`, a change of the task's mode
+  or of the workgroup's switch or merge account may come before its next report: such a link stays assigned
+  (`agent_hub.contexts.watch`) - also with an outcome, a merged watch state, a closed task, nothing that wants it, the
+  switch off or no valid merge account - only so the device can report the outcome it stored; its report is taken and
+  its state shown as `merging` until then. The outcome is decided as always, but a link that is no candidate gets no
+  new order.
+- **A person's setting** (`set_link`, `restarts`) on a link whose outcome is pending keeps the attempt for the report
+  only (`State.restarted`): the attempt is never ordered again, also when the link is still a candidate. Its outcome is
+  taken when reported - `merged` ends auto-merge of the link (audit and metric); a refusal or an outdated attempt is
+  audited and then the link starts afresh as the person's setting asks (`waiting`, no refusals, no facts of an
+  attempt), and a candidate is decided on the same report's facts, with a new attempt ID.
+- **Carried out** (`Link.may_carry_out`): the assignment hands the attempt to the device as an order (`attempt`) only
+  while the link is a candidate (above, with the merge account as `candidate` decides it) and no person's setting
+  restarted it; for every other link whose outcome is pending `attempt` is null and `pending_attempt` names only the
+  attempt's ID, for the report: the device never carries it out, reports the outcome it stored for it, and records an
+  attempt it has no row for as `outdated` (it never began it, so it never will), which ends the pending state like any
+  `outdated`, and a later candidate gets a new attempt. `identity_id` names the merge account only while the workgroup
+  holds nothing (`Link.blocker` None), else it is null (the device then reads nothing). A link the device cannot open
+  (it holds no record of the link's session, or no key of its epoch) is reported `checking` and never carries anything
+  out; the attempt its assignment names (`attempt` or `pending_attempt`) is reported as a pending one - the stored
+  outcome, or `outdated` written for an attempt without a row - so the link leaves `merging` like any other. The one
+  case the device cannot settle at once: a row without an outcome (its daemon stopped during the merge call) is
+  settled from the pull request with the merge account (`agent_runner.github.automerge.outcome_of`), so while
+  `identity_id` is null, or while the device cannot open the link, it is not reported - the link stays `merging` and
+  assigned until the account is valid again and the device opens the link, and nothing merges meanwhile.
+- **Settled** (`settled`, `POST /v1/device/auto-merge-attempts`): the device keeps a task's attempt rows until the hub
+  no longer awaits them (the wipe's gate `auto_merge`, `agent_runner.taskwipe.wipe`). A row is marked reported when the
+  answer of the report that carried its outcome took it, or when the hub answers that no link is `merging` with its
+  attempt any more - the hub took the outcome (an answer that was lost) or the link waits for it no more (removed) - so
+  a row of a link the hub no longer assigns to the device (no auto-merge any more, the task's newest main session on
+  another device, the link removed) gets an end the hub decides.
 - **Decision** on a report (`decide`, inside `POST /v1/device/pr-watch`): the outcome of the open attempt first -
   `merged` ends auto-merge of the link; `refused` counts against the head (`refusals`; after `MAX_REFUSALS` refusals of
   one head the state is `stopped`), and the hub orders again only on new facts; `outdated` drops the attempt and the
@@ -27,13 +53,15 @@ The hub decides, the watching device carries out (ADR-820): nothing here reads G
   `waiting`/`unread`; the first missing condition (`conditions.first_missing`) -> `waiting` with it; none missing and
   the facts differ from those of the last ordered attempt -> a new attempt (`merging`), which the answer hands to the
   device at once. A new head resets the refusals. While an attempt is open, a report without its outcome changes
-  nothing: the assignment carries the attempt until the device reports it.
+  nothing: the assignment carries the attempt (while the link may carry it out, else its ID only) until the device
+  reports it.
 - **Shown** (`views`): the `auto_merge` of every link answer - the setting and conditions, whether the link is a
   candidate (`effective`), and the state with its reason: a link the setting or the mode wants that the workgroup
   switch or a missing merge account holds shows `waiting` with `workgroup_off` or `no_merge_account`; a link nothing
   wants any more (setting `off`, `inherit` with the mode off, or its task closed) and a link whose pull request ended
-  without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` and an
-  open attempt's `merging` stay shown.
+  without the hub's merge (a person merged or closed it) show state and reason null - only the hub's `merged` and the
+  `merging` of a link whose outcome is pending stay shown; a pending outcome is also shown `merging` instead of the
+  workgroup's `waiting`.
 - **Audit and metric.** `workgroup.auto_merge` and `pr.auto_merge_setting` for the person's changes (the same values
   again change nothing and audit nothing); `pr.auto_merge` for every order and outcome with the flags the hub decided on
   (never a key). The caller counts the events after the commit (`metrics.count`, `agent_auto_merge_total{result}`).
@@ -143,9 +171,12 @@ class State:
     attempt: UUID | None = None
     refusals: int = 0
     updated_at: datetime | None = None
+    restarted: bool = False
+    """A person's setting restarted the link while its attempt's outcome was pending (only with `merging`): the
+    attempt is kept for the report only (module docstring, "A person's setting")."""
 
     def values(self) -> tuple[Any, ...]:
-        return (self.state, self.reason, self.head_key, self.facts_key, self.attempt, self.refusals)
+        return (self.state, self.reason, self.head_key, self.facts_key, self.attempt, self.refusals, self.restarted)
 
 
 @dataclass(frozen=True)
@@ -189,10 +220,17 @@ class Link:
         return self.wanted and self.blocker is None and self.task_open and not self.ended and not self.done
 
     @property
-    def attempt_open(self) -> bool:
-        """The hub ordered an attempt whose outcome it has not taken (`merging`) while the workgroup switch is on and
-        names the merge account the order carries (module docstring, "Open attempt"; `OPEN_ATTEMPT` in SQL)."""
-        return self.state is not None and self.state.state == MERGING and self.enabled and self.identity_id is not None
+    def outcome_pending(self) -> bool:
+        """The hub ordered an attempt whose outcome it has not taken (`merging`, which the schema keeps exactly with an
+        attempt): the link stays assigned so the device can report it (module docstring, "Outcome pending";
+        `OUTCOME_PENDING` in SQL)."""
+        return self.state is not None and self.state.state == MERGING
+
+    @property
+    def may_carry_out(self) -> bool:
+        """The assignment hands the pending attempt to the device as an order: only a candidate's, and never one a
+        person's setting restarted since (module docstring, "Carried out")."""
+        return self.candidate and self.outcome_pending and not cast(State, self.state).restarted
 
 
 _LINKS = (
@@ -202,7 +240,7 @@ _LINKS = (
     " COALESCE(r.enabled, false), r.identity_id,"
     " EXISTS (SELECT 1 FROM hub.credential c JOIN hub.github_enablement e ON e.identity_id = c.id AND e.wg_id = l.wg_id"
     " WHERE c.id = r.identity_id AND c.kind = 'github' AND c.owner_kind = 'org' AND c.owner_id = t.org_id),"
-    " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at"
+    " a.state, a.reason, a.head_key, a.facts_key, a.attempt, a.refusals, a.updated_at, a.restarted"
     " FROM hub.pr_link l JOIN hub.task t ON t.id = l.task_id"
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " LEFT JOIN hub.pr_link_auto_merge s ON s.wg_id = l.wg_id AND s.epoch = l.epoch AND s.tag = l.tag"
@@ -210,12 +248,11 @@ _LINKS = (
     " LEFT JOIN hub.auto_merge_state a ON a.wg_id = l.wg_id AND a.epoch = l.epoch AND a.tag = l.tag"
     " WHERE (l.wg_id, l.epoch, l.tag) IN (SELECT * FROM unnest(%(wgs)s::uuid[], %(epochs)s::int[], %(tags)s::text[]))"
 )
-OPEN_ATTEMPT = (
-    "EXISTS (SELECT 1 FROM hub.auto_merge_state a JOIN hub.auto_merge_release r ON r.wg_id = a.wg_id"
-    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag AND a.state = 'merging'"
-    " AND r.enabled AND r.identity_id IS NOT NULL)"
+OUTCOME_PENDING = (
+    "EXISTS (SELECT 1 FROM hub.auto_merge_state a"
+    " WHERE a.wg_id = {link}.wg_id AND a.epoch = {link}.epoch AND a.tag = {link}.tag AND a.state = 'merging')"
 )
-"""`Link.attempt_open` of the `hub.pr_link` row aliased `{link}`, for the watch's assignment and report
+"""`Link.outcome_pending` of the `hub.pr_link` row aliased `{link}`, for the watch's assignment and report
 (`agent_hub.contexts.watch`): a plain read without a lock."""
 
 
@@ -239,7 +276,7 @@ def conditions_json(conditions: Conditions) -> dict[str, Any]:
 
 def _link(row: tuple[Any, ...]) -> Link:
     (wg_id, epoch, tag, task_id, org_id, task_open, ended, setting, stored, mode_on, enabled, identity_id, account,
-     state, reason, head_key, facts_key, attempt, refusals, updated_at) = row  # fmt: skip
+     state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted) = row  # fmt: skip
     return Link(
         wg_id=cast(UUID, wg_id),
         epoch=cast(int, epoch),
@@ -254,7 +291,9 @@ def _link(row: tuple[Any, ...]) -> Link:
         enabled=bool(enabled),
         identity_id=cast(UUID | None, identity_id),
         account=bool(account),
-        state=None if state is None else State(state, reason, head_key, facts_key, attempt, refusals, updated_at),
+        state=None
+        if state is None
+        else State(state, reason, head_key, facts_key, attempt, refusals, updated_at, bool(restarted)),
     )
 
 
@@ -288,10 +327,10 @@ def view(link: Link) -> dict[str, Any]:
         "reason": None if state is None else state.reason,
     }
     # nothing wants it any more, or its pull request ended without the hub's merge (a person merged or closed it,
-    # `ended`): no old state, only the hub's merge stays shown - and an open attempt (`merging`) until its outcome is
-    # taken (the link stays assigned with it, also once its task closed or its pull request ended)
+    # `ended`): no old state, only the hub's merge stays shown - and a pending outcome (`merging`) until it is taken
+    # (the link stays assigned for it, whatever changed since the order)
     gone = not (link.wanted and link.task_open) or link.ended
-    if link.attempt_open:
+    if link.outcome_pending:
         pass  # the stored `merging`
     elif gone and (state is None or state.state != MERGED):
         shown = {"state": None, "reason": None}
@@ -316,24 +355,45 @@ def views(connection: Connection, wg_id: UUID | str, keys: Iterable[tuple[int, s
 
 
 def assignment(link: Link) -> dict[str, Any] | None:
-    """The `auto_merge` of an assignment item, None for a link that is no candidate and has no open attempt (module
-    docstring)."""
-    if not (link.candidate or link.attempt_open):
+    """The `auto_merge` of an assignment item, None for a link that is no candidate and whose outcome is not pending;
+    the attempt only for a candidate no person's setting restarted since (`may_carry_out`), else the pending attempt's
+    ID only (`pending_attempt`), the
+    merge account only while the workgroup holds nothing (module docstring, "Carried out")."""
+    if not (link.candidate or link.outcome_pending):
         return None
-    state = link.state
-    return {
-        "identity_id": str(link.identity_id),
+    found: dict[str, Any] = {
+        "identity_id": str(link.identity_id) if link.blocker is None else None,
         "protected_paths": list(PROTECTED_PATHS),
         "release_bases": list(RELEASE_BASES),
         "checks": list(link.conditions.checks),
-        "attempt": _order(state) if state is not None and state.state == MERGING else None,
+        "attempt": _order(cast(State, link.state)) if link.may_carry_out else None,
     }
+    if link.outcome_pending and not link.may_carry_out:
+        found["pending_attempt"] = {"id": str(cast(State, link.state).attempt)}
+    return found
 
 
 def assignments(connection: Connection, keys: Iterable[Key]) -> dict[Key, dict[str, Any]]:
-    """The `auto_merge` of the candidates among `keys` (`GET /v1/device/pr-watch`)."""
+    """The `auto_merge` of the candidates among `keys` and of the links whose outcome is pending
+    (`GET /v1/device/pr-watch`)."""
     found = {key: assignment(link) for key, link in links(connection, keys).items()}
     return {key: value for key, value in found.items() if value is not None}
+
+
+_AWAITED = "SELECT attempt FROM hub.auto_merge_state WHERE attempt = ANY(%s::uuid[])"
+"""The attempts among the IDs some link still awaits the outcome of: the schema keeps `attempt` exactly with
+`merging` (`auto_merge_state_attempt`)."""
+
+
+def settled(connection: Connection, ids: Iterable[UUID]) -> list[str]:
+    """`POST /v1/device/auto-merge-attempts`: of the attempt IDs a device holds unreported rows of, in the order asked,
+    those the hub no longer awaits (module docstring, "Settled") - no link is `merging` with the attempt: the hub took
+    its outcome, or the link waits for it no more (its rows went with the link). An attempt ID is never ordered again
+    once its link left `merging` with it, so the answer is final. A plain read without a lock; the device learns only
+    whether an ID it names is still awaited."""
+    asked = list(dict.fromkeys(ids))
+    awaited = {row[0] for row in connection.execute(_AWAITED, (asked,)).fetchall()}
+    return [str(ident) for ident in asked if ident not in awaited]
 
 
 # ---------------------------------------------------------------------------------------------- the decision
@@ -379,7 +439,7 @@ class Decision:
 
 def _locked(connection: Connection, key: Key) -> State | None:
     row = connection.execute(
-        "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at FROM hub.auto_merge_state"
+        "SELECT state, reason, head_key, facts_key, attempt, refusals, updated_at, restarted FROM hub.auto_merge_state"
         " WHERE wg_id = %s AND epoch = %s AND tag = %s FOR UPDATE",
         key,
     ).fetchone()
@@ -388,14 +448,22 @@ def _locked(connection: Connection, key: Key) -> State | None:
 
 def _outcome(decision: Decision, outcome: Outcome) -> bool:
     """Take the outcome of the open attempt (an outcome of another attempt changes nothing); True when the decision
-    ends here (`merged`, `stopped`)."""
+    ends here (`merged`, `stopped`). After a person's setting restarted the link (`restarted`), a refusal or an
+    outdated attempt is audited and then the link starts afresh as `set_link` starts it (`waiting`, no refusals, no
+    facts of an attempt): the person's setting applies to the same report's facts."""
     state = decision.state
     if state is None or state.attempt != outcome.id:
         return False
     if outcome.outcome == MERGED:
-        decision.state = replace(state, state=MERGED, reason=None, attempt=None)
+        decision.state = replace(state, state=MERGED, reason=None, attempt=None, restarted=False)
         decision.events.append((MERGED, outcome.id, None, None))
         return True
+    if state.restarted:
+        refused = outcome.outcome == "refused"
+        name, code = ("refused", outcome.code) if refused else ("outdated", None)
+        decision.events.append((name, outcome.id, name, code))
+        decision.state = State(WAITING, head_key=state.head_key)
+        return False
     if outcome.outcome == "refused":
         refusals = state.refusals + 1
         decision.events.append(("refused", outcome.id, "refused", outcome.code))
@@ -440,10 +508,10 @@ def _write(connection: Connection, key: Key, before: State | None, after: State 
         return
     connection.execute(
         "INSERT INTO hub.auto_merge_state (wg_id, epoch, tag, state, reason, head_key, facts_key, attempt, refusals,"
-        " updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag) DO UPDATE SET"
-        " state = EXCLUDED.state, reason = EXCLUDED.reason, head_key = EXCLUDED.head_key,"
+        " restarted, updated_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (wg_id, epoch, tag)"
+        " DO UPDATE SET state = EXCLUDED.state, reason = EXCLUDED.reason, head_key = EXCLUDED.head_key,"
         " facts_key = EXCLUDED.facts_key, attempt = EXCLUDED.attempt, refusals = EXCLUDED.refusals,"
-        " updated_at = EXCLUDED.updated_at",
+        " restarted = EXCLUDED.restarted, updated_at = EXCLUDED.updated_at",
         (*key, *after.values(), now),
     )
 
@@ -579,10 +647,11 @@ def set_release(
 
 
 def restarts(state: State | None) -> bool:
-    """A person's setting starts the link afresh (`set_link`): stopped, an open attempt, or a refusal of the current
-    head (refusals counted, or the facts of a refused attempt kept: a waiting link keeps `facts_key` only after a
-    refusal, `_outcome`); a merged link stays merged."""
-    if state is None or state.state == MERGED:
+    """A person's setting starts the link afresh (`set_link`): stopped, an open attempt (kept for the report only until
+    its outcome is taken, `restarted`), or a refusal of the current head (refusals counted, or the facts of a refused
+    attempt kept: a waiting link keeps `facts_key` only after a refusal, `_outcome`); a merged link stays merged, and
+    an attempt restarted already is restarted once."""
+    if state is None or state.state == MERGED or state.restarted:
         return False
     return state.state != WAITING or state.refusals > 0 or state.facts_key is not None
 
@@ -602,9 +671,12 @@ def set_link(
     """`PUT /v1/workgroups/{wg}/pr-links/{epoch}/{tag}/auto-merge` (a person with `wg:write`). The setting replaces the
     previous one; `conditions` replace the stored ones, None keeps them (the agent tool sends none without a condition
     option, the web always sends them, `{}` clears them). A person's setting starts the link afresh (`waiting`, no
-    attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals), when it waits for the
-    outcome of an attempt, or when it holds a refusal of the current head (`restarts`): the person decided again, and
-    the hub decides on the next facts. The same setting and conditions of a link that holds none of these change
+    attempt, no refusals, no facts of a refused attempt) when the hub stopped it (three refusals) or when it holds a
+    refusal of the current head (`restarts`): the person decided again, and the hub decides on the next facts. A link
+    that waits for the outcome of an attempt keeps that attempt for the report only (`restarted`, module docstring "A
+    person's setting"): the device may have merged it already, so it is never ordered again and its outcome is taken
+    when reported - `merged` ends auto-merge of the link, a refusal or an outdated attempt starts it afresh then. The
+    same setting and conditions of a link that holds none of these (or whose attempt was restarted already) change
     nothing. A `session` (an agent whose pairing belongs to a session, ADR-695 section 1) may only set `off` without
     conditions - anything else is `403 mode_needs_instruction`, as a session's working mode - and restarts nothing."""
     rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
@@ -637,7 +709,10 @@ def set_link(
             (*key, setting, Jsonb(wanted), user, now),
         )
     if restart:
-        _write(connection, key, state, State(WAITING, head_key=cast(State, state).head_key), now)
+        current = cast(State, state)
+        # an attempt whose outcome is pending stays, for the report only: the device may have merged it already
+        fresh = State(WAITING, head_key=current.head_key)
+        _write(connection, key, state, replace(current, restarted=True) if current.state == MERGING else fresh, now)
     link = links(connection, [key])[key]
     if not changed and not restart:
         unchanged()

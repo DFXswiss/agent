@@ -125,3 +125,21 @@ between them (ADR-082 Consequences): hub and web first, then the runners, then t
 new version, take the `aarch64` (or `py3-none-any`) wheel of `files.pythonhosted.org` for CPython 3.12, write its URL
 and sha256 into `versions.json` and keep `TOOL_WHEELS` in `install.sh` the complete set of the tool's third-party
 imports (checked by `tests/platform/images/test_provisioning.py`).
+
+## The cryptography library of the guest agent's boot key
+
+The guest's control process draws an X25519 boot key at each of its starts and opens items sealed to it (ADR-538
+section 3, step P3; 05-runner.md §5.1; key-model.md KM-37 states the exception). X25519 and HPKE are not in the
+standard library, so the golden gives that process - and nothing else - pyca `cryptography`:
+
+- `install.sh` unpacks the pinned wheels `cryptography`, `cffi` and `pycparser` (`GUEST_WHEELS`: the same pins of
+  `versions.json` the agent tool uses, each verified against its sha256 again) into `/opt/agent-guest/crypto`,
+  compiles the tree and makes it root's with no access for group or others (directories `0700`, files `0600`).
+  The control process runs as root (`agent-guest-control.service`); the API process (`platform`), the agent
+  tool (`agent-orch`) and every session account get no access, so none of them can import the library from there or
+  read it. `/opt/agent-orch/lib` keeps its own copy for the agent tool.
+- The build then makes a boot key as the control process does (`python3 -E -s` in `/opt/agent-guest`), checks that
+  the library it loaded is the one of `/opt/agent-guest/crypto` and that the key opens an item sealed to it, and
+  fails when `platform`, `agent-orch` or `nobody` can read or enter the directory.
+- A wheel moved to a new version in `versions.json` moves for both uses; keep `GUEST_WHEELS` the complete set of
+  `cryptography` with its dependencies (checked by `tests/platform/images/test_provisioning.py`).

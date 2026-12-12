@@ -25,6 +25,7 @@ default silently.
 | ``AGENT_GUEST_ORCH_GROUP`` | ``agent-orch`` | group of the orchestrator socket |
 | ``AGENT_GUEST_ORCH_MCP_SOCKET`` | ``/run/agent-orch/mcp.sock`` | absolute path of the tool's MCP server |
 | ``AGENT_GUEST_RECONCILE_SECONDS`` | ``300`` | 5-86400 (``control_routes/capture.py``) |
+| ``AGENT_GUEST_CRYPTO_LIB`` | ``/opt/agent-guest/crypto`` | absolute path of the pinned wheels (``bootkey.py``) |
 
 ``AGENT_GUEST_RECONCILE_SECONDS`` is the interval of the workspace scanner's reconciliation walk of a running session
 (05-runner.md section 6.4): a change the session neither reported (PostToolUse, file hint) nor made through a platform
@@ -71,6 +72,7 @@ DEFAULTS: dict[str, str] = {
     "ORCH_GROUP": "agent-orch",
     "ORCH_MCP_SOCKET": "/run/agent-orch/mcp.sock",
     "RECONCILE_SECONDS": "300",
+    "CRYPTO_LIB": "/opt/agent-guest/crypto",
 }
 GROUPS = ("CONTROL_GROUP", "API_GROUP", "ORCH_GROUP")
 PATHS = frozenset(DEFAULTS) - {*GROUPS, "API_PORT", "FAULT_HOOKS", "PEER_TABLE", "TOOLS_SECONDS", "RECONCILE_SECONDS"}
@@ -111,6 +113,7 @@ class GuestConfig:
     orch_group: str = DEFAULTS["ORCH_GROUP"]
     orch_mcp_socket: str = DEFAULTS["ORCH_MCP_SOCKET"]
     reconcile_seconds: int = int(DEFAULTS["RECONCILE_SECONDS"])
+    crypto_lib: str = DEFAULTS["CRYPTO_LIB"]
 
     @property
     def api_host(self) -> str:
@@ -163,4 +166,5 @@ def load_config(environ: Mapping[str, str] | None = None) -> GuestConfig:
         orch_group=values["ORCH_GROUP"],
         orch_mcp_socket=values["ORCH_MCP_SOCKET"],
         reconcile_seconds=int(reconcile),
+        crypto_lib=values["CRYPTO_LIB"],
     )

@@ -34,6 +34,30 @@ async function person(page: Page, origin: string, name: string): Promise<Person>
   return { page, name, org };
 }
 
+/**
+ * In the icon rail (900 px, between `md` and `lg`, 06-web.md section 12.1) the unread badge sits on the top-right
+ * corner of Community's icon and covers nothing else of it; the link's name stays "Community" and the count is its
+ * description. The width is restored afterwards.
+ */
+async function badgeOnTheRailIcon(page: Page): Promise<void> {
+  const size = page.viewportSize()!;
+  await page.setViewportSize({ width: 900, height: size.height });
+  const link = page.getByTestId('shell.nav.community');
+  await expect(link).toHaveAccessibleName('Community');
+  await expect(link).toHaveAccessibleDescription(/^[1-9]\d* new$/);
+  const icon = (await link.getByTestId('shell.icon.community').boundingBox())!;
+  const badge = (await page.getByTestId('shell.nav.community.badge').boundingBox())!;
+  // it overlaps the icon …
+  expect(badge.x).toBeLessThan(icon.x + icon.width);
+  expect(badge.y + badge.height).toBeGreaterThan(icon.y);
+  // … only in its top-right quarter: right of the icon's centre, above its centre, and it stays inside the rail
+  expect(badge.x).toBeGreaterThanOrEqual(icon.x + icon.width / 2);
+  expect(badge.y + badge.height).toBeLessThanOrEqual(icon.y + icon.height / 2 + 1);
+  const rail = (await page.getByTestId('shell.nav').boundingBox())!;
+  expect(badge.x + badge.width).toBeLessThanOrEqual(rail.x + rail.width);
+  await page.setViewportSize(size);
+}
+
 /** A second browser with the device profile of the project (desktop or phone). */
 async function browserPage(
   newContext: (options?: BrowserContextOptions) => Promise<import('@playwright/test').BrowserContext>,
@@ -83,6 +107,7 @@ test('users of different orgs chat live, with the notice before the first post a
     await bob.page.getByTestId('shell.more.close').click();
   } else {
     await expect(bob.page.getByTestId('shell.nav.community.badge')).toHaveText(/^([1-9]\d?|99\+)$/);
+    await badgeOnTheRailIcon(bob.page);
   }
   await openCommunity(bob.page);
   await expect(messageWith(bob.page, `Unread ${id}`)).toBeVisible();

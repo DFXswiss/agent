@@ -1,5 +1,6 @@
 // A page that keeps its own look (06-web.md sections 2.4a and 12.3a; ADR-906 section 10, WM-04): the public landing
-// page in the look of dfx.swiss (KONZEPT E-42) and the dark page of a task's text protocol (KONZEPT E-43). Such a
+// page in the look of dfx.swiss (KONZEPT E-42) and the dark page of a task's text protocol while it is in full screen
+// (KONZEPT E-43; in the page frame it is only a dark box and the frame keeps the theme, pull request #1014). Such a
 // page takes no part in the theme, and that holds for the whole document while it is shown: no `data-theme` on the
 // root, so the canvas behind the page, the scheme of the root's scroll bar and the browser's `theme-color` are those
 // of before the theme, whatever the person chose and whatever the device asks for.

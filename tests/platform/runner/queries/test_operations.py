@@ -3,8 +3,10 @@ through the real operation pipeline of RUN-07 (`Pipeline.wait_answer`)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -180,7 +182,7 @@ def test_a_guest_without_adr_631_reads_device_short_as_upstream_error(rig: Rig) 
             answer = {"operation_id": op_id, "status": "failed", "error": error}
             await op_records.update(conn, op_id, answer=answer)
         found: list[object] = []
-        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631"]), ("0.7.0", [])):
+        for version, changes in (("0.33.0", []), ("0.33.0", ["ADR-631", "HOST-BRIDGE"]), ("0.7.0", [])):
             async with k.env.pool.connection() as conn:
                 await conn.execute(
                     "UPDATE runner.golden SET guest_version = %s, guest_changes = %s", (version, changes)
@@ -226,3 +228,55 @@ def test_get_operation_without_a_pipeline_is_unavailable(rig: Rig, monkeypatch: 
         }
 
     run(rig, body)
+
+
+def test_a_guest_without_the_host_bridge_reads_host_offline_as_upstream_error(rig: Rig) -> None:
+    """ADR-904 stage S4a (`subagents.guest_features.HOSTS`): a guest without the change knows no `host_offline`; it
+    reads `upstream_error` with the same message, a guest with the change the code itself."""
+
+    async def body(k: RKit) -> None:
+        sid = await k.session(1)
+        op_id = await _received(k, sid, "host.exec", error_code="host_offline")
+        error = {"code": "host_offline", "message": "The owner's laptop bridge is not connected (last seen never)."}
+        async with k.env.pool.connection() as conn:
+            answer = {"operation_id": op_id, "status": "failed", "error": error}
+            await op_records.update(conn, op_id, answer=answer)
+        found: list[object] = []
+        for changes in (["ADR-631"], ["ADR-631", "HOST-BRIDGE"]):
+            async with k.env.pool.connection() as conn:
+                await conn.execute("UPDATE runner.golden SET guest_version = '0.70.0', guest_changes = %s", (changes,))
+            found.append((await k.ok(sid, "get_operation", {"operation_id": op_id}))["error"])
+            found.append((await k.ok(sid, "list_operations"))["operations"][0]["error_code"])
+        older = {**error, "code": "upstream_error"}
+        assert found == [older, "upstream_error", error, "host_offline"]
+
+    run(rig, body)
+
+
+def test_the_older_forms_of_host_offline() -> None:
+    """`without_host_codes` and `code_for` name `host_offline` `upstream_error` and leave the rest."""
+    failed = {"operation_id": "x", "status": "failed", "error": {"code": "host_offline", "message": "m"}}
+    assert guest_features.without_host_codes(failed) == {**failed, "error": {"code": "upstream_error", "message": "m"}}
+    assert guest_features.without_host_codes({"status": "pending"}) == {"status": "pending"}
+    assert guest_features.host_code(None) is None
+    assert [
+        guest_features.code_for("host_offline", forks=True, moves=True, hosts=hosts) for hosts in (True, False)
+    ] == ["host_offline", "upstream_error"]
+
+
+def test_an_answer_takes_every_older_form_its_guest_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`answer_for` applies each older form exactly when the guest lacks its gate: a guest with every gate gets the
+    answer as it is, one without any gets every older form (here: `host_offline` as `upstream_error`)."""
+    failed = {"operation_id": "x", "status": "failed", "error": {"code": "host_offline", "message": "m"}}
+
+    def guest(current: bool) -> Any:
+        async def current_guest(db_or_conn: Any, vm_id: str | None, version: Any = None) -> bool:
+            return current
+
+        return current_guest
+
+    monkeypatch.setattr(guest_features, "current_guest", guest(True))
+    assert asyncio.run(guest_features.answer_for(None, "vm", failed)) == failed
+    monkeypatch.setattr(guest_features, "current_guest", guest(False))
+    older = asyncio.run(guest_features.answer_for(None, "vm", failed))
+    assert older == {**failed, "error": {"code": "upstream_error", "message": "m"}}
