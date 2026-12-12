@@ -1,8 +1,8 @@
 // The chart "net free over time" with its preview (ADR-091 section 3d, `FreeChart`): the course and, while the switch
 // "Preview" is on, its continuation on the same time axis (`ChartPreview`: dashed steps on a light background with
 // the caption "Preview · without further use", the line "now" in the middle of the axis – as much of the range before
-// it as of the preview after it, `centred` –, a dot where a line reaches 100 %; tooltip, legend and data table mark
-// the foreseen values) and below the chart the milestones of every line over the next 7 days.
+// it as of the preview after it, `centred` –, a dot where a line reaches 100 %; tooltip and data table mark the
+// foreseen values) and below the chart the milestones of every line over the next 7 days.
 //
 // The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
 // 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date
@@ -11,6 +11,7 @@
 // `milestones` of each line, `core/subscriptions/summary.ts`). A line without a figure has none. Each line is a small
 // table named by the line, with the colour and the dashes of its line in the chart. The tables are closed behind the
 // line "When free again – without further use" (a `Disclosure`, owner 2026-12-11, ADR-796 section 8).
+import type { ReactNode } from 'react';
 import { logTime } from '../../core/calm/time';
 import { localTimeZone } from '../../core/i18n';
 import type { ChartData } from '../../core/monitoring/series';
@@ -18,6 +19,7 @@ import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Disclosure } from '../calm/Disclosure';
 import { Chart } from '../charts/Chart';
 import { seriesColor, useChartColors } from '../charts/colors';
+import type { ChartAxis } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
 import { useTexts } from './texts';
 
@@ -31,6 +33,8 @@ export function ChartWithPreview({
   ahead,
   marks,
   now,
+  info,
+  axis,
 }: {
   readonly title: string;
   readonly data: ChartData;
@@ -42,6 +46,10 @@ export function ChartWithPreview({
   readonly marks: Preview | null;
   /** The page's clock (`PreviewMilestones`). */
   readonly now: number;
+  /** The (i) of the chart beside its title. */
+  readonly info: ReactNode;
+  /** The time axis the chart below shares while the switch is off (`useCourse`); with the preview, its `span`. */
+  readonly axis?: ChartAxis | undefined;
 }) {
   const { t, locale, percent } = useTexts();
   const units = useUnits();
@@ -50,6 +58,7 @@ export function ChartWithPreview({
       <Chart
         id="subscriptions-free"
         title={title}
+        info={info}
         data={data}
         labels={labels}
         format={percent}
@@ -57,6 +66,7 @@ export function ChartWithPreview({
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}
         yMax={TOP}
+        axis={ahead === null ? axis : undefined}
         preview={
           ahead === null
             ? undefined

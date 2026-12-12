@@ -45,7 +45,9 @@ from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.sessions import rows as session_rows
 from agent_hub.stream.service import StreamService
+from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
+from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader as task_reader
 from agent_hub.workflows import conditions as transition_conditions
 
@@ -100,7 +102,11 @@ def create_app(
     # imports their modules on the event loop (a broken registration stops the start instead of failing a request)
     task_fields.configure()
     task_reader.configure()
+    task_query.configure()
     transition_conditions.configure()
+    # the list of zone names is read from the zone database once (a walk of its directory): here, so that the
+    # first request that names `tz` does not read it on the event loop
+    task_days.zone_names()
     # a task row carries the fields of work management only while this hub serves the feature (ADR-906 section 11)
     session_rows.bind(config.features)
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)

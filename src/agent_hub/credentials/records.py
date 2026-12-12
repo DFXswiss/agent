@@ -255,6 +255,11 @@ def _new_primary(connection: Connection, owner: Owner, kind: str) -> bool:
     return kind in (GITHUB, MAILBOX) and owner.kind == USER and not _has_primary(connection, owner.id, kind)
 
 
+def _is_primary(connection: Connection, record_id: UUID) -> bool:
+    row = connection.execute("SELECT is_primary FROM hub.credential WHERE id = %s", (record_id,)).fetchone()
+    return bool(row is not None and row[0])
+
+
 def _insert(
     connection: Connection,
     *,
@@ -600,6 +605,7 @@ def put_identity(
     kind: str = GITHUB,
     wg: UUID | None = None,
     app: GithubApp | None = None,
+    login: bool = True,
 ) -> Change:
     """Store a version of the owner's record `record_id` of `kind` (module docstring): the checks of `put_record`, with
     the record addressed by its ID (a record of another owner or kind under the ID is `409 id_conflict`). A user's
@@ -608,7 +614,10 @@ def put_identity(
     `request_invalid` for a user's record and required for a company record). `wg`: the workgroup of a
     `personal_rules` record, named in the audit. `app`: the GitHub App a `github` record holds (ADR-681; the caller
     checked who may store it), stored with the version and named in the audit; a version without it removes the App
-    of the record. A repeat of the stored bytes with another App is `request_invalid` (pointer `/app`)."""
+    of the record. A repeat of the stored bytes with another App is `request_invalid` (pointer `/app`). `login` False
+    (a `mailbox` with the provider's own sign-in, ADR-904 stage S2c): a new record never becomes primary - the mailbox
+    of the automatic login signs in with a password -, and the primary record is never stored so (`request_invalid`,
+    pointer `/login`)."""
     lock_owner(connection, owner.id, owner.kind)
     if (key is not None) != (owner.kind == ORG):
         raise HubError("request_invalid", detail={"pointers": ["/key"]})
@@ -635,9 +644,11 @@ def put_identity(
     if key is not None:
         recipients = _new_org_epoch(connection, owner.id, key, author=author, now=now, root_key=root_key)
     if row is None:
-        primary = _new_primary(connection, owner, kind)
+        primary = login and _new_primary(connection, owner, kind)
         _insert(connection, owner=owner, kind=kind, header=header, content=content, now=now, primary=primary)
     else:
+        if not login and _is_primary(connection, record_id):
+            raise HubError("request_invalid", detail={"pointers": ["/login"]})
         _update(connection, record_id, header, content, now)
     if kind == GITHUB:
         _store_app(connection, record_id, app, author=author, now=now)

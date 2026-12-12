@@ -110,6 +110,18 @@
       "device_pull": false
     },
     {
+      "kind": "filter.profile",
+      "body": "events/filter.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "workflow.profile",
       "body": "events/workflow.profile.json",
       "scopes": [

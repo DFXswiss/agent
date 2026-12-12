@@ -642,6 +642,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.fields",
                         "label.profile",
                         "view.profile",
+                        "filter.profile",
                         "workflow.profile",
                         "resolution.profile",
                         "whiteboard.entry",
@@ -917,7 +918,12 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "count": [{"type": "integer", "minimum": 0, "maximum": 20}],
             "waited_seconds": [{"type": "integer", "minimum": 0, "maximum": 330}],
             "timed_out": [{"type": "boolean"}],
-            "result": [{"type": "string", "enum": ["ok", "not_found", "upstream_error", "timeout"]}],
+            "result": [
+                {
+                    "type": "string",
+                    "enum": ["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"],
+                }
+            ],
         },
         "required": ["operation_id", "owner_id", "folder", "count", "waited_seconds", "timed_out", "result"],
     },
@@ -2721,6 +2727,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "topic.fields",
                         "label.profile",
                         "view.profile",
+                        "filter.profile",
                         "workflow.profile",
                         "resolution.profile",
                         "whiteboard.entry",
@@ -3150,6 +3157,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "confirm": [{"type": "boolean"}],
         },
         "required": ["sessions", "confirm"],
+    },
+    "mailbox.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+        },
+        "required": ["operation_id"],
     },
     "vault.use": {
         "properties": {

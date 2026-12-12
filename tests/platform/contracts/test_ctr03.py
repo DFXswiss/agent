@@ -228,6 +228,7 @@ def test_event_kinds_table(contracts: Contracts) -> None:
             "topic.fields",
             "label.profile",
             "view.profile",
+            "filter.profile",
             "task.fields",
             # the names of workflows and resolutions (ADR-906 section 1): read by members, never pulled by a device
             "workflow.profile",

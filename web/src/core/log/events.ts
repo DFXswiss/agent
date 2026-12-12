@@ -119,6 +119,8 @@ export const KIND_RULES: readonly KindRule[] = [
   rule('topic.fields', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   rule('label.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   rule('view.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
+  // a saved filter: the text of a query under a name (ADR-906 section 6)
+  rule('filter.profile', 'org', [USER], ORG_MEMBER, { wg: 'empty', task: 'empty', ref: 'set' }),
   // the names of a workflow with its statuses and transitions and of a resolution, an admin's configuration
   // (ADR-906 section 1)
   rule('workflow.profile', 'org', [USER], ORG_ADMIN, { wg: 'empty', task: 'empty', ref: 'set' }),

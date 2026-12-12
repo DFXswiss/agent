@@ -129,6 +129,19 @@
       }
     },
     {
+      "kind": "filter.profile",
+      "scope": "org",
+      "authors": [
+        "user"
+      ],
+      "right": "org_member",
+      "header": {
+        "wg": "empty",
+        "task": "empty",
+        "ref": "set"
+      }
+    },
+    {
       "kind": "workflow.profile",
       "scope": "org",
       "authors": [

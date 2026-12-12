@@ -108,6 +108,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'loki.claim',
   'loki.read',
   'mail.read',
+  'mailbox.use',
   'model.provider_outside_allowlist',
   'notification.push_subscribe',
   'notification.push_unsubscribe',

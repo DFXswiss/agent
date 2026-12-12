@@ -747,6 +747,7 @@
         "topic.fields",
         "label.profile",
         "view.profile",
+        "filter.profile",
         "workflow.profile",
         "resolution.profile",
         "whiteboard.entry",
@@ -1183,7 +1184,7 @@
             },
             "quota": {
               "type": "object",
-              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the live objects of work management (ADR-906 section 1): the live workflows (50) and stored workflows (200) and the live resolutions (20) and stored resolutions (100) of an organization (scope org), the live statuses (30) and live transitions (200) of a workflow (scope workflow, with `pointers` naming the list)",
+              "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the live objects of work management (ADR-906 section 1): the live workflows (50) and stored workflows (200) and the live resolutions (20) and stored resolutions (100) of an organization (scope org), the live statuses (30) and live transitions (200) of a workflow (scope workflow, with `pointers` naming the list); or the time of one statement of a read that carries a query, in milliseconds (scope query, ADR-906 section 6: the statement was stopped at the limit, used equals limit)",
               "properties": {
                 "scope": {
                   "type": "string",
@@ -1191,7 +1192,8 @@
                     "object",
                     "org",
                     "task",
-                    "workflow"
+                    "workflow",
+                    "query"
                   ]
                 },
                 "limit": {
@@ -1471,6 +1473,7 @@
             "topic.fields",
             "label.profile",
             "view.profile",
+            "filter.profile",
             "workflow.profile",
             "resolution.profile",
             "whiteboard.entry",

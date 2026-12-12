@@ -64,7 +64,9 @@ sub-page of its own; nothing is removed; function and content do not change. The
 request for more. For a change of the web client each of these is a defect:
 
 - A landing page is higher than the limit at either size: 1385 px at 1470 × 923, 2532 px at 390 × 844, measured right
-  after the page is ready with nothing expanded (C2).
+  after the page is ready with nothing expanded (C2). Exception by the owner's decision of 2026-12-11: "My
+  subscriptions" (`/subscriptions`) may be higher, its two charts stand one below the other in the full width (ADR-796
+  section 8 point 6, `C2_ACCEPTED` of `web/e2e/volume/calm.ts`); that is no defect.
 - A list on a landing page shows more than 10 items, or shows 10 of more without the link "Show all {n}" (C3), or a
   landing page does not open with its summary of at most six figures (C14).
 - A full list is not on a sub-page of its own: it has no route below its landing page, no back link, no search or

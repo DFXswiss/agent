@@ -22,7 +22,11 @@ device, no client (KONZEPT E-50, E-71) - the hub reads the file at its start and
   A route declares its feature (`HubRouter`, `feature=`); the app is built without the routes of a feature that is
   off (`agent_hub.http.routing.served_routes`, `agent_hub.app.create_app`), so such a route does not exist for anybody
   and its path is answered like any unknown one (`404 not_found` for every method and whatever the query, or by a
-  later route that matches it). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), a sealed
+  later route that matches it). A route that stays also declares which of its query parameters belong to a feature
+  (`query_features`): while the feature is off they are no parameters of the route, and the pipeline refuses them
+  like any unknown one before the route runs (`agent_hub.http.routing.off_parameters`,
+  `agent_hub.http.pipeline.check_query`). A task field declares its feature (`agent_hub.tasks.fields.TaskField`), a
+  sealed
   event kind is listed with its feature in `KIND_FEATURES`, and any other
   code asks `context.config.features.enabled(<feature>)`. `GET /v1/config` publishes the switches (`features`): the
   web client and the agent tool read them there and hold none of their own (the tool with its signed request, inside
@@ -47,7 +51,7 @@ WORK_MANAGEMENT = "work_management"
 FEATURES = (WORK_MANAGEMENT,)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType(
-    {"workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}
+    {"filter.profile": WORK_MANAGEMENT, "workflow.profile": WORK_MANAGEMENT, "resolution.profile": WORK_MANAGEMENT}
 )
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in
 the hub's environment the hub takes no new event of the kind and no read names it (`Switches.off_kinds`,
