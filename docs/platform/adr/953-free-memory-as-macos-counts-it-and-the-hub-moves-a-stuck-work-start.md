@@ -4,7 +4,9 @@ Status: Accepted (2026-12-11, the owner's finding of the same day); amends [ADR-
 section 3 (the host's measured use), [ADR-819](819-one-load-score-per-device.md) section 2 (the RAM use of the load
 score on macOS), [ADR-760](760-one-presentation-of-a-device.md) (the RAM a device uses) and
 [ADR-631](631-a-task-moves-off-a-device-short-of-room.md) sections 4 and 9 (a move of a task whose work VM start is
-stuck no longer needs the gate `AGENT_HUB_CAPACITY_MOVE`, decision 4)
+stuck no longer needs the gate `AGENT_HUB_CAPACITY_MOVE`, decision 4), and, by decision 4,
+[ADR-910](910-a-strained-device-takes-no-new-session-while-another-has-room.md) and
+[ADR-087](087-device-failure.md) where they say only ADR-631 moves a running task and only with the gate on
 
 - [KONZEPT](../KONZEPT.md): [E-71](../KONZEPT.md#e-71), [E-76](../KONZEPT.md#e-76), [E-62](../KONZEPT.md#e-62), [E-58](../KONZEPT.md#e-58)
 - Deviates from DESIGN.md: no
@@ -152,11 +154,17 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    page as every move does (`task.moved`, the move note of ADR-631 section 9).
 7. **Limit: the hub sees a request only while it waits in the reported queue.** The rule judges the request in every
    round from 600 s until the runner's time-out at 900 s, when it leaves the queue (`timeout`, `retry_after` 961 s =
-   `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`); it enters again only with the session's next request for that work VM:
-   about 1861 s after the first when the session waits exactly the `retry_after`, and up to about 2761 s while its
-   kept place lasts (`WorkVms._kept_seconds`, 2 x 900 + 61 = 1861 s from the time-out). When the rule judged
-   `no_room`, `held` or `moved_lately` between 600 s and 900 s and nothing changed before 900 s, its next look is
-   therefore after about 31 minutes at the earliest and up to about 46 minutes, also when room appeared meanwhile. **Open owner decision**: whether the
+   `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`); it enters again, with its first age, only with the session's next request
+   for its kept place: about 1861 s after the first when the session waits exactly the `retry_after`, and up to about
+   2761 s while the kept place lasts (`WorkVms._kept_seconds`, 2 x 900 + 61 = 1861 s from the time-out). Two cases of
+   an implicit start (a tool call without a VM, `WorkVms._implicit`) differ: one whose time-out a waiting call saw is
+   begun again by the session's next call at once, without the `retry_after`, so it can come back right after 900 s;
+   one whose time-out no call waited for answers the failure to the next call and keeps the place another 1861 s from
+   that answer (`WorkVms._renew_place`), so it can come back up to about 4622 s (about 77 minutes) after the first.
+   When the rule judged `no_room`, `held` or `moved_lately` between 600 s and 900 s and nothing changed before 900 s,
+   its next look is therefore after about 31 minutes when the session waits the `retry_after`, right after the
+   time-out at the earliest and up to about 77 minutes at the latest, also when room appeared meanwhile. **Open owner
+   decision**: whether the
    hub looks a second time while the request is out of the queue (for example from the task's newest `timeout`, which
    the device does not report today); this ADR does not decide it.
 

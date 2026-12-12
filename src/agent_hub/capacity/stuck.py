@@ -31,12 +31,17 @@ reason) and nothing more is asked of it (E-71: the hub decides, the device repor
 
 Limit (ADR-953 decision 4 item 7): the hub sees a request only while it waits in the reported queue - it judges it in
 every round from `STUCK_QUEUE_SECONDS` until the runner's time-out (`QUEUE_TIMEOUT_SECONDS`), when the request leaves
-the queue and enters again only with the session's next request: about 1861 s after the first when the session waits
-exactly the `retry_after` (961 s, `agent_runner.workvm.manager.ASK_AGAIN_S` above the time-out), and up to about 2761 s
-while its kept place lasts (`WorkVms._kept_seconds`, 1861 s from the time-out). A `no_room`, `held` or `moved_lately`
-between 600 s and 900 s with nothing changed before 900 s means the next look comes after about 31 minutes at the
-earliest and up to about 46 minutes, also when room appeared meanwhile. A second look while the request is out of the
-queue is an open owner decision.
+the queue and enters again, with its first age, only with the session's next request for its kept place
+(`agent_runner.workvm.manager`): about 1861 s after the first when the session waits exactly the `retry_after` (961 s,
+`ASK_AGAIN_S` above the time-out), and up to about 2761 s while the kept place lasts (`WorkVms._kept_seconds`, 1861 s
+from the time-out). Two cases of an implicit start (a tool call without a VM) differ: one whose time-out a waiting
+call saw is begun again by the session's next call at once, without the `retry_after` (`WorkVms._implicit`), so it can
+come back right after 900 s; one whose time-out no call waited for answers the failure to the next call and keeps the
+place another 1861 s from that answer (`WorkVms._renew_place`), so it can come back up to about 4622 s (about 77
+minutes) after the first. A `no_room`, `held` or `moved_lately` between 600 s and 900 s with nothing changed before
+900 s therefore means the next look comes after about 31 minutes when the session waits the `retry_after`, right after
+the time-out at the earliest, and up to about 77 minutes at the latest, also when room appeared meanwhile. A second
+look while the request is out of the queue is an open owner decision.
 
 The end of a released session moves the task as every move of ADR-631 does (`prompts.carry_over`: the next session on
 the target, `task.moved`, the cooldown); a work VM stays on its session's device, so the session moves.
