@@ -3,7 +3,30 @@
   "until": "2026-12-12T10:00:00.000Z",
   "minute": 0,
   "total": 10,
-  "hours": [{ "start": "2026-12-12T09:00:00.000Z", "tokens": 10 }],
-  "people": [{ "user_id": "01a20000-0000-7000-8000-000000000001", "total": 10, "tokens": [10] }],
-  "categories": [{ "category": "workspace", "total": 10, "tokens": [10] }]
+  "hours": [
+    {
+      "start": "2026-12-12T09:00:00.000Z",
+      "tokens": 10
+    }
+  ],
+  "people": [
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000001",
+      "total": 10,
+      "tokens": [
+        10
+      ]
+    }
+  ],
+  "categories": [
+    {
+      "category": "workspace",
+      "total": 10,
+      "tokens": [
+        10
+      ]
+    }
+  ],
+  "people_rest": null,
+  "categories_rest": null
 }

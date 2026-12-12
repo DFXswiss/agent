@@ -23,7 +23,9 @@ reads as off: the switch is the hub's (ADR-906 section 11), no client holds one 
 
 - New `api/org-usage-hours.request.json` (`since`, `until`, `minute`: the span and hours of
   `subscriptions-usage-hours`) and `api/org-usage-hours.response.json` (`since`, `until`, `minute`, `total`,
-  `hours: [{start, tokens}]`, `people: [{user_id, total, tokens[]}]`, `categories: [{category, total, tokens[]}]`).
+  `hours: [{start, tokens}]`, `people: [{user_id, total, tokens[]}]`, `categories: [{category, total, tokens[]}]`,
+  `people_rest`, `categories_rest`: null, or for a split with more than four lines the hub's sum of the lines after
+  its first three, `{count, total, tokens[]}`, so a bar has at most four parts, one per series colour of the web theme).
 - Errors are existing codes: `400 request_invalid` with the pointer of the parameter, `404 not_found` for a caller who
   is no active member, an unknown or a malformed organization.
 
@@ -31,8 +33,8 @@ reads as off: the switch is the hub's (ADR-906 section 11), no client holds one 
 
 - `org-usage-hours.request`: valid `day`, `half-hour-zone`; invalid `missing-since`, `minute-not-a-slot`,
   `extra-field`.
-- `org-usage-hours.response`: valid `basic`, `empty`; invalid `person-with-name`, `category-unknown`,
-  `negative-tokens`, `missing-total`.
+- `org-usage-hours.response`: valid `basic`, `empty`, `rest`; invalid `person-with-name`, `category-unknown`,
+  `negative-tokens`, `missing-total`, `missing-rest`, `rest-of-one`.
 
 ## Audit
 

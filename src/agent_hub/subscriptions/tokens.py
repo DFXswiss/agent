@@ -23,7 +23,10 @@ Nothing is dropped: tokens a record that may not serve the session reports count
 organization, on any access: `hours[].tokens` the hour's total, `people` one line per person with the person's tokens
 per hour and `total`, the largest first (then by ID), `categories` one line per access kind that holds tokens, in the
 order of `ACCESS`, and `total` the span's sum. Every line adds up to its `total`, the lines of each split add up to
-the hours, and the hours to `total`: the hub sums, the client sums nothing. The use of a person's sessions in another
+the hours, and the hours to `total`: the hub sums, the client sums nothing. A bar has at most `SERIES` parts, one
+colour each: a split with more lines is drawn as its first `SERIES - 1` lines and `people_rest` / `categories_rest`,
+the hub's sum of all further lines (`count`, `total`, `tokens` per hour); null while a split has at most `SERIES`
+lines. The use of a person's sessions in another
 organization never counts here (`org_id`), so a member's own subscription stays private outside the workspace.
 """
 
@@ -48,6 +51,9 @@ POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
     "unknown",
 )
 ACCESS = (POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN)
+SERIES = 4
+"""The parts one bar may have: the series colours of the web theme (`chart-series-1` to `-4`, `web/theme/tokens.ts`),
+so no two parts of a bar share a colour (module docstring, `rest`)."""
 """The access kinds of `hub.token_usage`, in the order of the lines of `categories`."""
 COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_micro_usd")
 _ADD = ", ".join(f"{name} = hub.token_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
@@ -146,6 +152,19 @@ def _line(values: dict[int, int], count: int) -> list[int]:
     return [values.get(index, 0) for index in range(count)]
 
 
+def rest(lines: list[dict[str, Any]], count: int) -> dict[str, Any] | None:
+    """The hub's sum of the lines after the first `SERIES - 1` of a split with more than `SERIES` lines (module
+    docstring), else None: the number of lines it stands for, their total and their tokens per hour."""
+    if len(lines) <= SERIES:
+        return None
+    beyond = lines[SERIES - 1 :]
+    return {
+        "count": len(beyond),
+        "total": sum(line["total"] for line in beyond),
+        "tokens": [sum(line["tokens"][index] for line in beyond) for index in range(count)],
+    }
+
+
 def answer(connection: Connection, org: UUID, query: Query) -> dict[str, Any]:
     """`GET /v1/orgs/{org}/usage/hours` (module docstring) for the checked span `query`."""
     params = {"org": org, "since": query.since, "until": query.until}
@@ -162,6 +181,16 @@ def answer(connection: Connection, org: UUID, query: Query) -> dict[str, Any]:
     count = -(-(query.until - query.since) // HOUR)  # every hour that begins before `until`
     totals = {user: sum(values.values()) for user, values in people.items()}
     order = sorted(people, key=lambda user: (-totals[user], user))
+    persons = [
+        {"user_id": user, "total": totals[user], "tokens": _line(people[user], count)}
+        for user in order
+        if totals[user] > 0
+    ]
+    categories = [
+        {"category": kind, "total": sum(kinds[kind].values()), "tokens": _line(kinds[kind], count)}
+        for kind in ACCESS
+        if kind in kinds and any(kinds[kind].values())
+    ]
     return {
         "since": format_time(query.since),
         "until": format_time(query.until),
@@ -170,14 +199,8 @@ def answer(connection: Connection, org: UUID, query: Query) -> dict[str, Any]:
         "hours": [
             {"start": format_time(query.since + index * HOUR), "tokens": hours.get(index, 0)} for index in range(count)
         ],
-        "people": [
-            {"user_id": user, "total": totals[user], "tokens": _line(people[user], count)}
-            for user in order
-            if totals[user] > 0
-        ],
-        "categories": [
-            {"category": kind, "total": sum(kinds[kind].values()), "tokens": _line(kinds[kind], count)}
-            for kind in ACCESS
-            if kind in kinds and any(kinds[kind].values())
-        ],
+        "people": persons,
+        "categories": categories,
+        "people_rest": rest(persons, count),
+        "categories_rest": rest(categories, count),
     }

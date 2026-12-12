@@ -253,6 +253,12 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
     'src/ui/screens/subscriptions/SubscriptionUsageScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
   ],
+  // the full list of the people of "Who used how much" (ADR-796): from its landing page and from the people above the
+  // bars of a workspace (ADR-896 section 8)
+  '/subscriptions/usage/people': [
+    'src/ui/subscriptions/UsageOverview.tsx',
+    'src/ui/subscriptions/WorkspaceHoursChart.tsx',
+  ],
   '/subscriptions/manage': [
     'src/ui/screens/subscriptions/SubscriptionsScreen.tsx',
     'src/ui/subscriptions/ProviderList.tsx',
@@ -504,7 +510,8 @@ describe('every view in one place', () => {
       for (const match of file.links.matchAll(/(["'`])(\/[^"'`\s]*|[^"'`\s]*\?tab=[a-z]+[^"'`\s]*)\1/g)) {
         const literal = match[2]!.replace(/\$\{[^}]*\}/g, ':p');
         const tab = /\?tab=([a-z]+)/.exec(literal)?.[1];
-        const path = literal.split(/[?#]/)[0]!;
+        // an interpolation glued to the end of a segment is the query of the link (`/subscriptions/usage/people${query}`)
+        const path = literal.split(/[?#]/)[0]!.replace(/([^/]):p$/, '$1');
         const target =
           tab !== undefined
             ? `?tab=${tab}`

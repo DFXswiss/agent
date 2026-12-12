@@ -608,14 +608,17 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   of every person (`/subscriptions/usage/people`; the link names no count: that page counts subscriptions only). Below them a
   switch "Split the bars by": "Person" (the default: one stacked part per person, the largest first, named so in the
   legend, the tooltip and the data table) or "Access" (one part per access kind: "DFX pool", "Shared subscription of a
-  member", "A member's own subscription", "A member's API key", "DFX model access", "Access not reported"). The tooltip and the data table
+  member", "A member's own subscription", "A member's API key", "DFX model access", "Access not reported"). A bar has at
+  most four parts, one per series colour of the theme: a split with more than four lines shows its first three and the
+  hub's sum of the others (`people_rest` / `categories_rest`) as one part, "n further people" / "n further kinds of
+  access" (`subscriptions.hours.rest.*`), so no two parts of a bar share a colour; the browser picks, it adds nothing up. The tooltip and the data table
   also name the hub's total of the hour ("Total", a column of its own); the browser sums nothing. The note behind the
   (i) (`subscriptions.hours.workspace.note`) says that a member's use for tasks of other workspaces is not counted and
   that use without a subscription is counted since the hub records it (hub migration `20261212095519_token_usage`),
   and that "Who used how much" counts subscriptions only, in every workspace: API keys, the DFX model access and token
   files appear only in this chart, and a person active in several workspaces shows more on that page (ADR-896 §8d).
   The bars keep the time axis and the range switch of the chart they replace; the parts are no lines of the course,
-  so they take the colours of their positions. Off, or without an active organization, the chart is the one above,
+  so they take the colours of their positions (at most four, above). Off, or without an active organization, the chart is the one above,
   unchanged.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button

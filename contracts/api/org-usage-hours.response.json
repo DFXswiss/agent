@@ -39,9 +39,15 @@
         "$ref": "#/$defs/category"
       },
       "maxItems": 6
+    },
+    "people_rest": {
+      "$ref": "#/$defs/rest"
+    },
+    "categories_rest": {
+      "$ref": "#/$defs/rest"
     }
   },
-  "required": ["since", "until", "minute", "total", "hours", "people", "categories"],
+  "required": ["since", "until", "minute", "total", "hours", "people", "categories", "people_rest", "categories_rest"],
   "additionalProperties": false,
   "$defs": {
     "tokens": {
@@ -56,6 +62,30 @@
       },
       "minItems": 1,
       "maxItems": 2210
+    },
+    "rest": {
+      "description": "a bar has at most four parts (the four series colours of the web theme): while a split has more than four lines, the hub's sum of every line after its first three - how many lines (`count`), their total and their tokens per hour; null while the split has at most four lines",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "properties": {
+            "count": {
+              "type": "integer",
+              "minimum": 2,
+              "maximum": 10000
+            },
+            "total": {
+              "$ref": "#/$defs/tokens"
+            },
+            "tokens": {
+              "$ref": "#/$defs/values"
+            }
+          },
+          "required": ["count", "total", "tokens"],
+          "additionalProperties": false
+        }
+      ]
     },
     "hour": {
       "type": "object",

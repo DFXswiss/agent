@@ -3,7 +3,14 @@
   "until": "2026-12-12T10:00:00.000Z",
   "minute": 30,
   "total": 0,
-  "hours": [{ "start": "2026-12-12T09:30:00.000Z", "tokens": 0 }],
+  "hours": [
+    {
+      "start": "2026-12-12T09:30:00.000Z",
+      "tokens": 0
+    }
+  ],
   "people": [],
-  "categories": []
+  "categories": [],
+  "people_rest": null,
+  "categories_rest": null
 }

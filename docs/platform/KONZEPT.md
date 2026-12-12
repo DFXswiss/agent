@@ -2439,6 +2439,10 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   mitglieder müssen alles aus diesem workspace sehen. alles, auch den namen“
 - **Bezug:** ändert [E-30](#e-30) („nichts vom Verbrauch anderer“, 2026-12-03) für die Abos des Workspace; ergänzt
   [E-31](#e-31) und [E-61](#e-61) (der Verbrauch steht an einem Ort, „Wer hat wie viel genutzt“).
+- **Nachtrag 2026-12-12:** Anordnung des Owners auf „KI-Abos“: „Ich will hier beim Tokenverbrauch den Gesamtverbrauch
+  sehen, nicht nur meinen.“ Das Diagramm „Tokenverbrauch pro Stunde“ zählt im aktiven Workspace jede Session auf
+  jedem Zugang, je Person oder je Zugang, nicht mehr nur die Abos, die die Seite zeigt
+  ([ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md) §8, hinter dem Schalter `workspace_usage`).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs

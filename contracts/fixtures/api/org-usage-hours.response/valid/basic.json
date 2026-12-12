@@ -4,17 +4,68 @@
   "minute": 0,
   "total": 1600,
   "hours": [
-    { "start": "2026-12-12T09:00:00.000Z", "tokens": 1000 },
-    { "start": "2026-12-12T10:00:00.000Z", "tokens": 0 },
-    { "start": "2026-12-12T11:00:00.000Z", "tokens": 600 }
+    {
+      "start": "2026-12-12T09:00:00.000Z",
+      "tokens": 1000
+    },
+    {
+      "start": "2026-12-12T10:00:00.000Z",
+      "tokens": 0
+    },
+    {
+      "start": "2026-12-12T11:00:00.000Z",
+      "tokens": 600
+    }
   ],
   "people": [
-    { "user_id": "01a20000-0000-7000-8000-000000000001", "total": 1100, "tokens": [1000, 0, 100] },
-    { "user_id": "01a20000-0000-7000-8000-000000000002", "total": 500, "tokens": [0, 0, 500] }
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000001",
+      "total": 1100,
+      "tokens": [
+        1000,
+        0,
+        100
+      ]
+    },
+    {
+      "user_id": "01a20000-0000-7000-8000-000000000002",
+      "total": 500,
+      "tokens": [
+        0,
+        0,
+        500
+      ]
+    }
   ],
   "categories": [
-    { "category": "pool", "total": 1000, "tokens": [1000, 0, 0] },
-    { "category": "own_subscription", "total": 500, "tokens": [0, 0, 500] },
-    { "category": "own_key", "total": 100, "tokens": [0, 0, 100] }
-  ]
+    {
+      "category": "pool",
+      "total": 1000,
+      "tokens": [
+        1000,
+        0,
+        0
+      ]
+    },
+    {
+      "category": "own_subscription",
+      "total": 500,
+      "tokens": [
+        0,
+        0,
+        500
+      ]
+    },
+    {
+      "category": "own_key",
+      "total": 100,
+      "tokens": [
+        0,
+        0,
+        100
+      ]
+    }
+  ],
+  "people_rest": null,
+  "categories_rest": null
 }

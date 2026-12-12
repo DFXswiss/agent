@@ -55,6 +55,8 @@
   "hours.split.label": "Split the bars by",
   "hours.split.person": "Person",
   "hours.split.category": "Access",
+  "hours.rest.person": "{count} further people",
+  "hours.rest.category": "{count} further kinds of access",
   "hours.total": "Total",
   "hours.you": "You",
   "hours.access.pool": "DFX pool",

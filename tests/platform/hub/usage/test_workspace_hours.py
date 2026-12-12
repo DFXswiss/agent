@@ -122,6 +122,15 @@ def _hours(actor: Actor, org: str, **query: str) -> Any:
             assert len(line["tokens"]) == len(hours)
             assert sum(line["tokens"]) == line["total"]
         assert [sum(line["tokens"][index] for line in answer[split]) for index in range(len(hours))] == hours
+        # at most four parts a bar: the first three lines and the hub's sum of the others, or every line
+        rest = answer[f"{split}_rest"]
+        if len(answer[split]) <= tokens.SERIES:
+            assert rest is None
+        else:
+            drawn = [line["tokens"] for line in answer[split][: tokens.SERIES - 1]] + [rest["tokens"]]
+            assert [sum(values[index] for values in drawn) for index in range(len(hours))] == hours
+            assert rest["count"] == len(answer[split]) - tokens.SERIES + 1
+            assert rest["total"] == sum(line["total"] for line in answer[split][tokens.SERIES - 1 :])
     assert sum(hours) == answer["total"]
     return answer
 
@@ -304,6 +313,9 @@ def test_every_member_sees_the_whole_use_of_the_workspace(meter: Meter, scene: d
         ("platform", 50, [0, 0, 0, 50]),
         ("unknown", 70, [0, 0, 0, 70]),
     ]
+    # six access kinds, four colours: the first three and the hub's sum of the other three; two people: no rest
+    assert answer["categories_rest"] == {"count": 3, "total": 220, "tokens": [0, 100, 0, 120]}
+    assert answer["people_rest"] is None
     # the writer, the admin: the same figures for every member
     assert _hours(writer, meter.desk.org, since=since, until=until) == answer
     assert _hours(meter.scene.admin, meter.desk.org, since=since, until=until) == answer
@@ -339,6 +351,29 @@ def test_the_hours_of_the_viewers_clock_and_a_span_without_use(meter: Meter, sce
     empty = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(3)), until=format_time(_at(4)))
     assert (empty["total"], empty["people"], empty["categories"]) == (0, [], [])
     assert [item["tokens"] for item in empty["hours"]] == [0]
+
+
+def test_more_people_than_colours_end_in_one_part_summed_by_the_hub(meter: Meter) -> None:
+    """Five people: the three who used most and one part of the other two (`rest`), so no two parts of a bar share one
+    of the four colours; four people: every one of them, no rest."""
+    people = [new_id() for _ in range(5)]
+    for person, used in zip(people, (50, 40, 30, 20, 10), strict=True):
+        meter.execute(
+            "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, input_tokens) VALUES (%s, %s, %s,"
+            " %s, 'pool', %s)",
+            _at(9, 5),
+            new_id(),
+            meter.desk.org,
+            person,
+            used,
+        )
+    answer = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(9)), until=format_time(_at(10)))
+    assert [line["total"] for line in answer["people"]] == [50, 40, 30, 20, 10]
+    assert answer["people_rest"] == {"count": 2, "total": 30, "tokens": [30]}
+    assert answer["categories_rest"] is None
+    meter.execute("DELETE FROM hub.token_usage WHERE user_id = %s", people[-1])
+    four = _hours(meter.scene.reader, meter.desk.org, since=format_time(_at(9)), until=format_time(_at(10)))
+    assert (len(four["people"]), four["people_rest"]) == (4, None)
 
 
 def test_a_person_who_is_no_member_sees_nothing(meter: Meter, scene: dict[str, Actor]) -> None:

@@ -38,6 +38,32 @@ export interface WorkspaceHours {
   readonly people: readonly WorkspaceLine[];
   /** One line per access kind that holds tokens, in the order of `ACCESS_KINDS`. */
   readonly categories: readonly WorkspaceLine[];
+  /** The hub's sum of the people after the first `SERIES - 1` while there are more than `SERIES`; else null. */
+  readonly peopleRest: WorkspaceRest | null;
+  /** The same for the access kinds. */
+  readonly categoriesRest: WorkspaceRest | null;
+}
+
+/** The hub's sum of the lines of a split beyond its first `SERIES - 1` (`people_rest`, `categories_rest`). */
+export interface WorkspaceRest {
+  /** How many lines it stands for (at least 2). */
+  readonly count: number;
+  readonly total: number;
+  readonly tokens: readonly number[];
+}
+
+/** The parts a bar may have: the four series colours of the theme (`chart-series-1` to `-4`, `web/theme/tokens.ts`),
+ *  the hub's `SERIES`; so no two parts of a bar share a colour. */
+export const SERIES = 4;
+
+/** The key of the part that stands for the hub's sum of the further lines of a split. */
+export const REST = 'rest';
+
+/** One part of the bars: a line of the hub (`count` null) or its sum of the further lines (`key` `REST`). */
+export interface WorkspacePart {
+  readonly key: string;
+  readonly count: number | null;
+  readonly tokens: readonly number[];
 }
 
 /** The target of the read of `window` for the organization `org`. */
@@ -74,6 +100,14 @@ function lineOf(
   return { key: value[key] as string, total: value.total, tokens: order.map((index) => tokens[index] as number) };
 }
 
+function restOf(value: unknown, order: readonly number[]): WorkspaceRest | null {
+  if (value === null) return null;
+  if (!isRecord(value) || !isCount(value.count) || value.count < 2 || !isCount(value.total)) return malformed();
+  const tokens = value.tokens;
+  if (!Array.isArray(tokens) || tokens.length !== order.length || !tokens.every(isCount)) return malformed();
+  return { count: value.count, total: value.total, tokens: order.map((index) => tokens[index] as number) };
+}
+
 const isUserId = (value: unknown): boolean => typeof value === 'string' && value !== '';
 const isAccess = (value: unknown): boolean => (ACCESS_KINDS as readonly unknown[]).includes(value);
 
@@ -99,6 +133,8 @@ export function parseWorkspaceHours(body: unknown): WorkspaceHours {
     total: body.total,
     people: body.people.map((line: unknown) => lineOf(line, 'user_id', order, isUserId)),
     categories: body.categories.map((line: unknown) => lineOf(line, 'category', order, isAccess)),
+    peopleRest: restOf(body.people_rest, order),
+    categoriesRest: restOf(body.categories_rest, order),
   };
 }
 
@@ -117,11 +153,27 @@ export async function loadWorkspaceHours(
 /** The key of a series (its metric): the split and the line's key. */
 export const workspaceSeriesOf = (split: WorkspaceSplit, key: string): string => `${split}:${key}`;
 
-/** The chart data of a split: per hour (x: its start in Unix seconds) one series per line in the hub's order; no
+/** The parts of the bars of a split: every line of the hub while it has no sum of further lines, else its first
+ *  `SERIES - 1` lines and that sum (`REST`) – at most `SERIES` parts, so every part has a colour of its own. The
+ *  browser picks the hub's lines and adds nothing up. */
+export function workspaceParts(found: WorkspaceHours, split: WorkspaceSplit): readonly WorkspacePart[] {
+  const lines = split === 'person' ? found.people : found.categories;
+  const rest = split === 'person' ? found.peopleRest : found.categoriesRest;
+  const parts = lines.map((line): WorkspacePart => ({ key: line.key, count: null, tokens: line.tokens }));
+  if (rest === null) return parts;
+  return [...parts.slice(0, SERIES - 1), { key: REST, count: rest.count, tokens: rest.tokens }];
+}
+
+/** The chart data of a split: per hour (x: its start in Unix seconds) one series per part (`workspaceParts`); no
  *  series when nobody used anything in the span (the chart's empty state). */
 export function workspaceChart(found: WorkspaceHours, split: WorkspaceSplit): ChartData {
   const x = found.hours.map((hour) => hour.start / 1000);
   if (found.total === 0) return { x, series: [] };
-  const lines = split === 'person' ? found.people : found.categories;
-  return { x, series: lines.map((line) => ({ metric: workspaceSeriesOf(split, line.key), values: line.tokens })) };
+  return {
+    x,
+    series: workspaceParts(found, split).map((part) => ({
+      metric: workspaceSeriesOf(split, part.key),
+      values: part.tokens,
+    })),
+  };
 }

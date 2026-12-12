@@ -4,12 +4,13 @@
 // subscriptions the page lists (`TokenUseChart` chooses; off, `HoursChart` as before). Above the bars the hub's total of
 // the range and the people who used most, each with their tokens, and the way to "Who used how much"; the bars split
 // per person (the default: one colour per person, named from the organization's member list, oneself as "you") or per
-// access kind (a switch); the tooltip and the data table name each part and the hub's total of the hour. Read when
+// access kind (a switch), at most four parts a bar – one per colour of the theme: beyond four lines the first three and
+// the hub's sum of the others ("n further people", `workspaceParts`); the tooltip and the data table name each part and the hub's total of the hour. Read when
 // shown, when the range or the organization changes and every `REFRESH_MS`; loading, failure with reload and the empty
 // state as the chart of the subscriptions shows them. The browser sums nothing.
 import { type ComponentProps, useCallback, useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { formatCompact, localTimeZone } from '../../core/i18n';
+import { formatCompact, formatNumber, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
 import { HOUR_MS, hourLabel, hourTime } from '../../core/subscriptions/hours';
@@ -19,6 +20,7 @@ import {
   SPLITS,
   workspaceChart,
   type WorkspaceHours,
+  workspaceParts,
   type WorkspaceSplit,
 } from '../../core/subscriptions/workspace-hours';
 import { selectDirectory } from '../../core/tasks/directory';
@@ -195,8 +197,12 @@ export function WorkspaceHoursChart({
               />
             }
             data={data}
-            labels={(split === 'person' ? read.people : read.categories).map((line) =>
-              split === 'person' ? name(line.key) : t(`subscriptions.hours.access.${line.key}`),
+            labels={workspaceParts(read, split).map((part) =>
+              part.count !== null
+                ? t(`subscriptions.hours.rest.${split}`, { count: formatNumber(part.count, locale) })
+                : split === 'person'
+                  ? name(part.key)
+                  : t(`subscriptions.hours.access.${part.key}`),
             )}
             totals={{ label: t('subscriptions.hours.total'), values: read.hours.map((hour) => hour.tokens) }}
             format={units.number}

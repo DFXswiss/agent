@@ -10,9 +10,12 @@ import {
   ACCESS_KINDS,
   loadWorkspaceHours,
   parseWorkspaceHours,
+  REST,
+  SERIES,
   SPLITS,
   workspaceChart,
   workspaceHoursTarget,
+  workspaceParts,
   workspaceSeriesOf,
 } from '../../../src/core/subscriptions/workspace-hours';
 
@@ -46,6 +49,8 @@ const answer = {
     { category: 'pool', total: 1200, tokens: [0, 1200, 0] },
     { category: 'own_key', total: 111, tokens: [11, 100, 0] },
   ],
+  people_rest: null,
+  categories_rest: null,
 };
 
 describe('the read of a workspace', () => {
@@ -120,6 +125,45 @@ describe('the read of a workspace', () => {
     expect(workspaceChart(unused, 'person')).toEqual({ x: people.x, series: [] });
   });
 
+  it("draws at most four parts a bar: beyond four lines the first three and the hub's sum of the others", () => {
+    expect(SERIES).toBe(4);
+    const line = (key: string, total: number) => ({ user_id: key, total, tokens: [0, total, 0] });
+    const five = {
+      ...answer,
+      people: ['a', 'b', 'c', 'd', 'e'].map((key, index) => line(key, 50 - index * 10)),
+      people_rest: { count: 2, total: 30, tokens: [0, 30, 0] },
+      categories_rest: null,
+    };
+    const found = parseWorkspaceHours(five);
+    expect(found.peopleRest).toEqual({ count: 2, total: 30, tokens: [30, 0, 0] });
+    expect(workspaceParts(found, 'person')).toEqual([
+      { key: 'a', count: null, tokens: [50, 0, 0] },
+      { key: 'b', count: null, tokens: [40, 0, 0] },
+      { key: 'c', count: null, tokens: [30, 0, 0] },
+      { key: REST, count: 2, tokens: [30, 0, 0] },
+    ]);
+    expect(workspaceChart(found, 'person').series.map((series) => series.metric)).toEqual([
+      'person:a',
+      'person:b',
+      'person:c',
+      'person:rest',
+    ]);
+    // the other split has no sum: every line
+    expect(workspaceParts(found, 'category').map((part) => part.key)).toEqual(['pool', 'own_key']);
+    const kinds = parseWorkspaceHours({
+      ...answer,
+      categories: ACCESS_KINDS.map((category) => ({ category, total: 1, tokens: [0, 1, 0] })),
+      categories_rest: { count: 3, total: 3, tokens: [0, 3, 0] },
+    });
+    expect(kinds.categoriesRest).toEqual({ count: 3, total: 3, tokens: [3, 0, 0] });
+    expect(workspaceParts(kinds, 'category').map((part) => [part.key, part.count])).toEqual([
+      ['pool', null],
+      ['shared', null],
+      ['own_subscription', null],
+      [REST, 3],
+    ]);
+  });
+
   it('knows every access kind of the hub', () => {
     expect(ACCESS_KINDS).toEqual(['pool', 'shared', 'own_subscription', 'own_key', 'platform', 'unknown']);
     for (const category of ACCESS_KINDS) {
@@ -150,6 +194,14 @@ describe('the read of a workspace', () => {
       { ...answer, people: [{ ...person, tokens: null }] },
       { ...answer, people: [null] },
       { ...answer, categories: [{ category: 'workspace', total: 1, tokens: [0, 1, 0] }] },
+      { ...answer, people_rest: undefined },
+      { ...answer, people_rest: 7 },
+      { ...answer, categories_rest: { count: 1, total: 1, tokens: [0, 1, 0] } },
+      { ...answer, categories_rest: { count: 2.5, total: 1, tokens: [0, 1, 0] } },
+      { ...answer, people_rest: { count: 2, total: -1, tokens: [0, 1, 0] } },
+      { ...answer, people_rest: { count: 2, total: 1, tokens: [0, 1] } },
+      { ...answer, people_rest: { count: 2, total: 1, tokens: [0, 1, -1] } },
+      { ...answer, people_rest: { count: 2, total: 1, tokens: null } },
     ];
     for (const body of broken) {
       expect(() => parseWorkspaceHours(body), JSON.stringify(body)).toThrow(HubError);

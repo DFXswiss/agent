@@ -87,7 +87,9 @@ subscription") and ADR-091 §5 ("nothing of other people's use"). Asked which wa
       access has no time before it (the counters of ADR-477 are totals) and is counted from it on.
    b. **The answer.** `GET /v1/orgs/{org}/usage/hours` (`org:member`): per hour of the span of §6 the tokens of every
       session of the organization, one line per person (the largest first) and one per access kind, the hour's total
-      and the span's total, all summed by the hub (03-api.md §4.8). The web client draws it on "My subscriptions" for
+      and the span's total, all summed by the hub (03-api.md §4.8). A bar has at most four parts, one per series
+      colour of the theme: a split with more than four lines comes with the hub's sum of all lines after its first
+      three (`people_rest`, `categories_rest`), which the client draws as one part ("n further people"). The web client draws it on "My subscriptions" for
       the active organization, split per person (the default) or per access kind, with the total and the first people
       above the bars and the link to "Who used how much" (06-web.md §4.0).
    c. **Who sees what.** As §2: every active member of the organization sees the whole use of its sessions, every
