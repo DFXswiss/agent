@@ -17,7 +17,10 @@
   workgroup's merge criteria and separation of duties hold (`reviews.criteria`, `rights_denied` with the sentence of
   the first criterion not met). The executor reads and checks everything again right before the merge call (a verdict
   `rejected` or a failed check that arrived while the operation waited is not missed), then `PUT …/pulls/{n}/merge`
-  with `sha` = `head_sha` and the method (default `merge`): GitHub merges only exactly that head. A repository named
+  with `sha` = `head_sha` and a method the base branch allows (`base_rules`: its rulesets' `allowed_merge_methods` and
+  the repository's settings; the caller's `method` when allowed, else the first of `METHODS` - a squash where only
+  squash is allowed, with `squash_text` as title and message and no skip marker): GitHub merges only exactly that
+  head. A repository named
   in the merge gate of agent CI on this device (`ci.tasks.gated`, off by default, spec 16 section 18.5) also needs
   the checks of `head_sha` `success` - leaving out what the app posted under an earlier definition of the base
   (`earlier_of`); the workgroup's criterion `checks_green` then reads the same state - and, for every light check
@@ -39,7 +42,8 @@
   ADR-855 section 1); a base that changed since the executor's first read is `merge_outdated` (`RETARGETED`).
   GitHub's refusals are passed on: `405` (not
   mergeable by GitHub's own rules - protection, required reviews or checks, conflicts) is `rights_denied` with GitHub's
-  message, `409` (the head moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
+  own message, the method asked for and the approvals the base's rulesets require (`refusal_text`), `409` (the head
+  moved) `merge_outdated`. A company account's GitHub App merges a pull request whose changes
   reach below `.github/workflows/` with a token that holds `workflows: write` (`_app_widens`, `ops.widened_client`,
   ADR-681 section 2).
 - `github.push` (`guarded_push`): with any merge rule of the workgroup a push onto the repository's default branch is
@@ -88,9 +92,33 @@ OUTDATED = "The head of the pull request is no longer head_sha; read it again an
 RETARGETED = "The base branch of the pull request changed while the merge waited; read it again and merge again."
 NOT_OPEN = "The pull request is not open, or it is a draft."
 REFUSED = (
-    "GitHub refused the merge by its own rules (branch protection, required reviews or checks, or a conflict); read the"
-    " pull request and its checks."
+    "GitHub refused the merge ({method}) by its own rules: {message}. Read the pull request, its checks and the rules"
+    " of its base branch."
 )
+"""A `405`/`422` of the merge call: GitHub's own message (`client._message`, cut to `MESSAGE_LENGTH`, one line) and
+the merge method that was asked for, so the task sees which rule or status refused; `APPROVAL` follows when a rule of
+the base requires approving reviews."""
+MESSAGE_LENGTH = 1000
+APPROVAL = (
+    " The base branch's rules require {count} approving review(s) ({rules}); an approval is given only by a person with"
+    " write access at GitHub, not by the account that opened the pull request."
+)
+METHODS = ("merge", "squash", "rebase")
+"""The merge methods in the order `github.merge` takes the first one its base allows when the caller names none: a
+merge commit keeps the branch's own signed commits, a squash where the base allows only squash (a ruleset's
+`allowed_merge_methods`, the repository's `allow_squash_merge`), a rebase last."""
+SETTING_OF = {"merge": "allow_merge_commit", "squash": "allow_squash_merge", "rebase": "allow_rebase_merge"}
+NOT_ALLOWED = (
+    "The base branch {base} of {repo} does not allow the merge method {method} ({rules}); request github.merge without"
+    " method, or with one of: {allowed}."
+)
+NONE_ALLOWED = (
+    "The base branch {base} of {repo} allows no merge method ({rules}); a person with admin rights must allow one."
+)
+SKIP_MARKER_RE = re.compile(r"\[(?:skip ci|ci skip|no ci|skip actions|actions skip)\]", re.IGNORECASE)
+SKIP_TRAILER_RE = re.compile(r"^[ \t]*skip-checks[ \t]*:[ \t]*true[ \t]*$\n?", re.IGNORECASE | re.MULTILINE)
+"""What would make GitHub start no workflow for the squash commit on the base (`[skip ci]` and the like, the trailer
+`skip-checks: true`): `squash_text` leaves them out, so the base's push runs still start."""
 REVIEW_STATE_RE = re.compile(r"^[A-Z_]{1,32}$")
 WORD_RE = re.compile(r"^[a-z_]{1,32}$")
 
@@ -107,6 +135,7 @@ async def _pull(github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
         "open": data.get("state") == "open" and data.get("merged") is not True and data.get("draft") is not True,
         "head_sha": ops.text(head.get("sha"), ops.SHA_RE),
         "base_ref": str(base.get("ref")),
+        "title": str(data.get("title") or ""),
     }
 
 
@@ -851,9 +880,114 @@ def _own_permissions() -> Iterator[None]:
         app.READING.reset(token)
 
 
+@dataclass(frozen=True)
+class BaseRules:
+    """What the base branch allows for a merge (`base_rules`): `methods` in the order of `METHODS`, `limits` the rules
+    that take a method away (`ruleset <id>`, `repository settings`), `approvals` the highest number of approving reviews
+    a ruleset requires and `approvers` the rulesets that require any."""
+
+    methods: tuple[str, ...]
+    limits: tuple[str, ...]
+    approvals: int
+    approvers: tuple[str, ...]
+
+
+async def base_rules(github: GitHubClient, repo: str, base_ref: str) -> BaseRules:
+    """The merge methods and approvals the rules of `base_ref` demand: every active rule of type `pull_request` of the
+    branch (`GET /repos/{r}/rules/branches/{branch}`; a `404` - no rulesets - limits nothing) narrows the methods to its
+    `allowed_merge_methods`, and the repository's settings (`allow_merge_commit`, `allow_squash_merge`,
+    `allow_rebase_merge` of `GET /repos/{r}`; a setting GitHub does not show limits nothing) take away what they
+    switch off. GitHub refuses every other method (`405`), whichever account merges."""
+    allowed = set(METHODS)
+    limits: list[str] = []
+    approvals, approvers = 0, []
+    try:
+        items = await github.items(f"/repos/{repo}/rules/branches/{base_ref}")
+    except GitHubError as error:
+        if error.kind != "not_found":
+            raise
+        items = []
+    for item in items:
+        rule = ops.obj(item)
+        found = rule.get("parameters")
+        parameters = found if isinstance(found, dict) else {}
+        if rule.get("type") != "pull_request":
+            continue
+        name = f"ruleset {rule.get('ruleset_id')}"
+        methods = parameters.get("allowed_merge_methods")
+        if isinstance(methods, list) and allowed - set(methods):
+            allowed &= set(methods)
+            limits.append(name)
+        count = parameters.get("required_approving_review_count")
+        if isinstance(count, int) and not isinstance(count, bool) and count > 0:
+            approvals = max(approvals, count)
+            approvers.append(name)
+    data = ops.obj((await github.request("GET", f"/repos/{repo}")).data)
+    off = {method for method, key in SETTING_OF.items() if data.get(key) is False}
+    if allowed & off:
+        allowed -= off
+        limits.append("repository settings")
+    return BaseRules(
+        tuple(method for method in METHODS if method in allowed),
+        tuple(dict.fromkeys(limits)),
+        approvals,
+        tuple(dict.fromkeys(approvers)),
+    )
+
+
+def method_of(asked: object, rules: BaseRules, *, repo: str, base_ref: str) -> str:
+    """The merge method of the call: the one the caller named (`method`) when the base allows it, else the first of
+    `METHODS` the base allows (`base_rules`); `rights_denied` naming the rules when the named one or every one is not
+    allowed, before GitHub is asked."""
+    limits = ", ".join(rules.limits) or "no rule names one"
+    if not rules.methods:
+        raise OperationFailed("rights_denied", message=NONE_ALLOWED.format(base=base_ref, repo=repo, rules=limits))
+    if asked is None:
+        return rules.methods[0]
+    if asked not in rules.methods:
+        allowed = ", ".join(rules.methods)
+        message = NOT_ALLOWED.format(base=base_ref, repo=repo, method=asked, rules=limits, allowed=allowed)
+        raise OperationFailed("rights_denied", message=message)
+    return str(asked)
+
+
+def _clean(text: str) -> str:
+    """`text` without skip markers (`SKIP_MARKER_RE`, `SKIP_TRAILER_RE`), trailing spaces or blank ends."""
+    stripped = SKIP_TRAILER_RE.sub("", SKIP_MARKER_RE.sub("", text))
+    return "\n".join(line.rstrip() for line in stripped.strip().splitlines())
+
+
+def squash_text(title: str, number: int, messages: list[str]) -> tuple[str, str]:
+    """The squash commit's title and message as GitHub writes them for a squash of a pull request, the convention of
+    the squash-only bases: the pull request's title with ` (#<n>)`, then `* ` and the message of each of its commits,
+    oldest first, a blank line between them - without any skip marker, so the push of the base starts its workflows
+    (`SKIP_MARKER_RE`, `SKIP_TRAILER_RE`)."""
+    head = " ".join(_clean(title).split()) or f"Pull request {number}"
+    body = "\n\n".join(f"* {message}" for message in map(_clean, messages) if message)
+    return f"{head} (#{number})", body
+
+
+def refusal_text(method: str, message: str, rules: BaseRules) -> str:
+    """The refusal of a `405` (`REFUSED`): GitHub's own message on one line, at most `MESSAGE_LENGTH` characters, and
+    the approvals the base's rulesets require (`APPROVAL`)."""
+    said = " ".join(message.split())[:MESSAGE_LENGTH].rstrip(". ") or "GitHub gave no reason"
+    text = REFUSED.format(method=method, message=said)
+    if rules.approvals:
+        text += APPROVAL.format(count=rules.approvals, rules=", ".join(rules.approvers))
+    return text
+
+
 async def _put(ctx: OperationContext, github: GitHubClient, repo: str, number: int) -> dict[str, Any]:
-    """The merge call: `PUT …/pulls/{n}/merge` at exactly `head_sha`, GitHub's refusals passed on (module docstring)."""
-    body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": str(ctx.params.get("method", "merge"))}
+    """The merge call: `PUT …/pulls/{n}/merge` at exactly `head_sha` with a method the base allows (`base_rules`,
+    `method_of`; a squash with `squash_text`), GitHub's refusals passed on with GitHub's message (module docstring)."""
+    pull = await _pull(github, repo, number)
+    rules = await base_rules(github, repo, pull["base_ref"])
+    method = method_of(ctx.params.get("method"), rules, repo=repo, base_ref=pull["base_ref"])
+    body = {"sha": str(ctx.params["head_sha"]).lower(), "merge_method": method}
+    if method == "squash":
+        commits = await github.items(f"/repos/{repo}/pulls/{number}/commits")
+        messages = [str(ops.obj(ops.obj(item).get("commit")).get("message") or "") for item in commits]
+        body["commit_title"], body["commit_message"] = squash_text(pull["title"], number, messages)
     path = f"/repos/{repo}/pulls/{number}/merge"
     try:
         if await _app_widens(github, repo, number, body["sha"]):  # a company account's App: `workflows` (ADR-681)
@@ -864,7 +998,7 @@ async def _put(ctx: OperationContext, github: GitHubClient, repo: str, number: i
             answer = await github.request("PUT", path, body=body)
     except GitHubError as error:
         if error.status == 405:
-            raise OperationFailed("rights_denied", message=REFUSED) from None
+            raise OperationFailed("rights_denied", message=refusal_text(method, error.message, rules)) from None
         if error.status == 409:
             raise OperationFailed("merge_outdated", message=OUTDATED) from None
         raise
