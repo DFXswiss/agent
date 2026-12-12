@@ -443,6 +443,7 @@ def test_the_brief_answer_of_the_query_is_the_answer_of_rest(
     async def main() -> None:
         async with settings.client(TOKEN, "account:101") as client:
             queried = await brief_of(client, 2)
+            assert set(github.paths()) == {"POST /graphql"}  # the query alone, no REST read of the checks
             monkeypatch.setattr(pullquery, "brief", query_less)
             read = await brief_of(client, 2)
         assert queried == read
