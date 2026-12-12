@@ -1,7 +1,7 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
 // (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, "New task"
-// (the composer behind one control, reachable without scrolling; open while the organization has no task yet, and it
-// stays open when the first task appears, until the person closes it), then
+// (the composer behind one control, reachable without scrolling; open while the organization has no task yet, and for
+// a person who used it meanwhile it stays open when the first task appears, until they close it), then
 // the first ten entries of the shown situation with "Show all {n}" to its sub-page (`/o/:org/situation?show=…`,
 // `HomeSituationScreen`).
 //
@@ -77,11 +77,11 @@ export function HomeScreen() {
     useMemo(() => selectNoTask(org), [org]),
     app.store,
   );
-  // "New task" stands open while the organization has no task yet. Once it stood open for that reason it stays open
-  // when the first task appears (a person may be typing the prompt: closing it would drop the composer and the typed
-  // text), until the person closes it
-  const [stoodOpen, setStoodOpen] = useState(false);
-  if (empty && !stoodOpen) setStoodOpen(true);
+  // "New task" stands open while the organization has no task yet. A person who uses the composer while it stands open
+  // for that reason (types the prompt, chooses the workgroup, a model or a file) keeps it open when the first task
+  // appears – closing it would drop the composer and the typed text – until the person closes it. Untouched, it closes
+  // with the first task (also when the page opens on counters of before that still count none)
+  const [used, setUsed] = useState(false);
   const now = useNow(true, 30_000);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
@@ -161,7 +161,14 @@ export function HomeScreen() {
     </Link>
   );
   const compose = (
-    <section className="flex flex-col gap-2" data-testid="attention.compose">
+    <section
+      className="flex flex-col gap-2"
+      // a change of any control of the composer while it stands open by itself: the person uses it (`used`)
+      onChange={() => {
+        if (empty) setUsed(true);
+      }}
+      data-testid="attention.compose"
+    >
       <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
         <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
         <span aria-hidden="true">/</span>
@@ -228,9 +235,9 @@ export function HomeScreen() {
       />
       {/* "New task" right below the summary, reachable without scrolling (ADR-796 C2: the composer with its model,
           device and attachment controls is a third of a screen): one control that opens it; it stands open while the
-          organization has no task yet and from then on until the person closes it (`stoodOpen`), and `?new=1` names it
-          in the address */}
-      <Disclosure summary={t('attention.new')} defaultOpen={stoodOpen} urlKey="new" testId="home.new">
+          organization has no task yet, and stays open for a person who used the composer meanwhile (`used`) until they
+          close it; `?new=1` names it in the address */}
+      <Disclosure summary={t('attention.new')} defaultOpen={empty || used} urlKey="new" testId="home.new">
         {compose}
       </Disclosure>
       {by === 'person' ? (

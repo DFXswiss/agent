@@ -398,6 +398,13 @@ describe('situation view', () => {
     const router = mount(t);
     // it stands open because the organization has no task yet
     await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
+    // untouched, it closes with the first task (the page may open on counters of before that still count none)
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+    act(() => putSummary(t.store, t.org, none));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    // the person types into the composer that stands open by itself
     const prompt = screen.getByTestId('composer.prompt');
     fireEvent.change(prompt, { target: { value: 'Half a sentence' } });
     // the first task appears while the person types (a live frame updates the counters)
