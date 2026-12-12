@@ -29,7 +29,7 @@ import { useNow } from '../../countdown/useNow';
 import { useI18n } from '../../i18n';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { useDirectory, useOrgView } from './hooks';
-import { useTaskCounts } from './TaskCounters';
+import { CountsFailed, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
 import { useUserOrgs } from './tickets';
 import '../../../core/i18n/lazy/tasks';
@@ -61,7 +61,8 @@ export function TasksLandingScreen() {
   const wgs = places.map((item) => item.wg);
   // the hub counts what the database holds over every organization of the user (`countsScope`, as the full list)
   const scope = countsScope(all, [], places, []);
-  const { counts } = useTaskCounts(all, null, scope.picked, wgs, scope.excluded);
+  const loaded = useTaskCounts(all, null, scope.picked, wgs, scope.excluded);
+  const { counts } = loaded;
   const filters = useMemo(
     (): FilterDef[] => [
       {
@@ -122,8 +123,9 @@ export function TasksLandingScreen() {
       <Overview
         figures={figures}
         testId="tasks.summary"
-        {...(list === null && { total: counts?.total ?? 0, allTo: `${base}/all` })}
+        {...(list === null && showAll(loaded, `${base}/all`, t('tasks.show-all')))}
       >
+        <CountsFailed loaded={loaded} />
         <FilterBar
           filters={filters}
           values={{ [SITUATION]: situation ?? '' }}

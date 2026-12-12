@@ -205,7 +205,6 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
           key={String(MORE_TILES.some(pressed))}
           inline
           summary={t('attention.overview.more')}
-          hint={formatNumber(MORE_TILES.length, locale)}
           defaultOpen={MORE_TILES.some(pressed)}
           testId="overview.more"
         >
@@ -219,8 +218,7 @@ export function Overview({ org, show, onShow, by, onBy, requests = 0, links }: O
       {/* the other organizations whose tasks the numbers count: a detail of the summary (C6) */}
       {elsewhere.length > 0 && (
         <Disclosure
-          summary={t('attention.overview.elsewhere')}
-          hint={formatNumber(elsewhere.length, locale)}
+          summary={t('attention.overview.elsewhere', { count: formatNumber(elsewhere.length, locale) })}
           testId="overview.elsewhere"
         >
           <ul className="flex flex-col text-sm" data-testid="overview.elsewhere.list">

@@ -146,7 +146,7 @@
   "state.merge": "Wartet auf Merge",
   "state.assigned.name": "Wartet auf {name}",
   "overview.more": "Weitere Situationen",
-  "overview.elsewhere": "In anderen Organisationen",
+  "overview.elsewhere": "In anderen Organisationen ({count})",
   "new": "Neuer Task",
   "item.next": "Nächster Schritt",
   "item.since": "Seit {time}",

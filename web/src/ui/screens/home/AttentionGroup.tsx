@@ -13,7 +13,8 @@ import type { OrgState } from '../../../core/log/state';
 import { attentionGroup, type GroupFilter, type ListKind } from '../../../core/store/slices/attention';
 import { searchMatches } from '../../../core/calm/query';
 import type { TaskRow } from '../../../core/store/slices/tasks';
-import type { Directory, Title } from '../../../core/tasks/directory';
+import type { Locale } from '../../../core/i18n/locale';
+import { type Directory, selectTitle, type Title } from '../../../core/tasks/directory';
 import { titles } from '../../../core/tasks/list';
 import { Overview as CalmOverview } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
@@ -69,6 +70,25 @@ const NO_ROWS: readonly TaskRow[] = [];
 /** The text of a title the search matches and the order by title compares ('' while it is not readable). */
 const titleText = (title: Title | undefined): string => (title?.status === 'verified' ? title.text : '');
 
+/**
+ * The loaded entries `ids` a search leaves (`query` anywhere in the title `text`; an empty search leaves all), in the
+ * hub's order or, `byTitle`, by title – entries whose title is not readable last, equal titles by ID.
+ */
+export function arrange(
+  ids: readonly string[],
+  text: (id: string) => string,
+  query: string,
+  byTitle: boolean,
+  locale: Locale,
+): readonly string[] {
+  const found = ids.filter((id) => searchMatches(text(id), query, locale));
+  if (!byTitle) return found;
+  return [...found].sort((a, b) => {
+    const [first, second] = [text(a), text(b)];
+    return Number(first === '') - Number(second === '') || first.localeCompare(second, locale) || a.localeCompare(b);
+  });
+}
+
 export function AttentionGroup({
   org,
   category,
@@ -103,12 +123,10 @@ export function AttentionGroup({
   const known = arranging ? loadedRows : NO_ROWS;
   useTitles(known);
   const info = useRowInfo(known);
-  const ids = useMemo(() => {
-    if (!arranging) return group.ids;
-    const text = (id: string) => titleText(info.get(id)?.title);
-    const found = group.ids.filter((id) => searchMatches(text(id), query, locale));
-    return byTitle ? [...found].sort((a, b) => text(a).localeCompare(text(b), locale) || a.localeCompare(b)) : found;
-  }, [arranging, group.ids, info, query, locale, byTitle]);
+  const ids = useMemo(
+    () => (arranging ? arrange(group.ids, (id) => titleText(info.get(id)?.title), query, byTitle, locale) : group.ids),
+    [arranging, group.ids, info, query, locale, byTitle],
+  );
   const [view, setView] = useState<{ start: string | null; from: number }>({ start: null, from: 0 });
   const windowed = groupWindow(ids, view.start, view.from);
   const span = limit === undefined ? windowed : { from: 0, to: Math.min(limit, ids.length) };
@@ -131,8 +149,14 @@ export function AttentionGroup({
   const more = async () => {
     const loaded = () => attentionGroup(app.store.getState().attention, org, category, filter);
     if (ids.length - span.to < STEP) await loadGroupMore(app.tasks, org, category, filter);
-    // searched or ordered by title, the entries of a page just loaded join the list with their titles
-    const next = arranging ? ids : loaded().ids;
+    // searched or ordered by title, the list is arranged again from the store as it is now, so the entries of a page
+    // just loaded are part of it and the window moves with the first click
+    const state = app.store.getState();
+    const title = (id: string) => {
+      const row = state.tasks.tasks[id];
+      return row === undefined ? '' : titleText(selectTitle(row.wg_id, row.task_id, row.title_event_id)(state));
+    };
+    const next = arranging ? arrange(loaded().ids, title, query, byTitle, locale) : loaded().ids;
     setView(windowAt(next, laterFrom(next, span.from)));
   };
   const latest = useRef(more);

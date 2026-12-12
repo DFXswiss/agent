@@ -90,6 +90,7 @@
   "filters.active": "{count} aktiv",
   "filter.mine.label": "Meine Tasks",
   "new": "Neuer Task",
+  "show-all": "Alle Tasks anzeigen",
   "analysis": "Prozessanalyse",
   "wg.title": "Tasks von {name}",
   "wg.all": "Alle Tasks von {name}",

@@ -16,6 +16,7 @@ import {
 } from '../../../core/tasks/counts';
 import { OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
+import type { OverviewProps } from '../../calm/Overview';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -24,7 +25,8 @@ import type { StoreState } from '../../../core/store/store';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-interface Loaded {
+/** The counters as read from the hub: null until the first answer and after a failed read (`failed`). */
+export interface Loaded {
   readonly counts: TaskCounts | null;
   readonly failed: boolean;
 }
@@ -94,6 +96,30 @@ export function useTaskCounts(
   )
     ? PENDING
     : loaded;
+}
+
+/**
+ * The way from a landing page to its full list `allTo` (ADR-796 C3), as the calm overview takes it: "Show all {n}"
+ * with the hub's total once the counters are read (the overview shows it when there are more than its rows), and the
+ * plain link `label` while they are not read or their read failed – never a number of the client's own (rule E-58).
+ */
+export function showAll(
+  loaded: Loaded,
+  allTo: string,
+  label: string,
+): Pick<OverviewProps, 'total' | 'allTo' | 'remainder'> {
+  return loaded.counts === null ? { remainder: { label, to: allTo } } : { total: loaded.counts.total, allTo };
+}
+
+/** Says that the counters of a landing page's summary could not be read (its figures show a dash then). */
+export function CountsFailed({ loaded }: { readonly loaded: Loaded }) {
+  const { t } = useI18n();
+  if (!loaded.failed) return null;
+  return (
+    <p role="alert" className="text-sm text-red-800" data-testid="tasks.summary.error">
+      {t('tasks.dashboard.counts-failed')}
+    </p>
+  );
 }
 
 const BUTTON =

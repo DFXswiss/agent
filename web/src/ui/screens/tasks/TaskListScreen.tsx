@@ -29,7 +29,7 @@ import { Unlocking } from '../../unlock/Unlocking';
 import { CaptureForm } from './CaptureForm';
 import { ActiveChips, type Chip } from './FilterChips';
 import { useDirectory, useOrgView } from './hooks';
-import { type PickedWorkgroup, useTaskCounts } from './TaskCounters';
+import { CountsFailed, type PickedWorkgroup, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
 import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, useTicketChips } from './TicketFilters';
 import '../../../core/i18n/lazy/analysis';
@@ -163,7 +163,8 @@ export function TaskListScreen() {
   const picked = useMemo((): PickedWorkgroup[] => [{ org, wg }], [org, wg]);
   const orgs = useMemo(() => [org], [org]);
   const wgs = useMemo(() => [wg], [wg]);
-  const { counts } = useTaskCounts(found.instead === null ? orgs : NO_ORGS, null, picked, wgs);
+  const loaded = useTaskCounts(found.instead === null ? orgs : NO_ORGS, null, picked, wgs);
+  const { counts } = loaded;
   if (found.instead !== null) return found.instead;
   const { state, userId, wgName, name, writer } = found;
   const base = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`;
@@ -221,7 +222,8 @@ export function TaskListScreen() {
         </nav>
       </div>
       <Unlocking org={org} wg={wg} />
-      <Overview figures={figures} total={counts?.total ?? 0} allTo={`${base}/all`} testId="tasks.summary">
+      <Overview figures={figures} {...showAll(loaded, `${base}/all`, t('tasks.show-all'))} testId="tasks.summary">
+        <CountsFailed loaded={loaded} />
         {create}
         <TaskTable
           org={org}
