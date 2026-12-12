@@ -43,7 +43,7 @@ No decision changes an architecture rule, so there is no ADR.
    The answer stream removes its staging directory when it ends,
    is closed, or is collected unread (a client that went away before the body was sent).
 6. Sessions: unknown → `404 not_found`, stopped or failed → `409 state_conflict` (as for pings).
-A request refused
+   A request refused
    before its body is read closes the connection (routing rule), so the runner sees a transport error for a refused
    import of a session that ended; that is retried and then `upstream_error`.
 7. The shared contract test of GST-01 (`test_server.py::test_control_routes_match_the_contract`) knew only `query` and
@@ -73,14 +73,14 @@ A request refused
     `paths` only files at or below a listed path are compared.
     Symbolic links and submodules of the parent are kept
     (the checkout never creates them, so their absence is no deletion), and so does every parent entry at or below a
-   path the export skipped (`symlink`, `special`, `unreadable`: a transient read error must not delete a file at
-   GitHub); a regular file of the session replaces a link,
+    path the export skipped (`symlink`, `special`, `unreadable`: a transient read error must not delete a file at
+    GitHub); a regular file of the session replaces a link,
     submodule or directory at its path.
     Executable bits of existing files are kept, new files are `100644`.
     Deletions
     are sent first in the tree request (`sha: null` with the parent's mode and type).
 13. The path rule applies to added and modified files only (an unchanged file never blocks a commit).
-Limits count
+    Limits count
     changed files only: added, modified and deleted (≤ 500), each added or modified file ≤ 10 MiB,
     together ≤ 50 MiB.
     The secret scan runs on every added or modified file of the snapshot (bytes read as Latin-1, so

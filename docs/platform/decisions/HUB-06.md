@@ -18,7 +18,7 @@ Decisions taken where `03-api.md` sections 1, 4.4 and 12, `04-crypto.md` section
    The package text lists a `validate.py`; the checks are the reference rules of `agent_hub.log.events`
    plus a few lines of request rules, so they live in `store.py` next to the storage they guard.
 2. **Orgs switched over.**
-The interface `agent_hub/orgs/events.py` (with its minimal implementation and the lookup of
+   The interface `agent_hub/orgs/events.py` (with its minimal implementation and the lookup of
    `agent_hub/events/batch.py`, decision HUB-05, 17) is removed; `orgs/append.py:store_batch_events` calls
    `append_events` with `logs={org: log after the batch}` and the root key, `orgs/routes.py:publish_append` announces
    the stored events through `agent_hub.events.notify.announce`.
@@ -33,7 +33,7 @@ The interface `agent_hub/orgs/events.py` (with its minimal implementation and th
    (`agent_hub.log.events.check_event_hub`).
    Codes as in decision HUB-05, 7 (`log_fork` → `header_invalid`).
 4. **A replay is not checked again.**
-Identical bytes under a known `id` answer the stored `(scope_id, scope_seq)` with
+   Identical bytes under a known `id` answer the stored `(scope_id, scope_seq)` with
    `replayed:true` before the rights and epoch checks: a retry after a rotation, after the grace period or after a
    membership change must get its original result (outbox retries, 04-crypto.md 5.12).
    The author check comes first,
@@ -44,18 +44,18 @@ Identical bytes under a known `id` answer the stored `(scope_id, scope_seq)` wit
    append (which holds `FOR UPDATE`) cannot change rights between the E5 check at receipt and the commit; the event
    append waits for it and then checks against the new log (test `test_append_waits_for_a_running_membership_append`).
 6. **Unknown org.**
-An event whose header names an org the hub does not know is `404 not_found` (the reader vector
+   An event whose header names an org the hub does not know is `404 not_found` (the reader vector
    `E1_org_mismatch` gives `header_invalid`, because a reader compares with the log it holds).
 7. **E7 data.**
-The session of a session kind must exist in `hub.session` (rows of the tasks area, HUB-09) with the
+   The session of a session kind must exist in `hub.session` (rows of the tasks area, HUB-09) with the
    header's `task` and workgroup and run on the author device (`device_id`); otherwise `author_not_writer`.
    The task and
    workgroup match is a hardening beyond the wording of E7 (a device cannot file output under another task).
 8. **Grace period.**
-E6 uses `scope_epoch.created_at` of the scope's newest epoch as rotation time (decision HUB-05, 17);
+   E6 uses `scope_epoch.created_at` of the scope's newest epoch as rotation time (decision HUB-05, 17);
    600 s inclusive (`now - rotated_at <= 600 s`), tested at 599.999 s, 600 s and 600.001 s.
 9. **`notify` flag.**
-`notify:true` on any other kind than `whiteboard.entry` is `400 request_invalid` (a request-shape
+   `notify:true` on any other kind than `whiteboard.entry` is `400 request_invalid` (a request-shape
    rule, not a crypto rule).
    The flag is not stored; it travels in the signal (`notify` = 1) to the subscribers
    (HUB-15).
@@ -72,23 +72,23 @@ E6 uses `scope_epoch.created_at` of the scope's newest epoch as rotation time (d
     A rollback undoes the increments
     (gapless).
 11. **Concurrent identical submissions.**
-E9 is repeated for every new event after its scope head is locked; a
+    E9 is repeated for every new event after its scope head is locked; a
     concurrent call with the same event has committed by then (read committed), so the second call answers
     `replayed` (or `event_conflict`) instead of a unique violation.
     Two *different* events with the same new `id` in
     different scopes at the same moment can still meet the unique constraint (`503 unavailable`); UUIDv7 client IDs
     make that practically impossible.
-11a.
-**Lock order.**
-Org rows (`FOR SHARE`, sorted), scope heads (sorted), then the global audit lock of
+    11a.
+    **Lock order.**
+    Org rows (`FOR SHARE`, sorted), scope heads (sorted), then the global audit lock of
     `append_audit`.
     Callers call `append_events` before they write any audit row in the same transaction (the outbox
     of HUB-10: the `event` items of a push in one call before the audit rows of other items; HUB-09/HUB-12: events
     before `task.create`/operation audit rows); otherwise a concurrent `POST /v1/events` holding a scope head and
     waiting for the audit lock can deadlock with them.
-11b.
-**Post-processors inside the transaction.**
-Effects that must commit with the event (whiteboard projection and
+    11b.
+    **Post-processors inside the transaction.**
+    Effects that must commit with the event (whiteboard projection and
     notification rows of HUB-15, task bookkeeping of HUB-09) register `agent_hub/<area>/event_hooks.py:HOOKS`
     (discovered like every extension point, ADR-027 section 4; the extension point is defined in
     `agent_hub/events/hooks.py`, not in the shared registry list).
@@ -97,10 +97,10 @@ Effects that must commit with the event (whiteboard projection and
     The after-commit signal
     `event.appended` stays for best-effort reactions.
 12. **Columns.**
-`wg_id` = `scope_id` for workgroup scope, the header's `wg` for org scope (`wg.profile`), else NULL;
+    `wg_id` = `scope_id` for workgroup scope, the header's `wg` for org scope (`wg.profile`), else NULL;
     `task_id`/`session_id` NULL for `""`; `size` = decoded `ct` length; `header_text` = canonical header.
 13. **Audit `event.append`.**
-One row per newly stored event (actor = author, `device_id` for device authors, org,
+    One row per newly stored event (actor = author, `device_id` for device authors, org,
     workgroup, task, session, target `event`/id, `event_id`; detail `{kind, scope, scope_seq, ct_bytes}`).
     Replays and
     refusals are not audited (decision HUB-05, 22).
@@ -135,7 +135,7 @@ One row per newly stored event (actor = author, `device_id` for device authors, 
     `scope_id` is an org (`org:member`) or a workgroup (`wg:read`, archived workgroups stay
     readable); unknown, malformed (non-canonical UUID) and foreign scopes are all `404 not_found`.
 17. **Filters.**
-`kinds` must match the contract pattern and name known kinds only (`request_invalid` otherwise);
+    `kinds` must match the contract pattern and name known kinds only (`request_invalid` otherwise);
     `task`, `session`, `ref` must be canonical UUIDs (contract); `after` default 0, at most 16 digits (contract
     `q_seq`), `limit` default 200, max 1000.
     Without `kinds` `session.terminal` is left out; with `kinds` exactly the listed kinds are returned.
@@ -150,16 +150,16 @@ One row per newly stored event (actor = author, `device_id` for device authors, 
     request, HUB-04).
     Org rights are protected by the org row lock (decision 5).
 20. **Event-ID oracle.**
-A caller who submits its own event under somebody else's event `id` gets `event_conflict`,
+    A caller who submits its own event under somebody else's event `id` gets `event_conflict`,
     which reveals that the ID exists (metadata only; UUIDv7 IDs are not guessable in practice).
 21. **Lock starvation.**
-Overlapping `FOR SHARE` locks of event appends could delay a membership append; PostgreSQL
+    Overlapping `FOR SHARE` locks of event appends could delay a membership append; PostgreSQL
     queues the `FOR UPDATE` request, so later shares wait behind it.
     A load test belongs to PFM-01.
 22. **Page size.**
-`limit=1000` events of up to 256 KiB each is the specification's bound (03-api.md section 1); no
+    `limit=1000` events of up to 256 KiB each is the specification's bound (03-api.md section 1); no
     byte cap is added.
     Clients page with smaller limits for large scopes.
 23. **Hint volume.**
-One `events` hint per stored event and device; batching hints per scope is left to HUB-07's
+    One `events` hint per stored event and device; batching hints per scope is left to HUB-07's
     fan-out, which may coalesce hints of the same scope.

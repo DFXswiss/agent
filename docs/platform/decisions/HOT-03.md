@@ -21,7 +21,7 @@ device's key wrap:
    the SCN-08 correction).
    The wrap is now checked again once the verified logs advance.
 2. **False `log_rollback` (fixed here).**
-A reconcile run requests `GET /v1/device/state` (step 1) and verifies the
+   A reconcile run requests `GET /v1/device/state` (step 1) and verifies the
    logs afterwards (step 2).
    In between, the inbox may verify newer entries of the same org: an event whose `lh` is
    beyond the verified head (for instance the `member.profile` event the new member writes right after `accept`)

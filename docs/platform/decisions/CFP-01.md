@@ -19,7 +19,7 @@ the owner's consent.
    The bundle from the VM is byte for byte what `wrangler pages
    deploy` would upload.
 2. **BLAKE3 in plain Python.**
-Cloudflare keys assets by BLAKE3; the runner has no such library and gets no new
+   Cloudflare keys assets by BLAKE3; the runner has no such library and gets no new
    dependency for one hash.
    The reference algorithm is about 100 lines, tested against the official vectors; the
    module `blake3` is used when installed.
@@ -28,23 +28,23 @@ Cloudflare keys assets by BLAKE3; the runner has no such library and gets no new
    Tasks
    of other people would need the hub's release mirror of ADR-099 §3; that is left to a later order.
 4. **The project list lives in the sealed record.**
-"Projekte nur aus einer Liste, die der Owner pflegt": the owner
+   "Projekte nur aus einer Liste, die der Owner pflegt": the owner
    names the projects with `--project` when storing the token; the device reads the list with the token.
    No hub
    setting, no new route.
 5. **Class `merge`.**
-A deployment to production is a release, not development work: only the merge lane and sessions
+   A deployment to production is a release, not development work: only the merge lane and sessions
    without a profile may deploy.
 6. **No new runner table for the way back.**
-The previous production deployment is read from Cloudflare before each
+   The previous production deployment is read from Cloudflare before each
    deployment and named in the result and the audit row; `cloudflare.pages_rollback` takes it.
    Cloudflare keeps the
    history itself.
 7. **A failed smoke test is no failed operation.**
-The deployment exists either way; the answer says what the real
+   The deployment exists either way; the answer says what the real
    address served, and the session decides on the rollback.
 8. **No retry once the create request left the device.**
-A retryable failure before `POST .../deployments` is retried
+   A retryable failure before `POST .../deployments` is retried
    by the pipeline; once that request is sent, a lost answer may hide a deployment Cloudflare made, and a retry would
    deploy twice and name the first one as the way back - so it fails and says to check the deployments (a connection
    that was never made and a `429` stay retryable).
@@ -53,21 +53,21 @@ A retryable failure before `POST .../deployments` is retried
    without a readable deployment counts as lost, and so does a runner that stopped while the operation ran: the
    pipeline ends it `timeout` without a retry and with the same advice (`pipeline.INTERRUPTED_ACTIONS`).
 9. **The smoke test does not trust the site.**
-The deployed site is the session's: the device follows a redirect only
+   The deployed site is the session's: the device follows a redirect only
    to `https` on the same host, reads a bounded body and ends each try after a deadline, so a site cannot point the
    device at its own network or keep it busy.
 10. **Migration number.**
-The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); a new
+    The hub's series is gapless (ADR-386, the loader of ADR-504 until the switch); a new
     migration takes the next free number of the series when the branch is brought up to date with develop, so the
     kind's migration is `0090_cloudflare_pages_credential` (develop ends at `0089_invite_creator_ended`) rather than the
     0079 named in the order.
     The runner needs no migration.
 11. **One check for released credentials.**
-`dfx.debug` and the Pages operations ask the same question: may the task
+    `dfx.debug` and the Pages operations ask the same question: may the task
     owner's sealed, released credential serve this operation in this workgroup?
     `agent_runner.credentials.released`
     answers it once (`open_released`, with the kind's own refusal texts) and passes a message of the outside service
     on without secrets (`scrubbed`); `dfxdebug.access` and `cfpages.access` keep only their own rules.
 12. **`agents.md`.**
-The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
+    The guide (`src/agent_platform/guide.md`, served as `/agents.md`, ADR-492) and the harness rules
     describe the credential and both operations.

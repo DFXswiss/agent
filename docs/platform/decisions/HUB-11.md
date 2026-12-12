@@ -11,24 +11,24 @@ Decisions taken where `03-api.md` sections 4.1–4.3, 11, 12, `04-crypto.md` sec
    The row takes `kind` and
    `expires_at` from the signed entry, `log_seq` = the entry's `seq`, `created_by` = the admin, `created_at` = receipt.
 2. **Expiry bounds.**
-The hub stores what the signed entry says; the defaults 72 h (user) and 24 h (device) are the
+   The hub stores what the signed entry says; the defaults 72 h (user) and 24 h (device) are the
    browser's choice (WEB-06).
    The hub refuses an expiry that is not in the future or more than 30 days ahead with
    `400 request_invalid`, pointer `/entry/body/expires` (same code as HUB-04 for platform invitations; no dedicated
    code exists in section 11).
 3. **Entry shape.**
-The entry of a create must be an `invite`, of a revoke an `invite_revoke` naming the invitation of
+   The entry of a create must be an `invite`, of a revoke an `invite_revoke` naming the invitation of
    the path, each with an integer `seq`; otherwise `400 request_invalid` (pointer `/entry`, resp.
    `/entry/body/invite_id`).
    `expected_seq` of the append is the entry's `seq` (`seq_conflict` as in HUB-05).
 4. **Rights.**
-`org:admin` is checked first through `orgs.rights.require(..., write=True)`: a member or an outsider
+   `org:admin` is checked first through `orgs.rights.require(..., write=True)`: a member or an outsider
    gets `403 forbidden` on a known org, an unknown org `404 not_found`; the listing (a read) answers `404 not_found`
    to every non-admin.
    The log rule (L5) is checked again by the append.
 5. **Idempotency.**
-The response schemas have no `replayed`.
-An identical repeat of a create (same entry; same package
+   The response schemas have no `replayed`.
+   An identical repeat of a create (same entry; same package
    while it is still stored) answers the original `{invite_id, seq}` without appending or publishing; any other use of
    an existing invitation ID – also of a platform invitation or one of another org, and an ID that appears between the
    check and the insert – is `409 id_conflict`.
@@ -41,13 +41,13 @@ An identical repeat of a create (same entry; same package
    The log projection is the only writer of `revoked_at` for both ways; hub migration
    `0089_invite_creator_ended` marks the rows stored open before this rule the same way.
 6. **Revoke target.**
-An invitation that is not an invitation of this org is `404 not_found` (as the platform revoke of
+   An invitation that is not an invitation of this org is `404 not_found` (as the platform revoke of
    HUB-04).
 7. **Listing.**
-All invitations of the org, newest first, at most 1000 (the contract has no paging for this list);
+   All invitations of the org, newest first, at most 1000 (the contract has no paging for this list);
    state precedence `used` > `revoked` > `expired` > `open` (reuses `platform.invites.state_of`).
 8. **Audit.**
-`invite.create` and `invite.revoke` (detail `invite_id`, `kind`, `org_id` set) next to the `log.invite`
+   `invite.create` and `invite.revoke` (detail `invite_id`, `kind`, `org_id` set) next to the `log.invite`
    / `log.invite_revoke` rows of the log service.
    The accept is audited by HUB-05 as `log.accept`.
    `invite.use` is not
@@ -56,12 +56,12 @@ All invitations of the org, newest first, at most 1000 (the contract has no pagi
    Left as an open item
    for the owner of `orgs/append.py` (report).
 9. **Lock order.**
-Create and revoke lock the org row before the invitation row – the order of every log append
+   Create and revoke lock the org row before the invitation row – the order of every log append
    (`accept` locks the org, then the invitation) – so a revoke racing an accept ends in one success and one
    `seq_conflict` instead of a database deadlock (review finding).
-9a.
-**Live frames.**
-After a committed create or revoke the route reuses `orgs.routes.publish_append` (`log` frames
+   9a.
+   **Live frames.**
+   After a committed create or revoke the route reuses `orgs.routes.publish_append` (`log` frames
    and hints, signal `log.appended`); replays publish nothing.
 
 ## Expiry job (`invites/jobs.py`)
@@ -105,8 +105,8 @@ After a committed create or revoke the route reuses `orgs.routes.publish_append`
     refused proof can never satisfy the "used recovery ceremony" condition that allows the replacement of the recovery
     slot (HUB-03 decision 19); only the registration ceremony, used by `register/finish`, does.
 14. **Codes.**
-Unknown recovery ID or disabled user: `404 not_found`.
-Unknown, used or expired proof ceremony (also a
+    Unknown recovery ID or disabled user: `404 not_found`.
+    Unknown, used or expired proof ceremony (also a
     wrong `user_id`): `400 ceremony_invalid`.
     Wrong proof: `401 signature_invalid` (status of section 11), audited
     `auth.recovery {step: "finish"}` with result `denied`.
@@ -123,7 +123,7 @@ Unknown, used or expired proof ceremony (also a
     counted attempt leaves the window).
     Begins refused by a limit are not audited (no audit flooding).
 16. **Options.**
-The creation options of `recovery/finish` exclude the user's active passkeys (`excludeCredentials`).
+    The creation options of `recovery/finish` exclude the user's active passkeys (`excludeCredentials`).
 
 17a.
 **Review findings kept (low).**
@@ -145,7 +145,7 @@ A proof ceremony could in theory be finished by `register/finish` if its ID were
     It opens the ceremony only after a fresh assertion of an active passkey of the caller (04-crypto.md 5.6; HUB-03
     decision 6).
 18. **Remove.**
-Only an active passkey of the caller (`404 not_found` for foreign, unknown, removed or non-canonical
+    Only an active passkey of the caller (`404 not_found` for foreign, unknown, removed or non-canonical
     IDs – no oracle).
     The user's active passkeys are locked `FOR UPDATE` first, so parallel removals keep one
     (`403 last_passkey`).
@@ -153,7 +153,7 @@ Only an active passkey of the caller (`404 not_found` for foreign, unknown, remo
     sessions certified by that passkey (`ended_at`; the resolver of HUB-03 already refuses them with `key_revoked`).
     Removing the passkey of the current session is allowed; that session ends with it.
 19. **Audit detail.**
-`auth.passkey_remove` names the passkey in `target_kind`/`target_id` with an empty detail,
+    `auth.passkey_remove` names the passkey in `target_kind`/`target_id` with an empty detail,
     following HUB-03 decision 10 (the plaintext word list refuses `credential_id` as a detail key).
 
 ## Shared files
@@ -166,5 +166,5 @@ Only an active passkey of the caller (`404 not_found` for foreign, unknown, remo
     points `register.ADD_MODULE` at a missing module, because this package creates the module; the refusal branch
     stays covered.
 22. **E2E.**
-E2E-02, E2E-03, E2E-30 and E2E-39 have no spec yet (`e2e/platform/specs/` holds only the smoke spec);
+    E2E-02, E2E-03, E2E-30 and E2E-39 have no spec yet (`e2e/platform/specs/` holds only the smoke spec);
     they are written by the packages that own them (WEB-06/08/14, SCN-03).

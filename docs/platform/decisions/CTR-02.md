@@ -17,7 +17,7 @@ Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply uncha
    `api/INDEX.json` is unchanged
    (`POST /v1/device/operations`, 03 section 8.3, belongs to CTR-03).
 2. **Libraries plus thin message files.**
-Reused bodies live once in `guest/objects.json`, `mcp/objects.json`,
+   Reused bodies live once in `guest/objects.json`, `mcp/objects.json`,
    `ops/objects.json` (and the journal bodies in `guest/journal/record.json#/$defs`); every message file is a
    `$ref` to its definition, because references must point at a named `$defs` entry (CTR-01 rule).
    Thus the journal
@@ -63,7 +63,7 @@ Reused bodies live once in `guest/objects.json`, `mcp/objects.json`,
     `enums/session-failure-reasons.json` (required); `prompt_accepted {prompt_id}`; `prompt_refused {prompt_id, reason}`
     with reasons `unregistered` (UserPromptSubmit found no registered hash) and `delivery_failed` (05 section 6.2).
 14. `session.file`: `delete` has `sha256` and `size` null.
-`session.terminal` frames are `[t_ms, code, data]` with code
+    `session.terminal` frames are `[t_ms, code, data]` with code
     `o` or `m` (05 section 4.6 item 5 marker); the whitelist has no `prefixItems`, so the position of each element is
     a producer rule (items are `anyOf` integer/code/text, exactly three); the 16 KiB per record is checked by the
     producer.
@@ -98,7 +98,7 @@ Reused bodies live once in `guest/objects.json`, `mcp/objects.json`,
     The notice is a pattern: count 1–999999, kinds distinct in the fixed order
     `whiteboard.entry, subagent.finished, operation.finished`, separated by `, ` (`mcp/hook-deny-reasons.json#/notice`).
 22. **Hook requests are open third-party input.**
-If the guest refused a body because Claude Code added a field, the
+    If the guest refused a body because Claude Code added a field, the
     hook would fail and Claude Code would continue (fail-open, 05 section 5.5) – for UserPromptSubmit that would skip the
     prompt-origin check.
     The schemas therefore check the listed fields (common fields and per-event fields known for the
@@ -190,7 +190,7 @@ If the guest refused a body because Claude Code added a field, the
 41. **`request_operation.type`** and `operation.request.type` are any text of 1–128 characters, so that even a malformed
     type is forwarded and recorded as `rejected` (`unknown_type`, 05 section 12 step 1).
 42. `platform.query` never carries `get_notifications` (answered locally by the guest, 05 section 9).
-Task titles
+    Task titles
     exclude all control characters and U+2028/U+2029.
 43. Not changed (recorded): cross-field consistency (`session.hook` event/decision/rule, `depth` vs
     `parent_session_id`) and the position typing of terminal frames are producer rules (no `if`/`prefixItems` in the

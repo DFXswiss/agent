@@ -12,7 +12,7 @@ Two stages: a temporary tolerance, then a smaller first load.
    The budget
    itself stayed 3 s. Stage 2 removes the tolerance: the check is strict 3000 ms again.
 2. **Screens load lazily (replaces the lazy-loading part of WEB-13 decision 10).**
-Every screen except sign-in, the
+   Every screen except sign-in, the
    start redirect and not-found loads on first use (`ui/lazy/screen.tsx`, `lazyScreen` in each `routes.tsx`).
    WEB-13
    gave two reasons against lazy screens, and both are now resolved:
@@ -27,7 +27,7 @@ Every screen except sign-in, the
    small registry behind `preloadScreens` ships in the bundle; it costs a few bytes and keeps the tests off the module
    internals.
 3. **Frame while loading, failure inside the shell.**
-The screen area shows `screen.loading` at once (a busy status
+   The screen area shows `screen.loading` at once (a busy status
    with a hidden "Loading…" and three placeholder bars, never an empty page).
    The header, navigation and footer of the
    shell stay, because the layout is in the first load.
@@ -48,7 +48,7 @@ The screen area shows `screen.loading` at once (a busy status
    A direct link into a lazy screen now waits for
    one more chunk after the first load; the first screen, sign-in, does not.
 4. **Chunk groups by reachability, not by share count.**
-The groups `core` and `shared` (`minShareCount: 2`) gathered
+   The groups `core` and `shared` (`minShareCount: 2`) gathered
    every module that two chunks shared.
    With lazy screens, those were mostly modules shared between screens, so the
    whole group was loaded at start (231 KiB instead of 262 KiB, little gain).
@@ -60,9 +60,9 @@ The groups `core` and `shared` (`minShareCount: 2`) gathered
    first load is now three scripts (framework, start, runtime).
    The E2E time check and `e2e/notfound.spec.ts` find the
    entry scripts through `index.html` instead of the single name `index-`.
-4a.
-**The lazy screens share one chunk (`screens`).**
-With one chunk per screen, the merged coverage gate failed the
+   4a.
+   **The lazy screens share one chunk (`screens`).**
+   With one chunk per screen, the merged coverage gate failed the
    way WEB-13 had seen: 99.54 % of branches.
    The cause is in the source maps.
    For a JSX branch that the browser never
@@ -83,14 +83,14 @@ With one chunk per screen, the merged coverage gate failed the
    code (83 KiB gzip) once.
    Before HOT-16, that code was part of the first load.
 5. **Hooks used by the header moved out of their screens.**
-The bell imported `useOpen` from `NotificationsScreen`
+   The bell imported `useOpen` from `NotificationsScreen`
    and the header entry imported `useInviter` from `PlatformInvitesScreen`, which kept both whole screens (and, through
    them, device and member parts) in the first load.
    The hooks now live in `notifications/useOpen.ts` and
    `platform-invites/useInviter.ts`.
    Their behaviour is unchanged.
 6. **Build check: an import back from the importer.**
-The bundler may place code that a lazy chunk and its own
+   The bundler may place code that a lazy chunk and its own
    importer share inside the importer (for example, the uPlot chart chunk imports from the monitoring screen chunk).
    `dynamicImportProblems` demanded such a chunk in the import's dependency list.
    The importing chunk and its static
@@ -98,14 +98,14 @@ The bundler may place code that a lazy chunk and its own
    A chunk imported
    from the first load still needs every unchecked dependency listed (test in `tests/build/lazy-sri.test.ts`).
 7. **`INITIAL_JS_BUDGET` = 219 KiB.**
-This is the measured 199.3 KiB (on `develop` after stage 1, which has grown
+   This is the measured 199.3 KiB (on `develop` after stage 1, which has grown
    since the first measurement of 191.8 KiB) plus 10 %, fixed in `web/build/budget.ts` and
    explained in 06-web.md section 12.2.
    The 300 KiB ceiling of the specification stays.
    The guard is the value the
    build check, the build tests and the E2E budget test enforce.
 8. **Message catalogs stay in the first load (not split per page and language).**
-They are about 40 KiB gzip for both
+   They are about 40 KiB gzip for both
    languages, roughly half of it for areas the first load already uses.
    Loading only the shown language would add a
    request round trip (about 0.56 s on "Fast 3G") after the scripts, which is slower than downloading the second

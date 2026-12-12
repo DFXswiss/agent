@@ -10,12 +10,12 @@ Chat, Sessions tab, session detail with the read-only terminal (06-web.md §2.1,
    `terminal` hold state.
    The new directories `core/chat`, `core/sessions`, `core/terminal` belong to this package.
 2. **One source of session state.**
-Session rows and transitions stay in the `tasks` slice (decision WEB-04 19); the
+   Session rows and transitions stay in the `tasks` slice (decision WEB-04 19); the
    `sessions` slice only keeps the load state and the child IDs of `GET /v1/sessions/{id}`.
    Extra row fields
    (`parent_session_id`, `depth`, `model_id`) are read defensively from the row as received.
 3. **Timeline content.**
-Verified events of the task except `task.meta` (title) and `session.terminal`; `session.hook`
+   Verified events of the task except `task.meta` (title) and `session.terminal`; `session.hook`
    only with `decision: deny`; kinds without a chat-item renderer are not shown (operation cards come with WEB-09 by
    adding files).
    Unverifiable events are attributed to the task by their unchecked header (`task`) and shown as a
@@ -28,13 +28,13 @@ Verified events of the task except `task.meta` (title) and `session.terminal`; `
    Order `(ts, scope_seq)`, system rows after events of the same
    millisecond, then the key.
 4. **Subagent label.**
-Session rows carry no label; a subagent is named by its place in the tree, "Subagent 1",
+   Session rows carry no label; a subagent is named by its place in the tree, "Subagent 1",
    "Subagent 1.2" (creation order under its parent), in the chat (indented) and in the Sessions tab.
 5. **Chat pull.**
-`GET /v1/scopes/{wg}/events?task=…&kinds=…` with the chat kinds (`prompt`, `session.output|tool|file|
+   `GET /v1/scopes/{wg}/events?task=…&kinds=…` with the chat kinds (`prompt`, `session.output|tool|file|
    hook|status`, `operation.params|result`), once per store generation; live events come over the channel.
 6. **Composer and controls.**
-Only for `task:write` (= `wg:write` of the task's workgroup); Stop (`interrupt`) while the
+   Only for `task:write` (= `wg:write` of the task's workgroup); Stop (`interrupt`) while the
    main session is `working`, "End session" (`stop`) in a `<details>` menu while it is neither `stopping`, `stopped`
    nor `failed`; "Close task" with a confirmation in the task menu while the task is not closed.
    A failed send keeps
@@ -42,10 +42,10 @@ Only for `task:write` (= `wg:write` of the task's workgroup); Stop (`interrupt`)
    screen also retries `seq_conflict`, which a prompt cannot get).
    Readers see "You have read access".
 7. **Usage slot.**
-The chat renders `ui/usage/strip.tsx` (export `UsageStrip`) when WEB-10 adds it (discovered by a
+   The chat renders `ui/usage/strip.tsx` (export `UsageStrip`) when WEB-10 adds it (discovered by a
    glob, so the chat needs no change); until then an empty `chat.usage` container.
 8. **Markdown.**
-`react-markdown` with `skipHtml`, no rehype plugins; every link and image source passes
+   `react-markdown` with `skipHtml`, no rehype plugins; every link and image source passes
    `safeUrl` (absolute `http:`, `https:`, `mailto:` only; control characters refused); links get
    `rel="noopener noreferrer nofollow"` and `target="_blank"`.
    Images are rendered as links (the CSP allows no foreign
@@ -56,7 +56,7 @@ The chat renders `ui/usage/strip.tsx` (export `UsageStrip`) when WEB-10 adds it 
    classes on the rendered elements (an imported CSS file would be counted as an app source by the coverage merge).
    The renderer and the terminal are loaded lazily (§12.2).
 9. **Watching terminals.**
-The live channel gets `LiveChannel.setTerminals` (newest three; a running connection is
+   The live channel gets `LiveChannel.setTerminals` (newest three; a running connection is
    reopened with the new `terminal=` list, cursors stay in memory) and `AppSession.watchTerminal` (reference-counted
    per view, the active org's sessions are passed to the channel).
    The hub refuses the whole stream with `404
@@ -68,15 +68,15 @@ The live channel gets `LiveChannel.setTerminals` (newest three; a running connec
    (the query names the watched sessions; 03-api.md §5 has no other way): the banner briefly leaves "Live", the
    cursors stay in memory and the hub replays only what is missing.
 10. **History without the LRU.**
-Terminal history is read with `EventReader.read` (`AppSession.terminal.read`) and
+    Terminal history is read with `EventReader.read` (`AppSession.terminal.read`) and
     kept in the `terminal` slice only while the view is open; it never enters the `events` slice, whose 5 000-entry LRU
     would otherwise push the chat out.
     Live chunks pass the reader like every frame (and the `events` slice).
     The ID
     uniqueness of the reader (E9 on the reader side) is repeated per session in the `terminal` slice.
 11. **Strict order and gap pulls.**
-A session's chunks are a subsequence of the workgroup scope.
-A live chunk at `seq`
+    A session's chunks are a subsequence of the workgroup scope.
+    A live chunk at `seq`
     is applied only if every `scope_seq` between the last known position (`through`) and `seq` is a verified event
     that is not a chunk of this session; anything else (a missing seq from a lost frame or an unwatched session, a
     pending, locked or unverifiable event) may hide a chunk, so the chunk is held and the watcher pulls
@@ -89,7 +89,7 @@ A live chunk at `seq`
     Pulled events are not trusted to match the query: a verified event that is not
     a `session.terminal` of this session is recorded as bad (`header_invalid`), never shown.
 12. **Terminal view.**
-Two xterm screens (WebGL renderer, canvas where WebGL2 is unavailable, loaded before `open()`,
+    Two xterm screens (WebGL renderer, canvas where WebGL2 is unavailable, loaded before `open()`,
     decision WEB-01 19): Follow writes new chunks to the visible one; History replays up to the slider offset into the
     hidden one and swaps (`invisible` class); replays never overlap (xterm's `reset` does not cancel queued writes), a
     request during a running replay waits and only the newest waiting one runs; playback 1×/4×/16× by `Player` (50 ms ticks); back to Follow replays
@@ -108,23 +108,23 @@ Two xterm screens (WebGL renderer, canvas where WebGL2 is unavailable, loaded be
     rows from the store).
     Tabs of both pages are links with `?tab=` (the first tab without parameter).
 15. **Device double for session content.**
-`scripts/hub_test_events.py` (new) seals device-authored session events
+    `scripts/hub_test_events.py` (new) seals device-authored session events
     with the workgroup key the browser wrapped for the device and stores them through `append_events` with every hub
     check, then announces them like the outbox; it also inserts subagent session rows with a `session` frame.
     The
     director only keeps the device identities and routes `POST /sessions/<id>/events` and `/children` to it.
 16. **Spec location.**
-The chat, sessions and terminal specs need the device double, so they live in
+    The chat, sessions and terminal specs need the device double, so they live in
     `web/e2e/devices/{chat,sessions,terminal}.spec.ts` (project `devices`, decision WEB-04 16) instead of `web/e2e/`.
     `e2e/helpers/sessions.ts` adds the director calls and `grantOwnAccess` (a `grant` entry with the verified platform
     state; the reader test keeps only read access to a second workgroup, the default workgroup is always writable).
 17. **No-input proof.**
-The terminal spec types, presses Enter, Ctrl+C, pastes from the clipboard and dispatches a
+    The terminal spec types, presses Enter, Ctrl+C, pastes from the clipboard and dispatches a
     paste event on the viewport while recording every request of the page: none is made.
     A MutationObserver installed
     before any script proves that no `<style>` element is inserted; the CSP fixture fails on any violation.
 18. **Foreign files touched (minimal).**
-`core/net/sse.ts` (watched terminals, refusal), `core/account/session.ts`
+    `core/net/sse.ts` (watched terminals, refusal), `core/account/session.ts`
     (watch list, `terminal` context), `ui/screens/task/TaskScreen.tsx` (the frame of WEB-04, now the tab frame of this
     package as planned), `tests/ui/tasks.test.tsx` and `e2e/devices/home.spec.ts` (the prompt is a chat item now:
     `chat.prompt.text` instead of `task.prompt`), `tests/ui/registries.test.tsx` (the registries are no longer empty),
@@ -134,7 +134,7 @@ The terminal spec types, presses Enter, Ctrl+C, pastes from the clipboard and di
 19. **E2E-08/12/13** (`e2e/platform/specs/`) do not exist yet (only E2E-00); the scenario packages write them on these
     screens and test IDs.
 20. **Independent review – handled.**
-High, fixed: pulled history events were not checked against the session and
+    High, fixed: pulled history events were not checked against the session and
     kind (11); fast slider moves could mix replays (12).
     Medium, fixed: one refused session dropped every watched
     terminal (9); a sign-out during a pull left the watcher marked as pulling; unverifiable `session.terminal` events

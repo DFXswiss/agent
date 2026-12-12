@@ -64,18 +64,18 @@
    - `ceremony`, `request_nonce`, `browser_session.statement`, `user_identity.recovery_id`: authentication (challenges,
      replay nonces, the signed session statement, the ID derived from the recovery code - not the code);
    - `whiteboard_entry`: entry IDs plus event references (event headers); `notify` belongs to notifications.
-   The check compares live schema and map in both directions and the SQL type with the content type, and checks the
-   values of every text-like metadata column (identifiers, kinds, states, codes, hashes, signed JSON documents with
-   their strings and object keys, the session statement): only tokens `^[A-Za-z0-9_.:/+=-]*$`.
-   This excludes free text
-   with spaces or non-ASCII letters; a single ASCII word would pass, so the canary scan (with a one-word ASCII canary
-   per field) stays the check for content.
-   Offending values are counted, never copied into the report.
-   A unit test
-   keeps the map equal to the migrations' columns (added, dropped and renamed ones), so a new column without a decision
-   fails the gate before E2E.
-   The review asked to report the interpretations as deviations and amend section 7; the
-   specification is not this package's to change, so ADR-046 records them as the binding classification.
+     The check compares live schema and map in both directions and the SQL type with the content type, and checks the
+     values of every text-like metadata column (identifiers, kinds, states, codes, hashes, signed JSON documents with
+     their strings and object keys, the session statement): only tokens `^[A-Za-z0-9_.:/+=-]*$`.
+     This excludes free text
+     with spaces or non-ASCII letters; a single ASCII word would pass, so the canary scan (with a one-word ASCII canary
+     per field) stays the check for content.
+     Offending values are counted, never copied into the report.
+     A unit test
+     keeps the map equal to the migrations' columns (added, dropped and renamed ones), so a new column without a decision
+     fails the gate before E2E.
+     The review asked to report the interpretations as deviations and amend section 7; the
+     specification is not this package's to change, so ADR-046 records them as the binding classification.
 7. **Positive control on the runner device** (`POST /canary/runner`): double journals, runner and double logs and a
    plain dump of every runner's store.
    The spec requires the labels the execution device must have handled in plaintext

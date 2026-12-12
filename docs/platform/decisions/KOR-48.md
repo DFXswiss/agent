@@ -9,22 +9,22 @@ rules [A2](../KONZEPT.md#a-2), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#
    and `agent_platform/pulls.py` share one text checked by a test).
    The text was never released before, so it stays v1.
 2. **Merge in the runner, not with `git`.**
-The runner has no `git` binary (ADR-015); the three-way merge is done
+   The runner has no `git` binary (ADR-015); the three-way merge is done
    in Python (diff3 on `difflib` matching blocks).
    A merge may report a conflict where `git` would merge cleanly;
    the AI resolves it.
    Never the reverse in the tested cases.
 3. **Status read as a device request.**
-Tokens never leave a device and repositories are confidential, so the
+   Tokens never leave a device and repositories are confidential, so the
    fresh state comes from a device request `github.pull_status`, not from a hub route.
 4. **Old links without body.**
-Links registered before this package have no `sealed` body; they are listed as
+   Links registered before this package have no `sealed` body; they are listed as
    "details unavailable" with their task.
    No backfill (the hub cannot, the runner does not keep the relation).
 5. **Device-registered links cannot be deleted.**
-Only links a person made by address can be removed.
+   Only links a person made by address can be removed.
 6. **Forks not supported.**
-A pull request whose head lives in another repository needs other rights and a push to
+   A pull request whose head lives in another repository needs other rights and a push to
    that repository; `github.merge_base` refuses it (`merge_unsupported`) and the view shows the button as not
    available.
    A later package can add it.
@@ -33,10 +33,10 @@ A pull request whose head lives in another repository needs other rights and a p
    Another account's fork stays
    `merge_unsupported`; the view's button is unchanged.
 7. **No client backfill of old links.**
-Reading every task's `github.create_pull_request` results to seal old links
+   Reading every task's `github.create_pull_request` results to seal old links
    would scale with the history; old links are few (the registration exists since KOR-33) and keep their task.
 8. **Dedupe of a merge commit without a new field.**
-The dedupe field set of `github.commit` (shared with the hub,
+   The dedupe field set of `github.commit` (shared with the hub,
    its vectors and older runners) stays; the value of `tree_sha` is `<tree sha>+<merge parent>` for a merge commit
    (text fields are allowed by the normalisation), so a merge commit never shares the slot of a single-parent commit
    with the same parent and tree (code review M2).
@@ -50,7 +50,7 @@ The dedupe field set of `github.commit` (shared with the hub,
     executor (the session waits for the operation), one-by-one status reads (inside the request limit), the old-hub
     fallback on `/sealed`.
 11. **First-load guard 221 KiB.**
-After the rebases onto `develop` this package measured 221.5 KiB against the guard
+    After the rebases onto `develop` this package measured 221.5 KiB against the guard
     (219 KiB, raised to 220 KiB by KOR-57 meanwhile).
     The pull-request texts now load with the pull-request code
     (`core/i18n/lazy/pulls.ts`, `extendCatalogs`, 06-web.md §12.2; only the navigation label stays in the first load,

@@ -106,7 +106,7 @@ For every task whose newest main session is live on a failed device (interrupted
    The rule binds
    the hub's own move; a later follow-up is placed by the scheduler as any new session.
 2. `choose` of ADR-075 decides.
-**No placement** (only one device, others full or offline): nothing changes; the task
+   **No placement** (only one device, others full or offline): nothing changes; the task
    stays `scheduling/device_failed` (active session) or `idle` (idle session: a follow-up waits for the device as
    before, KOR-46), and the next sweep tries again.
    Exception (ADR-1006): when the failed device is retired, the
@@ -128,7 +128,7 @@ For every task whose newest main session is live on a failed device (interrupted
      The task
      becomes `idle`; the next follow-up creates a new main session that restores the context.
 4. **Prompts.**
-The successor takes the lost session's undelivered prompts in event order (carry-over of KOR-11; its
+   The successor takes the lost session's undelivered prompts in event order (carry-over of KOR-11; its
    first-transition reason `device_failed` counts like the hub's other attempts, so this also holds for a lost session
    that `failed`, §3.7); withdrawals (ADR-083) keep working.
    **The interrupted instruction is delivered again:** when
@@ -142,7 +142,7 @@ The successor takes the lost session's undelivered prompts in event order (carry
    instruction is completed at least once; a repeated step with an external effect meets the duplicate protection of
    the operations (KOR-28) or the executor's own check (an existing pull request).
 5. **Restore.**
-The hub pins the task's newest complete checkpoint at the move (`session.restore_object`); the device
+   The hub pins the task's newest complete checkpoint at the move (`session.restore_object`); the device
    state names it as the successor's `context` while it is complete (then the newest again), so a checkpoint the lost
    device uploads late never changes what the successor restores.
    `failovers {session_id, from_session,
@@ -164,7 +164,7 @@ The hub pins the task's newest complete checkpoint at the move (`session.restore
    Successors of several workgroups can overbook a
    device; it refuses what does not fit and ADR-049 places the next attempt.
 7. **A device back after a restart.**
-A restarted runner reports the sessions it lost `failed` (`device_shutdown`,
+   A restarted runner reports the sessions it lost `failed` (`device_shutdown`,
    `guest_unreachable`).
    For a main session that was interrupted (its device stayed away beyond the deadline) the hub
    creates the successor at once by the same rules on any device - the same one included (`load.decide`) - instead of
@@ -288,14 +288,14 @@ room while another device has room) adds a second reason to move, with the same 
   Unlike §3 the device works and decides itself: the hub asks it to release the
   task's main session (`release`, ADR-631 §3), and the device ends the session `stopped` with the reason `device_short`
   - not `device_failed` - and uploads its final checkpoint, so nothing running is lost when that checkpoint is within
-  the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111
-  addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds,
-  an earlier one, so the work after it is lost, or, without one, by the reported emergency path), and no operation ends
-  `device_failed`.
-  The hub's next session is created by the carry-over of KOR-11, extended (03-api.md §4.6.3), on the
-  device with room; audit `task.moved`.
-  The candidates are those of §3.1 (an own device only within its organization,
-  the pin, the keys, the credit).
+    the limit (a final checkpoint above `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`, 32 MiB by default since the ADR-111
+    addendum of 2026-12-08, stays on the old device; the session then continues from the newest checkpoint the hub holds,
+    an earlier one, so the work after it is lost, or, without one, by the reported emergency path), and no operation ends
+    `device_failed`.
+    The hub's next session is created by the carry-over of KOR-11, extended (03-api.md §4.6.3), on the
+    device with room; audit `task.moved`.
+    The candidates are those of §3.1 (an own device only within its organization,
+    the pin, the keys, the credit).
 - **A cut turn is repeated as after a failed device** (§3.4, §3.5): a turn that waits for a work VM start and has had
   no effect outside the platform is cut by its device (ADR-631 §6); the next session takes the cut prompt again first
   (`redeliver_event_id`), gets `failover_of` = the cut session with `cut: true` on the session row and on the

@@ -8,12 +8,12 @@ Builds on [ADR-090](../adr/090-every-subscription-logged-in-centrally.md).
    The primary record keeps `claude setup-token` and its body form
    (the deployed web client opens it); the work package asks to leave it as it is.
 2. **The link comes from the screen.**
-The probe of the pinned program (2.1.330, no account) showed that the URL it
+   The probe of the pinned program (2.1.330, no account) showed that the URL it
    hands to `BROWSER` redirects to `localhost`; the link of the code page is the one on the screen (also an OSC 8
    hyperlink).
    The capture helper stays (so the device never opens a browser), its URL is ignored for the full login.
 3. **Keychain refused by a private `security`.**
-The program reaches the keychain only through `security` in `PATH`
+   The program reaches the keychain only through `security` in `PATH`
    (probe: every lookup went to the private script).
    The keychain is never written: the private script answers
    lookups and deletes with 44 (not found), refuses everything else with 1 and writes nothing.
@@ -23,12 +23,12 @@ The program reaches the keychain only through `security` in `PATH`
    a missing store after the program ended is `token_invalid` – nothing is read from anywhere else.
 4. **`scope_missing` is reused** (the closed list already had it for GitHub); no new failure code.
 5. **Renewal through the token endpoint, not the program.**
-The program has no command that renews without a
+   The program has no command that renews without a
    session start, and `CLAUDE_CODE_CUSTOM_OAUTH_URL` is refused, so the program cannot be driven against a double.
    The request is the one the pinned program sends (JSON, `grant_type`, `refresh_token`, `client_id`, `scope`);
    address and client ID are settings with the pinned values as defaults.
 6. **Refresh token in the sealed record, pending renewals in the runner store as ciphertext.**
-Keeping it only on
+   Keeping it only on
    one device would lose the subscription with the device; the store holds the sealed next version and the sealed
    replaced version, never plaintext.
 7. **Design review findings** (fresh context, before the build): the device that wrote the stored version may finish
@@ -40,14 +40,14 @@ Keeping it only on
    changed: preferring renewal-capable devices in the hub's election (would change the election of ADR-090 for all
    owners; the runners are rolled out before the first full login instead).
 8. **The agent tool keeps fields it does not know.**
-It used to refuse any unknown body field; a body of a later
+   It used to refuse any unknown body field; a body of a later
    version would then be "unverifiable" and could not be renamed or logged out.
    Known fields are still checked.
    The KOR-69 test that expected an unknown field to be refused now expects it to be listed.
 9. **`expires_at` with milliseconds** (the contract time); the program's `expiresAt` (ms) is converted.
 10. **Measuring after a `401` renewal** is due at the next tick (30 s), not after 900 s.
 11. **The web client's dialogs (KOR-69, not yet merged) must accept the full login.**
-On the branch of KOR-69 the
+    On the branch of KOR-69 the
     web core checks a closed list of body fields with the kinds `setup_token`/`login_token` only and "Log out" drops
     only the token: a full login would show as "cannot be opened" there and a logged-out one would keep its refresh
     token.
@@ -58,7 +58,7 @@ On the branch of KOR-69 the
     part, which is merged after this package.
     A record marked `relogin` has no token and shows "Log in now".
 12. **Findings of the independent code review** (no high ones).
-Fixed: an answer whose `expires_in` or scopes are out
+    Fixed: an answer whose `expires_in` or scopes are out
     of form is kept (the provider has rotated the refresh token by then; 3600 s assumed, scopes left out); a record
     that does not open for a moment (key not synced) is read again at the next tick instead of being remembered as
     "not renewable"; config docstrings; ADR and spec texts (retry constant, `scope_missing` reused, the plaintext

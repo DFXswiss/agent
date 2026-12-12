@@ -46,31 +46,31 @@ None of them shows the start relation across tasks, nor who created a task.
    The creators are
    looked up for the listed tasks only, after the limit.
 3. **The tree in the client.**
-An orchestrator session that is itself a node of the tree takes the tasks it created
+   An orchestrator session that is itself a node of the tree takes the tasks it created
    below it; otherwise the creator is a node at the top.
    The top nodes follow the best placed task each holds, so a
    pinned task comes first also below an orchestrator.
    A task's main session is labelled with the task's title.
    Every session shows its short ID, its model (colour and name), its start time and how many it started.
 4. **Live.**
-The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
+   The page keeps the read and adds the sessions of the `session` frames of the listed tasks (the `tasks`
    slice), also a changed model of a session it has; a session of a task the read did not list that arrives after
    the read was sent (what the browser held then, not a time, decides) reads the tree again at most once
    per window of the monitoring overview after the last read (`RELOAD_MS`, 15 seconds, the same schedule the overview
    uses for entities it does not list yet), also after a failed read – one request, never one per session.
 5. **Pin.**
-`PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
+   `PUT`/`DELETE /v1/tasks/{task}/pin` (`task:read`) store the person's pin in `hub.task_pin` (hub migration
    `0096_task_pins`; audit `task.pin`/`task.unpin`), so the order is the same in every browser and in the agent tool
    (rule E-50); a pin is personal and changes nothing for others.
    The hub does not delete (E-66): an unpin sets the
    pin's `unpinned_at` and keeps the row, a later pin adds a new row, and only open pins count; the table has no
    foreign key, so no deletion elsewhere deletes a pin.
 6. **One place** (E-61).
-The tree of one task is its tab "Sessions", which gains the start time and how many each
+   The tree of one task is its tab "Sessions", which gains the start time and how many each
    session started; the page is the same view at the scope of the organization (ADR-642 §1: the same view of another
    scope at the place of that scope), and the tab links to it.
 7. **Agent tool.**
-`session starts --org [--task]`, `task pin --task`, `task unpin --task` (agent-parity.md).
+   `session starts --org [--task]`, `task pin --task`, `task unpin --task` (agent-parity.md).
 
 ## Consequences
 

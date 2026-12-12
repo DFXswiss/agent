@@ -30,19 +30,19 @@ inkl Push Benachrichtigungen analog 21gifts/app").
    The build writes `manifest.webmanifest`, the app icons and `sw.js` next to `index.html`; the hub
    delivers them (06-web.md §10.6) and the CSP gains `manifest-src 'self'; worker-src 'self'`, nothing else.
 2. **A worker for push only.**
-The service worker has no `fetch` handler and caches no part of the app: it cannot
+   The service worker has no `fetch` handler and caches no part of the app: it cannot
    serve or keep code, so the integrity checks of every script (06-web.md §10.2) stay as they are.
    It is registered
    only when a person switches push on; every start of the app asks it to update (`updateViaCache: 'none'`,
    `skipWaiting`, `clients.claim`).
 3. **Which notifications are pushed.**
-The existing rules of ADR-020 decide who is notified; push is one more way of
+   The existing rules of ADR-020 decide who is notified; push is one more way of
    delivering their rows, from the one place every row passes (`publish_rows`): `task.idle` (a task is done),
    `task.failed`, `task.attention` in `needs_decision` (a question or approval, another decision, or a task captured
    for a person, ADR-351) and in `blocked`, and `task.reply`.
    Every other kind stays in the app.
 4. **Stored centrally.**
-`hub.push_subscription` holds each browser's endpoint and keys for its user (hub migration
+   `hub.push_subscription` holds each browser's endpoint and keys for its user (hub migration
    0067); every device lists and removes every subscription of the account (Settings → Push notifications, and the
    tool's `notifications push-devices` / `push-remove`).
    Only the browser's permission is given on the device itself -
@@ -50,13 +50,13 @@ The existing rules of ADR-020 decide who is notified; push is one more way of
    The VAPID key pair (`hub.push_key`) is created by the hub on first use:
    no secret on any machine, no operator step.
 5. **No content.**
-The payload is `{v, kind, variant, url, tag, notification_id, lang, unread}`; the service worker
+   The payload is `{v, kind, variant, url, tag, notification_id, lang, unread}`; the service worker
    turns `variant` into a fixed sentence in German or English.
    It is encrypted for the browser (RFC 8291), so the push
    service of the browser vendor reads nothing, and the hub sends nothing it does not already hold in plaintext
    (kinds, IDs, counts).
 6. **Only to push services.**
-The hub sends only to `https` endpoints of the known push services (Apple, Google,
+   The hub sends only to `https` endpoints of the known push services (Apple, Google,
    Mozilla, Microsoft); any other address, an internal one above all, is refused when it is stored.
    A push service that
    answers 404 or 410 has dropped the subscription: the hub deletes it (since rule [E-66](../KONZEPT.md#e-66),

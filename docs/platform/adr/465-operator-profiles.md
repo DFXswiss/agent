@@ -27,15 +27,15 @@ no shell on the device.
    `/v1/metrics`), the platform role `operator` of the verified platform log (as the operator's subscriptions use
    it), and the root wrapper plus sudoers pattern of the work VMs and the DFU restore (ADR-059, ADR-325).
 2. **Who.**
-Only a request the user signed itself, of a user with the role `operator`; a request of an agent is
+   Only a request the user signed itself, of a user with the role `operator`; a request of an agent is
    refused, so no session and no hosted orchestrator can start a capture.
    No MCP tool, no API port route, no
    `api.sock` op; nftables and peer checks are unchanged.
 3. **Never local variables.**
-One module (`agent_guest/profiler.py`) builds every py-spy command line and refuses one
+   One module (`agent_guest/profiler.py`) builds every py-spy command line and refuses one
    with `--locals`; the runner's wrapper takes only a closed list of flags.
 4. **No effect beyond sampling.**
-`--nonblocking` - except for `native`, which py-spy can only sample by pausing each
+   `--nonblocking` - except for `native`, which py-spy can only sample by pausing each
    sampled thread for that moment (it refuses the pair) -, one capture per process (the request's slot is its `vm`
    and `target`), bounded duration (300 s), rate (1000/s) and output (64 MiB; at most 3.75 MiB of gzip, 24 chunks of
    160 KiB, in the answer, so that every response of the request together stays below the 8 MiB one hub answer may
@@ -109,7 +109,7 @@ The grant is now a property of the device's install profile, not of the golden:
    `config_invalid`.
    `TEST_MODE` is not used for it and is unchanged (ADR-036).
 2. **Handed to the guest like the control token.**
-The runner sets the Lima parameter `AGENT_GUEST_OPERATOR_ROOT`
+   The runner sets the Lima parameter `AGENT_GUEST_OPERATOR_ROOT`
    at every start of a guest VM - the first start of a clone and every restart (`vm/pool.py`
    `VmEnv.guest_params`, `vm/lifecycle.py`) - but only when the instance's `lima.yaml` declares it: Lima 2.x refuses
    to start an instance with a parameter no provisioning script uses, so a VM of an older golden starts as before.
@@ -121,7 +121,7 @@ The runner sets the Lima parameter `AGENT_GUEST_OPERATOR_ROOT`
    the other value, and a start whose `lima.yaml` cannot be read or whose lookup fails does not go ahead without the
    parameter (fail closed); an instance that no longer exists is still reported by the start itself (HOT-38).
 3. **Applied at every boot, fail closed.**
-The golden's provisioning step stages the parameter on the root-only
+   The golden's provisioning step stages the parameter on the root-only
    tmpfs, `agent-guest-harden.service` reads it at every boot: exactly `on` writes `sudoers-operator-root.in`
    (`ALL`), anything else - `off`, an unknown value, no parameter at all - writes `sudoers.in`, the rule of
    `05-runner.md` §3.1 as it was before decision 6 (the two service restarts and Lima's two reads, HOT-34).
@@ -134,7 +134,7 @@ The golden's provisioning step stages the parameter on the root-only
    guest: its clones start like an organisation device's, so `lima_sudo_rule` must be the restricted rule and
    `session_sudo` must find no session user with sudo (`agent_doubles/atk/guest_probe.py`).
 4. **Profiles on a restricted device.**
-`agent-platform device profile` needs neither the grant nor a narrower sudo
+   `agent-platform device profile` needs neither the grant nor a narrower sudo
    rule.
    Evidence: the runner serves `process.profile` for a guest target through the control socket with the
    control token (`agent_runner/profiling/requests.py` `guest_profile` -> `GuestClient.profile`, `POST
@@ -149,7 +149,7 @@ The golden's provisioning step stages the parameter on the root-only
    Only
    the manual `limactl shell <vm> sudo py-spy …` of the consequences needs the grant; it stays on platform devices.
 5. **Rollout and migration.**
-Platform devices keep root in their guest VMs without a step: their device kind gives
+   Platform devices keep root in their guest VMs without a step: their device kind gives
    `on`, a reinstall with `--profile platform` writes it.
    An organisation device that already runs a golden of
    decision 6 keeps that golden's rule in each of its VMs until the VM runs a golden built with this addendum: the

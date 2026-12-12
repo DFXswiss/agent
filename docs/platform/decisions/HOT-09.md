@@ -25,7 +25,7 @@ Concept references: [§3](../KONZEPT.md#k-3) (a working session in under ten sec
    new listing), kept in `guest_meta` and served from memory (the watcher polls every 50 ms; a journal transaction
    per poll slowed other threads in the tests).
 3. **One writer for `agent_starting` -> `prompt_delivering`: the delivery watcher.**
-The transcript follower and the
+   The transcript follower and the
    recorder's first pane output used to make that move as well ("TUI up"); in the first green run they did so before
    the tools arrived, and the prompt was typed then.
    They now only name the Claude session; the class of bypass is
@@ -77,7 +77,7 @@ Medium and low findings and what became of them:
    have failed the start.
    The API process repeats an `unavailable` report every second, up to 30 times.
 3. **Low, kept**: the mark is set a moment before the `tools/list` answer leaves the API process.
-Typing the prompt
+   Typing the prompt
    takes at least 300 ms (pause before Enter), so the agent has the list before the prompt is submitted.
 4. **Low, fixed**: deadline 25 s, at most 30 s (3 runs plus their starts within the runner's 120 s).
 5. **Medium, kept as documented limit**: a page beyond the first 1000 entries of GitHub's list (issues and pull

@@ -114,7 +114,7 @@ On the execution device, after `agent-runner workvm install` and with the Cloudf
 
 1. `images/workvm/egress-check.sh --account <slot> --site-ip <site address>` (host side, root) passes.
 2. A work VM of slot `<slot>` runs (requested by a test session).
-Copy the probe in and run it as root through the
+   Copy the probe in and run it as root through the
    slot wrapper (the file must be readable by the slot account, e.g. a copy under `/tmp`):
    ```
    sudo -n -u <slot> /usr/local/libexec/agent-runner-workvm-limactl copy /tmp/attack-probes.sh <vm>:/tmp/

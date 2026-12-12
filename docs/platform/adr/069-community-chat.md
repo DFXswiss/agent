@@ -56,7 +56,7 @@ Status: Accepted (2026-11-23)
    Each epoch carries a **key check** `HMAC(CMK_e,
    P‖"community-check\0"‖canonical({"epoch":e}))` set by its creator, so a recipient detects a wrong key.
 3. **Distribution: anonymous key requests.**
-A client without the key makes one open **request** with a fresh
+   A client without the key makes one open **request** with a fresh
    X25519 key (`PUT /v1/community/request`, signed by the user's identity; the hub checks the signature).
    Every
    client that holds the key serves open requests in the background: it sees only the request ID and the request's
@@ -84,7 +84,7 @@ A client without the key makes one open **request** with a fresh
    identity signatures.
    The hub sees only the metadata of `14-community.md` §2.3 – never names or text.
 5. **Moderation role at the hub, granted by the operator.**
-Moderators are kept in the hub table
+   Moderators are kept in the hub table
    `community_moderator`, granted and revoked with the operator CLI (`agent-hub community moderator grant|revoke|list`,
    root-signed requests like `agent-hub platform`).
    They are **not** a platform-log role: moderation is enforced only by
@@ -104,21 +104,21 @@ Moderators are kept in the hub table
    never text or names).
    The hub marks moderators in the pages it serves, so clients can show a badge.
 6. **Visibility of users.**
-A user appears to others only through messages they wrote, with the display name they
+   A user appears to others only through messages they wrote, with the display name they
    chose for the community and a short mark derived from their user ID (so two people with the same name stay
    distinguishable).
    There is no list of accounts, no org names, no member count, and key requests carry no user ID.
 7. **Limits.**
-Text ≤ 2000 characters, display name ≤ 64 characters, ciphertext ≤ 16 KiB; per user a token bucket of
+   Text ≤ 2000 characters, display name ≤ 64 characters, ciphertext ≤ 16 KiB; per user a token bucket of
    5 posts, refilled with one post every 6 s (`429 rate_limited` with `Retry-After`, a friendly message in the UI).
 8. **Live updates.**
-A new audience `all` (every open browser stream, whatever org it follows) carries the frame
+   A new audience `all` (every open browser stream, whatever org it follows) carries the frame
    `community {change, seq}`; `delete` names the `seq` of the removed message, so open clients drop it at once.
    Clients pull new messages.
    Old clients ignore the unknown frame; a new client against a hub without the community
    hides the area.
 9. **AI.**
-Agents of KOR-24 act for their user with the user's identity and use the same HTTP endpoints (every step
+   Agents of KOR-24 act for their user with the user's identity and use the same HTTP endpoints (every step
    works without a browser; the display name comes from the user's newest own message, else the member profile).
    They were coupled explicitly by the user and act on the user's instructions.
    **KI sessions do not read or write

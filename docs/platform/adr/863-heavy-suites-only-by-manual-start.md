@@ -60,7 +60,7 @@ guard runs per real pull request event.
    Start one with `gh workflow run <workflow> --ref <branch>`, or on
    GitHub Actions -> the workflow -> Run workflow, and only when a person asks for it.
 2. **The label `CI` restarts only the fast checks.**
-`platform-static.yml` (lint, format, types) and
+   `platform-static.yml` (lint, format, types) and
    `platform-web.yml` (release checks, lint, types, Vitest, build) take `labeled` in their `pull_request` types; their
    job runs on a `labeled` event only for the label `CI` (GitHub compares it without case).
    Any other label starts a
@@ -68,7 +68,7 @@ guard runs per real pull request event.
    Their
    `paths` filters stay: the label `CI` on a pull request outside a workflow's paths starts nothing there.
 3. **A pull request becomes ready on fast CI alone.**
-`.github/pr-guard.json` no longer names `test.yml` or
+   `.github/pr-guard.json` no longer names `test.yml` or
    `platform-runner.yml` (not in `required_workflows`, `conditional_workflows`, `workflow_approval` or
    `required_checks`).
    The lifecycle reports a required workflow without a run for the head as missing
@@ -85,14 +85,14 @@ guard runs per real pull request event.
    instead was the alternative; it would install the whole platform for every Markdown change and break the
    agreement of `scripts/agent_ci_check.py` with that filter.
 4. **A skipped run decides nothing.**
-The lifecycle takes the newest run of each workflow for the head.
-A label other
+   The lifecycle takes the newest run of each workflow for the head.
+   A label other
    than `CI` would make that a skipped run and hide an older failed check of the same workflow and head.
    A run GitHub
    concluded `skipped` therefore neither decides nor hides an older run of the same workflow that did run
    (`ci_state`); a workflow whose runs were all skipped is still decided by its newest run.
 5. **Nothing is held, so nothing is released.**
-`platform-review-hold.yml` and its signal `platform-ci-signal.yml` are
+   `platform-review-hold.yml` and its signal `platform-ci-signal.yml` are
    removed, and with them the delegation of ADR-817 (`agent/ci` of the platform CI made the GitHub suites skip) and
    the stale-run cancel of closed pull requests: the GitHub runs of a pull request are now only the fast checks of a
    few minutes, which no backlog of hours can build up from.
@@ -101,7 +101,7 @@ A label other
    `test.yml`) runs its gate from there and would start its heavy jobs if the file were missing; the stub answers
    `released=false` for every such run.
 6. **The guard runs once per pull request event** (unchanged from the first version).
-`a38-guard.yml` lists on
+   `a38-guard.yml` lists on
    `workflow_run` only `a38 pr event`.
    Comments, manual runs and the schedule (`17,47 * * * *`) start it as before; the
    schedule is the safety net that picks up a pull request whose CI finished.

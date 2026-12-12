@@ -15,7 +15,7 @@ Decisions taken where `03-api.md` sections 4.9, 5, 6.1 and 6.2, `02-data-model.m
    Only the live part (frames, `ping` hints) uses the after-commit signal
    `event.appended` (`notifications/signals.py`).
 2. **The hub projects, it does not refuse.**
-Acceptance stays with the kind rules of HUB-06 (04 section 4.3; the
+   Acceptance stays with the kind rules of HUB-06 (04 section 4.3; the
    contract vectors contain edits of entries the hub has never seen).
    The projection is lenient instead: the first
    `whiteboard.entry` of an ID creates the row (a later entry with the same ID - on any level - is a plain,
@@ -24,20 +24,20 @@ Acceptance stays with the kind rules of HUB-06 (04 section 4.3; the
    An edit from another workgroup with a foreign entry ID therefore changes nothing:
    it is stored in its own scope, readers of the entry's scope never receive it, and the history ignores it.
 3. **Level from the header.**
-The body (with `level`) is ciphertext; the hub derives the level from the header: scope
+   The body (with `level`) is ciphertext; the hub derives the level from the header: scope
    `org` → `org`, scope `wg` without task → `workgroup`, with task → `task`.
 4. **Times.**
-`created_at`/`updated_at` are the hub receive times of the creating/latest projected event (not the
+   `created_at`/`updated_at` are the hub receive times of the creating/latest projected event (not the
    author's `ts`), so the rebuild reproduces them from `hub.event`.
 5. **Rebuild order and the `notify` flag.**
-The rebuild replays the whiteboard events in the order of their
+   The rebuild replays the whiteboard events in the order of their
    `event.append` audit rows (gapless `seq` under the global audit lock, held until commit = the store order, also
    across scopes for colliding entry IDs).
    The `notify` flag is not part of the stored event; it comes back from the
    `whiteboard.notify` audit row (`event_id` = the creating event), which is written for every notified entry, also
    with zero recipients.
 6. **History = projected events.**
-`GET /v1/whiteboards/{entry}/history` returns the creating event plus the
+   `GET /v1/whiteboards/{entry}/history` returns the creating event plus the
    edit/delete events of the same scope, `ref` and task between creation and `latest_event_id` - exactly what the
    projection applied (no duplicate entries, no edits after the delete, nothing from other scopes).
    Cap 10000
@@ -81,7 +81,7 @@ The rebuild replays the whiteboard events in the order of their
     The live frame is filtered by the
     stream (org and workgroup of the stream, HUB-07).
 15. **Signal subscribers need a pool.**
-Like the other areas, the subscribers queue their work on one background thread
+    Like the other areas, the subscribers queue their work on one background thread
     and use the context bound by the job `notifications.bind_context` (first run at process start, hourly after).
     Across several hub processes the dedupe of 10-12 is not serialised; a duplicate reminder in a race of two
     processes is accepted (content-free, harmless).
@@ -111,7 +111,7 @@ Like the other areas, the subscribers queue their work on one background thread
     task-level entry is projected only when its task belongs to the event's workgroup; otherwise it stays an
     unprojected event without notifications or pings (pings additionally match workgroup and task).
 22. **Repeated entry ID with `notify` (medium, fixed).**
-The after-commit fan-out runs only when the signalled event
+    The after-commit fan-out runs only when the signalled event
     created the entry, so a later event with a known ID never re-sends the original's frames and hints.
 23. **Fan-out lookups (medium, fixed):** decision 20.
 24. **Rebuild vs. concurrent appends (low, fixed):** the rebuild takes the audit lock first.

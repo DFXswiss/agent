@@ -43,13 +43,13 @@ manages other sessions): an agreement with a person is one more kind of task it 
    lists and `needs_decision_mine` of the summary) counts such a record for the assignee and no longer for the owner.
    A changed status or person derives the record again; a new person is a new occasion.
 2. **The notification there.**
-`task.attention` of an `assigned` occasion goes to the assignee (while it reads the
+   `task.attention` of an `assigned` occasion goes to the assignee (while it reads the
    workgroup) instead of the owner.
    The web names it "Task Y was assigned to you and waits for your answer" and opens
    the task.
 3. **The conversation.**
-Answers and follow-up questions are entries on the task's whiteboard.
-A new task-level entry
+   Answers and follow-up questions are entries on the task's whiteboard.
+   A new task-level entry
    of a task assigned to another person than its owner writes `task.reply` (`ref` the entry) to owner and assignee
    except its author (the user of an agent author), each while it reads the workgroup, in the storing transaction;
    an entry sent with `notify` already reaches every reader as `whiteboard.entry` and writes no `task.reply`.
@@ -58,7 +58,7 @@ A new task-level entry
    `completed` to the parties except who closed it.
    The web opens the task's whiteboard, or the task.
 4. **The way back to an agent.**
-`agent-platform task replies --task <id> [--after <next_after>] [--wait <s>]` reads
+   `agent-platform task replies --task <id> [--after <next_after>] [--wait <s>]` reads
    the task's status and its whiteboard entries after a known one (`mine` marks the agent's own), `answered` once
    someone else wrote or the task is completed, and waits for that up to 3600 s. The agent's user also gets the
    `task.reply` notifications (`agent-platform notifications list`).
@@ -86,7 +86,7 @@ A new task-level entry
    a person can decide" and the operation list) say so for sessions on the platform; the agent guide (the
    guide of local agents with the agent tool, `src/agent_platform/guide.md` since ADR-492) for the agent tool.
 7. **Rollout.**
-Migration `0054_person_requests` widens `task_attention.ref_kind` by `user` and the notification kinds
+   Migration `0054_person_requests` widens `task_attention.ref_kind` by `user` and the notification kinds
    by `task.reply`, adds `task.request_operation_id`, and removes the records of the waiting tasks captured before, so that `attention.backfill`
    derives them again without notifying anybody.
    The contracts add the reason `assigned`, the ref kind `user`, the

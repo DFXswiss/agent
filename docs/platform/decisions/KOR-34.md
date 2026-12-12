@@ -14,18 +14,18 @@ Small decisions taken while building:
 2. **The credential scope does not inherit** (`explicit_access`): otherwise every admin's Claude/GitHub token would be
    wrapped for every device of the organization, and every demotion would force a `CK` rotation.
 3. **Platform sessions do not inherit.**
-Runner session checks and tools keep the explicit access (owner check B2,
+   Runner session checks and tools keep the explicit access (owner check B2,
    harness, `list_workgroups`, `list_members`, read scope): concept §8 forbids AI sessions a blanket view into other
    workgroups, and a session runs in one workgroup.
    The user's own agent (KOR-24) uses the hub API and inherits.
 4. **History for admins.**
-Catch-up gives a recipient that reads a workgroup by inheritance every epoch, not only the
+   Catch-up gives a recipient that reads a workgroup by inheritance every epoch, not only the
    current one (an admin reads the workgroup, so its history too); a demoting browser rotates, a promoting browser
    wraps every epoch it holds.
 5. **Self-demotion** is treated like leaving: its R becomes `pending` and the remaining admins/writers rotate in the
    background (the subject could not rotate after the `role` entry: `log_rights`).
 6. **No reminder.**
-The hub no longer creates `rotation.required` notifications; the browser job rotates silently.
+   The hub no longer creates `rotation.required` notifications; the browser job rotates silently.
    The kind stays in the schema and the enum so that existing rows stay valid (rendered neutrally).
 7. **Admin invitation package unchanged** (default and invited workgroups only): an intercepted code opened without
    `accept` must not reveal more keys than before; catch-up delivers after the visible `accept`.

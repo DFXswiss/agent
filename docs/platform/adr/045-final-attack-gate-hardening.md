@@ -18,7 +18,7 @@ It found three gaps:
    or `CLAUDE.local.md` into its workspace and turn data into instructions for later turns, resumed sessions and
    subagents; a checked-out repository brought all of them in (AUD-01 B-09).
 2. **Unix sockets under `/run`.**
-The unit hid the system bus, systemd's private socket and the transient unit files,
+   The unit hid the system bus, systemd's private socket and the transient unit files,
    but every other socket below `/run` stayed reachable (Landlock ABI 4 does not restrict connecting to a unix
    socket): the varlink API of systemd-resolved (`/run/systemd/resolve/io.systemd.Resolve`) resolves names for any
    caller and sends the queries itself - a DNS channel past the egress rules, which only stop the session UIDs -, and
@@ -26,7 +26,7 @@ The unit hid the system bus, systemd's private socket and the transient unit fil
    The abstract socket of iscsid
    (`@ISCSIADM_ABSTRACT_NAMESPACE`) is visible to every process of the VM's network namespace.
 3. **Fileless exec.**
-A program written into a `memfd` ran through `/proc/self/fd/<n>`: the kernel's internal mount
+   A program written into a `memfd` ran through `/proc/self/fd/<n>`: the kernel's internal mount
    of memfds is outside every Landlock rule and outside the unit's `NoExecPaths=/`, so the claim "exec only the Claude
    binary and its loader" did not hold for code already running in the session.
 

@@ -88,7 +88,7 @@ The superseded texts stay where they are, each marked with a pointer here.
    Each slot binds user and slot name: AES-GCM with `AAD = P‖"bundle\0"‖user_id‖"\0"‖slot` for the KEK-based slots,
    HPKE with that AAD and `info = P‖"bundle-key\0"‖…` for the access-key slot.
 3. A slot ciphertext can only be made from the plaintext identity.
-Writing one therefore requires a client that has
+   Writing one therefore requires a client that has
    unlocked the identity by a valid method – a cryptographic precondition, not a policy (§7).
 
 ### 3. Password method: OPAQUE (RFC 9807)
@@ -100,15 +100,15 @@ Writing one therefore requires a client that has
    The password never leaves the client, and nothing the hub stores (the
    registration record) or sees (the login messages) lets it test a password without the OPRF key.
 2. **OPRF key outside the database.**
-The hub's OPAQUE server setup (OPRF seed, server key-exchange key, fake key pair)
+   The hub's OPAQUE server setup (OPRF seed, server key-exchange key, fake key pair)
    is the hub environment secret `AGENT_HUB_OPAQUE_SETUP`, like `AGENT_HUB_SIGNING_KEY`: never in the database, an
    export or a backup.
    A copy of the database or of a backup alone allows no offline guess.
 3. **Export key → slot.**
-The OPAQUE export key (64 bytes, known only to the client after a successful registration or
+   The OPAQUE export key (64 bytes, known only to the client after a successful registration or
    login) yields `KEK_pw = HKDF(export_key, P‖"password-kek\0"‖user_id)`, the key of slot `password`.
 4. **Login.**
-`POST /v1/password/login/begin` and `/finish` (`03-api.md` §4.1a): one OPAQUE login, which also binds the
+   `POST /v1/password/login/begin` and `/finish` (`03-api.md` §4.1a): one OPAQUE login, which also binds the
    new browser session key (`04-crypto.md` §5.14.2).
    The answer carries the `password` slot; the client opens it with
    `KEK_pw`.
@@ -128,7 +128,7 @@ The OPAQUE export key (64 bytes, known only to the client after a successful reg
    every registration `begin` (`04-crypto.md` §3, §4.17), so `register/begin` (any of the three registration paths) is
    no guessing oracle and needs no attempt limit of its own.
 7. **Argon2id with an individual salt.**
-In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
+   In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
    comes from the OPRF output, which is keyed by the hub's secret and the record's identifier, fresh for every
    registration.
    This meets the purpose of
@@ -149,14 +149,14 @@ In OPAQUE the KSF salt is fixed (RFC 9807); the per-account individuality
    `04-crypto.md` §4.17 defines (the one definition).
    Passkey and key methods have no email.
 2. **Verified once, when it is added.**
-Adding a handle (at registration or later) sends one verification mail with a
+   Adding a handle (at registration or later) sends one verification mail with a
    16-byte code (as a typed code and as a link with the method ID and the code in the fragment); entering it verifies
    the handle.
    The
    verification is not a login factor: no login ever sends a mail, a link or a code ("kein Magic Link und kein
    E-Mail-Einmalcode").
 3. **Uniqueness only for verified handles.**
-Only a verified handle finds a password record at login, and a handle is
+   Only a verified handle finds a password record at login, and a handle is
    verified for at most one method.
    An unverified handle is a reservation of its method only; it expires after 24 h:
    a password method whose handle was never verified is then removed with its record and slot (the account of an
@@ -167,12 +167,12 @@ Only a verified handle finds a password record at login, and a handle is
    A verification of a handle that another method holds verified fails with `handle_taken` – shown only to
    the person who just proved control of that mailbox, so registration is no oracle for others.
 4. **Email never opens anything and is never a recovery path.**
-There is no reset endpoint and no flow in which a mail
+   There is no reset endpoint and no flow in which a mail
    gives access to an account or its data.
    A taken-over mailbox gives the attacker nothing but the ability to verify a
    handle of an account it already controls.
 5. The hub sends the verification mail itself (outbound mail of the hub, configuration named by AUTH-05).
-It sees the
+   It sees the
    handle in clear (`04-crypto.md` §7).
 
 ### 5. Public-key method: the access key
@@ -183,11 +183,11 @@ It sees the
    Ed25519 half proves possession; the X25519 half opens the slot `key:<key_id>` (HPKE-sealed to it) – Ed25519 alone
    cannot open anything, so both halves are required.
 2. **Key file.**
-Both 32-byte seeds in one canonical JSON file (`04-crypto.md` §4.16).
-No `r` and no hub-side secret is
+   Both 32-byte seeds in one canonical JSON file (`04-crypto.md` §4.16).
+   No `r` and no hub-side secret is
    needed: the key file alone signs in and unlocks.
 3. **Sign-in.**
-`POST /v1/keys/login/begin` returns a challenge; the client signs the key-login text with the access
+   `POST /v1/keys/login/begin` returns a challenge; the client signs the key-login text with the access
    key; `/finish` creates the same browser session as a passkey login and returns the slot `key:<key_id>`.
    A command
    line client may instead sign every request with `key.<32 hex>` (`agent-request-v1`).
@@ -208,7 +208,7 @@ No `r` and no hub-side secret is
 
 1. **With PRF** nothing changes: the sign-in unlocks without a further input (`KEK_i`).
 2. **Without PRF** registration and sign-in work as well.
-Whether a PRF output exists is decided at the sign-in
+   Whether a PRF output exists is decided at the sign-in
    gesture (gesture 2 of the registration, every login; KOR-22 decision 1 stays).
    Without one:
    - **Registration:** the browser shows a plain, non-blocking notice that this passkey gives no PRF and that this
@@ -243,7 +243,7 @@ Whether a PRF output exists is decided at the sign-in
    The hub requires it on the paths of
    the new methods from AUTH-03 and on the legacy passkey and recovery writes from AUTH-07 (`04-crypto.md` §4.18).
 2. **Fresh proof.**
-Adding, replacing or removing a method, replacing the recovery code and confirming a new main
+   Adding, replacing or removing a method, replacing the recovery code and confirming a new main
    orchestrator need a fresh proof of a method of the account: a session whose login finished at most 300 s ago, or a
    proof ceremony `POST /v1/me/proof/begin` (the `recovery_rotate` ceremony of KOR-01, generalised to every method:
    passkey assertion, OPAQUE login, access-key signature; `04-crypto.md` §5.14.5).
@@ -256,7 +256,7 @@ Adding, replacing or removing a method, replacing the recovery code and confirmi
    The optional
    recovery code is not a sign-in method.
 4. **No reset.**
-No endpoint resets a password, a passphrase or an email to open an account; "forgot password" means
+   No endpoint resets a password, a passphrase or an email to open an account; "forgot password" means
    another method or the recovery code, otherwise the identity is lost (§9).
 
 ### 8. Strength of passwords and passphrases
@@ -341,7 +341,7 @@ No endpoint resets a password, a passphrase or an email to open an account; "for
    estimators of §8 are no cryptographic libraries.
    Nothing else is added.
 2. **CSP (ADR-019, `03-api.md` §1).**
-`script-src 'self' 'wasm-unsafe-eval'`: only same-origin scripts run, as
+   `script-src 'self' 'wasm-unsafe-eval'`: only same-origin scripts run, as
    before, and `'wasm-unsafe-eval'` lets those scripts compile WebAssembly; inline script and `eval` stay forbidden.
    `@serenity-kit/opaque` carries its WebAssembly inside its JavaScript (base64) and compiles it itself, so the module
    arrives in a lazily loaded, content-hashed JS chunk of the build that the existing SRI covers (`06-web.md` §10.2);
@@ -463,12 +463,12 @@ same and what differs:
    policy of §4; the fake records; the online limits; the notice of §9; the PRF capability check and its non-blocking
    notice; the vector format and the parity matrix.
 2. **Different – the protected secret.**
-A wallet product protects its wallet seed (BIP-39 entropy) instead of an
+   A wallet product protects its wallet seed (BIP-39 entropy) instead of an
    X25519/Ed25519 identity: an existing wallet's seed (today derived from PRF on the client) becomes the protected
    secret and is encrypted once per added method; a new wallet draws a random seed and encrypts it under every method
    it adds, a PRF method included.
 3. **Different – the domain prefix.**
-Every label is used under the product's own prefix: `P_product = "<product>/v1/"`,
+   Every label is used under the product's own prefix: `P_product = "<product>/v1/"`,
    a protocol constant of that product (not a host name of a deployment), in every HKDF info, AAD, signature text, the
    OPAQUE client identity, the OPAQUE record identifier and the OPAQUE server identity (the OPAQUE context stays
    empty, `04-crypto.md` §4.17).
@@ -476,12 +476,12 @@ Every label is used under the product's own prefix: `P_product = "<product>/v1/"
    accepted by another.
    This platform's prefix stays `agent.dfx.swiss/v1/`.
 4. **Storage of encrypted secrets.**
-A service that stores the slots stores ciphertexts only, never a seed, a private
+   A service that stores the slots stores ciphertexts only, never a seed, a private
    key or a KEK in plaintext (owner's decision 7: encrypted wallet seeds may be stored; such a service's own rule that
    "seeds or private keys never move into the service" is amended to "never in plaintext").
 5. **Stakes.**
-The password method is offered for every wallet, whatever it holds (owner's decision 7).
-Because an
+   The password method is offered for every wallet, whatever it holds (owner's decision 7).
+   Because an
    offline guess after a full compromise of such a service is a theft, the strength minimum of §8 is a floor, never
    lowered.
 6. **Public-key sign-in** may follow the product's existing address-signature login; opening the seed still needs an

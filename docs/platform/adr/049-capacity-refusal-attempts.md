@@ -33,15 +33,15 @@ Status: Accepted (2026-11-23)
    The refused session keeps its full history; the task is derived once, after the attempt exists, so it never
    shows `failed` (no `task.state` signal, no notification) in between.
 2. **Prompts exactly once.**
-The routing (`agent_hub.sessions.prompts.route`) hands the prompts a session did not
+   The routing (`agent_hub.sessions.prompts.route`) hands the prompts a session did not
    deliver to the next main session when that one is an attempt, as it does after `stopped` (KOR-11).
    The refused
    session is `failed` and never listed for a device again, so each prompt is delivered by the attempt only.
    A
    follow-up ("Retry") after a final refusal gets its own prompt only, as after any other failure.
 3. **Placement.**
-The attempt is placed by the scheduler.
-A device that refused counts with `vm_slots_free = 0` until
+   The attempt is placed by the scheduler.
+   A device that refused counts with `vm_slots_free = 0` until
    its next heartbeat (its stored capacity is older than the refusal; after a reconnect, until the first heartbeat
    after it).
    For the refused workgroup (the newest session of
@@ -53,7 +53,7 @@ A device that refused counts with `vm_slots_free = 0` until
    Both checks read `hub.session` (migration `0009`, two
    indexes); no new column, no contract change.
 4. **Limit.**
-At most 3 refusals in a row for the same prompts (the refused session and the attempts directly before
+   At most 3 refusals in a row for the same prompts (the refused session and the attempts directly before
    it that were refused before they ever worked; a session that worked or a follow-up starts a new row); the third
    refusal ends the task `failed` with `capacity_exhausted` and "Retry" (logged `capacity_refusal_limit`).
    Because the

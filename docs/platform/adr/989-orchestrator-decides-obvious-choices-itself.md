@@ -37,7 +37,7 @@ place for the rule.
    The
    implementation decisions of ADR-320 §3a point 2 stay with it.
 2. **Record and report.**
-Every decision it made itself is recorded with its reason in the prompt of the task it
+   Every decision it made itself is recorded with its reason in the prompt of the task it
    concerns, and the user is told briefly afterwards what it decided.
 3. **Ask only for a real business decision**: one whose answer does not follow from the user's earlier instructions
    and whose options have materially different consequences - money, a release to production, an irreversible or

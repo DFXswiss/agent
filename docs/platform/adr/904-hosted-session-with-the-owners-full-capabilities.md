@@ -538,7 +538,7 @@ Decided 2026-12-10: every recommendation below is accepted as written ("ja, star
    last; before P7 only for tasks on an own device of the private organization (question 1 (b)), where the runner is
    the owner's; with the confirmation per operation switched on at first.
 6. **Keychain through the bridge.**
-Recommendation: no; credentials go to the vault (E-50).
+   Recommendation: no; credentials go to the vault (E-50).
 7. **Personal memory.** (a) Today's way: index in the personal rules, the rest read with `github.checkout`; (b) a
    personal knowledge source delivered at every start (stage S3).
    Recommendation: (a) now, (b) when the index proves
@@ -548,7 +548,7 @@ Recommendation: no; credentials go to the vault (E-50).
    Recommendation: allow it; the owner switches on a
    confirmation per message (`human.approval`, optional setting under E-11) for the first weeks.
 9. **SSH to company hosts.**
-Recommendation: non-production hosts with SSH forwarding in S1; production only through
+   Recommendation: non-production hosts with SSH forwarding in S1; production only through
    the bastion and its existing rules, with an optional confirmation per session the owner may switch on; no host key or
    alias names in public repositories.
 10. **Task steering from this session** (create tasks, prompt other sessions, as `agent-platform` does locally).
@@ -560,7 +560,7 @@ Recommendation: non-production hosts with SSH forwarding in S1; production only 
     Recommendation: (a): the capabilities are operations, vault policies and releases, which already decide
     per task; a mode would add a switch and no protection.
 12. **Business or private per task.**
-Recommendation: the owner chooses the organization when the task is created (the
+    Recommendation: the owner chooses the organization when the task is created (the
     private organization or DFX); no automatic classification, and a private item is never shared into a DFX
     collection.
 13. **Releases of personal capabilities** (E-72 point 1B applied to the bridge, personal vault items and messages as

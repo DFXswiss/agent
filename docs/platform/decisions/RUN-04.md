@@ -91,7 +91,7 @@ The new extension points and the profile store are ADR-032.
 17. Invalid records (`JournalRecordInvalid`, a draft refused by the seal checks, e.g. a terminal chunk over 64 KiB)
     are skipped with a fact line; other errors roll the page back and restart the loop from the stored cursor.
 18. `prompt_accepted` ⇒ `working`; transitions carry the device time, never the guest's `at`.
-A repeated state with a
+    A repeated state with a
     new `claude_session_id` updates only the ID (decisions/GST-05.md item 8).
     A guest may report `failed` only with a
     reason it can know (`sandbox_failed`, `agent_start_failed`, `agent_exited`, `prompt_refused`, `delivery_failed`,

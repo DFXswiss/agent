@@ -98,7 +98,7 @@ host of `PUBLIC_URL`).
    versions, a late one marked `late`; the release checks that every applied version is in the image and that the
    image's versions are the applied plus the pending ones (sets, not counts; ADR-504 §9).
 3. `agent-hub serve` (or `python -m agent_hub`).
-Health: `GET /v1/health` (`{"ok":true,"version":…,"commit":…}`).
+   Health: `GET /v1/health` (`{"ok":true,"version":…,"commit":…}`).
    The web client is served from `STATIC_DIR` (`index.html` no-cache, hashed assets immutable).
 4. After a release, check that `commit` of `GET /v1/health` is the release commit ([platform-release.md
    §0.1](platform-release.md#01-which-commit-runs)), and compare the build hash on `/security` with the published one.

@@ -423,27 +423,27 @@ Labels such as `ci` / `ci:full` are repository-specific scope, not the A38 gate.
 
 1. A pull request is opened (often from a fork, often as a draft).
 2. GitHub may create `pull_request` workflow runs and **hold** them (`action_required`).
-That hold is not a test result and is not a red A38 report.
+   That hold is not a test result and is not a red A38 report.
 3. The author measures A38 on the current head and posts the report.
 4. The **trusted** guard (pinned action, no PR checkout) validates that report.
 5. The local report gate (an accepted report or an existing waiver) and the review rule that Ready uses, on an open enforce pull request, may **approve** those waiting **initial** `pull_request` runs of this pull request whose head SHA is the current head or the merge commit, whether or not the workflow path is listed in `workflow_approval.workflows`.
-Two review comments for this head are required.
-One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
-A missing file, a missing key, or an empty list keeps two reviews required.
-An entry that exists only on the pull request head does not count.
-A missing review record does not approve Ready.
+   Two review comments for this head are required.
+   One review is enough only when the pull request opener is listed in one_review_authors in the trusted .github/pr-guard.json on the default branch.
+   A missing file, a missing key, or an empty list keeps two reviews required.
+   An entry that exists only on the pull request head does not count.
+   A missing review record does not approve Ready.
 6. The guard approves an initial held `pull_request` run of this pull request only when its head SHA is the current head or the merge commit.
-It never approves a run on a superseded commit of the branch, and it neither cancels nor reruns that run; the held-run drain removes it once it is older than one hour.
-It does not approve a run of a workflow while a newer run of that same path on any commit of the pull request is `queued`, `in_progress`, `waiting`, `requested`, or `pending`.
-Cancel remains forbidden.
-`workflow_approval.workflows` stays a required field when approval is enabled and does not choose which runs are approved.
+   It never approves a run on a superseded commit of the branch, and it neither cancels nor reruns that run; the held-run drain removes it once it is older than one hour.
+   It does not approve a run of a workflow while a newer run of that same path on any commit of the pull request is `queued`, `in_progress`, `waiting`, `requested`, or `pending`.
+   Cancel remains forbidden.
+   `workflow_approval.workflows` stays a required field when approval is enabled and does not choose which runs are approved.
 7. Approval means GitHub may start those runs.
-It is not a green check.
-The jobs still have to finish.
+   It is not a green check.
+   The jobs still have to finish.
 8. A human merges.
-The merger does **not** click **Approve and run workflows**.
-While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds;
-a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
+   The merger does **not** click **Approve and run workflows**.
+   While auto-merge of agent.dfx.swiss is on for the pull request ([ADR-695](platform/adr/695-auto-merge-per-task-and-pull-request.md)), the platform merges it instead, into an allowed base and only once the guard's status of the current head is `success` and every other condition of ADR-695 §3 holds;
+   a person still merges the release pull requests, pull requests from forks and every change of a protected path of ADR-695 §4, this guard included.
 
 The guard does **not** approve on open, push, label, or Ready alone.
 A review comment event also triggers this approval while a run is still held.

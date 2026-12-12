@@ -23,7 +23,7 @@ event grew with the length of the chat (quadratic in total); the tab hung and fi
    `session.file` row.
    The group's key is its first file's key, so a growing run keeps its row.
 2. **Bounded rendering instead of a virtualizer dependency.**
-The timeline renders a window at the end (100 rows,
+   The timeline renders a window at the end (100 rows,
    "Show earlier items" adds 50), keeps the window's first row while items arrive and moves it to the end only when
    50 rows more than the budget are rendered; rows are `React.memo` on their content (`sameItem`), and rows off
    screen use `content-visibility: auto`.
@@ -48,7 +48,7 @@ The timeline renders a window at the end (100 rows,
    A time-zone change of the device while the page is open shows up after a
    reload – accepted.
 6. **Memory of patches.**
-The decrypted bodies stay in the `events` slice (bounded by the 5 000-entry LRU per scope,
+   The decrypted bodies stay in the `events` slice (bounded by the 5 000-entry LRU per scope,
    06-web.md section 2.3); the DOM no longer holds a copy of any closed patch.
    Dropping and re-decrypting bodies on
    demand would need a second read path through the reader for little gain once the DOM copies are gone – not done.
@@ -71,7 +71,7 @@ The decrypted bodies stay in the `events` slice (bounded by the 5 000-entry LRU 
    before them).
    The phone run is the Pixel 7 profile in the `devices` project (above), not iPhone 15.
 10. **Follow-up after the emergency release (every chat kind in large numbers).**
-The owner demanded that no kind of
+    The owner demanded that no kind of
     event in large numbers may freeze the page, not only file changes.
     Added: prompts and the tool summary line are
     bounded too (20 000 characters with "Show more"; 300 characters per summary part, the expanded view has the full

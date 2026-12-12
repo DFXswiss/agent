@@ -45,7 +45,7 @@ Status: Accepted (2026-11-23)
    a later start does not report the import either; after a restart of the control process
    the index already holds the import.
 2. **Excluded directories.**
-Directories named `node_modules`, `bower_components`, `.venv`, `venv`, `__pycache__`,
+   Directories named `node_modules`, `bower_components`, `.venv`, `venv`, `__pycache__`,
    `.mypy_cache`, `.pytest_cache`, `.ruff_cache`, `.tox`, `.nox`, `.gradle`, `.next`, `.nuxt`, `.svelte-kit`,
    `.turbo`, `.parcel-cache`, `.cache`, `.terraform`, `dist` and `target` are neither walked nor checked (except
    as the owner or name level of a checkout directory `repos/<owner>/<name>`, so a repository called `dist` is
@@ -57,7 +57,7 @@ Directories named `node_modules`, `bower_components`, `.venv`, `venv`, `__pycach
    evaluated: the session writes it (it could hide its own changes from the record) and a partial implementation
    of its semantics would mislead.
 3. **Bulk and window.**
-A scan pass with more than `bulk_files` (100) records writes one
+   A scan pass with more than `bulk_files` (100) records writes one
    `session.file {path, op: "summary", files, deleted, bytes, paths, reason: "bulk"}` instead (common directory,
    at most 20 paths, no patches).
    Per session and `window_seconds` (600) at most `window_files` (1 000) single
@@ -71,7 +71,7 @@ A scan pass with more than `bulk_files` (100) records writes one
    The bounds are a `Limits` value of the scanner with these defaults (not an environment variable yet: the guest's
    configuration is fail-closed and shared by parallel packages).
 4. **Contract.**
-The summary is a third, additive `oneOf` branch of `body_session_file` (agent-core,
+   The summary is a third, additive `oneOf` branch of `body_session_file` (agent-core,
    `contracts/changes/HOT-06.md`).
    The event kind stays `session.file`: the hub only stores ciphertext, the runner
    passes the body through unchanged, and a previous web client shows the summary as one "Changed `path`" line

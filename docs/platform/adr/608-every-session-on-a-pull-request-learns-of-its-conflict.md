@@ -46,23 +46,23 @@ causes, each verified in the code of `develop` at 82a11ea and in production:
    `github.merge_base` operations), a pull request a person linked with `pr link`, and a task whose session moved to
    another device are never candidates.
 2. **Only a live main session.**
-The candidate is the newest main session of the task with `ended_at IS NULL`.
-A task
+   The candidate is the newest main session of the task with `ended_at IS NULL`.
+   A task
    whose main session `failed` (#384, #396, #403, #455, #472, #528, #529, #537, #538 on 2026-12-04) has no candidate,
    and HOT-51 restarts a failed session only when an instruction is unanswered.
 3. **Only while idle or suspended.**
-`keep` returns at once for any other state: a session that works for hours in one
+   `keep` returns at once for any other state: a session that works for hours in one
    turn (or starts) gets no notice until that turn ends, and the round does not even read the state.
 4. **Once per base tip.**
-`runner.branch_keeper` is keyed by session, pull request and base tip, and after a told
+   `runner.branch_keeper` is keyed by session, pull request and base tip, and after a told
    conflict the keeper only watches the base ref (`Seen`): a later head that conflicts differently on the same tip is
    never told.
 5. **Runner-local and invisible.**
-Detection lived only in the runner; the hub knew nothing, so `pr list` read every
+   Detection lived only in the runner; the hub knew nothing, so `pr list` read every
    state live through one device - 500 links in ten sequential requests of 50, whose first failure turned every link
    into `status_error: timeout`.
 6. **No event source.**
-Neither the hub nor the runner receives GitHub webhooks (only the CI controller does), and the
+   Neither the hub nor the runner receives GitHub webhooks (only the CI controller does), and the
    hub cannot read which pull request a link names (04-crypto.md section 4.11a): it cannot ask GitHub itself.
 
 ## Decision

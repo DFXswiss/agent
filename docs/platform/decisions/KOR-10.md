@@ -44,7 +44,7 @@ read limits and GitHub edges.
      `subagents/results.py` reads the drafts in one statement (KOR-08), so a
      realignment cannot make it repeat or skip one.
 2. **`status` shows the adopted hub position after a wipe (NA-07).**
-`runner.status.outbox last_origin_seq` is the
+   `runner.status.outbox last_origin_seq` is the
    highest number the device assigned, `GREATEST(MAX(origin_seq), pushed_origin_seq)` (a wiped store that adopted the
    hub's position has an empty outbox), and the new field `next_origin_seq` names the number of the next item (the
    rule of `outbox.enqueue`).
@@ -56,7 +56,7 @@ read limits and GitHub edges.
    (The finding named `doctor`; the facts are printed by `agent-runner status` of the doctor
    area.)
 3. **The heartbeat sends the sessions (NA-09).**
-The new file `sessions/heartbeat.py` registers the provider of the
+   The new file `sessions/heartbeat.py` registers the provider of the
    field `sessions` (`heartbeat.py:SECTIONS`, ADR-028): `[{session_id, state}]` of the sessions on the device that have
    not ended, oldest first. 03-api.md section 6.2 asks for it and the hub checks the field already, so the provider is
    the smaller change than declaring the field reserved.
@@ -76,7 +76,7 @@ The new file `sessions/heartbeat.py` registers the provider of the
    - The query reads `runner.session` without an index on `state` (sessions are few per device; one query per 15 s
      and per early VM beat), with `LIMIT`.
 4. **The budget carry-over keeps each session's own uncounted cost (NA-10).**
-The spent amount of a renewal is the
+   The spent amount of a renewal is the
    organization's, so in `max(0, old spent + observed - new spent)` (KOR-03, A-29) the cost of other sessions and
    devices that the hub counted meanwhile displaced this session's own cost that the hub had not counted yet (old 4,
    own 3, others 5, new 9: carried 0).
@@ -91,12 +91,12 @@ The spent amount of a renewal is the
      `budget.journal_through` (read after the items, so a page committed in between is in neither piece rather than in
      both); the guest gateway keeps per session its charges with the journal `seq` of their `usage` record
      (`gateway_credentials.Charge`) and carries those above `journal_through`.
-   The renewal carries `max(own charges above journal_through, old spent + observed - new spent)` (both lower bounds of
-   the true spending, the pieces never overlap); a new day or no budget clears both.
-   Without `journal_through` (a
-   provisioning at the start, an older runner) only the old bound applies.
-   The renewal stamp still compares limit and
-   amount only: a new journal position alone does not provision again.
+     The renewal carries `max(own charges above journal_through, old spent + observed - new spent)` (both lower bounds of
+     the true spending, the pieces never overlap); a new day or no budget clears both.
+     Without `journal_through` (a
+     provisioning at the start, an older runner) only the old bound applies.
+     The renewal stamp still compares limit and
+     amount only: a new journal position alone does not provision again.
    - **Exact amounts**: the runner adds in integer micro-USD and converts like the hub (`Decimal(micro) / 10**6`), so
      an item the hub counts meanwhile leaves the same float (a last-digit difference would look like a smaller amount,
      which the gateway takes for a new day).
@@ -132,7 +132,7 @@ The spent amount of a renewal is the
      `seq`), `agent_guest/catalog.py` (`Budget.journal_through`), the runner's model area (`uncounted.py`, `access.py`,
      `gateways.py`, `provision.py` types).
 5. **A commit without a change is the formal refusal `no_changes` (NB-03).**
-The pre-check of `github.commit` refuses a
+   The pre-check of `github.commit` refuses a
    snapshot whose plan has no added, modified or deleted file (`files_changed == 0`) with `CheckFailed("no_changes")`
    before the dedupe tag: the operation is registered as locally rejected (`local_check: rejected`, no dedupe slot),
    nothing reaches GitHub, the scratch directory is removed.
@@ -145,7 +145,7 @@ The pre-check of `github.commit` refuses a
    the runner's copies in `operations/extensions.py` and `queries/tools/list_operations.py` follow); a formal refusal
    is never retried.
 6. **The checkout directory stays in lower case (NB-04).**
-`repos/<owner>/<name>` in lower case: GitHub names are
+   `repos/<owner>/<name>` in lower case: GitHub names are
    case-insensitive, and so are the runner's allow-list (`operations/settings.py`), the repository list and the dedupe;
    one directory per repository whatever the spelling of `repo` in the parameters keeps checkout and commit of the same
    repository together.
@@ -156,7 +156,7 @@ The pre-check of `github.commit` refuses a
    LVT-01's failed commit came from writing below a path in another spelling, which NB-03 now
    answers with `no_changes` instead of `upstream_error`. 05-runner.md section 12 is to say "in lower case" (KOR-12).
 7. **Reads are limited per session (NB-07).**
-Every read is journaled and becomes an event and an audit row at the hub
+   Every read is journaled and becomes an event and an audit row at the hub
    (03-api.md section 8), so a session reading in a loop grew both without bound (update, ADR-063 §3 addendum,
    2026-12-12: identical reads within 300 s are counted in one `audit.repeat` row instead of a row each).
    The guest's
@@ -207,7 +207,7 @@ Every read is journaled and becomes an event and an audit row at the hub
      answer `rate_limited`), `agent_runner/operations/extensions.py` and `queries/tools/list_operations.py` (copies of
      the operation error codes), `docs/platform/spec/03-api.md` (the copy of agent-core's spec, kept identical).
 9. **Metrics for the scope queues (NB-09).**
-KOR-08 left the items that wait in the scope queues of the outbox
+   KOR-08 left the items that wait in the scope queues of the outbox
    (`runner.outbox_held`) visible only in log lines (`scope_held`, `scope_waiting`) and out of the backlog.
    Two gauges
    of the textfile sink show them: `agent_runner_device_outbox_held` (items) and

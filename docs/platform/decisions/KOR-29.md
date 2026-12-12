@@ -6,22 +6,22 @@ Work VM on request (ADR-059, spec `13-work-vm.md`).
    The session works in the VM through five MCP tools with a Bash-like
    contract and a mirrored workspace, not through a redirected Bash tool (ADR-059, alternatives).
 2. **Exec calls are not operations.**
-`workvm.request`/`workvm.release` are registered operations (audited at the
+   `workvm.request`/`workvm.release` are registered operations (audited at the
    hub); the frequent command calls travel as the guest journal kind `workvm.call` and are visible as `session.tool`
    events and in the terminal.
    A hub registration per command would add a round trip to every command without adding
    information the operation record of the VM does not already carry.
 3. **Boundary on the host, not in the VM.**
-Lima's user-mode network exposes the host loopback at `host.lima.internal`; the
+   Lima's user-mode network exposes the host loopback at `host.lima.internal`; the
    session is root in the VM.
    The runner therefore starts work VMs as a dedicated macOS account and a pf anchor filters
    that account's sockets (spec 11 §6).
 4. **One VM per task, optional own VM per session** (ADR-059 §7).
 5. **Whole-workspace export.**
-The guest export accepts `dir="."` (the whole workspace) so the runner can mirror the
+   The guest export accepts `dir="."` (the whole workspace) so the runner can mirror the
    workspace in one call; import still refuses `.` (from_vm needs a directory).
 6. **Migration number 0012, ADR number 057.**
-Runner migrations must be gapless (`store/migrate.py`); on top of
+   Runner migrations must be gapless (`store/migrate.py`); on top of
    `ad5f2026-live` (last 0011) the next is 0012.
    A package that lands on the live branch first with its own 0012
    (KOR-25 currently carries 0011_operation_hold) moves this file to the next free number at the rebase.
@@ -93,12 +93,12 @@ Runner migrations must be gapless (`store/migrate.py`); on top of
     A sub-anchor holding only the pass rule was rejected: whether `quick` in a nested anchor ends the
     evaluation of the parent on macOS is not verified, and the whole anchor in one file keeps the reviewed rule order.
 11. **The host-address table entry is dropped.**
-The host's own addresses are delivered over lo0 (blocked for slot
+    The host's own addresses are delivered over lo0 (blocked for slot
     accounts regardless of address) and nothing passes on the physical interface, so the runner no longer needs root
     to keep host addresses in the table; the table holds the static special-purpose ranges only and the anchor is
     static per slot set.
 12. **The runner reads pf through `sudo -n` with exact commands.**
-`pfctl` needs root to read; the sudoers file now
+    `pfctl` needs root to read; the sudoers file now
     also allows the runner the five read-only `pfctl` invocations of the check (exact arguments, no wildcard).
 13. **`agent-runner workvm install|firewall render|firewall check|status`** (area CLI `workvm/cli.py`) installs the
     volume, the images directory, the group and slot accounts, the wrapper, sudoers and the firewall in one
@@ -115,7 +115,7 @@ The host's own addresses are delivered over lo0 (blocked for slot
     A host-wide ICMP rule would affect the production device, so none is added;
     attack case WVM-03 measures it on the first device and the result decides a follow-up.
 16. **Inbound:** the anchor holds only `out` rules.
-Lima's host agent exposes no forward (template), and attack case
+    Lima's host agent exposes no forward (template), and attack case
     WVM-09 tries the user-network `expose` service; a port opened that way would belong to the slot account and be
     reachable only as far as the main ruleset passes inbound traffic (the device's own policy).
 17. **Admission by organization RAM share and by disk (spec 11 §7) is not built yet**; admission counts VMs per
@@ -181,28 +181,28 @@ Lima's host agent exposes no forward (template), and attack case
     pool keeps the RAM of one more standard VM free so a cold request never waits behind the pool, and gives a slot
     back to a waiting request.
     The pool lives in migration 0012 (not yet on the integration branch).
-UI-1.
-**Session panel without a release button:** the web cannot request operations – `POST /v1/device/operations`
+    UI-1.
+    **Session panel without a release button:** the web cannot request operations – `POST /v1/device/operations`
     is the device's route (`device:session`), and the runner executes only operations its session requested.
     A
     button would need a user-origin operation path in hub and runner (rights, audit, signature of the user instead
     of the device), which is larger than the panel; the user ends the VM by stopping the session
     (`session_ended`), the session by `workvm.release`, and the idle teardown covers the rest.
     The panel says so.
-UI-2.
-**Countdown only for explicit requests:** the panel counts down while a `workvm.request` operation row of the
+    UI-2.
+    **Countdown only for explicit requests:** the panel counts down while a `workvm.request` operation row of the
     session is open (from its `created_at`, target 10 s, "delayed" after it).
     An implicit request inside
     `workvm_exec` writes no operation row; the panel shows `running` with the `created` event.
-UI-3.
-**The panel lists the session's runs itself** (latest per job, newest first, with the stored output tail –
+    UI-3.
+    **The panel lists the session's runs itself** (latest per job, newest first, with the stored output tail –
     KONZEPT idea 27: logs and exit codes retrievable in the interface) by reusing the `workvm.run` chat item; live
     CPU/RAM/disk/network stay in the monitoring view.
     (Since [ADR-642](../adr/642-every-view-in-one-place.md),
     2026-12-04, the panel's own list is gone: the session's chat lists the runs, the panel keeps the VM's state, size
     and runtime.)
-MON-1.
-**Work VMs in the monitoring as entity kind `workvm`** (contracts: `common.json#/$defs/workvm_id`, `metric_sample`
+    MON-1.
+    **Work VMs in the monitoring as entity kind `workvm`** (contracts: `common.json#/$defs/workvm_id`, `metric_sample`
     of the outbox with optional `session_id`, overview list `workvms`, series and live frames accept `workvm`).
     The hub
     keeps no row per work VM (it sees only IDs it already knows: device, session); the work VM is attributed to its
@@ -212,16 +212,16 @@ MON-1.
     the hub's migrations forces 0010 on this branch; renumber on rebase if another 0010 lands first).
     Rollout: hub
     before runner (an older hub refuses a `workvm` sample and with it the whole `metrics` item).
-MON-2.
-**Overview: device → VM → session → work VM.**
-The web lists a session's work VMs below the session (CPU, RAM,
+    MON-2.
+    **Overview: device → VM → session → work VM.**
+    The web lists a session's work VMs below the session (CPU, RAM,
     disk, network, runtime, charts); a work VM disappears 15 minutes after its last sample (same grace as an ended
     session).
     Series of a work VM are readable while its raw samples exist (48 h): the 5-minute rollups carry no
     session, so an older range of a work VM is `404` – the metering of KONZEPT idea 46 uses the `workvm.state` runtime,
     not the series.
-MON-3.
-**Runner measures only from outside** (`agent_runner.metrics.workvm`): the host probes of the workgroup VMs over
+    MON-3.
+    **Runner measures only from outside** (`agent_runner.metrics.workvm`): the host probes of the workgroup VMs over
     each slot's `limactl list`.
     With slot accounts the runner cannot read their 0700 Lima homes or (without root)
     `lsof` their processes, so CPU, RSS, disk blocks and network may be null there; sizes, state and the runtime since
@@ -230,7 +230,7 @@ MON-3.
     Open: a root-owned
     read-only probe per slot (like the limactl wrapper) for full host values; Prometheus textfile series for work VMs.
 22. **Packet filter without the main ruleset (stage b, operations finding 1, 2026-11-24).**
-The Cloudflare client
+    The Cloudflare client
     hooks its anchor `com.cloudflare.warp_svc` into the running main ruleset and keeps pf enabled; the installer of
     stage a (an `anchor` line in `/etc/pf.conf`, then `pfctl -f /etc/pf.conf`) would have dropped the client's
     anchor, and a client reload could drop ours (fail-open).
@@ -260,7 +260,7 @@ The Cloudflare client
       slot, checks, disconnect/reconnect, service restart, uninstall, state compared with before, a deadline timer
       that uninstalls by itself; it refuses a device that already has an installation.
 23. **Review of attempt 4 (fresh-context subagent, 2026-11-23) – dispositions.**
-H1 duplicate hub migration →
+    H1 duplicate hub migration →
     renumbered.
     H2 a waiting request dropped a pool entry that was still starting → only `ready` entries are dropped,
     removal takes the row atomically (`DELETE … RETURNING`) and only that caller deletes the VM; an entry removed
@@ -277,12 +277,12 @@ H1 duplicate hub migration →
     intended), L11 (the monitoring round has no time limit for `limactl list`), L12 (hub before runner only documented),
     L13 (migration 0012 was extended in place before it was merged - now merged, so later changes need a new file).
 24. **Existing workgroup VMs keep their golden (operations finding 3).**
-The work VM tools reach a session only with
+    The work VM tools reach a session only with
     the new golden.
     A lighter way than ending paused sessions would be an MCP server registration the guest reads at
     every session start from the runner (no golden change); not built here (KOR-33 changes resume).
 25. **Review of stage b (fresh-context subagent, 2026-11-24) – dispositions.**
-Fixed: the rehearsal's timer survives a
+    Fixed: the rehearsal's timer survives a
     hang-up (`trap '' HUP`, `nohup`) and reconnects the client; our anchor is named `000.agent.workvm` and must be
     the first child of `com.apple` (watcher `unordered`, check `not_first`); `uninstall` stops the slot processes
     before and after flushing the anchor; the watcher runs every 2 s (the window after the client disables pf); one
@@ -295,7 +295,7 @@ Fixed: the rehearsal's timer survives a
     the installation); a reboot of the test device is not part of the rehearsal; no tests for the shell scripts
     beyond syntax and shellcheck.
 26. **Open review points of #23, done (2026-11-24).**
-M5: an ended session stays in the monitoring overview while a
+    M5: an ended session stays in the monitoring overview while a
     work VM it requested still sends samples (the task VM the task's other sessions use).
     M8: a test runs three
     concurrent `pool_assign` against two ready entries (two different entries taken, one `None`).
@@ -306,7 +306,7 @@ M5: an ended session stays in the monitoring overview while a
     Still open:
     L10 (intended), L12 (hub before runner, documented), L13 (in-place change before merge, past).
 27. **No web search tool in the session sandbox; search goes through the work VM's browser.**
-The package asks for
+    The package asks for
     the session's web search "where the model access allows it".
     Claude Code's `WebSearch` is a provider-side tool,
     but it is one of the tools the session sandbox denies (attack case ATK-05, requirements R-10.4/R-13.3, E2E-23);
@@ -320,7 +320,7 @@ The package asks for
 28. **Runbook** `docs/platform/runbooks/work-vms.md`: rehearsal, installation with `--plan`, operation, faults,
     removal.
 29. **ICMP and the restart check (operator addendum 2026-11-24 06:15).**
-The Cloudflare client passes ICMP to the
+    The Cloudflare client passes ICMP to the
     private networks, and pf's `user` cannot attribute ICMP.
     The work VMs' ICMP never reaches the host stack: Lima's
     user network (gvisor-tap-vsock) does not forward ICMP out of its virtual network.
@@ -334,7 +334,7 @@ The Cloudflare client passes ICMP to the
     is mounted again (the open assumption of a custom `addVolume` mount point), the homes, the watcher, the anchor
     and the hook; the rehearsal runs it once as a baseline.
 30. **Final review (fresh-context subagent, 2026-11-24) – dispositions.**
-Fixed: `egress-check.sh` finds the site
+    Fixed: `egress-check.sh` finds the site
     network's gateway on the physical interface (the default route may name the tunnel) and fails `lan_gateway`
     when there is none instead of passing the LAN checks; a VM ping answered by a documentation address is `info`
     (inconclusive), not `pass`; the monitoring round lists all slots at once under one time limit; the work image
@@ -349,7 +349,7 @@ Fixed: `egress-check.sh` finds the site
     (both end without an answer); the test resolver
     literal in the egress tests is the work VMs' resolver.
 31. **Disk admission built, organization RAM share not (2026-11-24).**
-`WORKVM_DISK_QUOTA_GIB` (0 = off; set it to
+    `WORKVM_DISK_QUOTA_GIB` (0 = off; set it to
     the installation's `--quota-gib`) admits a request only when the allocated disk of the live work VMs, the pool
     entries (standard disks) and the request fit; it waits like RAM, a ready pool entry gives its disk back first,
     and the pool keeps room for one more standard disk.
@@ -357,7 +357,7 @@ Fixed: `egress-check.sh` finds the site
     (one FIFO queue cannot let a later request of another organization pass a blocked head without starving it);
     the per-organization VM count (`WORKVM_MAX_PER_ORG`) bounds an organization meanwhile.
 32. **Findings of the root rehearsal (2026-11-24 08:00).**
-The boundary held in every phase; three defects:
+    The boundary held in every phase; three defects:
     `workvm firewall check` (and with it the runner's admission, `service.Boundary`) compared the live rules in
     order, but pfctl's optimizer regroups a slot's rules by protocol - no work VM would ever have started.
     The rules
@@ -369,7 +369,7 @@ The boundary held in every phase; three defects:
     also narrow what `install` creates) and saves every pf state from stdout only, like its later comparisons; on a
     failing check it saves pf's rules with counters and the table for the diagnosis.
 33. **Second rehearsal (2026-11-24 08:50).**
-`::/128` is gone from the table: pf does not keep the unspecified
+    `::/128` is gone from the table: pf does not keep the unspecified
     address in a table (the loaded table held `::1` but not `::`), and it is never a destination; the rehearsal
     reads pf's own handling back from a scratch table.
     `uninstall` removes the empty mount point
@@ -389,7 +389,7 @@ The boundary held in every phase; three defects:
     of the user network, filtered by the bridge interface - open, to be decided (no installation on the execution
     device before).
 34. **Third rehearsal (2026-11-24 09:15): the per-account boundary is not tight; work VMs stay off.**
-The continuous
+    The continuous
     prober reached a listening port of the device 10 times over loopback and 5 times over the site address in about
     two minutes, in every client state.
     Cause, shown by snapshot `hit-1`: the anchor's
@@ -411,7 +411,7 @@ The continuous
     report (`board`): nested work VMs inside a platform "work host" VM whose Linux kernel forwards them only into its
     own tunnel, work VMs on a separate machine, or a network extension content filter.
 35. **Decision of the operator (2026-11-24 09:50): work VMs run on the per-account filter as built.**
-Verbatim: "ich
+    Verbatim: "ich
     möchte agent.dfx.swiss so schnell wie möglich produktiv nutzen können, nicht schutzschichten bauen die ich nie
     bestellt habe".
     No lock and no switch in the product; `AGENT_RUNNER_WORKVM_SLOTS` switches work VMs on.

@@ -18,7 +18,7 @@ change.
    own word and the existing bottom-bar label); the screen's intro uses "Aufgaben" once to bridge the German term used
    elsewhere.
 2. **Cross-workgroup loading (client merge, one additive hub option).**
-The hub has no cross-workgroup task query; the
+   The hub has no cross-workgroup task query; the
    only browser list is `GET /v1/workgroups/{wg}/tasks` (`wg:read`).
    The client loads the list of every workgroup the
    user can read and merges them.
@@ -27,8 +27,8 @@ The hub has no cross-workgroup task query; the
    and never offered as a filter; the hub enforces `wg:read` again.
    No new right, no new endpoint.
 3. **Why the hub change.**
-The package asks for "newest activity first".
-The hub list was ordered and paged by
+   The package asks for "newest activity first".
+   The hub list was ordered and paged by
    `created_at`; a task created long ago with fresh activity sits on a late page, so no client-side merge of
    creation-ordered pages can show activity order correctly without loading everything.
    The list endpoint therefore
@@ -40,14 +40,14 @@ The hub list was ordered and paged by
    sort runs over that workgroup's tasks only; an index `(wg_id, last_activity_at DESC, id DESC)` is a follow-up if
    workgroups grow to many thousand tasks.
 4. **One order everywhere.**
-All browser task lists (workgroup list, home's recent tasks, overview) now use
+   All browser task lists (workgroup list, home's recent tasks, overview) now use
    `order=activity`, and the store keeps every list newest activity first (`newestFirst` in the `tasks` slice).
    The
    overview and the workgroup list therefore never disagree, and a live `task` frame with new activity moves its row
    to the top.
    This also matches the repository rule "newest = latest change" (CONTRIBUTING).
 5. **K-way merge with per-workgroup cursors.**
-The overview is the merge of the store lists of the chosen workgroups
+   The overview is the merge of the store lists of the chosen workgroups
    (the same lists the workgroup screen uses).
    A merged row is shown only down to the cut-off: the newest "last loaded
    row" among the lists that still have a further page; rows below it could be preceded by unloaded rows and wait.
@@ -56,16 +56,16 @@ The overview is the merge of the store lists of the chosen workgroups
    Nothing is shown until every list answered its
    first page; a failed list is reported with "Try again" while the others stay visible.
 6. **Filters.**
-State: hub side (per list).
-Workgroup: only that list is loaded.
-"Only mine": the signed owner (author
+   State: hub side (per list).
+   Workgroup: only that list is loaded.
+   "Only mine": the signed owner (author
    of the first user-written `task.meta`, KOR-04), never the hub's `owner_id`.
    Title search: case-insensitive part of
    the decrypted title (NFKC), in the browser; titles of all merged rows are pulled for it.
    Filters live in the
    screen's state, not in the URL: a search text in the address would reach the hub on a reload.
 7. **Shared building blocks.**
-`TaskTable` (loads, merge, paging, error, empty slot, rows) and `StateFilter` are used
+   `TaskTable` (loads, merge, paging, error, empty slot, rows) and `StateFilter` are used
    by the workgroup list, the home screen's recent tasks and the overview; `TaskItem` shows the workgroup column when
    a list spans several workgroups.
    Test IDs of the existing list are kept (`tasks.row`, `tasks.filter`, `tasks.more`,
@@ -73,13 +73,13 @@ Workgroup: only that list is loaded.
    `tasks.filter.mine`, `tasks.search`, `tasks.filter.reset`, `tasks.overview.create`, `tasks.list-loading`.
 8. **Archived workgroups** are included (their tasks stay readable) and marked "(archived)" in the workgroup filter.
 9. **Navigation fixes (small, unambiguous).**
-Main navigation links are marked current only on their own path (Home
+   Main navigation links are marked current only on their own path (Home
    was marked current on every page of the organization).
    In the desktop sidebar the entries come first (Home, Tasks
    at the top) and the workgroup list below them, so the main places are not pushed down by a long workgroup list.
    The `NavEntry` interface is unchanged.
 10. **Empty state.**
-Without tasks and filters: "There are no tasks yet." plus how to create one (Home, describe, Send)
+    Without tasks and filters: "There are no tasks yet." plus how to create one (Home, describe, Send)
     and a button to Home.
     With filters and no match: a message and "Clear filters".
 
@@ -92,11 +92,11 @@ Without tasks and filters: "There are no tasks yet." plus how to create one (Hom
     The loading stops at a page of matches, at the end of
     the lists or at an error.
 12. **Rights, proven in the hub.**
-`test_a_member_never_lists_the_tasks_of_a_workgroup_they_cannot_read`: a member of
+    `test_a_member_never_lists_the_tasks_of_a_workgroup_they_cannot_read`: a member of
     the same org without a right on a second workgroup gets `404 not_found` for its list in both orders and never sees
     its task; the browser never asks (Vitest, Playwright).
 13. **Name.**
-The work started as part B of KOR-26 and is delivered as KOR-32 (decisions and contract note renamed).
+    The work started as part B of KOR-26 and is delivered as KOR-32 (decisions and contract note renamed).
 
 ## Review findings not taken
 

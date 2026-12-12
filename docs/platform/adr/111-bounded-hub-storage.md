@@ -393,7 +393,7 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
 1. **Retention of closed tasks: unchanged.**
    `AGENT_HUB_CONTEXT_CLOSED_DAYS` keeps its default of 30 days (section 1).
 2. **A refused checkpoint stays on its device** (an open deviation from [E-78](../KONZEPT.md#e-78), no permission).
-`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
+   `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` bounds one checkpoint (32 MiB
    since the addendum of 2026-12-08 below; 500 MiB was proposed here first).
    A chunk that declares the object's `size`
    above it is refused at the first chunk, before anything of the object is stored (addendum "a refused checkpoint
@@ -409,13 +409,13 @@ existing deletion points to the owner ([Offene Abweichungen](../KONZEPT.md#d-off
    later checkpoint above it is not sent at all (`upload_skipped`, `ContextEnv.object_limits`; addendum 2026-12-08
    below, point B).
 3. **No Git bundles in a checkpoint.**
-The cause of the jump since 3 December matches in time the A38 flow in which
+   The cause of the jump since 3 December matches in time the A38 flow in which
    sessions fetch `github.bundle` (HOT-58; ADR-552 and ADR-655 of 3 and 4 December): the bundle lies in
    `bundles/<owner>/<name>/git.bundle` of the workspace, outside every repository directory, so the reduction of
    section 1 kept it in every checkpoint.
    Point C of the addendum of 2026-12-08 below leaves it out.
 4. **The data volume is watched.**
-`AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
+   `AGENT_HUB_DATA_VOLUME_DIR` names a directory on the database's file system (a
    read-only mount in the hub's container suffices); the job `storage.textfile` writes its size, free bytes and used
    ratio into `agent_hub.prom`.
    Rules `agent-hub-data-volume-warning` (above 80 % for 10 minutes) and
@@ -454,9 +454,9 @@ Two things grow beside it:
    The server's autovacuum vacuums a table only after
    `autovacuum_vacuum_scale_factor` (0.2) of its rows are dead - for 13 million TOAST rows about 2.6 million rows, 5 GB
    - so the file grows to the high-water mark of live plus not yet vacuumed chunks and never shrinks: 35 GB of the
-   78 GB are free or dead space.
+     78 GB are free or dead space.
 2. *Closed tasks.*
-The window of section 1 is filling: HOT-37 removed the backlog at the start of December, and since
+   The window of section 1 is filling: HOT-37 removed the backlog at the start of December, and since
    then every closed task keeps its checkpoint for 30 days.
    About 90 tasks close per day (617 in the last 7 days) at
    about 42 MB each (some several hundred MB): 3.7 GB a day, 28 of the 42 GB of live checkpoints after a week.
@@ -615,7 +615,7 @@ The TOAST counters since their last reset (its time is not known) name 238.7 mil
    file-history change (A, on `develop`, not yet in the production release) and the faster vacuum of the open pull
    requests on this table address it.
 2. *Refused uploads* (since the object limit took effect).
-The production hub runs the object limit of 32 MiB (addendum
+   The production hub runs the object limit of 32 MiB (addendum
    above, B) while its release still exports the file history, so long tasks produce checkpoints above 32 MiB.
    The hub
    refused each one only at the chunk that crossed the limit (`agent_hub.contexts.store.put_chunk`).

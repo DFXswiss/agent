@@ -164,20 +164,20 @@ The release's operational check reads both (13-work-vm.md §7, runbooks/work-vms
    VM, and `GET /v1/metrics` from every running guest (timeout 2 s).
 2. Builds one sample per entity (`02-data-model.md` §2.8 columns) and
 3. writes **sink A** (textfile, §3) and **sink B** (hub outbox item `metrics`, §4).
-Sampling runs independently of the hub connection; outbox items queue during outages (bounded: samples older
-than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropped_total`).
-Both sinks come from the same round, so a round that hangs stops both (2026-12-11: 79 minutes without a log line).
-Each round therefore runs under a watchdog (`agent_runner/metrics/tasks.py`): a round that has not ended after 60 s
-is logged `runner.alert metrics_stalled after_s=60 at=<frames where it waits>`, cancelled, and the next round starts
-at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); a round that does not end within 10 s
-of its cancellation logs `runner.alert metrics_stuck`, and three stalled rounds in a row log `runner.alert
-metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
-restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
-with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
-While that
-bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
-most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
-device report stay stale meanwhile and `agent-runner-textfile-stale` fires.
+   Sampling runs independently of the hub connection; outbox items queue during outages (bounded: samples older
+   than 48 h are dropped before push, counted in `agent_runner_device_metrics_dropped_total`).
+   Both sinks come from the same round, so a round that hangs stops both (2026-12-11: 79 minutes without a log line).
+   Each round therefore runs under a watchdog (`agent_runner/metrics/tasks.py`): a round that has not ended after 60 s
+   is logged `runner.alert metrics_stalled after_s=60 at=<frames where it waits>`, cancelled, and the next round starts
+   at once (`runner.alert metrics_recovered stalled=<n>` once a round ends again); a round that does not end within 10 s
+   of its cancellation logs `runner.alert metrics_stuck`, and three stalled rounds in a row log `runner.alert
+   metrics_restart` (the worker threads of cancelled rounds may still run); both ask the daemon's check of itself for a
+   restart (05-runner.md §1.1: `runner.alert self_restart`, stored, counted in `agent_runner_device_self_restarts_total`
+   with the reasons `metrics_stuck` / `metrics_stalled`, at most three an hour, exit 75, launchd starts it).
+   While that
+   bound holds the restart back the watchdog pauses (`runner.alert metrics_paused reason=<reason>`): no new round, so at
+   most three cancelled rounds can leave a thread behind, and the restart is asked for again every 15 s; textfile and
+   device report stay stale meanwhile and `agent-runner-textfile-stale` fires.
 
 ## 3. Sink A – Prometheus via the existing stack
 

@@ -30,7 +30,7 @@ Order:
    otherwise every organization is exhausted at once.
    New organizations start with 0 until the operator credits them.
 5. **Price list**: `agent-hub billing price-list add --file docs/platform/billing/price-list-2026-11-24.json`.
-The
+   The
    command refuses a list that misses a model of the hub's model catalog and names every organization that would have
    no credit; it refuses then unless `--confirm` is given.
    `--valid-from 2026-11-24T00:00:00Z` (never in the past)
@@ -91,7 +91,7 @@ agent-hub billing show [--org <org-id>]          # balance, exhausted, account c
 2. `agent-hub billing show --org <test-org>` → account exists, balance = the credit distributed in
    step 4 of section 1, `exhausted: false`.
 3. Run one short task in the test organization on a DFX device.
-Within a minute:
+   Within a minute:
    `psql … -c "SELECT kind, amount_micro_usd, price_version, quantity FROM hub.charge ORDER BY at DESC LIMIT 5"`
    shows `runtime` rows (and `tokens` rows with `"access": "platform"` or `"operator"` when DFX model access was used);
    `agent-hub billing show --org <test-org>` shows the balance reduced by their sum.

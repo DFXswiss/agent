@@ -22,7 +22,7 @@ The conventions of CTR-01
    `platform.read` binds `tool` to the MCP tool input of `mcp/objects.json` (the eleven read tools; `request_operation`
    is not a read).
 4. **Live channels**: `ws/INDEX.json` lists the query schema and every frame type per direction.
-SSE frames are
+   SSE frames are
    described as `{event, data}` (the wire form is `event: <type>\ndata: <json>`), device frames as the JSON object
    `{type, …}` of 03 section 6.2.
    `INDEX.json` rows of the streams name the query schema as `request` and the frame
@@ -39,7 +39,7 @@ SSE frames are
    Response: `active`
    with `org_id` or `pending_certification` without.
 7. `GET /v1/device/state`: exactly two variants.
-`last_origin_seq` 0 = nothing stored yet (origin_seq starts at 1).
+   `last_origin_seq` 0 = nothing stored yet (origin_seq starts at 1).
    `rotation_pending` = org IDs with `rotation_pending` (the specification writes `[…]`).
    `resume_from` is optional,
    all other session fields required (`parent_session_id`, `model_id_pref` nullable).
@@ -47,7 +47,7 @@ SSE frames are
    `subagent.finished`/`operation.finished`; `ref` is the entry, child session or operation ID.
    `platform_budget.spent_today_by_org` maps org ID → USD (number) like `usd_per_org_day`.
 8. `POST /v1/device/outbox`: 1–500 items; the 4 MiB and 250 ms limits are hub checks.
-Result entries: `rejected`
+   Result entries: `rejected`
    requires `error` (a hub error code), the other statuses carry none.
 9. `GET /v1/device/pull`: `cursor` is repeatable (array of `scope_id:seq`); response `{events:[{scope_id, scope_seq,
    received_at, event}], more}` – `more` tells the runner to pull again (the specification says "until empty").
@@ -55,9 +55,9 @@ Result entries: `rejected`
 10. `GET /v1/device/tasks/{task}` operations use the field names of 03 section 6.1 literally (`id`, not
     `operation_id`); sessions are full `session_row`s.
 11. `GET /v1/device/logs`: `org` required.
-Both log responses have the shape of the browser log responses.
+    Both log responses have the shape of the browser log responses.
 12. `GET /v1/device/requests/{id}` → `{envelope}`; `POST …/responses` → `{}`.
-The request state is not repeated
+    The request state is not repeated
     (the runner keeps its own expiry, 05 section 11.1).
 13. `POST /v1/device/operations` (03 section 8.3): request `oneOf` `local_check` `passed` (no `error_code`) /
     `rejected` (`error_code` required); `dedupe` is `{epoch, tag}` with the 32-byte HMAC tag (04 section 4.10) or

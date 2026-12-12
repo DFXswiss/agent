@@ -109,7 +109,7 @@ The user decided (2026-12-03):
    The record itself
    (`GET /v1/subscriptions/{id}`) stays the owner's: the sealed name and use are never opened by anyone else.
 3. **The figures count them.**
-Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
+   Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    [ADR-091](091-subscriptions-at-a-glance.md) §3e): its answer lists the same subscriptions with the source
    `shared`, by their ID, in "DFX Workspace", and counts them in the totals, the orders of "Sorted by", the
    preview and - from their samples - the course, so the chart "net free" (ADR-091 §3c) stays the figure the page
@@ -123,7 +123,7 @@ Every figure of the page is the hub's (`GET /v1/me/subscriptions/summary`,
    `GET /v1/me/subscriptions/history` gave their samples as `shared`, in pages with the own records; that route is
    gone with ADR-091 §3e, and its paging with it.)
 4. **Web.**
-The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
+   The rows join "DFX Workspace" (their use is never "measure only"): the headline "net free", "usable now x of
    y" and the next release count them like the own ones (ADR-091 §3b stays the one count).
    On level 2 they follow the
    own subscriptions apart, under "Used by your tasks, owned by others" (amended by ADR-754: grouped by organization,
@@ -135,14 +135,14 @@ The rows join "DFX Workspace" (their use is never "measure only"): the headline 
    Nothing
    is shown twice (06-web.md §12.3b).
 5. **Agent tool.**
-`subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
+   `subscriptions list` gives `shared` beside `subscriptions` (label, use, the last reading as for an
    own one without the device, state, `mine`, `tasks`, `tasks_truncated`); `subscriptions summary` and `subscriptions history` show the hub's figures, which
    count them in `workspace`, as the page (each under its label, `shared` true).
    (Amended by ADR-754: `shared` of
    `subscriptions list` is a list of groups `{org_id, org, subscriptions}`, the operator's pool last, and an
    organization share carries `owner_id` and `owner`.)
 6. **Named the same everywhere.**
-A further record of another owner can serve the user's sessions only as one of
+   A further record of another owner can serve the user's sessions only as one of
    `shared`, so wherever such a record appears - `subscriptions usage`, `session show` and `task usage` (ADR-103 §5),
    the page's sub-page "Who used how much", the web's list of the subscriptions that served a session (tab
    "Consumption", session detail) - it is named by its ID (the tool's label without `owner_id`; on the web "Shared

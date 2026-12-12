@@ -47,7 +47,7 @@ Small decisions of the work package; the specification is `05-runner.md` ยง4.3โ€
     (space-separated systemd lists, no quoting).
     The session id must be a canonical UUID.
 11. `--quiet` is added to `systemd-run` (keeps "Running as unit" out of the recorded terminal).
-The unit name is
+    The unit name is
     `agent-session-<session id>`; the self-test uses `agent-selftest-<hex>` and `--pipe --wait`.
 12. systemd itself adds `INVOCATION_ID`, `SYSTEMD_EXEC_PID`, `USER`, `LOGNAME`, `SHELL` and, for services with
     memory accounting, `MEMORY_PRESSURE_*` to the unit environment.

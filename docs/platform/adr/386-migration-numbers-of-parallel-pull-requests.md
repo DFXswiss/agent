@@ -151,9 +151,9 @@ Until a release cut after the seed is listed in `released.txt`, such a rename st
     (`free` one above the base's highest number);
     numbers already right stay, the others are `taken` (on the base), `duplicate` (twice in the pull request) or `gap`,
     each with the number it has to take.
-  Any finding blocks.
-  Other open pull requests on the same base whose new migrations take one of the same numbers are
-  named as a hint (`overlaps`): only one can be merged first.
+    Any finding blocks.
+    Other open pull requests on the same base whose new migrations take one of the same numbers are
+    named as a hint (`overlaps`): only one can be merged first.
 - **Status at the pull request**: the CI controller (`agent_runner.ci.migrations.MigrationGate`, spec 16 §18.1 step 8)
   posts `agent/migrations` on the head of every open pull request of a declaring base: `failure` "not mergeable:
   runner 0049 is taken on develop, use 0050", or `success` with the numbers and the overlapping pull requests, or

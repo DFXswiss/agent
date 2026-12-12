@@ -46,12 +46,12 @@ Three faults follow from it:
    The 1-minute load of a device
    near its bound also crosses it back and forth between heartbeats, and each crossing below gives A the level-1 win.
 2. **The load lags the placements.**
-The 1-minute load holds a session only once it works and its work VMs run; the
+   The 1-minute load holds a session only once it works and its work VMs run; the
    sessions placed in the last minutes are not in it.
    A burst of placements on the device that ranks first all lands
    there before its load says it is full: B went from 72 % to 140 % in 13 minutes.
 3. **RAM before CPU.**
-C (32 GB) is always several VM steps behind A and B (hundreds of GB) in free RAM, so it ranks
+   C (32 GB) is always several VM steps behind A and B (hundreds of GB) in free RAM, so it ranks
    last even while idle; it only took sessions once A and B were closed by hand.
 
 ## Which signal (analysis)

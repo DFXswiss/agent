@@ -13,7 +13,7 @@ Design: ADR-093 addendum HOT-38.
    kept its VM, and so did a guest without the export route (`checkpoint_impossible`) until a member switched by hand.
    `image retire` was the only removal of a golden, so 22 instances of older goldens stayed on disk.
 2. **Idle does not work.**
-An outdated VM moves as soon as none of its sessions works: the switch pauses its idle main
+   An outdated VM moves as soon as none of its sessions works: the switch pauses its idle main
    sessions itself (new optional retire hook `pause`, registered by the prompts area: `Deliverer.pause`, the same
    guest `suspend` as after `SESSION_IDLE_SECONDS`), then stops the VM - which takes the final checkpoints
    (`flush_vm`) - and the sessions continue on the new VM at their next prompt.
@@ -28,7 +28,7 @@ An outdated VM moves as soon as none of its sessions works: the switch pauses it
    paused too once the device keeps its orchestrator state; without that its VM stayed on the old golden after a
    runner release.
 3. **Old guests: replace, do not export through a side door.**
-A guest below the minimum has no export route (or
+   A guest below the minimum has no export route (or
    refuses it), and there is no other channel that yields the archive the restore checks (`archive.inspect`: session
    and task named, untrusted-archive rules).
    A runner-side copy out of the VM (`limactl shell`/`copy`) would bypass the
@@ -69,7 +69,7 @@ A guest below the minimum has no export route (or
    A shared cache
    (`cache-golden-*`) is never deleted, only its row.
 7. **Figures.**
-`status` prints `runner.status.golden` per golden version (guest version, state, VMs, supported, role,
+   `status` prints `runner.status.golden` per golden version (guest version, state, VMs, supported, role,
    bytes) and `runner.status.goldens` (count, bytes, unused, unused bytes, minimum, VMs below it); `doctor` gains
    `guest_stand` (warn `guest_unsupported`) and `golden_disk` (warn `unused`).
    Both read the store and the Lima home
@@ -82,7 +82,7 @@ A guest below the minimum has no export route (or
    The hold reasons and the `vm_state` fields stay as they are: an
    idle session that cannot be paused is reported `session_active` as before.
 9. **Missing instance (observed 15:20).**
-The stop path put a VM whose instance was gone back to `running`, so the
+   The stop path put a VM whose instance was gone back to `running`, so the
    health probe looped (`unhealthy_restart`, `vm_flushed checkpoints=0`, `unhealthy_stopped
    code=lima_instance_missing`).
    Now `_stop` deletes the row on `LimaNotFound` and queues a rebuild; the rebuild runs

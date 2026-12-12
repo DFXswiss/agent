@@ -18,7 +18,7 @@ Both notes follow unchanged, their headings one level lower: first the note of t
    Test:
    `test_a_hot_path_clone_occupies_one_slot`.
 2. **One lock from the capacity check to the claim.**
-With exact counting the apparent limit is the real one, so an
+   With exact counting the apparent limit is the real one, so an
    old race mattered: the check awaits the store, and two clones of different workgroups (or a clone and a pool
    refill) could both take the last free slot and overbook the VM memory budget.
    `Pool.slot_lock` is now held from the
@@ -39,7 +39,7 @@ With exact counting the apparent limit is the real one, so an
    A second
    runner instance on the same device (first draft) was rejected in review: it counts the same RAM twice.
 2. **30 first tasks at once through the API.**
-The UI sends one prompt at a time; to start 30 first tasks in parallel
+   The UI sends one prompt at a time; to start 30 first tasks in parallel
    the spec assigns the device to every workgroup first (the `device_assign` batch of the first-task flow, built with
    the web core like `ensureDevice`) and then posts the 30 tasks concurrently (`PageUser.createTasks`).
    The app's
@@ -56,7 +56,7 @@ The UI sends one prompt at a time; to start 30 first tasks in parallel
    The 30 posts leave the page within `sent_ms`
    (reported); `429` answers of the membership appends under load are retried and counted, not failures.
 4. **Reconnect latency filed under PERF-03.**
-WP-M3-03 names it without a test ID; it extends the event latency
+   WP-M3-03 names it without a test ID; it extends the event latency
    (R-6.2, R-6.9) and is measured in the scenario of E2E-14 (`perf/perf-03-reconnect-latency.spec.ts`, tag
    `@PERF-03`), so a PERF run selects it with `--only PERF-03` and functional E2E-14 runs stay unchanged.
    Each side is
@@ -64,7 +64,7 @@ WP-M3-03 names it without a test ID; it extends the event latency
    Bounds: the wait by the clients' backoff cap (30 s + 20 % jitter, 03-api.md section 6.2, 06-web.md section 12.5)
    plus 4 s, i.e. 40 s; the catch-up by 5 s (no target in the specification; a turn's backlog is a few items).
 5. **A-30 (countdown estimate after a pool change).**
-The early heartbeat of the runner after every VM state change
+   The early heartbeat of the runner after every VM state change
    (agent, ACC-M1) addresses it.
    Evidence: every time-to-working row now carries `session.estimate_ms`; PERF-01 asserts
    3000 ms (pool known filled) and PERF-02 8000 ms. Because PERF-02 onboards for 15 s after emptying the pool (longer
@@ -74,18 +74,18 @@ The early heartbeat of the runner after every VM state change
    3000 ms although only two pool VMs exist; correcting it would need the hub to count pool claims across concurrent
    task transactions (a per-device lock on the task hot path), which the measured countdown error does not justify.
 6. **B-19 (terminal storage).**
-Measured on the 30 PERF-05 sessions after their marker output from `hub.event` (`/perf/terminal-storage`): chunks, ciphertext and row
+   Measured on the 30 PERF-05 sessions after their marker output from `hub.event` (`/perf/terminal-storage`): chunks, ciphertext and row
    payload bytes per session and the rate per session hour, plus the size of `hub.event`; results in
    `docs/platform/performance/results.md`.
    No retention rule is introduced here (DOC-01/KOR-03).
 7. **B-20 (membership appends against `FOR SHARE`, audit-lock deadlocks).**
-Measured in PERF-05: 10 membership appends
+   Measured in PERF-05: 10 membership appends
    idle and 10 while 30 sessions push terminal events into the same org, then a stop of all 30 sessions at once while
    29 of them still write (their writers run 1.5 times as long as the measured one); the hub's refusals (429/5xx from the access log) and PostgreSQL's `deadlock detected` lines of that window
    are counted (`/perf/hub-log`).
    The spec requires every append under load to succeed.
 8. **PERF-03 on T2 missed: cause and why no product change.**
-The exclusive T2 measurement gives p95 354 ms
+   The exclusive T2 measurement gives p95 354 ms
    (1128 events, p50 210 ms, max 533 ms) against 300 ms. Decomposition from the samples: hub receive → browser frame
    p95 13 ms (the target of R-6.9, 03-api.md section 5 and 09-milestones.md, met by far); runner outbox write → hub
    receive p95 344 ms. The second part is the push cadence: the specification allows at most one push per 250 ms
@@ -107,37 +107,37 @@ The exclusive T2 measurement gives p95 354 ms
    The miss is reported as a high-severity defect for the specification owner (choose between the measuring point of
    R-6.9/03-api.md section 5, a wired link for T2, or a faster push cadence with jitter tolerance in the hub).
 9. **NB-18: PERF-05 asserts a time bound.** 07-testing.md gives PERF-05 no time target ("all reach `working`").
-The
+   The
    spec now asserts that every one of the 30 sessions works within 300 s of its task (`PARALLEL_CEILING_S`, evaluated
    by the hub's clock like PERF-01), while it waits up to 900 s for all of them, so a slow start fails on the bound
    with the per-session breakdown instead of a poll timeout.
 10. **Review findings not changed (low).**
-The burst's budget check counts the running pool VMs but not their refill
-   (2 VMs): the runner's own budget check (05-runner.md section 3.4) refuses a refill beyond the budget, so the burst
-   cannot be starved by it.
-   PERF-04 is measured from the recorder's flush (the event time the runner records), not
-   from the write into the pane; the flush interval of 100 ms is an upper bound of the difference and is stated with
-   the results.
-   The B-19 rate per session hour is extrapolated from minutes of synthetic marker output and is reported
-   as an upper bound for that load.
-   The B-20 stop window's refusals and deadlocks are measured and reported, not
-   asserted (AUD-01 asks for the share).
-   The `E2E_PERF_RUNS=20`/`E2E_PERF_SHORT_RUNS=10` of the acceptance are set by
-   the caller (`tools` pass every `E2E_*` variable through); the default stays 5 for trial runs (decision SCN-01).
-   The Nagle switch in the test relay was dropped again because it changed no measured latency.
+    The burst's budget check counts the running pool VMs but not their refill
+    (2 VMs): the runner's own budget check (05-runner.md section 3.4) refuses a refill beyond the budget, so the burst
+    cannot be starved by it.
+    PERF-04 is measured from the recorder's flush (the event time the runner records), not
+    from the write into the pane; the flush interval of 100 ms is an upper bound of the difference and is stated with
+    the results.
+    The B-19 rate per session hour is extrapolated from minutes of synthetic marker output and is reported
+    as an upper bound for that load.
+    The B-20 stop window's refusals and deadlocks are measured and reported, not
+    asserted (AUD-01 asks for the share).
+    The `E2E_PERF_RUNS=20`/`E2E_PERF_SHORT_RUNS=10` of the acceptance are set by
+    the caller (`tools` pass every `E2E_*` variable through); the default stays 5 for trial runs (decision SCN-01).
+    The Nagle switch in the test relay was dropped again because it changed no measured latency.
 11. **PERF-05 lets the session's request budget refill after its set-up.**
-Creating 33 workgroups and assigning the
-   device to each spends the browser session's 600 requests per minute (03-api.md section 1); the first exclusive run
-   stopped with `429` on the first measured task.
-   The spec now waits one minute (a full refill of the token bucket)
-   before the A-30 probe and retries the first two probe posts on `429` like the set-up; the third is not retried,
-   because its timing (1 s after the pool emptied) is what the probe measures.
+    Creating 33 workgroups and assigning the
+    device to each spends the browser session's 600 requests per minute (03-api.md section 1); the first exclusive run
+    stopped with `429` on the first measured task.
+    The spec now waits one minute (a full refill of the token bucket)
+    before the A-30 probe and retries the first two probe posts on `429` like the set-up; the third is not retried,
+    because its timing (1 s after the pool emptied) is what the probe measures.
 12. **PERF-03 under PERF-05 is reported, not optimised here.**
-With 30 writing sessions the event latency is p95
-   483 ms; the causes are the push cadence and the hub's per-item processing (results.md section 3.6).
-   Both need a
-   change of the runner's pacing together with the hub's pacer or a batched rewrite of the hub's outbox processing,
-   each a change of its own with protocol and transaction risk; it is reported as a high-severity defect (open point 2
-   of results.md).
-   The runner defect found on the way (a clone counted twice against the VM slots, one of 30 sessions
-   `capacity_exhausted`) is fixed in the agent repository (decision PFM-01 1 there).
+    With 30 writing sessions the event latency is p95
+    483 ms; the causes are the push cadence and the hub's per-item processing (results.md section 3.6).
+    Both need a
+    change of the runner's pacing together with the hub's pacer or a batched rewrite of the hub's outbox processing,
+    each a change of its own with protocol and transaction risk; it is reported as a high-severity defect (open point 2
+    of results.md).
+    The runner defect found on the way (a clone counted twice against the VM slots, one of 30 sessions
+    `capacity_exhausted`) is fixed in the agent repository (decision PFM-01 1 there).

@@ -49,7 +49,7 @@ From GitHub's public documentation (REST "Git database / commits", "About commit
    (ADR-681 uses exactly the App case: a REST commit with an App's installation token and no author, committer or
    signature, which GitHub signs as the bot.)
 2. **Author and committer are free fields of the REST call.**
-`author {name, email, date?}` defaults to the
+   `author {name, email, date?}` defaults to the
    authenticated user, `committer` to the author.
    GitHub stores any values; it links a commit to an account by the
    email address (the account's verified addresses, including its `<id>+<login>@users.noreply.github.com` address).

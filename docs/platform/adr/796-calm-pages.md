@@ -99,10 +99,10 @@ place), not how much of it a page shows on arrival. §12.4 bounds what a list re
 
 1. A page opens with a compact, easily understood, professional overview.
 2. A long list that needs scrolling on the page a person arrives at is a bug.
-The full list is shown only on request,
+   The full list is shown only on request,
    on a sub-page of its own with its own address.
 3. Nothing is removed.
-Every piece of information and every function stays reachable: behind a disclosure, on the
+   Every piece of information and every function stays reachable: behind a disclosure, on the
    sub-page, in a detail, or behind a copy control.
 4. Filters are discreet: few visible, the rest behind one quiet control, the active ones visible.
 5. Function and content do not change, only the presentation.

@@ -11,35 +11,35 @@ Architecture: ADR-043.
    Hiding the ID from the platform log (`H(invite_id)`) would have left
    the other readers; the fix is a proof of the code at `register/finish` (ADR-043).
 2. **Uniform for all invitation kinds.**
-Org invitations require `inv_sig` as well, though their `accept` was already
+   Org invitations require `inv_sig` as well, though their `accept` was already
    protected: one browser path, and a member can no longer block an invitee by registering first.
 3. **Where the hub finds `pk_inv`.**
-Platform invitations: new column `invite.pk_inv` (migration 0007), filled by the
+   Platform invitations: new column `invite.pk_inv` (migration 0007), filled by the
    platform-log projection (`device_invite`, `user_invite`) and by the inviter's request.
    Org invitations: the `pk_inv`
    of the stored membership-log `invite` entry (the `invites` area that creates org invitation rows is not changed).
 4. **Old rows.**
-A platform user invitation without a key (created before migration 0007) cannot be registered through
+   A platform user invitation without a key (created before migration 0007) cannot be registered through
    (`404 invite_unknown`, the code for every invitation that is not open).
    There are no deployed hubs.
 5. **Inviter key check.**
-`POST /v1/platform/invites` refuses a `pk_inv` that is no valid Ed25519 public key with
+   `POST /v1/platform/invites` refuses a `pk_inv` that is no valid Ed25519 public key with
    `400 params_invalid` (pointer `/pk_inv`): such an invitation could never be used.
    An identical repeat (same ID,
    expiry and key) is idempotent; another key under the same ID is `409 id_conflict`.
 6. **Refusal consumes the ceremony.**
-A wrong `inv_sig` is `401 signature_invalid` after `take_ceremony`, so a
+   A wrong `inv_sig` is `401 signature_invalid` after `take_ceremony`, so a
    challenge gets one attempt, like the WebAuthn checks.
 7. **Test browser.**
-The hub tests' `FakeBrowser` knows the codes of the invitations the test support created
+   The hub tests' `FakeBrowser` knows the codes of the invitations the test support created
    (`remember_invite`), as an invitee's browser knows the code from the link; the web test hub (`SimHub`) hands out
    code texts and verifies `inv_sig` with the real web crypto.
 8. **Early refusal of keyless invitations.**
-`register/begin` already answers `invite_unknown` for a platform
+   `register/begin` already answers `invite_unknown` for a platform
    invitation without a key (review finding), so nobody creates a passkey for an invitation that cannot be used;
    `finish` keeps the check for a key that vanished in between.
 9. **Not bound to the identity keys (review, low, not adopted).**
-`inv_sig` covers `user_id` and the ceremony
+   `inv_sig` covers `user_id` and the ceremony
    challenge, not the new identity's `sig_pub`: the hub stores the identity in the same request whose ceremony the
    proof binds, and a client cannot later check a platform registration against the code anyway (no package, no
    `accept`).
@@ -73,7 +73,7 @@ The hub tests' `FakeBrowser` knows the codes of the invitations the test support
     (new route, `assertion`), 04 §5.5 (last sentence of step 3), 06 §3.2 (flow below), 02 §2.1 (ceremony kind
     `recovery_rotate`), 02 §2.9 (`auth.recovery` step `rotate`).
 13. **Identity proof.**
-`POST /v1/me/recovery/begin` (signed) opens a ceremony of the new kind `recovery_rotate`
+    `POST /v1/me/recovery/begin` (signed) opens a ceremony of the new kind `recovery_rotate`
     (migration 0008) with a 32-byte challenge and answers it with the login request options (discoverable credentials,
     UV, PRF), so the browser reuses its sign-in code.
     `PUT /v1/me/bundles/recovery` takes `assertion` (the login
@@ -82,9 +82,9 @@ The hub tests' `FakeBrowser` knows the codes of the invitations the test support
     against an active passkey of the caller, locked in the same transaction that replaces the slot.
     The ceremony is
     consumed by the attempt; a foreign or other ceremony is `ceremony_invalid` and stays untouched.
-13a.
-**PRF (review, medium; deviation from the work package wording "assertion with PRF").**
-The options ask for PRF
+    13a.
+    **PRF (review, medium; deviation from the work package wording "assertion with PRF").**
+    The options ask for PRF
     like every sign-in, but the replacement does not require or use a PRF output: the new slot is sealed with the
     identity already unlocked in this session, and the hub cannot observe PRF anyway.
     Requiring it would lock exactly
@@ -92,30 +92,30 @@ The options ask for PRF
     recovery code.
     The assertion is the identity proof; the session's unlocked identity is what is sealed.
 14. **Order in the browser.**
-The browser seals the new slot with the identity in memory, shows the code, requires the
+    The browser seals the new slot with the identity in memory, shows the code, requires the
     re-typed last group (no skip) and only then runs the gesture and the `PUT`; the old code stays valid until the
     hub accepted the new one.
     A cancelled gesture keeps the shown code.
 15. **Audit.**
-Both replacements (with assertion, after a recovery) are audited as `auth.recovery {step: "rotate"}`
+    Both replacements (with assertion, after a recovery) are audited as `auth.recovery {step: "rotate"}`
     (new value of the existing detail; before, the replacement after a recovery was not audited at all).
 16. **After a recovery (review of A-14).**
-The replacement without assertion now needs a used `recovery`
+    The replacement without assertion now needs a used `recovery`
     registration ceremony without `hub_value` whose finish added a passkey (`passkey.created_at = ceremony.used_at`),
     so neither the proof ceremony nor a finish that failed after consuming its ceremony opens it.
-16a.
-**After a recovery, only the new passkey's session.**
-The replacement without assertion is bound to the caller's
+    16a.
+    **After a recovery, only the new passkey's session.**
+    The replacement without assertion is bound to the caller's
     browser session: its `browser_session.credential_id` must be the passkey that recovery added.
     Any other session
     of the user, one signed in before the recovery or with another passkey, needs the assertion of item 13.
     The web
     signs in with the new passkey right after the recovery and replaces the code there, so its flow is unchanged.
 17. **Migration outside the area paths.**
-`0008_ceremony_recovery_rotate.sql` widens the ceremony kind check; new
+    `0008_ceremony_recovery_rotate.sql` widens the ceremony kind check; new
     migrations take the next free number (ADR-027 §5), no central list is edited.
 18. **Review points not adopted (low).**
-`allowCredentials` stays empty (the web's request-options check and the hub
+    `allowCredentials` stays empty (the web's request-options check and the hub
     contract are those of a login; a passkey of another account is refused with `credential_invalid` and costs the
     attempt only); `POST /v1/me/recovery/begin` has no own rate limit (like `register/begin {add:true}`: signed,
     ceremony rows are purged after a day); refused replacements are not audited (as refused registrations and passkey

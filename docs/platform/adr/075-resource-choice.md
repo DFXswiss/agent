@@ -448,12 +448,12 @@ counts as "no limit" (the behaviour before this ADR).
 >   of running sessions.
 >   A new subagent starts on its parent's device as before (`agent_hub.operations.children`
 >   creates it there without the scheduler), also on a closed device: it belongs to work that already runs.
-  *Changed 2026-12-08 by ADR-631 §7 (implementation step 4, #675): this holds while the hub switch
-  `AGENT_HUB_CAPACITY_MOVE` is off.
-  With it on, `agent_hub.operations.children` asks
-  `agent_hub.operations.placement.device_for`, which takes the scheduler's candidates: a closed parent device counts as
-  offline there and so has no room, and a new subagent goes to another device with room; with none it still starts on
-  its parent's device, also a closed one.*
+>   *Changed 2026-12-08 by ADR-631 §7 (implementation step 4, #675): this holds while the hub switch
+>   `AGENT_HUB_CAPACITY_MOVE` is off.
+>   With it on, `agent_hub.operations.children` asks
+>   `agent_hub.operations.placement.device_for`, which takes the scheduler's candidates: a closed parent device counts as
+>   offline there and so has no room, and a new subagent goes to another device with room; with none it still starts on
+>   its parent's device, also a closed one.*
 > - **The reason travels with the device row.**
 >   The backup export of an organization takes whole `hub.device` rows,
 >   so the operator's reason is part of every organization's export of that device; an operator writes no
@@ -463,12 +463,12 @@ counts as "no limit" (the behaviour before this ADR).
 >   To evacuate a device the operator stops its runner service; after
 >   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` the move of ADR-087 continues its tasks elsewhere (runbook
 >   `device-certification.md` §5).
-  *Amended 2026-12-12 by [ADR-1006](1006-retiring-a-device-that-will-not-return.md): next to the pause the platform
-  operator has a second device control, the retirement of an offline device that will not return (`POST
-  /v1/platform/devices/{device}/retire`, `agent-platform device retire`): it sets the state `removed` for good, ends the
-  device's sessions through the move of ADR-087 at once, also when no other device can take them, and takes the device
-  out of every list.
-  The pause columns of a retired device stay as they are.*
+>   *Amended 2026-12-12 by [ADR-1006](1006-retiring-a-device-that-will-not-return.md): next to the pause the platform
+>   operator has a second device control, the retirement of an offline device that will not return (`POST
+>   /v1/platform/devices/{device}/retire`, `agent-platform device retire`): it sets the state `removed` for good, ends the
+>   device's sessions through the move of ADR-087 at once, also when no other device can take them, and takes the device
+>   out of every list.
+>   The pause columns of a retired device stay as they are.*
 > - Open follow-ups: an alert for a device closed longer than a limit; showing the pause in the web's platform overview
 >   (06-web.md §7.6); the moves of ADR-631 (a device short of room) must take the same candidates when they are built.
 > - Not chosen: a new `device.state` value (every reader of the state - log projection, keys, presence, the device's
@@ -499,14 +499,14 @@ channel (`device.features`).
 > What stays of this section is the yes-or-no side, the eligibility: the candidates, the
 > room of a VM, the pending sessions and the booking of a round.
 > The level only gives the countdown estimate.
-Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
-active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
-central certificate names, since a central executor runs no session VM).
-For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
-on that device with their occupying sessions, and the sessions of the workgroup placed there that have no VM yet
-(*pending*).
-The *room* of a VM is `sessions_per_vm − occupying sessions` (unbounded without a limit); pending sessions
-use the room of the running VMs first.
+> Candidates are the active devices assigned to the workgroup (directly or through the organization, §5) that are
+> active members of the org (amended by [ADR-538](538-a-runner-is-only-hardware.md) §1, step P1: never a device a
+> central certificate names, since a central executor runs no session VM).
+> For each candidate the hub knows from `hub.vm` and `hub.session` the workgroup's live VMs
+> on that device with their occupying sessions, and the sessions of the workgroup placed there that have no VM yet
+> (*pending*).
+> The *room* of a VM is `sessions_per_vm − occupying sessions` (unbounded without a limit); pending sessions
+> use the room of the running VMs first.
 
 - Level 1: a running VM of the workgroup with room left after the pending sessions.
 - Level 2: a stopped VM of the workgroup with room (a free slot is needed only after a refusal, ADR-049).

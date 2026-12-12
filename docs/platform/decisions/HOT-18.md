@@ -19,7 +19,7 @@ as root.
    The operating system alone made no difference.
    Before `0a1207dc` the rules (`/src/core/`, `/src/ui/`) did not match library paths, so the hash was stable.
 2. **Fix: rules on the path relative to `web/`** (`web/build/chunks.ts`).
-The groups and their priorities are
+   The groups and their priorities are
    unchanged.
    In an ordinary checkout the output is byte-identical to before (same `5ebdd8c9…`, same file names), so
    neither the first-load budget nor the time tolerance of HOT-16 moves.
@@ -30,7 +30,7 @@ The groups and their priorities are
    It only rewrites one pinned statement inside React Router, so a parent directory cannot change its output.
    It stays as it is.
 3. **Gate (E-19): the Linux part compares builds.**
-`make platform-ci-linux` (`scripts/guest-ci.sh`, command `run`;
+   `make platform-ci-linux` (`scripts/guest-ci.sh`, command `run`;
    alone: `web-build`) now also builds `web/` on the runner device (macOS) and in the `guest-ci` VM.
    Each side builds a
    fresh copy of `web/` with its own `npm ci` (no install scripts), with an empty environment except `PATH`, `HOME`
@@ -51,8 +51,8 @@ The groups and their priorities are
    `build:check` stays a check on one system, because the
    work-package gates always run the Linux part and GitHub CI has no VM.
 4. **Not checked: processor architecture.**
-Both sides of the gate are arm64.
-A build on x86-64 is not compared,
+   Both sides of the gate are arm64.
+   A build on x86-64 is not compared,
    because no test device has one.
    The bundler's output on the two architectures has not been seen to differ.
 
@@ -77,7 +77,7 @@ A build on x86-64 is not compared,
    slot's later work VMs.
    Each slot is its own account, and the host packet filter stays the boundary.
 6. **Installed devices are repaired by `workvm install`.**
-For a present slot account, `install` gives
+   For a present slot account, `install` gives
    `lima/_config` to the account with mode 0700, and creates it when it is missing (`accounts.give_lima_config`).
    Root works inside a home that the slot account controls.
    So `lima` and `_config` are opened with `O_NOFOLLOW` and
@@ -92,7 +92,7 @@ For a present slot account, `install` gives
    The threat model now records the accepted rest: a host-agent
    compromise can leave an `override.yaml` for that slot.
 7. **Lima's reason is in the runner log.**
-`start_failed`, `pool_failed`, `pool_delete_failed` and `delete_failed`
+   `start_failed`, `pool_failed`, `pool_delete_failed` and `delete_failed`
    of the work VMs carry `lima="<last error line>"` after the code.
    That is the message of Lima's last
    `level=fatal|error` line, else its last line, made printable and cut to 200 characters.

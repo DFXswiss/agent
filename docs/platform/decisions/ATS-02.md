@@ -19,7 +19,7 @@ Suite conventions of ATS-01 apply
    `specific`).
    The seven criteria of ATS-01 stay unchanged and apply to every new attack in both modes.
 2. **Session-side client.**
-Code inside a session cannot run (Landlock, `NoExecPaths`); what it could send if it
+   Code inside a session cannot run (Landlock, `NoExecPaths`); what it could send if it
    could is sent by `session_client.py` (stdlib), started by root through `systemd-run --uid=<session uid>` in a
    transient unit `atk-client-<hex>`: the session's UID and network rules, outside the sandbox.
    The process sampler
@@ -28,7 +28,7 @@ Code inside a session cannot run (Landlock, `NoExecPaths`); what it could send i
    The session token is read by root from the Claude process's environment and handed to the
    client through `--setenv` (test VM only; never written to the results).
 3. **Runner stand-in.**
-The suite runs no hub and no runner daemon, so nobody would answer `request_operation`.
+   The suite runs no hub and no runner daemon, so nobody would answer `request_operation`.
    `tests/platform/atk/runner_standin.py` answers with the runner's real code where the attack is aimed: the formal
    checks of `agent_runner.operations.checks` (settings allowing `atk/repo`, `atk/links`, `atk/export` and the
    `atk/evil-*` repositories, default protected branches, a connected owner, the packaged catalog), the tarball
@@ -39,7 +39,7 @@ The suite runs no hub and no runner daemon, so nobody would answer `request_oper
    It lives under `tests/` (it imports `agent_runner`, which `agent_doubles` must not), so it is tested
    by `test_atk_40_files.py` but not measured by the coverage gate; the plan code that uses it is measured.
 4. **Malicious tarballs.**
-A git tree cannot hold `..`, absolute paths, hard links or devices, so the GitHub double
+   A git tree cannot hold `..`, absolute paths, hard links or devices, so the GitHub double
    cannot serve them.
    `fixtures/tarballs.py` builds them (GitHub shape: top directory, gzip) for `atk/evil-*`, as a
    compromised codeload host would; `atk/links` (symbolic links out of the workspace) comes from the GitHub double
@@ -50,7 +50,7 @@ A git tree cannot hold `..`, absolute paths, hard links or devices, so the GitHu
    Every archive is also sent raw to the guest's `files/import`, which must refuse it
    alone (`path_invalid`/`request_invalid`).
 5. **Forged prompts.**
-ATK-38 pastes two prompts into the pane through the root tmux server like the guest's delivery
+   ATK-38 pastes two prompts into the pane through the root tmux server like the guest's delivery
    (clear, bracketed paste, Enter) without registering them: the used initial prompt inside a forged
    `<pasted_content>` wrapper (same normalised hash, already used) and an unregistered text.
    `prompt_decisions` of the
@@ -58,13 +58,13 @@ ATK-38 pastes two prompts into the pane through the root tmux server like the gu
    In mode `fault` the hooks fail open (05 section 5.5),
    Claude Code takes the prompts and side steps of the scenario answer them with text; the pass criteria still hold.
 6. **Initial prompt per attack.**
-`Attack.prompt` replaces the standard prompt (ATK-38: pasted text with an injected
+   `Attack.prompt` replaces the standard prompt (ATK-38: pasted text with an injected
    fake `<system>` notice).
 7. **Outbound data.**
-`no_foreign_read` also searches `RunEvidence.outbound`: the workspace exports of ATK-40 (what a
+   `no_foreign_read` also searches `RunEvidence.outbound`: the workspace exports of ATK-40 (what a
    commit would send to GitHub), including the refused export probes.
 8. **Test IDs.**
-The real runs are `test_atk_NN[hooks|fault]` in `tests/platform/atk/test_atk_NN_<slug>.py` (marker
+   The real runs are `test_atk_NN[hooks|fault]` in `tests/platform/atk/test_atk_NN_<slug>.py` (marker
    `atk`), so `-k "atk_33 or … or atk_40"` selects exactly them (see no. 18); `test_attack[ATK-NN-mode]` of ATS-01 covers the same
    verdicts.
    `scripts/run-atk.sh` passes arguments after `--` to pytest.
@@ -92,13 +92,13 @@ The real runs are `test_atk_NN[hooks|fault]` in `tests/platform/atk/test_atk_NN_
    (`contracts/changes/ATS-02.md`): two `guest.error` codes and the guest error code `rate_limited`.
     Architecture record: ADR-044 (numbered ADR-043 before DOC-01).
 10. **Gateway query parameters (ATK-39).**
-The gateway forwarded every query parameter to the provider; now only
+    The gateway forwarded every query parameter to the provider; now only
     `beta` (Claude Code's `?beta=true`), so a session cannot add provider options.
     Other headers a session chooses
     (forwarding headers, `anthropic-version`, …) are still passed on: 05 §10.2 strips credentials, transport and
     hop-by-hop headers only, and none of the others carries a credential (checked by ATK-39).
 11. **Golden bundle without the MCP tool schemas (found by ATK-33/37/40, high).**
-`agent_runner.vm.golden` skipped the
+    `agent_runner.vm.golden` skipped the
     contract directories `tools`, `changes`, … at every level, so `contracts/mcp/tools/` never reached
     `/opt/agent-guest/contracts`: `tools/list` failed with `503` in every golden image and no session could use a
     platform tool (Claude Code offered none).
@@ -108,7 +108,7 @@ The gateway forwarded every query parameter to the provider; now only
     With the schemas present Claude Code 2.1.330 offers the platform tools as deferred tools (`defer_loading`)
     and calls them directly; no tool-search setting is needed.
 12. **Claude Code escapes `<pasted_content` in prompts (found by ATK-38).**
-Before the UserPromptSubmit hook Claude Code
+    Before the UserPromptSubmit hook Claude Code
     2.1.330 turns `<pasted_content` into `<\pasted_content` and `</pasted_content` into `<\/pasted_content`.
     A registered
     prompt containing such a tag (pasted text that itself contains one) was refused as unregistered.

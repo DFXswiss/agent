@@ -34,7 +34,7 @@ Status: Accepted (2026-12-02)
    transcript grew or it works again (HOT-55, unchanged); a long walk still stretches the interval to ten times its
    CPU time.
 2. **Hints have their own tick.**
-One job of the control process checks the file hints of all sessions every
+   One job of the control process checks the file hints of all sessions every
    `SCAN_SECONDS` on a thread of its own (`agent-guest-hints`).
    A scanner that a walk or an import holds is not waited
    for: its hints stay queued for the next tick (`WorkspaceScanner.check_hints`).
@@ -42,7 +42,7 @@ One job of the control process checks the file hints of all sessions every
    check of its hints that runs at its end, so the hints that check could not check are queued for that pass.
    `capture.file_written` reports at once as before.
 3. **One walk at a time.**
-The reconciliations of all sessions are jobs of the one scan worker, run in the order they
+   The reconciliations of all sessions are jobs of the one scan worker, run in the order they
    are due (no session is starved: a job that ran is due again only after the interval).
    Baselines and last passes
    run on the thread of their event and take the same turn (`WalkTurn`); they go before every reconciliation that
@@ -57,7 +57,7 @@ The reconciliations of all sessions are jobs of the one scan worker, run in the 
    The pre-scan of an import (ADR-057) belongs to the import the platform requested and takes no turn;
    the baseline of an import into a session without capture does.
 4. **The records do not change.**
-`session.file`, deletions only after a complete walk, bulk and window rules of
+   `session.file`, deletions only after a complete walk, bulk and window rules of
    ADR-057, the index file and `materializing` keep their behaviour; only when the walk runs changed.
 
 ## Consequences

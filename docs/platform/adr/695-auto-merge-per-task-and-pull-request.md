@@ -96,7 +96,7 @@ All of them are read fresh right before the merge call; the driver passes `head_
    unavailable` and `draft hold pending` all block.
    The guard's status of point 2 does not carry the hold.
 2. The A38 guard's status of the head is `success`.
-That status already carries the defect-free Review 1 comment
+   That status already carries the defect-free Review 1 comment
    counted on this head, a Review 2 comment without blocking defects (one review for an opener in
    `one_review_authors`), the local CI report started after Review 1 or its waiver, and the policy and migration
    checks.
@@ -247,7 +247,7 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    The records are never deleted (E-66); every
    change is audited (`pr.auto_merge_setting`, `workgroup.auto_merge`).
 2. **Candidates (hub).**
-A link is a candidate when its setting is `on`, or `inherit` while the mode is on for its task;
+   A link is a candidate when its setting is `on`, or `inherit` while the mode is on for its task;
    the switch of the workgroup is on and names a merge account; its task is open; and the hub has not stopped it (§7).
    Only then does the assignment item of the watch carry `auto_merge`: the built-in protected paths of §4, the names of
    the release branches (`staging`, `main`), the extra checks to read and an `attempt` the hub orders (below).
@@ -288,7 +288,7 @@ A link is a candidate when its setting is `on`, or `inherit` while the mode is o
    nothing but that outcome and the link's place in the assignment order (no merge state, notice, session or audit of
    the conflict watch).
 3. **Facts (device, measured).**
-For an item with `auto_merge` the watching device reads the pull request's facts on
+   For an item with `auto_merge` the watching device reads the pull request's facts on
    its current head and reports them with the item (`auto_merge.facts`): open, draft, fork; the human draft hold as
    lifecycle reconciliation reads it; whether the base is listed in `auto_merge.bases` of the trusted
    `.github/pr-guard.json` on the default branch (default `["develop"]`), whether it is a release branch the hub named,
@@ -306,12 +306,12 @@ For an item with `auto_merge` the watching device reads the pull request's facts
    A fact that
    cannot be read is reported as its failing value, never as a pass.
 4. **Decision (hub).**
-The hub checks the conditions of §3 on the facts in their order (`agent_hub.automerge.
+   The hub checks the conditions of §3 on the facts in their order (`agent_hub.automerge.
    conditions`) and keeps the first one that is missing as the link's state (`hub.auto_merge_state`): `waiting` with
    its reason, or - when none is missing and the hub has not yet ordered a merge of the same `facts_key` - `merging`
    with a new `attempt`, which the answer of the report hands to the device at once.
 5. **Merge (device, carried out).**
-The device carries out an `attempt` only when it reads, right before the merge
+   The device carries out an `attempt` only when it reads, right before the merge
    call, the same head and the same `facts_key` the hub decided on; otherwise it reports the attempt `outdated` and the
    hub decides again on the new facts.
    The merge is the merge call of `github.merge` (`PUT …/pulls/{n}/merge` with
@@ -320,14 +320,14 @@ The device carries out an `attempt` only when it reads, right before the merge
    No session merges and no model is asked, so the merger is never the author or a reviewer of the head
    (ADR-094 §6).
 6. **Outcome (hub).**
-The next report carries the attempt's outcome (`merged`, `refused` with the code, `outdated`).
+   The next report carries the attempt's outcome (`merged`, `refused` with the code, `outdated`).
    `merged` ends the link's auto-merge (`merged`); a refusal counts against the head (`refusals`) and the hub orders
    again only on new facts, never in a loop; after three refusals of the same head the state is `stopped` and the task
    owner sees it on the task.
    Each order and outcome is audited `pr.auto_merge` with the facts the hub decided on, and
    counted in `agent_auto_merge_total{result}`.
 7. **Shown.**
-`GET /v1/workgroups/{wg}/pr-links`, the single link and `pr show` carry `auto_merge` (setting,
+   `GET /v1/workgroups/{wg}/pr-links`, the single link and `pr show` carry `auto_merge` (setting,
    whether it is in effect, state, reason, refusals, time); the web shows "Auto-merge: waiting - <reason>" on the
    task's pull request and the workgroup's switch on its settings page.
    The reasons are fixed words (`release_base`,

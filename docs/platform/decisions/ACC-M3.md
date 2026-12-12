@@ -14,7 +14,7 @@ Evidence: `docs/platform/acceptance/M3.md`.
    The functional lanes therefore run with `--only E2E-00,…,E2E-39` on desktop (the mobile project excludes `perf/`
    by its configuration); the PERF values the first whole-suite lanes produced are recorded as non-exclusive context.
 2. **The M3 gate evidence is `docs/platform/acceptance/M3.md`.**
-`traceability.json` named
+   `traceability.json` named
    `docs/platform/acceptance/ACC-M3.md` for `GATE-MATRIX` (R-P.1) and `GATE-BRANCH-PROTECTION` (R-P.11), while the
    acceptance documents of M0–M2 are named after the milestone (`M0.md` … `M2.md`) and the package names `M3.md`.
    The
@@ -25,7 +25,7 @@ Evidence: `docs/platform/acceptance/M3.md`.
    Milestone 3 cannot be the default yet:
    `PERF-05` has no spec on the integration branch until PFM-01 is merged (decision 9).
 4. **AUD-01 B-27 (requirements proven only in Vitest/jsdom).**
-Re-assessed on the current suite: the device choice at
+   Re-assessed on the current suite: the device choice at
    workgroup creation is driven in Chromium by E2E-38 (`workgroups.create.device.<id>`, only the chosen device is
    assigned and used); `platform_access_denied` is asserted by E2E-05 against the real hub until the operator grants
    `org_platform_access`; the scheduler's choice by capacity, workgroup VM and assigned devices is E2E-38.
@@ -35,13 +35,13 @@ Re-assessed on the current suite: the device choice at
    `tests/core/log/vector-suite.ts` as well and runs every log vector file (log, events, rotation, wraps, platform
    log; positive and negative) on the browser's own WebCrypto, with the same count of checks as Vitest.
 5. **E2E-09 requires the export scan** (AUD-02 NB-02).
-Since DR-01 the canary scan reads one `agent-hub export` per
+   Since DR-01 the canary scan reads one `agent-hub export` per
    organization; the four SCN-09 runs predate that.
    The spec now fails unless the scan read at least one export, each
    non-empty, and its note counts them.
    The first matrix lanes show 11–26 exports per run, 0 findings.
 6. **On phones the toasts are the header's last row.**
-The toast list was fixed at the bottom left above the bottom
+   The toast list was fixed at the bottom left above the bottom
    bar, exactly where a page's last actions are once it is scrolled to the end (the chat composer's Send).
    A toast
    pauses its 6 s timer while the pointer is on it, so a tap aimed at Send kept it open and opened the notification
@@ -65,7 +65,7 @@ The toast list was fixed at the bottom left above the bottom
    64 px action bar; the bar never grows.
    See 06-web.md §12.1 and `web/e2e/notifications.spec.ts`.
 7. **Flaky tests F3, F4, F5, F8 (AUD-02 §6).**
-F4 and F5 were product races in the guest and are fixed with a test
+   F4 and F5 were product races in the guest and are fixed with a test
    that fails without the fix: a suspended run whose pane end the watcher saw only after the resume failed the resumed
    session (`agent_guest/sessions.py`); the control process installed its signal handlers only after its socket
    answered, so an early SIGTERM killed it instead of stopping it (`agent_guest/control.py`).
@@ -75,7 +75,7 @@ F4 and F5 were product races in the guest and are fixed with a test
    FIX-01 (`a7384afe`, the process-wide `umask` of in-process guests); with FIX-01's slow-bind reproduction the old
    harness fails 3/3 and the current one passes 3/3.
 8. **History scan findings are false positives or remediated.**
-The scan of every commit since the `develop` branch
+   The scan of every commit since the `develop` branch
    point (messages and added lines, rules of both repositories' hygiene tests) reports Python attributes named
    `local` of key and request objects, fake test credentials (`sk-ant-…-not-a-real…`, `ghp_kz22Fake…`), RFC 1918
    example addresses of tests that were later replaced by documentation addresses, a placeholder home directory of a
@@ -84,14 +84,14 @@ The scan of every commit since the `develop` branch
    host name or an address of the project's devices; the integration branches are not rewritten (no force push,
    R-P.11).
 9. **PERF acceptance moves to ACC-FINAL when PFM-01 is not finished.**
-By the orchestrator's instruction of
+   By the orchestrator's instruction of
    2026-11-23 00:30 PFM-01 measures PERF-01…PERF-05 exclusively in parallel to this package; the acceptance of the
    PERF results and of the final state after a possible runner optimisation lies with ACC-FINAL.
 10. **LIVE-04 is not executed: optional, not needed.**
-There is no Anthropic API key by the owner's decision; R-4.3 is
+    There is no Anthropic API key by the owner's decision; R-4.3 is
     proven by E2E-27 (model double) and the live proof for Claude is LIVE-03 (subscription, read-only).
 11. **E2E-33 counts only the runner audits raised after it started.**
-The spec asserted "no `runner.*` audit of the
+    The spec asserted "no `runner.*` audit of the
     device", but the platform device is shared by the whole suite: a request of a user the runner had not caught up
     with yet is refused as transient (`key_unknown`) and audited once by design (`agent_runner/requests/service.py`,
     `orgs/audit.py`), then passes.
@@ -101,7 +101,7 @@ The spec asserted "no `runner.*` audit of the
     row with its `seq` (the spec asserts the identical audit head), so an alarm caused by the restore or the store
     wipe stays visible.
 12. **The GitHub device-code failure of the first mobile T2 lane did not recur.**
-In the first round (state before
+    In the first round (state before
     the fixes) E2E-32 and E2E-33 of one mobile T2 lane failed at "Connect GitHub" (`upstream_unreachable`; the
     double journaled the request, the relay saw the runner side close before the answer).
     E2E-20 and E2E-21 of the
@@ -109,7 +109,7 @@ In the first round (state before
     Without a
     reproduction the cause stays open; it is listed as a residual risk for ACC-FINAL.
 13. **R-P.11 is checked by the effect, not by a repository setting.**
-`develop` of both repositories equals the state
+    `develop` of both repositories equals the state
     recorded when the integration branches were created, every recorded integration head is an ancestor of the
     current one, and no pull request is merged.
     The repository settings differ: `develop` of agent-core is protected

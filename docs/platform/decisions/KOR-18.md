@@ -22,7 +22,7 @@ the window well: the user had confirmed the code and the connect still failed wi
    a client of the hub and must close first: cloudflared reuses origin connections for 90 s by default, nginx for
    60 s. Runbook `hub-operation.md` and the S6 check of `CUTOVER.md` name the proxy rule.
 2. **One repeat on a stale connection.**
-A request that fails on a reused connection before any byte of the answer
+   A request that fails on a reused connection before any byte of the answer
    arrived (`RemoteProtocolError`, `ReadError`, `WriteError`) is sent once more, newly signed (time, nonce), with the
    same body bytes; the pool drops the broken connection and takes a new or another idle one (a failure of the repeat
    is final, never a third send).
@@ -38,7 +38,7 @@ A request that fails on a reused connection before any byte of the answer
    NOTHING`), enrollment (same keys → the same answer), all reads.
    No endpoint needed an exception.
 4. **Credential store with repetition.**
-`credentials.cache.put` takes `delays` and `sleep`: a read or write that
+   `credentials.cache.put` takes `delays` and `sleep`: a read or write that
    failed with `hub_unreachable` is sent again after each delay (`RESPOND_DELAYS` 1, 2, 4 s, like a response).
    The
    write repeats the **same** record bytes, so a write that arrived but whose answer was lost yields the stored version
@@ -51,11 +51,11 @@ A request that fails on a reused connection before any byte of the answer
    `login/requests.py` (`count_tokens` at the model provider, IMAP) are not hub calls; a failed check is answered and
    can be repeated by the user, so they stay as they are.
 5. **Diagnosis.**
-`HubTransportError.describe()` = `reason=… [reused=yes|no] [cause=<class>]`; `push_failed` and the
+   `HubTransportError.describe()` = `reason=… [reused=yes|no] [cause=<class>]`; `push_failed` and the
    store failure lines use it; `github_connect failed` names `step=store kind=hub` with it (or the refusal's
    `status` and `error`); every repeat of a store logs `runner.credentials store_retry step=read|write attempt=n …`.
 6. **Test hub kit.**
-The credential kit of the runner tests now answers a repeat of the stored bytes with the stored
+   The credential kit of the runner tests now answers a repeat of the stored bytes with the stored
    version (as the hub does) and can lose a PUT before or after storing (`put_lost`).
 7. **Files outside the package's list:** `credentials/cache.py` (point 4), `sync/push.py` (the `push_failed` line of
    point 5) and the test kit `tests/platform/runner/credentials/kit.py` (point 6).

@@ -16,16 +16,16 @@ persistence, background-job runner with log and wrap verification (06-web.md §1
    Signed errors
    must verify like successes.
 2. **Error mapping.**
-`HubError.code` is the body's `error` if it is a code of the error catalog
+   `HubError.code` is the body's `error` if it is a code of the error catalog
    (`i18n/errors.en.json`, generated from `contracts/enums/`), otherwise derived from the status (`401 unauthorized`,
    `403 forbidden`, `404 not_found`, `409 id_conflict`, `413 size_exceeded`, `429 rate_limited`, `5xx`/network
    `unavailable`, else `request_invalid`).
    An aborted request rethrows the abort.
 3. **Host line.**
-The host line of `agent-request-v1` is `new URL(config.origin).host` (host plus non-default port),
+   The host line of `agent-request-v1` is `new URL(config.origin).host` (host plus non-default port),
    the same value the hub derives from `AGENT_HUB_PUBLIC_URL` (`PublicOrigin.host`).
 4. **Signing fixture.**
-`web/tests/fixtures/net/signing.json` was produced with `agent_core.signing` (`request_text`,
+   `web/tests/fixtures/net/signing.json` was produced with `agent_core.signing` (`request_text`,
    `response_text`, `HubSigner.from_seed_hex("hub-test", sha256("agent.dfx.swiss web-02 test hub key"))`):
    `python -c` over those three functions with the request/response values in the file.
    The TS tests compare the texts
@@ -46,14 +46,14 @@ The host line of `agent-request-v1` is `new URL(config.origin).host` (host plus 
    `expiring` before every request when less than 5 min remain, `expired` on `session_expired`;
    kept in the `connection` slice (`session`), never downgraded from `expired` to `expiring`; `sessionRenewed` resets.
 6. **SSE channel.**
-Fatal codes stop the channel (`session_expired`, `unauthorized`, `key_unknown`, `key_revoked`,
+   Fatal codes stop the channel (`session_expired`, `unauthorized`, `key_unknown`, `key_revoked`,
    `forbidden`, `not_found`); everything else reconnects with backoff `min(30 s, 1 s·2^(n-1))·(0.8…1.2)` clamped to
    1–30 s. Heartbeat timeout 45 s (three missed 15 s comments).
    Frames are handled strictly in order; a pull failure
    reconnects.
    `stop()` also leaves the offline state, so `online()` does not restart a stopped channel.
 7. **Cursors, gaps and backfill.**
-The cursor is the last *contiguous* `scope_seq`; frames beyond a gap are delivered
+   The cursor is the last *contiguous* `scope_seq`; frames beyond a gap are delivered
    at once (also watched `session.terminal` chunks, which a pull never returns) and remembered as "ahead" until the
    gap is repaired.
    A gap is repaired by one pull per scope at most 1 s after the frame that revealed it: unwatched
@@ -73,8 +73,8 @@ The cursor is the last *contiguous* `scope_seq`; frames beyond a gap are deliver
    Cursors go to IndexedDB at most
    every 2 s; `connectLive(...).stop()` ends the channel, the save timer and the listener.
 8. **Store.**
-One store of named slices (`core/store/store.ts`), immutable per slice, synchronous listeners.
-Slice
+   One store of named slices (`core/store/store.ts`), immutable per slice, synchronous listeners.
+   Slice
    files export `slice = {name, initial}` and type themselves into `StoreState` by module augmentation, so further
    slices are new files only.
    The slice registry now requires `initial`; the registration test and its fixtures were
@@ -83,7 +83,7 @@ Slice
    plus `jobs` (data of the "Sync" indicator).
    `store.reset()` returns every slice to its initial state (sign-out).
 9. **Events LRU.**
-Per scope a `Map` in LRU order (write or `touchEvents` makes an entry most recent), bounded to
+   Per scope a `Map` in LRU order (write or `touchEvents` makes an entry most recent), bounded to
    5 000.
    Entry states: `pending` (log not verified yet), `locked` (signature and right verified, epoch key not yet
    available – re-read when the wrap job adds keys), `verified` (decrypted body, memory only) and `unverifiable` (code).
@@ -94,14 +94,14 @@ Per scope a `Map` in LRU order (write or `touchEvents` makes an entry most recen
    it.
    Terminal-chunk retention for watched sessions only (06-web §2.3) belongs to the terminal view package.
 10. **Founder pinning without a stored pin.**
-First verification of an org on a browser takes the founder key from
+    First verification of an org on a browser takes the founder key from
     `genesis` and requires that the verified log contains the user's unlocked identity (from the passkey-decrypted
     bundle, never from the hub) as a principal with the same signing key; otherwise `log_genesis`.
     The hub cannot
     forge the user's own signed `genesis`/`accept`, and L2 chains everything to it.
     With a stored pin, L3 uses it.
 11. **Log job details.**
-Platform log first (P1–P4, L9-style extension of the stored platform head; a hub without any
+    Platform log first (P1–P4, L9-style extension of the stored platform head; a hub without any
     platform entries is accepted while nothing was stored).
     Then the org log: full verification from `seq` 0 on the
     first run of a page load, incremental (`extendLog`) afterwards.
@@ -117,14 +117,14 @@ Platform log first (P1–P4, L9-style extension of the stored platform head; a h
     The stored pin never goes back: a stored head at
     or below the new head must lie on it (`log_rollback`), a stored head beyond it (another tab) is kept.
 12. **Wrap job details.**
-`GET /v1/wraps` (all wraps for the user), filtered to the org's `org` scope and its
+    `GET /v1/wraps` (all wraps for the user), filtered to the org's `org` scope and its
     workgroups; `cred` wraps are left to WEB-10.
     `verifyWraps` (signature, W1–W2, decertified platform devices
     excluded), then `unwrapKey` with the identity; refusals are kept per slot; the counter `wrap_unauthorized` is the
     number of distinct slots refused by signature or W1–W2 (`decrypt_failed` is kept but not counted); a slot accepted
     later leaves the refused set.
 13. **Jobs registry.**
-`job = {name, order, triggers, run}`; the runner lives in `jobs/index.ts` (every other file of
+    `job = {name, order, triggers, run}`; the runner lives in `jobs/index.ts` (every other file of
     the directory is a job).
     Queues are per org; a job already waiting for the same org is coalesced; blocked orgs run
     nothing.
@@ -139,7 +139,7 @@ Platform log first (P1–P4, L9-style extension of the stored platform head; a h
     verified one; `wraps` frames trigger the wrap job; other frames go to an `onFrame` callback (slices of later
     packages).
 15. **Persistence.**
-Database `agent-platform` v1 with stores `session` (key ID, non-extractable private key, public
+    Database `agent-platform` v1 with stores `session` (key ID, non-extractable private key, public
     point, user ID, credential ID, expiry; only a non-extractable ECDSA P-256 private key with usage `sign` and a
     65-byte point are stored or read back), `heads` (pinned founder and head per org), `platform` (platform head),
     `cursors` (per org).
@@ -147,10 +147,10 @@ Database `agent-platform` v1 with stores `session` (key ID, non-extractable priv
     Sign-out deletes `session` and `cursors`; pins and heads stay (they protect against rollback across sign-ins).
     `fake-indexeddb` was already a dev dependency (WEB-01), no addition was needed.
 16. **E2E.**
-E2E-14 and PERF-03 do not exist yet; the browser part of the channel is exercised by the screens
+    E2E-14 and PERF-03 do not exist yet; the browser part of the channel is exercised by the screens
     (WEB-03 ff.) and those specs.
 17. **Review (independent subagent) – handled.**
-Fixed: job self-wait deadlock, transient refresh error turning into
+    Fixed: job self-wait deadlock, transient refresh error turning into
     `log_fork`, moved/repeated events, terminal-chunk loss and per-frame pulls, sign-out races (runner stop, store
     generation, live disposer), parallel platform refreshes, unsigned 403/404/409, pin regression across tabs,
     `stop()` while offline, cursor advanced before handling, unordered pages, restored hub, `decrypt_failed` in the

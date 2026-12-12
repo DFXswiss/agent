@@ -17,7 +17,7 @@ manager never restarted it and the whole runner stood still until a person resta
    The
    passes caught only `LimaError`, so the error ended the task.
 2. **Every task restart reconciled again.**
-`run_workvm` ran `left_over()` and `reconcile(left)` at every start of the
+   `run_workvm` ran `left_over()` and `reconcile(left)` at every start of the
    task, also at each restart after a failure.
    Each restart therefore took the `starting` rows of the work VMs that
    sessions were starting at that moment for starts the restart of the daemon had cut off and deleted them
@@ -34,9 +34,9 @@ manager never restarted it and the whole runner stood still until a person resta
    `PermissionError`.
    The leftovers fed finding 1 again at the next reconciliation and sweep.
 3. **No place in the log.**
-The supervisor logged only the type name of the exception.
+   The supervisor logged only the type name of the exception.
 4. **A process that did not end.**
-After the restart limit the supervisor returned exit 1 and the pool was closed,
+   After the restart limit the supervisor returned exit 1 and the pool was closed,
    but tasks outside the supervisor (implicit starts, captures) and threads of `asyncio.to_thread` in `limactl` calls
    kept the process alive and used the closed pool.
 

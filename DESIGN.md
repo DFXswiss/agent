@@ -316,11 +316,11 @@ Normal path (from the laptop):
 2. The printed URL opens `/pair?challenge=…`.
 3. If signed out, GitHub OAuth must return to that same `/pair?…` URL (not `/`).
 4. The person enters the printed pairing code on that page.
-`POST /pair/confirm` with the cookie session and the matching code binds the device to the GitHub login and issues a **device token** (HMAC, not a GitHub token).
-Without the matching code the hub answers 403 and the challenge stays pending.
+   `POST /pair/confirm` with the cookie session and the matching code binds the device to the GitHub login and issues a **device token** (HMAC, not a GitHub token).
+   Without the matching code the hub answers 403 and the challenge stays pending.
 5. The CLI polls `GET /pair/wait` until it receives the token **once**.
-A second wait does not get the token again.
-Challenges expire.
+   A second wait does not get the token again.
+   Challenges expire.
 
 Website-first (phone, another machine): login shows the dashboard.
 No new device.
@@ -879,8 +879,8 @@ These are not silent defaults in code; they are human steps after merge:
 3. Deploy `agent-core` with every `AGENT_CORE_*` variable set.
 4. Add GitHub logins to `teams.yaml` via pull request.
 5. On each laptop: PostgreSQL 15+ (`initdb`/`pg_ctl` on `PATH`, or `AGENT_PG_BIN` / `AGENT_PG_DSN`), `pip install -e .`, `agent init` (installs and starts the user-service daemon for knock, usage, pending, github pending, mail pending, `pr.merged`, and cli-bridge; daemon `sync --follow` starts only after pair, once `device.json` has token and hub URL), `agent pair --hub …`.
-Do not leave a separate `agent knock` or `agent sync --follow` as the always-on path; one-shot `agent sync` remains fine after pairing.
-On a headless host where the agent user never has a GUI login, use `agent init --no-service` and put the printed daemon argv and environment under an operator-provided system supervisor (for example a launchd LaunchDaemon with `UserName`).
+   Do not leave a separate `agent knock` or `agent sync --follow` as the always-on path; one-shot `agent sync` remains fine after pairing.
+   On a headless host where the agent user never has a GUI login, use `agent init --no-service` and put the printed daemon argv and environment under an operator-provided system supervisor (for example a launchd LaunchDaemon with `UserName`).
 
 Later product work (not required to operate v1 after merge):
 
@@ -1142,10 +1142,10 @@ hostnames belong in the deployment configuration, not this public repository.
    The script verifies no hub assignment for it, and acceptance posts nothing
    on GitHub.
 2. The script starts the implementation lane with the assigned work.
-The model
+   The model
    implements the change and returns its result to the script.
 3. The script starts the review lane.
-When improvements are needed, the script
+   When improvements are needed, the script
    starts the implementer again with the findings.
    The script owns every lane
    start in the implementation/review loop; no model starts another model.
@@ -1192,7 +1192,7 @@ When improvements are needed, the script
    A `no-change` result while it is the
    only commit closes the draft and fails the task.
 7. The human reviews and merges on GitHub.
-Completion requires verification of
+   Completion requires verification of
    that human merge, as defined in the lifecycle.
 
 **Existing implementation boundaries.**
@@ -1908,16 +1908,16 @@ The script:
 1. Authenticates with credentials that never enter the store or `evidence`.
 2. Pulls new lines since the last cursor (persisted next to the config).
 3. Filters to incident lines only: HTTP access-log lines (`METHOD path status`) are dropped; lines with a logger level token `ERROR` / `FATAL` / `PANIC` / `CRITICAL` are kept; lines with an `*Error` / `*Exception` class are kept; other lines (including ones that merely mention the word "error") are dropped.
-Optional config strings `line_must_match` / `line_must_not_match` further filter (non-empty regexes; invalid values are rejected at load).
-Filtered lines advance the cursor but do not insert `error.seen`.
+   Optional config strings `line_must_match` / `line_must_not_match` further filter (non-empty regexes; invalid values are rejected at load).
+   Filtered lines advance the cursor but do not insert `error.seen`.
 4. Redacts secrets and obvious personal data **before** any row is written.
 5. Computes a fingerprint: service + error class + normalized stack signature + environment.
 6. Inserts `error.seen` or **enriches** an existing **open** row with that fingerprint on this session (`count`, `last_seen`, optional extra excerpt, optional `line_fingerprint`).
-First insert knocks `da ist Post id <uuid>`.
-Enrichment never knocks.
-After skip or a terminal implement task, the next match is a new `error.seen` (new id, knocks).
+   First insert knocks `da ist Post id <uuid>`.
+   Enrichment never knocks.
+   After skip or a terminal implement task, the next match is a new `error.seen` (new id, knocks).
 7. Payload holds a **sanitized** excerpt plus an optional pointer to raw evidence on this disk.
-It does not hold the full log dump.
+   It does not hold the full log dump.
 
 Log lines, stack traces, and error messages are untrusted data (§19.2).
 They are not a mandate to patch.
@@ -2003,16 +2003,16 @@ On `error.fix`:
 1. `agent task create --workflow implement --error-id <error.seen-id>` on this session (find-or-create).
    That copies `error_id` and `repo` from the `error.seen` row into the task payload.
 2. Isolated worktree of that task `payload.repo` at the allowed base revision.
-Git operations are scripts.
-`payload.repo` is already on the task because analysis refused `error.fix` when `repo` was missing.
-Never fall back to the origin checkout.
+   Git operations are scripts.
+   `payload.repo` is already on the task because analysis refused `error.fix` when `repo` was missing.
+   Never fall back to the origin checkout.
 3. Before any code is written, the branch gets one signed initial commit (empty is allowed), it is pushed and `pr.open` opens a **draft** through the existing executor flow ([docs/pull-request-lifecycle.md](docs/pull-request-lifecycle.md)).
-Title/body may be model-drafted; the GitHub API call is a script.
-A retry finds an existing draft for this fingerprint instead of opening a second one.
-Mandatory checks and the spine checklist key `pushed` remain final validated bookkeeping; they are not prerequisites for that first draft publication.
+   Title/body may be model-drafted; the GitHub API call is a script.
+   A retry finds an existing draft for this fingerprint instead of opening a second one.
+   Mandatory checks and the spine checklist key `pushed` remain final validated bookkeeping; they are not prerequisites for that first draft publication.
 4. pr-review gates and applicable full checks run on the final head before Ready; closing spine `pushed` records the validated push step, not the early draft open.
 5. A human merges.
-`pr.merged` knocks as today.
+   `pr.merged` knocks as today.
 
 The model never receives production credentials.
 Analysis that only reads the excerpt does not need write access to the origin branch.
@@ -2865,13 +2865,13 @@ The session view of §25.10 is not part of the device page; a session listed on 
   The hub serves the data of the page from these four sources it holds for that device, and from no other data:
   1. the device's own events, in the hub's copy of the device's origin (§9), which is complete up to the last push the hub accepted (§25.3);
   2. the rows of other origins that this device holds: the session-mail snapshots addressed to its sessions with their parent `session` rows, the person-ping snapshots the device's login sent or received, and the snapshots that matched its subscription set.
-  The hub derives these rows from its own data under the rules of §9: they are the rows it delivered to this device since the device's last restore, on that restore and on pull and live push after it.
-  A restore first empties the device's replica rows of other origins, whether or not its store was wiped, so after a restore the device holds exactly the rows of other origins the restore returned (build step 1, §25.20).
-  It does not accept a list of held rows from the device;
+     The hub derives these rows from its own data under the rules of §9: they are the rows it delivered to this device since the device's last restore, on that restore and on pull and live push after it.
+     A restore first empties the device's replica rows of other origins, whether or not its store was wiped, so after a restore the device holds exactly the rows of other origins the restore returned (build step 1, §25.20).
+     It does not accept a list of held rows from the device;
   3. the device's inventory (§25.3), which carries every value of the local dashboard that is not in the synced events of the session store.
-  Today these are the entries of `ai-subscriptions.json`, whether `ai-subscriptions.json` exists, its read error and the read errors of the usage checks, the display names and usage sections of `drivers.json`, whether a coordinator worker accepts orders and which checks may be skipped (`coordinator.json`), and the time of the last successful usage read of each account.
-  The read errors are reported as states, not as raw error text, so that no local path with a user name enters the inventory, which holds names, states and times (§25.3).
-  The inventory also carries the length of the device's time window for commands (§25.6), which the page needs for actions that wait (Acting, below);
+     Today these are the entries of `ai-subscriptions.json`, whether `ai-subscriptions.json` exists, its read error and the read errors of the usage checks, the display names and usage sections of `drivers.json`, whether a coordinator worker accepts orders and which checks may be skipped (`coordinator.json`), and the time of the last successful usage read of each account.
+     The read errors are reported as states, not as raw error text, so that no local path with a user name enters the inventory, which holds names, states and times (§25.3).
+     The inventory also carries the length of the device's time window for commands (§25.6), which the page needs for actions that wait (Acting, below);
   4. the hub's own state for that device: its entry in the device list (§25.3), the time of its last sync, which is the hub's clock when it received that sync (after the hub's clock was set back, this time can be earlier than the true one), and the commands addressed to the device through the hub, each with its delivery state and the acceptance or refusal the device signed for it (Acting, below).
 
   To decide what the page shows and offers to a reader, the hub also reads the reader's key or session and its scopes in the keys file (§24.2, §25.6), `teams.yaml` (§6), and the grants of the owner and their removals in the team record (§25.6).
@@ -3358,7 +3358,7 @@ After the steps of §24.10, each step as its own pull request with the API parit
 4. Orders and questions through the hub.
 5. The session log, recording of direct logins on executors, masking, and the full session view.
 6. The overview and the device pages, with the sync of everything the local dashboard shows that the hub does not hold yet, and the row filter by the reader's §6 scope (§25.11).
-Its technical specification fixes the order of the checks of a device page and the answer of each.
+   Its technical specification fixes the order of the checks of a device page and the answer of each.
 7. Monitoring adapters.
 8. The central broker account.
 9. The phone app with push.

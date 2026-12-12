@@ -423,10 +423,10 @@ sentence names devices of an organization itself, that sentence holds.
       This is a named residual with an end of its own: a controller on the Mac that holds a key per order,
       to which the session's guest seals, is a step after P7 that no package of this decision contains; it stays
       part of the open deviation in part D, with its own target there, until the owner orders it.
-    Until these steps a stripped runner reads this content in its process: a residual of section 8.
-  The sentence above ("can neither read nor use them") holds for a runner only when both groups have moved, and the
-  open deviation of rule E-62 in part D ends only then, not with the first release of P7 - for the dedicated Macs
-  only with their own step.
+      Until these steps a stripped runner reads this content in its process: a residual of section 8.
+      The sentence above ("can neither read nor use them") holds for a runner only when both groups have moved, and the
+      open deviation of rule E-62 in part D ends only then, not with the first release of P7 - for the dedicated Macs
+      only with their own step.
 - **Boundary B4** ([00-overview.md](../spec/00-overview.md) §3, [PLATFORM-DESIGN.md](../PLATFORM-DESIGN.md)): until
   P7 the guest holds no scope key and gets the plaintext of its own workgroup from the runner.
   With P7 it holds, in
@@ -650,13 +650,13 @@ sentence names devices of an organization itself, that sentence holds.
     nothing of it), the runner's account can read neither the file nor the controller's memory, no pull request,
     check or definition can name a registry, an image or a tag, and no audit row, metric or log line names the token;
   - no build rule may name `main` or `master`.
-  It ends with package P4: the central executor holds the token and makes the registry calls (section 2, the row of
-  the registry token), and the pool device only builds the archive.
-  Its residual is named in section 8.
-  With the strip P6 the file is deleted and the token is
-  re-issued at the registry (section 5).
-  The exception is an open deviation in
-  [KONZEPT part D](../KONZEPT.md#d-offen).
+    It ends with package P4: the central executor holds the token and makes the registry calls (section 2, the row of
+    the registry token), and the pool device only builds the archive.
+    Its residual is named in section 8.
+    With the strip P6 the file is deleted and the token is
+    re-issued at the registry (section 5).
+    The exception is an open deviation in
+    [KONZEPT part D](../KONZEPT.md#d-offen).
 - Removed from the runner of a platform device: the `login` area, the quota, renewal and DFX key issuer tasks, the
   credential cache, the platform-key sync, the GitHub, mail and `dfx.debug` executors with credentials, the GitHub
   reads, merge and signature of the branch keeper and the moved-target check (the keeper's timing stays), the MDM client

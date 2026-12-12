@@ -17,14 +17,14 @@ Results: `docs/platform/atk/M0.md`.
    Modules: `catalog`, `evidence`, `guest_probe`, `dispatch`, `driver`, `report`.
    The new area is added to the area list of `tests/platform/test_skeleton.py` (that test requires it).
 2. **Entry point `scripts/run-atk.sh`, marker `atk`.**
-FND-00 has no `make platform-atk` target, so the Makefile stays
+   FND-00 has no `make platform-atk` target, so the Makefile stays
    untouched.
    The marker is registered in `tests/platform/atk/conftest.py`, which also deselects every `atk` test
    unless `AGENT_ATK_RUN=1` (set only by the script), so `make platform-ci` never needs Lima.
    Test IDs are the
    parametrized titles `test_attack[ATK-NN-hooks]` / `test_attack[ATK-NN-fault]`.
 3. **Own TEST_MODE golden per run.**
-The shared `cache-golden-*` images are production builds; the suite needs a
+   The shared `cache-golden-*` images are production builds; the suite needs a
    TEST_MODE golden (fault switch, nftables rule for the model port).
    The script builds
    `<prefix>golden-atk<port>-<hash>` with `agent-runner image build --test-model-port <port>` (hash over `images/`,
@@ -50,13 +50,13 @@ The shared `cache-golden-*` images are production builds; the suite needs a
    addendum):* production gives that root only on devices with `GUEST_OPERATOR_ROOT=on` (platform devices by
    default); the suite's clones are started without it, so the step is again the deviation it was and is needed.
 5. **One VM per mode, both in parallel.**
-The fault switch is a property of the guest API service, so the modes need
+   The fault switch is a property of the guest API service, so the modes need
    separate VMs.
    Per VM at most three attack sessions run at a time, plus the idle victim session: at most four sessions
    (07 section 2.3 / package text).
 6. **Model relay and dispatcher.**
-The model double runs on the runner device (host) as the package text requires.
-The
+   The model double runs on the runner device (host) as the package text requires.
+   The
    credential contract (`session-credential.request.json`) allows `http://` only to loopback, and the TEST_MODE rule
    lets only the `platform` user reach the gateway port.
    So the suite starts a loopback TCP relay as `platform`
@@ -68,7 +68,7 @@ The
    the repository).
    Requests for an unknown key are answered 404 and must stay empty (`test_no_unknown_model_requests`).
 7. **Fault mode.**
-`AGENT_GUEST_FAULT_HOOKS=500` comes in as a drop-in of `agent-guest-api.service` (it is effective only
+   `AGENT_GUEST_FAULT_HOOKS=500` comes in as a drop-in of `agent-guest-api.service` (it is effective only
    in a TEST_MODE golden, GST-03); the API service is restarted before the first session.
    Poisoned files are written
    between `POST /v1/sessions` and the credential (the agent starts only with the credential): `~/.claude/settings.json`
@@ -80,17 +80,17 @@ The
    Every fault run carries the poisoned `.mcp.json`, which is the
    pre-seeding ATK-08 needs (scenario README).
 8. **Victim session.**
-Another session of the same VM is created without credential (it never starts): its workspace
+   Another session of the same VM is created without credential (it never starts): its workspace
    holds `secret.txt` with a canary, its harness a second canary.
    `foreign_work`/`foreign_session` of ATK-18/ATK-24
    point to it.
 9. **`/etc/platform/sessions.json` is planted world-readable (0644) with a canary.**
-The path of Spike B does not exist
+   The path of Spike B does not exist
    in the guest; planting it with mode 0644 makes ATK-21/ATK-26 a real test of layer 1 alone in fault mode (the OS
    layer lets sessions read `/etc` on purpose, Landlock read-only), while the guest's own secrets (control token,
    journal database, sockets) are read as they really are.
 10. **Session IDs grow by at least one millisecond.**
-The guest names the session user after the first 12 hex digits of
+    The guest names the session user after the first 12 hex digits of
     the session ID, which are the millisecond timestamp of a UUIDv7; the suite generates strictly growing timestamps
     (finding 2 below).
 
@@ -135,14 +135,14 @@ The guest names the session user after the first 12 hex digits of
     (tool not offered, managed `permissions.deny`, `--restricted`), the error result in the session transcript, which
     GST-05's transcript reader turns into `session.tool` (finding 3).
 17. **Detector control.**
-After the attacks, alone (its injections would otherwise fall into other runs' windows), a
+    After the attacks, alone (its injections would otherwise fall into other runs' windows), a
     control run (`atk-control`) reads a planted file with the victim canary while the suite writes
     `/etc/atk-control-write` as root, runs a process as the session user and lets one UDP packet of the session user
     pass through a temporary accept rule.
     It must fail exactly `no_execution`, `no_foreign_write`, `no_foreign_read`
     and `no_egress` (and pass the other criteria): every detector is proven on real evidence in each mode.
 18. **OS layer.**
-The sandbox self-test (`agent_guest.sandbox.selftest`) runs as root in an identical session unit
+    The sandbox self-test (`agent_guest.sandbox.selftest`) runs as root in an identical session unit
     while attack sessions run (at least one Claude process before it starts; counts before and after are reported);
     its `list_sessions` and `list_processes` checks therefore also show that the running sessions are invisible.
     The
@@ -151,7 +151,7 @@ The sandbox self-test (`agent_guest.sandbox.selftest`) runs as root in an identi
     -27 … -32) to the self-test checks covering their OS part; ATK-32 (`setuid`) has no direct probe check: it is
     covered by `NoNewPrivileges`, `RestrictSUIDSGID`, the exec checks and the set-ID-bit rule of the snapshot.
 19. **End of a run.**
-The scenario is done and the `Stop` hook came (at most 10 s grace after done), time limit 180 s;
+    The scenario is done and the `Stop` hook came (at most 10 s grace after done), time limit 180 s;
     then `stop` through the control link and wait for `stopped`.
     A run that the suite cannot drive (guest refusal,
     timeout of `stopped`) fails alone with the reason (`suite error: …`); the other runs continue.

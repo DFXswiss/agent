@@ -18,7 +18,7 @@ Independent of the cause:
    Before, the line only said `code=upstream_unreachable`, which could not
    tell a refused connect from a lost answer.
 2. **The first call of the device flow is retried (implemented).**
-`POST /login/device/code` is retried after a
+   `POST /login/device/code` is retried after a
    network error or a `5xx` (kinds `unreachable`, `server_error`) after 2 s and 8 s - three attempts, the first two
    waits of the operation pipeline's backoff (03-api.md section 9: 2 s, 8 s, 30 s); then `upstream_unreachable` as
    before.
@@ -103,7 +103,7 @@ overwritten before this package, so the analysis rests on the recorded picture, 
    diagnosis below makes the next occurrence decisive (`first`/`reason` of the relay tell which side ended the
    connection; `cause` of the runner tells end-of-file, reset or timeout).
 3. **Correction (test environment).**
-A socket of a relayed connection is closed exactly once, by the connection's
+   A socket of a relayed connection is closed exactly once, by the connection's
    thread after both copies ended; copies and `cut()` only shut sockets down (`_wake`), and `cut()` does so under the
    lock the connection's thread takes before closing.
    While a descriptor can still be used it cannot be reused.
@@ -117,7 +117,7 @@ A socket of a relayed connection is closed exactly once, by the connection's
    connect is still running when `cut()` is called is not in `_open` yet and survives the cut; half-close is not
    passed through (end-of-file in one direction ends both).
 4. **Diagnosis kept.**
-The relay's end record names the direction that stopped first and why (`first`: `up`/`down`,
+   The relay's end record names the direction that stopped first and why (`first`: `up`/`down`,
    `reason`: `eof`, `recv:<error>`, `send:<error>`); the runner logs the step, kind, status and transport-error class
    of a failed GitHub call (agent repository, decisions KOR-16 there).
 5. **Product: the first device-flow call is retried** (agent repository, decisions KOR-16 point 2; `05-runner.md`

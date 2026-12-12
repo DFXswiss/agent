@@ -751,7 +751,7 @@
   - the access walk and the crossing rule: `agent_runner.model.access._steps` and `src/agent_hub/models/choice.py` (`PREFERRED`, `_crossing`);
   - the "used up" rule and the model families: `agent_runner.model.limits` (`full_until`, `FAMILIES`) and `src/agent_hub/models/quotas.py` (`subscription_state`, `FAMILIES`);
   - the model catalog (MQ-30) and the price lists (MQ-31).
-  Moving the runner side removes the duplicate; the hub's display code then becomes the single rule.
+    Moving the runner side removes the duplicate; the hub's display code then becomes the single rule.
 - **Implement together:**
   - MQ-21 to MQ-29 with MQ-38: one change, "the choice and the limits are central; the device gets an access as a parameter".
   - MQ-34 to MQ-37: one change, "pause, continue and retry are ordered by the hub".
@@ -764,7 +764,7 @@
 - **Device settings met in this group** that change behaviour per device:
   - runner settings: `AGENT_RUNNER_OPERATOR_SUBSCRIPTION_DIR`, `_OPERATOR_SUBSCRIPTION_ORGS`, `_MODEL_CATALOG`, `_MODEL_UPSTREAM_ANTHROPIC`, `_MODEL_UPSTREAM_OPENROUTER`, `_OPENROUTER_KEY_FILE`, `_ANTHROPIC_USAGE_URL`, `_CLAUDE_TOKEN_URL`, `_CLAUDE_OAUTH_CLIENT_ID`;
   - the files `<home>/ci/area.json` and the controller's configuration.
-  ADR-538 section 6 refuses most of the runner settings after the strip, but not `AGENT_RUNNER_MODEL_CATALOG` and neither CI file.
+    ADR-538 section 6 refuses most of the runner settings after the strip, but not `AGENT_RUNNER_MODEL_CATALOG` and neither CI file.
 - **Stays without an item:**
   - `ci/link.py`: the local socket (`CALL_TIMEOUT`, `LINE_MAX`) is transport;
   - `ci/area.py`: the formal checks of the local controller's requests and the unpack script;

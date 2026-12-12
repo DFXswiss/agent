@@ -59,7 +59,7 @@ Decision for [E-65](../KONZEPT.md#e-65).
    The task row carries `model_id`; the session row
    already carries the model the session runs on (`model_id`), so both are visible on the task page and in `task show`.
 2. **To the device: a required model.**
-The device state names, per session, `model_id_pref` = the task's model when it
+   The device state names, per session, `model_id_pref` = the task's model when it
    has one, else the person's default, and `model_required: true` when it is the task's model.
    The runner reads it into
    `Desired.model_required` and resolves the access exactly as for a subagent that asked for a model: only accesses
@@ -78,7 +78,7 @@ The device state names, per session, `model_id_pref` = the task's model when it
    device the entry names, without a task's model, the model its parent runs on (not required), else the person's
    default.*
 3. **From the next turn.**
-*Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
+   *Superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
    (2026-12-08): a session keeps the model and provider family it was bound to at its first resolution; a changed or
    cleared task model applies to the task's next main session, and the runner no longer suspends a session to switch
    its model.
@@ -107,7 +107,7 @@ The device state names, per session, `model_id_pref` = the task's model when it
    personal default (`PUT /v1/me/settings`) switches no running session; it applies at a session's next start or
    resume, as before.
 4. **One list: `GET /v1/orgs/{org}/models` (`org:member`, read resource `org.models`).**
-For a task of the organization
+   For a task of the organization
    it answers the caller's `default` (`settings`), every model of the catalog in catalog order with `label`, `retires`,
    context window, output limit and list prices, and per access - `subscription` (the caller's own), `operator` (the
    organization's pool as the runner serves it: the DFX subscriptions it is granted and the subscriptions shared with
@@ -138,7 +138,7 @@ For a task of the organization
    The web client and the agent tool show this list; neither holds a list of
    models of its own.
 5. **The catalog grows; labels and withheld models.**
-Every Claude model the provider serves is allowed for
+   Every Claude model the provider serves is allowed for
    `subscription` and `api_key` with its list prices; an entry may carry `label` and `retires`; the catalog's `withheld`
    names the models the provider does not offer at all.
    The packaged runner catalog stays equal to
@@ -148,7 +148,7 @@ Every Claude model the provider serves is allowed for
    The hub that ships with this
    catalog reads the new fields.
 6. **Quota and billing follow the model.**
-A required model on a subscription counts the subscription's week of that
+   A required model on a subscription counts the subscription's week of that
    model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
    an own subscription or an operator file whose reading shows that week used up is skipped for the model until its
    reset, and that reset is a release time of the wait.
@@ -170,7 +170,7 @@ A required model on a subscription counts the subscription's week of that
    required model is checked in the hub alone, with `quotas.subscription_state(..., family=...)`; the runner's copy of
    the rule goes.)
 7. **The clients.**
-Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
+   Web: a model picker in the form "New task" and on the task page (tab "Details"), both from the list
    of section 4; the default entry is "Default (settings)".
    Agent tool: `--model` on `task create`, `task start` and
    `window new`, `task model --task <task> --model <model|default>` changes it (the option form of the other `task`

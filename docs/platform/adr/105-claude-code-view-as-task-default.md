@@ -60,7 +60,7 @@ Changes the default view of [§6 Punkt 6](../KONZEPT.md#k-6-b6); keeps
    Monaco, Cascadia Mono, Consolas, DejaVu Sans Mono, Liberation Mono) and line height 1 of a local terminal; the font
    fits all columns and rows into the window, on a phone the rows into its height (the columns scroll sideways).
 2. **One input, where Claude Code has it.**
-After every write the view reads its screen and finds the TUI's input box
+   After every write the view reads its screen and finds the TUI's input box
    with the guest's rule (`input_box` of `src/agent_guest/delivery.py`: the last `❯` row below a `─` rule, up to the
    next rule; `core/terminal/screen.ts`).
    The web input (`ClaudeInput`) is drawn exactly over these rows – the rules
@@ -73,13 +73,13 @@ After every write the view reads its screen and finds the TUI's input box
    stays in view while the columns scroll (sticky).
    Failures and "offline" are lines in the TUI's style (`⎿`).
 3. **Operation.**
-Enter sends the text as a signed `prompt` (the chat's path, `useComposer`); Shift+Enter or Alt+Enter
+   Enter sends the text as a signed `prompt` (the chat's path, `useComposer`); Shift+Enter or Alt+Enter
    start a line; Enter while an IME composes belongs to the IME; Esc anywhere on the page interrupts the main session's
    turn (`POST /v1/sessions/{id}/control {"action":"interrupt"}`, the guest presses `Escape` in the pane).
    Nothing reaches
    the terminal as a keystroke (ADR-016).
 4. **Start.**
-Until the main session works, and after its start failed, the start is shown as terminal lines above
+   Until the main session works, and after its start failed, the start is shown as terminal lines above
    the screen (countdown, current step, waiting reason with its action, steps; "Retry" for writers).
 5. The chat stays complete as the second tab (the third since 2026-12-02, after "Details" and "Claude Code";
    addendum "The plain link opens the task"); the session detail keeps its Terminal tab with history and replay.

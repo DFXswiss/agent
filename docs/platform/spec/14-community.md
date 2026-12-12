@@ -202,7 +202,7 @@ Existing: `rate_limited` (429,
    hub's actions for the new role; a reading that fails is repeated at the next read of `GET /v1/community`.
 4. **Post**: build the body, seal under `CMK_e`, `POST /v1/community/messages`; on `429` show the wait time.
 5. **Unread**: the hub counts.
-The client shows the `unread` of the reader's figures it received last (from
+   The client shows the `unread` of the reader's figures it received last (from
    `GET /v1/community`, a page of messages, `PUT /v1/community/read` or a deletion) and counts nothing itself; figures
    with a smaller `last_read_seq` or `head_seq` than the ones it holds are older and are ignored.
    While the community

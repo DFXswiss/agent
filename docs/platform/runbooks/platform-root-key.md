@@ -110,7 +110,7 @@ Consequences of a loss (no compromise):
 1. Create a new key (§1) and build a new web release with the new `VITE_PLATFORM_ROOT_KEY` (new build hash,
    [golden-image-release.md](golden-image-release.md) is unaffected).
 2. Start a hub with a **new, empty database** and the new `AGENT_HUB_PLATFORM_ROOT_KEY`; append `root`.
-The old
+   The old
    platform log cannot be continued under another root, and membership logs of existing organizations reference
    platform-log positions (`device_assign` with `platform_seq`), so existing organizations cannot be moved: users are
    invited again and re-create their organizations; data stays readable only in the old deployment for as long as it

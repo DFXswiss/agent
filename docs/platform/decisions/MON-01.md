@@ -39,7 +39,7 @@ Small decisions of the MON-01 package (08-monitoring.md §3 dashboard side, §5,
    Device
    names are refused unless they are plain host labels.
 4. **Rule shape.**
-Every rule is query `A` (instant, data source `prometheus`) → `B` reduce `last` → `C` threshold,
+   Every rule is query `A` (instant, data source `prometheus`) → `B` reduce `last` → `C` threshold,
    like the infrastructure's rules.
    The sketches `… == 1` of 08 §5 are thresholds `gt 0` on 0/1 gauges, `== 0` are
    `lt 1`; queries aggregate `by (server)` (plus `vm`, `session` where the alert names a VM or a session) so that one
@@ -52,7 +52,7 @@ Every rule is query `A` (instant, data source `prometheus`) → `B` reduce `last
    The model spend gauge is not on a dashboard:
    08 §5 does not list it and the runner exports it only with RUN-12.
 7. **Infrastructure patch as renderer, not as committed diff.**
-A committed diff against the infrastructure
+   A committed diff against the infrastructure
    repository would contain host names (context lines).
    `agent_monitoring.patch` renders the patch from a checkout:
    new files, the device in `fleet-host-memory-absent` and in the inventory only when missing (inventory keys read
@@ -81,18 +81,18 @@ A committed diff against the infrastructure
    `for` by one minute, a threshold, the OOM window or the zero fallback fails `promtool test rules` (checked by
    mutation while writing the cases).
 9. **promtool and Grafana run in the test stack, not in `make platform-ci`.**
-The gates have no Prometheus binaries
+   The gates have no Prometheus binaries
    (and must not skip); the unit suite checks schema, conventions, conversion, rendering, scripts (with a `limactl`
    double) and metric consistency, and the test stack on the runner device runs `promtool check metrics/rules`,
    `promtool test rules` and the Grafana HTTP API checks (acceptance `docs/platform/acceptance/MON-01.md`).
 10. **Python helpers in the gates.**
-The helpers live next to the assets (`deploy/monitoring/agent_monitoring`, run
+    The helpers live next to the assets (`deploy/monitoring/agent_monitoring`, run
     from the checkout and, for `assets`/`rules`/`stack`, with the VM's system Python and PyYAML).
     Like PRB-01's
     `probelib` they are added to the coverage source (`.coveragerc-platform`, pinned in `test_coverage_config.py`),
     to `mypy` (`pyproject.toml`) and to `ruff` (`Makefile` `PY_PATHS`), so they are held to 100 % lines and branches.
 11. **Test stack without containers.**
-The infrastructure runs the stack as Docker images; the test VM installs the
+    The infrastructure runs the stack as Docker images; the test VM installs the
     release archives of the same versions (Prometheus v3.11.0, node_exporter v1.8.2, Grafana 12.4.2, linux-arm64,
     SHA-256 pinned in `versions.env`, Grafana's digest also checked against the downloaded archive) as systemd units,
     which needs no Docker in the VM and no image registry.

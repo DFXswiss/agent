@@ -41,20 +41,20 @@ Status: Accepted (2026-11-22)
    The order within a scope is therefore kept, the numbering seen
    by the hub stays gapless, and an item of one scope never waits for another scope's key.
 2. **Only items the hub never stored are moved or renumbered.**
-The walk stops at the first item it cannot seal, so
+   The walk stops at the first item it cannot seal, so
    nothing at or behind it was ever sent; the only exception is a `reseal` answer, which says the hub stored nothing
    from that item on (processing stops there, ADR-030).
    The refused event loses its sealed bytes and keeps the lowest
    epoch it may be sealed with (`min_epoch`); the sealed bytes of the other moved items are kept.
 3. **Release.**
-Before each batch the pusher tries to seal the first item of every queue (with its `min_epoch`).
-When
+   Before each batch the pusher tries to seal the first item of every queue (with its `min_epoch`).
+   When
    that succeeds, the queue's items are numbered after the current last item in their order and the first keeps the
    new sealed bytes (`runner.sync scope_released`).
    Moves, releases and discards run under the outbox lock, like
    `enqueue`, and in one transaction each, so a restart in the middle of a blockade loses or repeats nothing.
 4. **Discard only on verified evidence.**
-The reconcile step `outbox` (order 45, after the assignments) discards a queue
+   The reconcile step `outbox` (order 45, after the assignments) discards a queue
    when the verified log shows that the device may not read the scope (`can_read`), the org is not stopped and the
    platform log is not stopped.
    The discard writes, in the same transaction, the outbox item `audit` `runner.alert`
@@ -63,7 +63,7 @@ The reconcile step `outbox` (order 45, after the assignments) discards a queue
    A queue of a stopped org, of a
    scope of no verified org, or of a scope the device may still read stays: it holds back only itself.
 5. **Visibility.**
-The log names each queue when it is created (`runner.sync scope_held`), while it waits (at the
+   The log names each queue when it is created (`runner.sync scope_held`), while it waits (at the
    first push after a start and then hourly, `scope_waiting`) and when it is released; a discard is an audit row at
    the hub.
    Held items are not part of the outbox backlog (`agent_runner_device_outbox_backlog`): the
@@ -74,7 +74,7 @@ The log names each queue when it is created (`runner.sync scope_held`), while it
    `agent_runner_device_outbox_held` (items) and `agent_runner_device_outbox_held_scopes` (waiting scopes)
    (`08-monitoring.md` §3).
 6. **Local readers.**
-The final text of a subagent is read from the local drafts (ADR-038); drafts in a queue are newer
+   The final text of a subagent is read from the local drafts (ADR-038); drafts in a queue are newer
    than every numbered item and are read first, in the same snapshot (`outbox.event_drafts`).
 
 ## Consequences

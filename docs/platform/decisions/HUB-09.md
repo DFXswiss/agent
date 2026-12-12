@@ -14,11 +14,11 @@ and 2.4.1, `06-web.md` section 4.4, ADR-002, ADR-009, ADR-013, ADR-021 and ADR-0
    vm_memory_used_mib` (never negative).
    Device IDs compare as canonical lower-case text (= UUID order).
 2. **VM states.**
-`running` wins over `stopped`; any other VM state but `deleted` counts as "a VM of the workgroup"
+   `running` wins over `stopped`; any other VM state but `deleted` counts as "a VM of the workgroup"
    for the skip rule (such a device is not skipped for `vm_slots_free = 0`) but only reaches level 3 (estimate 3000/8000).
 3. **Reasons.**
-No online candidate → `device_offline`; online candidates but all skipped → `capacity_exhausted`.
-A
+   No online candidate → `device_offline`; online candidates but all skipped → `capacity_exhausted`.
+   A
    workgroup without any active assigned device refuses `POST /v1/tasks` with `409 no_device`; when that happens later
    (a follow-up prompt or a re-scheduling after an unassignment) the session waits with `device_offline`.
 4. **Online** = `device_presence.disconnected_at` NULL and `device_presence.last_heartbeat_at` newer than
@@ -27,7 +27,7 @@ A
 5. **Capacity** counters that are missing, negative, non-integer or boolean count as 0; `capacity_low` uses the exact
    integer form `free × 10 < total`; a device with `vm_slots_total = 0` is low.
 6. **Re-scheduling.**
-`scheduler/signals.py` subscribes to `device.presence`, `device.capacity` (both HUB-07) and
+   `scheduler/signals.py` subscribes to `device.presence`, `device.capacity` (both HUB-07) and
    `log.appended` (orgs; a `device_assign` adds a candidate).
    Like HUB-08's reconcile hints, subscribers only queue work
    on one background thread and read through a bound hub context (bound by the tasks routes and by the job
@@ -61,12 +61,12 @@ A
    Aligned by KOR-06
    (decision 15).
 10. **Times.**
-`ready_at` = hub receive time of the first `prompt_delivering`, `first_working_at` = hub receive time of
+    `ready_at` = hub receive time of the first `prompt_delivering`, `first_working_at` = hub receive time of
     the first `working`, `ended_at` = receive time of `stopped`/`failed`; the device time stays in
     `session_transition.at`.
     `last_activity_at` follows every prompt and transition.
 11. **Prompt routing and delivery without a new table.**
-A prompt belongs to the main session that was current when the
+    A prompt belongs to the main session that was current when the
     hub received it (newest depth-0 session with `created_at ≤ received_at`; a new main session and its prompt share
     the hub time of one transaction).
     A session's first *n* prompts are delivered when it has *n* transitions into
@@ -78,7 +78,7 @@ A prompt belongs to the main session that was current when the
     Superseded: the known limit by KOR-06 (decisions 1–3), the no-carry-over rule for sessions that ended
     `stopping`/`stopped` by KOR-11 (decisions 1–5).
 12. **Follow-up prompts.**
-A live main session (start-up, `working`, `idle`, `suspended`, `resuming`) gets the hint
+    A live main session (start-up, `working`, `idle`, `suspended`, `resuming`) gets the hint
     `prompt` when it has a device (the runner queues while `working`, resumes when `suspended`); a waiting session gets
     no hint (it receives the prompt with `session.start`).
     After `stopping`, `stopped` or `failed` – and on a closed
@@ -87,7 +87,7 @@ A live main session (start-up, `working`, `idle`, `suspended`, `resuming`) gets 
     `resume_from` is derived in the device state (previous main session on the same
     device), so no column is needed.
 13. **Close and control.**
-Close: task `closed` first (so later transitions never change it), then every live session
+    Close: task `closed` first (so later transitions never change it), then every live session
     `stopping` with `session.control {action:"stop"}` to its device; a session that never got a device is `stopped` at
     once; closing a closed task answers it unchanged.
     Control: the hint, and - since the hint may be lost
@@ -96,21 +96,21 @@ Close: task `closed` first (so later transitions never change it), then every li
     sent to lasts; the runner reports the transitions; a session without device: `stop` ends it, `interrupt` does nothing; an
     ended session: nothing; every call is audited.
 14. **Idempotency.**
-`POST /v1/tasks` replays need the same workgroup, owner and byte-identical events (E9); a create
+    `POST /v1/tasks` replays need the same workgroup, owner and byte-identical events (E9); a create
     whose events were stored before without the task (or only partly) is `409 id_conflict`.
     The replay answers the
     current task row and main-session fields with `replayed: true` and every event result `replayed: true`.
     Prompt
     replays answer the original `scope_seq` and the session the prompt was routed to.
 15. **Order of checks.**
-Rights (`403`/`404`) before the event form (`400` with JSON pointers), then the event checks of
+    Rights (`403`/`404`) before the event form (`400` with JSON pointers), then the event checks of
     `append_events` (e.g. `401 signature_invalid` for a bad event signature, as HUB-06 maps E4).
 16. **Lock order** (documented in `sessions/taskstate.py`): `append_events` (org rows, scope heads) → task row →
     session rows → audit.
     `apply` therefore locks the task before the session; HUB-10 must call `apply` after its
     `append_events` and before its audit rows, and send `Applied.effects.flush()` after the commit.
 17. **Audit.**
-`task.create {origin:"browser"}`, `task.close {by:"user"}`, `session.<state>` with the contract details
+    `task.create {origin:"browser"}`, `task.close {by:"user"}`, `session.<state>` with the contract details
     (`failed`: `{reason, model_access}`), `session.control {action}`; hub-made transitions are attributed to the user
     who caused them (close/control) or to `hub`.
 18. **IDs of hub-made sessions** are UUIDv7 at the hub clock.
@@ -128,7 +128,7 @@ Rights (`403`/`404`) before the event form (`400` with JSON pointers), then the 
     `tests/platform/hub/device/test_signals.py` asserted that the device area is the only
     subscriber of `log.appended`; it now asserts that its subscriber is among them (the scheduler subscribes too).
 21. **Lists.**
-Workgroup devices and org devices newest enrolment first (`enrolled_at DESC, id DESC`), workgroup
+    Workgroup devices and org devices newest enrolment first (`enrolled_at DESC, id DESC`), workgroup
     members newest grant first; `last_seen_at` = last heartbeat of the presence row, also after its connection ended
     (since migration 0095_device_presence_kept HUB-07 keeps the row on disconnect), for a device offline when
     that migration ran its last contact the hub recorded in its audit (the time the hub saw the connection end), null

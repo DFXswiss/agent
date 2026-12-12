@@ -64,7 +64,7 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    With `hook=missing` (the running main
    ruleset has no `anchor "com.apple/*"` as its first anchor line) stop here: the installation is refused.
 2. The same command without `--plan`.
-It creates:
+   It creates:
    - the APFS volume of the slot homes (quota `q`) and its `/etc/fstab` entry by volume UUID, so it hangs at
      `/var/agent-workvm` after every restart (a volume that hangs elsewhere is mounted back, never added twice);
    - the slot accounts `<prefix>wvm00 …` and their group: as many standard work VMs as the device's admission could
@@ -84,7 +84,7 @@ It creates:
    A device installed with a fixed number of accounts (e.g.
    4): run `workvm install` again; it adds the missing accounts.
 5. Build the work image as the runner account: `agent-runner workvm image build` (about 2 minutes).
-The warm pool
+   The warm pool
    fills within a minute (`runner.workvm pool_ready … start_ms=`).
 6. Run the egress check and keep its output (addresses only):
    ```sh

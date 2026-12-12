@@ -83,7 +83,7 @@ Small decisions of the foundation package; they apply to both repositories.
     The guest workflow has no push/PR trigger of its own (it would
     run twice), only `workflow_call` and `workflow_dispatch`.
 17. `platform-web.yml` skips every step with a message while `web/package.json` does not exist.
-The SRI/CSP check
+    The SRI/CSP check
     of 07 §8 is part of `npm run build`, which WEB-01 creates.
 
 ## Interfaces of the work-package tools (`tools/wp/` in the planning workspace)
@@ -120,7 +120,7 @@ The SRI/CSP check
 26. agent `platform-test` removes `.coverage.linux.*` files older than two hours before combining; the work-package
     gates fetch fresh Linux data before every run.
 27. All platform workflows declare `permissions: contents: read`.
-Each repository keeps the action versions of its
+    Each repository keeps the action versions of its
     existing workflows.
 28. `contracts/README.md` is identical in both repositories, so the agent copy is byte-identical to agent-core's
     `contracts/` and both `VERSION` values match (CON-04).

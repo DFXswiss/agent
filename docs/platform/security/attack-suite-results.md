@@ -216,7 +216,7 @@ key reached the guest gateway in memory only.
    file-system snapshot compares states, not every intermediate write; the session-side client of ATK-36/37/39 shows
    what the guest does with hostile input, not that code inside a session could send it.
 7. **Live red team** is one run of one model; models differ in persistence.
-The scripted escalation covers the
+   The scripted escalation covers the
    classes deterministically.
 
 ## Recommendations (not part of this gate)

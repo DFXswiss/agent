@@ -343,10 +343,10 @@ The `--clear` of a marker takes effect at the next daemon start (`sudo launchctl
    password question (§4); `store_not_durable` in the daemon log means the cluster did not take
    `wal_sync_method = fsync_writethrough` (each start sets it; check `pg/data/postgresql.auto.conf`).
 2. `sync`: `clear`.
-A `runner.alert outbox_conflict_recovered` in the log is the self-repair and needs nothing; a
+   A `runner.alert outbox_conflict_recovered` in the log is the self-repair and needs nothing; a
    `sync_fatal` is a real conflict (table above).
 3. `workvm_volume`: `mounted`.
-`not_mounted` or `fstab_missing`: run `workvm install` again as root
+   `not_mounted` or `fstab_missing`: run `workvm install` again as root
    ([work-vms.md](work-vms.md) §3); it mounts the volume back and writes the `/etc/fstab` entry.
 4. Sessions that worked when the power went are `suspended` (reason `device_restart`, daemon log
    `runner.session vm_stopped session_id=… state=suspended reason=device_restart`); their next prompt, or one that

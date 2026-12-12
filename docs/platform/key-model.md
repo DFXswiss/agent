@@ -1408,8 +1408,8 @@ vectors (in all three verifiers) or tests and sets the concordance row to "carri
      first log entry).
      An invited user ID alone is not enough: a hub could reuse it with keys of its own;
    - team org: an `org_platform_access` entry granting it (or the root-signed switches and lists of KOR-49).
-   `genesis.private`, which only the hub binds to an invitation, no longer suffices; KM-09 then covers private orgs
-   too.
+     `genesis.private`, which only the hub binds to an invitation, no longer suffices; KM-09 then covers private orgs
+     too.
 2. **Vectors** (all three verifiers): an invented private org (genesis `private:true` without anchor) refused; an
    anchor with the founder's user ID but other keys refused; a swapped founder refused; an anchored private org and a
    team org accepted; an old head on a platform device refused; a session whose task owner the hub binds to a principal
@@ -1421,7 +1421,7 @@ vectors (in all three verifiers) or tests and sets the concordance row to "carri
    The default for new members stays `write`.
    Vectors for the entry and E5.
 4. **Hub key pinning**: platform devices pin the hub response key from `/v1/config` on first use.
-Either anchor it in
+   Either anchor it in
    the platform log or state the residual risk in [04 §9](spec/04-crypto.md#9-threat-model).
 
 ### KOR-56 – Support as a principal

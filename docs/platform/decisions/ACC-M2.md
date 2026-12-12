@@ -16,12 +16,12 @@ The same file exists in `agent-core` and `agent`.
    Raising the default of `make platform-ci`
    to milestone 2 would make every merge red until SCN-08 lands, so the default stays at 1 and ACC-M3 raises it.
 3. **E2E-00 expects the GitHub double link.**
-Since SCN-04 every stack starts the GitHub double on the runner device
+   Since SCN-04 every stack starts the GitHub double on the runner device
    (link `github`), so the smoke test's fixed link list `browser-hub, model, runner-hub` made E2E-00 red on the
    integration branch (AUD-01 C-03).
    The list now includes `github`; nothing else changed.
 4. **The model double checks the platform key on its key document** (AUD-01 C-10).
-`GET /v1/key` accepted any bearer
+   `GET /v1/key` accepted any bearer
    token.
    The double takes the key as an option (`--key-token-env`, `ModelDouble(key_token=...)`); when it is set, any
    other token is refused with `401 authentication_error` and recorded as a failure, so a wrong key in the runner's
@@ -31,7 +31,7 @@ Since SCN-04 every stack starts the GitHub double on the runner device
    Without the option the
    double keeps the former rule (any bearer token), which unit tests of other areas rely on.
 5. **E2E-14 "372 of 373" is a test race, not a lost event** (AUD-01 B-02).
-The spec waited for `pending = 0` in the
+   The spec waited for `pending = 0` in the
    runner outbox, then read the outbox head and the hub's `device_stream.last_origin_seq` once.
    The turn can append an
    item between the two reads.
@@ -42,7 +42,7 @@ The spec waited for `pending = 0` in the
    until the hub has stored at least the outbox head it read; the other assertions (count = max, no duplicate
    `origin_seq`, order per scope) are unchanged.
 6. **`list_operations` lists the operations of the own task that this device registered** (AUD-01 B-29).
-`03-api.md`
+   `03-api.md`
    §8.1 defines the result as "operations of the own task" and ADR-024 limits session reads to the own workgroup;
    nothing in §8 or §10 asks for an org- or workgroup-wide list, so the scope is right.
    The only difference is a task
@@ -51,7 +51,7 @@ The spec waited for `pending = 0` in the
    This is kept as a low residual risk and named in
    the acceptance document; closing it needs a creation time in the hub's device task endpoint (RUN-08 decision 16).
 7. **LIVE-01 is taken over from SCN-05.**
-The smoke ran green once in SCN-05 (OpenRouter/DeepSeek through the
+   The smoke ran green once in SCN-05 (OpenRouter/DeepSeek through the
    gateway, cost recorded).
    When this acceptance checked (19:50), no commit since that merge had changed the live
    path (`live_bridge.py`, `routes/model.py`, the gateway, `agent_runner.model`, `agent_runner.quota`, the hub's usage
@@ -69,14 +69,14 @@ The smoke ran green once in SCN-05 (OpenRouter/DeepSeek through the
    A session user cannot create root-owned
    files in `/etc`.
 9. **A red T2 run explained by a defect fixed meanwhile.**
-The first T2 run (E2E-26) stopped the working session after
+   The first T2 run (E2E-26) stopped the working session after
    a false `log_rollback` of the runner (offered head 7 below the verified 8 while the inbox had verified a newer
    entry).
    HOT-03 fixed exactly this race and was merged during the run; the T2 runs counted here use the state with
    that fix.
    No change by this package.
 10. **The whole T1 suite in one run is the acceptance run.**
-The scenario packages ran their specs alone or in small
+    The scenario packages ran their specs alone or in small
     selections; the first run of the whole suite (all specs in file order on one stack) failed 22 of its 39 tests.
     The
     causes were four defects of the suite itself, each fixed in its own commit, none in the product:
@@ -91,7 +91,7 @@ The scenario packages ran their specs alone or in small
     - E2E-00 expected every runner to wait for its enrollment, but in file order PERF-01/-02 enroll the runner first;
       a running runner is accepted.
 11. **PERF-02 inside the full suite is a load measurement, not the PERF gate.**
-In the first full run the clone path
+    In the first full run the clone path
     took 8.4–16.2 s (`vm_ready` 7.8–14.0 s) while the runner device carried the VMs of up to five other packages (load
     average around 20 on 36 cores).
     `07-testing.md` §5.3 requires an otherwise idle device; PERF-01/-02 were accepted in
@@ -103,13 +103,13 @@ In the first full run the clone path
     8.3–11.1 s (two of five above 10 s) at a lower device load (about 15): inside the suite the run's own VMs of the
     earlier specs (up to about 40) compete with the clones as well.
 12. **ADR-045 in both repositories.**
-ATS-03 added ADR-045 (final attack gate hardening) only to `agent`; DOC-01's
+    ATS-03 added ADR-045 (final attack gate hardening) only to `agent`; DOC-01's
     test `test_shared_documentation_equals_the_other_repository` then failed in both repositories.
     The ADR and the
     index row are copied unchanged into `agent-core`; the same change also landed from another package, so the
     integration branch carries it once.
 13. **The suite fixes are tested by the suite.**
-The changes to E2E fixtures and specs (decisions 3, 5, 10) have no
+    The changes to E2E fixtures and specs (decisions 3, 5, 10) have no
     unit test of their own: the E2E helpers are not part of a coverage gate (`07-testing.md` §3) and their behaviour
     is only observable against a running stack.
     Their test is the whole-suite T1 run on the final state, which runs
@@ -118,7 +118,7 @@ The changes to E2E fixtures and specs (decisions 3, 5, 10) have no
     connections opened after the restart, so a presence row of the stopped hub instance cannot end the wait early;
     E2E-00 accepts a running runner only once the hub has an enrolled device.
 14. **Two more order effects on the final state.**
-The whole-suite run on the rebased state (with DR-01's E2E-33)
+    The whole-suite run on the rebased state (with DR-01's E2E-33)
     failed two specs, both of the suite: E2E-07 read one ready pool VM right after the pool drain, because the
     restarted runner marks the deleted instances only in its start-up reconciliation after its `enrolled=` line; the
     drain route now waits until `pool status` lists none of them and at most the requested size (unit-tested,

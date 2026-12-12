@@ -36,7 +36,7 @@ The rules are those of the repository; this list points to them and adds only wh
    one place") and [ADR-796](adr/796-calm-pages.md): a web package builds its pages from the building blocks, adds
    no entry to the allow-list of the calm guard and enters each page into the one-place check.
 8. **Design acceptance of every web package.**
-Before it asks for its reviews, the package takes screenshots of
+   Before it asks for its reviews, the package takes screenshots of
    every new screen and dialog – light and dark, desktop and phone – in its work VM, against the real hub with the
    data of its end-to-end tests, and attaches them to its pull request.
    The pull request says for each screen which
@@ -44,7 +44,7 @@ Before it asks for its reviews, the package takes screenshots of
 9. **Use what already exists** – `REVIEW.md`: the pull request lists what it reused and what it added, each with
    file and line, starting from ADR-906 §13.
 10. **The working draft.**
-The branch `docs/work-management-design-detail` holds an earlier, detailed draft of this
+    The branch `docs/work-management-design-detail` holds an earlier, detailed draft of this
     design: tables, routes, fields, bounds, pages, commands and test lists for every package.
     A package starts from
     it and checks every statement of it against the base and against ADR-906 before it takes it over; where the

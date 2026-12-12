@@ -241,9 +241,9 @@ sentence "The platform has no price for them: do not invent one and do not conve
   - dedicated Mac USD 0.65 per hour - AWS, EC2 Mac Dedicated Host `mac2` (Apple M1, 16 GiB), on-demand, US East
     (Ohio) (`aws.amazon.com/ec2/dedicated-hosts/pricing/`; AWS bills such a host for at least 24 hours - the
     equivalent prices the time held, without that minimum).
-  A resource without a price in force at the time of its consumption (here: consumption before 2026-12-02 does not
-  exist as reservations; later, a resource the operator never priced) is shown "without a price" and left out of
-  the total, named in `unpriced`.
+    A resource without a price in force at the time of its consumption (here: consumption before 2026-12-02 does not
+    exist as reservations; later, a resource the operator never priced) is shown "without a price" and left out of
+    the total, named in `unpriced`.
 - **AI tokens:** one source of truth - the usage counters' `cost_micro_usd` (the provider's reported cost, or the
   model catalog's list price per model, section 3), not a second token price list.
 - **Rounding:** micro-USD, like the existing cost fields; each counter row (session, VM, resource, price) is rounded

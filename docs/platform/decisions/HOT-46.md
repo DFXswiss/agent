@@ -53,11 +53,11 @@ HOT-40 measured its reads with `spawn_query` directly, past the journal, and so 
    of its own (never acknowledged) and hands every record of `FAST_KINDS` at once to the handler of its kind, in a short
    transaction on the store's read lane, bounded by 5 s. No guest change: it works with every golden.
 2. **The loop stays the durable path.**
-It hands the same record to the same handler later; the handlers take a
+   It hands the same record to the same handler later; the handlers take a
    pending call once and record an operation once, so nothing is answered or recorded twice, and a record the lane
    could not hand over (error, time limit, restart) is handled by the loop as before.
 3. **Turn order is kept.**
-The handlers stamp the acting user of the turn (`acting.stamp`), which `session.state`
+   The handlers stamp the acting user of the turn (`acting.stamp`), which `session.state`
    records set.
    A call behind a `session.state` record of its session that the loop has not committed waits for that
    commit (`deferred`, at most 1 024).

@@ -22,12 +22,12 @@ integration branch ([`../KONZEPT.md`](../KONZEPT.md), part D rule 3).
    The rule sentences and wordings of part B are unchanged; the cross-reference of E-07 to the
    removed part D row now points to idea 46.
 4. **No block of its own for interpretations in `spec/01-requirements.md`.**
-A1–A7 never had rows; the R-E block
+   A1–A7 never had rows; the R-E block
    says so, and the affected R-16 rows (K-10.3, K-27, K-28, K-29, K-36, K-43, K-45–K-47) cite the new anchors and the
    current package.
    K-45 and K-47 are "gebaut" with ADR-062.
 5. **The test knows the interpretation anchors.**
-`interpretation_problems` in `tests/platform/test_konzept.py`
+   `interpretation_problems` in `tests/platform/test_konzept.py`
    checks that part C numbers its interpretations gaplessly from A1, each right under its anchor `a-N`, and that the
    table of contents names the range.
 6. **Review findings taken over:** A15 says what "the consequences belong to the instructing human" means (audit
@@ -37,5 +37,5 @@ A1–A7 never had rows; the R-E block
    Not taken over: A18 keeps "gezählt" although kernel refusals may not be observable on every guest kernel
    (ADR-063 §5) – the interpretation states the target, KOR-60 checks what can be counted.
 7. **KOR-25 merged while this package waited for the merge.**
-E-05 is built for GitHub (ADR-066), E-06's general
+   E-05 is built for GitHub (ADR-066), E-06's general
    connection path is built (ADR-065); the part D row keeps only the other prerequisites (KOR-49).

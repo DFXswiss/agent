@@ -285,9 +285,9 @@ A fresh database runs `L` before `M`; a history runs `M` before
     inverted pair runs in release order at once;
   - (b) for every single boundary `k` that some inverted pair crosses: the releases up to `k` as one batch, the rest as
     one batch, so the inversions of each boundary are seen without the others;
-  The test needs only the files and `released.txt`, no git history.
-  Before the switch (section 7) all databases used
-  number order, so older releases need no check.
+    The test needs only the files and `released.txt`, no git history.
+    Before the switch (section 7) all databases used
+    number order, so older releases need no check.
 - Databases that follow develop (test and staging hubs) migrate in the order develop merged the migrations.
   That order
   needs git history, which the test suite does not have; the release dry run (section 5) has a full clone and replays
@@ -530,7 +530,7 @@ In every other series the numbered rules stay.
     duplicate on, keep the dependency order, and rewrite the references to them, also in lines on develop."
   - **Pull request text**: the duplicate, that no release shipped the renamed files, and the dependencies between
     them, as #495 and #514 did.
-  So a repair of develop no longer needs a decision of the owner against a rule of the platform.
+    So a repair of develop no longer needs a decision of the owner against a rule of the platform.
 
 ### 8. Rollout and the way back
 

@@ -98,7 +98,7 @@ session created after the end of its previous turn and decided after the last hu
    rule for a local main session of ADR-308, `working/starting` before all of these, is gone with the local session,
    [ADR-484](484-cloud-task-window.md).)
 5. Task `starting` → `working/starting`.
-Task `working` → an operation of the task `accepted` or `executing` →
+   Task `working` → an operation of the task `accepted` or `executing` →
    `working/operation`; no session of depth 0 `working` but a subagent `working` → `working/subagents`; else
    `working/working`.
 6. Task `idle`: the main session's reason `budget_exceeded` or `credit_exhausted` (a credit stop) → `needs_decision/credit_empty`; otherwise

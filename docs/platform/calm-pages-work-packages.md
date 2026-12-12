@@ -36,10 +36,10 @@ listed as sub-views of their route.
    From then on WP-1 … WP-7 can run in parallel (#704,
    which WP-1 builds on, is merged); WP-7 and WP-8 wait for the decisions D-796-1 and D-796-2 (section 11).
 2. **Files:** a package changes only the files named in its section.
-The packages share no file except the four
+   The packages share no file except the four
    append-or-remove files of section 10.
 3. **Building blocks:** pages are built from `web/src/ui/calm/`.
-A package that needs a building block to do more
+   A package that needs a building block to do more
    changes the building block in a small pull request of its own first, so that no two packages change it at once.
 4. **Inventory:** the pull request lists every piece of information and every control each of its pages had and the
    place each has afterwards (REVIEW.md "Calm pages").

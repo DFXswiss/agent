@@ -71,11 +71,11 @@ A query uses the sign-in only when, at the pre-check and again at the execution:
 - the owner's record verifies and opens on the device (`not_found` otherwise, naming the command that stores it);
 - its **sealed** release names the session's workgroup and the owner has explicit `read` or `write` access to that
   workgroup on the verified membership log now (`rights_denied` otherwise, naming the release command).
-The result of an operation is sealed in the task's events under the workgroup key, so every reader of the workgroup
-sees what was read: the release per workgroup is the owner's decision about that audience.
-Nothing is released by
-default.
-A hub that cannot be reached is `hub_unreachable`.
+  The result of an operation is sealed in the task's events under the workgroup key, so every reader of the workgroup
+  sees what was read: the release per workgroup is the owner's decision about that audience.
+  Nothing is released by
+  default.
+  A hub that cannot be reached is `hub_unreachable`.
 
 ### 4. The query
 - Parameters (`contracts/ops/objects.json#/$defs/params_dfx_debug`): the DTO of the CLI and the endpoint,

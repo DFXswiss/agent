@@ -13,7 +13,7 @@ Decisions taken where `03-api.md` sections 1, 3, 6.1 and 6.2, `04-crypto.md` sec
    Nobody writes the state `removed` yet; an org device removed by a
    `remove` entry is recognised from `org_member` (no projection of another area is changed).
 2. **`device:any` vs `device`.**
-A resolver does not know the route, so the gate admits a pending device and the
+   A resolver does not know the route, so the gate admits a pending device and the
    routes ask for the right with the dependencies `AnyDevice` (only `GET /v1/device/state`) and `ActiveDevice`
    (every other device route): a pending device gets `403 forbidden`.
    **Later device routes (HUB-07 WebSocket,
@@ -21,7 +21,7 @@ A resolver does not know the route, so the gate admits a pending device and the
    `test_every_device_route_requires_an_active_device` walks every discovered `auth="device"` route and fails when one
    does not, so the rule is enforced without changing the pipeline of HUB-02.
 3. **Re-certified platform devices.**
-Rights come from the hub's verified logs (`device/access.py`): a platform device
+   Rights come from the hub's verified logs (`device/access.py`): a platform device
    whose org keys come from an ended certification (`PlatformState.excluded`) reads nothing of that org, even after a
    re-certification with new keys, consistent with W2/E5.
 
@@ -32,14 +32,14 @@ Rights come from the hub's verified logs (`device/access.py`): a platform device
    work (`auth.gate.verify_enrollment`); an `Agent-Key` other than `device.<hex of device_id>` is `401
    signature_missing`, a signature by another key `401 signature_invalid`.
 5. **One code for all unusable invitations.**
-Unknown, used, revoked, expired, of the other scope or of kind `user`,
+   Unknown, used, revoked, expired, of the other scope or of kind `user`,
    a platform invitation that is missing from the verified platform log, already certified or already has an
    enrollment: `404 invite_unknown`.
    Invalid `enroll_sig`/`inv_sig` of a platform enrollment: `401
    signature_invalid` (the code is listed only with 401); an invalid `inv_sig` of an org `accept`: `400 log_accept`
    (log rule L5).
 6. **Idempotency.**
-`device_id` is the client ID of the request (03 §1): the identical request again answers the
+   `device_id` is the client ID of the request (03 §1): the identical request again answers the
    original result (platform: same stored request; org: same device keys and the same `accept` stored in the org's
    log, while the device is still an active member), so a runner may retry after a lost answer.
    A concurrent
@@ -48,14 +48,14 @@ Unknown, used, revoked, expired, of the other scope or of kind `user`,
    `409 id_conflict`.
    The contract response has no `replayed` field, so none is sent.
 7. **Org form checks.**
-The `accept` must name this enrollment (`type`, `by` = `subject` = `device_id`, `kind`
+   The `accept` must name this enrollment (`type`, `by` = `subject` = `device_id`, `kind`
    `device`, `invite_id`, `pub`, `org` of the invitation, integer `seq`); a mismatch is `400 request_invalid` with the
    pointer below `/entry/body`.
    `expected_seq` of the append is the entry's `seq` (`409 seq_conflict` without detail
    for the not yet member device).
    The batch has no wraps and no events: the device keeps OK/WK from the package.
 8. **Rows.**
-Org device: `device` kind `org`, `owner_org` = the invitation's org, `active`; platform device:
+   Org device: `device` kind `org`, `owner_org` = the invitation's org, `active`; platform device:
    kind `platform`, `pending_certification`, `device_enrollment.request` = the body as sent (what
    `certify-pending` verifies).
    Audit `device.enroll` (actor and device = the device, org, target = invitation,
@@ -87,11 +87,11 @@ Org device: `device` kind `org`, `owner_org` = the invitation's org, `active`; p
     `GET /v1/device/platform-log` answers `404 not_found` while the
     platform log is empty (as `GET /v1/platform/log`).
 13. **Wraps.**
-The device route reuses the W3 store of HUB-05 with the device as `wrapped_by`; the list is newest
+    The device route reuses the W3 store of HUB-05 with the device as `wrapped_by`; the list is newest
     first like `GET /v1/wraps`.
 14. **Pull.**
-Without `cursor` the pull covers every readable scope from `seq 0`, sorted by scope ID.
-A cursor for a
+    Without `cursor` the pull covers every readable scope from `seq 0`, sorted by scope ID.
+    A cursor for a
     scope the device does not read (or an unknown one) is `404 not_found`; a repeated scope or an unknown kind is
     `400 request_invalid`.
     Org scope kinds: `org.profile`, `wg.profile`, `member.profile`, `device.profile`,
@@ -117,7 +117,7 @@ A cursor for a
     A proper context for signal subscribers would be an ADR-027 extension (proposal for
     HUB-07/HUB-09).
 17. **Changed test of HUB-02.**
-`tests/platform/hub/core/test_jobs_signals.py` asserted that no area subscribes to a
+    `tests/platform/hub/core/test_jobs_signals.py` asserted that no area subscribes to a
     signal; it now compares with the discovered subscribers (first real subscriber).
 
 ## Review

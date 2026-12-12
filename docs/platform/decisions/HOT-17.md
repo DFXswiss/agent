@@ -43,7 +43,7 @@ directory:
    When neither
    exists, the function raises `FileNotFoundError` with the path `<dir>/disk`.
 2. **A failure carries its location (goal 3).**
-When a failed build step raised an `OSError` that names a file, the
+   When a failed build step raised an `OSError` that names a file, the
    failure line carries that path: `workvm.image.failed step=<step> name=<instance> path=<path>`.
    An `OSError` in a
    build step now raises `workvm_image_failed <step>` and is no longer reported as `internal`.
@@ -54,7 +54,7 @@ When a failed build step raised an `OSError` that names a file, the
    The manager already
    reports both as `start_failed`/`pool_failed code=…`.
 3. **`Bases` takes the directory of the exported disks** (`images`, default `IMAGES_DIR`).
-`None` means self mode and
+   `None` means self mode and
    replaces the earlier check on the slot accounts.
    The two are equivalent in production.
    With the directory as a
@@ -86,11 +86,11 @@ When a failed build step raised an `OSError` that names a file, the
      installation is left out; production has already passed it.
    - The run takes 35–50 s and needs no internet beyond the cached image.
 6. **`metrics/vm.py` stays as it is.**
-It names `disk` for the allocated size of workgroup VMs.
-That module belongs to
+   It names `disk` for the allocated size of workgroup VMs.
+   That module belongs to
    another package, does not touch work VMs, and is already correct for Lima 2.x.
 7. **The legacy check counts only the branch's own changes once `develop` is united.**
-The merge train of this package
+   The merge train of this package
    went red in `test_legacy_untouched`.
    The cause was not this package but a legacy pull request (#225) that reached
    `develop` and changed `docs/runner.md` and other legacy files.

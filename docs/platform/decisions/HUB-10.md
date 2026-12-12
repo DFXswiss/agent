@@ -13,7 +13,7 @@ ADR-030 (receipts, handler chains).
    Receipts of rejected items count:
    a resent rejected item is `replayed`, other content under its `origin_seq` is `origin_seq_conflict`.
 2. **Refusals change nothing.**
-`409 origin_seq_gap` and `409 origin_seq_conflict` are decided before the first write
+   `409 origin_seq_gap` and `409 origin_seq_conflict` are decided before the first write
    and refuse the whole push; `detail.expected` is always the stored position + 1.
    A gap in the middle of a batch
    therefore does not store the items before it (the runner resends from `expected`; its outbox is gapless, so the next
@@ -24,11 +24,11 @@ ADR-030 (receipts, handler chains).
 5. **Results after a reseal** are left out: processing stops at the item answered `reseal`, later items (also resends)
    get no result entry and are not processed.
 6. **Reseal only for E6.**
-`append_events` reports the first failing rule; E7 follows E6, so an event that breaks both is
+   `append_events` reports the first failing rule; E7 follows E6, so an event that breaks both is
    rejected (`author_not_writer`) after the runner re-sealed it.
    Accepted: the second push costs one round trip.
 7. **Events first, one call.**
-All new `event` items of a push go into one `append_events` call before any other effect
+   All new `event` items of a push go into one `append_events` call before any other effect
    (lock order of HUB-06 decision 11a).
    Only when that call refuses are the events stored one by one in savepoints to
    find the refused ones.
@@ -37,7 +37,7 @@ All new `event` items of a push go into one `append_events` call before any othe
    runner retries).
    Accepted because it only happens for pushes that contain refused events.
 8. **Content refusal vs. server failure.**
-A `HubError` with a status below 500 (including `401 signature_invalid` of a
+   A `HubError` with a status below 500 (including `401 signature_invalid` of a
    bad event signature), a body that breaks its contract (`request_invalid`) and a value the database refuses as data
    (`DataError`, `CheckViolation`, e.g. a counter overflow) make the item `rejected`; a `5xx` refusal or any other error
    fails the whole push (`503`), so a hub-side outage never turns items into poison.
@@ -45,13 +45,13 @@ A `HubError` with a status below 500 (including `401 signature_invalid` of a
    actor and device = the pushing device, target `outbox_item`/`<origin_seq>`, detail `{origin_seq, item_kind, code}`,
    no org (the hub does not trust IDs of a refused body).
 10. **Envelope vs. body.**
-The envelope (`items`, `origin_seq`, `item_kind`, object `body`) is checked by FastAPI (whole
+    The envelope (`items`, `origin_seq`, `item_kind`, object `body`) is checked by FastAPI (whole
     push `400`); every item body is checked when its item is processed (`outbox/bodies.py`, strict pydantic models with
     the contract patterns), so one malformed body is a poison item, not a blocked stream.
     `integer` columns cap
     `memory_mib`, `disk_gib`, `free_vm_slots` at 2^31 - 1 (contract: 2^53 - 1).
 11. **Rate.**
-One push per device per 250 ms (`outbox/pacing.py`, per hub process like the pipeline's limiter),
+    One push per device per 250 ms (`outbox/pacing.py`, per hub process like the pipeline's limiter),
     otherwise `429 rate_limited` with `Retry-After: 1` (the header has whole seconds); only admitted pushes count.
 
 ## Item kinds and rights (`outbox/handlers_*.py`)

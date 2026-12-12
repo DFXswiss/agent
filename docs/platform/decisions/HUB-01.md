@@ -11,10 +11,10 @@ Decisions taken where `02-data-model.md` sections 1, 2 and 6 were silent or open
    Later migrations take the next number (ADR-027 §5) - in a series that takes IDs an ID from
    `scripts/new_migration.py` instead (ADR-504 §2) - and grant their own new tables to `{writer}`.
 2. **One transaction per run.**
-All pending files and their `hub.schema_version` rows are applied in the transaction
+   All pending files and their `hub.schema_version` rows are applied in the transaction
    that holds the advisory lock `742180100`; a failing file rolls back every pending file of the run.
 3. **Output.**
-`applied <n>` / `unchanged <n>`: `n` is the number of migration files after the run (ADR-504 §3: with
+   `applied <n>` / `unchanged <n>`: `n` is the number of migration files after the run (ADR-504 §3: with
    IDs the newest version is no count; before, it was the schema version, as the legacy `migrated <version>`).
    `agent-hub migrate --plan [--list]` applies nothing and prints `plan <applied> <pending>` (ADR-504 §9).
    Failure
@@ -28,12 +28,12 @@ All pending files and their `hub.schema_version` rows are applied in the transac
    differ), `migrate` (a statement failed or the writer role is missing).
    Success goes to stdout, failure to stderr.
 4. **Configuration.**
-`migrate` reads `AGENT_HUB_OWNER_DATABASE` and `AGENT_HUB_DATABASE` (it needs the writer role
+   `migrate` reads `AGENT_HUB_OWNER_DATABASE` and `AGENT_HUB_DATABASE` (it needs the writer role
    for the grants) in the strict connection-string form of the reused `agent_core.record.connection`
    (`postgresql://<role>:<64 hex>@<host>[:<port>]/<db>?sslmode=…`).
    HUB-02's `config.py` may reuse the same parser.
 5. **Nullability.**
-Columns without `NULL` in section 2 are `NOT NULL`, except where the value cannot exist yet or
+   Columns without `NULL` in section 2 are `NOT NULL`, except where the value cannot exist yet or
    has no principal: `operation.decided_at/started_at/finished_at`; `task_transition.reason/by_id`,
    `session_transition.reason/reported_by`, `operation_transition.by_id` (hub-derived transitions); `invite.created_by`
    (platform invitations from the operator CLI are root-signed, no principal); the metric columns of `metric_sample`
@@ -44,7 +44,7 @@ Columns without `NULL` in section 2 are `NOT NULL`, except where the value canno
    `net_rx_bytes`, `net_tx_bytes`, `uptime_seconds` and the status `reachable`, `state`.
    `ts` is a multiple of 300 s.
 7. **Rights.**
-Writer: `SELECT, INSERT` on the eight [AO] tables, `SELECT, INSERT, UPDATE, DELETE` on the others,
+   Writer: `SELECT, INSERT` on the eight [AO] tables, `SELECT, INSERT, UPDATE, DELETE` on the others,
    **only `SELECT` on `hub.schema_version`** – a deliberate tightening of section 1.4 (the writer must not fake or
    remove an applied migration); later packages must not "repair" it.
    PUBLIC has no right on
@@ -80,7 +80,7 @@ Writer: `SELECT, INSERT` on the eight [AO] tables, `SELECT, INSERT, UPDATE, DELE
     `verify_rows` reports a row that cannot even be hashed as broken instead of raising;
     `verify_chain` with a `to_seq` beyond the head reports the missing tail as broken.
 11. **Checkpoints.**
-Text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<published_at>` with `published_at` in the
+    Text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<published_at>` with `published_at` in the
     millisecond API format (the verifier rebuilds the text from the `org-audit-verify` response); Ed25519 with the
     reused `HubSigner`, signature stored as 64 raw bytes.
     `write_checkpoint` writes nothing for an empty audit or when
@@ -93,7 +93,7 @@ Text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<published_at>` with `published
     `handler`, a callable `(argparse.Namespace) -> int` exit code.
     `python -m agent_hub.db migrate` is the interim entry.
 14. **Package data.**
-`pyproject.toml` ships `agent_hub/db/migrations/*.sql` (separate commit), so a non-editable install
+    `pyproject.toml` ships `agent_hub/db/migrations/*.sql` (separate commit), so a non-editable install
     can migrate.
 15. **Test database URLs** use `sslmode=disable` for loopback hosts and `require` otherwise (legacy rule).
 16. **PostgreSQL 16.**

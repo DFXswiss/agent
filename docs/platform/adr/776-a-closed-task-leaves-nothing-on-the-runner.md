@@ -53,9 +53,9 @@ Status: Accepted (2026-12-07)
   the task's workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3)
   - what the device may no longer read it no longer keeps; `open` and an unreachable hub change nothing.
     This covers a
-  task whose sessions all ended before its close, a task that never ran on the device but whose chat, whiteboard or
-  title reached it through the inbox, a device unassigned from the workgroup and every task closed before this change.
-  No hub change is needed.
+    task whose sessions all ended before its close, a task that never ran on the device but whose chat, whiteboard or
+    title reached it through the inbox, a device unassigned from the workgroup and every task closed before this change.
+    No hub change is needed.
 - The wipe of a recorded task waits while the desired state still lists one of its sessions, and while a precondition
   holds (`taskwipe.wipe.GATES`): a session that has not ended; a live work, browser or test VM, a live workgroup VM made
   for it (ADR-112) or a dedicated Mac that is not released, or not followed by an erase its source confirmed (the rule

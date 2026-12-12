@@ -21,7 +21,7 @@ Delegated agent access, stage a of the agent tool `agent-platform` (ADR-056, `sp
    `test_agent_vectors.py` (runner-only)
    replays every positive value with independent pyca code and every negative vector.
 2. **The handover carries the user ID (`u`).**
-The claim is `HKDF(r, P‖"agent-claim\0"‖canonical({agent, user}))`
+   The claim is `HKDF(r, P‖"agent-claim\0"‖canonical({agent, user}))`
    (§3), but a confirmed agent learns its user only from the claim answer: neither the link fragment nor
    `GET /v1/agent-pairings/{id}` names it.
    The listener therefore accepts an optional form field `u` (UUIDv7) next
@@ -35,13 +35,13 @@ The claim is `HKDF(r, P‖"agent-claim\0"‖canonical({agent, user}))`
    refuses (`claim_invalid`) is treated the same.
    Nothing of a request is logged (`log_message` is silenced).
 4. **Platform root key.**
-`k` of the handover is stored as the platform root key; when `/v1/config` names another
+   `k` of the handover is stored as the platform root key; when `/v1/config` names another
    root key the pairing fails (`platform_root_mismatch`, 04-crypto.md §4.8).
    `--platform-root-key` overrides it per
    command.
 5. **Closed error list and fields.**
-Errors are `{"ok":false,"error","next"}` with `next` from `errors.NEXT`.
-Extra
+   Errors are `{"ok":false,"error","next"}` with `next` from `errors.NEXT`.
+   Extra
    fields carry codes of closed lists only: `hub_error` (a verified hub code of `agent_runner.sync.codes`), `status`,
    `reason` (a crypto code or a fixed reason of this tool).
    An answer that does not verify (signature, forged log,
@@ -50,7 +50,7 @@ Extra
    `not_paired`.
    Argument errors and `--help` are JSON too.
 6. **Founder trust.**
-A membership log is accepted after L1–L8 only when genesis (by the user with the user's key)
+   A membership log is accepted after L1–L8 only when genesis (by the user with the user's key)
    or an `accept` of the user with the user's key is in it: that entry's `prev` chain pins the founder.
    Org keys come
    only from wraps that pass W1/W2 (`check_wrap`) and are addressed to the user; `CK` only from self-wraps signed by
@@ -58,7 +58,7 @@ A membership log is accepted after L1–L8 only when genesis (by the user with t
    Profile names: author signature from the verified log, admins (at `lh`) for org/workgroup names,
    `ref == author` for member names; other events are skipped.
 7. **Batches.**
-`agent_platform/batch.py` mirrors the web client's `buildBatch` (fresh keys for `genesis` and
+   `agent_platform/batch.py` mirrors the web client's `buildBatch` (fresh keys for `genesis` and
    `wg_create`, wraps for every reader and for newly entitled principals, `history` for grants) and runs the
    reference `check_batch` on its result before sending.
    Stage a has no command that takes access away, so no
@@ -66,53 +66,53 @@ A membership log is accepted after L1–L8 only when genesis (by the user with t
    `seq_conflict` re-reads the
    log, at most 3 attempts (as the web client).
 8. **Keychain.**
-Where `security` is executable on macOS the private keys are written with `security -i` and the
+   Where `security` is executable on macOS the private keys are written with `security -i` and the
    command on stdin (never on a command line), service `agent-platform`, account = agent ID; when writing fails the
    tool falls back to `agent.key` (0600).
    `state.json` names where the key is (`key_store`).
 9. **Claude login reading.**
-The parsed credentials document is dropped right after `accessToken` and `expiresAt`
+   The parsed credentials document is dropped right after `accessToken` and `expiresAt`
    are taken; any parse error is `claude_login_missing` with no other field.
    A `login_token` never replaces a
    `setup_token` record or a record the tool cannot read (other author, other `CK`) unless `--replace`; this holds
    for `connect` as well as `sync` (ADR-056 §7).
    `sync` stores only a changed token.
 10. **setup-token test.**
-The login-CLI double needs a typed `CODE#STATE`; the real local program completes through
+    The login-CLI double needs a typed `CODE#STATE`; the real local program completes through
     its own localhost callback.
     The test wraps the double (`tests/platform/tool/test_claude.py`): its `$BROWSER`
     stand-in delivers the code on the double's input after a short delay (the user's approval and the callback),
     the token exchange is answered in-process.
     The tool itself never types into the program.
 11. **Service files.**
-`claude service install` writes a launchd user agent (`swiss.dfx.agent-platform.claude-sync`)
+    `claude service install` writes a launchd user agent (`swiss.dfx.agent-platform.claude-sync`)
     or a systemd user unit running `python -m agent_platform claude watch` with `AGENT_PLATFORM_HOME`,
     `AGENT_PLATFORM_SECURITY` and `CLAUDE_CONFIG_DIR` passed on; `AGENT_PLATFORM_SERVICE_DIR` overrides the
     directory and `--no-load` skips `launchctl`/`systemctl` (tests replace the loader and never load a service).
 12. **`org join` display name.**
-`--display-name`, else the user's verified member name from an existing org
+    `--display-name`, else the user's verified member name from an existing org
     (`display_name_missing` otherwise); `org create` the same.
     Invitations: `--wg <id>[:read|write]` (default write),
     expiry 1–720 h; the package carries the pinned hub key of the pairing.
 13. **Test directory `tests/platform/tool/`.**
-A directory `tests/platform/agent_platform/` would be imported by
+    A directory `tests/platform/agent_platform/` would be imported by
     pytest (`--import-mode=importlib`) as the namespace package `agent_platform` and shadow the package under test,
     so the suites (incl. `test_parity.py`) live in `tests/platform/tool/`.
 14. **Gate registration.**
-`agent_platform` is in `.coveragerc-platform` (`source`), `[tool.mypy] files`, Makefile
+    `agent_platform` is in `.coveragerc-platform` (`source`), `[tool.mypy] files`, Makefile
     `PY_PATHS`, the hygiene scan and the platform prefixes of `test_legacy_untouched.py`, which now treats
     `[tool.mypy]` as a platform table that may change (it configures the platform gates only).
     Console script
     `agent-platform`, package data `guide.md` (byte copy of `docs/platform/agents.md`, tested).
 15. **Parity matrix split between the repositories** (third security review, finding 5).
-`test_parity.py` checks the
+    `test_parity.py` checks the
     commands of the `done` rows; that every screen and settings section of the web client has a row is checked in
     `agent-core` (`tests/platform/test_agent_parity.py`), which has the web source.
     Bars inside a command cell are
     escaped (`a\|b`, as a Markdown table needs); a row that does not split into four cells fails the test instead of
     being skipped (before, rows with `a|b` commands were silently skipped).
 16. **Tasks first (stage c, owner's priority after the rollout of stage a).**
-`task list|create|prompt|show` seal and
+    `task list|create|prompt|show` seal and
     open on the user's computer exactly as the web client (`web/src/core/tasks/send.ts`, `pull.ts`): `task.meta`
     with the derived title (vectors `contracts/tasks/title.json`) and `prompt` under the workgroup's current epoch,
     signed by the identity; reading runs `check_event`, leaves out what does not verify (counted as `unverified`) and
@@ -122,7 +122,7 @@ A directory `tests/platform/agent_platform/` would be imported by
     The shared parity matrix and the guide name the commands
     with the next agent-core change (they are copies of agent-core files); `agent-platform task --help` documents them.
 17. **`register` (stage b, `11-agent-access.md` §5.2).**
-The invitation link comes from stdin or
+    The invitation link comes from stdin or
     `AGENT_PLATFORM_INVITE` and is checked at the hub (`POST /v1/invites/lookup`; an invitation that already
     registered someone is `hub_refused` / `invite_registered`) before the pairing is created.
     The opened link carries
@@ -148,14 +148,14 @@ hub test suite and while fixing the findings of the second security review.
    The route-parity test checks every registered route against this rule and checks
    that `EXCEPTIONS` names exactly the WebAuthn ceremonies.
 2. **Notifications only for a real change.**
-A repeated confirmation with identical values and a repeated revocation
+   A repeated confirmation with identical values and a repeated revocation
    of an already revoked agent change nothing and write neither an audit row nor a notification.
 3. **Too short sealed values are `400 request_invalid`.**
-The contract's `bundle_ct` form allows 28 bytes, the table
+   The contract's `bundle_ct` form allows 28 bytes, the table
    refuses sealed identities and labels under 48 bytes (HPKE `enc` and tag alone are 48); the route refuses them with
    a pointer instead of failing on the table check.
 4. **Org exports carry the account notifications of the org's users.**
-The `notification` rule exports the org's rows
+   The `notification` rule exports the org's rows
    and the rows without org (`agent.account_change`) whose recipient is a user of the org; several exports may carry
    the same row (newest export wins, like principal rows).
 5. **`POST /v1/session/end` by an agent ends the agent's access** (review L1): it is a self-revocation
@@ -241,14 +241,14 @@ The `notification` rule exports the org's rows
     Follow-up: a per-page `Referrer-Policy: origin` on `/connect`
     plus an Origin check in the listener, after browser tests on Safari, Firefox and Chrome.
 18. **"Replaces X" only after the gesture** (finding 8).
-A fresh signed-out tab learns the user's current main
+    A fresh signed-out tab learns the user's current main
     orchestrator only after the passkey login (the hub tells a signed-out page nothing about the account), so the
     page shows "replaces <name>" after the gesture and asks for an explicit "replace and connect".
     The confirmation
     that replaces is sent within 300 s of that gesture (`pairing_gesture_required` otherwise), so the passkey approval
     always precedes the replacement.
 19. **An agent can obtain a passkey through recovery** (finding 2).
-Under equal rights an agent replaces the recovery
+    Under equal rights an agent replaces the recovery
     code with a signed request and can then run the anonymous recovery with a software authenticator, sign in
     pairing-tagged and confirm a pairing.
     Stated in ADR-056 §4a, `11-agent-access.md` §9 and the takeover runbook;
@@ -280,12 +280,12 @@ Under equal rights an agent replaces the recovery
     invalid state (`pairing_mismatch` / `pairing_unknown`) before a passkey or an account exists: a half-made account
     whose agent never connects would leave the user with a step to repeat.
 23. **A request that expires during the registration does not strand the account.**
-When the pairing-tagged sign-in
+    When the pairing-tagged sign-in
     after the new passkey is refused with `pairing_unknown` (the agent's ten minutes ran out), the page says so and the
     next sign-in finishes the account without the agent; the agent's `register` ends with `pairing_timeout` and can
     pair the now existing account with `pair`.
 24. **`/connect` finishes the pairing.**
-After the account is ready the invitation screen navigates to `/connect` with
+    After the account is ready the invitation screen navigates to `/connect` with
     the pairing in the route state (no fragment, no secret: `r` is drawn there).
     `/connect` confirms at once with the
     identity the registration unlocked and keeps its replacement question, its repeated gesture on
@@ -294,12 +294,12 @@ After the account is ready the invitation screen navigates to `/connect` with
     invitation screens.
     A route state that is not a valid pairing is ignored (the page then reads the fragment).
 25. **Org invitations too.**
-The org path of the invitation screen takes the same pairing and name: a new user (sign-in
+    The org path of the invitation screen takes the same pairing and name: a new user (sign-in
     after the passkey) and an existing account signing in from the page are pairing-tagged.
     An existing account that
     was already signed in joins without a ceremony; `/connect` then asks for the gesture (`pairing_gesture_required`).
 26. **E2E-40/41 as scenario specs.**
-`e2e/platform/traceability.json` may only be changed by acceptance packages
+    `e2e/platform/traceability.json` may only be changed by acceptance packages
     (ADR-027), and a spec that names an unknown test ID fails the traceability check.
     The two entries are therefore
     covered here by the web suite against the real hub (`web/e2e/connect.spec.ts`, `web/e2e/invite-agent.spec.ts`) and

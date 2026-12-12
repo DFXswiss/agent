@@ -727,7 +727,7 @@ Each step is one pull request ("ADR-849 step N"), small enough for one worker, w
    names the page and sends no prompt; `--decline` writes one `deploy.decision` with the reason and is refused for a
    non-approver).
 7. **`deploy.approval_deliver`**: the checks, the signature file, the result and the audit items.
-Tests:
+   Tests:
    `tests/platform/runner/deployapproval/test_delivery.py` against the fake mailbox of step 4 and a fake gate that
    applies T1, T2 and T5-T8 with `ssh-keygen -Y verify`: two platform passkey keys deploy, as do a passkey and a device
    key and two keys of one principal; one key that signed twice (two files) does not, nor one key listed under two

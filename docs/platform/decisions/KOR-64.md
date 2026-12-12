@@ -9,7 +9,7 @@ E-25 applies: only what the rule asks for.
    user approves with the passkey.
    Message: yes.
 2. **Pairing of an agent on another computer** (`/connect` with `m=remote`, `pair --remote`, §5.4): same.
-Message: yes.
+   Message: yes.
 3. **Pairing at the registration** (`/invite#<code>&p=…`, `register`, `register --remote`, §5.2, §5.4 step 6): the
    agent asks, the user creates the account and so approves.
    Message: yes (agent block of the invitation page).
@@ -34,13 +34,13 @@ Message: yes.
    Line breaks were left out on purpose: the work package asks
    for the label rules.
 2. **Pairing: the link fragment** (`t=<message>`, optional, once).
-This is the way the name and the computer of the
+   This is the way the name and the computer of the
    agent already travel; the fragment never reaches the hub, so the hub cannot read it, and an older page refuses a
    link with `t` (strict parser) while a link without `t` is unchanged.
    Not sealed into `label_ct`: the label is
    sealed by the confirming browser and listed later, which the rule does not ask for (E-25).
 3. **Org invitation: an optional key `message` in the sealed package** (`04-crypto.md` §4.6).
-The package is the
+   The package is the
    encrypted channel from inviter to invitee that exists today; the hub stores only ciphertext.
    A package without
    `message` is byte-for-byte as before; an older client that opens a package with a message refuses it
@@ -58,7 +58,7 @@ The package is the
    An agent never approves a pairing (§6), so a
    message of a pairing has no agent-side view; the parity table says so.
 6. **No hub change**: neither way passes through hub logic; no migration, no API contract change.
-Contract changes:
+   Contract changes:
    the package schema, its fixture and the shared vectors (`contracts/changes/KOR-64.md`).
 
 ## Review

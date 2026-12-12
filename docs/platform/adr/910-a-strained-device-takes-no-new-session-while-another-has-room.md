@@ -42,13 +42,13 @@ Two tasks got "no work VM could start yet (waited 30/45 minutes)" three times in
    every heartbeat (`vms_queued`, `memory_queued_mib`, `vm_slots_free`, `memory_free_mib`) and drive only the capacity
    warning, which orders nothing.
 2. **The room for a session is unbounded.**
-A workgroup with a running VM on a device has room there for any number of
+   A workgroup with a running VM on a device has room there for any number of
    sessions (ADR-075 addendum 2: the runner measures the VM's room itself).
    So the small device stayed eligible with
    no free slot and 26 VMs in its queue, and its score - CPU and RAM of the host, not the demand waiting for it - was
    not reliably above the large devices' at every placement.
 3. **What a task has stays where it is.**
-A task's subagents start on their parent's device and its work VMs and test
+   A task's subagents start on their parent's device and its work VMs and test
    runs on its session's device; only ADR-631 moves a running task, places a child or hands a test run elsewhere, and
    only while the hub runs with `AGENT_HUB_CAPACITY_MOVE=1`.
    Amended by

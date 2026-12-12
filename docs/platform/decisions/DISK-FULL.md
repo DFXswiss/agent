@@ -27,10 +27,10 @@ Causes:
    Since ADR-072 nothing reads those
    directories after the final checkpoint.
 2. **The placement did not look at the disk.**
-Every guest reports `disk_used_bytes`/`disk_total_bytes` of its root
+   Every guest reports `disk_used_bytes`/`disk_total_bytes` of its root
    file system in `GET /v1/metrics`; `vm.room` read only the memory and the load of the same answer.
 3. **No alarm.**
-The runner's VM disk metric is the host's allocated blocks of the disk file, which never shrinks and
+   The runner's VM disk metric is the host's allocated blocks of the disk file, which never shrinks and
    says nothing about the free space inside; there was no gauge or alert of the guest's free disk.
 
 Decisions (details and reasons in [ADR-539](../adr/539-runner-vms-never-run-out-of-disk.md)):

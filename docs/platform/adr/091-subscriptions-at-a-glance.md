@@ -70,10 +70,10 @@ subscriptions of the operator, records measured by the central executor, and end
    No display names for token files: they would need a
    new table, and the files are being replaced by records.
 2. **Providers are drivers.**
-Rows are grouped by provider; a provider is one entry of a list (display name per ID,
+   Rows are grouped by provider; a provider is one entry of a list (display name per ID,
    `claude` and `openai` today) and an unknown ID shows itself, so a further provider needs no change of the view.
 3. **Figures: what is left, by one rule.**
-Nothing is computed a second time: every share and figure of the page is
+   Nothing is computed a second time: every share and figure of the page is
    the hub's (`free_percent` and `account_free` of `agent_hub.subscriptions.summary`, §3e, 2026-12-04; until then the
    page and its card put `freePercent` of `web/src/core/credentials/quotas.ts` together in the browser).
    The browser
@@ -239,101 +239,101 @@ Nothing is computed a second time: every share and figure of the page is
      real data.
      The week of another model never limits Fable (ADR-081 §2).
    - Rule 2026-11-27 holds in both modes: a window used up counts 0 % free.
-3b.
-**One count of the subscriptions** (2026-12-01: "Abos: 1 verfügbar · 1 erschöpft – die information kann nicht
-   stimmen").
-   The home page showed two lines right below each other, both called subscriptions: the counter of the
-   situation view ("Subscriptions: 1 available · 1 used up – next release 21:50", the `summary` of
-   `GET /v1/orgs/{org}/quotas`, ADR-081 §6) and the provider line of this card ("Claude 14 subscriptions, usable now:
-   12 of 13, …, next release 20:50").
-   The summary counted the caller's own subscription and the operator's token files
-   of the platform devices only (`hub.operator_quota`: the snapshot lists the token files, never the shared
-   subscriptions `sub-<record ID>` the pool uses for new sessions, ADR-090 §3); the provider line counts every
-   subscription of the user and the token files once (a file named like a record is that record; amended by
-   [ADR-703](703-subscriptions-my-tasks-may-use.md): also every subscription of another owner the user's sessions may
-   use, `shared`, with its known limit for a second operator).
-   So the two figures
-   counted different subscriptions, and their next releases were releases of different subscriptions – both times
-   pass as UTC instants from the hub and are written by the same `formatClock` in the user's zone, so the gap of one
-   hour was no zone error.
-   Decision: the provider line of this card is the **one** count of the subscriptions on the
-   platform – one source (every own record and the token files of `GET /v1/orgs/{org}/quotas`; since 2026-12-04 put
-   together and counted by the hub, `GET /v1/me/subscriptions/summary`, §3e, the browser bringing only what it alone
-   can see: its verdicts and the keys of the sealed names), one rule for usable and exhausted (the hub's states,
-   `agent_hub.models.quotas`).
-   The summary is removed from the answer, the counter from the situation view; the
-   section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
-   (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card is gone: the provider line of the page
-   `/subscriptions` is this one count, and the home page and "Model access and quotas" link there.)
-   Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
-   access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
-   `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
-   of the removed counter (red at 0 usable) followed the summary.
-   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08, rule E-73:
-   this no longer holds.
-   The hub decides on the figure of this page - among the organization's subscriptions the one
-   with the most "net free" wins (`summary.account_free`) -, keeps the limits itself (`hub.access_limit`) and writes
-   the wait and `dfx_choice` of a session with its access order; no runner has a limit of its own, and no pool
-   chooses.)
+     3b.
+     **One count of the subscriptions** (2026-12-01: "Abos: 1 verfügbar · 1 erschöpft – die information kann nicht
+     stimmen").
+     The home page showed two lines right below each other, both called subscriptions: the counter of the
+     situation view ("Subscriptions: 1 available · 1 used up – next release 21:50", the `summary` of
+     `GET /v1/orgs/{org}/quotas`, ADR-081 §6) and the provider line of this card ("Claude 14 subscriptions, usable now:
+     12 of 13, …, next release 20:50").
+     The summary counted the caller's own subscription and the operator's token files
+     of the platform devices only (`hub.operator_quota`: the snapshot lists the token files, never the shared
+     subscriptions `sub-<record ID>` the pool uses for new sessions, ADR-090 §3); the provider line counts every
+     subscription of the user and the token files once (a file named like a record is that record; amended by
+     [ADR-703](703-subscriptions-my-tasks-may-use.md): also every subscription of another owner the user's sessions may
+     use, `shared`, with its known limit for a second operator).
+     So the two figures
+     counted different subscriptions, and their next releases were releases of different subscriptions – both times
+     pass as UTC instants from the hub and are written by the same `formatClock` in the user's zone, so the gap of one
+     hour was no zone error.
+     Decision: the provider line of this card is the **one** count of the subscriptions on the
+     platform – one source (every own record and the token files of `GET /v1/orgs/{org}/quotas`; since 2026-12-04 put
+     together and counted by the hub, `GET /v1/me/subscriptions/summary`, §3e, the browser bringing only what it alone
+     can see: its verdicts and the keys of the sealed names), one rule for usable and exhausted (the hub's states,
+     `agent_hub.models.quotas`).
+     The summary is removed from the answer, the counter from the situation view; the
+     section "Model access and quotas" shows this card in its place; `agent-platform quotas --org` prints no count.
+     (Since [ADR-642](642-every-view-in-one-place.md), 2026-12-04, the card is gone: the provider line of the page
+     `/subscriptions` is this one count, and the home page and "Model access and quotas" link there.)
+     Nothing decided on the summary: the card `quota_choice` ("Your subscription is used up – continue with DFX
+     access?") comes from the runner's own limit of the task owner's subscription (`model.fallback`, `wait_until`,
+     `dfx_choice`), and the pool chooses among its entries – files and shared subscriptions – itself; only the colour
+     of the removed counter (red at 0 usable) followed the summary.
+     (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 and §6, 2026-12-08, rule E-73:
+     this no longer holds.
+     The hub decides on the figure of this page - among the organization's subscriptions the one
+     with the most "net free" wins (`summary.account_free`) -, keeps the limits itself (`hub.access_limit`) and writes
+     the wait and `dfx_choice` of a session with its access order; no runner has a limit of its own, and no pool
+     chooses.)
    - Open (owner's decision): the token files of the platform devices (ADR-052, ADR-079/081 §6) and the shared
      subscriptions of the pool (ADR-090 §3) may name the same Claude account; the hub cannot tell, because a token
      file reports no `account_ref` (HOT-39) – only a name equal to a record's joins them.
      When every token file has
      moved to a record, the files, their snapshot `operator_quota` and the operator part of `GET
      /v1/orgs/{org}/quotas` can be removed.
-3c.
-**"Net free" over time** (2026-12-02: the figure "netto … frei" of every provider as a chart, at the very top of
-   the page, above the list).
-   The hub keeps no figure of its own but what the figure is computed from: per subscription
-   record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
-   measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
-   them at that time, a token file's snapshot entry with its windows, from which the hub's answer computes its entry of
-   `GET /v1/orgs/{org}/quotas` at that time and after each later reset of its windows (`later`: that entry is computed
-   at the time of the request; a sample stored before as that entry is read back with its Fable part as the fuller of
-   it and the general value, `fable_floor`: the general value with its reset, a Fable part that is fuller or equal with
-   the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable without the week) – written
-   with each `quota` item and each `operator_quota` snapshot the hub keeps (an older snapshot changes no sample;
-   `agent_hub.subscriptions.history`; the devices measure every 15
-   minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
-   like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
-   lists stays whatever its age, as the page counts its newest reading; since rule [E-66](../KONZEPT.md#e-66) the
-   90 days bound what the hub reads, and the older samples are kept in `hub.row_history`, `02-data-model.md` §2.10).
-   The hub reads, of each own record, of each record of
-   `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
-   organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
-   newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of
-   the page (§3e, `agent_hub.subscriptions.summary`; until 2026-12-04 the browser did, from `GET
-   /v1/me/subscriptions/history`, which is gone): the rows as listed now (provider, name, use –
-   "view only" and the provider follow the page) with their newest measurement up to the step's end, whatever its age,
-   as the page counts every subscription's newest reading; a record's used-up state whose release has passed by then
-   is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`for_fable` of `agent_hub.subscriptions.summary`) and
-   the totals per category and provider (`sections`) at the step's end – now for the step that holds now, so its point
-   is the figure the page shows.
-   So the chart follows "Fable" without a second series.
-   A step in which no
-   subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
-   rounds) before its end,
-   now for the current step – is a gap, never a line over a time in which nothing was measured; so is a step that
-   starts after the hub's now (a span may reach beyond it), which has no measurement yet.
-   The
-   ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
-   90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
-   chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
-   every line on a phone, the data table).
-   It stands above the two categories of the page ("DFX Workspace", "View
-   only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
-   each with its own gaps.
-   Parity: `agent-platform subscriptions history --range --fable` (one line per category and
-   provider; the hub's course, §3e).
+     3c.
+     **"Net free" over time** (2026-12-02: the figure "netto … frei" of every provider as a chart, at the very top of
+     the page, above the list).
+     The hub keeps no figure of its own but what the figure is computed from: per subscription
+     record (primary and further) and per token file of a platform device one sample per 5-minute bucket of its
+     measurement time – the reading and the hub's states (`state`, `fable_state`) as `GET /v1/me/subscriptions` gives
+     them at that time, a token file's snapshot entry with its windows, from which the hub's answer computes its entry of
+     `GET /v1/orgs/{org}/quotas` at that time and after each later reset of its windows (`later`: that entry is computed
+     at the time of the request; a sample stored before as that entry is read back with its Fable part as the fuller of
+     it and the general value, `fable_floor`: the general value with its reset, a Fable part that is fuller or equal with
+     the later of the two resets; a sample stored before 2026-12-02 counted the week of Fable without the week) – written
+     with each `quota` item and each `operator_quota` snapshot the hub keeps (an older snapshot changes no sample;
+     `agent_hub.subscriptions.history`; the devices measure every 15
+     minutes, so every round is a sample; the bucket bounds the rows when a device reports more often) and kept 90 days,
+     like the rollups of the monitoring (job `subscriptions.prune_history`; the newest sample of a subscription the page
+     lists stays whatever its age, as the page counts its newest reading; since rule [E-66](../KONZEPT.md#e-66) the
+     90 days bound what the hub reads, and the older samples are kept in `hub.row_history`, `02-data-model.md` §2.10).
+     The hub reads, of each own record, of each record of
+     `shared` ([ADR-703](703-subscriptions-my-tasks-may-use.md) §3) and, for the
+     organizations the platform log grants them, of each token file the devices list now (the files the page lists), the
+     newest sample before a span and the newest sample of each of its steps, and computes every point with the rule of
+     the page (§3e, `agent_hub.subscriptions.summary`; until 2026-12-04 the browser did, from `GET
+     /v1/me/subscriptions/history`, which is gone): the rows as listed now (provider, name, use –
+     "view only" and the provider follow the page) with their newest measurement up to the step's end, whatever its age,
+     as the page counts every subscription's newest reading; a record's used-up state whose release has passed by then
+     is usable again, as the hub's list computes the state at the time it is read; the switch "Fable" (`for_fable` of `agent_hub.subscriptions.summary`) and
+     the totals per category and provider (`sections`) at the step's end – now for the step that holds now, so its point
+     is the figure the page shows.
+     So the chart follows "Fable" without a second series.
+     A step in which no
+     subscription of a line (category and provider) was measured – none in the step and none in the 30 minutes (two
+     rounds) before its end,
+     now for the current step – is a gap, never a line over a time in which nothing was measured; so is a step that
+     starts after the hub's now (a span may reach beyond it), which has no measurement yet.
+     The
+     ranges and steps are those of the monitoring charts (24 h in 5 minutes, 7 days in 30 minutes, 30 days in 2 hours,
+     90 days in 6 hours), and before them 1 and 5 hours in 5 minutes (the step of the samples; added 2026-12-02); the
+     chart is the monitoring's (uPlot on wide screens with legend and tooltip, a sparkline of
+     every line on a phone, the data table).
+     It stands above the two categories of the page ("DFX Workspace", "View
+     only"; 06-web.md §12.3b) with one line per category and provider – each the total that category shows (`sections`),
+     each with its own gaps.
+     Parity: `agent-platform subscriptions history --range --fable` (one line per category and
+     provider; the hub's course, §3e).
    - A subscription removed since has no line part any more (its samples go with its record); one added later counts
      from its first measurement; "view only" is the use of today, not of the time of the measurement.
-3d.
-**Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
-   2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
-   sehen kann wie sich das kontingent wieder auf 100% erhohlt"; the owner approved a mock of exactly this
-   presentation).
-   The chart of §3c shows how the figure "net x% free" of each of its lines (category and provider)
-   recovers if nothing more is used from now on.
+     3d.
+     **Preview** (2026-12-02, the next 7 days; since 2026-12-04 as long as the range, "One time axis" below;
+     2026-12-02: "dann hätte ich gern eine vorschau auf die nächsten 7 tage in dem ich
+     sehen kann wie sich das kontingent wieder auf 100% erhohlt"; the owner approved a mock of exactly this
+     presentation).
+     The chart of §3c shows how the figure "net x% free" of each of its lines (category and provider)
+     recovers if nothing more is used from now on.
    - **In the chart of §3c**, not a second one: left of "now" the course of the chosen range R, a vertical line "now"
      in the middle, right of it the next R (until 2026-12-04: the next 168 hours, whatever the range; "One time axis"
      below) on the same linear time axis on a light background with the caption "Preview · without further use" (its
@@ -442,18 +442,18 @@ Nothing is computed a second time: every share and figure of the page is
      A written exception (`docs/platform/agent-parity.md`): the tool does not
      follow the chart's preview of the range, because it answers with data and has no time axis whose middle "now" would
      be; its 7 days are those of the milestones.
-3e.
-**The hub computes every figure; the page and the agent tool show the same** (2026-12-04, after an agent asked
-   "Wie viel Restguthaben haben wir noch bei den Cloud-Abos?" computed its own figure from `subscriptions list` – 24 %,
-   then 11.2 % – while the page showed "netto 10.1% frei, jetzt nutzbar: 24 von 38"; the owner: "Ich möchte schon,
-   dass du die echten Zahlen benutzt.
-   So ein Fehler darf nicht nochmal passieren." and "Ich erwarte nicht von dir,
-   dass du das berechnest.
-   Ich erwarte von dir, dass du das nachguckst.").
-   The figures of §§3-3d were computed twice
-   – by the page (`web/src/core/subscriptions/*.ts`) and by the agent tool (`subscriptions history`, its own Python
-   twin) – and the tool printed no "net free" at all.
-   Decision:
+     3e.
+     **The hub computes every figure; the page and the agent tool show the same** (2026-12-04, after an agent asked
+     "Wie viel Restguthaben haben wir noch bei den Cloud-Abos?" computed its own figure from `subscriptions list` – 24 %,
+     then 11.2 % – while the page showed "netto 10.1% frei, jetzt nutzbar: 24 von 38"; the owner: "Ich möchte schon,
+     dass du die echten Zahlen benutzt.
+     So ein Fehler darf nicht nochmal passieren." and "Ich erwarte nicht von dir,
+     dass du das berechnest.
+     Ich erwarte von dir, dass du das nachguckst.").
+     The figures of §§3-3d were computed twice
+     – by the page (`web/src/core/subscriptions/*.ts`) and by the agent tool (`subscriptions history`, its own Python
+     twin) – and the tool printed no "net free" at all.
+     Decision:
    - **One computation, on the hub**: `GET /v1/me/subscriptions/summary` (03-api.md §4.8, `agent_hub.subscriptions
      .summary`, a port of the page's rule, same right as the page: the caller's own records, the subscriptions of other
      owners the caller's sessions may use ([ADR-703](703-subscriptions-my-tasks-may-use.md): source `shared`, by
@@ -518,8 +518,8 @@ Nothing is computed a second time: every share and figure of the page is
    settings is gone; the page `/subscriptions`, the overview of the category "AI subscriptions", is the one place, and
    the home page shows the link "Go to your AI subscriptions" instead.)
 5. **Only the owner.**
-The data are the caller's own records; the token files only for the operator.
-Organizations,
+   The data are the caller's own records; the token files only for the operator.
+   Organizations,
    admins and other members see nothing of it here.
    Amended by [ADR-703](703-subscriptions-my-tasks-may-use.md): the
    caller also sees every subscription of another owner the caller's sessions may use, with its measured use, never
@@ -532,7 +532,7 @@ Organizations,
    of the member's organizations, with every person by name ("Who used how much"), and the bar chart "Token use per
    hour" counts it.
 6. **One presentation, two categories, (i)** (2026-12-02).
-The page showed every subscription twice – in the levels
+   The page showed every subscription twice – in the levels
    and again in the table.
    The table is removed (rule 06-web.md §12.3b: every piece of information once on a page);
    what only it showed (status, note, use, listed, plan, changed) is on the third level, "Log in now" in the line of

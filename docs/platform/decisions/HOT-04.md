@@ -28,7 +28,7 @@ knew to be possibly behind; item 3 also audited the same wrap again at every lat
    from the hub, exactly like the inbox's L10 refresh (`refresh_platform`, `refresh_org(..., None)` under the book
    lock, with all L1-L9 checks, rollback and fork alerts), once per run, and checks the wrap again.
 2. Entitled by the refreshed logs: stored, no audit.
-Still refused: audited, once per wrap (`("audited", ...)` in the
+   Still refused: audited, once per wrap (`("audited", ...)` in the
    book's refusal memory).
    The refusal itself still holds only for the log state it was judged against, so the wrap
    is checked again when the logs advance (SCN-08 item 3 kept), but a repeated refusal is not audited again.

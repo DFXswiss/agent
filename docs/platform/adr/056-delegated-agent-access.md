@@ -91,7 +91,7 @@ A pairing is created by the agent and confirmed by the user in the browser:
    The browser
    compares the keys the hub returns with the fingerprint.
 2. **Passkey gesture.**
-The page shows what is confirmed (the agent's name and computer as the link states them, the
+   The page shows what is confirmed (the agent's name and computer as the link states them, the
    age of the request, that the agent becomes the user's **main orchestrator** ("Hauptorchestrator") with **full
    access** to the account and can do everything the user can, and – when the user already has one – "replaces
    <name>", §4a) with the warning to confirm only a connection the user just asked for, in plain words without key
@@ -102,7 +102,7 @@ The page shows what is confirmed (the agent's name and computer as the link stat
    and within 300 s of its creation, so an old open tab cannot confirm without a new gesture; an agent cannot confirm
    with its agent key (§4a; for the way around through recovery see Consequences).
 3. **Loopback handover.**
-After the confirmation the same tab submits a top-level form POST (`p`, `u`, `r`, `k`) to
+   After the confirmation the same tab submits a top-level form POST (`p`, `u`, `r`, `k`) to
    `http://127.0.0.1:<port>/agent-pairing` (the port from the fragment; `r` never appears in a URL, so it stays out
    of the browser history; the content security policy allows `form-action 'self' http://127.0.0.1:*`).
    The claim

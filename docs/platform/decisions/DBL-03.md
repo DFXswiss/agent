@@ -9,7 +9,7 @@ ADR-011; conventions of `agent_doubles.common` from DBL-01).
    failures), `testca.py` (runtime CA), `message.py` (composing test mails), `control.py` (control-route plumbing, also
    used by the auth-page double), `double.py` (`MailDouble`), `__main__.py`.
 2. Four listeners on one address: control routes over HTTP (`url`, as for every double), SMTP, IMAP and IMAPS.
-The
+   The
    protocol ports are announced through `GET /_double/info` and `--info-file` (JSON), because `--port-file` of the
    common CLI holds one port only.
 3. Spam placement without a filter: a message goes to the spam folder when the delivery names it, when it carries
@@ -41,8 +41,8 @@ The
    reconnect (no EXPUNGE responses are sent).
    The mail double has no scenario, so it has no `/_double/scenario`
    route (`DoubleClient.scenario` answers 404 there).
-8a.
-Accounts come from `--account USER:PASSWORD` or, to keep passwords out of the process list, `--accounts-file`
+   8a.
+   Accounts come from `--account USER:PASSWORD` or, to keep passwords out of the process list, `--accounts-file`
    (JSON list, same keys as `POST /_double/accounts`).
    The account's `repr` hides the password.
 
@@ -83,8 +83,8 @@ Accounts come from `--account USER:PASSWORD` or, to keep passwords out of the pr
     input ignored).
     A wrong code needs no variant.
     `--code-timeout` (default 600 s) bounds every wait.
-14a.
-The real CLI is an Ink terminal UI that hard-wraps long words at the terminal width and colours its output; the
+    14a.
+    The real CLI is an Ink terminal UI that hard-wraps long words at the terminal width and colours its output; the
     double prints plain lines by default and `--columns N` hard-wraps the URL and the token at N characters.
     RUN-13
     reads the code page link from the screen (the `BROWSER` argument is a localhost redirect, as with the real program),
@@ -127,8 +127,8 @@ The real CLI is an Ink terminal UI that hard-wraps long words at the terminal wi
 22. Session cookie `double_session` (`HttpOnly`, `SameSite=Lax`, `Secure` over TLS); cookies are redacted in the
     journal by the common journal rules.
     Magic links live 15 min, codes 10 min (both single use).
-22a.
-The journal never holds a value that grants access: `token`, `code`, `code_verifier`, `state`, `access_token` and
+    22a.
+    The journal never holds a value that grants access: `token`, `code`, `code_verifier`, `state`, `access_token` and
     `next` (it carries the state) are replaced by `<redacted n chars>` in queries and bodies.
     Error codes and all page
     values are HTML-escaped; a callback `error` other than `access_denied` is shown as `invalid_request`.

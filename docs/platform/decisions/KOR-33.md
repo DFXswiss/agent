@@ -21,7 +21,7 @@ repository, then the note of the former `agent-core` repository.
    `file-history/<id>/` ([ADR-111](../adr/111-bounded-hub-storage.md), addendum 2026-12-08); the stage still accepts
    it from an older archive.
 2. **Verbatim transcript.**
-Entries are never filtered or reordered; the export cuts the incomplete last line of
+   Entries are never filtered or reordered; the export cuts the incomplete last line of
    **every** exported `.jsonl` (subagent files too).
    A file that shrinks while it is read is `503 unavailable`.
 3. **Workspace as it was** (review 1 no. 5): execute bits (`0755`/`0644`), empty directories and links whose target
@@ -32,7 +32,7 @@ Entries are never filtered or reordered; the export cuts the incomplete last lin
    `.git` stays protected (ATS-03): a restored checkout is no git repository any more, the
    session is told how many entries were left out.
 4. **Heavy work at the stage, not in the create** (no. 9).
-The stage (`/srv/sessions/.contexts/<id>`, root 0700)
+   The stage (`/srv/sessions/.contexts/<id>`, root 0700)
    extracts, checks, rewrites old session directory and cwd key byte for byte in contents and names, and writes
    `transcript-baseline.json`; `POST /v1/sessions` with `restore` only renames and `lchown`s (the runner gives that
    request a 300 s timeout).
@@ -61,7 +61,7 @@ The stage (`/srv/sessions/.contexts/<id>`, root 0700)
 2. **Crypto copy** of agent-core `agent_hub/crypto/context.py` (copy tool, `ORIGIN.json`, commit `5aa9fb38`); agent-core
    crypto and `contexts/vectors.py` did not change since, so the copy was not re-run.
 3. **Version rule (spike).**
-Target Claude Code >= highest `version` of transcript lines that parse; a version part
+   Target Claude Code >= highest `version` of transcript lines that parse; a version part
    has at most nine digits, longer ones are ignored (no. 20).
 4. **Export and upload separate** (nos. 2, 8): two loops in task `contexts`; up to 4 exports at a time, one per session
    (`ContextEnv.session_lock`); inspect, compression, sealing, decryption and cache I/O in worker threads; linear
@@ -89,7 +89,7 @@ Target Claude Code >= highest `version` of transcript lines that parse; a versio
    Residual: on another device a periodic checkpoint of the source can count as final
    (at most one interval of work, `stale=false`); a source that never checkpointed delays the start by the wait.
 9. **Hub reads** (no. 3): backoff 1, 2, 4, 8, 15 s ... within the same 180 s; `404`/other refusals at once.
-Residual
+   Residual
    (documented): a hub outage longer than the wait starts fresh, later checkpoints of that session supersede the old
    context at the hub (the old one stays in the cache of the authoring device until superseded there).
 10. **Damaged cache** (no. 18): a cached copy failing the checks is read again from the hub when the hub holds it
@@ -169,7 +169,7 @@ The E2E run of the package found two product faults; both are fixed as a class (
    Not carried in the context
    archive: what an earlier VM's conversation knew is unknown after a restore, so every fact is told.
 2. **The idle checkpoint missed the last turn.**
-The runner takes it when the guest reports `idle`, which the `Stop`
+   The runner takes it when the guest reports `idle`, which the `Stop`
    hook reports before Claude Code has written the turn; the first checkpoints held 545-623 bytes and restoring one
    failed with `agent_start_failed`.
    The guest export now waits for a quiet conversation file (`contexts.settle`:
@@ -234,6 +234,6 @@ only" and "every line must be complete JSON"; the runner accepts archives with a
    `0019_session_context.sql`, runner migration `0017_context.sql`, scenario E2E-55 (registered in
    `e2e/platform/traceability.json` and `07-testing.md`).
 2. **Work VM (KOR-29) and resume:** the work VM is not part of the context.
-It is removed when a session ends, is
+   It is removed when a session ends, is
    paused or the runner restarts; a continued session requests a new one when it needs it, and the session notice
    says so.

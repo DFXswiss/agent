@@ -10,14 +10,14 @@ Recovery, passkey management, `prf_missing` and the browser device key (06-web.m
    user ID), not in WEB-02's `agent-platform` database: its store list is fixed at version 1 and owned by WEB-02, and
    sign-out clears the session stores while the device key must survive until "Forget" (06 §3.3: per browser profile).
 2. **Format (local only).**
-A non-extractable AES-256-GCM `CryptoKey` (encrypt/decrypt only, generated in WebCrypto,
+   A non-extractable AES-256-GCM `CryptoKey` (encrypt/decrypt only, generated in WebCrypto,
    stored by structured clone) and `b64u(nonce12 ‖ AES-GCM(key, bundle plaintext, AAD))` with the bundle plaintext of
    04 §4.1 and `AAD = P ‖ "device-bundle\0" ‖ user_id`. 04-crypto.md defines no format because nothing leaves the
    browser; the label keeps the bundle from being confused with a hub slot.
    Entries that are malformed, carry an
    extractable or foreign key, or name another user are treated as absent; an entry that does not open is forgotten.
 3. **Residual risk.**
-Browsers persist non-extractable keys inside the profile; whoever copies the profile can use it.
+   Browsers persist non-extractable keys inside the profile; whoever copies the profile can use it.
    That is the trade-off of 06 §3.3 option (b); the UI says "Do not use this on shared devices".
 4. **Where it is offered.** (a) In the `prf_missing` guidance as a checkbox next to the recovery-code unlock (applied
    after the unlock); (b) right after the recovery code when a registration (platform or org invitation) or a recovery
@@ -25,8 +25,8 @@ Browsers persist non-extractable keys inside the profile; whoever copies the pro
    ("This browser" with the date and "Forget", or "Remember this browser").
    Only the signed-in user's entry is shown.
 5. **Order on sign-in.**
-PRF slot → device key → `prf_missing` guidance.
-After an unlock without PRF output (device key
+   PRF slot → device key → `prf_missing` guidance.
+   After an unlock without PRF output (device key
    or recovery code) a PRF-capable passkey whose slot is missing gets its slot (best effort, one helper
    `uploadMissingSlot` for `/login`, the existing-account step and the guidance).
 
@@ -42,7 +42,7 @@ After an unlock without PRF output (device key
    that used `login.prf-missing`, `login.recovery.*`, `invite.prf-missing`, `invite.recovery.*` were adapted; the
    texts are in `passkeys.<locale>.json` (keys `prf-missing.*`; the package owns no `prf-missing` catalog).
 7. **Shared files touched (integration only).**
-`LoginScreen.tsx`, `InviteScreen.tsx`, `org/OrgInvite.tsx` mount the
+   `LoginScreen.tsx`, `InviteScreen.tsx`, `org/OrgInvite.tsx` mount the
    components; the "Lost your passkeys?" link on `/login` leads to `/recover`.
    `e2e/helpers/onboard.ts` declines the
    remember offer unless `remember: true`; `e2e/invite-platform.spec.ts` expects the offer for the authenticator without
@@ -68,17 +68,17 @@ The flows of the owned screens need framework-free code with the core's 100 % Vi
    save is retried with the same body before the code is shown; a repeat refused with `forbidden` after a
    stored-but-unanswered first attempt counts as done when `GET /v1/me/bundles/recovery` returns our slot.
 9. **Waiting time.**
-`429 rate_limited` carries `Retry-After`; WEB-03's anonymous client drops headers, so the recovery
+   `429 rate_limited` carries `Retry-After`; WEB-03's anonymous client drops headers, so the recovery
    requests run through a `fetch` wrapper that remembers the header (`recoveryClient`).
    Shown as whole minutes below
    two hours, whole hours beyond, rounded up; without the header "Try again later".
 10. **Cancelled gestures.**
-The proof ceremony is single-use (HUB-11 decision 13): after a cancelled or failed passkey
+    The proof ceremony is single-use (HUB-11 decision 13): after a cancelled or failed passkey
     creation the next attempt begins again with the code still in the screen's state (counts against the limit).
 11. **Unknown code.**
-`404 not_found` of `recovery/begin` is one text "No account was found for this recovery code".
+    `404 not_found` of `recovery/begin` is one text "No account was found for this recovery code".
 12. **Test hub.**
-`scripts/hub_test_server.py` raises (by a keyword `functools.partial` of `SourceLimit`) the per-source limit of `recovery/begin` (5 per hour from the one
+    `scripts/hub_test_server.py` raises (by a keyword `functools.partial` of `SourceLimit`) the per-source limit of `recovery/begin` (5 per hour from the one
     loopback address of the suite) like WEB-03 raised the anonymous limit; the per-recovery-ID limit (20 per day, in
     the database) is untouched, so `e2e/recover.spec.ts` gets a real `429` from the hub.
 
@@ -93,18 +93,18 @@ The proof ceremony is single-use (HUB-11 decision 13): after a cancelled or fail
     The
     confirmation is a separate button (a user gesture, as WEB-03 does for gesture 2).
 14. **"On another device".**
-`authenticatorAttachment: "cross-platform"` with the hints `hybrid`, `security-key`: the
+    `authenticatorAttachment: "cross-platform"` with the hints `hybrid`, `security-key`: the
     platform offers its QR/hybrid and security-key UI.
     In tests this selects the `transport: "usb"` authenticator.
     `InvalidStateError` (the chosen authenticator already holds a passkey of the account, `excludeCredentials`) has
     its own message.
 15. **Removal.**
-Not offered for the only passkey; a stale list gets the hub's `last_passkey`/`not_found` message and
+    Not offered for the only passkey; a stale list gets the hub's `last_passkey`/`not_found` message and
     reloads.
     Removing the passkey of this session (marked "used for this sign-in"; `AppSession.credentialId`, a new
     getter) warns in the dialog and signs the browser out afterwards (the hub ends that session with the passkey).
 16. **`AppSession` additions.**
-`credentialId` (the passkey of the current session, from the sign-in or the stored
+    `credentialId` (the passkey of the current session, from the sign-in or the stored
     session) and `fetch` (for the recovery client).
     Additive; WEB-03's file.
 
@@ -130,7 +130,7 @@ Not offered for the only passkey; a stale list gets the hub's `last_passkey`/`no
     hub's rules (single-use proof, one rotation after a recovery, `last_passkey`, sessions of a removed passkey end,
     `Retry-After`), and `POST /v1/session/end` now ends only the caller's session, as `agent_hub.auth.sessions` does.
 19. **Vectors.**
-`tests/core/account/recover.test.ts` runs the recovery steps against `contracts/vectors/recovery.json`
+    `tests/core/account/recover.test.ts` runs the recovery steps against `contracts/vectors/recovery.json`
     and `bundle.json`: code text → `recovery_id`, the recovery slot opens to the identity whose key signs exactly the
     vector proof bytes.
 20. **E2E-30** has no spec yet (SCN-03 owns `e2e/platform/specs/e2e-30-*`); the web-level specs

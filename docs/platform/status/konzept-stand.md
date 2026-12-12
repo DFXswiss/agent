@@ -1301,13 +1301,13 @@ Reihenfolge nach Abhängigkeit, ohne Termine.
    Teil D von KONZEPT.md, R-16 und
    R-E an den gebauten Stand anpassen (Abschnitt 6).
 2. **Auslieferung (S–M).**
-Runner und Gast stehen auf Release 34.
-Was danach kam (Analyse-Lesezugriffe für Idee 33,
+   Runner und Gast stehen auf Release 34.
+   Was danach kam (Analyse-Lesezugriffe für Idee 33,
    Postfach E-37, Wiederaufnahme nach Stromausfall, Golden-Wechsel-Korrektur), wirkt erst nach einem Runner-/Gast-Release
    und einer Hub-Auslieferung nach `9273856bb` (Abschnitt 5).
    Jeder Merge der folgenden Ketten verlängert diese Liste.
 3. **Parallele Plattform-Vorgänge (M).**
-E-37 (gebaut) → E-33 `ad5f2026-kor-73` (eigenes Postfach und eigene
+   E-37 (gebaut) → E-33 `ad5f2026-kor-73` (eigenes Postfach und eigene
    Browser-Sandbox je Abo, angeglichen an das Postfach-Lager von ADR-099) → E-39 Fernsteuerung (`ad5f2026-vnc`, ADR-101)
    zuerst in der Abo-Anmeldung, dann für alle Browser-Sandboxen → Live-Nachweis der Anmeldung (§4 P3).
    Parallel dazu
@@ -1324,7 +1324,7 @@ E-37 (gebaut) → E-33 `ad5f2026-kor-73` (eigenes Postfach und eigene
    Schritt 6 Altwerkzeug stilllegen (Importe zuerst umziehen) und alten Hub stilllegen (CUTOVER S12, Zustimmung).
    Offene PRs zum Altwerkzeug (202, 204, 205, 206, 223, 256) betreffen Bausteine, die dieser Weg ablöst.
 5. **Erfasste Tasks und Landing-Page (je M, unabhängig).**
-E-41 (`ad5f2026-e41-build`, ändert Idee 43 und §2 P5);
+   E-41 (`ad5f2026-e41-build`, ändert Idee 43 und §2 P5);
    E-42 (braucht für „mit Fable 5.2“ als Plattformfunktion eine Modellwahl je Task, die es nicht gibt).
 6. **CI über die Plattform (E-34–E-36, L):** Entscheide D-1–D-4, D-9, D-12, D-13 → Stufe 0 Inventur → Messungen
    (M-1…M-9) → Stufe 1 Testorganisation mit Zulassung nach §6.6 (baut auf der Zulassung je Gerät aus Kette 3) →

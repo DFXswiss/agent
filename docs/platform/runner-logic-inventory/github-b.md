@@ -703,7 +703,7 @@
   - which sessions and pull requests are looked at from the device's own journal (GB-07, GB-44);
   - the per-device memory of what was told (GB-06, GB-46);
   - the identity gap rules (GB-35).
-  These need a package of their own or an amendment of P4.
+    These need a package of their own or an amendment of P4.
 - **Per-device state that breaks when a session moves devices** (implement together, as one "GitHub working state of a session" at the central side):
   `runner.merge_prep` and `runner.workspace_state` (GB-02), `runner.moved_target` (GB-06), `runner.branch_keeper` with `runner.platform_prompt` (GB-46, GB-47), `runner.github_minted` (GB-34), `runner.github_selection` / `github_default` / `github_enablement` (GB-35), the journal reads in `pulls._earlier_span` (GB-24), `moved_target.CANDIDATES` (GB-07) and `watch.LOCAL` (GB-44).
 - **Quota (GB-28 to GB-30) depends on a single place of all GitHub calls.**

@@ -80,7 +80,7 @@ This revision drops the device from the local session entirely.
    **The computer is no execution device**: it is not enrolled, not listed on the
    devices page, offers no VM slots, builds no image, keeps no VM, and nothing runs as root.
 2. **Who signs.**
-The `session.*` records of a local session are authored by the **paired agent of its starter** (the
+   The `session.*` records of a local session are authored by the **paired agent of its starter** (the
    agent tool on that computer, ADR-082) – the principal that already exists for the person, visible only among the
    person's agents.
    Rule change in [04-crypto.md](../spec/04-crypto.md) §4.3, kinds `session.output`, `session.tool`,
@@ -91,7 +91,7 @@ The `session.*` records of a local session are authored by the **paired agent of
    No new
    principal, no device row, nothing in the organization's device list.
 3. **The desktop icon.**
-`agent-platform local install [--org ORG] [--wg WG]` writes `~/Desktop/DFX Agent.command`
+   `agent-platform local install [--org ORG] [--wg WG]` writes `~/Desktop/DFX Agent.command`
    (0755), a short shell script that runs `agent-platform local start --attach --wg <wg>` by its absolute path; macOS
    opens it in a new Terminal window.
    The workgroup is chosen once at the install: `--wg`, else the default workgroup of
@@ -112,10 +112,10 @@ The `session.*` records of a local session are authored by the **paired agent of
    3. it makes sure the **bridge** runs (item 6) and waits until the bridge reports the session `working` (at most
       10 s); otherwise the terminal says so before it attaches;
    4. with `--attach` the process becomes `tmux attach-session` to it.
-   Closing the Terminal window only ends this
+      Closing the Terminal window only ends this
       client; the tmux server, Claude Code and the bridge keep running.
 5. **The private tmux server.**
-Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the account
+   Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the account
    (refused when it is a link, owned by anybody else or open to others); the tmux binary is the first of the Homebrew
    and system paths that exists.
    Targets: `=<name>` only for `has-session`, `kill-session`, `attach-session`; every
@@ -148,8 +148,8 @@ Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the acco
      Enter; everything else is dropped with a line in the bridge log;
    - sends a heartbeat every 30 s (`POST /v1/sessions/{session}/local`); its answer carries a pending control:
      `interrupt` presses Escape, `stop` ends the tmux session; a tmux session that ended is reported `stopped`.
-   The bridge never creates a tmux session (B2: a hostile hub cannot start anything on the computer) and never reads
-   the screen (no `pipe-pane`, no `capture-pane`, no `session.terminal`).
+     The bridge never creates a tmux session (B2: a hostile hub cannot start anything on the computer) and never reads
+     the screen (no `pipe-pane`, no `capture-pane`, no `session.terminal`).
 7. **Hub.**
    - `POST /v1/tasks` with `local_session: true` needs exactly the `task.meta` event and **no placement**
      (`400 request_invalid`, pointer `/local`); the caller needs wg write.
@@ -177,7 +177,7 @@ Socket `/tmp/dfx-agent-<uid>/tmux` in a directory of mode 0700 owned by the acco
    - Migration: local sessions of the first version that are still live (placed on a device) end `stopped`; the
      device-state section `local_sessions` and its runner area `agent_runner/localsessions/` are removed.
 8. **Web.**
-A local session has no terminal view (E-46): the Claude Code tab shows a line that leads to the chat and,
+   A local session has no terminal view (E-46): the Claude Code tab shows a line that leads to the chat and,
    for the starter, names the reopen command.
    The chat tab is the session's text log; the starter of a live local
    session writes text messages in the composer, every other reader reads.

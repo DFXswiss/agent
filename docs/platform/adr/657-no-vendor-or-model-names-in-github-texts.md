@@ -44,7 +44,7 @@ rule's one checked exception)
    people who instructed a task (`github.commit` `co_authors`) stay allowed, unless the person's GitHub login itself
    reads as such a name (point 6).
 2. **Pre-checks.**
-Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
+   Every operation type that sends a text - `github.comment`, `github.create_pull_request`,
    `github.update_pull_request`, `github.create_issue`, `github.update_issue`, `github.commit` - refuses such a text
    after the identity resolution, before the repository check and before anything is written
    (`text_gate.vendor_free`, the parameters of `text_gate.TEXT_FIELDS`: titles, texts, labels, messages).
@@ -54,7 +54,7 @@ Every operation type that sends a text - `github.comment`, `github.create_pull_r
    and send it again.
    It is a local rejection like the comment gate's (ADR-382): no dedupe slot is taken.
 3. **The backstop.**
-The GitHub client refuses every write request whose body carries such a text before it is sent
+   The GitHub client refuses every write request whose body carries such a text before it is sent
    (`client.TextRefused`, a non-retryable `unprocessable`; `ops.failure` makes it `params_invalid` with the same
    message): pull requests and their reviews and review comments, issues, labels and comments, commit messages (also
    the messages a rebase replays and the merge commits the platform writes), tags, releases, commit statuses, check
@@ -85,7 +85,7 @@ The GitHub client refuses every write request whose body carries such a text bef
    The one rewrite is that of the legacy
    `agent_cli`, which knows no such rule: it writes `[driver]` for the operator's driver ids (point 5).
 5. **The review format.**
-*Amended on 2026-12-11 by [KONZEPT E-80](../KONZEPT.md#e-80), the owner's decision: a
+   *Amended on 2026-12-11 by [KONZEPT E-80](../KONZEPT.md#e-80), the owner's decision: a
    review record names the model its review session actually ran with, never a session ID - `Provider`, `Model` (the
    catalog label) and `Model number` (the model ID) of a subagent session of the task, as the hub records it
    (`agent_runner.github.a38_models`).
@@ -122,7 +122,7 @@ The GitHub client refuses every write request whose body carries such a text bef
    worked comments and the review skill) are named as ordered by the owner in `tests/platform/test_legacy_untouched.py`
    (`ORDERED_NAME_FILES`, next to `ORDERED_CI_FILES`).
 6. **No attribution.**
-The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
+   The managed settings of every session VM and of the work image set `includeCoAuthoredBy` false
    and both `attribution` texts empty (`agent_guest/sandbox/settings.py`, and the managed settings file of the work
    image below `images/workvm/files/etc/`, installed by `images/workvm/provision.sh`).
    The commit pre-check and the keeper judge a message as it will be written, with the co-author trailers the

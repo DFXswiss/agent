@@ -47,12 +47,12 @@ Platform user invitations did not carry it.
    The rule is the same for platform and
    org invitations, so the browser has one registration path.
 3. **`register/begin` stays bound to `invite_id`.**
-It allocates a user ID and a challenge and binds nothing; only
+   It allocates a user ID and a challenge and binds nothing; only
    `finish` binds the invitation (`registered_user`), and only with the proof.
    A proof at `begin` would need a second
    round trip without adding protection.
 4. The new label `invite-register\0` joins the signature labels of 04-crypto.md §3.
-Vectors: `contracts/vectors/
+   Vectors: `contracts/vectors/
    invite.json` (`register`, negatives `register_*`) and every platform-log vector file (the `user_invite` entries
    carry `pk_inv`); all three implementations (hub reference, runner copy, web core) pass them.
 

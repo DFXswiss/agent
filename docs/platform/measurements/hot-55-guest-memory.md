@@ -52,7 +52,7 @@ Two causes, both measured:
    It was given back
    only when the scanner was dropped.
 2. **Freed memory never went back to the kernel.**
-After the sessions ended, the control process held 45 MB of
+   After the sessions ended, the control process held 45 MB of
    objects but stayed resident at its high-water mark; the api process holds almost nothing between requests (9 to
    23 MB) and still stayed at hundreds of MB.
    Both processes run a thread per connection, per handler and per

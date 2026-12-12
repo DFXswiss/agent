@@ -21,7 +21,7 @@ Concept: [§1 point 4](../KONZEPT.md#k-1-b4),
    tarball pinned in the signed manifest, checked by SHA-256.
    No Node.js on the host.
 3. **One channel for a code**: the root-only spool.
-Never a file name (the code opens the organization's keys and a
+   Never a file name (the code opens the organization's keys and a
    file name ends up in `install.log`, backups and forwarded files), never an argv.
 4. **Trust**: release keys are public data of the repository (`install/release_keys.py`, empty until the release
    operator adds one); the agent way trusts the keys of its own tool installation, an update those of the installed
@@ -35,7 +35,7 @@ Never a file name (the code opens the organization's keys and a
    memory reserve a quarter of the memory (4–32 GiB), `LOGIN_AUTOMATION=off`, `VM_PREFIX=dfx-` (the owner's own Lima
    instances are never touched).
 8. **Assignment**: `--wg` (repeatable), else the default workgroup of the only (or the named) organization.
-Giving the
+   Giving the
    device to the whole organization in one step comes with KOR-41; until then the owner assigns more workgroups with
    `device assign`.
 9. **Self-removal only after a verified `remove`** of the device in every org whose log it holds (`device_removed`

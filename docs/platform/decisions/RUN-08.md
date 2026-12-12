@@ -75,7 +75,7 @@ Small decisions of the package that answers the forwarded MCP read tools on the 
     A device that cannot act for the org or is no longer assigned
     to the session's workgroup answers `unavailable`.
 12. Other workgroups: names only (`list_workgroups`, `my_access` null without access).
-Archived workgroups are left
+    Archived workgroups are left
     out.
     A task of another workgroup - also one this device serves - is `not_found`, like an unknown task (03 §1: reads
     never reveal foreign objects).

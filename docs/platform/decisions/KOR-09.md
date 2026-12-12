@@ -19,7 +19,7 @@ Corrections of AUD-02 NA-01, NA-03, NA-06, NA-11 and NB-14 and the rest of AUD-0
    collapsed, and a line wrap inside a word hid them, so the delivery took the text as submitted and refused the
    prompt ten seconds later (`delivery_failed`, exactly `ACCEPT_SECONDS` after the refusal in the LVT-01 run).
 2. **The input is emptied by reading it.**
-Before anything is written the delivery captures the pane and clears
+   Before anything is written the delivery captures the pane and clears
    (`C-e C-u` three times per round) until the input box reads empty, at most `CLEAR_ROUNDS` (20) rounds 100 ms apart.
    Text that two rounds of clearing do not change is no input (a hint the TUI may show in an empty box) and is left
    to the check of item 3.
@@ -28,13 +28,13 @@ Before anything is written the delivery captures the pane and clears
    A prompt that is refused in the end is
    emptied from the input as well (unless the hook accepted it meanwhile).
 3. **The input must show the prompt alone before `Enter`.**
-After typing or pasting, the box must hold one paste
+   After typing or pasting, the box must hold one paste
    placeholder alone (only for a pasted prompt; any `[Pasted text…]` label without a second one, as the old check
    already relied on the `[Pasted text` prefix) or the text itself, compared without white space (wrapping); nothing may stand before it and the box may not hold more characters than the text (the pane may
    render fewer, never more).
    Otherwise the attempt starts again with emptying.
 4. **A hook refusal during the delivery is not final.**
-A `prompt_refused unregistered` of the session journaled
+   A `prompt_refused unregistered` of the session journaled
    after the attempt's `Enter`, while the prompt's own registration is unused, means the submitted text was not the
    prompt: the delivery empties the input and starts again, at most `RETRIES` (3) more attempts, then refuses
    (`delivery_failed`); a prompt the hook accepted in the meantime is not typed again.
@@ -44,26 +44,26 @@ A `prompt_refused unregistered` of the session journaled
    `prompt_refused unregistered` and becomes an audit row `session.prompt_refused` at the runner, so one prompt may
    leave up to four such rows; they are correct (the text the TUI submitted was not registered).
 5. **The pane check ignores white space.**
-"The text left the input" compares the first 30 characters of the prompt
+   "The text left the input" compares the first 30 characters of the prompt
    without white space against the box without white space, so a wrap inside a word no longer looks like a
    submitted prompt.
 6. **The interrupt still marks `idle` at once.**
-Waiting in the interrupt for the TUI to put the text back would
+   Waiting in the interrupt for the TUI to put the text back would
    depend on screen texts of one Claude Code version; items 2-4 make the delivery independent of when the text comes
    back.
 7. **Tests.**
-The Linux TUI dummy now behaves like Claude Code 2.1.330 as observed (wrapped visual rows, `C-u` removes
+   The Linux TUI dummy now behaves like Claude Code 2.1.330 as observed (wrapped visual rows, `C-u` removes
    the last row, long pastes collapsed, interrupted and blocked prompts put back, the latter driven by the test's hook
    stand-in); a hermetic test with the real Claude Code 2.1.330 runs the LVT-01 sequence (long turn on a slow
    model-double step, interrupt after three seconds, prompt with a leading `?`).
 8. **Deviation from 05-runner.md section 6.2 (documentation for KOR-12).**
-Step 2 "clear input (`C-e C-u` x3)" is now
+   Step 2 "clear input (`C-e C-u` x3)" is now
    "clear until the input box reads empty" (no keys at all for an empty box); step 3 gains the check that the box
    shows the prompt alone before `Enter` and the new attempts after a hook refusal (items 2-4).
    The specification is
    unchanged in this package.
 9. **Limits of the evidence.**
-The hermetic real-Claude test has no hook server (the test's stand-in checks the
+   The hermetic real-Claude test has no hook server (the test's stand-in checks the
    transcripts), so the path "hook blocks, TUI puts the text back, delivery tries again" against the real TUI is shown
    by the experiment of item 1 and covered by the dummy; the LIVE runs are in the workspace report.
 
@@ -73,7 +73,7 @@ The hermetic real-Claude test has no hook server (the test's stand-in checks the
     only in memory (`_stopping`); a control process that died in `systemctl stop` left nothing behind, so the restarted
     process watched the session again and ended it `failed agent_exited` (decisions/KOR-02.md item 8).
 11. **The suspend is recorded in the meta file.**
-`stop(..., "suspended")` sets `"suspending": true` in the session's
+    `stop(..., "suspended")` sets `"suspending": true` in the session's
     root-only meta file before it stops the unit and removes it after the `suspended` transition, like the other
     restart states of KOR-02 (no new journal state: `03-api.md` section 11 knows no "suspending").
     The start-up hook
@@ -93,7 +93,7 @@ The hermetic real-Claude test has no hook server (the test's stand-in checks the
     A lone surrogate never got that far: the guest's own UTF-8 encoding of the pending call failed
     (the call ended with an error inside the guest); it is refused the same way now.
 13. **The guest refuses such calls before the journal.**
-`mcp_tools/_forward` checks the same rule
+    `mcp_tools/_forward` checks the same rule
     (`storable`, a test compares it with the runner's) in `forward` and `read`, the only ways a tool hands arguments
     to the runner.
     A call that breaks it raises `ToolRefused`: the session gets `params_invalid` at once and the MCP
@@ -121,12 +121,12 @@ The hermetic real-Claude test has no hook server (the test's stand-in checks the
     as before.
     The hub sees the child end and no longer waits for it.
 15. **Guards.**
-`store_lost` changes nothing when its insert finds the session recorded (a child start of the
+    `store_lost` changes nothing when its insert finds the session recorded (a child start of the
     operation executor that ended after the store was read; this also holds for main sessions), and the controller
     leaves a child alone while its task has an accepted `subagent.request` that may still start it (as for
     `requested`).
 16. **What "the parent gets a result" means after a full wipe (deviation from the package text).**
-A real wipe loses
+    A real wipe loses
     the parent as well: the service ends it (`device_shutdown`), and an ended parent gets no ping (it waits for
     nothing; its next follow-up starts a new main session).
     The ping reaches a parent that still runs on this device
@@ -159,7 +159,7 @@ A real wipe loses
     restart within 10 s), all four reports of Claude
     Code's tries fell into the cooldown: the turn ended with `API Error: 503 …` after 4.7 s, the prompt got no answer.
 19. **The gateway holds the request until the credential is there.**
-Without a credential the gateway gives its
+    Without a credential the gateway gives its
     model slot back (the wait must not block the other sessions of the VM), journals `credential_missing` and takes
     over every 0.2 s until the runner's new provisioning arrives, at most `CREDENTIAL_WAIT_SECONDS` (22 s) and only while
     the session is active; then the request goes on unchanged (with a slot again, else `529`).
@@ -176,13 +176,13 @@ Without a credential the gateway gives its
     A request whose client gives
     up during the wait is still forwarded once the credential arrives (one answer nobody reads); accepted.
 20. **Ownership.**
-`src/agent_guest/gateway.py` is not in the package's list of owned files; the orchestrator's note
+    `src/agent_guest/gateway.py` is not in the package's list of owned files; the orchestrator's note
     on A-04 asks for this correction at the root of the service, so it is changed here (the admission path and the
     new wait), with a test file of its own; `gateway_credentials.py` (KOR-10) is untouched.
     Documentation need for
     KOR-12: the specification does not describe the lost-credential path (neither the old `503` nor the hold).
 21. **Test rig.**
-`test_units_linux.py` now also runs `agent-guest-api` (the production module) as a unit (as root:
+    `test_units_linux.py` now also runs `agent-guest-api` (the production module) as a unit (as root:
     the test VM has no user `platform`; otherwise the production unit's settings); that rig installs no managed
     settings, so no hook runs there.
     Its fixture cleans up in-process without the start-up hooks and reuses the port

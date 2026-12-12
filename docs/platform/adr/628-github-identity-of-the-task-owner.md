@@ -37,11 +37,11 @@ last instruction, not on whose task it is.
    (`acting.opened`, `acting.opened_identity`, `acting.cached_version`, `acting.primary_record_id`) uses it; a personal
    record of anybody else never opens (`not_actor`).
 2. **An instruction is still needed.**
-Without an acting user nothing opens (`NO_ACTOR`, unchanged).
-A session whose
+   Without an acting user nothing opens (`NO_ACTOR`, unchanged).
+   A session whose
    owner is not known on the device acts with no identity (`identity_forbidden`, `identity.OWNER_UNKNOWN`).
 3. **Resolution** (`github.identity.resolve`): the order of ADR-078 section 3 stays; H is the owner.
-An explicit choice
+   An explicit choice
    (parameter, session, task), the commit's `author`/`committer` and a `subagent.request`'s `github_identity` that name
    another person's personal record are refused with `identity_forbidden` and the existing message
    `identity.FORBIDDEN`, as `identity.usable` refused such a record before; nothing falls through to another identity.

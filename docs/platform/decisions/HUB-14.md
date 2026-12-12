@@ -15,7 +15,7 @@
    The foreign outbox tests were adjusted (registry, the moved usage/quota item tests now
    live in `tests/platform/hub/usage/`, one patch path).
 2. **Live counters.**
-After every accepted `usage` item the hub records the `session` frame (row, newest transition) plus
+   After every accepted `usage` item the hub records the `session` frame (row, newest transition) plus
    the counters as `usage`.
    The frame contract had no place for them: additive optional property `usage` of
    `ws/sse/objects.json#/$defs/data_session` (`contracts/changes/HUB-14.md`).
@@ -26,7 +26,7 @@ After every accepted `usage` item the hub records the `session` frame (row, newe
    Coalescing per push would need a push-level hook of the
    outbox area and is left out in v1 (review finding L7, accepted risk).
 3. **Replay.**
-Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replayed` without running a
+   Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replayed` without running a
    handler; neither `usage_counter` nor `usage_daily` counts twice (tested).
 
 ## Platform spend and budget
@@ -39,12 +39,12 @@ Strict `origin_seq` order and the receipts of HUB-10 make a resent item `replaye
    an org is the sum.
    Past days stay as a small operator history.
 5. **What counts as platform work.**
-A session with `model_access = platform`; a session whose access is not reported
+   A session with `model_access = platform`; a session whose access is not reported
    yet counts when `cost_basis = provider` (only the platform's OpenRouter access reports provider cost, ADR-010), so a
    missing access report cannot hide platform spend.
    `api_key`/`subscription` sessions never count.
 6. **Edge rule.**
-The budget is available while today's spend is **below** the limit; reaching it exactly exhausts it
+   The budget is available while today's spend is **below** the limit; reaching it exactly exhausts it
    (same as the gateway's 429 from that point).
    Limit `0` allows no platform work; no limit (empty variable) = unlimited
    and `platform_budget: null`.
@@ -63,7 +63,7 @@ The budget is available while today's spend is **below** the limit; reaching it 
    Refusal = `denied`/`budget_exceeded`, audited by the operations area as
    `operation.denied` (tested end to end through `POST /v1/device/operations`).
 9. **Configuration for the hook.**
-`BudgetRequest` and the outbox `ItemContext` carry no configuration and belong to
+   `BudgetRequest` and the outbox `ItemContext` carry no configuration and belong to
    other packages.
    `agent_hub.usage.binding` keeps `PLATFORM_BUDGET_USD_PER_ORG_DAY` and `DEVICE_ONLINE_SECONDS` of the
    process: bound by the job `usage.bind_config` at job start (and hourly) and by every request of the area
@@ -123,7 +123,7 @@ The budget is available while today's spend is **below** the limit; reaching it 
     new device fills the window.
     Each window keeps the newest `fetched_at` (unchanged from HUB-10).
 13. **`GET /v1/me/quotas`**: only `owner_id = caller`, newest fetch first, then window name.
-Read-log action is
+    Read-log action is
     `read.me.quotas` (the closed list `contracts/enums/audit-actions.json` derives it from `read_resource="me.quotas"`;
     the package text's `read.quotas` is not in the list).
 

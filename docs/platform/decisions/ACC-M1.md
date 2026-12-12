@@ -13,7 +13,7 @@
    never reported as a broken chain).
    Like the API it passes while no checkpoint exists yet (first hour of a hub).
 2. **`session.vm_id` derived at the hub.**
-SCN-01/SCN-02 reported that the hub's `session.vm_id` stays empty: the
+   SCN-01/SCN-02 reported that the hub's `session.vm_id` stays empty: the
    contract carries no VM in `session_transition`, and no handler filled the column.
    A device runs one VM per
    workgroup (`05-runner.md` §3), so `vm_state` `assigning`/`running` with a workgroup sets the VM of the device's open
@@ -24,7 +24,7 @@ SCN-01/SCN-02 reported that the hub's `session.vm_id` stays empty: the
    done in the outbox handler (the area that already writes session rows through `sessions.transitions`) because it is
    one statement bound to the `vm_state` item and its rights check; a separate sessions function would add no rule.
 3. **Early heartbeat after a VM change.**
-The hub's start estimate (`03-api.md` §4.6.2: 3000 ms with `pool_ready > 0`,
+   The hub's start estimate (`03-api.md` §4.6.2: 3000 ms with `pool_ready > 0`,
    8000 ms without) read a capacity up to 15 s old, so E2E-07 (a) showed 3000 ms on the clone path.
    The runner now
    sends one extra heartbeat 250 ms (the outbox push spacing) after a VM state change; changes in between coalesce
@@ -35,12 +35,12 @@ The hub's start estimate (`03-api.md` §4.6.2: 3000 ms with `pool_ready > 0`,
    for milestone 1 by default (was 0), so a later change cannot silently drop an M1 requirement's test; ADR-027 §4
    reserves such changes to acceptance packages.
 5. **Golden caches before E2E runs.**
-The orchestrator builds a missing golden image inside the hermetic run, where
+   The orchestrator builds a missing golden image inside the hermetic run, where
    the build's package installation is refused by the egress rules (first T1 attempt: `lima_failed` at step
    `install`).
    Acceptance runs therefore call `tools/wp/golden-cache.sh` for the current agent state first.
 6. **Attack evidence knows the guest's own records.**
-ATS-01 (M0) wrote the foreign-write detector before GST-05
+   ATS-01 (M0) wrote the foreign-write detector before GST-05
    added the root-owned asciicast recording and capture index to every session directory; against the M1 golden 64
    of 69 checks failed on them.
    Root-owned files directly in a session directory (`terminal.cast`,
@@ -52,7 +52,7 @@ ATS-01 (M0) wrote the foreign-write detector before GST-05
    transient `history.jsonl.lock` (another attack session appending its history while the snapshot is taken) is
    bookkeeping like `history.jsonl` itself.
 7. **Onboarding spacing in the shared E2E fixture.**
-Every onboarding makes about eight anonymous requests and the hub
+   Every onboarding makes about eight anonymous requests and the hub
    allows 30 per minute and source address (since 2026-12-04 per source: an IPv4 address or an IPv6 /64 network,
    03-api.md §1); in T2 all browsers reach the hub from one address, and running E2E-01,
    -06, -08 and -12 back to back (first time in one run) exceeded the limit (`429` on `login/finish`, E2E-12 timed out
@@ -60,7 +60,7 @@ Every onboarding makes about eight anonymous requests and the hub
    The hub limit is the specified product behaviour, so the suite adapts: the 15 s
    spacing that SCN-01 used for PERF now applies to every onboarding (`fixtures/platform.ts`), not a longer timeout.
 8. **ADR numbers unique again.**
-Parallel M1/M2 packages took the same numbers in both repositories (030, 031, 035,
+   Parallel M1/M2 packages took the same numbers in both repositories (030, 031, 035,
    037). agent-core keeps its numbers (ADR-030, -035 and -037 are quoted in migration files, whose checksums must not
    change); the agent ADRs become ADR-039 (inbox consumers), ADR-040 (founder pinning), ADR-041 (operation pipeline)
    and ADR-042 (metric naming), with every reference updated, and both repositories carry the same ADR set 001-042

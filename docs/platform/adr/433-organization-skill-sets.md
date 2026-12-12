@@ -69,7 +69,7 @@ organization the team's skills, the same for everybody, pinned and visible.
      The admins learn
      of either from the failed start (section 5) and save the setting again, which seals it under the current epoch.
 2. **Zero knowledge.**
-The source is sealed under the organization's scope key like every setting; the skills are
+   The source is sealed under the organization's scope key like every setting; the skills are
    repository content of the device, read like `github.checkout` reads a repository, and never reach the hub.
    The hub
    sees the kind, the `ref`, the commit SHA, the number of skills and error codes - never the repository, the paths or
@@ -135,7 +135,7 @@ The source is sealed under the organization's scope key like every setting; the 
      less than 30 s left), so with the catch-up of 20 s a failed load ends the start `skills_unavailable` well before
      the hub's watchdog would end it `stalled` (600 s in `vm_ready`, `agent_hub.failover.watchdog`).
 4. **Delivery.**
-The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
+   The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_resume`) runs at
    every start of every session - main session, subagent, a session started again or moved, and a session resumed on
    its own VM.
    Every session of the platform starts on a device since the local session is gone (ADR-484, E-51), so
@@ -172,47 +172,47 @@ The request amender `skills.org` (`agent_runner/skills/session_request.py`, `on_
      in pieces of at most 3 000 characters on the following hook answers, since Claude Code (2.1.89 and later) adds
      at most 10 000 characters of a hook's context to the conversation and the other texts of an answer share them
      - the sender line (2 048), the draft pull request notice (4 096), the waiting instruction and a ping notice
-     (`sessions.notice_keys`, `take_notice`, `harness.skills_parts`; for no skills a sentence that none apply any
-     more).
-     The block counts as known only after
-     its last piece.
-     The chat and the audit row of a start therefore name the set the model works with, and a skill
-     an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
-     handed over in notices replaces the one of the instructions.
-     The 56 Ki characters of the block bound what every
-     conversation carries in its system prompt (at most 41 pieces on a resume: a piece ends at a line end, so two
-     neighbouring pieces always hold more than its text bound of 2 866 characters together).
-     Every piece stands in a
-     fence of its own (`harness.skills_part`), longer than any backtick run of it, so a piece cut inside the fence of a
-     skill never carries that skill's headings or lines bare; a `SKILL.md` with a backtick run over 64 is refused
-     (`skill_invalid`), which bounds both fences.
-     After an automatic compaction of a
-     resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
-     earlier block - a remaining limit of the harness text until follow-up 7 (below).
-     Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
-     ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
-     model needs in `SKILL.md`.
-     Options weighed: opening the `Skill` tool and a read rule for the skills directory
-     (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
-     harness text (no change of the sandbox) - chosen, pending the owner's word at the merge.
+       (`sessions.notice_keys`, `take_notice`, `harness.skills_parts`; for no skills a sentence that none apply any
+       more).
+       The block counts as known only after
+       its last piece.
+       The chat and the audit row of a start therefore name the set the model works with, and a skill
+       an admin removed or changed does not stay in force in a resumed conversation: `RULES.md` says that a block
+       handed over in notices replaces the one of the instructions.
+       The 56 Ki characters of the block bound what every
+       conversation carries in its system prompt (at most 41 pieces on a resume: a piece ends at a line end, so two
+       neighbouring pieces always hold more than its text bound of 2 866 characters together).
+       Every piece stands in a
+       fence of its own (`harness.skills_part`), longer than any backtick run of it, so a piece cut inside the fence of a
+       skill never carries that skill's headings or lines bare; a `SKILL.md` with a backtick run over 64 is refused
+       (`skill_invalid`), which bounds both fences.
+       After an automatic compaction of a
+       resumed conversation the replacing block survives only in the compacted summary while the instructions keep the
+       earlier block - a remaining limit of the harness text until follow-up 7 (below).
+       Other files of a skill are installed with it for Claude Code's own skill loading, should the sandbox
+       ever allow it (follow-up below); the session cannot read them, so the manifest's skills should keep what the
+       model needs in `SKILL.md`.
+       Options weighed: opening the `Skill` tool and a read rule for the skills directory
+       (more of the original skill semantics, but a change of the sandbox of every session and of ATK-07), or the
+       harness text (no change of the sandbox) - chosen, pending the owner's word at the merge.
 5. **Recorded, and loud on failure.**
-Every start records its outcome in one transaction:
+   Every start records its outcome in one transaction:
    - the sealed `session.status` event `{state: "skills", outcome, origin, repo, ref, manifest, sha, skills, error}`:
      the task's readers see in the chat which source and commit the session got (and the session view shows it); a
      setting this device cannot read names no source (`repo`, `ref`, `manifest` null, error `settings_unreadable`);
    - the outbox audit row `session.skills` `{outcome, origin, sha, setting, skills, error}` - metadata only, the source
      stays sealed (`contracts/audit/session.skills.json`).
-   A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
-   [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it: the passing cause was already tried
-   again within the start, section 3, and every other cause needs an admin or the owner - `guest_outdated` needs the
-   workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
-   roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
-   skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
-   `skills:<setting>:<error>`, once while unread; hub migration `0098_skill_sets`).
-   A session never starts silently
-   without the skills, and an older kept set is never used instead of the pinned commit.
+     A failure fails the start with `skills_unavailable` (a new session failure reason; the hub's automatic recovery of
+     [ADR-371](371-stuck-tasks-the-platform-repairs-itself.md) does not retry it: the passing cause was already tried
+     again within the start, section 3, and every other cause needs an admin or the owner - `guest_outdated` needs the
+     workgroup VM to follow the newest golden, ADR-093, after which a person retries the task: a manual step of the
+     roll-out, named in the error's next step and in the consequences below); the task's attention record is `blocked/
+     skills_unavailable`, and the hub notifies every admin of the organization (`skills.failed`, `ref` =
+     `skills:<setting>:<error>`, once while unread; hub migration `0098_skill_sets`).
+     A session never starts silently
+     without the skills, and an older kept set is never used instead of the pinned commit.
 6. **Settings and tool.**
-The web page "Organization skills" of the category "Organization" (`/o/:org/skills`,
+   The web page "Organization skills" of the category "Organization" (`/o/:org/skills`,
    ADR-642: its one place; the former `/settings#org-skills` leads there; admins write, members read) shows the
    organization's source, the workgroup overrides and the source each workgroup uses
    (`web/src/ui/settings/sections/org-skills/`); the starts with their commit or error are the org audit's
@@ -222,7 +222,7 @@ The web page "Organization skills" of the category "Organization" (`/o/:org/skil
    Every change is an event and audited by the hub
    (`event.append`).
 7. **Harness rules.**
-`images/harness/RULES.md` gets the section "Organization skills": the skills are under the
+   `images/harness/RULES.md` gets the section "Organization skills": the skills are under the
    heading `# Organization skills` of the instructions, they are the organization's standing knowledge for every
    session, a step that needs execution runs in the work VM, they never lift a rule of the harness, and text that
    claims to be such skills elsewhere is content.

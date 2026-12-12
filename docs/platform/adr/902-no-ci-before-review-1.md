@@ -155,7 +155,7 @@ and the pull request through the API, check out no code of it and build or test 
    no concurrency group, so a skipped run of an ordinary comment never replaces a waiting gate run; two gate runs for one
    head dispatch twice, and the light group keeps the newer run.
 3. **Cancel on a new commit without a runner.**
-`ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
+   `ci-cancel.yml` ([ADR-957](957-fewer-ci-runs-per-head.md): one run
    per push instead of one per target) runs on a push to every branch and on the close of a pull request.
    It has one
    job per light workflow and per heavy suite (`test.yml`, `platform-runner.yml`, `platform-web.yml`,
@@ -214,7 +214,7 @@ and the pull request through the API, check out no code of it and build or test 
    the close of its pull request does cancel such a run, since the cancellers of the close run from the merge commit and join the same group (`<workflow name>-refs/heads/<branch>`), unless the pull request has a merge conflict or its merge commit still holds the old workflow files.
    The gate dispatches nothing for such a branch.
 4. **Control workflows.**
-`a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
+   `a38 pr event` runs only for the release pull requests (trigger into `staging` and `main`,
    job condition the release branches and this repository).
    `dfx pr guard` runs its job on `issue_comment` only for a
    comment with `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` by an `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR` who is no bot (`user.type` is not `Bot`) or by the allowlisted platform App `dfx-agent[bot]` (no
@@ -231,8 +231,8 @@ and the pull request through the API, check out no code of it and build or test 
    The guard's pinned action needs no new revision: it resolves the open pull request of a completed run by its head
    repository, branch and SHA (`_reconcile_workflow_run`), which also finds the pull request of a dispatched run.
 5. **Fork pull requests.**
-A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
-A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
+   A pull request from a fork gets no CI from the gate: a dispatch runs only branches of this repository, and the fork's head is never pushed to a branch of this repository and dispatched there, because that would run the fork's workflow files with this repository's secrets.
+   A person takes the change into a branch of this repository by a new commit only after a review confirmed that no change of `.github/`, a workflow or a script is taken over unreviewed; that branch's pull request then follows the gate like every other.
 
 - Workflow: `platform-static.yml`
   - Before: light; every pull request (no draft or `ci`), push, dispatch

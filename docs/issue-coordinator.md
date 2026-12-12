@@ -814,70 +814,70 @@ pair.
      checkpoint eligibility from `resume_phase` + non-failed / non-done /
      non-uncertain state so a missed boolean cannot wedge another recoverable
      path; status re-publishes keep the existing checkpoint.
-   Incomplete implementer output and incomplete inner or pull-request reviews
-   reach that checkpoint only after automatic retries under `lane_retries`.
-   The default is two retries; zero disables them.
-   One budget applies per phase,
-   with `poll_seconds` doubled for each backoff.
-   A human reply starts a fresh
-   retry budget.
-   A retry consumes the saved incomplete result, so the next visit
-   starts a lane.
-   A saved complete sibling result is replayed.
-   A completed
-   implementer result that lacks summaries or its
-   reused and added list is not retried.
-   Pull-request review-pair preparation
-   failure is not retried.
-   A `no-change` result that adds no commit, on a task that already holds both
-   summaries from an earlier round (and, when `REVIEW.md` exists at the base, a
-   reused and added list), keeps them and closes its round like `done`; it
-   does not block.
-   A lane exception closes its agent row and retries under the same bound.
-   After the retries it becomes a resumable `lane-failed` blocker with fixed
-   text `Model lane interrupted in <phase>; not a code rejection.`.
-   Exception
-   text is never published.
-   Before a real lane start, `no_live_lane` checks the
-   saved process id and start time.
-   Implement, inner review, gate and
-   pull-request review lanes write stdout and stderr into the task control
-   directory while they run.
-   SIGTERM or SIGINT to `agent daemon` or to
-   `agent coordinate --follow` does not kill the process group of a lane whose
-   process record is already durable.
-   A stop before that record is written ends
-   the lane.
-   The coordinator started afterwards recognises the same process id
-   and start time, waits for the lane and records its result once.
-   It does not close that
-   row with `recovered: no live process`, does not start the lane again, and
-   does not raise the `lane-failed` blocker.
-   A lane that already finished is
-   collected from those files on the next start and recorded once.
-   `lane_timeout` is measured from the lane's original start; a lane past it is
-   killed and recorded as a timeout.
-   Cancelling an order still kills the
-   recorded lane.
-   A working row with no adoptable capture, no live process and
-   no result is closed with `recovered: no live process` and retried under the
-   same bound.
-   A record of a check lane is closed the same way, but closing it does not retry the phase: the check counts its own attempts.
-   Check and test jobs are not adopted, so a coordinator stop still kills them.
-   A finished reviewer result awaiting its transaction is replayed.
-   A legacy
-   `uncertain_lane` flag is removed on the next visit unless a lane is alive,
-   and the phase retries under the same bound.
-   Each real implementer or reviewer lane start records its process id and
-   start time in a small file in the task control directory.
-   A captured model
-   lane marks that file so a later process can adopt it.
-   A check lane
-   records none, so its working row always reads as having no live process.
-   No code sets `uncertain_lane` any more.
-   Incomplete, invalid-result, and blocked implementer outcomes stage the task
-   and task-round on copies, commit both together, and consume the checkpoint
-   only after that commit succeeds.
+     Incomplete implementer output and incomplete inner or pull-request reviews
+     reach that checkpoint only after automatic retries under `lane_retries`.
+     The default is two retries; zero disables them.
+     One budget applies per phase,
+     with `poll_seconds` doubled for each backoff.
+     A human reply starts a fresh
+     retry budget.
+     A retry consumes the saved incomplete result, so the next visit
+     starts a lane.
+     A saved complete sibling result is replayed.
+     A completed
+     implementer result that lacks summaries or its
+     reused and added list is not retried.
+     Pull-request review-pair preparation
+     failure is not retried.
+     A `no-change` result that adds no commit, on a task that already holds both
+     summaries from an earlier round (and, when `REVIEW.md` exists at the base, a
+     reused and added list), keeps them and closes its round like `done`; it
+     does not block.
+     A lane exception closes its agent row and retries under the same bound.
+     After the retries it becomes a resumable `lane-failed` blocker with fixed
+     text `Model lane interrupted in <phase>; not a code rejection.`.
+     Exception
+     text is never published.
+     Before a real lane start, `no_live_lane` checks the
+     saved process id and start time.
+     Implement, inner review, gate and
+     pull-request review lanes write stdout and stderr into the task control
+     directory while they run.
+     SIGTERM or SIGINT to `agent daemon` or to
+     `agent coordinate --follow` does not kill the process group of a lane whose
+     process record is already durable.
+     A stop before that record is written ends
+     the lane.
+     The coordinator started afterwards recognises the same process id
+     and start time, waits for the lane and records its result once.
+     It does not close that
+     row with `recovered: no live process`, does not start the lane again, and
+     does not raise the `lane-failed` blocker.
+     A lane that already finished is
+     collected from those files on the next start and recorded once.
+     `lane_timeout` is measured from the lane's original start; a lane past it is
+     killed and recorded as a timeout.
+     Cancelling an order still kills the
+     recorded lane.
+     A working row with no adoptable capture, no live process and
+     no result is closed with `recovered: no live process` and retried under the
+     same bound.
+     A record of a check lane is closed the same way, but closing it does not retry the phase: the check counts its own attempts.
+     Check and test jobs are not adopted, so a coordinator stop still kills them.
+     A finished reviewer result awaiting its transaction is replayed.
+     A legacy
+     `uncertain_lane` flag is removed on the next visit unless a lane is alive,
+     and the phase retries under the same bound.
+     Each real implementer or reviewer lane start records its process id and
+     start time in a small file in the task control directory.
+     A captured model
+     lane marks that file so a later process can adopt it.
+     A check lane
+     records none, so its working row always reads as having no live process.
+     No code sets `uncertain_lane` any more.
+     Incomplete, invalid-result, and blocked implementer outcomes stage the task
+     and task-round on copies, commit both together, and consume the checkpoint
+     only after that commit succeeds.
 5. **Draft** as soon as the first signed task commit exists (`pr.open` on the
    **target** repo), before full tests/reviews.
    Each new signed head is pushed
@@ -1356,8 +1356,8 @@ pair.
     An A38 task in `await_second_review`,
     `ci`, `readiness` or `await_ready` whose pull request is merged or closed (a
     merge closes the issue) moves to `await_merge` (an unreadable pull request state
-retries the tick instead of blocking); once its pull request exists, every tick
-of an A38 task, also while blocked or asking, first checks for a merge the same way, which verifies the human merge
+    retries the tick instead of blocking); once its pull request exists, every tick
+    of an A38 task, also while blocked or asking, first checks for a merge the same way, which verifies the human merge
     or blocks a pull request closed without one.
     Unless readiness already ran on
     that exact merged head (`readiness_head`), even when its keys were closed on an

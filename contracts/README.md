@@ -112,7 +112,7 @@ read, is repaired by a new one that names the commit (`--record <NAME> --summary
   Every schema file starts with `$schema`, `$id` (`https://agent.dfx.swiss/contracts/`
   + its path; an identifier, never fetched), `title` and `description`.
     A JSON file is a schema exactly when its top
-  level declares `$schema`; other JSON files (enums, `INDEX.json`, fixtures, vectors) are data.
+    level declares `$schema`; other JSON files (enums, `INDEX.json`, fixtures, vectors) are data.
 - References are relative (`../common.json#/$defs/uuid`, `objects.json#/$defs/task_row`, `#/$defs/x`) and always point
   at a named definition under `$defs`.
 - `additionalProperties: false` on every object with `properties`; maps keyed by IDs (no `properties`) carry a value

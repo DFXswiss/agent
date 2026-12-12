@@ -35,7 +35,7 @@ device's log copy was judged against a copy the device knew might be behind.
    (The HOT-04 refresh moved unchanged to
    `logs.refresh_acting`; the wrap step still uses it.)
 2. Entitled by the refreshed logs: handled, no audit.
-Still refused (by the user check or by any later check, e.g. the
+   Still refused (by the user check or by any later check, e.g. the
    signature): rejected as before - a final refusal remembered as `rejected`, a log-dependent one audited once per
    request and code and not remembered, so it can still pass once the logs entitle it later (an audited request is
    not refreshed for again; the reconcile runs move the copy on).

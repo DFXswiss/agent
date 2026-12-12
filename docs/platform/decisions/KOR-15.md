@@ -18,7 +18,7 @@ clone step of the session start (`05-runner.md` section 6.1, step 1, "clone ≤ 
    parallel every 20 ms), so the runner's 100 ms health interval costs nothing; `POST /v1/assign` 0.01 s. Between
    `limactl start` returning and the first health answer, however, the runner spent 0.24–0.34 s (M0: 0.05 s).
 2. **Cause: full instance listings.**
-`Lima.get(name)` ran `limactl list --json` over every instance of the device and
+   `Lima.get(name)` ran `limactl list --json` over every instance of the device and
    filtered afterwards.
    Lima inspects each listed instance: 0.17–0.20 s with 67 instances on the device, 0.03 s for
    `limactl list --json NAME`.
@@ -28,7 +28,7 @@ clone step of the session start (`05-runner.md` section 6.1, step 1, "clone ≤ 
    This explains why the step got slower than
    in M0, which ran with few instances on the device.
 3. **Way A (chosen): look up one instance by name.**
-`Lima.get` runs `limactl list --json NAME`; Lima 2.3.0 ends the
+   `Lima.get` runs `limactl list --json NAME`; Lima 2.3.0 ends the
    call for a missing name with "No instance matching NAME found." / "unmatched instances" and exit 1, which the
    existing rule maps to `LimaNotFound`, and `get` returns None as before (recorded in
    `tests/platform/runner/vm/fixtures/list-missing.txt`); an instance directory without `lima.yaml` is reported by
@@ -45,19 +45,19 @@ clone step of the session start (`05-runner.md` section 6.1, step 1, "clone ≤ 
    The full listing remains where all instances are
    wanted (`list()`: startup reconciliation, `vm list`, `pool list`, uninstall, golden maintenance).
 4. **Effect (exclusive PERF-02 on T1, 10 runs, `exclusive.json`).**
-Clone step device time 5.85–5.96 s (median
+   Clone step device time 5.85–5.96 s (median
    5.88 s, before 6.17–6.36 s); time to working 6.44–6.57 s at the hub (before 6.78–7.14 s).
    The budget of section
    6.1 holds, so the specification is unchanged (way B not needed).
 5. **Not taken.**
-`ssh.overVsock: false` for clones (Ubuntu 24.04 has systemd 255, Lima falls back to the usernet
+   `ssh.overVsock: false` for clones (Ubuntu 24.04 has systemd 255, Lima falls back to the usernet
    SSH forwarder): measured 0.5 s slower, kept at Lima's default.
    Starting the health polling in parallel with
    `limactl start`: the forwarded socket only exists when `limactl start` returns, no gain.
    Boot-time work inside the
    golden (cloud-init per instance about 1 s) belongs to the golden image, outside this package.
 6. **Many clones at once (28 in PERF-05: 10.7–12.8 s), no optimisation here.**
-The limit is the device: 28 VMs × 4
+   The limit is the device: 28 VMs × 4
    vCPU boot at once on 36 cores (CPU-bound kernel and userspace boot), on one APFS volume.
    Serial sections in the
    runner are short: the slot lock covers the capacity check and the row insert only; `limactl` runs in the default
@@ -79,7 +79,7 @@ by name instead of listing every Lima instance of the device, which the clone pa
    section 6.1, `03-api.md` section 4.6.1 and the scheduler's 8000 ms clone estimate stay as they are; no row in
    `spec-deviations.md`.
 2. **`performance/results.md`.**
-Only the PERF-02 rows of section 3.1, the sentence on the clone step below them and
+   Only the PERF-02 rows of section 3.1, the sentence on the clone step below them and
    open point 4 of section 6 are updated with the re-run; the PERF-01 rows and the other sections keep the PFM-01
    values (KOR-13 owns the rest of the document).
 3. **Many clones at once stay open as a number with its cause.** 10.7–12.8 s for 28 parallel clones (PERF-05): CPU

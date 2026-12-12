@@ -203,14 +203,14 @@ The harness implements this command; Agent does not.
    the local paths before emitting them.
    Agent redacts only local roots.
 3. Exec the argv array after `--`.
-Do not pass it through a shell.
-Forward
+   Do not pass it through a shell.
+   Forward
    stdin unchanged.
    Stream stdout and stderr as they arrive.
    The timeout kills
    this local process, so output still buffered only at the end is lost.
 4. Exit with the remote exit code.
-Finish every `--write-back` before exiting,
+   Finish every `--write-back` before exiting,
    including when the remote exit is non-zero, because the coordinator reads
    output files after a non-zero return.
    Publish each file by writing a
@@ -220,7 +220,7 @@ Finish every `--write-back` before exiting,
 5. Worktree write-back copies worktree content and skips `.git`, including a
    gitfile and hooks.
 6. Remote lifetime is tied to this local process, including SIGKILL.
-The
+   The
    timeout path kills the local process group and does not give the command a
    handler that is guaranteed to run.
    Connection loss has to reap the remote
@@ -232,7 +232,7 @@ The
    real `gh` config, and do not mirror `github-accounts.json` or `$AGENT_HOME`
    beyond the listed paths.
 8. Provide each account's login on the target.
-An account whose `config_dir`
+   An account whose `config_dir`
    is the driver's default directory leaves the driver's home variable unset,
    in local mode as well, because some driver CLIs keep that login outside the
    directory.

@@ -78,9 +78,9 @@ Small decisions of the package that completes the session platform API in the gu
 ## Contract changes (agent-core, `contracts/changes/GST-07.md`)
 12. `operation.request` gets the optional fields `local_check` (`passed`|`rejected`) and `local_error` (additive;
     05 §12 step 1 names the flag, the body had no field for it).
-12a.
-`get_whiteboard`'s input was a top-level `oneOf`.
-`tools/list` hands the dereferenced schema to Claude Code, which
+    12a.
+    `get_whiteboard`'s input was a top-level `oneOf`.
+    `tools/list` hands the dereferenced schema to Claude Code, which
     passes it to the model API as the tool's `input_schema`; the model API refuses `oneOf`/`anyOf`/`allOf` at the top
     level, so registering the tool would break every model request of a session.
     The definition is now a closed plain

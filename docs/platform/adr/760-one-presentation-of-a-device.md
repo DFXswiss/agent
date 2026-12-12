@@ -55,23 +55,23 @@ load), and the details "Memory: 32 GiB" and "Free disk" repeated what the cells 
    a disk bar; the installed memory is never a detail, it always stands beside the memory bar); whom a platform device serves; the
    workgroups; "VMs of your workgroups (n)" and "Charts"; the controls of an admin.
 3. **The drill-down.**
-"VMs of your workgroups (n)" opens the rows of the monitoring tree below the card in the same
+   "VMs of your workgroups (n)" opens the rows of the monitoring tree below the card in the same
    windowed list (ADR-086 §1): the VMs with their resources, memory inside and "Sessions (n of limit)", their sessions
    and work VMs, each with its charts.
    The former line per VM ("vm-… · Research · 3 of 16 sessions") is gone: the VM
    row says the same.
 4. **Left out on purpose.**
-The sample's CPU figure and its "used / limit" memory are not on the card: the bars carry
+   The sample's CPU figure and its "used / limit" memory are not on the card: the bars carry
    the hub's figures and verdicts, and the charts keep both series.
    "Free capacity" is gone: it is the rest of the
    memory bar.
 5. **Rights.**
-Unchanged: the page needs `org:member`, the controls (add, assign, rename, unpair, unassign) are
+   Unchanged: the page needs `org:member`, the controls (add, assign, rename, unpair, unassign) are
    rendered only for those the verified log allows (06-web.md §7.3).
    The overview stays the hub's: a shared platform
    device shows its totals only.
 6. **Kept, with the reason.**
-The platform overview `/platform/fleet` (platform admins, every device of the platform)
+   The platform overview `/platform/fleet` (platform admins, every device of the platform)
    stays as ADR-642 §6 says: another scope and audience.
 
 7. **R-7.2 stays met.**

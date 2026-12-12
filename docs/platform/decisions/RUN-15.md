@@ -62,7 +62,7 @@ Small decisions of the RUN-15 package (08-monitoring.md §1–§4, §7; 05-runne
    session at most the reconciliation interval old, 300 s by default); the 60 s cache is left for sessions without a
    capture in this process.
 8. Only active sessions are listed (≤ 64, by ID); the runner keeps the last values of an ended session itself.
-The
+   The
    guest writes no `metrics` journal records (the runner pulls `GET /v1/metrics`, 08 §2), so the runner registers no
    handler for that kind.
 
@@ -123,7 +123,7 @@ The
     The table
     is added to the schema list of `tests/platform/runner/test_store.py` like the migrations of RUN-04/05/07.
 18. `agent_runner_device_hub_connected` needs to know whether the WebSocket is open; `WsClient` had no such state.
-A
+    A
     minimal additive attribute `WsClient.connected` (set while a socket session runs) was added to `sync/ws.py`
     (RUN-02's file, merged long ago) with assertions in its existing test – the only change outside the package's own
     paths besides the contract.
@@ -132,7 +132,7 @@ A
     counters come from the guest.
     Counters live in memory (reset on restart).
 20. `agent_runner_device_model_spend_usd{window}`: RUN-12 (spend query) is not merged.
-`textfile.metrics_of(snapshot,
+    `textfile.metrics_of(snapshot,
     spend=...)` takes the value; the sampler passes none, so the metric is left out until RUN-12 wires it.
 21. A failing round is logged as `runner.metrics sample_failed error=<type>`, a failing sink as
     `textfile_failed`/`outbox_failed`, `limactl list` as `lima_list_failed code=…`; never a value.

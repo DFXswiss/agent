@@ -10,7 +10,7 @@ the Python reference `agent_hub.log` left room.
    vector context `tests/core/log/vector-suite.ts` is the twin of `agent_hub.log.vectors.Context`; all five log
    vector files are consumed (positive parts reproduced, all 135 negative vectors refused with their code).
 2. **Module mapping.**
-`batch.py` (`check_batch`) lives in `rotation.ts` next to the builder (the package lists
+   `batch.py` (`check_batch`) lives in `rotation.ts` next to the builder (the package lists
    "R + Batch-Bau" for `rotation.ts`); `required_set` lives in `state.ts` and is re-exported by `rotation.ts`, so
    `verify.ts` (self-`remove` → `pending`) and `rotation.ts` (which uses `verify.ts`) do not import each other.
 3. **Hub-side rules are ported too** (`appendEntries` with `now`/`platformAccess`, `checkBatch`, `checkEventHub`,
@@ -20,7 +20,7 @@ the Python reference `agent_hub.log` left room.
    core's `parseTime`.
    Nothing in the log core reads the clock except the builders' default `ts`.
 5. **Batch builder.**
-`buildBatch` signs the requested entries, computes R from the resulting states exactly as
+   `buildBatch` signs the requested entries, computes R from the resulting states exactly as
    `checkBatch` does (self-`remove` excluded), appends one `rotate` per element of R (sorted, after the requested
    entries), draws a fresh key for every epoch the batch creates and wraps it for every reader at the end
    (decertified platform devices excluded).
@@ -38,14 +38,14 @@ the Python reference `agent_hub.log` left room.
    the client side check runs without `now` and the UI asks `PlatformState.platformAccess` before offering platform
    devices.
 6. **`seq_conflict`.**
-The builder is a pure function of the verified log; WEB-06 re-reads the log and calls it again
+   The builder is a pure function of the verified log; WEB-06 re-reads the log and calls it again
    (max 3 attempts, 06-web.md section 7.1).
    Keys are drawn anew for every attempt.
 7. **Pending rotations** (job 4) are a separate batch (`pendingRotation`): one `rotate` per pending scope the author
    may rotate (org: admin; wg: admin or writer); a removal batch with non-empty R may not carry other `rotate`
    entries (CRY-02 decision 6).
 8. **Catch-up never trusts the hub's offer.**
-`confirmedSlots` keeps only well-formed slots of the **current** epoch
+   `confirmedSlots` keeps only well-formed slots of the **current** epoch
    of a scope of this log whose recipient is entitled now and that the user may create (W1/W2); older epochs are
    given only through an explicit grant with history (review finding: otherwise a hub could collect history keys
    for any member).
@@ -54,7 +54,7 @@ The builder is a pure function of the verified log; WEB-06 re-reads the log and 
    `missingWraps`/`missingCredWraps` are
    the reference plans.
 9. **Stored heads, rollback, fork.**
-`refreshLog({founder, head}, entries)` = L9 (`checkExtends`) + full L1-L8
+   `refreshLog({founder, head}, entries)` = L9 (`checkExtends`) + full L1-L8
    verification; `refreshPlatformLog(head, entries, root)` does the same for the platform log (06-web.md section 2.2
    stores its verified head; a hub dropping a later `device_decertify` is `log_rollback`); storage of the pinned founder and head is WEB-02's job.
    `resolveLh(log, lh, refresh)` implements L10
@@ -62,7 +62,7 @@ The builder is a pure function of the verified log; WEB-06 re-reads the log and 
    The reader's incremental path `extendLog` reports a gap as `log_chain` (`seq_conflict`
    is the hub's append code).
 10. **Platform root.**
-`verifyPlatformLog(entries, root)` takes the pinned root key as a parameter; the app passes the
+    `verifyPlatformLog(entries, root)` takes the pinned root key as a parameter; the app passes the
     compiled `import.meta.env.VITE_PLATFORM_ROOT_KEY` in from `main.tsx`, exactly like the start-up config check of
     WEB-01 (`src/core` never reads the build environment; under Vitest the `import.meta.env` rewrite also adds a branch
     the merged coverage gate counts).
@@ -73,16 +73,16 @@ The builder is a pure function of the verified log; WEB-06 re-reads the log and 
 12. **Reader E7** is applied only when the reader knows the session's device (`sessionDevice`), as in the reference.
     `openCheckedEvent` combines the reader checks with decryption under the scope key of the header's epoch.
 13. **Vector consumption test.**
-`tests/core/crypto/vectors.test.ts` (WCR-01) excluded the log files until their
+    `tests/core/crypto/vectors.test.ts` (WCR-01) excluded the log files until their
     consumer landed and asked that consumer to register; it now requires every vector file to be consumed by the
     crypto suite or the log suite (`LOG_CONSUMED`), and `tests/core/log/vectors.test.ts` counts the five log files.
 14. **Browser run.**
-The log core adds no WebCrypto primitive beyond those `e2e/core-interop.spec.ts` already proves
+    The log core adds no WebCrypto primitive beyond those `e2e/core-interop.spec.ts` already proves
     in Chromium (Ed25519, SHA-256, HPKE, AES-GCM); the log vector suite runs in Vitest only.
     The Playwright check
     stays at the 13 crypto files.
 15. **Decertification without the hub's word.**
-`decertificationBatch(log, platform, …)` builds the batch an admin
+    `decertificationBatch(log, platform, …)` builds the batch an admin
     owes after a platform device was decertified (`device_unassign` for each of its workgroups + R) from the verified
     platform log; WEB-06 may run it whenever it is non-null instead of relying only on `rotation_pending`.
     `pendingRotation` covers the log-derived pending scopes (self-`remove`) and any list the caller passes.
@@ -92,11 +92,11 @@ The log core adds no WebCrypto primitive beyond those `e2e/core-interop.spec.ts`
     The `cred` wraps go through `POST /v1/wraps` right after the batch (06-web.md section 11 job 5,
     `missingCredWraps`/`checkCredWrap`).
 17. **Self-`remove` with wraps.**
-A leaving principal is not active after its batch, so it cannot store wraps
+    A leaving principal is not active after its batch, so it cannot store wraps
     (`wrap_unauthorized`); the builder never adds wraps to a leave batch and the UI must not combine a leave with
     other entries that would need them.
 18. **Review findings not changed.**
-The crypto vector test now imports `LOG_CONSUMED` (decision 13) – a test-only
+    The crypto vector test now imports `LOG_CONSUMED` (decision 13) – a test-only
     dependency that the WCR-01 comment asked for; a discovery mechanism for two suites would add indirection without
     benefit.
     The property test does not generate platform devices (their paths are covered by the scenario and

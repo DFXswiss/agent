@@ -25,7 +25,7 @@ older hub (it waits for `model_fallback.api` in the device state).
    and `0024_dfx_key` run at start.
 3. **Web client**: comes with the hub; nothing to do.
 4. Optional, only for DFX access on own hardware: the management key (section 2).
-Without it organization devices
+   Without it organization devices
    simply have no DFX access, as before.
 
 Rollback: stop at the step that misbehaves.

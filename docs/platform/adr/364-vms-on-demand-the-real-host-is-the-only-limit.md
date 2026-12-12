@@ -56,7 +56,7 @@ Causes in the code:
    uses.
    A larger default size therefore cut the number of VMs although nothing more was used.
 2. `workvm/capacity.py` reported only the warm pool as yielding.
-Idle task and session VMs, which `RECLAIM` would stop
+   Idle task and session VMs, which `RECLAIM` would stop
    at once, counted as held; the hub saw no free slot and the runner never asked them to give way.
 3. The warning "weniger als 10 % der VM-Plätze sind frei" described the slot count, not the host.
 
@@ -312,12 +312,12 @@ of this section.
 >    Not enough room: the session gets another running VM with room, a stopped VM
 >    or a new VM (05-runner.md §3.3).
 > 2. **Subagents.**
-> A new subagent has its own empty workspace and reaches its parent only through the runner, so a
+>    A new subagent has its own empty workspace and reaches its parent only through the runner, so a
 >    parent's VM below the reserve is left like any VM (`reason=moved`; formerly `stay=subagent`).
 >    A resumed subagent
 >    has its conversation only on its VM and no checkpoint: it waits there for room (point 7).
 > 3. **Running VMs.**
-> The rule is measured at every placement, so a VM that falls below its reserve or shows pressure
+>    The rule is measured at every placement, so a VM that falls below its reserve or shows pressure
 >    while it runs takes no new session from that moment, and a resumed main session with a complete checkpoint wakes on
 >    another VM (`reason=moved`, HOT-48).
 >    A running VM cannot get more memory: Lima's `vz` fixes the RAM at the start and
@@ -326,7 +326,7 @@ of this section.
 >    New VMs keep the device's default size (`VM_MEMORY_MIB`) until step F3 sizes the
 >    workgroup VM by the task; the reserve then scales with the VM through the 25 %.
 > 4. **Swap as a safety net.**
-> Every session VM gets compressed swap in RAM (zram, a quarter of the RAM, at most
+>    Every session VM gets compressed swap in RAM (zram, a quarter of the RAM, at most
 >    4 GiB, zstd; `images/files/etc/systemd/zram-generator.conf`).
 >    Under a sudden peak the kernel then pages out
 >    instead of ending a session's process; zstd packs such memory about 3:1, so 2 GiB of swap in an 8 GiB VM cost about
@@ -346,7 +346,7 @@ of this section.
 >    health is a follow-up.
 >    Work VMs are whole machines of their task with 8-32 GiB and are left as they are.
 > 5. **Measurements, monitoring and alert.**
-> The guest reports the memory inside the VM in `GET /v1/metrics`: PSI
+>    The guest reports the memory inside the VM in `GET /v1/metrics`: PSI
 >    `some`/`full` `avg10`/`avg60`, `oom_kills` and the swap total came with the platform overview (#385,
 >    `contracts/changes/FLEET.md`), the swap in use with this addendum (`swap_used_bytes`,
 >    `contracts/changes/HOT-50-reserve.md`).
@@ -359,7 +359,7 @@ of this section.
 >    after its tasks grew, while the placement above keeps the larger reserve so that no new task takes a VM there.
 >    Whether both shall use one reserve is an open question to the owner (2026-12-03).
 > 6. **The incident of the same evening, as evidence.**
-> The VM `vm-54eeaeb1` ran on: at 21:43 local its placement
+>    The VM `vm-54eeaeb1` ran on: at 21:43 local its placement
 >    logged `session_room … fits=no available_mib=0`.
 >    At 21:40 six agents there ended at once; their tasks reported
 >    `session.error hook_handler_failed` twice and then nothing, the VM had no `agent-session-*` unit left for them (6
@@ -381,7 +381,7 @@ of this section.
 >    whose agent or unit is gone within seconds and starting it again is HOT-51 (its own pull request), not this
 >    addendum.
 > 7. **No start in a VM without its reserve (2026-12-02).**
-> At 02:45 local a session VM of 8 GiB had 0.4 GiB free
+>    At 02:45 local a session VM of 8 GiB had 0.4 GiB free
 >    and 16 session units, its two guest services held 2.1 GiB, and new subagents were still placed there
 >    (`reason=preferred … fits=unknown passed_over=none stay=subagent`, the code before this addendum).
 >    The instruction
@@ -416,18 +416,18 @@ of this section.
 >      A resume placed on a VM now holds room there
 >      (`VmEnv.held`, at most 5 minutes), and a session the guest reports while it still starts below 512 MiB counts as
 >      not started yet (`vm.room.judge`).
->    A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these.
->    A subagent
->    on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and
->    resume all go by the child's own VM.
->    What failed at 01:28: the subagent area refused a child placed off its
->    parent's VM (the request named the parent's VM, `subagent_not_requested`, ending `agent_start_failed`) - that
->    check is gone -, and the start guard set up again only stalled main sessions.
->    A new child's stalled start is now
->    set up again on another VM the same way, with its request kept until its agent started
->    (`subagents.controller.forget_started`).
->    The one exception left is a test workgroup's task VM (ADR-112), which gets
->    no room check yet.
+>      A guest that does not answer its metrics within 2 s (`fits=unknown`) counts as no room for all of these.
+>      A subagent
+>      on another VM than its parent works: placement, workspace, guest, credential, tools, instructions, pings and
+>      resume all go by the child's own VM.
+>      What failed at 01:28: the subagent area refused a child placed off its
+>      parent's VM (the request named the parent's VM, `subagent_not_requested`, ending `agent_start_failed`) - that
+>      check is gone -, and the start guard set up again only stalled main sessions.
+>      A new child's stalled start is now
+>      set up again on another VM the same way, with its request kept until its agent started
+>      (`subagents.controller.forget_started`).
+>      The one exception left is a test workgroup's task VM (ADR-112), which gets
+>      no room check yet.
 
 ## Consequences
 

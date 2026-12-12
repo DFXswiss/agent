@@ -20,34 +20,34 @@ Rules [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04),
    One key per organization shared by its devices was refused: a removed device
    could keep spending.
 2. **Two cost classes, one crossing rule.**
-`own` (own subscription, own API key) and `dfx` (operator subscription,
+   `own` (own subscription, own API key) and `dfx` (operator subscription,
    platform access, provider key).
    Inside a class the platform falls back by itself and deterministically; from `own`
    to `dfx` never silently – only with the owner's setting or a person's consent for the task.
    The existing rule "no
    silent fallback for an explicit preference" stays.
 3. **Default settings.**
-`fallback.own_to_dfx` **off** (paid access only by choice, E-11), `fallback.operator_to_platform`
+   `fallback.own_to_dfx` **off** (paid access only by choice, E-11), `fallback.operator_to_platform`
    **on** (both are DFX access and charged; waiting would only stop the work, E-02).
    Both belong to the user, are sent
    with every session of the owner in the device state, and an older hub that sends none means these defaults.
    `PUT /v1/me/settings` without `fallback` keeps the stored settings, so older clients cannot reset them; the web and
    the agent tool still send the stored values back with every other change.
 4. **Thresholds.**
-Provider check at most once per access per 60 s; a streak of 3 `429` records within 300 s without
+   Provider check at most once per access per 60 s; a streak of 3 `429` records within 300 s without
    a success marks an access whose quota is not readable, until now + 900 s; `own` credentials that cannot be used
    right now are retried after 300 s; a `402` of a provider key marks it for 120 s (two issuer polls).
    A single `429`
    marks nothing (Claude Code retries it); `weekly:<model>` windows do not count (Claude Code changes the model itself)
    - since ADR-641 §6 except for a session on a required model, for which the week of its model family counts.
 5. **Headroom 5 USD.**
-The hub divides an organization's balance (÷ the `platform` factor) over its keys, at most
+   The hub divides an organization's balance (÷ the `platform` factor) over its keys, at most
    `AGENT_HUB_DFX_KEY_HEADROOM_USD` (5) each; the issuer caps it once more with its own
    `AGENT_RUNNER_DFX_KEY_MAX_HEADROOM_USD` (5), so a compromised hub cannot raise a key beyond that; each issuer
    also bounds the room it grants all its keys per UTC day with its own `AGENT_RUNNER_DFX_KEY_MAX_USD_PER_DAY` (500)
    and the number of its keys with `AGENT_RUNNER_DFX_KEY_MAX_KEYS` (1000) (ADR-081 §7).
 6. **Booking of a provider key per organization and device, split by session cost.**
-The issuer reports the
+   The issuer reports the
    provider's cumulative spend; the hub books only the difference to the highest figure booked (idempotent across
    repeats, failovers and crashes) with the factor `platform`, split over that device's sessions by the provider cost
    they reported since the last booking (largest remainder); a share without reported session cost stays with the
@@ -55,7 +55,7 @@ The issuer reports the
    The session usage items of such sessions are not charged themselves (no double
    booking).
 7. **Visible quotas per organization, honest where unreadable.**
-`GET /v1/orgs/{org}/quotas` for every member; the
+   `GET /v1/orgs/{org}/quotas` for every member; the
    operator's subscriptions appear by the file name the operator chose, only when the organization may use them.
    "Not
    readable" is shown with the last observed limit time; nothing is estimated.
@@ -64,12 +64,12 @@ The issuer reports the
 8. **The task view shows the newest switch** from the audit row `session.model_switched` (members read the rows of the
    workgroups they may read); a separate event kind was not needed.
 9. **Agent tool (E-04).**
-`agent-platform quotas --org`, `settings set --fallback on|off --fallback-platform on|off`
+   `agent-platform quotas --org`, `settings set --fallback on|off --fallback-platform on|off`
    and `task model-consent --task` (the existing group `task`; ADR-081 §5 writes it `tasks`).
    The status entries of
    the situation view carry `wait_until`.
 10. **Guest unchanged.**
-The runner learns the release time from the usage endpoint, not from the `429` headers; the
+    The runner learns the release time from the usage endpoint, not from the `429` headers; the
     guest journal carries the status only.
 11. **Owner's decisions D11 and F2 are not yet entered as interpretations in part C of `KONZEPT.md`** (it ends at
     A18): this package follows the draft decisions – D11 (DFX access on own hardware through a limited provider key)
@@ -77,7 +77,7 @@ The runner learns the release time from the usage endpoint, not from the `429` h
     device).
     They are to be entered there as interpretations before the merge; this package does not edit `KONZEPT.md`.
 12. **Waits reach the hub as their own item.**
-`session_wait {session_id, wait_until|null, dfx_choice, at}` carries a
+    `session_wait {session_id, wait_until|null, dfx_choice, at}` carries a
     waiting start (a new main session in its start chain has no `suspended` transition yet) and every later change of
     a wait; the hub keeps the newest by `at` from the session's device only.
     A transition alone could not say that a

@@ -90,7 +90,7 @@ Browser VMs of sessions keep their screen on the runner device; with the last st
     that does not change: `idle`);
   - the viewer or the server closed it (`closed`), no client joined in time (`unpaired`), the request's 15 minutes
     ran out (`timeout`), a record did not open (`broken`), the hub was unreachable (`unreachable`).
-  The final response `{step: "done", reason}` names it.
+    The final response `{step: "done", reason}` names it.
 
 ### 4. The process waits, the platform says so, the owner's control session opens it
 - A login whose root says `vnc: true` (a client that takes screens over; sent only to a device that announced the

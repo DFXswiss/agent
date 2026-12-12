@@ -8,7 +8,7 @@
    No dead code was found, so no product
    code changed.
 2. **Shared documentation copied from `agent`.**
-`docs/platform/README.md`, `spec/00-overview.md`,
+   `docs/platform/README.md`, `spec/00-overview.md`,
    `spec/01-requirements.md` and `spec/07-testing.md` differed from the copy in `agent` (concept file and its links,
    legacy coverage threshold 86.9 from `develop`).
    `test_shared_documentation_equals_the_other_repository` fails

@@ -42,7 +42,7 @@ comment and two guard runs of the light completions.
    and the fail-closed first step drop their `pull_request` branch, and `pull_request` is no trigger any more; the tests
    pin the triggers, because an added trigger would skip the job, not fail it.
 2. **The guard follows only the runs it reads.**
-Its `workflow_run` keeps the workflows `a38 pr event`,
+   Its `workflow_run` keeps the workflows `a38 pr event`,
    `platform-pr-check` and `platform-static`, now with `branches-ignore: [main]`: `main` is the head of no release pull
    request, so a completed run of `main` starts no guard run at all.
    The job condition already skipped the push runs of
@@ -54,7 +54,7 @@ Its `workflow_run` keeps the workflows `a38 pr event`,
    `staging` of this repository as a release head's run, and a completed run of event `workflow_dispatch` (the light
    runs after Review 1), as before; a cancelled or skipped run and a failed release head's run start no guard job.
 3. **One canceller run per push.**
-`ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
+   `ci-cancel.yml` runs on a push to every branch and on the close of a pull request.
    It has no workflow-level group; its job `<target>` (`platform-static`, `platform-pr-check`, `test`,
    `platform-runner`, `platform-web`, `platform-web-e2e`) has the job-level group of its target, exactly the group the
    six canceller workflows had, with `cancel-in-progress: true`, and only calls `ci-cancel-nothing.yml`.
@@ -67,7 +67,7 @@ Its `workflow_run` keeps the workflows `a38 pr event`,
    (`<name>-none-<run id>`), so they never cancel the push runs of these branches, which are the light checks and the
    release pull requests' results; the heavy suites' jobs cancel there as well, as before.
 4. **Why not `concurrency` inside the targets.**
-A target workflow with its own `push` and `closed` triggers would
+   A target workflow with its own `push` and `closed` triggers would
    create a run with skipped jobs on every push, and a skipped job's check run carries the job's name (`static`,
    `check`, `pytest`) and counts as passed: a feature branch's push would report the required `check` as green without
    any check.

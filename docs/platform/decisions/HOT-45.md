@@ -37,7 +37,7 @@ ein bug" - every overload is a bug, and no limit may make work wait while the ho
      has.
      No alarm existed for a VM that stops answering.
 2. **The control channel keeps priority (image).**
-`sshd-vsock@.service` and Lima's guest agent run in
+   `sshd-vsock@.service` and Lima's guest agent run in
    `workvm-control.slice` (CPU/IO weight 1000, nice -5, OOM score -900); every job runs in `workvm-jobs.slice`
    (weight 10) with nice 10, best-effort I/O priority 7 and OOM score 500, and the slice is capped at vCPU − 1
    (`CPUQuota`, runtime property at the first job start).
@@ -47,9 +47,9 @@ ein bug" - every overload is a bug, and no limit may make work wait while the ho
    The job keeps the whole VM
    when nothing else runs - weights and the cap only matter under contention, so nothing waits for nothing.
 3. **Worker = vCPU − 1 (repository).**
-`PLATFORM_TEST_WORKERS` defaults to the cores − 1 (at least 1) instead of 4.
+   `PLATFORM_TEST_WORKERS` defaults to the cores − 1 (at least 1) instead of 4.
 4. **A test run never ends without a result.**
-Every poll mirrors the new output to the host (`testrun.Spool`, at most
+   Every poll mirrors the new output to the host (`testrun.Spool`, at most
    1 MiB per poll, the last `LOG_MAX_MIB` kept); the log is stored from the mirror (`Capturer.spooled`), from the VM
    only when the mirror is incomplete and from the mirror again when the VM cannot deliver.
    A poll without an answer
@@ -60,7 +60,7 @@ Every poll mirrors the new output to the host (`testrun.Spool`, at most
    over.
    No contract change: the reasons of `test.run` stay the closed set of `contracts/ops/objects.json`.
 5. **Slots follow what is installed.**
-The daemon offers the slot accounts that exist (from `wvm00` on, up to the RAM's
+   The daemon offers the slot accounts that exist (from `wvm00` on, up to the RAM's
    number) and logs `runner.workvm slots_short installed= possible=` when the installation has fewer; `workvm install`
    adds the missing accounts (as before).
    The accounts are isolation units; the admission (RAM, CPU, disk) decides how
@@ -68,7 +68,7 @@ The daemon offers the slot accounts that exist (from `wvm00` on, up to the RAM's
    The queue keeps its bound (`WORKVM_QUEUE_SECONDS`, then `timeout`, retryable) - no request stays
    pending without end.
 6. **Alarm after 2 minutes.**
-The daemon task `workvm_health` (its own task, every 30 s) asks every running work VM's
+   The daemon task `workvm_health` (its own task, every 30 s) asks every running work VM's
    job helper; test runs report their polls.
    Two minutes of silence raise the alarm once per silence: log line
    `runner.alert workvm_unresponsive`, audit `runner.alert` `{alert: "workvm_unresponsive", value: seconds}` with
@@ -77,7 +77,7 @@ The daemon task `workvm_health` (its own task, every 30 s) asks every running wo
    The teardown of a silent VM no longer asks it for its
    open runs (recorded `lost`), so a release does not wait for calls that time out.
 7. **Open, outside this change.**
-The latency of the path hub → runner → `limactl shell` measured in point 1 (13 s and
+   The latency of the path hub → runner → `limactl shell` measured in point 1 (13 s and
    more per call while the VM itself answered in 41 ms, hub reads timing out) is not explained by the VMs; the runner
    host and the hub need their own measurement (runner log `runner.workvm start_phases`, `lima_failed` with "host
    agent process has exited: signal: killed" / "did not start up in 5s").

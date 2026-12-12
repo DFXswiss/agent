@@ -49,11 +49,11 @@ sees them in plaintext ([§5 point 2](../KONZEPT.md#k-5-b2)).
    4. else no name: the interface says "Name not known yet" and that the name appears as soon as the person opens the
       organization, offers admins "Enter name", and keeps the ID behind "Show ID" (tooltip elsewhere), never as the
       main line.
-   Names from 2 and 3 are marked: in the member list with who gave them, in running text as "<name> (provisional)".
-   Only the **own** name (1) is the account's name (the proposal when joining another org, the source of point 3):
-   an admin-given name never travels into another org.
+      Names from 2 and 3 are marked: in the member list with who gave them, in running text as "<name> (provisional)".
+      Only the **own** name (1) is the account's name (the proposal when joining another org, the source of point 3):
+      an admin-given name never travels into another org.
 3. **The own name comes by itself.**
-When a member opens an org (web: any screen under `/o/:org`; agent tool:
+   When a member opens an org (web: any screen under `/o/:org`; agent tool:
    `org show`) and the org has no own `member.profile` of the member, the client writes one with the own name of
    another org of the account – after the org's profiles were pulled completely, only with the current org key, at
    most once per org and sign-in.
@@ -85,7 +85,7 @@ When a member opens an org (web: any screen under `/o/:org`; agent tool:
    (`present|written|unknown|no_key`).
    The tool reads names with the full reader check (`check_event`) like the web.
 6. **The class (E-19).**
-No message of the web catalogs carries `{id}` or "…{x}" and no file under `web/src/ui` cuts
+   No message of the web catalogs carries `{id}` or "…{x}" and no file under `web/src/ui` cuts
    an ID for display, except listed technical exceptions (`web/tests/core/names-class.test.ts`); fallbacks use
    `web/src/ui/names/names.tsx` (a sentence, the ID on request).
 

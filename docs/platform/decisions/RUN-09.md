@@ -30,7 +30,7 @@ No decision here changes an architecture rule, so there is no ADR.
 4. At most one active flow per user and kind: a newer root (header `ts`, then ID) replaces the running flow (the hub has
    already failed the older chain and hinted `reconcile`); an older root is answered `{step:"failed", code:"busy"}`.
 5. A flow is abandoned without answer when its root is missing from two consecutive desired states.
-One missing
+   One missing
    listing is tolerated because the state of a running reconcile may have been fetched before the request was created.
 6. Responses: `seq` per request, stored (migration `0006_device_request_seq.sql`, column `last_seq`) before the
    response is sent; transport errors resend the identical envelope (1 s, 2 s, 4 s), a refusal of the hub ends the

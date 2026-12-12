@@ -24,7 +24,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
      The runner waited for the end of the program (`token_wait`, 60 s) and answered `timeout`
      instead of `code_invalid`.
   3. The input field ("Paste code here if prompted") appears about 3–4 s after the URL.
-  A code typed earlier is
+     A code typed earlier is
      dropped (possible with the mailbox automation, §11.3); the program keeps waiting.
 
 ## Decision
@@ -43,7 +43,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
    Every decision of the login reads the
    screen's rows, never the raw output.
 2. **Labels in one place.**
-`agent_runner.login.setup_token` holds the program's labels ("Paste code here if
+   `agent_runner.login.setup_token` holds the program's labels ("Paste code here if
    prompted", "OAuth error", "OAuth token") and `CHECKED_VERSION`, the Claude Code version they were taken from.
    A
    test ties `CHECKED_VERSION` to `claude_code` in `images/versions.json`, so moving the pin fails until the login has
@@ -51,13 +51,13 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 3. **Wait for the input field** before typing the code (`prompt_wait`, 30 s; `timeout` when it never shows,
    `login_cli_failed` when the program ended).
 4. **Error while running.**
-After the code, "OAuth error" on the screen ends the login at once with `code_invalid`
+   After the code, "OAuth error" on the screen ends the login at once with `code_invalid`
    (the program is killed by the cleanup).
    Every "OAuth error" counts as a refused code, as before (the double and the
    contract know no finer distinction).
    Otherwise the program must end within `token_wait`.
 5. **Token from the final screen.**
-Only after the program ended (it ends by itself 500 ms after showing the token),
+   Only after the program ended (it ends by itself 500 ms after showing the token),
    so no half-drawn frame is read.
    With the marker row: the first run of non-empty rows after it, stripped and joined,
    must be a whole token.
@@ -74,14 +74,14 @@ Only after the program ended (it ends by itself 500 ms after showing the token),
    that stands alone on an otherwise correct screen cannot be told from a short token; the format check and reading
    only the final screen are the limit here.
 6. **Diagnosis without secrets.**
-A failure after the start carries the form of the screen (rows, marker found,
+   A failure after the start carries the form of the screen (rows, marker found,
    number of token-shaped runs, input field and error shown) to the runner log, never text, URL, code or token.
 7. **The login-CLI double draws like the real program** (cell-by-cell frames, positioning instead of spaces,
    spinner, raw input mode without echo, delayed input field that drops earlier input, stays open after an error,
    ends by itself after the token).
    Tests can no longer pass because the double is friendlier than the original.
 8. **Typing settles.**
-The code is typed 0.3 s after the input field shows (the program may enable its input right
+   The code is typed 0.3 s after the input field shows (the program may enable its input right
    after drawing it); an error shown before the code ends the login with `login_cli_failed`.
 
 ## Consequences

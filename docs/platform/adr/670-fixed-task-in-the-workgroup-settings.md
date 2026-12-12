@@ -32,13 +32,13 @@ Status: Accepted (2026-12-04, CI-04)
    Contract `contracts/events/objects.json#/$defs/body_settings_workgroup`,
    change record `contracts/changes/CI-04.md`.
 2. **Where it is set.**
-The agent tool: `agent-platform wg settings --wg <wg_id> --fixed-task owner/name=<task_id>`
+   The agent tool: `agent-platform wg settings --wg <wg_id> --fixed-task owner/name=<task_id>`
    (repeatable; `owner/name=` removes the entry; `src/agent_platform/wgsettings.py`).
    The web settings form has no
    field for it and keeps a stored value on every save (`web/src/core/wg-settings/settings.ts`), as for
    `unsigned_commits`.
 3. **What the runner enforces.**
-The CI area's `browser` op acts only when the request's owner is a session of
+   The CI area's `browser` op acts only when the request's owner is a session of
    `runner.session` on this device with the same task, workgroup and organization, without a parent (the task's main
    session), not ended, and the workgroup's latest verified settings name its task in `fixed_tasks`.
    Anything else is
@@ -46,7 +46,7 @@ The CI area's `browser` op acts only when the request's owner is a session of
    The browser runs for that session's own row, not for a
    stand-in built from the request.
 4. **Unchanged.**
-The other ops of the CI area, the controller's configuration and its use of the fixed task for
+   The other ops of the CI area, the controller's configuration and its use of the fixed task for
    audits stay as they are; carrying those from the same setting is a later step.
 
 ## Consequences

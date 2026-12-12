@@ -19,7 +19,7 @@ anything else, and that mirror cost grew with the size of the whole workspace, n
 2. The runner then checked that archive twice (`read_export`, then `write_push_tar` scans it again) by hashing every
    member, synchronously on its event loop, and only then compared it with the mirror manifest to find the changes.
 3. The guest waits for a work VM answer at most `GUEST_MAX` = 33 s (`agent_guest.mcp_tools._forward`).
-A mirror that
+   A mirror that
    takes longer ends the tool call with `timeout` although the work goes on; the repetition of the session started a
    second full export of the same workspace next to the first one (nothing serialised the mirrors of a session).
 

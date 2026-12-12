@@ -32,7 +32,7 @@ Status: Accepted (2026-11-24)
    Every initial prompt waits in the guest (`deferred_prompt`) and is typed or pasted into the TUI like a
    follow-up (05-runner.md §6.2).
 2. **Ready means tools at the agent.**
-The platform MCP server reports the session's first successful `tools/list` of
+   The platform MCP server reports the session's first successful `tools/list` of
    a run of the agent to the control process (op `session.tools_listed`).
    The mark is bound to the run's session
    token, so a restart, resume or retry has to list the tools again; it is kept in `guest_meta` (survives a restart
@@ -42,11 +42,11 @@ The platform MCP server reports the session's first successful `tools/list` of
    This holds for every start: new session, resume, restart.
    The signal is the agent's own request, not a wait time.
 3. **Measured as its own step.**
-The first listing of a run journals `session.tools_ready {tools, at}`; the runner logs
+   The first listing of a run journals `session.tools_ready {tools, at}`; the runner logs
    it as `start_step … step=tools_ready` (budget 2 s after `agent_starting`); `prompt_delivering` is then measured
    from the tools.
 4. **Tools that do not come are a visible state and a retry.**
-After `AGENT_GUEST_TOOLS_SECONDS` (25 s, 1-30) without a
+   After `AGENT_GUEST_TOOLS_SECONDS` (25 s, 1-30) without a
    listing the guest journals `guest.error tools_unavailable` (shown in the task as `session.error`) and starts the
    agent again (new run, new token, the prompt keeps waiting), at most twice; then the start fails
    `agent_start_failed` and the waiting prompt is refused.
@@ -54,11 +54,11 @@ After `AGENT_GUEST_TOOLS_SECONDS` (25 s, 1-30) without a
    `agent_starting`.
    A prompt is never typed into an agent without the tools.
 5. **Second safeguard in the harness.**
-`RULES.md` tells the session to wait and call a missing or "connecting"
+   `RULES.md` tells the session to wait and call a missing or "connecting"
    platform tool again and never to end a turn with an announcement; this catches a change of the vendor's behaviour
    that step 2 would not see.
 6. **Every connecting method is answered.**
-`resources/list`, `resources/templates/list`, `prompts/list` answer an
+   `resources/list`, `resources/templates/list`, `prompts/list` answer an
    empty list, `logging/setLevel` `{}`; other methods stay `-32601`, and the journaled refusal names the method when
    it is one of the protocol's (`platform.refused {code:"method_not_found", tool:null, method}`, else `other`).
 

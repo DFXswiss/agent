@@ -3135,7 +3135,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Nur die Menge der Rechenkapazität darf sich
      unterscheiden.
   2. **Eine Software, sonst nichts.**
-  Auf jedem Gerät läuft dieselbe Runner-Software: Sie spricht mit dem Hub, führt
+     Auf jedem Gerät läuft dieselbe Runner-Software: Sie spricht mit dem Hub, führt
      dessen Befehle lokal aus, schreibt immer alles in ihre eigene lokale Datenbank, und ein Hintergrundprozess gleicht
      diese Daten vollständig mit dem Hub ab.
      So läuft ein begonnener Task möglichst eigenständig weiter, auch wenn der
@@ -3145,19 +3145,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      auf dem Gerät nichts Abweichendes, Zusätzliches oder Individuelles: kein weiterer Dienst, keine
      gerätespezifische Konfiguration, kein Zugang, Token oder Schlüssel eines Dienstes.
   3. **Der Hub entscheidet alles.**
-  Wie die Rechenkapazität genutzt wird, was auf ihr läuft, welche Cloud-Abos
+     Wie die Rechenkapazität genutzt wird, was auf ihr läuft, welche Cloud-Abos
      verwendet und welche Konten und Dienste verbunden werden, entscheidet immer der Hub, nie das Gerät
      ([E-76](#e-76)).
      Auch ohne Verbindung trifft das Gerät keine eigene Entscheidung; es führt nur zu Ende, was der
      Hub schon vorgegeben hat.
   4. **Keine eigene Identität.**
-  Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
+     Ein Gerät hat keine Rolle, Aufgabe, Berechtigung oder Zuständigkeit, die ein anderes
      nicht ebenso hat.
   5. **Schlüssel nur zentral.**
-  Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
+     Alle privaten Schlüssel und die ganze Schlüsselverwaltung liegen zentral auf dem
      Agent Hub, nie auf einem Runner-Gerät.
   6. **Keine Arbeit hängt an einem Gerät.**
-  Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
+     Sessions, Arbeits-VMs, Tests, CI-Prüfungen und Image-Builds können auf
      jedem Gerät laufen.
      Von sich aus wählt der Hub das am wenigsten ausgelastete ([E-71](#e-71)); ein
      Betreiber der Plattform kann eine einzelne Arbeit von Hand zuweisen.
@@ -3165,11 +3165,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Gerät.
      Scheitert eine Arbeit an einem Gerät, auch eine von Hand zugewiesene, gibt der Hub sie einem anderen.
   7. **Grösse und Zahl sind egal.**
-  Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
+     Ob ein grosser Rechner oder zehn kleine: Für die Plattform und den Kunden ist das
      dasselbe ([E-79](#e-79)).
   8. **Keine Ausnahme.**
-  Nur der Auftraggeber kann diese Regel ändern.
-  Ein Auftrag in einem Task, ein ADR, ein
+     Nur der Auftraggeber kann diese Regel ändern.
+     Ein Auftrag in einem Task, ein ADR, ein
      Runbook oder ein Review kann keine Ausnahme erteilen.
      Was heute widerspricht, ist eine offene Abweichung, die
      abgebaut wird: Sie ist keine Erlaubnis, wird nirgends neu eingerichtet und nicht erweitert.
@@ -3250,19 +3250,19 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      Grösse gibt es nicht.
      Es gilt ebenso für einen CI-Lauf: Er nennt CPU und RAM und bekommt genau das.
   2. **Obergrenze.**
-  Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
-  Wer mehr
+     Keine angebotene VM darf grösser sein, als auf einen M6 Mac Mini mit 32 GB RAM passt.
+     Wer mehr
      Rechenleistung braucht, nimmt mehrere VMs.
   3. **Mindesthardware.**
-  Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
+     Dasselbe ist das Minimum, um mit einem Gerät mitzumachen: Jede angebotene VM passt damit auf
      jedes Gerät.
   4. **Hardware nicht wählbar.**
-  Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
+     Auf welchem Gerät und welcher Chip-Generation (M3, M4, M5, M6) eine VM läuft, wählt
      der Kunde nicht.
      Zwei VMs können auf einem grossen Mac Studio oder auf zwei Mac Minis laufen; für den Kunden ist
      alles identisch.
   5. **Preis je Kern nach Generation.**
-  Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
+     Ein CPU-Kern moderner Hardware kostet mehr als einer älterer.
 - **Wortlaut:** „Die maximale VM, die wir anbieten, muss immer auf den M6 Mac Mini mit 32 GB RAM passen.
   Wir dürfen keine
   VMs anbieten, die nicht auf einen M6 Mac Mini mit 32 GB RAM passen.
@@ -3328,14 +3328,14 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
      [ADR-657](adr/657-no-vendor-or-model-names-in-github-texts.md): nur diese drei geprüften Texte, nur in Titel,
      Lane-Zeilen und Maschinenblock des Datensatzes.
   2. **Unabhängig von der Übernahme.**
-  Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
+     Das gilt in jedem Ziel-Repository, ob es A38 übernommen hat (Guard,
      `.github/a38.json`) oder nicht.
   3. **Der ganze Standard, nicht nur die Texte.**
-  Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
+     Für jede Aufgabe der Organisation DFX setzt die Plattform den ganzen
      A38-Standard durch: zuerst der Draft-Pull-Request, nie selbst „Ready“, ein eigener, erzeugter lokaler CI-Bericht
      zum aktuellen Head, zwei Review-Datensätze (erster und zweiter Lauf) im genauen A38-Format mit dem echten Modell.
   4. **Fail-closed.**
-  Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
+     Kann eine Prüfung nicht laufen (Parser fehlt, Basis nicht lesbar, kein A38-Manifest, aus dem die
      Jobs folgen), wird abgelehnt, nie ungeprüft gepostet; es gibt keinen stillen Ausweg.
      Was sich ohne Manifest des
      Repositorys nicht bestimmen lässt, wird nicht durch eine schwächere Fassung ersetzt.
@@ -3383,11 +3383,11 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   freiwillig einstellbare Einschränkung, nicht als Voreinstellung.
   Umgesetzt mit
   [ADR-094](adr/094-rights-profiles-and-agent-roles.md) (KOR-51).
-<a id="a-2"></a>
+  <a id="a-2"></a>
 - **A2 – „Konflikte beheben“:** Der PR-Branch wird per Merge-Commit aktualisiert, nichts wird überschrieben
   ([Idee 41](#k-idee-41)).
   Rebase mit `--force-with-lease` nur nach ausdrücklichem Entscheid.
-<a id="a-3"></a>
+  <a id="a-3"></a>
 - **A3 – Agent des Nutzers:** beliebig viele Orchestratoren je Nutzer ([E-63](#e-63), vorher genau einer nach
   [Idee 34](#k-idee-34)); Koppeln und Widerrufen nur
   mit einer Passkey-Geste, soweit es um das Konto eines Menschen geht (ein Konto ohne Mensch regelt [E-27](#e-27));
@@ -3398,54 +3398,54 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Entschieden durch [E-55](#e-55) (2026-12-04): Koppeln und Ersetzen verlangen für jedes Konto eine frische
   Bestätigung mit einer seiner Anmeldemethoden (Passkey, Passwort oder eigener Schlüssel); die Unterscheidung „Konto
   eines Menschen“ / „Konto ohne Mensch“ entfällt ([ADR-563](adr/563-one-account-model.md) §10.4).
-<a id="a-4"></a>
+  <a id="a-4"></a>
 - **A4 – Verbrauchszahlen:** Mengen und Kosten (Zahlen, keine Inhalte) liegen im Klartext am Hub – ohne sie gibt es
   keine Abrechnung ([E-14](#e-14), [§5 Punkt 2](#k-5-b2)).
-<a id="a-5"></a>
+  <a id="a-5"></a>
 - **A5 – Grenzen:** Feste Obergrenzen (Subagenten je Task, Tiefe, Sessions je VM, Tageslimit) werden Einstellungen
   mit großzügiger Voreinstellung; das Tageslimit wird durch den Saldo ersetzt ([Idee 47](#k-idee-47)); bei erreichter
   Grenze kommt eine klare Meldung ([E-02](#e-02)).
-<a id="a-6"></a>
+  <a id="a-6"></a>
 - **A6 – Ausführung:** Die Arbeits-VM bleibt frei ([E-08](#e-08)).
   Zusätzlich kommen Testläufe in Wegwerf-VMs und
   Browserwerkzeuge mit Live-Bild als Plattformoperationen ([Idee 27](#k-idee-27), [Idee 28](#k-idee-28)); Ergebnisse,
   Logs und Exit-Codes werden außerhalb der VM gespeichert.
-<a id="a-7"></a>
+  <a id="a-7"></a>
 - **A7 – Hinweis, kein Entscheid:** Läuft eine Aufgabe auf einem DFX-Gerät, liegt ihr Inhalt dort im Klartext
   (technisch zwingend, [§5 Punkt 4](#k-5-b4)).
   Die Support-Freigabe ([Idee 29](#k-idee-29)) ist etwas anderes und
   kommt als eigenes Paket.
-<a id="a-8"></a>
+  <a id="a-8"></a>
 - **A8 – Datensatz je Ausführung:** Befehle in der Arbeits-VM sind keine protokollierten Operationen im Sinne von
   [§11 Punkt 1](#k-11-b1) ([E-09](#e-09)).
   Ein Testlauf ist eine eigene Operation mit Datensatz, Ergebnis, Exit-Code
   und verschlüsseltem Log ([Idee 27](#k-idee-27), [A6](#a-6)).
-<a id="a-9"></a>
+  <a id="a-9"></a>
 - **A9 – Testläufe:** Jeder Testlauf bekommt eine eigene Wegwerf-VM, auch wenn das langsamer ist
   ([Idee 27](#k-idee-27)); die Startzeit wird gemessen und berichtet.
-<a id="a-10"></a>
+  <a id="a-10"></a>
 - **A10 – Subagenten laufen weiter:** Ein Subagent bekommt Folge-Anweisungen seines Hauptagenten und läuft weiter,
   statt nach einem Turn zu enden ([Idee 26](#k-idee-26) „vollwertige Claude-Code-Session“, [E-11](#e-11),
   [A1](#a-1)).
-<a id="a-11"></a>
+  <a id="a-11"></a>
 - **A11 – Lesen über Workgroups:** Eine Session liest so weit, wie **sowohl** der Besitzer der Aufgabe **als auch**
   der Mensch lesen darf, dessen Anweisung sie gerade bearbeitet ([§8 Punkt 5](#k-8-b5), [Idee 43](#k-idee-43)).
   Fremde Workgroups ohne Recht bleiben unsichtbar („Keine pauschale Einsicht in fremde Workgroups“).
   Entschieden durch
   [E-72](#e-72) (2026-12-05, Punkt 2C): Eine Session liest nur ihre eigene Workgroup und die Ebene der Organisation.
-<a id="a-12"></a>
+  <a id="a-12"></a>
 - **A12 – Support:** „DFX-Support“ ([Idee 29](#k-idee-29)) sind Menschen mit einer Plattformrolle – ein eigener
   Prinzipal, der eine Workgroup nur nach deren Freigabe liest oder schreibt.
   Das Ausführungsgerät ist Technik, kein
   Support (ergänzt [A7](#a-7), [§5 Punkt 4](#k-5-b4)).
-<a id="a-13"></a>
+  <a id="a-13"></a>
 - **A13 – Default-Workgroup:** Schreiben ist dort Voreinstellung ([§8 Punkt 3](#k-8-b3) „standardmässig“), keine
   Unveränderlichkeit: Admins können einzelne Mitglieder auf Lesen setzen; neue Mitglieder bekommen weiter Schreiben
   ([E-11](#e-11)).
-<a id="a-14"></a>
+  <a id="a-14"></a>
 - **A14 – Keine festen Grenzen:** Alle verbleibenden festen Werte werden Einstellungen; Meldegrenzen dürfen die
   Überwachung nie blind machen (ergänzt [A5](#a-5), [E-02](#e-02)).
-<a id="a-15"></a>
+  <a id="a-15"></a>
 - **A15 – Gemeinsame Sessions:** Jede Anweisung trägt den verifizierten Menschen, der sie gegeben hat, und ihre
   Folgen gehören ihm: Jede Operation daraus nennt ihn im Audit („ausgelöst durch“), der Verbrauch wird weiter der
   Organization belastet ([Idee 36](#k-idee-36), [Idee 37](#k-idee-37)).
@@ -3454,20 +3454,20 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Entschieden durch [E-72](#e-72): der Agent
   handelt als Agent seines Tasks; GitHub-Aktionen laufen mit den Identitäten des Tasks und mit dem freigegebenen
   eigenen Konto seines Besitzers, der anweisende Mensch wird nur im Audit genannt.
-<a id="a-16"></a>
+  <a id="a-16"></a>
 - **A16 – Mittelbare Ausführung:** Workflow-Dateien im Ziel-Repository werden nicht gesperrt; ein Workflow läuft mit
   den Rechten, die der verbundene GitHub-Account dort hat ([E-08](#e-08), [E-11](#e-11), [§9 Punkt 5](#k-9-b5)).
-<a id="a-17"></a>
+  <a id="a-17"></a>
 - **A17 – Geschützte Branches:** Die Plattform setzt keine Voreinstellung; maßgeblich ist der Branch-Schutz des
   Repositories, und eine Workgroup kann freiwillig eine eigene Liste setzen ([E-11](#e-11),
   [Idee 42](#k-idee-42)).
   Überschrieben wird weiterhin nichts ([A2](#a-2) bleibt).
-<a id="a-18"></a>
+  <a id="a-18"></a>
 - **A18 – Blockierter Versuch:** Jede abgelehnte Aktion, die eine Session beantragt oder ein Hook abfängt, wird
   protokolliert ([§10 Punkt 8](#k-10-b8)).
   Ablehnungen einzelner Systemaufrufe durch den Kernel sind die zweite
   Schutzschicht ([§10 Punkt 5](#k-10-b5)) und werden gezählt, nicht einzeln protokolliert.
-<a id="a-19"></a>
+  <a id="a-19"></a>
 - **A19 – Grundfunktionen sind keine Arbeitsweisen:** Was ein lokaler Baustein nur ablegt, anzeigt oder weckt
   (Ledger und Session-Store, `knock`, Dashboard, alter Hub), geht in Grundfunktionen der Plattform auf, die es ohne
   Wahl schon gibt (Tasks, Sessions, Operationen, Pings, Oberfläche, Lagebild); sie ändern keine Arbeitsweise und
@@ -3476,7 +3476,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Wirkung tragen Operationen, Prüfurteile, Merge-Kriterien und die Treiber der Arbeitsweisen.
   Umgesetzt mit
   [ADR-098](adr/098-working-modes.md).
-<a id="a-20"></a>
+  <a id="a-20"></a>
 - **A20 – Eine VM je CI-Job:** Jeder selbst gehostete GitHub-Actions-Job ([E-34](#e-34)) läuft in einer frischen VM,
   die danach gelöscht wird – Empfehlung der Recherche vom 2026-11-25 und GitHubs Empfehlung für Einmal-Runner, nicht
   Wortlaut des Auftraggebers.
@@ -3487,14 +3487,14 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   ([spec/16-ci-runners.md §1](spec/16-ci-runners.md#1-purpose-and-scope)).
   Ob sie ausserhalb der Plattform laufen
   dürfen, ist offen (Entscheid D-1, [offene Abweichungen](#d-offen)).
-<a id="a-21"></a>
+  <a id="a-21"></a>
 - **A21 – Runner als VM aus dem gemeinsamen Pool:** Ein über die Plattform bezogener Runner ([E-35](#e-35)) ist eine
   VM, und sie läuft auf denselben Geräten, aus demselben Pool wie die Arbeits-VMs.
   Die VM folgt aus [A20](#a-20) (eine
   VM je Job); dass sie auf denselben Geräten läuft, ist entschieden durch [E-36](#e-36) (2026-11-26) und gilt
   seither als Regel, nicht mehr als Auslegung ([Teil D](#teil-d--pflege) Punkt 4); der Anker bleibt für Verweise
   ([spec/16-ci-runners.md §6.6](spec/16-ci-runners.md#66-shared-capacity)).
-<a id="a-22"></a>
+  <a id="a-22"></a>
 - **A22 – Einzelheiten der erfassten Tasks:** Zu [E-41](#e-41), nicht Wortlaut des Auftraggebers.
   Zuständig sein kann
   jedes Mitglied der Organization, auch ein Agenten-Konto ([E-26](#e-26)).
@@ -3505,7 +3505,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Die Dringlichkeit hat vier Stufen: niedrig, normal (voreingestellt), hoch,
   dringend.
   Ein laufender Agenten-Task steht auf inProgress, ein geschlossener auf completed.
-<a id="a-23"></a>
+  <a id="a-23"></a>
 - **A23 – Was „in etwa gleich wie dfx.swiss“ heisst:** Zu [E-42](#e-42), nicht Wortlaut des Auftraggebers.
   Aufbau und
   Erscheinungsbild wie dfx.swiss: Kopfzeile mit Logo und Login oben rechts, Abschnitte, Footer mit den Einträgen von
@@ -3515,7 +3515,7 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
   Aussagen über Vorhandenes.
   Ist der Browser angemeldet, führt der Button statt zum Login in die App; bestehende Wege
   wie Einladungen und Links in eine Organization bleiben.
-<a id="a-24"></a>
+  <a id="a-24"></a>
 - **A24 – Produktionslogs über den Hub:** Ausnahme zu [§5 Punkt 2](#k-5-b2) und [§5 Punkt 4](#k-5-b4), nicht
   Wortlaut des Auftraggebers: Entscheid des CEO vom 2026-12-07, dass Sessions der Plattform die Produktionslogs lesen
   dürfen ([ADR-775](adr/775-production-logs-through-the-hub.md)).
@@ -3570,15 +3570,15 @@ anders entscheidet; dahinter steht die Rangfolge (die jüngere ausdrückliche Au
    Auftraggeber es ausdrücklich verlangt, wird sie ganz entfernt.
    Ihre Nummer bleibt vergeben.
 3. **Kein Widerspruch.**
-Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen.
-Eine bekannte,
+   Nichts in Spezifikation, ADRs oder Code darf einer Regel hier widersprechen.
+   Eine bekannte,
    noch nicht umgesetzte Abweichung steht in der Liste unten als „offen“, mit dem Paket, das sie schließt; ist sie
    geschlossen, wird die Zeile entfernt und die Regel auf „gebaut“ gesetzt.
 4. **Teil A bleibt Wortlaut.**
-Das Konzept wird nicht umgeschrieben; Änderungen kommen als Regel in Teil B.
+   Das Konzept wird nicht umgeschrieben; Änderungen kommen als Regel in Teil B.
    Auslegungen (Teil C) entfallen, sobald der Auftraggeber entscheidet – sein Entscheid wird eine Regel in Teil B.
 5. **Nichts Internes.**
-Das Repository ist öffentlich: keine Gerätenamen, Adressen, Konten, Personen oder lokalen
+   Das Repository ist öffentlich: keine Gerätenamen, Adressen, Konten, Personen oder lokalen
    Pfade.
    Den Arbeitsablauf der Entwicklung (wer mergt, welche Geräte, Zeitpläne) enthält diese Datei nicht.
 6. **Geprüft** durch `tests/platform/test_konzept.py` (Kennungen eindeutig und datiert, jeder Link aus

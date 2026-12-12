@@ -24,7 +24,7 @@ Two facts shape the design:
    The keys need
    an anchor the hub cannot forge.
 2. No such anchor existed for existing accounts.
-`register/finish` proves the code only over `user_id ‖ challenge`
+   `register/finish` proves the code only over `user_id ‖ challenge`
    (ADR-043), not over the identity keys, and the hub does not keep that proof; the `genesis` of a private org is
    signed by the new identity alone.
    The only key that the hub cannot forge and that every client already verifies is
@@ -57,11 +57,11 @@ Two facts shape the design:
      hub allocating the derived ID at `register/begin` of a platform invitation, the browser sending `id_sig` with
      `register/finish`, the hub keeping it in `user_identity.id_sig/id_invite_seq`) follows separately – until then
      new accounts are certified like existing ones.
-   The hub answers `GET /v1/users/{user}/identity`, `GET /v1/users/lookup?code=` and `GET /v1/me/invitees` with
-   public keys, the platform seq, the proof and the account code; an unknown, disabled or unanchored account is the
-   same `404 identity_unproven`.
-   Clients verify every answer against the platform log they verified with the compiled
-   root key and never take keys from the hub unverified.
+     The hub answers `GET /v1/users/{user}/identity`, `GET /v1/users/lookup?code=` and `GET /v1/me/invitees` with
+     public keys, the platform seq, the proof and the account code; an unknown, disabled or unanchored account is the
+     same `404 identity_unproven`.
+     Clients verify every answer against the platform log they verified with the compiled
+     root key and never take keys from the hub unverified.
 2. **New membership-log entry `admit`** (admin only): body `subject, pub{kem,sig}, platform_seq, id_sig, by_platform_seq,
    by_id_sig, role, wgs` (proofs inside the body, `""` when unused, so the entry key set is always `{body, sig}`).
    Rule L5 against the state before the entry, platform state required: every `wgs` workgroup writable and not the
@@ -71,7 +71,7 @@ Two facts shape the design:
    Effect as `accept`
    of a user invitation with `role` and `wgs`; R is empty.
 3. **No consent, no credentials.**
-A user that entered by `admit` has not consented (`consented` false until it joins
+   A user that entered by `admit` has not consented (`consented` false until it joins
    by its own `accept`).
    The devices of such an org are no recipients of that user's credential key (W2 for `cred`,
    04-crypto.md §6.3), in hub, runner and web alike: being admitted never sends the user's GitHub token or Claude
@@ -97,14 +97,14 @@ A user that entered by `admit` has not consented (`consented` false until it joi
    invent an org for a user.
    The agent tool's trust rule accepts an own `genesis`, `accept` or `admit`.
 6. **Finding accounts without a directory.**
-By user ID (the agent, the operator), by the account code every user sees
+   By user ID (the agent, the operator), by the account code every user sees
    in its settings (`base32(SHA-256(P‖"account-code\0"‖user‖"\0"‖sig‖kem))[:12]`, `XXXX-XXXX-XXXX`; the admitting
    client recomputes it from the proven keys, so a typed code also checks the keys), and "people I invited" (accounts
    registered through the caller's own platform invitations).
    No search by name, no list of all accounts; every lookup
    is in the read log.
 7. **Introduction without breakage.**
-An unknown log type makes an old verifier refuse the whole log (`log_type`):
+   An unknown log type makes an old verifier refuse the whole log (`log_type`):
    - runners announce `log.admit` in the header `Agent-Features` of the live-channel upgrade (a header, because an
      older hub refuses unknown query parameters but ignores unknown headers); the hub replaces `device.features` on
      every connection;

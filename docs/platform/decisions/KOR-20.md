@@ -20,14 +20,14 @@ device without it fails every login with `login_cli_failed`.
    `resolve` now also refuses a path that is no regular file (a directory has the execute bit); the
    login failed for it before as well, only later at spawn, with the same code `login_cli_failed`.
 2. **One pin.**
-The expected version is `golden.load_source(GOLDEN_TEMPLATE).claude_version`, the function and file
+   The expected version is `golden.load_source(GOLDEN_TEMPLATE).claude_version`, the function and file
    (`images/versions.json`) of `image build`.
    No second place holds the number.
    The check compares with the pin, not
    with the `ready` golden in the store: the pin is what the next golden and the upgrade gate use, and the doctor
    check of the golden itself is `golden`.
 3. **Version query like the login.**
-`claude --version` runs in a new temporary directory (system temporary
+   `claude --version` runs in a new temporary directory (system temporary
    directory, 0700, removed afterwards; doctor leaves nothing in the runner home) with `relay.login_env` as the
    complete environment, stdin closed, its own process group, time limit 10 s (`DoctorOptions.login_timeout`); on
    timeout the whole group is killed.
@@ -43,17 +43,17 @@ The expected version is `golden.load_source(GOLDEN_TEMPLATE).claude_version`, th
    "Different" means not equal to `["claude","setup-token"]`; an absolute path to a real `claude`
    counts as different and is only checked for being executable.
 5. **Order.**
-`login_cli` follows `landlock` (host and image prerequisites before the hub checks); the order and
+   `login_cli` follows `landlock` (host and image prerequisites before the hub checks); the order and
    format of every other check is unchanged.
 6. **Rollout notes of the runner (same change).**
-`runner-installation.md`: the service starts at once – install
+   `runner-installation.md`: the service starts at once – install
    after enrollment or stop and disable it right after a preparatory install; the install runs from an administrator
    account with `sudo env -i … --user <runner account>` (the runner account has no sudo; `env -i` keeps the
    administrator's environment out of the plist, the given `PATH` becomes the daemon's); the virtual environment
    needs pip for the platform profile.
    `CUTOVER.md` §3.2 and S9 follow.
 7. **Legacy-untouched test after the merge into `develop`** (both repositories).
-The test compares with the merge
+   The test compares with the merge
    base of `origin/develop`.
    Before the merge every platform file was new there (`A`); since `develop` holds the
    platform, a change of a platform file shows as `M` and was refused.

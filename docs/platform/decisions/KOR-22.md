@@ -31,7 +31,7 @@ ADR-055 records the design; this file records the smaller decisions.
    registration at once (`DELETE /v1/me/registration`, `abandonRegistration`) and signs out (`withdrawRegistration`).
    `prfAtCreate` stays informational.
 2. **The withdrawal reuses the orphan job.**
-`agent_hub.auth.jobs.abandon_registration` deletes the same rows as the
+   `agent_hub.auth.jobs.abandon_registration` deletes the same rows as the
    24 h job (`USER_ROWS`) under the same "unfinished" condition (`UNFINISHED`: invitation unused, no org member, no
    platform role, no task) and resets `registered_user`; audit `invite.release` with actor `user` and the existing
    detail (no contract change of the audit detail).
@@ -39,21 +39,21 @@ ADR-055 records the design; this file records the smaller decisions.
    error code).
    The endpoint is in the auth area's router (it acts on the registration), path under `/v1/me`.
 3. **Compatibility.**
-The endpoint is additive (`contracts/changes/KOR-22.md`).
-An older hub answers `404`: the client
+   The endpoint is additive (`contracts/changes/KOR-22.md`).
+   An older hub answers `404`: the client
    still shows the message and adds that the invitation is usable again after 24 h at the latest
    (`passkeys.prf-required.later`).
    Older clients never call it.
 4. **Adding a passkey.**
-The PRF output of the confirming sign-in is checked before the browser switches to the new
+   The PRF output of the confirming sign-in is checked before the browser switches to the new
    session; without one the previous session removes the new passkey (which ends its session at the hub), the passkey
    list is reloaded and the message offers another try.
 5. **Recovery.**
-The new passkey without PRF removes itself (`DELETE /v1/passkeys/{id}` with its own session; the
+   The new passkey without PRF removes itself (`DELETE /v1/passkeys/{id}` with its own session; the
    lost passkeys still exist, so it is never the last), the browser signs out, "Try again" returns to the code step
    with the code still typed in – nothing has replaced it yet.
 6. **One message, one text place.**
-`PrfRequired` (`ui/prf-missing/PrfRequired.tsx`) for all three contexts; texts
+   `PrfRequired` (`ui/prf-missing/PrfRequired.tsx`) for all three contexts; texts
    `passkeys.prf-required.*` in `de` and `en`.
    Provider statements are limited to what has a source (report): built-in
    passkeys of Apple (iCloud Keychain, iOS 18 / macOS 15 and later) and Google (Password Manager), and Bitwarden
@@ -71,16 +71,16 @@ The new passkey without PRF removes itself (`DELETE /v1/passkeys/{id}` with its 
    "Remember this browser?" screen (`RememberBrowser`), `OnboardingRecovery`, the registration's code (`codeSlot`,
    `Registration.recoveryCode`).
 9. **Settings component.**
-`RecoveryCode` reads the status once per unlocked identity; a failed read shows no hint
+   `RecoveryCode` reads the status once per unlocked identity; a failed read shows no hint
    ("unknown"); only a code known to exist is called "current"/"old".
    The code is shown before the passkey gesture, so
    an old code stays valid until the hub accepted the new one (KOR-01 order); the button says "Done".
 10. **Existing accounts.**
-The `prf_missing` guidance at sign-in is unchanged (code, remembered browser, PRF passkey
+    The `prf_missing` guidance at sign-in is unchanged (code, remembered browser, PRF passkey
     from another device).
     Nothing in this change removes a passkey or slot of an existing account.
 11. **Tests in the repository are adapted, workspace scripts are not.**
-The unit, browser (`web/e2e`) and full-chain
+    The unit, browser (`web/e2e`) and full-chain
     (`e2e/platform`) tests follow the product.
     Helpers that open an identity in Node with the recovery code create one
     in the settings after onboarding (`createRecoveryCode`); `onboard(..., { code: false })` skips it; `withoutPrf`
@@ -90,7 +90,7 @@ The unit, browser (`web/e2e`) and full-chain
     before the join; E2E-30 checks that a PRF-less passkey is refused when added and signs in an existing passkey from
     a PRF-less authenticator.
 12. **The acceptance record is history.**
-`acceptance/FINAL.md` describes the accepted state and is not rewritten;
+    `acceptance/FINAL.md` describes the accepted state and is not rewritten;
     `spec/09-milestones.md` and `spec/10-work-packages.md` keep their historical wording.
 
 ### Test IDs (`data-testid`) of the web client

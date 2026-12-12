@@ -34,14 +34,14 @@ The owner chose B, for files and images alike.
    At most
    32 MiB per file, at most 10 files per prompt, a file has at least one byte.
 2. **The prompt names and binds them.**
-The prompt body lists each attachment as
+   The prompt body lists each attachment as
    `{object, name, type, bytes, epoch, salt, digest}`: the file name and media type exist only inside the prompt's
    ciphertext; `digest` is the SHA-256 over the SHA-256 of every sealed chunk in index order, so the author's signature
    on the prompt covers the exact ciphertext.
    No manifest and no signature of its own: whoever can read the prompt has
    everything to check and open the attachment, and the hub can neither swap, cut nor extend one.
 3. **Hub.**
-A member with `wg:write` uploads the chunks (`PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`)
+   A member with `wg:write` uploads the chunks (`PUT /v1/workgroups/{wg}/attachments/{object}/chunks/{index}`)
    and commits the object with `{chunks, size, digest}` (`POST …/commit`), which the hub checks against what it stored;
    members with `wg:read` and devices assigned to the workgroup read the chunks of a complete object.
    The hub sees the
@@ -53,14 +53,14 @@ A member with `wg:write` uploads the chunks (`PUT /v1/workgroups/{wg}/attachment
    `hub.attachment_object_removed` / `hub.attachment_chunk_removed`, [ADR-111](111-bounded-hub-storage.md) §7);
    complete objects stay with their workgroup.
 4. **Browser.**
-The composer takes files by a button, by drag and drop and by pasting an image; each is uploaded and
+   The composer takes files by a button, by drag and drop and by pasting an image; each is uploaded and
    committed when the prompt is sent, before the prompt is sealed, so a prompt never names an object the hub does not
    hold complete (a prompt still needs a text).
    The chat shows the attachments of every prompt: images (PNG, JPEG,
    GIF, WebP) as a preview opened from the decrypted bytes (a `data:` URL; the CSP stays as it is), every other file as
    a named entry that downloads the decrypted file.
 5. **Runner and session.**
-Before a prompt with attachments is typed, the runner downloads every chunk, checks count,
+   Before a prompt with attachments is typed, the runner downloads every chunk, checks count,
    size and digest against the verified prompt, decrypts with `WK` of the named epoch and imports the files into the
    session's workspace under `attachments/<event id>/<n>-<name>` (the guest's file import, which refuses links,
    protected names and paths outside the workspace; the name is reduced to `[A-Za-z0-9._-]` and numbered, so two files
@@ -74,7 +74,7 @@ Before a prompt with attachments is typed, the runner downloads every chunk, che
    An attachment that cannot be read (missing, wrong digest, not decryptable) refuses the prompt
    like an unreadable one (`prompt_unreadable`); a hub or guest that cannot be reached is retried.
 6. **Files into the window (added 2026-12-04 by ADR-544, section "Files into the window").**
-A file dragged or an image
+   A file dragged or an image
    pasted into the window of a task is stored the same way by the agent tool, but named by a `terminal.attach`
    follow-up `{session, files}` instead of a prompt: the device imports it into `attachments/window-<follow-up id>/`
    of the main session's workspace for a connection that may write, and the window types its path into the pane.

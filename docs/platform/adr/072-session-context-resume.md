@@ -72,16 +72,16 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    When the workspace exceeds the workspace limit (§6) it is left out
    (`"workspace":"omitted_too_large"`) and the transcript is still saved; the restored session and the user are told
    so (`context_reason` `workspace_omitted`, or `workspace_partial` when entries were left out).
-A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; the export
-does not refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
-own damaged lines, review amendment 13).
-The export first waits, bounded, until the conversation file is quiet - for
-an `idle` session until the turn's final answer is written, because the `Stop` hook reports `idle` before Claude
-Code writes the turn (KOR-33 E2E) - and a conversation without a complete turn (no `user` and `assistant` record)
-is never a checkpoint: the guest answers `state_conflict` and the runner refuses such an archive
-(`context_incomplete`; at a restore `context_invalid`, the reported emergency path).
-The archive is read on the host with the untrusted-archive rules of `agent_runner.github.tarsafe` (regular files and
-directories only, normalised relative paths, sizes and counts checked) before it is encrypted.
+   A JSONL line that is incomplete at export time (the agent was writing) is cut off at the last line feed; the export
+   does not refuse transcript lines otherwise (AEAD, digest and manifest secure the integrity; Claude Code tolerates its
+   own damaged lines, review amendment 13).
+   The export first waits, bounded, until the conversation file is quiet - for
+   an `idle` session until the turn's final answer is written, because the `Stop` hook reports `idle` before Claude
+   Code writes the turn (KOR-33 E2E) - and a conversation without a complete turn (no `user` and `assistant` record)
+   is never a checkpoint: the guest answers `state_conflict` and the runner refuses such an archive
+   (`context_incomplete`; at a restore `context_invalid`, the reported emergency path).
+   The archive is read on the host with the untrusted-archive rules of `agent_runner.github.tarsafe` (regular files and
+   directories only, normalised relative paths, sizes and counts checked) before it is encrypted.
 
 ### 3. Encryption (zero-knowledge, keys of the task's workgroup)
 - The archive is compressed (gzip, level 6) and split into chunks of at most **2 MiB** of compressed bytes.
@@ -153,11 +153,11 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
   upload of an earlier session never supersedes its successor's (review amendment 10).
 - `GET /v1/device/state`: a main session item names `resume_from` (the task's previous main session, **on any device**
   - the same-device condition of 03-api.md §4.6.3 is removed) and `context` `{object_id, session_id, created_at,
-  size}` = the newest complete checkpoint of the task's main sessions (`session_id` tells the runner whether it is the
-  final checkpoint of `resume_from`, §7).
-  Old runners ignore the new field (the device
-  state is read with tolerant field access) and keep their fresh-start behaviour; new runners on an old hub see no
-  `context` and fall back (§7) - forward and backward compatible.
+    size}` = the newest complete checkpoint of the task's main sessions (`session_id` tells the runner whether it is the
+    final checkpoint of `resume_from`, §7).
+    Old runners ignore the new field (the device
+    state is read with tolerant field access) and keep their fresh-start behaviour; new runners on an old hub see no
+    `context` and fall back (§7) - forward and backward compatible.
 - Browser and agent (KOR-24 parity: the same documented API without a browser): continuing is the existing
   `POST /v1/tasks/{task}/prompts`; `GET /v1/tasks/{task}/contexts` (`task:read`) lists the checkpoints' metadata;
   `GET /v1/sessions/{id}` and the session rows carry `context_restore` (`restored`, `fallback` or null) and

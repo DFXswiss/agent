@@ -19,7 +19,7 @@ Prerequisite on the device: the runner is installed ([runner-installation.md](ru
    device generates its identity (`device.json`, `keys/device.key` 0600 under `AGENT_RUNNER_HOME`), pins the hub key
    from `/v1/config` and verifies the platform log against its configured root key.
 3. Start the daemon (`agent-runner service install --profile platform`, or `agent-runner run` in the foreground).
-Until
+   Until
    certified it only polls `GET /v1/device/state` every 30 s.
 4. **Operator:** `agent-hub platform certify-pending --key-file <key> --hub https://<hub>` certifies every pending
    enrollment whose invitation signature verifies; `--device <id>` (repeatable) limits it to named devices.
@@ -36,7 +36,7 @@ Until
 1. **Org admin**, in the web UI: Devices → invite a device → copy the one-time code (the browser builds the
    invitation package; the hub sees only the derived `invite_id`).
 2. **Runner device:** `agent-runner enroll --hub https://<hub> --code <code>` (without `--platform`).
-The device opens the
+   The device opens the
    package, verifies the membership log, pins the hub key from the package and appends its `accept`.
    A failure leaves
    no partial identity.

@@ -137,7 +137,7 @@ The item is accepted only when all three checks pass:
    integer keys 1, 3, −1, −2 and −3 of a credential public key, and text keys) this order is the
    same as the CTAP2 canonical order, which sorts by major type first.
 2. **Types.**
-The decoded item and every value and map key inside it, at any depth, has the
+   The decoded item and every value and map key inside it, at any depth, has the
    Python type exactly `int`, `bytes`, `str`, `list` or `dict`, tested with `type(value) is …`.
    Everything else is refused: `bool`, `None`, `float` (also a float in its shortest form, such
    as `-7.0` written as `f9 c7 00`, which check 1 does not catch), `cbor2.CBORTag` (an unknown
@@ -149,7 +149,7 @@ The decoded item and every value and map key inside it, at any depth, has the
    that follows the credential public key when flag ED is set (R12), because extension outputs
    may be booleans; that map is not otherwise read.
 3. **Integer range.**
-Every `int` is from −2^64 to 2^64 − 1, the range of CBOR major types 0 and 1.
+   Every `int` is from −2^64 to 2^64 − 1, the range of CBOR major types 0 and 1.
    A larger integer reaches Python through the bignum tags 2 and 3, which `cbor2` turns into an
    `int` and writes again unchanged, so neither check 1 nor check 2 sees the tag.
 
@@ -277,7 +277,7 @@ verifier requires, and checks step 1 before it reads any byte:
 4. flag UV (`0x04`) set
 5. if flag BS (`0x10`) is set, flag BE (`0x08`) is set as well
 6. for a sign-in: flag AT (`0x40`) not set; if flag ED (`0x80`) is not set, exactly 37 bytes.
-The
+   The
    bytes after the first 37 are not parsed; the signature covers them.
 7. for a registration: flag AT set, and the layout of check R12 (section 5.5)
 
@@ -1371,7 +1371,7 @@ refuses at the first failure:
 4. The command signature verifies with the session public key of line 3 of the statement over the
    command text of section 8.1.
 5. When line 7 of the command text is `-`, `content` and `content_random` are `null`.
-Otherwise
+   Otherwise
    `content_random` decodes to 16 bytes, and SHA-256 hex over those bytes followed by the UTF-8
    bytes of `content` equals line 7.
 6. `target` is exactly the id of the device's own device key (section 7.4), as configured; a
@@ -2010,10 +2010,10 @@ The positive path, in one test:
 2. The test writes the `keys_entry` that `invite-list` prints, which carries `keys:invite`, and
    restarts the hub.
 3. The admin context signs in on `/passkey`; the page shows `example-admin`.
-In the page,
+   In the page,
    `crypto.subtle.exportKey("pkcs8", privateKey)` of the stored session key rejects.
 4. The admin creates an invite for `example-staff`.
-A second context with its own virtual
+   A second context with its own virtual
    authenticator opens the link and creates the passkey.
    Both pages show the same fingerprint.
 5. The test writes the `keys_entry` that `invite-list` prints and an `agent` entry
@@ -2252,7 +2252,7 @@ A change of the steps changes the file in the same pull request.
    The tables are created
    at start.
 4. The operator runs `invite-bootstrap` for the administrator.
-The administrator creates the
+   The administrator creates the
    passkey and compares the fingerprint with the output of `invite-list`.
    The pull request adds
    the `keys_entry` that `invite-list` prints, which carries `keys:invite`; the operator compares
@@ -2300,7 +2300,7 @@ website has an unrevoked passkey entry in the deployed keys file (decision 36).
    64-byte `r ‖ s`; a high `s` is accepted.
    (Section 2, 10.2)
 6. The statement has five lines: label, origin, session public key, hub value, expiry.
-It holds no
+   It holds no
    handle and no passkey id, because a discoverable-credential sign-in does not know the passkey
    before the assertion.
    (Section 6.2)
@@ -2319,13 +2319,13 @@ It holds no
    well", the stricter second is taken.
    (Section 7.1, 7.4, 8.3)
 9. Opening an invite consumes it; a cancelled or failed ceremony needs a new invite.
-(Section 5.4)
+   (Section 5.4)
 10. No attestation is verified; `fmt` and `attStmt` are ignored.
-Trust in the key comes from the
+    Trust in the key comes from the
     fingerprint comparison and the reviewed pull request.
     (Section 5.5)
 11. The invite token is in the URL fragment and only its SHA-256 is stored.
-(Section 5.1)
+    (Section 5.1)
 12. An invite needs an existing team but not membership of the handle; membership is checked by
     the loader when the keys-file pull request is deployed.
     As long as GitHub sign-in exists, a
@@ -2345,7 +2345,7 @@ Trust in the key comes from the
     required together, and also for a handle that is already a member, the stricter reading.
     (Section 5.1, 5.6, 11, 13.2, 16)
 13. Invite lifetime is 300 to 86400 seconds; at most 50 invites are open at once.
-(Section 2, 5.1)
+    (Section 2, 5.1)
 14. The user id of a new passkey is 16 random bytes per invite, never derived from the handle, so
     that no authenticator replaces an existing passkey.
     (Section 5.4)
@@ -2412,7 +2412,7 @@ Trust in the key comes from the
     change it.
     (Section 4.4, 6.3, 9)
 20. The user handle returned at sign-in is ignored.
-(Section 6.3)
+    (Section 6.3)
 21. In this build step the only command action is `noop`, the only sender is a session key, the
     only targets are the unrevoked device keys (section 7.4) of the handle stored with the session,
     never a program key, and the hub delivers nothing.
@@ -2440,7 +2440,7 @@ Trust in the key comes from the
     `tests/test_config.py` and the README's local run move to `localhost`.
     (Section 3, 15)
 25. The invite creation is kept as the stored signed request until the team record exists.
-The
+    The
     build step of the team record checks the signer's authority against the keys file as it was
     at the invite's `created` time (the version of `keys.yaml` current on the deploying branch
     then), not against the current file, and turns a stored creation request into an event
@@ -2495,7 +2495,7 @@ The
     check 2 refuses the key.
     (Section 7.3, 12)
 34. `exclude_credentials` includes revoked credentials of the handle.
-A person replacing a revoked
+    A person replacing a revoked
     passkey on the same authenticator deletes the old passkey from it first.
     (Section 4.4, 5.4)
 35. `verify_certificate` is one sequence of steps for hub and device, implemented in each

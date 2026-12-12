@@ -38,9 +38,9 @@ What the code shows (proven):
    such as the VM disk images read through the host), which macOS gives back on demand, and leaves out app memory on
    the inactive list. macOS itself counts used memory as app memory (`Anonymous pages` less `Pages purgeable`) + wired
    + compressed (Activity Monitor's "Memory Used"), and `memory_pressure`'s free percentage counts free, speculative and
-   file-backed pages as available.
+     file-backed pages as available.
 2. **One request held all**: `WorkVms._turn` is strict FIFO.
-A request that looked and did not fit held every request
+   A request that looked and did not fit held every request
    behind it (`reason=queue`) until it timed out after `WORKVM_QUEUE_SECONDS` (900 s), and its kept place
    (`_keep_place`) put it at the head again when its session asked again.
 3. **8400 MiB** is the standard size (8192 MiB, `SIZES`) plus the VM's host share of 208 MiB (`VM_HOST_MIB`): the
@@ -185,7 +185,7 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    The move itself shows on the task
    page as every move does (`task.moved`, the move note of ADR-631 section 9).
 7. **Limit: the hub sees a request only while it waits in the reported queue.**
-The rule judges the request in every
+   The rule judges the request in every
    round from 600 s until the runner's time-out at 900 s, when it leaves the queue (`timeout`, `retry_after` 961 s =
    `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`); it enters again, with its first age, only with the session's next request
    for its kept place: about 1861 s after the first when the session waits exactly the `retry_after`, and up to about

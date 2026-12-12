@@ -354,7 +354,7 @@ both skills; only the facts read and the shape of the output branch:
    `{{HEAD}}` and `{{JOB_ID}}`; `log-error` fills the same tokens except
    `{{BASE}}`, which is left literal because the job has no base ref.
 3. Read `policy.json` and require `expected_gh_user`.
-Read
+   Read
    `github-accounts.json`, bind the session's account, and require its login to
    equal `expected_gh_user` case-insensitively.
    Finalize counts only the runner
@@ -387,7 +387,7 @@ Read
      A failed call, a non-JSON answer or a
      wrong shape fails with a fixed line that never copies `gh` output.
 6. Write the rendered prompt atomically to `state/logs/<id>.prompt`.
-The
+   The
    `pr-review` section marks everything below as repository data, fences the
    diff with a fence longer than any backtick run in it, and states the output
    contract: the review is the final message, ends with exactly
@@ -449,7 +449,7 @@ The
       (this is what `finalize`'s `marker` kind reads; it carries the row's
       `ref` with an optional leading `#` removed, so `007` stays `007` while
       `#7` becomes `7`), then `worker: analysis posted`.
-    Then write the exit file.
+      Then write the exit file.
 
 Every progress line is also written to the job's standard output with the
 `worker: ` prefix.

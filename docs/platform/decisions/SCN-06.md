@@ -104,7 +104,7 @@ The scenarios live in agent-core (`e2e/platform/`, `docs/platform/decisions/SCN-
     Each tunnel now has its own connection (`ControlMaster=no`, `ControlPath=none`); after
     the change the tunnels stay open.
 15. **Review (independent subagent)**: 0 high, 6 medium.
-Fixed: golden build inside a run (item 11), a second
+    Fixed: golden build inside a run (item 11), a second
     recipient (item 4), the history re-read after the refused edit, the longer hold, whole hub `session_ping` rows and
     all guest `ping` columns compared, `kinds` required by the guest journal route, the pane log's scope stated in its
     docstring.

@@ -21,7 +21,7 @@ Architecture: ADR-065 (existing token), ADR-066 (held operations).
 3. **Registration expiry** (10 min in `received`) counts from the end of the hold; a request already older than
    15 min is rejected at once.
 4. **Existing token is checked on the device**, never in the browser (CSP).
-A missing `X-OAuth-Scopes` header means
+   A missing `X-OAuth-Scopes` header means
    a fine-grained token (`scopes: []`); a classic token without `repo`/`public_repo` is `scope_missing`; `401`
    `token_refused`; SAML enforcement `sso_required`.
    No `GITHUB_CLIENT_ID` needed for this way.

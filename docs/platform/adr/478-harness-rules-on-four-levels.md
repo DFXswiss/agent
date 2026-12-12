@@ -516,11 +516,11 @@ The draft named four open questions; the owner decided them on 2026-12-02, each 
    The admins of the organization change the org rules: on the platform that is
    the "write in the organization" of the owner's rule (04-crypto.md §4.7: admin ⇒ org write).
 2. **Instruction against rules.**
-An instruction of the current person may deviate from level 4 for that instruction
+   An instruction of the current person may deviate from level 4 for that instruction
    (as today), not from levels 2 and 3.
 3. **A level that cannot be loaded.**
-The session starts, and the level says that it was not loaded and why
+   The session starts, and the level says that it was not loaded and why
    (section 5); it does not fail closed.
 4. **Personal rules on the user's own computer.**
-`rules sync` writes only the general personal rules, because such a
+   `rules sync` writes only the general personal rules, because such a
    session belongs to no workgroup (section 7).

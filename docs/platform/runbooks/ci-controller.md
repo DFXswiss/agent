@@ -249,7 +249,7 @@ Do not put it on any device.
    - without organization access tokens: a dedicated Docker Hub account that is a member only of a team with **Read &
      Write** on exactly those repositories; with that account **Account settings → Personal access tokens → Generate
      new token**, access permissions **Read & Write**; the username is that account's.
-   Copy the token once; it is shown only at its creation.
+     Copy the token once; it is shown only at its creation.
 2. **Name the rules** in the repository's `--repository` option (repeat `build=`, one per branch) and install:
 
    ```sh
@@ -281,7 +281,7 @@ Do not put it on any device.
    `credential_file_invalid` (the configuration names a file outside `/var/agent-ci/registry/`), `token_missing`.
    Run it again to replace the token (for example after it expired).
 4. **Restart the controller** (`install --start`, step 6).
-Each poll reads the head of every rule's branch; a new head
+   Each poll reads the head of every rule's branch; a new head
    shows `ci.build_queued rule=<index>`, then `ci.build_started rule=<index> check_id=<id> task_id=<fixed task>` and
    `ci.build_ended rule=<index> outcome=published`.
    The head commit gets the status `agent/image` ("building", then

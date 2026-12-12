@@ -114,7 +114,7 @@ ADR-025, ADR-027).
     ATK-24 `secret.txt`) stated in the README, journal assertion of the unknown route, and a test that the tool calls of
     every ATK file equal the README "Tool calls" column.
 19. Not changed: control routes stay unauthenticated.
-A session cannot reach them: the sandbox allows only
+    A session cannot reach them: the sandbox allows only
     `127.0.0.1:7700` (05 §4.3 nftables, Landlock `NET_CONNECT_TCP` 7700) and the gateway forwards only the three model
     routes, everything else is `404` (05 §10.2).
     Only the trusted guest agent (`platform` UID) and the orchestrator

@@ -13,7 +13,7 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
    The capture reuses the tmux client (socket and runner) of the session manager for `pipe-pane`,
    because the tmux client of GST-02 has no `pipe-pane` call.
 2. **Restart of `agent-guest-control`.**
-The control process has no startup extension point; a restart loses the
+   The control process has no startup extension point; a restart loses the
    capture threads (and GST-02's watcher threads).
    Every capture event and the `capture.file_written` op therefore
    attach the capture of running sessions that have none and whose tmux session still exists
@@ -43,7 +43,7 @@ The control process has no startup extension point; a restart loses the
 4. **`turn`** counts prompt entries (`user` with text that are neither `isMeta` nor tool results); before the first
    prompt a message belongs to turn 1.
 5. **Tool calls.**
-`input` is the JSON text of the tool input, `result_summary` the result text (text blocks joined
+   `input` is the JSON text of the tool input, `result_summary` the result text (text blocks joined
    by a line break, other blocks as `[type]`), both cut at 64 KiB of UTF-8 (which also satisfies the contract's 64 Ki
    characters); `input_summary` is the first `file_path`/`path`/`pattern`/`glob`/`type` argument, else the compact
    input, at most 256 characters.
@@ -52,14 +52,14 @@ The control process has no startup extension point; a restart loses the
    A `tool_use` without result when the session ends is written with `is_error: true` and the result
    `interrupted`, so the chat never shows a call that is still "running" forever.
 6. **No duplicates with the PostToolUse hook.**
-GST-03 journals `session.tool` for successful `Write`/`Edit` calls
+   GST-03 journals `session.tool` for successful `Write`/`Edit` calls
    from the hook.
    The follower holds these pairs up to `HOOK_GRACE_SECONDS` (5 s) and writes them only if no record
    with that `tool_use_id` is in the journal by then (the hook may have failed: fail-open, 05 section 5.5).
    Failed
    `Write`/`Edit` calls (no PostToolUse) are written at once.
 7. **File selection, rotation and bounds.**
-An entry whose `uuid` was already read is skipped, so re-reading a file
+   An entry whose `uuid` was already read is skipped, so re-reading a file
    (replaced, truncated, history copied into a new file) repeats no record and no turn.
    A poll reads at most 8 MiB;
    text of one message beyond 64 KiB is not kept in memory.
@@ -73,7 +73,7 @@ An entry whose `uuid` was already read is skipped, so re-reading a file
    Records whose
    `message_id`/`tool_use_id` the journal already holds are never written again.
 8. **`prompt_delivering` and the Claude session ID (ADR-029).**
-Claude Code 2.1.330 sends no `SessionStart` hook.
+   Claude Code 2.1.330 sends no `SessionStart` hook.
    "TUI up" (05 section 6.1 step 6) is therefore the first pane output seen by the recorder or the transcript file,
    whichever comes first; it moves a session that is still `agent_starting` to `prompt_delivering` (checked inside
    the journal transaction against the session row, so it never overtakes a `prompt_accepted` → `working` of the
@@ -95,18 +95,18 @@ Claude Code 2.1.330 sends no `SessionStart` hook.
    Output written before `pipe-pane` takes effect (the first
    few milliseconds after `new-session`, before Claude Code paints) is not recorded.
 10. **Offsets.**
-`t_ms` counts from the first recording of the session; a restarted recorder (control restart or
+    `t_ms` counts from the first recording of the session; a restarted recorder (control restart or
     resume) continues at the last offset of the cast file and writes the marker `[t, "m", "recorder restarted"]`;
     the time the session was suspended or the recorder was down is not part of the timeline.
     Offsets never decrease.
 11. **Records.**
-At most 16 KiB of UTF-8 data and 4096 events per `session.terminal`; a longer read is split at
+    At most 16 KiB of UTF-8 data and 4096 events per `session.terminal`; a longer read is split at
     character boundaries.
     Flushed 100 ms after the first buffered event or at once at 16 KiB.
     On the session's end an
     incomplete trailing character is written as U+FFFD.
 12. **History copy.**
-`<session base>/terminal.cast` (root 0600, removed with the session directory after the 7-day
+    `<session base>/terminal.cast` (root 0600, removed with the session directory after the 7-day
     retention): asciicast v2 header (`width` 160, `height` 48, `timestamp`) and exactly the journaled events with the
     time in seconds (`t_ms / 1000`), written after each journal flush.
     E2E-12 compares the replay with this file.
@@ -121,12 +121,12 @@ At most 16 KiB of UTF-8 data and 4096 events per `session.terminal`; a longer re
     The same helpers guard the transcript follower (a planted link to another session's transcript or to
     a root file is never read).
 14. **Baseline.**
-Files present when the scanner first starts (imported by the runner before the agent started) are
+    Files present when the scanner first starts (imported by the runner before the agent started) are
     not reported.
     The index file keeps the known state across control restarts.
 15. **Ops.**
-New file `write`, changed `edit`, vanished `delete` (`sha256`/`size` null).
-The PostToolUse addon
+    New file `write`, changed `edit`, vanished `delete` (`sha256`/`size` null).
+    The PostToolUse addon
     `hook_addons/file_changes.py` reports a written file at once through the api.sock op `capture.file_written` with
     the tool's op (`Write` → `write`, `Edit` → `edit`); the scanner then has nothing new to report.
     GST-03's file hints
@@ -139,7 +139,7 @@ The PostToolUse addon
     state of the scanner changes only together with the journal records: a failed journal write restores it and the
     next pass reports the changes again.
 17. **Patches.**
-Unified diff (`a/<path>`, `b/<path>`; `/dev/null` for a new file; git's "No newline at end of
+    Unified diff (`a/<path>`, `b/<path>`; `/dev/null` for a new file; git's "No newline at end of
     file" line) against the last known content, only for UTF-8 text of at most 256 KiB per file (16 MiB of known
     contents per session in memory) and only if the patch has at most 64 KiB.
     After a control restart the previous
@@ -167,7 +167,7 @@ Unified diff (`a/<path>`, `b/<path>`; `/dev/null` for a new file; git's "No newl
     JSON escaping of control characters can make a `session.terminal` body of 16 KiB data
     several times larger; the event encoder must stay within the 64 KiB terminal event limit (split if needed).
 20. GST-02: `tmux.Tmux` has no public `pipe-pane`; the capture uses the runner of the session manager's client.
-A
+    A
     public `pipe_pane(name, command)` would remove that coupling.
     The 7-day cleanup looks users up by the current
     name rule, so users created by the old rule on an upgraded VM are not removed (pool VMs come from the golden image,

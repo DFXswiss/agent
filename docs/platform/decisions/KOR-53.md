@@ -13,7 +13,7 @@ five low findings; all worked into the ADR or answered below).
    follow-ups come for free.
    The hub stores `{scope, since, until}` as plaintext metadata (`hub.task.analysis`).
 2. **Read only through the profile, assigned in the creating transaction.**
-The built-in profile `analysis` (classes
+   The built-in profile `analysis` (classes
    `read`, `delegate`, `ask`) is the snapshot of every analysis task; reach `workgroup` for scope `wg`, `all` for scope
    `org`.
    Every write, work VM and browser needs an operation, which the hub refuses (H2b) on every runner – so "read
@@ -34,7 +34,7 @@ The built-in profile `analysis` (classes
    profile named `analysis` from before this package would give the brief to an ordinary task's main session – a
    text, no right; new own profiles cannot take the name (it is a built-in).
 6. **Four tools, one workgroup per call, for every session.**
-E-11: what a person may read, the person's AI may read;
+   E-11: what a person may read, the person's AI may read;
    so the tools are not analysis-only.
    One workgroup per call keeps ADR-089's intersection exact; the organization
    level (audit rows without a workgroup, organization billing) is not readable by sessions.
@@ -44,8 +44,8 @@ E-11: what a person may read, the person's AI may read;
 8. **A hub cannot hand free text to the model through the audit** (review finding): the runner keeps only flat tokens of
    an audit row's detail and drops untokenised `target_id`s.
 9. **Privacy of the report.**
-The technical boundary is what the session may read (owner ∩ instructing human).
-The
+   The technical boundary is what the session may read (owner ∩ instructing human).
+   The
    report is written into the task's workgroup like anything a person copies (ADR-089 §5); the brief keeps other
    workgroups to names and totals, and the dialog says before the start (and before adopting to the organization)
    who will be able to read it.
@@ -65,14 +65,14 @@ The
 11. **Prompt and title are fixed per language** (`contracts/tasks/analysis.json`, de/en), the same in web and agent
     tool; the report follows the prompt's language.
 12. **Indexes without `CONCURRENTLY`.**
-Migrations run in a transaction; appends to `hub.audit`, `hub.operation` and
+    Migrations run in a transaction; appends to `hub.audit`, `hub.operation` and
     `hub.session` wait while the three indexes are built (seconds at the current volume, during the planned hub
     update).
 13. **Error codes.**
-The widening of an analysis profile is `403 forbidden` (a right the person does not have on this
+    The widening of an analysis profile is `403 forbidden` (a right the person does not have on this
     task) with `detail.reason` `analysis`, not a new code; the error detail's `reason` list gained `analysis`.
 14. **Review of the code (fresh context).**
-Worked in: figures only outside the own workgroup for the `analysis` role
+    Worked in: figures only outside the own workgroup for the `analysis` role
     (the package's biggest risk, now technical, not only the brief); the analysis name kept when an analysis task is
     narrowed or starts a child with its own profile; tighter audit tokens; unknown error codes kept as null and
     `truncated` on every cut; reads without `since` limited to 92 days; usage by task aggregates only the page's

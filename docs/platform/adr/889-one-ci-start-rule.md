@@ -28,7 +28,7 @@ The owner, 2026-12-10, binding for the repositories of the organization, without
    signal, the guard, the pull request lifecycle, the release steps) are exempt: they build and test nothing (section 1,
    "Control workflows are exempt from rule 1").
 2. The label `ci` (draft or not) starts only the light checks.
-No label ever starts a heavy suite.
+   No label ever starts a heavy suite.
 3. A pull request that is not a draft (the release pull requests of the bots included) starts only light checks
    automatically.
    Ready for review never starts a heavy suite.
@@ -230,7 +230,7 @@ repository: if they name `web` (platform-web) or any job of a heavy suite as req
    This repository: `static` light; `platform`, `legacy` and `web` heavy (`web` runs
    what `platform-web.yml` runs, 4 to 7 minutes).
 2. **Drafts.**
-A pull request that is a draft without the label `ci` is not even attributed: no audit row, no status,
+   A pull request that is a draft without the label `ci` is not even attributed: no audit row, no status,
    no archive, no VM (`controller.light_allowed`).
 3. **Light checks** of a head start while its pull request is not a draft or carries the label `ci`, also on a release
    rule's head.
@@ -247,7 +247,7 @@ A pull request that is a draft without the label `ci` is not even attributed: no
    from it.
 4. **Heavy checks never start by themselves**: no Review 1 comment, release rule, label or ready for review starts one.
 5. **The manual platform command.**
-A comment on the pull request with a line
+   A comment on the pull request with a line
 
    ```text
    /agent-ci run <40-hex head sha> [<check> ...]
@@ -307,7 +307,7 @@ A comment on the pull request with a line
    The comment needs neither, uses
    the reads the controller already does, and leaves the record of who ordered what on the pull request.
 6. **Review 1 hold** (ADR-655): it stays for heavy checks only.
-A heavy check started by the command waits for the
+   A heavy check started by the command waits for the
    defect-free Review 1 comment of its head, as the full suite always did ("Full suite after Review 1" of
    `docs/a38.md`); the head of a release rule's pull request is not held.
    Light checks are not held: the owner's rule

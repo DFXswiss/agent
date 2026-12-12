@@ -13,11 +13,11 @@ view read every link of a workgroup to filter out the links of each task.
   - `outcome`: `merged` or `closed` as the device that registered the link reported it (`POST /v1/device/pr-outcomes`);
     null while the pull request is open or nothing was reported, and for a person's link (no device reports it);
   - `outcome_at`: GitHub's time of the outcome; null exactly when `outcome` is null.
-  The same two fields are in every other form of a link: `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`,
-  `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, the `link` of `POST /v1/workgroups/{wg}/pr-links` and of
-  `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`.
-  A device's link has both null or both set (`merged`/`closed` with a time); a person's link has both null (no device
-  reports its outcome).
+    The same two fields are in every other form of a link: `GET /v1/workgroups/{wg}/pr-links/{epoch}/{tag}`,
+    `GET /v1/device/pr-links/{wg}/{epoch}/{tag}`, the `link` of `POST /v1/workgroups/{wg}/pr-links` and of
+    `GET /v1/workgroups/{wg}/pr-involvement/{epoch}/{tag}`.
+    A device's link has both null or both set (`merged`/`closed` with a time); a person's link has both null (no device
+    reports its outcome).
 - `task_row` adds the required `pr_links` (the number of the task's links) and `pr_open` (the number of those without
   an outcome), integers of at least 0, in every task row: the task read and lists, the main agents, the attention rows
   and the `task` frame.

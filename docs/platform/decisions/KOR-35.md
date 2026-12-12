@@ -152,7 +152,7 @@ Each stage is a separate signed commit per repository.
    bounds the sealed event.
    Typing echoes still appear after 100 ms.
 2. **Hook summaries at the journal's insert.**
-Every producer (`hooks.py`, `control_routes/hooks.py`, `prompts.py`)
+   Every producer (`hooks.py`, `control_routes/hooks.py`, `prompts.py`)
    writes through `Journal.insert` in the control process, so the counting lives there (`hook_summary.py`) and no
    producer changes.
    Counted: `PreToolUse` `allow` and `PostToolUse` `none` without a `reason` (faults and unreadable
@@ -166,13 +166,13 @@ Every producer (`hooks.py`, `control_routes/hooks.py`, `prompts.py`)
    (restored on a rollback); a restart of the control process loses at most 10 s of counts, never a deny.
    `HookLimits(summary_seconds=0)` turns it off (the hook protocol suites use that).
 3. **Contract shape.**
-`body_session_hook` stays the single call (an existing contract test reads its `event` enum);
+   `body_session_hook` stays the single call (an existing contract test reads its `event` enum);
    the new `body_session_hook_record` is `oneOf` call / summary and is what the journal envelope, the journal file
    schema and the event body refer to.
    A refused hook body now names the root (`""`) besides the closest option's
    pointers.
 4. **Usage merge in the store.**
-The merged item lives in `runner.usage_pending` (migration 0029), written in the
+   The merged item lives in `runner.usage_pending` (migration 0029), written in the
    journal page's transaction, so the guest's acknowledgement never covers a delta that only memory holds.
    The
    newest values of the non-counter fields are what the hub keeps when it applies items one by one, so its totals
@@ -182,12 +182,12 @@ The merged item lives in `runner.usage_pending` (migration 0029), written in the
    The window is a module setting (`model.merge.WINDOW_S`), not an environment variable (no new runner
    configuration name).
 5. **Clipping instead of skipping.**
-`sessions/clip.py` cuts the largest text field of a `session.tool` or
+   `sessions/clip.py` cuts the largest text field of a `session.tool` or
    `session.output` record to the longest prefix that fits 256 KiB − 16 bytes of body JSON, with the marker
    `[clipped: n more characters]`; a field that cannot make the body fit becomes its marker when that is shorter.
    An output gets `truncated: true`.
 6. **Bounds test.**
-`tests/platform/test_event_bounds.py` discovers the guest journal kinds, the device-authored event
+   `tests/platform/test_event_bounds.py` discovers the guest journal kinds, the device-authored event
    kinds and the outbox item kinds and requires an entry for each (`agent_guest.limits.KIND_BOUNDS` for the guest).
 
 ## 6. Web views: the shared windowed list (stage b)
@@ -201,11 +201,11 @@ The merged item lives in `runner.usage_pending` (migration 0029), written in the
    A move that drops rows at the newest end makes the window anchored; "Jump to
    the newest" follows again with the start size.
 2. **One state model for both orders.**
-`core/lists/window.ts` computes in oriented indices (0 = oldest) and mirrors
+   `core/lists/window.ts` computes in oriented indices (0 = oldest) and mirrors
    for newest-first lists, so chat (newest at the end) and tables (newest at the start) share every rule and test.
    A missing anchor falls back to the nearer end by its last known index; an emptied list starts following again.
 3. **Scroll position by snapshot.**
-The reading position is kept by a class component's `getSnapshotBeforeUpdate`
+   The reading position is kept by a class component's `getSnapshotBeforeUpdate`
    (screen position of the first row that stays, before the DOM changes) and a `scrollBy` of the difference after it,
    on the nearest scrollable ancestor or the page – exact without `overflow-anchor` (iOS Safari).
    Changed 2026-12-12
@@ -213,18 +213,18 @@ The reading position is kept by a class component's `getSnapshotBeforeUpdate`
    ancestor or of the window), else the first one that stays, and a snapshot is taken whenever the rows change other
    than at the end: rows can come in below a row above the view (older lines of a session load below its header).
 4. **Heavy content stays once shown.**
-Content built near the viewport (one screen margin, one shared
+   Content built near the viewport (one screen margin, one shared
    `IntersectionObserver`) is not removed again while its row is rendered: removing it above the viewport would move
    the page in browsers without scroll anchoring, and the window already bounds the rows.
 5. **Download instead of copy.**
-"Download the full text" uses a `blob:` URL on a download link; the CSP (03-api.md §1)
+   "Download the full text" uses a `blob:` URL on a download link; the CSP (03-api.md §1)
    governs fetches and embedded content, not downloads, so no CSP change is needed (checked by the CSP-violation
    listener of the E2E suite).
 6. **"Load more" focus.**
-A loaded page is shown when it arrives; the focus goes to the first newly shown row, or –
+   A loaded page is shown when it arrives; the focus goes to the first newly shown row, or –
    when the window was not full and the page fits into it already – to the first row of the page.
 7. **Source test.**
-`tests/scripts/list-markup.test.ts` flags `<li>`/`<tr>` made in a `.map(` callback and a `.map(`
+   `tests/scripts/list-markup.test.ts` flags `<li>`/`<tr>` made in a `.map(` callback and a `.map(`
    inside `<ul>`/`<ol>`/`<tbody>` under `src/ui` outside `src/ui/lists`; fixed small lists are allowed per file with
    their number of places and a reason (navigation, toasts ≤ 3, countdown steps, quota windows, ≤ 10 subagents, the
    chart table bounded by its range's buckets, chips of one row, ≤ 100 transitions of an operation).
@@ -234,21 +234,21 @@ A loaded page is shown when it arrives; the focus goes to the first newly shown 
    The chat and the session chat use `openChat`/`loadEarlierChat` (newest page first,
    "Load more" for older pages); audit and monitoring read titles through `titles()` once per list.
 9. **Paged org lists and whiteboards.**
-Whiteboard rows and histories, org and platform invitations and the org's
+   Whiteboard rows and histories, org and platform invitations and the org's
    devices are read page by page with the hub's `before`/`limit` (`next_before`) and "Load more"; an old hub that
    refuses the parameters is asked again without them (as `core/net/pages.ts`).
    The rules for the board's listed
    entries and for the device presence poll are documented in the loaders' module comments.
 10. **Work VM runs.**
-The run list of the session's work VM panel (KOR-29) is a windowed list
-   (`session.workvm.runs`, 20 at a time, at most 100), rendered only while its `details` is open.
-   (Since
-   [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, the list and its ID are gone: the session's chat
-   lists the runs.)
+    The run list of the session's work VM panel (KOR-29) is a windowed list
+    (`session.workvm.runs`, 20 at a time, at most 100), rendered only while its `details` is open.
+    (Since
+    [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, the list and its ID are gone: the session's chat
+    lists the runs.)
 11. **Audit actions contract.**
-The rebase had dropped `credit.changed`, `billing.*`, `read.org.billing` and the
-   charges reads from `contracts/enums/audit-actions.json`; develop's list is restored with `read.platform.ui_health`
-   added, and the web's closed list follows it.
+    The rebase had dropped `credit.changed`, `billing.*`, `read.org.billing` and the
+    charges reads from `contracts/enums/audit-actions.json`; develop's list is restored with `read.platform.ui_health`
+    added, and the web's closed list follows it.
 
 ## 7. The volume gate (stage a)
 - **Data set** (`scripts/hub_test_volume.py`, built once per run in about 5 minutes on the test device): the numbers
@@ -677,7 +677,7 @@ develop's pull-request views came after the gate's registries and failed them, a
   of the hub, the bound `paged` of `GET /v1/workgroups/{wg}/pr-links`.
   KOR-48 adds no device event kind.
   The newest-first event pages are those of develop (KOR-44, `backwards`, `next_after` kept), with
-this package's index order (one kind is an equality) on top.
+  this package's index order (one kind is an equality) on top.
 
 ## 20. Subscriptions and the fleet at volume (calm pages, ADR-796)
 The calm-page guard (`web/e2e/volume/calm.ts`) checks every route under the volume data set, and the pages of the AI

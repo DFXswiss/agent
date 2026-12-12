@@ -26,7 +26,7 @@ The architecture-level points are ADR-041.
    for the executor.
    The params event carries the parameters exactly as the session sent them.
 5. "GitHub connection present" = a cached `github` credential of the task owner (`runner.credential_cache`).
-RUN-09
+   RUN-09
    owns the cache (05 §2.6) and must keep it current (fetch on the `credentials` hint and `credentials_changed`).
 6. `github.push` "commit created by an earlier `github.commit` of this task" is checked against the succeeded commit
    operations of the task on this device; otherwise `not_found` (the closest code of the closed list).

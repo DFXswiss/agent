@@ -6,7 +6,7 @@ operations: [runbooks/credit.md](../runbooks/credit.md).
 1. **Currency USD** (owner's decision 18): prices, balances, interface, APIs and commands in USD only; amounts in
    micro-USD integers, each booking rounded once half-even.
 2. **Cost bearer = organization.**
-Workgroups, tasks, devices and credentials belong to one organization.
+   Workgroups, tasks, devices and credentials belong to one organization.
 3. **Access origin from the runner, decided by the hub** (AUD-04 W10): `own`, `operator`, `platform` per `usage` item;
    the hub reads it only from platform devices.
    The case "own hardware + DFX model access" is in the rule but cannot

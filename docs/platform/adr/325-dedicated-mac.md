@@ -144,7 +144,7 @@ Steps:
    An administrator on the box cannot stop it: the profile is not removable and the bootstrap token lives at the
    MDM.
 2. The box reactivates, restarts and re-enrolls by ADE.
-The ADE profile of the stock (`EnrollmentSettings`: 
+   The ADE profile of the stock (`EnrollmentSettings`: 
    `await_device_configuration`, every skippable Setup Assistant pane skipped, the hidden administrator `agentctl`
    created by the MDM with `AccountConfiguration`, then `DeviceConfigured`) lets Setup Assistant run through without a
    click as far as macOS allows.
@@ -153,8 +153,8 @@ The ADE profile of the stock (`EnrollmentSettings`:
    a screen is offered), the macOS job helper, a new generation, Xcode command line tools (Xcode itself from a cached
    `.xip` of the operator), Wi-Fi off by a restriction profile.
 3. The runner verifies before the box becomes free (§7) and records the erase (`runner.mac_erase`).
-Duration: EACAS takes minutes; the whole cycle (erase, reactivation, enrollment, agent package, Xcode tools) is
-expected at **15–30 minutes** per box (to be measured in the live test; `mac erase` and `mac list` print the times).
+   Duration: EACAS takes minutes; the whole cycle (erase, reactivation, enrollment, agent package, Xcode tools) is
+   expected at **15–30 minutes** per box (to be measured in the live test; `mac erase` and `mac list` print the times).
 
 **Way 2 – without MDM, and the emergency path**: **DFU restore from the controller** (§6b).
 Duration: restore 20–40

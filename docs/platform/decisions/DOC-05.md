@@ -15,7 +15,7 @@ and their consequences marked in the platform documents.
    No other document names a paid Cloudflare plan or add-on as a
    goal (the hub's tunnel and access policy in the cutover plan need none).
 2. **No automatic start credit ([E-14](../KONZEPT.md#e-14)).**
-Credit is only bought (not built: E-14 still has no
+   Credit is only bought (not built: E-14 still has no
    payment path) or distributed by the operator by hand.
    This answers ADR-079's open question F1; ADR-079, ADR-062,
    spec 12 and KOR-31 mark the start credit as not pursued without rewriting their history.
@@ -27,7 +27,7 @@ Credit is only bought (not built: E-14 still has no
 4. **Dates:** each rule keeps a single date line (checked by `test_konzept.py`); the supplement is written as
    "ergänzt 2026-11-25 11:12" on the same line.
 5. **Credit is distributed directly on the hub device ([E-14](../KONZEPT.md#e-14)).**
-No public endpoint and no view
+   No public endpoint and no view
    for distributing credit is built.
    The runbook now names the direct database statement as the operator's way and the
    `agent-hub billing credit` command (also on the hub device, with a reason in the history) as the equivalent;

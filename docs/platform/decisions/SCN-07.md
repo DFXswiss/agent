@@ -33,11 +33,11 @@ component fix that E2E-17 needs.
    create, boot, provision and three further minutes with only NTP and DNS leaving the host agent.
    Without `--archives` the stack behaves exactly as before (the manual MON-01 flow).
 2. **Firewall rather than masking services.**
-Masking pollinate, snapd, motd-news, apt and fwupd timers would have
+   Masking pollinate, snapd, motd-news, apt and fwupd timers would have
    to track every image update; one output policy is independent of the image's services and also covers the
    Prometheus/Grafana binaries (Grafana's update checks are already disabled by `provision.sh`).
 3. **Base image.**
-`limactl create` uses Lima's cached `template:ubuntu-24.04` image; if the cache is empty Lima
+   `limactl create` uses Lima's cached `template:ubuntu-24.04` image; if the cache is empty Lima
    downloads it during the run.
    That download runs under the run's egress sampler (a descendant of the route's
    command) and fails the run visibly; the runner device has the image cached since MON-01.
@@ -59,12 +59,12 @@ Masking pollinate, snapd, motd-news, apt and fwupd timers would have
 2. **The VM carries the run prefix** (`<prefix>e2e-monitoring`): the cleanup of the run deletes it with the other
    instances when the spec cannot (`/monitoring/stack/down` runs in a `finally`).
 3. **No host port.**
-Prometheus and Grafana stay on the VM loopback; the routes query them inside the VM through
+   Prometheus and Grafana stay on the VM loopback; the routes query them inside the VM through
    `limactl shell … curl` (`/monitoring/stack/prometheus`) and `check.sh`.
    No port of the work-package range is used,
    so `PORT_OFFSETS` (a list other packages extend) stays untouched.
 4. **Textfile of the runner.**
-E2E runners have no `AGENT_RUNNER_TEXTFILE_DIR`; the route sets
+   E2E runners have no `AGENT_RUNNER_TEXTFILE_DIR`; the route sets
    `<AGENT_RUNNER_HOME>/textfile` and restarts the runner once (same home, like `/runners/idle`) before the session
    starts.
    The stack's Prometheus adds `server="runner-device"`, the label the host Alloy adds in the fleet.
@@ -72,13 +72,13 @@ E2E runners have no `AGENT_RUNNER_TEXTFILE_DIR`; the route sets
    VM_MEMORY_MIB`, so the device offers exactly the `n` slots its VMs occupy and `capacity_low` turns 1 through the
    runner's own computation (no fake values); the runner restarts once, `{"slots": null}` restores the default.
 6. **"`promtool test rules` fires" with the live value.**
-Besides `check.sh` (promtool on the checkout's synthetic
+   Besides `check.sh` (promtool on the checkout's synthetic
    rule tests and Grafana evaluating the rule as pending/firing), `/monitoring/stack/live-rule-test` takes the live
    `agent_runner_device_capacity_low` value from Prometheus, holds it for the rule's `for` window and lets promtool
    check that `agent-runner-capacity-low` is silent one minute before and firing at the end (the convention of
    `alerting/agent-platform.test.yaml`).
 7. **Web = hub API.**
-Values move every 15 s, so the spec polls until the screen text equals the text formatted from
+   Values move every 15 s, so the spec polls until the screen text equals the text formatted from
    the hub API's value read at the same moment (the web's own formatters from `web/src/core/monitoring/units.ts`):
    memory, disk, uptime, state and free capacity of the device, memory, disk and uptime of the VM, CPU, memory and
    workspace of the session.
@@ -89,7 +89,7 @@ Values move every 15 s, so the spec polls until the screen text equals the text 
    longer shown.
    The VM and session values are checked as before, below the card.)
 8. **Child session.**
-The parent session requests a child through `subagent.request` (the pattern of E2E-24) and waits
+   The parent session requests a child through `subagent.request` (the pattern of E2E-24) and waits
    for it with `get_subagent_result`; E2E-17 asserts the child on every level with its own samples (hub API, its own
    item under the VM on the screen, Prometheus series with its `session` label) and carries R-13.4 (01-requirements.md
    lists E2E-17 for it; SCN-04's E2E-24 leaves this assertion to SCN-07).
@@ -135,12 +135,12 @@ The parent session requests a child through `subagent.request` (the pattern of E
     and compares the rows the screen's session filter shows with the API's rows for that filter (the screen's own
     `read.org.audit` rows, written while it loads, aside); the other fields are checked on the screen.
 12. **Change rows.**
-Every audit row with an `event_id` is an `event.append` row whose target is that event; the spec
+    Every audit row with an `event_id` is an `event.append` row whose target is that event; the spec
     decrypts every one of the org's change events as the admin (org and workgroup scope, all pages, terminal events
     asked for explicitly) - the scope comes from the row's `detail.scope` (`wg.profile` lives in the org scope although
     its row names the workgroup).
 13. **Operations without GitHub.**
-The turn uses `task.set_title` (succeeded, device-authored `task.meta`) and an
+    The turn uses `task.set_title` (succeeded, device-authored `task.meta`) and an
     unknown type (`rejected`, `unknown_type`); GitHub operations are E2E-21's. The whiteboard read is the org board the
     admin writes through the web.
 

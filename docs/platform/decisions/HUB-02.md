@@ -24,7 +24,7 @@ silent or ambiguous.
    The checks are copied and adapted from `agent_core.config`
    (its messages name the legacy variables).
 4. **Model catalog.**
-`contracts/` is not installed with the package and `jsonschema` is a test dependency, so the
+   `contracts/` is not installed with the package and `jsonschema` is a test dependency, so the
    catalog is validated by hand-written code.
    A test compares the decision with the JSON Schema plus the two catalog
    rules for more than 500 single mutations of the example catalog and for every fixture.
@@ -42,7 +42,7 @@ silent or ambiguous.
    The
    declaration (`RouteSpec`) is an attribute of the route object.
 7. **Declaration.**
-`HubRouter.get/post/put/delete(path, auth=, right=, read_resource=, max_body=, streaming=)` and
+   `HubRouter.get/post/put/delete(path, auth=, right=, read_resource=, max_body=, streaming=)` and
    `hub_websocket(path, auth=, right=)`.
    `auth` uses the vocabulary of the `auth` column of `contracts/api/INDEX.json`
    (`anon`, `browser`, `anon_or_browser`, `device`, `device_enroll`, `root`); `right` the rights of section 3 plus the
@@ -55,7 +55,7 @@ silent or ambiguous.
    The app refuses a router that is no `HubRouter`, a route without declaration
    and a method/path registered twice.
 8. **Discovery skips a module without the attribute.**
-`agent_hub/crypto/keys.py` (CRY-01) is a primitive module, not
+   `agent_hub/crypto/keys.py` (CRY-01) is a primitive module, not
    a key-resolver module; refusing it would forbid common module names.
    A missing registration therefore fails closed
    (no route, no resolver); each area's tests prove its registration.
@@ -63,7 +63,7 @@ silent or ambiguous.
    refused.
    Signal subscribers of the same name are concatenated (several areas may listen).
 9. **Key resolvers.**
-`auth/keys.py` holds only the interface (`Principal`, `ResolvedKey`, `KeyResolver`, verifiers);
+   `auth/keys.py` holds only the interface (`Principal`, `ResolvedKey`, `KeyResolver`, verifiers);
    the platform-root resolver is `config_api/keys.py:RESOLVERS` (configuration area of this package).
    HUB-03's
    package text also lists `auth/keys.py` (browser resolver): it may add its own `RESOLVERS = {"session.": …}` there
@@ -73,7 +73,7 @@ silent or ambiguous.
    A resolver returns None (unknown → `key_unknown`) or raises `HubError`
    (`key_revoked`, `session_expired`, …); the gate verifies the signature.
 10. **Static routes last.**
-`static_routes.router` is appended after all area routers; its catch-all `GET /{rest:path}`
+    `static_routes.router` is appended after all area routers; its catch-all `GET /{rest:path}`
     answers unknown `/v1/` and `/assets/` paths with JSON `404 not_found`.
 
 ## Signature gate and pipeline (`auth/gate.py`, `http/pipeline.py`)
@@ -87,7 +87,7 @@ silent or ambiguous.
     rows into the archive `hub.request_nonce_removed` (migration `20261210092541_removed_archives`); the replay check reads only
     the live table, so its answer does not change.
 12. **Signed host** is the host line of `AGENT_HUB_PUBLIC_URL`, never the `Host` header (legacy `self.host`).
-The
+    The
     target is the raw path and raw query as sent (visible ASCII only).
 13. **`Content-Encoding` is refused** (`400 request_invalid`): the specification defines the body hash over the body
     and no content coding; the legacy gzip support is not carried over.
@@ -125,7 +125,7 @@ The
     The source is the peer address; no forwarding header is trusted
     (a reverse proxy in front would share one bucket – deployment is out of scope, recorded as a risk).
 19. **Errors.**
-The closed list has no 500 code: an unexpected failure is `503 unavailable` (logged with traceback,
+    The closed list has no 500 code: an unexpected failure is `503 unavailable` (logged with traceback,
     never in the body).
     Router `404`/`405` → `404 not_found`; other `HTTPException`s → `400 request_invalid` or `503
     unavailable`; validation errors → `400 request_invalid` with `detail.pointers` (RFC 6901, at most 64; for an
@@ -155,7 +155,7 @@ The closed list has no 500 code: an unexpected failure is `503 unavailable` (log
     any other non-API path gets `index.html` with 404 (client not-found screen); without a build `503 unavailable`.
     Root files such as `favicon.ico` are not served (the build puts everything under `assets/`).
 25. **CLI.**
-`agent-hub` without a command runs `serve` (00-overview.md section 7: `python -m agent_hub` is the
+    `agent-hub` without a command runs `serve` (00-overview.md section 7: `python -m agent_hub` is the
     process); exit codes 2 (configuration) and 3 (start failed, uvicorn's code; the pool waits 30 s for the
     database). uvicorn shuts down gracefully on SIGTERM and then re-raises the signal.
     The FND-00 skeleton test was

@@ -77,7 +77,7 @@ Architecture:
 8. **The acting human is the author of the newest delivered prompt** of the task; KOR-46 may refine it through the
    one runner function `acting_user`.
 9. **Defaults are company accounts only.**
-A personal account as a default would let other members act as that
+   A personal account as a default would let other members act as that
    person (A15).
 10. **Commit attribution uses the noreply address** `<id>+<login>@users.noreply.github.com` and the login as name;
     no address of a person is stored.

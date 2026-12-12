@@ -11,7 +11,7 @@ Results: `../measurements/M0.md`, ADR-029.
    snapshot comparison, token extraction without refresh, secret scan) is the package `scripts/probes/probelib/`,
    unit-tested in `tests/platform/probes/`.
 2. "Unit tests of the evaluation 100 % in `make platform-ci`" needs `probelib` inside the gates.
-Four central
+   Four central
    configuration lines were therefore extended (the only way to reach the requirement): `.coveragerc-platform`
    `source` gains the directory `scripts/probes/probelib` (and its pinned copy in `tests/platform/test_coverage_config.py`),
    `Makefile` `PY_PATHS` gains `scripts/probes` (ruff), `[tool.mypy]` gains `scripts/probes` in `files` and
@@ -28,18 +28,18 @@ Four central
 4. Percentiles are nearest rank (`probelib.stats.percentile`): with 10 runs the p95 is the maximum – the conservative
    reading for the 9 s rule.
 5. Clock: host monotonic time on the runner device.
-Journal events (`agent_starting`, first hook, `prompt_accepted`,
+   Journal events (`agent_starting`, first hook, `prompt_accepted`,
    gateway `usage`) are marked when the guest journal's long poll delivers them to the host; the guest's own `at`/`ts`
    values are kept as a cross-check (`guest_tui_start_s`, `guest_prompt_accept_s` columns).
 6. The model double runs **inside** each VM on loopback, started as the Lima default user.
-The credential contract
+   The credential contract
    allows plain HTTP only to loopback (`session-credential.request.json`), and the shared golden is not a TEST_MODE
    golden.
    Starting it is test setup and is excluded from the end-to-end time (`assigned` ..
    `session_begin`); on the
    pool path it is started before `begin` (pool fill time).
 7. End-to-end time = `ensure_vm` called → `prompt_accepted` at the host, without the excluded setup.
-Not included: the
+   Not included: the
    hub (no hub in M0) and step 3 (credential choice, 0.05 s budget).
    The 2 s budget of step 6 ("from step 5") is
    applied to `tui_start` (guest `agent_starting` → first hook); `tui_up` (PUT credential → first hook) is reported
@@ -71,9 +71,9 @@ Not included: the
 11. The keychain entry is found with the rule of `agent_cli.usage.keychain_service_name` (`Claude Code-credentials-`
     + first 8 hex of SHA-256 of the NFC profile path).
       `snapshot` uses `security find-generic-password` **without**
-    `-w` (attributes only); the access token is read with `-w`, parsed in memory, and only `accessToken`, `expiresAt`
-    and `subscriptionType` are used.
-    A token with less than 30 min left is refused instead of refreshed.
+      `-w` (attributes only); the access token is read with `-w`, parsed in memory, and only `accessToken`, `expiresAt`
+      and `subscriptionType` are used.
+      A token with less than 30 min left is refused instead of refreshed.
 12. Transfer: `probe_live03.py token` writes the token only to a pipe (refused on a terminal); the runner-device side
     reads it from standard input.
     The workspace driver uses the ssh options of `tools/wp` with the pipe as standard
@@ -90,7 +90,7 @@ Not included: the
     The
     keychain snapshot covers attributes, not the access list: the read ran without any access prompt.
 16. Setup tokens could not be tested (creating one needs a login; ADR-011 forbids live login flows).
-Recorded in
+    Recorded in
     ADR-029; quota polling stays feature-detected.
 
 ## Documentation

@@ -260,11 +260,11 @@ are not repeated here.
 2. **Closed (KOR-13, ADR-048): PERF-03 during PERF-05.** p95 181 ms (was 483 ms), with the hub's outbox processing
    unchanged.
 3. **Fixed (KOR-14, ADR-049): a session failed with `capacity_exhausted` is re-scheduled.**
-The hub starts the next
+   The hub starts the next
    attempt of the task at once and keeps the refusing device out until it reports a free slot (was: the session stayed
    `failed`, seen in the trial before the runner fix).
 4. **Clone step under load (closed for the single clone by KOR-15).**
-Alone the step now holds its budget: 5.85–5.96 s
+   Alone the step now holds its budget: 5.85–5.96 s
    device time (was 6.17–6.36 s; the runner listed every Lima instance of the device twice per clone, agent:
    decisions/KOR-15.md).
    With 28 parallel clones it takes 10.7–12.8 s: 28 VMs × 4 vCPU boot at once on 36 cores;

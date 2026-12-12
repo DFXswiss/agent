@@ -166,15 +166,15 @@ only platform Markdown) is not a hold - and Review 2 reports no blocking defect.
    No red check, no runner for a heavy job of a held run, the
    same fork-safe re-run as ADR-692.
 2. **(b) `labeled` and `ready_for_review` in the heavy workflows' event types.**
-Rejected: every unrelated label starts
+   Rejected: every unrelated label starts
    a full run and cancels the one going for the same head.
 3. **(b') `pull_request_target` for the release.**
-Not possible: GitHub restricts it on public repositories, and an
+   Not possible: GitHub restricts it on public repositories, and an
    Actions policy that allows it again allows it for every workflow with a write token (`docs/a38-guard.md`).
 4. **(c) Keep failing held runs (ADR-692).**
-Rejected by the owner: red checks on every push.
+   Rejected by the owner: red checks on every push.
 5. **(d) A separate marker job that the lifecycle refuses.**
-Not needed: the required checks are skipped in a held run,
+   Not needed: the required checks are skipped in a held run,
    and a marker job would take a runner on every held push.
 
 ## Consequences

@@ -44,7 +44,7 @@ Asked which way to go, the owner decided on
    No second rule is added: what a session may be placed on is what its member
    sees.
 2. **Everything of the workspace's use.**
-For such a subscription the caller sees every use by the sessions of its
+   For such a subscription the caller sees every use by the sessions of its
    workspace organizations (`hub.subscription_usage.org_id`) and the caller's own use, exactly as an owner sees the
    use of an own subscription: the total, every person with requests, the four token counts, their sum, the sessions,
    the share of the tokens and the estimated share of the quota, and every person's sessions (`by_session`, ADR-103
@@ -54,7 +54,7 @@ For such a subscription the caller sees every use by the sessions of its
    The use by sessions of an organization that is not one of the caller's workspace organizations stays
    hidden (the pool serves several organizations; each sees its own).
 3. **Names.**
-Every person is named as the member list of an organization of the caller names them - the active one
+   Every person is named as the member list of an organization of the caller names them - the active one
    first, then every other organization of the caller and every one a shared subscription is usable through
    (`personName`, `nameOrgs` of the page); the hub sends user IDs, never names (ADR-073: names are sealed with the
    organization's key); the caller reads them in that organization anyway.
@@ -64,7 +64,7 @@ Every person is named as the member list of an organization of the caller names 
    answer carries, as it always did for another owner's subscription the caller used, the record's `owner_id`; the
    clients show no owner for a further record there (ADR-703 section 6), so the pool stays without owner on the page.
 4. **Outside the workspace nothing changes.**
-Another owner's subscription that is not usable through one of the
+   Another owner's subscription that is not usable through one of the
    caller's organizations - another person's primary record a prompt of the caller ran on, a further record released
    no more - keeps ADR-103 §3: listed when the caller used it in the span, with the caller's row only and no total.
 5. **"Who used how much"** (`GET /v1/me/subscriptions/usage`, the pages of ADR-796, `subscriptions usage`): each
@@ -87,7 +87,7 @@ Another owner's subscription that is not usable through one of the
    The hub sums (`lines` of `GET /v1/me/subscriptions/usage/hours`); the browser sums
    nothing.
 7. **Out of scope.**
-The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
+   The operator's token files (KOR-50) have no rows in `hub.subscription_usage` (ADR-103 §1: the
    runner sends `subscription_id: null` for them), so neither the chart nor the overview can count their use; that
    needs a change of the runner.
 

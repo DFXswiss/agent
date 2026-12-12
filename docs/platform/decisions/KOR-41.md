@@ -22,20 +22,20 @@ design; this file names the points it left open.
    At merge time the copy should be
    re-run against the merged agent-core commit (the recorded commit is the package branch's).
 2. **Runner uses of assignments.**
-Every runner use goes through `OrgState.assigned()`/`device_wgs()` (book,
+   Every runner use goes through `OrgState.assigned()`/`device_wgs()` (book,
    assignment teardown, rights of queries, member listing, catch-up planning through the copied `crypto.log.catchup`
    and `wraps`), so an organization assignment counts everywhere without further changes; catch-up wrapping for an
    organization device works through the copied W2 rules.
    The enrollment's platform-log detection also treats
    `device_assign_org` with `platform_seq` as a platform assignment.
 3. **Several VMs per workgroup.**
-Runner migration 0018 drops `vm_wg_id_live` and adds non-unique indexes on `runner.vm
+   Runner migration 0018 drops `vm_wg_id_live` and adds non-unique indexes on `runner.vm
    (wg_id)` (live rows) and `runner.session (vm_id)`.
    `records.for_workgroup` is replaced by `of_workgroup` (all live
    VMs, smallest ID first); `delete_workgroup` deletes every VM of the workgroup and returns the deleted rows (the
    teardown line gains `vms=<n>`).
 4. **`ensure_vm` signature.**
-`ensure_vm(org_id, wg_id, *, session_id=None, prefer=(), new_allowed=True,
+   `ensure_vm(org_id, wg_id, *, session_id=None, prefer=(), new_allowed=True,
    only_preferred=False)`.
    Without `session_id` nothing is booked (operator and test callers, the old behaviour);
    with it, `runner.session.vm_id` is written under the workgroup lock before the lock is released.
@@ -49,7 +49,7 @@ Runner migration 0018 drops `vm_wg_id_live` and adds non-unique indexes on `runn
    A preferred VM in another state (`assigning`), of another workgroup or unknown is skipped and logged
    (`vm.preference_skipped`).
 6. **Golden replacement and `vm_new_allowed`.**
-When step 4 finds a stopped VM with room whose golden is outdated,
+   When step 4 finds a stopped VM with room whose golden is outdated,
    it is deleted and replaced by a new VM even when the hub sent `vm_new_allowed: false`: the replacement does not
    add a VM.
    Without such a VM, `vm_new_allowed: false` ends the choice with `capacity_exhausted` (`vm_new_allowed`).
@@ -60,15 +60,15 @@ When step 4 finds a stopped VM with room whose golden is outdated,
    (`only_preferred=True`); a session without a recorded VM fails `vm_start_failed` without asking the VM manager.
    Another VM of the workgroup is never taken.
 9. **`vm_id` in transitions.**
-`session_transition` carries `vm_id` whenever the local row names a VM.
-The row gets
+   `session_transition` carries `vm_id` whenever the local row names a VM.
+   The row gets
    it when the VM is chosen, after the `vm_assigning` transition, so `vm_ready` is the first transition with it and
    every later one (including `failed` and `stopped`) keeps it.
 10. **Desired state.**
-`resume_from`, `vm_id_pref` (pattern `vm-<8 hex>` or null) and `vm_new_allowed` (boolean,
+    `resume_from`, `vm_id_pref` (pattern `vm-<8 hex>` or null) and `vm_new_allowed` (boolean,
     default true when absent) are parsed and checked; a malformed value fails the step like every other field.
 11. **Capacity report.**
-`VmManager.report()` adds `cpus` (`os.cpu_count()`), `memory_total_mib` (physical RAM),
+    `VmManager.report()` adds `cpus` (`os.cpu_count()`), `memory_total_mib` (physical RAM),
     `disk_free_mib` (free space of the volume of `$LIMA_HOME`), `vms_running` (workgroup VMs in state `running`),
     `sessions_active`, `work_vms_running`, `sessions_per_vm` and `vms_max`; the features `log.org_assign` and `vm.choice`
     go in the `Agent-Features` header of the live channel (the mechanism of ADR-060).
@@ -84,10 +84,10 @@ The row gets
     VM_MEMORY_MIB))` slots of the budget and is reported as `work_vms_running`; a provider that returns another type
     is `registry_invalid`.
 13. **Settings.**
-`AGENT_RUNNER_SESSIONS_PER_VM` (default 16) and `AGENT_RUNNER_MAX_VMS` (default 0), both 0 to
+    `AGENT_RUNNER_SESSIONS_PER_VM` (default 16) and `AGENT_RUNNER_MAX_VMS` (default 0), both 0 to
     1 000 000, 0 meaning no such limit; listed in 05 §1.3 and `CUTOVER.md`.
 14. **Hub error codes.**
-`placement_forbidden` and `placement_invalid` are added to the runner's
+    `placement_forbidden` and `placement_invalid` are added to the runner's
     copy of the hub codes (`sync/codes.py`), kept equal to the contracts by its test.
 
 ### Agent tool (`agent-platform`)
@@ -176,12 +176,12 @@ Runner and agent tool: the decisions file of the agent repository.
    checks the `orgwide` section (heads, projections, `device_wgs` per state, org device reads a later workgroup, the
    explicit assignment stays) and "every entry type" over `main` + `orgwide`.
 2. **Decertification batch.**
-`unassignAll(state, device)` (`core/log/rotation.ts`) gives `device_unassign_org` (when
+   `unassignAll(state, device)` (`core/log/rotation.ts`) gives `device_unassign_org` (when
    org-assigned) followed by `device_unassign` for every explicit assignment; both the pending-rotation job and
    `decertificationBatch` use it.
    The rotation notice counts a device once for either entry.
 3. **Assignment to the whole organization.**
-Offered to admins holding the current `OK`: in the platform-assignment
+   Offered to admins holding the current `OK`: in the platform-assignment
    dialog the scope select lists the workgroups and "Whole organization" (value `org`; candidates are those of the
    default workgroup), in the workgroup dialog of an org device, and as "Assign to the whole organization" on each
    listed device that is not decertified (its `platform_seq` from the verified log).
@@ -192,7 +192,7 @@ Offered to admins holding the current `OK`: in the platform-assignment
    The select of the platform dialog carries `devices.assign.scope`, its label
    keeps `devices.assign.wg` (Playwright's `selectOption` follows a label to its control), so older specs keep working.
 4. **Device rows.**
-"Whole organization" and the `data-assigned-org` flag come from the verified log, not from the
+   "Whole organization" and the `data-assigned-org` flag come from the verified log, not from the
    hub's `assigned_org`; explicit assignments are listed next to it with their × (they stay after "Remove from the
    organization").
    The "Assign to workgroup" button is hidden for an org-assigned device.
@@ -201,10 +201,10 @@ Offered to admins holding the current `OK`: in the platform-assignment
    "as many as the memory allows".
    A VM line without a reported limit reads "3 sessions".
 5. **Compatibility refusal.**
-The web client shows the existing `peer_outdated` text of ADR-060 ("A device needs an
+   The web client shows the existing `peer_outdated` text of ADR-060 ("A device needs an
    update").
 6. **Composer.**
-The selects `home.device` (`auto` or a device ID) and `home.vm` (`any` or a VM ID, only with a device)
+   The selects `home.device` (`auto` or a device ID) and `home.vm` (`any` or a VM ID, only with a device)
    are shown when the workgroup has devices; preselected with the workgroup default if its device (and VM) is still
    listed.
    `POST /v1/tasks` cannot express "automatic" against a default (a request without `placement` takes the
@@ -220,22 +220,22 @@ The selects `home.device` (`auto` or a device ID) and `home.vm` (`any` or a VM I
    It preselects the hub's `effective_placement` of `GET /v1/workgroups/{wg}` and no
    longer checks whether the default's device and VM are still listed itself.
 7. **Send sequence.**
-`ensureDevice` no longer refuses: when nothing can be assigned (no admin, no platform access, no
+   `ensureDevice` no longer refuses: when nothing can be assigned (no admin, no platform access, no
    certified candidate) the task is created and waits.
    The automatic assignment itself is `assignFirstCandidate`,
    reused by "Assign a device" of a task waiting with `no_device` (which shows `no_device_available` with its catalog
    text when there is no candidate).
    The `409 no_device` retry and the composer's devices link are gone.
 8. **Workgroup default.**
-Writers of a workgroup get "Default device" in its row (dialog with the same two selects,
+   Writers of a workgroup get "Default device" in its row (dialog with the same two selects,
    `PUT /v1/workgroups/{wg}/placement`); the row reads the default from `GET /v1/workgroups/{wg}` for every workgroup
    the user can read and shows "Default device: Automatic" also for a default whose device is no longer assigned.
 9. **Waiting states.**
-Texts per reason in the countdown catalog; `placement_*` name the chosen device by its label
+   Texts per reason in the countdown catalog; `placement_*` name the chosen device by its label
    (from `task.placement`); "Choose automatically" only for writers of the workgroup; `no_device` offers "Assign a
    device" to admins, everyone else reads "An admin of the organization can assign one".
 10. **Where a session runs.**
-Task header (`task.placement`, `data-device`, `data-vm`) and the sessions tab show
+    Task header (`task.placement`, `data-device`, `data-vm`) and the sessions tab show
     "On <device label> · vm-…" from the session's `device_id` and `vm_id`.
 11. **Audit filter.**
-The action list gains the six KOR-41 actions of `contracts/enums/audit-actions.json`.
+    The action list gains the six KOR-41 actions of `contracts/enums/audit-actions.json`.

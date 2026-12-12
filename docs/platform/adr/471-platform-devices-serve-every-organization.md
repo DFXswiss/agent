@@ -234,7 +234,7 @@ updated or removed.
    ADR-075; the update is a rollout step for its users.
    The web client comes with the hub.
 4. Way back: the entries stay in the logs.
-A runner, web client or agent tool older than this release cannot read
+   A runner, web client or agent tool older than this release cannot read
    those logs any more, so the platform devices are not downgraded below it.
    An admin removes a device from an
    organization as before; a decertification makes the hub mark every organization of the device

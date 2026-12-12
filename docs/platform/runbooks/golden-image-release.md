@@ -26,7 +26,7 @@ build by hand on a platform device makes that device's record wrong: remove the 
    `agent-runner doctor` must be
    green except `golden` (Lima ≥ 2.3, `vz`, store, hub).
 2. `agent-runner image build` (optionally `--claude-version <V>`: must equal the pin, else the build refuses).
-The
+   The
    build creates `golden-build-<hex>`, provisions it, computes `exec-paths.json`, records `build.json`
    (`claude_version`, `guest_version`, `landlock_abi`, `exec_paths_sha256`, `built_at`, TUI start time), runs the
    smoke tests (guest services healthy, `claude --version`, no automatic package updates (step `updates`, HOT-60),

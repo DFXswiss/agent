@@ -143,7 +143,7 @@ starting services and containers are allowed there without asking.
    Neither is recorded nor watched by the user; for what a person would do in a
    browser use the platform browser (below).
 4. The size of the VM comes from the script you run.
-Every script you write that runs in a work VM or a test run
+   Every script you write that runs in a work VM or a test run
    states what it needs in a comment line within its first 20 lines, `agent-resources: cpus=8 memory=16GiB` (and
    optionally `disk=100GiB`); in a `package.json` the key `"agent-resources": {"test": "cpus=8 memory=16GiB"}` next
    to `"scripts"`, in a Makefile the comment directly above the target.
@@ -208,7 +208,7 @@ every action is recorded with a picture of the page and the user can watch it li
    A failed action answers `ok` false with the reason and the current page: correct it
    and go on.
 3. The platform browser reaches the internet, not your work VM.
-Look at an app running in your work VM with
+   Look at an app running in your work VM with
    `workvm_browse` or a Playwright script there.
 4. A captcha or a second factor that needs a person: ask with type `human.question` (main session), then continue.
 5. Web search: use your own `WebSearch` tool when this session has it; otherwise open a search engine's page in the
@@ -956,13 +956,13 @@ finds something new.
    Never loop, sleep
    or wait in your session for the next run: the platform runs it.
 2. When the platform wakes you, the prompt names the run and its new, changed and cleared hits.
-Read the data with
+   Read the data with
    `monitor.result` and analyse with `dfx.debug` and `loki.query` as needed.
    Report each new or changed hit once: end
    with `result: ❗ …` when the user must act or know at once.
    Report each cleared hit once without ❗.
 3. A false alarm or a failed check: fix the check and publish the next version.
-A hit the user wants silenced:
+   A hit the user wants silenced:
    `monitor.mute`.
    Then end your turn; the platform wakes you again.
 
@@ -987,12 +987,12 @@ workgroup.
    Say where data are missing or a tool did not answer, and do not guess
    figures.
 3. Change nothing.
-You propose; a person decides.
-Your rights profile allows only reading and refuses every change;
+   You propose; a person decides.
+   Your rights profile allows only reading and refuses every change;
    never look for a way around it.
 4. Write in the language of the prompt.
 5. The report becomes readable by every reader of this task's workgroup.
-You may name tasks, sessions and
+   You may name tasks, sessions and
    operations of this workgroup by their IDs.
 
 ## Hosted orchestrator
@@ -1053,14 +1053,14 @@ The tools of the MCP server
    merges), and a risky or destructive action needs the user's confirmation first.
 10. Write in the language of the user's prompt.
 11. Your chat may also reach the user over Telegram: the platform mirrors every text answer you write to the Telegram
-   chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
-   came over Telegram - the user's instruction like any other.
-   Answer in text only.
-   Nothing else of your rights
-   changes: you have no tool that sends to Telegram.
-   Connecting a bot, linking a Telegram account, removing one and
-   disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
-   telegram connect`, `link`, `unlink`, `disconnect`), never by you: you have no tool for them.
+    chats the user linked, and a text the user writes there reaches you as an instruction whose platform line says it
+    came over Telegram - the user's instruction like any other.
+    Answer in text only.
+    Nothing else of your rights
+    changes: you have no tool that sends to Telegram.
+    Connecting a bot, linking a Telegram account, removing one and
+    disconnecting the bot are done in the web (settings, "Telegram") or by the user's own agent (`agent-platform
+    telegram connect`, `link`, `unlink`, `disconnect`), never by you: you have no tool for them.
 
 ## Blocked attempts
 

@@ -646,7 +646,7 @@ Deterministic, like [Idee 38](../KONZEPT.md#k-idee-38):
    **Assumption:** this order is
    good enough; packing large profiles (fragmentation) is **to be measured** (M-20).
 4. Reserve, then start.
-If the device loses the reservation before the job is taken, the job returns to the queue.
+   If the device loses the reservation before the job is taken, the job returns to the queue.
 
 The CI loop must work without the hub (§6.3), while agent VMs are placed by the hub from the capacity report.
 Both see
@@ -1017,7 +1017,7 @@ The recommendation flips (research 2 §7):
      `images/workvm.yaml` does not set it and requires only Lima 2.2.0
      (`:9`);
   3. the attack tests M-6 and M-21 passed on this device (and M-18 for macOS guests).
-  These tests themselves run with
+     These tests themselves run with
      the platform's own test code and agent VMs of a test workgroup only.
 - Gate U goes beyond the boundary of today's work VMs; whether it is ordered is the client's decision
   ([E-25](../KONZEPT.md#e-25), D-20), and accepting the known limit stays an open option for every class (D-7 (a)).
@@ -2075,7 +2075,7 @@ Up to that day the manifest's default name was "agent CI".
    the permission `organization_self_hosted_runners: write` – the right to register runners of the organisation,
    which is what an organisation scale set needs.
 2. **Convert**: GitHub redirects with a one-time code.
-The controller reads it from the browser's answer over the
+   The controller reads it from the browser's answer over the
    local socket, checks `state` and exchanges it itself (`POST /app-manifests/{code}/conversions`, no credential).
    The private key goes from GitHub straight into the key file of the controller's account (0600, atomic); it is never
    in a VM, at the hub, in a chat or a log.
@@ -2193,13 +2193,13 @@ No GitHub Actions, no GitHub runner, no webhook, nothing under
    file nothing runs and no status is written; a file that does not fit gets the status `error` on `agent/ci` with the
    JSON pointer of the first problem, behind the digest of that file (step 6).
 4. **Archive.**
-The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
+   The controller fetches the head's tarball through the app (`GET /repos/{repo}/tarball/{sha}`, one
    redirect to codeload without the token) into its spool (`spool` of the configuration, group-readable by the
    runner's account, mode 0640) and deletes it when every check of the head has ended; archives left by a restart go
    after 6 h.
-4a.
-**CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10).
-Every check of
+   4a.
+   **CI start rule** ([ADR-889](../adr/889-one-ci-start-rule.md), owner decision of 2026-12-10).
+   Every check of
    `.agent/ci.json` has `kind` `light` or `heavy` (default `heavy`).
    A pull request that is a draft without the label
    `ci` (compared without case) is not attributed and gets no archive, status or VM.
@@ -2242,7 +2242,7 @@ Every check of
    A newer head of the pull request ends every check of the older head in the
    same poll (`superseded`, step 6).
 5. **Run** (`area.py`, op `check`).
-A check, light or heavy, starts only once the defect-free Review 1 comment of its
+   A check, light or heavy, starts only once the defect-free Review 1 comment of its
    head exists ([ADR-902](../adr/902-no-ci-before-review-1.md), "No CI before Review 1": the label `ci` does not lift
    that, a new head needs its own comment; a release rule's head is not held; this replaces "a light check needs none"
    of ADR-889 and the queuing of step 4a only decides which checks wait)
@@ -2342,7 +2342,7 @@ A check, light or heavy, starts only once the defect-free Review 1 comment of it
    A restart of the runner ends every check; the controller marks it `error`
    (`runner_restarted`) and never repeats it silently (D-14 open).
 6. **Report.**
-Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
+   Per check a commit status at the head SHA: `pending` "queued" (or "waiting for the defect-free Review 1
    comment of this head" while step 5 holds it), `pending` "running", then `success`
    (passed), `failure` (failed, timed out) or `error` (cancelled, error) with state, duration and counts (e.g. "passed in
    2m05s: 3 passed, 0 failed") and the link of the head's page ("The page of a head" below).
@@ -2596,14 +2596,14 @@ replaced (a run of another device never replaces one).
   - the statuses are informational: the merge gate (§18.1 step 7) is off, and it only ever reads `success` of the
     head; a status grants no right on GitHub or on the platform;
   - the app's token stays in the controller; what the VM could change is its own state, which goes with it.
-  What an attacker with push rights to that branch can do: spend CI minutes billed to the repository's fixed task
-  (bounded by the device's admission of kind `ci`, the timeouts of `.agent/ci.json` and the organization's credit) and
-  run code of their choice in an isolated VM (the network boundary of §9 as for every CI VM).
-  Accepted, because push
-  rights to `develop` already imply far more: that code reaches `main` and every deployment through the release, and
-  every pull request a session opens into `develop` already runs its code in the same kind of VM.
-  A fork cannot use the rule (the
-  repository IDs differ), so a person without push rights to the repository gains nothing.
+    What an attacker with push rights to that branch can do: spend CI minutes billed to the repository's fixed task
+    (bounded by the device's admission of kind `ci`, the timeouts of `.agent/ci.json` and the organization's credit) and
+    run code of their choice in an isolated VM (the network boundary of §9 as for every CI VM).
+    Accepted, because push
+    rights to `develop` already imply far more: that code reaches `main` and every deployment through the release, and
+    every pull request a session opens into `develop` already runs its code in the same kind of VM.
+    A fork cannot use the rule (the
+    repository IDs differ), so a person without push rights to the repository gains nothing.
 - After the merge into `main` the platform builds and signs the release artifact in a run VM; each target server
   fetches and verifies it itself (signed pull deployment, D-1 (c)); no runner on the server, no push to it.
   The client

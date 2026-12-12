@@ -81,8 +81,8 @@ Small decisions of the package (05-runner.md §1.2, §2.1, §2.2 steps 4, 7, 9 (
 13. Sessions of an ended workgroup (all depths) get `stopping` with reason `unassigned` through the session service
     (a running start is awaited first), then the VM is deleted (`VmManager.delete_workgroup`).
 14. Keys: deleted with all epochs.
-After `remove` at once (org and its workgroups).
-Otherwise when the device reads the
+    After `remove` at once (org and its workgroups).
+    Otherwise when the device reads the
     scope no more **and** the log shows an epoch newer than every one it holds (rotation observed).
     Archived
     workgroups stay readable (CRY-02), so their keys stay.

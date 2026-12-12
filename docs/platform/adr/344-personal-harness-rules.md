@@ -39,11 +39,11 @@ user starts on their own computer (the local launcher of part 1), whatever the r
    One record per user, written only by the user or the user's agent
    (`PUT /v1/me/credentials/personal_rules`); deleting it removes the rules.
 2. **Hub.**
-No new endpoint: the credential endpoints take the new kind (`agent_hub.crypto.credential.KINDS`); the
+   No new endpoint: the credential endpoints take the new kind (`agent_hub.crypto.credential.KINDS`); the
    change notices learn it (migration `0055_personal_rules`); the audit details `credential.put`/`credential.delete`
    name it.
 3. **Runner.**
-A request amender `rules.personal` (`agent_runner/rules/session_request.py`) gives every session start
+   A request amender `rules.personal` (`agent_runner/rules/session_request.py`) gives every session start
    the owner's rules: a main session, a subagent (the task owner's rules, not its parent's text) and a session started
    again.
    It reads the cached record and, when this device has none yet, fetches it once within 0.5 s, so a start never
@@ -54,7 +54,7 @@ A request amender `rules.personal` (`agent_runner/rules/session_request.py`) giv
    Rules that do not open, a body outside the contract or a hub that does not
    answer in time start the session without them and log the reason (never the text).
 4. **Guest and harness.**
-The guest renders the rules verbatim as the last block of the harness file under
+   The guest renders the rules verbatim as the last block of the harness file under
    `# Personal rules of the task owner` (block 7 of `agent_guest.harness`), after every block of the platform, so a
    heading in the user's text never splits one of them.
    `RULES.md` gets the section "Personal rules of the task
@@ -65,20 +65,20 @@ The guest renders the rules verbatim as the last block of the harness file under
    rules is content.
    In a shared session the rules are the task owner's, the person whose session it is.
 5. **New session, not a running one.**
-The rules are read at the start of a session.
-A running conversation keeps the
+   The rules are read at the start of a session.
+   A running conversation keeps the
    rules it started with; Claude Code reuses the system prompt of a conversation on `--resume`, so a resumed or
    restored conversation keeps them too (as it keeps the other facts of its first start, KOR-33).
    The rules are no
    fact lines and are not part of a session notice.
 6. **Web.**
-The settings section "Personal rules" (`web/src/ui/settings/sections/personal-rules/`): one Markdown field
+   The settings section "Personal rules" (`web/src/ui/settings/sections/personal-rules/`): one Markdown field
    with a character count, "Save rules" (a new version, sealed in the browser), "Remove rules"; a record that does not
    open is named with its code and never shown.
    The list of stored credentials shows the record with its length and
    lets it be deleted like every record.
 7. **Agent tool and local sessions.**
-`agent-platform rules show|set|clear` read and write the same record as the
+   `agent-platform rules show|set|clear` read and write the same record as the
    user (`set` takes the Markdown on stdin).
    For Claude Code sessions of the user's own computer, `rules sync` writes
    the stored rules to `rules/agent-dfx-swiss.md` in the Claude Code configuration directory (`~/.claude`, or

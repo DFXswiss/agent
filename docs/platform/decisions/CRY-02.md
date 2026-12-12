@@ -9,7 +9,7 @@ Decisions taken where `04-crypto.md` sections 4.3, 4.7, 4.8, 5.10, 5.11, 6.1-6.4
    Files: `log.json`, `log-rotation.json`, `log-wraps.json`,
    `log-events.json`, `platform-log.json`.
 2. **One code per rule.**
-L1/L2 (and a changed `org`) `log_chain`; L3 `log_genesis`; L4 `log_signature` (unknown
+   L1/L2 (and a changed `org`) `log_chain`; L3 `log_genesis`; L4 `log_signature` (unknown
    author or wrong/malformed signature); L5 `log_rights` unless a dedicated code exists (`last_admin`, `invite_*`);
    L6 `log_epoch` (also `wg_create.epoch != 1`); L7 `invite_consumed`; L8 `log_rights` (the key of a removed author
    is known, so L4 passes and L8 refuses).
@@ -20,7 +20,7 @@ L1/L2 (and a changed `org`) `log_chain`; L3 `log_genesis`; L4 `log_signature` (u
    Entry formats follow CRY-01:
    `header_invalid`, `non_ascii`, and `log_type` for an unknown type.
 3. **Platform log codes.**
-P1-P4 use the L codes; a `root` entry whose key differs from the pinned key is
+   P1-P4 use the L codes; a `root` entry whose key differs from the pinned key is
    `platform_root_mismatch` (the client-side code of section 4.8); `device_certify` with bad enrollment signatures is
    `log_accept` (the analogue of `accept`), with a missing/used invitation `invite_not_in_log`/`invite_consumed`.
 4. **Archived workgroups** stay readable (keys, R, wraps) but are not writable: no events (`wg_write` false), no
@@ -35,7 +35,7 @@ P1-P4 use the L codes; a `root` entry whose key differs from the pinned key is
    Decision of this package;
    the specification only covers decertification this way.
 6. **Batch rule.**
-R of a batch is the union of `R(before, after, subject)` over its entries (the decertification
+   R of a batch is the union of `R(before, after, subject)` over its entries (the decertification
    batch "`device_unassign` for every workgroup + R" needs the union).
    With R non-empty the batch contains exactly one
    `rotate` per element of R, no other `rotate`, each after the last entry contributing to R. Every epoch the batch
@@ -45,7 +45,7 @@ R of a batch is the union of `R(before, after, subject)` over its entries (the d
    R is computed from the membership log only;
    decertified devices are neither in R nor recipients (`excluded`).
 7. **Entitlement and holders (W1/W2).**
-A recipient is entitled to a scope epoch `1..current` if it can read the scope
+   A recipient is entitled to a scope epoch `1..current` if it can read the scope
    *now* (older epochs are wrapped "on request", section 5.10; removed principals never).
    A holder of an epoch is its
    creator, any principal that could read the scope while the epoch was current (from the log history, so a wrap
@@ -90,7 +90,7 @@ A recipient is entitled to a scope epoch `1..current` if it can read the scope
     A former user cannot rejoin as a device or vice
     versa (`log_accept`).
 14. **Event check order.**
-The author must be an active principal at `lh` before E3, because E3 needs the author kind;
+    The author must be an active principal at `lh` before E3, because E3 needs the author kind;
     an unknown or removed author is `author_not_writer`.
     Header field rules of the matrix (`empty`, `set`,
     `scope_id`, `target` = a workgroup of the org at `lh`, `author`, `device`/`entry`/`operation` = UUIDv7,
@@ -106,7 +106,7 @@ The author must be an active principal at `lh` before E3, because E3 needs the a
     named test CON-03; the package does not read `contracts/` at runtime.
 16. **Catch-up** plans only the current epoch of every scope; older epochs are wrapped on request.
 17. **History.**
-`VerifiedLog` keeps the state after every entry (needed for E5 "at `lh`" and for holders); memory is
+    `VerifiedLog` keeps the state after every entry (needed for E5 "at `lh`" and for holders); memory is
     O(entries × principals), fine for clients.
     The hub uses its projections (`02-data-model.md` section 2.2, HUB-05)
     and these functions for the append of one batch.
@@ -116,7 +116,7 @@ The author must be an active principal at `lh` before E3, because E3 needs the a
 19. **Re-certification**: a decertified device ID may be certified again with a new device invitation; a device that
     is currently certified cannot be certified a second time (`log_rights`).
 20. **CRY-01 generator tests.**
-Two tests of `tests/platform/hub/crypto/test_vectors.py` assumed that no area section
+    Two tests of `tests/platform/hub/crypto/test_vectors.py` assumed that no area section
     exists (`discover()` equal to the crypto sections; `main` on a temporary directory without the real areas).
     With
     `agent_hub.log.vectors` they had to be adapted minimally: the first compares the prefix, the second replaces

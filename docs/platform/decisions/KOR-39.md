@@ -27,7 +27,7 @@ Concept: [Idee 32](../KONZEPT.md#k-idee-32),
    of the same type succeeded.
    A subagent cannot ask a person (`rights_denied`); it reports to its main agent.
 6. **Ordering**: "Needs your decision" longest waiting first (nothing starves), the other groups newest first.
-A phase
+   A phase
    change inside "Running" does not move the entry (`since` changes only with the category).
 7. **Notifications** (design review): one per occasion; workgroup-wide causes (no computer, computer unreachable, all
    busy) once per owner, workgroup and reason while unread; no second notification for a failed task (`task.failed`);

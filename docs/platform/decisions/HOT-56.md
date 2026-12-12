@@ -26,18 +26,18 @@ the cause either.
    taken only when it answers a fork whose `parent` is the repository.
    Every other answer that is no transient failure
    - `404`, a redirect, a refusal, a repository that is no fork of it, a body that is no repository - leads to the
-   repository's fork list (`GET /repos/{repo}/forks`) and the fork owned by the identity there, whatever its name.
-   This
-   covers branch, commit and push (`fork.route`) and opening a pull request (`fork.pull_route`).
-   Changing a pull
-   request and comments go to the repository itself, which an identity with read access may do; they need no fork.
+     repository's fork list (`GET /repos/{repo}/forks`) and the fork owned by the identity there, whatever its name.
+     This
+     covers branch, commit and push (`fork.route`) and opening a pull request (`fork.pull_route`).
+     Changing a pull
+     request and comments go to the repository itself, which an identity with read access may do; they need no fork.
 2. **Signing is unchanged.**
-The commit through the fork is the same executor as a commit to the repository; only the
+   The commit through the fork is the same executor as a commit to the repository; only the
    target repository differs.
    The test signs it with the account's key and the double verifies it at GitHub's rules.
    A commit made outside the platform, as in the observed case, is not signed by the platform.
 3. **Messages name the cause and the next step.**
-A fork the list names but the connection cannot read is
+   A fork the list names but the connection cannot read is
    `repo_read_only` naming that fork and the step (give the connection access to it).
    A request of the search that
    GitHub answers otherwise than expected is `upstream_error` naming the request, GitHub's status and the step
@@ -47,9 +47,9 @@ A fork the list names but the connection cannot read is
    requirement keep their own handling.
    No new error code, so no contract change.
 4. **Double.**
-Repositories may carry `former_names`, and `World.rename` renames one later: a request to a former name
+   Repositories may carry `former_names`, and `World.rename` renames one later: a request to a former name
    answers `301` (`307` for other methods than `GET`) with `Location` `<api>/repositories/<id>`, when the token reaches
    the repository, as GitHub does.
 5. **Not changed.**
-`github.create_pull_request` keeps taking `head` as a branch name only (`<owner>:<branch>` is refused
+   `github.create_pull_request` keeps taking `head` as a branch name only (`<owner>:<branch>` is refused
    by the contract): the platform finds the fork itself, so the session never names it.

@@ -39,7 +39,7 @@ every capture failed (`runner.ci capture_failed`).
    event it is sealed with the workgroup key and signed by the device; the hub sees its header only, as for every
    event (`04-crypto.md` §7 is unchanged: the pull request number, commit and check name stay inside the ciphertext).
 2. **Who writes**: the CI area of the device that runs the check, on the controller's report (op `report`).
-The
+   The
    controller names the head, the check, its state and when the head was queued; the area adds what it knows itself
    from its record of the check (start, end, duration, exit code, counts, log) and refuses a record of another task
    or check.
@@ -99,7 +99,7 @@ The
    fork gets nothing its author could not see: the page shows no secret (a CI VM holds none) and is readable only by
    the task's readers, and nothing of the output becomes markup or a link.
 7. **The aggregated status** links to the head's page.
-While the change that adds it is not merged, this change
+   While the change that adds it is not merged, this change
    provides the address (`Controller.page_of(head)`); the follow-up is one line in `Controller._post`: the target URL
    of the context `agent/ci` is `self.page_of(head)` instead of the task's link.
 

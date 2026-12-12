@@ -196,14 +196,14 @@ The legacy
   request never links again.
   A code sent by a group, a channel or a bot never links.
   A `/start` without a code from an
-account that is already linked is no link attempt: it is settled without an answer and counts neither as a wrong code
-nor as `refused`; any other `/start` of a linked account that links nothing (a wrong code, a barred sender, no open
-request) is settled without an answer and never counted `refused`, while a wrong code still counts as a miss of that
-sender.
-The end-to-end notice is recorded only after Telegram took it: a notice refused for the bot's pause goes at
-the next pass, one that failed otherwise goes at the account's next link (so the notice is the one fixed text that can
-arrive twice: after a crash between Telegram's answer and that record, at the account's next link).
-After a link the runner ends the
+  account that is already linked is no link attempt: it is settled without an answer and counts neither as a wrong code
+  nor as `refused`; any other `/start` of a linked account that links nothing (a wrong code, a barred sender, no open
+  request) is settled without an answer and never counted `refused`, while a wrong code still counts as a miss of that
+  sender.
+  The end-to-end notice is recorded only after Telegram took it: a notice refused for the bot's pause goes at
+  the next pass, one that failed otherwise goes at the account's next link (so the notice is the one fixed text that can
+  arrive twice: after a crash between Telegram's answer and that record, at the account's next link).
+  After a link the runner ends the
   batch of updates it is handling: the rest is judged at the next pass with the record that names the new account; the
   runner keeps the version it wrote and polls again only once it holds that version (it fetches the record first and
   waits while the fetch fails).
@@ -505,9 +505,9 @@ After a link the runner ends the
   fixed text or a gap text delivered nothing: the update or the gap rows are kept as they were, for the next token.
 - The hub's word on the service: a status the hub refuses with a `5xx` or `429` says nothing about who serves the owner
   - the poller waits its backoff, as for an unreachable hub, and the row stays `served`; any other refusal ends
-  `served` until the hub takes a status again.
-  The first alignment of a daemon and the stop of an owner's tasks end
-  `served` too: the hub took those statuses before, and the mirror sends nothing until it takes one of this daemon.
+    `served` until the hub takes a status again.
+    The first alignment of a daemon and the stop of an owner's tasks end
+    `served` too: the hub took those statuses before, and the mirror sends nothing until it takes one of this daemon.
 - The device reports the state as metadata, when it changed and before every poll (§4): `PUT
   /v1/device/telegram/{owner}` `{session_id, state, refused, blocked, record_id, record_version}` (with every state the
   record and version the reported state belongs to: a report of another record or of another version than the stored

@@ -26,12 +26,12 @@ Decisions:
    them).
    The workspace keeps `0600`/`0700`: only the owner execute bit carries information.
 2. **The guest carries the mode.**
-`files/import` writes a member with the owner execute bit `0700`; `files/export`
+   `files/import` writes a member with the owner execute bit `0700`; `files/export`
    names `mode` for every file (contract change, additive; `contracts/changes/HOT-62.md`).
    The runner learns from the
    guest version whether it does (`guest_features.FILE_MODES`).
 3. **Every writer keeps it.**
-`tarsafe.repack` and `merge_base.write_import` write `0700` for `100755`; the kept plain
+   `tarsafe.repack` and `merge_base.write_import` write `0700` for `100755`; the kept plain
    tars carry the format in their key (`archives.FORMAT`), so a tar kept before is never taken again.
    The work VM
    mirror writes `0755`/`0644`, the mirror manifest marks an executable file (`+x` after its SHA-256, so a change of
@@ -43,7 +43,7 @@ Decisions:
    The duplicate
    key of `test.run` names each file's execute bit as well, so a run after a `chmod` never joins one on the old modes.
 4. **The commit takes the workspace's mode.**
-A new file gets the mode it has in the workspace, and a change of the
+   A new file gets the mode it has in the workspace, and a change of the
    mode alone is a change.
    For a file the parent already has, the workspace's mode counts only while the directory
    holds git's modes: the latest import of it by the platform (`github.checkout`, or `github.merge_base` that imported)
@@ -54,7 +54,7 @@ A new file gets the mode it has in the workspace, and a change of the
    There, and with a guest before `FILE_MODES`, an existing file keeps the parent's
    mode as before; checking the repository out again makes the modes count.
 5. **Mode-only changes are changes for the workspace protection, too.**
-Where the directory holds git's modes,
+   Where the directory holds git's modes,
    `github.merge_base` reports a `chmod` not committed yet as `workspace_dirty`: against the head a file whose mode
    differs from the head's, against the remembered state (the last import or committed snapshot) its digest, which then
    names the execute bits (`+x` after the blob in `merge_prep.digest`, written by `github.checkout`, `github.merge_base`,

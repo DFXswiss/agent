@@ -13,19 +13,19 @@ Findings and their handling:
    This adds one step for the user in the remote mode (passing a code back to the agent); it
    is the price of E-04 without letting the hub impersonate the user.
 2. **High – a phished agent could mark the notification as read.**
-Fixed: `remote` per row in `GET /v1/me/agents`
+   Fixed: `remote` per row in `GET /v1/me/agents`
    and a banner in the web shell while the main orchestrator is a remote one (no read state hides it) (§4.4).
 3. **Medium – 60 s claim deadline too short** for a conversational agent.
-Fixed: 600 s for remote pairings; the page
+   Fixed: 600 s for remote pairings; the page
    shows the waiting state (§3).
 4. **Medium – agent code could be ground offline** (the attacker picks the pairing ID).
-Fixed: hub nonce, origin and
+   Fixed: hub nonce, origin and
    mode in the code input (§2).
 5. **Medium – invitation path under-specified.**
-Fixed: the code is asked before the passkey is created; the missing
+   Fixed: the code is asked before the passkey is created; the missing
    notification recipient for a new account is a stated residual risk (§6, §7).
 6. **Medium – tool state not defined.**
-Fixed: `pending.json`, `--replace-pending`, lock, `no_pending_pairing`,
+   Fixed: `pending.json`, `--replace-pending`, lock, `no_pending_pairing`,
    deletion in every terminal case (§5).
 7. **Low** – `hub_too_old`, explicit error codes `handover_required`/`handover_unexpected`, clearing `handover_ct` at
    the deadline, identical-repeat check including it, audit details on claim, Crockford base32, notification wording,
@@ -50,7 +50,7 @@ Fixed: `pending.json`, `--replace-pending`, lock, `no_pending_pairing`,
    Handling: see
    below.
 3. **Medium – the hub fake was only checked against itself.**
-Handling: see below.
+   Handling: see below.
 4. **Medium – `wg ungrant` used the effective access (incl. an admin's inherited read, KOR-34)** instead of the
    explicit access; error codes differed from the web.
    Handling: see below.
@@ -71,7 +71,7 @@ Handling: see below.
    rotate again for the same loss; each way a device lost eligibility (log entry, leaving, holding the key) counts on
    its own (a holder loss handled earlier no longer hides a later log loss of the same device).
 2. `Account` raises `LogUnverifiable` for a served log that does not verify; only such an org entitles nobody.
-Any other
+   Any other
    refusal of an org log makes the `CK` check wait (`not_owed`, `reason: org_log_unavailable`; `--force` fails): no
    holder loss, no record dropped.
 3. `tests/platform/tool/realhub/`: the tool against `agent_hub` served over HTTP on the test PostgreSQL (pairing on

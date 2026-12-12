@@ -40,18 +40,18 @@ never be corrected.
    Parsing is
    strict: an invalid declaration is an error naming file and line, never ignored (13-work-vm.md §2.1).
 2. **Resolution.**
-The runner splits the job's command like the shell, follows `cd` and sub-shells, skips prefixes and
+   The runner splits the job's command like the shell, follows `cd` and sub-shells, skips prefixes and
    resolves the script each command runs as far as it can deterministically: interpreters and paths, `bash -c`,
    `npm`/`yarn`/`pnpm` scripts (entry, else the script's own command), `make` targets, the pytest configuration file.
    Several declarations need the largest value of each.
    Files are read from the session's workspace through the
    guest's existing export of listed paths; `test.run` reads its own export.
 3. **Choice.**
-The smallest of today's sizes (`standard`, `large`, `xlarge`) that gives every declared value, at least
+   The smallest of today's sizes (`standard`, `large`, `xlarge`) that gives every declared value, at least
    the requested `size`.
    A declaration the device can never give fails loud with the largest size it has.
 4. **Implicit start and `workvm.request` both use it.**
-`workvm.request` takes the optional `command` and `cwd` the VM
+   `workvm.request` takes the optional `command` and `cwd` the VM
    is for.
    A running or stopped VM of the scope that is smaller is replaced (deleted with the new reason `resized`,
    then a VM of the needed size is obtained in the same scope; the first job on the new VM gets a full mirror of the
@@ -67,14 +67,14 @@ The smallest of today's sizes (`standard`, `large`, `xlarge`) that gives every d
    One VM per scope stays the rule (a second VM of the scope would break the mirror and the
    tool routing of ADR-059).
 5. **No silent default.**
-Without a declaration the job runs on `standard` (or the VM it already has), recorded and
+   Without a declaration the job runs on `standard` (or the VM it already has), recorded and
    shown as "No resource declaration - standard 4 CPU / 8 GiB."
 6. **Record.**
-Every exec job and every test run carries `resources` `{declared, size, reason, message}` (reason
+   Every exec job and every test run carries `resources` `{declared, size, reason, message}` (reason
    `declared`, `not_declared`, `enlarged`) in its tool or operation result, its `workvm.run` / `test.run` event (the
    job view of the web) and the runner log.
 7. **Agents.**
-The harness rules tell session agents to put a declaration into every script they write that runs in a
+   The harness rules tell session agents to put a declaration into every script they write that runs in a
    work VM or a test run.
 
 ## Contracts

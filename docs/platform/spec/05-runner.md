@@ -1542,8 +1542,8 @@ counts only while its VM is needed, and **the free resources, not a fixed number
   - `stopping` and the instance runs (an interrupted stop) → `running` again (the idle pass decides);
   - a `running` or `stopped` task VM whose task has no active session on the device, or session VM whose session is
     final or unknown → deleted (`session_ended`; the end was missed).
-  Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
-  and `slot_settled`.
+    Log `runner.workvm slot_released workvm_id= state= cause=instance_missing|start_interrupted|not_running|sessions_ended`
+    and `slot_settled`.
 - **Sweep** (task `workvm`, every minute after the slot pass; held while the volume of the slot homes is away): rows
   left `deleting` are deleted again, and own `wvm-` instances without a row or pool entry go as orphans.
   The rows go
@@ -1966,8 +1966,8 @@ denied); if it does it is journaled with `decision:"none"` and raises `guest.err
 
 Evaluated in order; first match decides:
 1. Tool `mcp__platform__<t>` with `<t>` in the tool list of `03-api.md` §8.1 → allow.
-1a.
-Tool `AskUserQuestion` of a main session (KOR-39, ADR-076 §3) → the guest requests the operation `human.question`
+   1a.
+   Tool `AskUserQuestion` of a main session (KOR-39, ADR-076 §3) → the guest requests the operation `human.question`
    for the session with `{question}` built from the tool input (each question with its options as a list, cut to
    4000 characters) – sealed and registered like every operation – and denies the tool with "Your question was passed
    to the person through agent.dfx.swiss.
@@ -2219,14 +2219,14 @@ the relay's part defines.
    Otherwise empty the input and `prompt_refused` reason `delivery_failed`
    (KOR-09).
 4. `prompt_accepted` from the hook → `working`; `prompt_delivery` row `accepted`.
-Prompts for a session are delivered strictly in event order.
-A prompt for a `working` main session is registered with
-the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
-A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
-are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
-holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
-takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
-end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
+   Prompts for a session are delivered strictly in event order.
+   A prompt for a `working` main session is registered with
+   the guest at once and typed when the turn ends (step 1 waits for it); the next one waits for its acceptance.
+   A session the device released or cut for a move (§6.7) is `stopping` with `device_short` before the decision's locks
+   are let go: the Deliverer refuses it like every ending session, so no prompt is handed over after the decision; the hub
+   holds the task's new prompts back meanwhile (also after `AGENT_HUB_CAPACITY_MOVE` went off) and the next main session
+   takes them, after the cut turn it repeats, unless a person asked to stop the session (`session.control` `stop`): then its
+   end creates no next session, so a prompt creates the next main session at once (03-api.md §4.6.3).
 
 **Instruction waiting (2026-12-02).**
 A turn can last hours (the agent polls test runs and waits for subagents), and
@@ -3706,7 +3706,7 @@ side by side; the slot of `process.profile` is its `vm` and `target`, ADR-465; a
    host prerequisite of a runner device that still runs the login (`runbooks/runner-installation.md` §1) until the
    strip of ADR-538, checked by `agent-runner doctor` (`login_cli`) and reported as left over by `hardware_only`.
 3. Response 1: `{step:"authorize", url}` with that screen link.
-The user opens it in their own browser, authorizes,
+   The user opens it in their own browser, authorizes,
    copies the code.
 4. Follow-up request (new request ID, same kind `claude.login`, header `follows` = original request ID, `04-crypto.md` §4.5): `{code}` → typed
    into the PTY.
@@ -5763,7 +5763,7 @@ mirror; no blocking call runs on the runner's event loop and no network wait ins
    before the credential refresh brought the record in is served all the same and answers with the "not running"
    text.
 2. Each pass reads the record (`telegram.bot.opened`: the body and the token only inside it).
-A new record version
+   A new record version
    or another record (another record ID: a disconnect and a new connection, which starts at version 1 again) starts at
    `unchecked`, with no version confirmed and the row not `served` until the hub takes a status; a record of another bot also starts `update_offset` at 0 and deletes the former bot's
    `telegram_update` rows (Telegram numbers updates per bot).

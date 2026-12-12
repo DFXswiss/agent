@@ -48,7 +48,7 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
    `flow_unavailable`.
    The GitHub App and the existing token (ADR-065) stay as equal ways.
 2. **Every access refusal is held with one next step.**
-A repository-level pre-check that GitHub refuses for access
+   A repository-level pre-check that GitHub refuses for access
    (`404`; `403` for an organisation's OAuth App restriction, its ban of classic tokens, or SAML single sign-on) is
    held like a missing connection (ADR-066) with the reason `github_access` and the step `next {action, owner, url?}`
    the runner derives from the refusal and the kind of token (GitHub's token prefixes): `connect` (a GitHub App token
@@ -68,13 +68,13 @@ A repository-level pre-check that GitHub refuses for access
    credential arrives, so an installation, an approval or an authorisation at GitHub lets the operation go on by
    itself; after 15 minutes it is rejected with the step in the message.
 3. **No dead button.**
-A runner announces its GitHub ways on the live channel (`github.ways`, `github.device_flow`,
+   A runner announces its GitHub ways on the live channel (`github.ways`, `github.device_flow`,
    `github.oauth_app`, `github.operator`); the hub lists them in `GET /v1/me/devices`.
    The web offers "Connect
    GitHub" only when a device runs a sign-in and otherwise says so and offers the token with a pre-filled link to
    create one; the card's "connect" signs in through the OAuth App on a device that announces it.
 4. **Without a browser.**
-`agent-platform github connect --from-gh` stores the token of the computer's GitHub CLI
+   `agent-platform github connect --from-gh` stores the token of the computer's GitHub CLI
    login (sealed to the device like `--token -`).
 
 ## Consequences

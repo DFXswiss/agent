@@ -252,7 +252,7 @@ score:
    Which of the cases applies
    still gives the countdown estimate (`estimate_ms`) and nothing else.
 7. **Not refused since its last report.**
-A device that refused a session for lack of capacity
+   A device that refused a session for lack of capacity
    (`capacity_exhausted`) is no candidate for that session's workgroup, and has no free slot and no pool VM for any
    workgroup, until its next heartbeat after the refusal.
    Then it is judged from its report like every other device.
@@ -770,7 +770,7 @@ statement (REVIEW.md, "A changed rule, an old text"):
    That is the orchestrator's reading of
    the two examples; the average of the two is the other reading that fits "beides 50 % ist 50 %".
 2. **What CPU use and RAM use are.**
-CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
+   CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
    use of the whole machine (on a Mac active + wired + compressed, without the file cache - amended by ADR-953: `Pages
    active` holds the recently used file cache, so the reading is anonymous less purgeable + wired + compressed) - not the load average and
    not the share of the VM budget (section 2).
@@ -778,7 +778,7 @@ CPU: the busy share of all cores over the last 15 seconds; RAM: the memory in
    with its regular 15-second heartbeat only; a heartbeat sent early because a VM changed its state carries no
    measurement and the stored score stays.
 3. **Many sessions at once.**
-Every session placed before the next measurement shows its effect goes to the same
+   Every session placed before the next measurement shows its effect goes to the same
    device; with the figures of 2026-12-04 that is 8 to 25 sessions, up to +51 points on 36 cores and a full device of
    12 cores.
    The rule is applied literally and nothing corrects it (section 7).
@@ -786,30 +786,30 @@ Every session placed before the next measurement shows its effect goes to the sa
    VM or without a fresh score is no candidate, whatever its score; there is no last resort, and a session waits when
    no device is eligible (section 5).
 5. **A chosen device.**
-A device an operator chose for a task is taken while it is eligible and its score decides
+   A device an operator chose for a task is taken while it is eligible and its score decides
    nothing; otherwise another device is chosen (section 5 (changed by rule E-78 point 6, pull request #960: a chosen device is a preference, never a bond)).
 6. **The workgroup's running VM no longer counts.**
-A session goes to the device with the lowest score also when the
+   A session goes to the device with the lowest score also when the
    workgroup already has a running VM elsewhere, so a new VM of 8 GiB starts there (section 4).
 7. **A refusal holds for one interval.**
-A device that refused a session for lack of room is no candidate for that
+   A device that refused a session for lack of room is no candidate for that
    workgroup until its next report, then it is judged anew; today it stays behind until another session is placed
    there (section 5, point 7).
 8. **No fresh score for more than 30 seconds.**
-Such a device gets no new session and is shown as "no current
+   Such a device gets no new session and is shown as "no current
    measurement"; when no device has one, tasks wait with "No device reports its load" (section 6).
 9. **What the runner still refuses.**
-Only what is physically impossible - no RAM or disk for the VM, the macOS VM
+   Only what is physically impossible - no RAM or disk for the VM, the macOS VM
    limit, a VM that does not start; its own CPU and memory bounds for new sessions are removed (section 8).
 10. **The device card.**
-"Auslastung 63 %" with a CPU and a RAM bar replaces the CPU bar against the runner's bound;
+    "Auslastung 63 %" with a CPU and a RAM bar replaces the CPU bar against the runner's bound;
     the capacity warning loses its reason "CPU" (sections 9 and 10).
 11. **The history is kept for ever**, one row per device every 15 seconds, about 150 MB per device and year
     (section 3, [E-66](../KONZEPT.md#e-66)).
 12. **Devices of the old runner release** take no new session from the hub's release until they are updated, because
     they report no measurement (section 9).
 13. **The list of devices to assign.**
-`GET /v1/workgroups/{wg}/device-candidates`, the list of platform devices a
+    `GET /v1/workgroups/{wg}/device-candidates`, the list of platform devices a
     person may assign to a workgroup, is still ordered by availability (online first, then the most free VM slots,
     the most free VM memory, the device ID; `agent_hub.workgroups.read.candidates`): it is a display list, not the
     placement - the placement follows the score - and whether it should be ordered by the score as well is open.

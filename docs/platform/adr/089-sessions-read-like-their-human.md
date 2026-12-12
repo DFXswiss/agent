@@ -70,7 +70,7 @@ KM-34) and uses "triggered by" of [ADR-083](083-who-speaks-in-a-shared-session.m
     or the inherited read of an admin, ADR-058) - what each of the two may read as a person (E-11).
     An archived
     workgroup is readable by its ID like for people; `list_workgroups` leaves it out as before (it takes no tasks).
-  The credential scope is no workgroup and stays out of reach (ADR-058 §1 unchanged for credentials).
+    The credential scope is no workgroup and stays out of reach (ADR-058 §1 unchanged for credentials).
 - **Instructing human unknown** (a turn with prompts of several people, or no verified author, `turn_actor` NULL):
   reads stay within the session's own workgroup and the organization level.
   Every author whose prompt reached the

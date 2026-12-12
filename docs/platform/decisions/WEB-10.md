@@ -13,20 +13,20 @@ job 5; 03-api.md sections 4.1, 4.8, 4.10; 04-crypto.md sections 4.4, 4.5, 5.10, 
    the user's `CK` (the rule of WEB-09).
    `sealRecord` is tested byte for byte against `contracts/vectors/credential.json`.
 2. **Put.**
-`PUT /v1/me/credentials/{kind}` with `expected_version` from the list and the stored record's ID (HUB-13
+   `PUT /v1/me/credentials/{kind}` with `expected_version` from the list and the stored record's ID (HUB-13
    keeps the ID on update); one retry after `version_conflict` or `epoch_stale` (another browser or a rotation wrote in
    between).
    The current `CK` is the newest own self-wrap that verifies and opens.
 3. **Model choices.**
-Only from `GET /v1/config` (`models`).
-An explicit access kind offers its list; `auto` offers the
+   Only from `GET /v1/config` (`models`).
+   An explicit access kind offers its list; `auto` offers the
    IDs all three kinds allow (the device decides the kind per session, so a model must be valid for whichever it
    picks); "default" (`model_id` null) is always offered and names `defaults.platform` for the platform.
    A model the new
    preference does not allow falls back to the default in the form.
    The locale is sent unchanged.
 4. **Claude login.**
-`claude.login {mode}`; the pasted code is a follow-up request (`follows`), responses of the
+   `claude.login {mode}`; the pasted code is a follow-up request (`follows`), responses of the
    follow-up are read from the follow-up (decision WEB-09 1).
    The newest verified response of original and follow-up
    decides; `authorize` with `automation:"failed"` is shown as `login_automation_failed` with the relay continuing.
@@ -35,20 +35,20 @@ An explicit access kind offers its list; `auto` offers the
    The device stores the token (05-runner.md
    §11.2 step 5); the browser shows only the e-mail of `done`.
 5. **Checks.**
-`credential.check {kind}` for the API key (and the subscription, core only – the UI offers "Check key"
+   `credential.check {kind}` for the API key (and the subscription, core only – the UI offers "Check key"
    and "Check mailbox"), `mailbox.check {}` for the mailbox; the answer is only valid / not valid.
 6. **Quotas.**
-Newest `fetched_at` per window wins (several devices may have polled), order 5 h, week, per model; no
+   Newest `fetched_at` per window wins (several devices may have polled), order 5 h, week, per model; no
    rows = "not available" (no subscription or the usage endpoint did not answer, ADR-010 feature detection).
    Bars use
    `<meter>` (no inline style under the CSP).
 7. **Usage strip.**
-Totals over all sessions of the task (main and subagents): tokens in/out/cache, cost with every
+   Totals over all sessions of the task (main and subagents): tokens in/out/cache, cost with every
    basis that occurs, context share of the main session.
    The counters come from the `usage` of
    `GET /v1/tasks/{task}` and from `session` frames (slice `usage`, newer `updated_at` wins).
 8. **Foreign files (minimal).**
-`web/src/core/tasks/send.ts` (WEB-04): `loadTask` hands the `sessions` of its answer
+   `web/src/core/tasks/send.ts` (WEB-04): `loadTask` hands the `sessions` of its answer
    to `putTaskUsage` (one import, one line), so the task is not fetched twice for the strip (the WEB-05 chat test
    asserts one `GET /v1/tasks/{task}`).
    `web/src/ui/task-tabs/chat/UsageSlot.tsx` (WEB-05): the discovered module path
@@ -60,13 +60,13 @@ Totals over all sessions of the task (main and subagents): tokens in/out/cache, 
    New registration files: `web/src/ui/shell/header/credentials.tsx` (the toast of job 5, a discovered
    header item named after the area) and `web/e2e/helpers/credentials.ts`.
 9. **Spec location.**
-The Playwright specs are `web/e2e/devices/settings-model.spec.ts` and
+   The Playwright specs are `web/e2e/devices/settings-model.spec.ts` and
    `web/e2e/devices/usage.spec.ts`: specs that use the device double must live in `e2e/devices/` (Playwright project
    `devices`, one worker).
    The phone variants run there with the Pixel 7 profile (without its browser type, which a
    describe group cannot switch); the `mobile` project of the config is not changed.
 10. **When a CK rotation is owed (job 5).**
-The hub does not tell a browser which devices hold wraps of its `CK`, and
+    The hub does not tell a browser which devices hold wraps of its `CK`, and
     the spec gives no state for it.
     The job replays the verified logs of all the user's orgs: a device that was a `cred`
     reader before an entry and is not after it, and is not a reader now, lost eligibility at the entry's signed `ts`; a
@@ -87,7 +87,7 @@ The hub does not tell a browser which devices hold wraps of its `CK`, and
     job 5 also treats devices in `cred_holders` that no verified log entitles as a loss; a hub that withholds holders
     can still hide such a loss (KOR-04 decision 4).
 11. **Rotation content.**
-`CK_{e+1}` random, wraps for the user and every reader now (decertified devices and orgs the
+    `CK_{e+1}` random, wraps for the user and every reader now (decertified devices and orgs the
     user left excluded), every record re-sealed by the user (same ID and kind, `version + 1`, new `ts`), in one
     `POST /v1/me/credentials/rotate`.
     Records written by a device that has lost eligibility are **deleted**, not
@@ -101,18 +101,18 @@ The hub does not tell a browser which devices hold wraps of its `CK`, and
     verified org acts (`CK` is per user, every org queue gets the trigger), runs are serialized per store, and nothing
     is written after a sign-out.
 12. **New eligible devices.**
-Wrapping `CK` for a device that becomes eligible is already done by the catch-up job
+    Wrapping `CK` for a device that becomes eligible is already done by the catch-up job
     (job 3, `credWraps`, WEB-06) on the same triggers; job 5 does not wrap again (no duplicate wraps).
 13. **Smaller points.**
-A stored model that the catalog no longer allows for the preference reads as the default.
-The
+    A stored model that the catalog no longer allows for the preference reads as the default.
+    The
     mailbox password length counts code points as the contract does.
     Test fixtures use token texts the repository
     hygiene scan does not match.
     After a refused code (`code_invalid`) the login is started again ("Try again"): the
     device ended that login with a final answer, so a new code needs a new `claude.login`.
 14. **Independent review – handled.**
-High: skew could hide a loss (margin, 10), the hub's `created_at` could suppress
+    High: skew could hide a loss (margin, 10), the hub's `created_at` could suppress
     a rotation (missing or future start fails closed, 10), the user's own removal from an org (`removalLosses`, 10;
     residual named).
     Medium: repeated rotations (handled per sign-in, 10), deletion of unreadable records (now blocks,

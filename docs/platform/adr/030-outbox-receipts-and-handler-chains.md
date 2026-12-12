@@ -33,7 +33,7 @@ the registry refuses a key defined by two areas, so it cannot express "a second 
    The table holds no content: event bodies are ciphertext anyway,
    and the metadata of the other kinds is stored in plaintext in its own table.
 2. **Retention.**
-Receipts older than 7 days leave the live table by the job `outbox.prune_receipts` (hourly), except
+   Receipts older than 7 days leave the live table by the job `outbox.prune_receipts` (hourly), except
    the newest one of each device.
    A resend of an `origin_seq` whose receipt is gone is answered `replayed` (runners
    reuse the sealed bytes of an item for every retry, 05-runner.md §2.3; a week-old unacknowledged item is not
@@ -46,8 +46,8 @@ Receipts older than 7 days leave the live table by the job `outbox.prune_receipt
 3. **`quota_snapshot.resets_at` becomes nullable** in the same migration: the outbox contract allows `resets_at: null`
    for windows without a known reset time (contract `outbox/objects.json` `body_quota`), the column was `NOT NULL`.
 4. **Handler chains.**
-`<area>/outbox.py:HANDLERS` maps an item kind to one handler per area.
-The outbox area
+   `<area>/outbox.py:HANDLERS` maps an item kind to one handler per area.
+   The outbox area
    (`agent_hub/outbox/outbox.py`) registers the base handler of every kind; another area may register a handler for an
    existing kind, which runs **after** the base handler in sorted area order, in the same savepoint and with the same
    item context.

@@ -605,7 +605,7 @@ Each is applied in its simplest reading until the owner decides otherwise.
    placement get no configuration: `decide_placed` reads what `agent_hub.scheduler.settings` bound (the platform root
    key and the model catalog).
 2. Observations and `hub.access_limit`; the states of the model picker on the central limits.
-Built: the outbox
+   Built: the outbox
    item `access_observation` with its contract (`contracts/changes/ADR-818.md`; no runner sends it before step 3),
    `hub.access_observation` (the append-only record of the facts) and `hub.access_limit`
    (`agent_hub.models.limits`, hub migration `20261210100510_access_limits`), the rules of section 6, and one state for every
@@ -666,8 +666,8 @@ Built: the outbox
    the former access and its release time of an order, the other occasions of section 6, the audit and the wait -
    is built with step 4.)
 4. Moves, waits and pauses decided centrally.
-Built.
-**Hub:** the occasions of section 6 beyond the runner's
+   Built.
+   **Hub:** the occasions of section 6 beyond the runner's
    reports (`agent_hub.models.occasions`): the owner's access settings (`PUT /v1/me/settings`: preference, model,
    crossing rules), the task's consent and the task's model, a stored or removed credential record of a model
    access (the routes of own records and of further subscriptions, by a browser or a device) - for a further
@@ -712,8 +712,8 @@ Built.
    listener before the hub's order arrives (step 5); a resume does not ask the hub for a new decision - it
    provisions the current order.
 5. The runner's logic removed, the architecture test, the rule for an old hub.
-Built.
-**Removed from
+   Built.
+   **Removed from
    `src/agent_runner`:** everything section 10 lists, and what only served it - the module `model/exhaustion.py`
    (the streaks and the marks; its read of the quota at once after a `429` stays as measurement in
    `quota/after_limit.py`, which brings the poll of that access forward and marks nothing), the pool's marks and their constants (`DEFER_S`, `GRACE_S`,
@@ -760,7 +760,7 @@ Built.
    **Not yet, and where:** a resume does not ask the hub for a new decision - it provisions the current order; the
    explanation on the session and the remaining documents are step 6.
 6. The explanation in the web client and the agent tool; specifications, contracts and documents.
-Built.
+   Built.
    **Hub** (`agent_hub.models.explain`): `subscriptions.decision` of `GET /v1/sessions/{session}` - no new endpoint,
    the right stays `task:read` - is the newest row of the session in `hub.access_decision`: the ordered access, the
    chosen subscription with the figure "net free" the decision was made with (`figure.free_percent` of

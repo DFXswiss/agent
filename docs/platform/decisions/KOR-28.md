@@ -16,12 +16,12 @@ KOR-28).
    double, a hub stand-in that decides duplicates on `{epoch, tag}` like H5/H6) failed on the old code: the same
    comment with keys `k-1`, `k-2`, `k-3` was `succeeded` three more times and reached GitHub each time.
 2. **Content rule always.**
-`operations/dedupe.fields_for` uses the type's fields whether or not a key is given.
-The
+   `operations/dedupe.fields_for` uses the type's fields whether or not a key is given.
+   The
    key's field set remains only for types without dedupe fields (`github.list_repositories`,
    `github.get_pull_request`, `task.set_title`), where it is the only protection and cannot lift anything.
 3. **What the key still does.**
-It marks a repetition as the same request (03-api.md §1 "different content with the
+   It marks a repetition as the same request (03-api.md §1 "different content with the
    same ID" is a conflict, as in the usual idempotency-key contracts): the same key with the same content is a
    duplicate by the fields; the same key for other content of the same task and type, while an earlier operation with
    it holds its slot (`accepted|executing|succeeded` as in H5, same epoch, created within the type's window),
@@ -31,20 +31,20 @@ It marks a repetition as the same request (03-api.md §1 "different content with
    No new error code
    (the operation error-code list stays closed and unchanged).
 4. **No hub or schema change.**
-One registration still carries one tag; a second slot for the key would need a new
+   One registration still carries one tag; a second slot for the key would need a new
    registration field and a hub migration for no gain over (3).
    Contract changes are description texts only
    (`contracts/changes/KOR-28.md`); the vector file is unchanged.
 5. **Windows on the device.**
-`operations/dedupe.WINDOWS` copies `window_seconds` of `contracts/ops/dedupe-fields.json`
+   `operations/dedupe.WINDOWS` copies `window_seconds` of `contracts/ops/dedupe-fields.json`
    (a test compares them), like `agent_hub.operations.types.WINDOWS`.
 6. **A wanted second time.**
-The specification has no override, and none is added: a repetition is possible after the
+   The specification has no override, and none is added: a repetition is possible after the
    type's window, after the original released its slot (`failed`, `expired`), or with other content.
    A future
    override would need its own audited field approved by the task owner, never a key (ADR-012 amendment).
 7. **Limits (documented, not loopholes for the same content).**
-The key check sees only operations of the task on
+   The key check sees only operations of the task on
    this device and compares tags of one epoch; two concurrent requests with one key may both pass it (an earlier
    operation still `received` does not hold a slot yet).
    Its scope is the task, so a subagent session and its parent

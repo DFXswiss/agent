@@ -20,17 +20,17 @@ plaintext of confidential content to the hub.
    Unverifiable items are shown as a neutral "unverifiable item" row with the
    error code, never as content and never silently dropped.
 2. **Rights in the UI mirror the hub.**
-Controls that the user's verified rights do not allow are not rendered
+   Controls that the user's verified rights do not allow are not rendered
    (not just disabled); the hub enforces again (`03-api.md` §3).
 3. **Push is a hint, pull is the truth.**
-Every live frame can be lost; the client repairs gaps by pulling with its
+   Every live frame can be lost; the client repairs gaps by pulling with its
    cursors (`03-api.md` §5).
    The tabs of one browser profile share one live stream per user and query (§12.5): only
    its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
 4. **Mobile first.**
-Every screen works on a 360 × 640 CSS-pixel viewport (§12).
+   Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.**
-A countdown with real status is shown instead (§4).
+   A countdown with real status is shown instead (§4).
 
 ## 2. Stack and structure
 
@@ -521,12 +521,12 @@ when the login ceremony returns no PRF result (detected **per login**, `04-crypt
    after unlocking, create a non-extractable AES-GCM key in IndexedDB that encrypts the identity bundle locally
    (`persist/device-key`); the browser then stays signed in (rule E-40) and the next login on this browser unlocks
    with it; (c) add a PRF-capable passkey from another signed-in device (§3.6).
-The device key is per browser profile and is also the key of "Stay signed in" (§3.4, rule E-40,
-[ADR-102](../adr/102-stay-signed-in.md)): written after every unlock while that choice is on, deleted when it is off
-and at sign-out.
-`/settings` lists it under "Stay signed in" ("This browser stays signed in and opens your data without
-a passkey (since …)") with "Forget on this browser" (deletes the IndexedDB entry and stops the renewal of §2.6; a reload
-then asks for the passkey), or, without an entry, "Stay signed in on this browser".
+   The device key is per browser profile and is also the key of "Stay signed in" (§3.4, rule E-40,
+   [ADR-102](../adr/102-stay-signed-in.md)): written after every unlock while that choice is on, deleted when it is off
+   and at sign-out.
+   `/settings` lists it under "Stay signed in" ("This browser stays signed in and opens your data without
+   a passkey (since …)") with "Forget on this browser" (deletes the IndexedDB entry and stops the renewal of §2.6; a reload
+   then asks for the passkey), or, without an entry, "Stay signed in on this browser".
 
 ### 3.4 Login and unlock (`/login`)
 
@@ -782,174 +782,174 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   3. a click on a subscription opens its details: the counted windows one by one (5 hours and week; a token file its
      binding one), each with share left, a thinner bar and its reset as time of day and the time to it, and the source
      and age of its reading.
-  The clicks replace the former switch "detailed"; there are no totals per window.
-  Whether an account is usable and
-  the release of an exhausted one ("usable again 14:05 (in 1 hr 30 min)") are the hub's, by
-  the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
-  now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
-  Amber at 30 % left or less, red at 10 % or
-  less, a reading older than 60 minutes marked old.
-  Data: `GET /v1/me/subscriptions` and every record opened in the
-  browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
-  /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
-  not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
-  token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
-  listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
-  (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
-  "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
-  by a sentence ("Shared subscription"), each with its ID behind the copy control beside the name (`NameWithId`,
-  ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well, the
-  (i) of a total with a copy control per shared subscription; the accessible name of its bars keeps the ID, so a
-  screen reader tells several apart), counted once in
-  the totals of "DFX Workspace" and listed apart below the own ones under "Used by your tasks, owned by others",
-  grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
-  their use names, by organization ID) and the operator's pool last, without any action that changes them, their
-  third level with a link to "Who used how much",
-  the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
-  cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
-  Every account names the source of its
-  reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
-  minutes is marked old.
-  "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
-  place of its forms (ADR-642).
-  The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
-  default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
-  5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
-  5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
-  inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
-  when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
-  5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sort by" ("Sortieren nach"; 2026-12-04 as "Sorted by", the shared control of a full list since ADR-796; sorting only: "alphabetical" – the default,
-  the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
-  usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
-  The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
-  (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
-  its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
-  "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
-  release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
-  one with several lists a provider line each.
-  The third level of the page adds what the former table showed and the
-  levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
-  (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
-  set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
-  The table
-  is gone.
-  Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
-  sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
-  (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
-  less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
-  the sum, the count and the subscriptions left out and why (the hub's `factors` and the `subscriptions` of each
-  total, with their parts and why one is left out).
-  The lines open and close with a button
-  (`aria-expanded`).
-  A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
-  it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
-  (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
-  out).
-  The page and its texts load lazily.
-  **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02; open at the top of the landing page,
-  directly below its figures, since the owner's decision of 2026-12-11 – from ADR-796 until then below the list and
-  closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
-  total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
-  x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
-  sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable".
-  Every point is the hub's
-  (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
-  the step that holds now, so its point is the total the categories show; a record used up until a release that has
-  passed by then is usable again –; a step in which no subscription of a line was measured in the step or at most 30
-  minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now.
-  Read
-  when shown, when
-  the range changes and every minute; only the user reads it.
-  **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
-  below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
-  from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
-  that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
-  use an empty slot.
-  Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
-  owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
-  subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
-  the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
-  into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
-  colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
-  of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
-  The note behind
-  the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use).
-  The
-  hours are those of the viewer's clock (they begin at the minute of
-  the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
-  and the hour of the change and the one after it name the zone's offset in their label.
-  The chart of §9.1 in its bar
-  form: short numbers on the value axis ("2B"), the tooltip with the hour (its start with the date, and its
-  end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
-  the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
-  end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
-  sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
-  first (at most 360 rows, §9.1: for 30 and
-  90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
-  keyboard).
-  Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
-  shows them.
-  Read when shown, when the range changes and every minute; only the user
-  reads it.
-  A person whose page lists no subscription (none of their own, none of another owner their sessions may
-  use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
-  person's use of other people's subscriptions (`subscriptions.hours.note.own`).
-  **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
-  be measured, or soon will not be, shows on the page what is to be done, with its button
-  and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
-  being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
-  platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
-  for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
-  never marked old.
-  The button opens the login on the page: automatic for a subscription with its own mailbox, so the
-  provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
-  in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
-  `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
-  notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
-  The
-  subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
-  home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
-  they are no task) as long as the hub names the need; a `subscription.attention`
-  notification arriving live (the stream is opened with `account=1`) loads them again at once.
-  The page is the
-  overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
-  subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
-  navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
-  sub-navigation (§12.1).
-  **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
-  top of the page (ADR-091 §3c) has beside the range switch, in the one row above both charts, the switch "Preview" ("Vorschau", until 2026-12-07
-  "Preview as long as the range"), on by default.
-  On, the time axis is exactly `[now − R, now + R]` for the chosen range
-  R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
-  more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
-  days), "now" the hub's time of each read and ticks that never overlap –, on a light background with the caption
-  "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
-  release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
-  time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows.
-  After "now" every subscription counts with what it will have then (2026-12-12, owner: "Die
-  Berechnung der Vorschau, blaue Linie, ist fehlerhaft." – the line stopped at about 92 %): every window free again at
-  its reset (one without a reset at the latest one period after its reading: 5 hours, a week), a used-up one 0 % until
-  its release (a release that has passed, a deferral that ends, or – without a known release – the latest reset of its
-  used-up windows), so without further use the line reaches 100 % within at most 7 days.
-  A subscription that does not
-  recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
-  "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
-  how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
-  provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
-  word for a state that is not usable), so the line never ends below 100 % unexplained.
-  One
-  sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
-  75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
-  written, "already now", "not within 7 days").
-  The legend names every line once, without values; the tooltip and the data table mark the foreseen values
-  ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
-  "now" (the figure the list shows) and the caption.
-  Off, the chart is the course alone, "now" at its right end.
-  Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
-  – of `GET /v1/me/subscriptions/summary` with each line's `held`, ADR-091 §3e); the agent tool's `subscriptions
-  history --preview` and `subscriptions summary` give the same rule over the 7 days of the milestones, with the
-  subscriptions that do not recover.
+     The clicks replace the former switch "detailed"; there are no totals per window.
+     Whether an account is usable and
+     the release of an exhausted one ("usable again 14:05 (in 1 hr 30 min)") are the hub's, by
+     the rule of ADR-081 §6 (`state` of `GET /v1/me/subscriptions`, the state and `until` of a token file); "usable
+     now" and the next release count them as that summary does (ADR-091 §3), without the subscriptions only to look at.
+     Amber at 30 % left or less, red at 10 % or
+     less, a reading older than 60 minutes marked old.
+     Data: `GET /v1/me/subscriptions` and every record opened in the
+     browser (name, note, address, logged in or not, use; ADR-090), and every figure from the hub's `GET
+     /v1/me/subscriptions/summary` (ADR-091 §3e, 2026-12-04: the page computes none; the query names the records that do
+     not verify or could not be loaded and the keys of the sealed names): for the platform role `operator` also the
+     token-file subscriptions of the granted organizations (a token file named like an own record, ignoring case, is not
+     listed again – the record's row stays, with the file's reading when it has none), and the subscriptions of other owners the user's sessions may use
+     (`shared`, ADR-703: the operator's pool, an organization's share), one shared with an organization named
+     "Subscription of <owner>" with the owner's member name of that organization (ADR-754, `owner_id`), one of the pool
+     by a sentence ("Shared subscription"), each with its ID behind the copy control beside the name (`NameWithId`,
+     ADR-796 C9: until then a small second line, ADR-073 `NoName`; the (i) texts name it by the sentence as well, the
+     (i) of a total with a copy control per shared subscription; the accessible name of its bars keeps the ID, so a
+     screen reader tells several apart), counted once in
+     the totals of "DFX Workspace" and listed apart below the own ones under "Used by your tasks, owned by others",
+     grouped by the organization they are usable through ("Shared with the organization <name>", the first organization
+     their use names, by organization ID) and the operator's pool last, without any action that changes them, their
+     third level with a link to "Who used how much",
+     the one place of the user's own use of them and the user's sessions with their tasks (rule E-61) (every one, never
+     cut, ADR-788 §2 l: each group a windowed list, `subscriptions.shared`, §12.4); refreshed every minute.
+     Every account names the source of its
+     reading (device or token file); a closed provider line one of whose counted headline readings is older than 60
+     minutes is marked old.
+     "Add subscription" leads to the page "Manage subscriptions" (`/subscriptions/manage`), the one
+     place of its forms (ADR-642).
+     The page has the switch "Fable only (5h, week and week of Fable)" at the top (off by
+     default; ADR-091 §3a: off, no Fable information anywhere – the week of Fable is left out – and everything counted on
+     5 hours × week; on, every figure on all three levels computed only on what is left for Fable: per subscription
+     5 hours × the fuller of the week and the week of Fable (Fable use counts in all three, the week of Fable is a cap
+     inside the week; corrected 2026-12-02, so the Fable figure is never freer than the general one), usable or not and
+     when by the hub's `fable_state` – a used-up 5 hours, week or week of Fable blocks Fable –, the third level showing the
+     5 hours, the week and the week of Fable, the (i) naming which of the two weeks is multiplied) and the control "Sort by" ("Sortieren nach"; 2026-12-04 as "Sorted by", the shared control of a full list since ADR-796; sorting only: "alphabetical" – the default,
+     the own subscription first, then by name –, "least free" – by the net free figure, none last – and "usable again" –
+     usable now first, then the soonest usable again; the two orders by a figure are the hub's `orders`).
+     The page shows every subscription once (§12.3b, 2026-12-02), in two categories by its use alone – "DFX Workspace"
+     (own sessions, the pool or organizations) and "View only" (the hub's category `view`, "Nur Ansicht") –, each with
+     its own first level: its count, its "net x% free" (a subscription only to look at never counts in that of DFX Workspace nor in
+     "usable now"; that of "View only" is the mean of its own figures, without "usable now"), "action needed", the next
+     release and the old mark; a category with one provider names it in its line and lists its subscriptions directly,
+     one with several lists a provider line each.
+     The third level of the page adds what the former table showed and the
+     levels did not: status (where the line does not say it), note, use, listed (record or token file), plan and changed
+     (time of the record), and the way to the page "Manage subscriptions" where a subscription is renamed, noted, its use
+     set, logged out and removed; "Log in now" for a further subscription that is not logged in stands in its line.
+     The table
+     is gone.
+     Every "net x% free" and every "x% free" of a window has an (i) (a button named "How … is computed", a
+     sheet of §12.1/§12.3): a subscription's figure as the product of its counted windows with the numbers
+     (`factors`), the windows that do not count, or the hub's used-up state with its release; a window's share as 100 %
+     less the used share (free again after its reset); a total as the mean of the figures it counts, with each figure,
+     the sum, the count and the subscriptions left out and why (the hub's `factors` and the `subscriptions` of each
+     total, with their parts and why one is left out).
+     The lines open and close with a button
+     (`aria-expanded`).
+     A subscription whose record does not verify (`unverifiable`, ADR-082 §9.14) has no use, so
+     it is listed in "DFX Workspace" as "Subscription (not verifiable)" with its code, why and the error catalog's text
+     (§2.5), and counts in none of its figures (named apart, "1 not verifiable"; its (i) names it among the ones left
+     out).
+     The page and its texts load lazily.
+     **"Net free" over time** (SUB-HISTORY, SUB-SUMMARY, ADR-091 §3c, 2026-12-02; open at the top of the landing page,
+     directly below its figures, since the owner's decision of 2026-12-11 – from ADR-796 until then below the list and
+     closed until asked for, at the very top of the page before), a line chart of the course of "net x% free" (`FreeChart`): one line per category and provider – the
+     total its line in the category shows ("DFX Workspace · Claude", "View only · Claude") –, y the share left (0–100 %),
+     x the time, the range switch (1 h, 5 h, 24 h, 7, 30, 90 days), legend and tooltip (uPlot), a
+     sparkline per line on a phone and the accessible data table (§9.1); it follows "Fable".
+     Every point is the hub's
+     (`history` of `GET /v1/me/subscriptions/summary` with the range's span, ADR-091 §3e), at the step's end – now for
+     the step that holds now, so its point is the total the categories show; a record used up until a release that has
+     passed by then is usable again –; a step in which no subscription of a line was measured in the step or at most 30
+     minutes before its end (now for the current step) is a gap, and so is a step that starts after the hub's now.
+     Read
+     when shown, when
+     the range changes and every minute; only the user reads it.
+     **Token use per hour** (SUB-HOURS, 2026-12-07: "ein Diagramm mit dem Tokenverbrauch pro Stunde als Balken"): directly
+     below the course of "net free", on its time axis and with its line "now", a bar chart (`HoursChart`): one bar per hour of the range of that chart's switch –
+     from the start of the hour that holds now minus the range up to now, so 24 h has 25 bars –, its height the tokens of
+     that hour as the hub sums them (`GET /v1/me/subscriptions/usage/hours`; the browser sums nothing), an hour without
+     use an empty slot.
+     Since 2026-12-10 ([ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md), the
+     owner: "alle workspace mitglieder müssen alles aus diesem workspace sehen") the bar counts the total use of the
+     subscriptions the page lists – every use of the user's own ones and every use of the workspace's (another owner's
+     the user's sessions may use through the user's organizations) by the sessions of those organizations – and is split
+     into one stacked part per line of the course: "DFX Workspace · Claude", "View only · Claude", in the course's
+     colours and order, named so in the legend, the tooltip and the data table (one column per line); the user's own use
+     of subscriptions the page does not list is a last part of its own, "Other subscriptions (your use)".
+     The note behind
+     the (i) beside the title (`subscriptions.hours.note`) says so; a token file of a platform device adds nothing (no rows of use).
+     The
+     hours are those of the viewer's clock (they begin at the minute of
+     the zone's offset, read at now); a day on which the clock is set back has 25 bars, one on which it is set forward 23,
+     and the hour of the change and the one after it name the zone's offset in their label.
+     The chart of §9.1 in its bar
+     form: short numbers on the value axis ("2B"), the tooltip with the hour (its start with the date, and its
+     end) and the exact value of each line under the mouse (none beside the bars), and on the keyboard – the chart takes
+     the focus, the arrow keys, Page Up and Page Down (a day), Home and End choose a bar on the time axis (a bar cut by an
+     end of the shared axis counts, one beside it not), its tooltip shows and is read out (a live region) –, a
+     sparkline of stacked bars on a phone and the data table with the hours and the exact value of each line, newest
+     first (at most 360 rows, §9.1: for 30 and
+     90 days it shows the newest 360 hours and says so; the older ones are on the chart under the mouse and the
+     keyboard).
+     Loading, failure with reload and the empty state ("No data", for a range without any use) as the course
+     shows them.
+     Read when shown, when the range changes and every minute; only the user
+     reads it.
+     A person whose page lists no subscription (none of their own, none of another owner their sessions may
+     use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
+     person's use of other people's subscriptions (`subscriptions.hours.note.own`).
+     **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
+     be measured, or soon will not be, shows on the page what is to be done, with its button
+     and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login
+     being renewed" while the platform logs it in by itself (no button) – and below why (the cause and what stops the
+     platform; the hub's `need` of `GET /v1/me/subscriptions`; an unreadable reading without one, from an older hub, asks
+     for a login); the provider line counts them ("action needed: 2") instead of "n not readable", and such a line is
+     never marked old.
+     The button opens the login on the page: automatic for a subscription with its own mailbox, so the
+     provider's check for humans is shown right there (`HumanCheck`), else link and code; the own subscription's login is
+     in its credentials on the page "Model access" (§8.2, `/subscriptions/access#settings-credentials`).
+     `?login=<id>` opens a login at once (one click from "Needs a decision" or from the
+     notification `subscription.attention`, §6.2); every login starts a new check when the provider's one ran out.
+     The
+     subscriptions that ask for a login or a check stand at the top of the list of the tile "Needs a decision" on the
+     home page (§4.0; the longest waiting first, counted in the number of that tile but not in the sum of the open tasks,
+     they are no task) as long as the hub names the need; a `subscription.attention`
+     notification arriving live (the stream is opened with `account=1`) loads them again at once.
+     The page is the
+     overview of the category "AI subscriptions" ("KI-Abos", ADR-642) with its pages "Who used how much", "Manage
+     subscriptions" and "Model access" (`screens/subscriptions/nav.ts`): for every signed-in user one item of the main
+     navigation right below Orchestrator, on phones under "More", current on each of its pages, which are its
+     sub-navigation (§12.1).
+     **Preview** (ADR-091 §3d, 2026-12-02, "now" in the middle since 2026-12-04): the chart "Net free over time" at the
+     top of the page (ADR-091 §3c) has beside the range switch, in the one row above both charts, the switch "Preview" ("Vorschau", until 2026-12-07
+     "Preview as long as the range"), on by default.
+     On, the time axis is exactly `[now − R, now + R]` for the chosen range
+     R – the course of the last R left of a line "now" in the middle, reaching the left end (the page reads one step
+     more, the one that holds `now − R`), the preview over the next R right of it (also beyond 7 days for 30 and 90
+     days), "now" the hub's time of each read and ticks that never overlap –, on a light background with the caption
+     "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
+     release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
+     time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
+     figure the list shows.
+     After "now" every subscription counts with what it will have then (2026-12-12, owner: "Die
+     Berechnung der Vorschau, blaue Linie, ist fehlerhaft." – the line stopped at about 92 %): every window free again at
+     its reset (one without a reset at the latest one period after its reading: 5 hours, a week), a used-up one 0 % until
+     its release (a release that has passed, a deferral that ends, or – without a known release – the latest reset of its
+     used-up windows), so without further use the line reaches 100 % within at most 7 days.
+     A subscription that does not
+     recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
+     "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
+     how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
+     provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
+     word for a state that is not usable), so the line never ends below 100 % unexplained.
+     One
+     sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
+     75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
+     written, "already now", "not within 7 days").
+     The legend names every line once, without values; the tooltip and the data table mark the foreseen values
+     ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
+     "now" (the figure the list shows) and the caption.
+     Off, the chart is the course alone, "now" at its right end.
+     Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
+     – of `GET /v1/me/subscriptions/summary` with each line's `held`, ADR-091 §3e); the agent tool's `subscriptions
+     history --preview` and `subscriptions summary` give the same rule over the 7 days of the milestones, with the
+     subscriptions that do not recover.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md); a calm page since
   [ADR-796](../adr/796-calm-pages.md), §12.3c): the page `/subscriptions/usage` of the category "AI subscriptions"
   (2026-12-02: the section below the categories made the page `/subscriptions` too long), one name everywhere – the
@@ -3757,8 +3757,8 @@ The long-task monitor
    counts as lost: rotate `CK` (and delete the records it wrote) – also for orgs whose log this browser does not hold
    (KOR-04; waits while an org has no verdict yet).
    Right after a rotation the personal vault items are sealed again under the new `CK` (ADR-904 S1e).
-5a.
-**Vault re-seal** (`vault-reseal`, ADR-904 S1e): on login and on the interval, in the queue of the first verified
+   5a.
+   **Vault re-seal** (`vault-reseal`, ADR-904 S1e): on login and on the interval, in the queue of the first verified
    org and serialized with the credential re-wrap, every personal vault item that is not revoked, is sealed under an
    older epoch than the newest own `CK` and was written by the user or a current agent of the user is sealed again by
    the user under the newest `CK` (version + 1, same ID, kind, body and expiry).

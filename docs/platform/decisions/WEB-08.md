@@ -36,7 +36,7 @@ steps 1–2, §5.2, §5.2a, §6.1, §6.3 W1; 03-api.md §4.1 lookup, §4.3; ADR-
    not checked against the browser clock: the hub answers expired invitations with `invite_unknown` and refuses an
    expired `accept`.
 4. **Logs with platform devices.**
-The invitee is not signed in and cannot read the platform log, which L5 needs for
+   The invitee is not signed in and cannot read the platform log, which L5 needs for
    `device_assign` with `platform_seq`.
    Before the registration such a log is anchored without signatures: gapless
    `seq` and `prev` links over all entries (L1, L2) ending at the served head (`log_chain`), the package head on the
@@ -52,13 +52,13 @@ The invitee is not signed in and cannot read the platform log, which L5 needs fo
    platform head is not compared with a stored one here (the log job does that for every sign-in); a rolled-back
    platform log could only hide a later decertification, which the hub enforces anyway (review finding, accepted).
 5. **Intro.**
-Org and workgroup names from the package (`org_name`, `wg_names`; empty names show "an organization" /
+   Org and workgroup names from the package (`org_name`, `wg_names`; empty names show "an organization" /
    "Unnamed workgroup"); role, workgroups with access (default workgroup always read and write) and expiry from the
    verified `invite` entry.
    The display name (1–80 characters, `displayName` of WEB-03) is asked on the intro (new
    user) or in `existing_account` (`ready`), since every org has its own `member.profile`.
 6. **Existing account.**
-`unlocked` goes to `existing_account` ready; a `locked` session (identity not in memory)
+   `unlocked` goes to `existing_account` ready; a `locked` session (identity not in memory)
    goes to `existing_account` with the passkey sign-in; anonymous users get the intro with "I already have an
    account".
    The sign-in is the login ceremony of §3.4 in place (the fragment cannot survive a detour via `/login`);
@@ -75,12 +75,12 @@ Org and workgroup names from the package (`org_name`, `wg_names`; empty names sh
    The batch passes the
    client-side batch rules before it is sent (an existing member is refused with `log_accept`).
 8. **Org key rotated after the invitation.**
-The package then lacks the current org key: the `accept` is sent without
+   The package then lacks the current org key: the `accept` is sent without
    `member.profile` (it cannot be sealed).
    The display name is queued with the self-wraps (decision 9) and the job
    sends the event as soon as the user holds the current org key (catch-up by another member, W2).
 9. **Self-wraps job (`core/jobs/self-wraps.ts`, job 6, order 35, triggers `login`/`log`/`interval`).**
-The screen
+   The screen
    queues the package keys (and a pending display name, decision 8) after the `accept` for the joining user
    (module-level queue per store, like the platform lock of the log job; it never leaves memory).
    A queue of another
@@ -97,14 +97,14 @@ The screen
    The screen triggers the `log` jobs after installing the org
    (`app.tasks.refreshLog`).
 10. **Retries.**
-`seq_conflict` (an admin appended in between): if `GET /v1/me` already lists the org, the `accept` was
+    `seq_conflict` (an admin appended in between): if `GET /v1/me` already lists the org, the `accept` was
     stored and its answer lost – the log is read as a member, verified like the lookup log and must contain this
     invitation accepted by the user (`log_accept` otherwise); else a new lookup (the invitee cannot read the org log)
     whose log must extend the verified one (`log_rollback`), verification and a rebuild, three builds in total.
     Other
     failures show "Try again"; `invite_registered` and invalid invitations end in the invalid state.
 11. **Installing the org (change in `core/account/session.ts`, WEB-03).**
-`installOrg` pinned the user's own signing
+    `installOrg` pinned the user's own signing
     key as founder, correct only for an org the user founded.
     It now pins the founder of the verified log
     (identical for genesis, the package's founder for a joined org) and accepts any object with `org`, `log` and
@@ -118,7 +118,7 @@ The screen
     already have an account" (the hub accepts its own registered user); anyone else gets `invite_registered` from the
     hub.
 13. **Tests.**
-Vitest: `tests/core/account/join.test.ts` (package and log checks against the simulated org of the core
+    Vitest: `tests/core/account/join.test.ts` (package and log checks against the simulated org of the core
     test world, manipulated lookup answers: another founder, dropped/forged/foreign `invite` entries, forged
     signatures, wrong served head, revoked/consumed invitations, package of another org, platform-device logs;
     `accept` batch checked by the simulated hub's batch rules; retries), `tests/core/jobs/self-wraps.test.ts`,
@@ -130,10 +130,10 @@ Vitest: `tests/core/account/join.test.ts` (package and log checks against the si
     The jsdom harness answers the log job's incremental read itself because the account
     sim hub ignores `?after=`.
 14. **E2E-02, E2E-03, E2E-39** (`e2e/platform/specs`) do not exist yet; they are written by SCN-03.
-The web-level
+    The web-level
     spec covers their browser part.
 15. **Review findings left as they are.**
-A device-invitation code opened in the browser shows the blocking message
+    A device-invitation code opened in the browser shows the blocking message
     (`invite_not_in_log`) rather than the invalid one – safe, and such codes are not links.
     The lost-answer path
     checks the member log against the package head, not against the newer lookup head (a fork in between needs

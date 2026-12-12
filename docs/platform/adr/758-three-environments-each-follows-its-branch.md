@@ -139,7 +139,7 @@ In this order, for the head commit of the environment's branch; the running hub 
 1. **Source and image** of the commit, built beside the running hub.
    Red: nothing changed; the commit is marked.
 2. **Plan**: `agent-hub migrate --plan --list` from the new image (owner connection, read-only).
-It prints `plan
+   It prints `plan
    <applied> <pending>` and the pending versions.
    Red is exit 1 with `failed <step>`; nothing changed.
    A red plan
@@ -165,7 +165,7 @@ It prints `plan
    Without a pending migration no backup is taken.
 4. **Stop** the running hub: exactly one hub process per database (hub-operation.md §1).
 5. **Migrate**: `agent-hub migrate` from the new image.
-It prints `applied <n>` or `unchanged <n>`; every pending
+   It prints `applied <n>` or `unchanged <n>`; every pending
    file is applied in one transaction.
    Red (`failed <step>`): the transaction is rolled back, the schema is the old
    one; start the previous image and mark the commit.
@@ -194,10 +194,10 @@ It prints `applied <n>` or `unchanged <n>`; every pending
      the hub stays stopped, the timer raises an alert that says so and repeats the lock check and the plan until
      they answer; a fault that stays needs a person.
      Meanwhile no newer head of the branch starts a release.
-   A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
-   one-time widening of `hub.schema_version.version`, which the previous image accepts).
+     A release whose step 2 had nothing pending needs no second read: its schema did not change (apart from the
+     one-time widening of `hub.schema_version.version`, which the previous image accepts).
 6. **Start** the hub of the new image and **check** it: `GET /v1/health`, and the checks of the stack.
-Red without a
+   Red without a
    migration in step 5: start the previous image on the same database.
    Red after a migration was applied: the way
    back restores the restore point of step 3 and then starts the previous image; writes since step 3 are lost

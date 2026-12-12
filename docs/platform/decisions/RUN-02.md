@@ -10,7 +10,7 @@ Small decisions of the sync package (05-runner.md §2.3, 03-api.md §1, §6.1–
    `contracts/`), `extensions.py` (two discovered points, see 6), `runtime.py` (per-daemon objects) and
    `shutdown.py` (the outbox flush as `ShutdownHook`, as RUN-01 suggested).
 2. Legacy reuse: `agent_cli.keys.request_text`/`response_text` are imported read-only (00-overview.md §5).
-The host
+   The host
    line rules of `agent_cli.keys.hub_origin` and the answer checks of `agent_cli.keys.verify_answer` are copied and
    adapted in `http.py` (they are not in the import allow-list).
 
@@ -62,7 +62,7 @@ The host
     The set of items to reseal is kept in memory: after a restart the stored sealed
     bytes are sent again and the hub answers `reseal` again (no conflict, the hub never stored them).
 13. Wipe continuation: while `pushed_origin_seq` is unknown (fresh or wiped store) nothing is pushed.
-The position is
+    The position is
     taken from `GET /v1/device/state.last_origin_seq` — by the push loop itself, and through
     `outbox.adopt_hub_position(conn, storage_key, last_origin_seq)` for RUN-03's reconcile step.
     Items written before
@@ -72,7 +72,7 @@ The position is
     A device that is not
     `active` pushes nothing.
 14. `origin_seq_gap` rewinds `pushed_origin_seq` to `expected - 1`.
-An `expected` that is missing, below 1 or above
+    An `expected` that is missing, below 1 or above
     the local maximum + 1 cannot be served and is treated as fatal like a conflict (`origin_seq_gap`).
 15. Fatal conditions are persisted as `sync_state.sync_fatal`, logged as `runner.alert <code>`, kept as
     `Pusher.fatal` for the metrics sink of RUN-15 (`agent_runner_device_sync_fatal`), and end the `sync` task (a

@@ -114,15 +114,15 @@ Only into an **empty, migrated** database:
    org of large context checkpoints and signed events).
    The same limit as for the export is enough.
 4. `agent-hub rebuild-projections --check` – one JSON line; `differences` must be empty.
-Its table comparison reads one
+   Its table comparison reads one
    digest per row through a cursor, so it also works for tables larger than 1 GB.
 5. `agent-hub audit verify` – exit 0 (in its own container, §2).
 6. Start the hub.
-Browsers and runners reconnect with their stored cursors; a browser that saw a newer log than the
+   Browsers and runners reconnect with their stored cursors; a browser that saw a newer log than the
    restored one stops with `log_rollback` for that org – this is correct behaviour (data newer than the export are
    lost) and needs a decision of the org's admins, not a database edit.
 7. Runners whose outbox ran ahead of the export: a runner prunes acknowledged outbox items after one hour.
-If the
+   If the
    restored hub asks it for an item it no longer holds (`origin_seq_gap` with `expected` below its stored range), the
    runner confirms the hub's position (`GET /v1/device/state`), renumbers its remaining items to follow it and reports
    the loss (`runner.alert` `outbox_items_lost` with the count, as a log line and as an audit row); it keeps pushing.
@@ -150,11 +150,11 @@ The runner identity lives outside the database (`device.json`, `keys/device.key`
 1. `agent-runner uninstall --keep-identity` (stops the service, deletes VMs and the store, keeps the identity), or
    delete only the store directory with the daemon stopped.
 2. Install the service again ([runner-installation.md](runner-installation.md)).
-The runner fetches its state: the
+   The runner fetches its state: the
    outbox continues at `last_origin_seq + 1` from `GET /v1/device/state`, prompts in `delivered_prompt_event_ids`
    are not delivered again, scope keys are fetched again as wraps, workgroup VMs are recreated.
 3. `agent-runner doctor` – no `sync_fatal`.
-An `origin_seq_conflict` means the store was not empty or was restored
+   An `origin_seq_conflict` means the store was not empty or was restored
    from an old copy: never restore a runner store from a backup, wipe it instead.
 
 Local data that only the runner held (operations' plaintext parameters, local journals) are gone after a wipe;

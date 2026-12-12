@@ -10,18 +10,18 @@ Design: [ADR-079](../adr/079-no-approval-as-precondition.md).
    entry, registration, credit.
    Parts that never reach the model (a waiting task, refusals) need no step.
 2. **The operator and the founder are agents alone.**
-Both register with `agent-platform register --own-account` and
+   Both register with `agent-platform register --own-account` and
    an operator invitation; the founder creates the team organizations and the tasks with `agent-platform task create`,
    which is exactly the path that now assigns the platform device itself (`ensure_device`).
    The person with the
    own-access preference works in the browser, because the card `chat.model-access` is part of the evidence.
 3. **Switches start explicitly off and end off.**
-The spec appends `set-policy … off` for both switches first, so the
+   The spec appends `set-policy … off` for both switches first, so the
    request rule's "answered" time is defined, and turns both off again at the end: later specs (E2E-05) expect a team
    organization without platform access.
 4. **Operator subscriptions on a further runner instance.**
-The stack had no operator-subscription directory.
-The
+   The stack had no operator-subscription directory.
+   The
    orchestrator's spawn route got the option `operator_subscriptions` (a 0700 directory beside the instance's home with
    one 0600 token file of the subscription-token shape, random per spawn, removed with the instance).
    The model double
@@ -33,7 +33,7 @@ The
    The team
    organization gets the instance by `device assign --org … --device …`, so the scheduler has exactly one candidate.
 5. **The forged switch entry is sent by the test itself.**
-The operator CLI signs with the root key and refuses a
+   The operator CLI signs with the root key and refuses a
    foreign key locally (`platform_root_mismatch`) before the hub sees anything.
    The spec therefore builds a
    `platform_policy` entry signed by a random Ed25519 key and sends it in a root-signed request (the test root key is

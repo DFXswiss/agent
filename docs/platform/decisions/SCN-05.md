@@ -60,7 +60,7 @@
    The VM and runner-device scans receive the first 8 characters of each value and the SHA-256
    of the whole value, never the value itself (a command line inside a VM is journaled by sudo).
 10. **Test API key shape**: random `e2e-api-key-…` (the contract allows any printable key).
-A provider-shaped
+    A provider-shaped
     `sk-ant-…` key typed into the page ends up in a retained Playwright trace of a failed spec and the artefact scan
     rightly treats every such value as a leaked real key.
 11. **Budget step**: the hub is restarted with `AGENT_HUB_PLATFORM_BUDGET_USD_PER_ORG_DAY=0.001`, below what the org

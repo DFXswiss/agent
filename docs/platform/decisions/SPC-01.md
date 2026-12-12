@@ -8,7 +8,7 @@
    A workaround in the
    scenario would hide exactly that path.
 2. **Kept from later packages.**
-The wait for the held model request with the evidence on a timeout (the device's
+   The wait for the held model request with the evidence on a timeout (the device's
    `prompt_delivery` rows and the session's terminal, now labelled `E2E-26` instead of `SCN-06`) and the strict
    workgroup-name checks of toast and row (KOR-05).
    No assertion weakened, no timeout raised, no retry added.
@@ -17,5 +17,5 @@ The wait for the held model request with the evidence on a timeout (the device's
    ping fall into it, which HOT-03's ten green runs showed to fit.
    This shortens a wait, it raises no time limit.
 4. **Evidence.**
-E2E-25 and E2E-26 together ten times on T1 and three times on T2 (`tools/wp/e2e-par.sh`, lanes);
+   E2E-25 and E2E-26 together ten times on T1 and three times on T2 (`tools/wp/e2e-par.sh`, lanes);
    commands and results in the workspace report of this package.

@@ -42,7 +42,7 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
    `OPENROUTER_KEY_FILE`.
    Both are carried into the LaunchDaemon plist by `service install`.
 3. **Files.**
-`<name>.token` (name `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`), one line, one access token of the format the
+   `<name>.token` (name `[A-Za-z0-9][A-Za-z0-9._-]{0,63}`), one line, one access token of the format the
    subscription login accepts (`sk-ant-oatNN-…`; a refresh token or anything else is ignored).
    The directory must be
    owned by the runner account with mode 0700, each file must be a regular file of the runner account with mode 0600
@@ -54,8 +54,8 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
    A file is read again only when its identity (device, inode, modification time, size) changed; the
    atomic replacement by `rename` always gives a new inode.
 4. **Selection** (05 §10.1).
-With `auto`: own subscription → own API key → **operator pool** → `platform`.
-With the
+   With `auto`: own subscription → own API key → **operator pool** → `platform`.
+   With the
    explicit `subscription`: own subscription → **operator pool**.
    The pool applies only when the session's organization
    is listed and a file is usable; otherwise the next step follows as before, and an organization that is not listed
@@ -69,7 +69,7 @@ With the
    [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §1 and §2, 2026-12-08: the hub makes this
    selection, with the same order; the runner contains no selection.)
 5. **Bound to the file, not to the value.**
-A session is bound to one file (table `runner.operator_binding`, file name
+   A session is bound to one file (table `runner.operator_binding`, file name
    only, kept across daemon restarts because the guest and its gateway keep running).
    The gateway lives in the guest
    VM and cannot read a host file, so "the gateway reads the current content for every upstream request" is realized
@@ -81,7 +81,7 @@ A session is bound to one file (table `runner.operator_binding`, file name
    The 30 s reconcile step `model`
    renews them as well.
 6. **Choice and refusals.**
-(Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3, §4 and
+   (Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3, §4 and
    §6, 2026-12-08: the hub chooses - the most free quota first - and applies the rules of the refusals below from the
    facts the runner reports; the values stay.)
    A new binding takes the usable file with the fewest bound sessions, then the one unused the
@@ -118,16 +118,16 @@ A session is bound to one file (table `runner.operator_binding`, file name
    - Blocks and deferrals are kept in memory; after a daemon restart a dead file is found again by the first refusal.
    - A `403` blocks like a `401`: the record carries the status, not the error type.
 7. **Withdrawal.**
-When the organization is removed from `OPERATOR_SUBSCRIPTION_ORGS` (daemon restart), the next
+   When the organization is removed from `OPERATOR_SUBSCRIPTION_ORGS` (daemon restart), the next
    renewal withdraws the access of its bound sessions (`model_access_unavailable`, like a deleted credential).
    A purge
    of the owner's own `claude_subscription` record does not affect a session bound to the pool.
 8. **Secrets.**
-Tokens live only in the runner's memory (the cache of each file's current content) and in the
+   Tokens live only in the runner's memory (the cache of each file's current content) and in the
    provisioning body sent to the guest.
    They never appear in a log line, a metric, an error, the store or the hub.
 9. **Observability.**
-Textfile metrics (08 §3): `agent_runner_operator_subscription_files{state}` (`usable`,
+   Textfile metrics (08 §3): `agent_runner_operator_subscription_files{state}` (`usable`,
    `blocked`, `deferred`, `ignored`), `agent_runner_operator_subscription_sessions{file}` (label = file name without
    `.token`, chosen by the operator; no token, no organization) and
    `agent_runner_operator_subscription_newest_change_age_seconds`.

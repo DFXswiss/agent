@@ -48,7 +48,7 @@ The chain in the code (develop at 861a62dd):
    The packaged catalog allows
    disjoint models for them; a model belongs to the family whose kinds allow it.
 2. **The binding.**
-The first resolution of a session binds it to the family of the access it chose and to the model
+   The first resolution of a session binds it to the family of the access it chose and to the model
    it chose (none: the family's default, Claude Code's own model): `runner.session.bound_family`/`bound_model_id`
    (runner migration `0078_session_model_binding`).
    The hub binds the session from its first transition that reports a
@@ -60,7 +60,7 @@ The first resolution of a session binds it to the family of the access it chose 
    one that asks for a model (`model_id`) or runs the task's model is bound at its own first resolution to that model's
    family.
 3. **Kept for the lifetime.**
-`GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
+   `GET /v1/device/state` names `binding {family, model_id}` for a bound session, and for a
    successor after a device failure or a failed attempt (`failover_of`) the binding of the session it continues.
    The
    runner takes its own stored binding first, else the hub's. Every resolution of a bound session - a resume after a
@@ -83,12 +83,12 @@ The first resolution of a session binds it to the family of the access it chose 
    on another device only when neither the task nor the child's request named a model (`hub.session.requested_model`,
    ADR-818 §5); the device's drop of a listed binding for a child with a requested model stays as its safeguard.*
 4. **No access of the family.**
-A bound session without an access of its family waits like any session on a used-up
+   A bound session without an access of its family waits like any session on a used-up
    access (ADR-081 §3, a release time, `quota_wait`) or fails `model_access_unavailable`; it is never served from the
    other family.
    The DFX choice of a wait counts only accesses of the session's family.
 5. **No silent dead session.**
-A session served across families fails `model_not_allowed` (a new session failure
+   A session served across families fails `model_not_allowed` (a new session failure
    reason) and its guest session is stopped: a binding to a model of the other family (refused at
    the resolution), a binding of another family than the session's access, or a `400` of its gateway for a model of the
    other family (`model.usage`).
@@ -124,7 +124,7 @@ A session served across families fails `model_not_allowed` (a new session failur
    The hub gives such a failure no automatic next attempt (`agent_hub.sessions.recovery`):
    a prompt starts the task again in a new session with its own binding.
 6. **Sessions that were mis-bound before.**
-Migration `0101_session_model_binding` binds every live session to the
+   Migration `0101_session_model_binding` binds every live session to the
    family of the access it reported and the model it reported.
    A session that already ran across families (a model of
    DFX access next to the access `subscription`) is so bound to a family that does not serve its model, and the runner
@@ -132,13 +132,13 @@ Migration `0101_session_model_binding` binds every live session to the
    session with its reason and restarts it with a prompt.
    Ended sessions keep no binding.
 7. **Visible.**
-`session_row.binding` (null until bound) in every session answer and frame; `agent-platform session
+   `session_row.binding` (null until bound) in every session answer and frame; `agent-platform session
    show` prints it with a sentence (`binding`); the web shows the bound model with its family in the meta line of the
    conversation (`core/sessions/binding.ts`).
    The texts of GitHub follow the repository's rule on vendor and model names
    (they name neither).
 8. **No switch of a running session's model** (supersedes ADR-641 §3).
-A changed or cleared task model, like a changed
+   A changed or cleared task model, like a changed
    personal default, never suspends or switches a running session: the runner's deliverer no longer suspends an idle
    session for a new model (`prompts.deliver`), and the resume runs the bound model.
    The new task model serves the

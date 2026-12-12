@@ -67,11 +67,11 @@ Small decisions of the guest-core package (05-runner.md §5.1, §4.4, §4.6 nos.
     `operation.request`/`platform.query` only through `pending.create`, file records read as root), so a compromised
     API process cannot forge transcript output, session states or prompt acceptances.
     A `session_id` must name an
-   active session (not `stopped`/`failed`), as for `pending.create`; a `usage` record may also name a session that
-   ended meanwhile, because the model gateway reads an answer to its end after its session stopped (GST-04 decision
-   13).
+    active session (not `stopped`/`failed`), as for `pending.create`; a `usage` record may also name a session that
+    ended meanwhile, because the model gateway reads an answer to its end after its session stopped (GST-04 decision
+    13).
 11. The API process binds `127.0.0.1` only (not configurable).
-Port: `AGENT_GUEST_API_PORT`, default 7700, `0` for
+    Port: `AGENT_GUEST_API_PORT`, default 7700, `0` for
     tests.
     Handler limit 10 s (05 §5.1, hooks and MCP) through a worker thread; a route may set its own `timeout`
     because 03 §12 lets MCP `request_operation` wait 20 s and `get_operation` up to 30 s (the two sections differ;
@@ -96,14 +96,14 @@ Port: `AGENT_GUEST_API_PORT`, default 7700, `0` for
     `ack(through)` beyond the head answers `409 state_conflict` (a runner cursor from an earlier VM must not acknowledge
     records that do not exist yet); acknowledging again keeps the first time.
 15. WAL mode with `synchronous=FULL`: a record is durable before the runner can read it (ADR-022).
-File created `0600`
+    File created `0600`
     (`O_NOFOLLOW`), parent `0700`; schema applied when `user_version` is 0, any other version than 1 refuses the start
     (the golden image pins the schema, 02 §6).
 16. Every journal body written through `Journal.insert` is validated against `guest/journal/<kind>.json`; bodies are
     stored as canonical JSON (sorted keys, no NaN).
     `head` comes from `sqlite_sequence`, so it survives pruning.
 17. Long polls (`wait` ≤ 25 s) wait on a condition that every committing append notifies; `close()` wakes them.
-The
+    The
     wait uses the monotonic clock; the injected clock drives timestamps and pruning (fake clock in tests).
 
 ## Pending calls (library for GST-04/GST-07)
@@ -124,7 +124,7 @@ The
     Sessions are listed sorted by
     ID, at most 64 (schema limit).
 20. `POST /v1/assign` repeated with identical values answers `{}` (idempotent retry).
-Stricter than the wording of
+    Stricter than the wording of
     03 §7.1 (which names only another workgroup): a different `vm_id` or `org_id` for the same workgroup is also
     `already_assigned`, because a VM ID mismatch means the runner talks to a VM it does not know.
     A broken VM refuses

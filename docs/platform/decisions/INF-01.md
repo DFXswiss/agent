@@ -43,7 +43,7 @@ same tests and markers, the same steps, 100 % lines and branches of `.coveragerc
    The double
    now records first and replies afterwards; `test_journal_order.py` proves the order with a slow recorder.
 8. `http.client` sends the request head and body separately.
-The guest control server answers an unknown path (404)
+   The guest control server answers an unknown path (404)
    from the head and closes; under load the body's send then met a closed socket (`BrokenPipeError` in
    `test_stop_through_the_control_route`).
    The test client of `tests/platform/guest/conftest.py` reads the answer that
@@ -92,7 +92,7 @@ the same: the same tests and markers, the same steps, 100 % lines and branches o
    A one-process run (`PLATFORM_TEST_WORKERS=0`) is identical to
    the previous gate apart from the runner of the coverage.
 4. Shared resources between workers: only the work package's 20-port range.
-Fixtures that serve on
+   Fixtures that serve on
    `WP_PORT_BASE + offset` already fall back to an ephemeral port without the variable (as in CI); the root conftest
    removes `WP_PORT_BASE` in xdist workers.
    A single process keeps the range.
@@ -126,13 +126,13 @@ Fixtures that serve on
 
 ### Not done
 10. A migrated template database cloned per test (`CREATE DATABASE … TEMPLATE`) would save about 38 ms per database test
-   but must re-own every object and re-grant every right to the fresh roles; the gain (under 10 s with workers) does
-   not justify the isolation risk.
-   Dropping databases on a background thread brought nothing measurable (the cluster,
-   not the waiting test, bounds it).
-   A faster coverage core: `COVERAGE_CORE=sysmon` falls back to the C tracer on
-   Python 3.12 with branch coverage ("sys.monitoring can't measure branches in this version").
+    but must re-own every object and re-grant every right to the fresh roles; the gain (under 10 s with workers) does
+    not justify the isolation risk.
+    Dropping databases on a background thread brought nothing measurable (the cluster,
+    not the waiting test, bounds it).
+    A faster coverage core: `COVERAGE_CORE=sysmon` falls back to the C tracer on
+    Python 3.12 with branch coverage ("sys.monitoring can't measure branches in this version").
 11. Recommendation outside this package (product code): `agent_hub.stream.bus` could end the listener's wait after a
-   notification (`notifies(timeout=POLL_SECONDS, stop_after=1)`), so the empty wake-up notification of `stop()` ends
-   the shutdown at once instead of after up to 250 ms. That alone would remove about 215 s of waiting from a
-   one-process run.
+    notification (`notifies(timeout=POLL_SECONDS, stop_after=1)`), so the empty wake-up notification of `stop()` ends
+    the shutdown at once instead of after up to 250 ms. That alone would remove about 215 s of waiting from a
+    one-process run.

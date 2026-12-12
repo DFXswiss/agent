@@ -19,7 +19,7 @@ without it.
    On the hot path the old cancellation handler even ran
    `limactl delete -f` *concurrently* with the start still running in the thread.
 2. **Correction (`vm/pool.py`, `vm/tasks.py`).**
-`VmEnv.stopping` (the daemon's `context.stopping`, set on SIGTERM
+   `VmEnv.stopping` (the daemon's `context.stopping`, set on SIGTERM
    before the shutdown hooks run): no clone is started and no failed clone is retried once it is set; `Pool.missing`
    is 0.
    Every `limactl clone/start` of a provisioning and every deletion (`VmEnv.destroy`, used by all cleanups,
@@ -32,7 +32,7 @@ without it.
    A hot-path request that arrives while the daemon stops fails with the existing `vm_start_failed` (no new session
    failure reason; the hub re-schedules the session like any start failure).
 3. **Measured on the runner device (Lima 2.3.0, golden cache of the integration branch).**
-A pool clone of the
+   A pool clone of the
    hardened golden whose `limactl start` was killed with SIGTERM or SIGKILL two seconds in boots completely (guest
    services, hardening, self-test) and, like a regularly started one, sends nothing but NTP in four minutes:
    pollinate is skipped (seeded in the golden), the apt, motd and firmware timers are disabled.
@@ -47,7 +47,7 @@ A pool clone of the
    nftables policy restricts session users and the platform user, not root), but no service of the golden uses it;
    nothing to close in the golden for this item.
 4. **Two Lima behaviours found on the way (measured, corrected here).**
-A `limactl clone` killed in its first
+   A `limactl clone` killed in its first
    ~40 ms (the stop signal above) can leave an empty instance directory.
    Lima lists it as `Broken` and refuses
    `limactl delete -f` on it ("it was NOT deleted, in case it is currently being cloned into"); the runner read that
@@ -59,7 +59,7 @@ A `limactl clone` killed in its first
    `limactl start NAME` of a missing instance creates a new one from `template:default` (stock image, host home
    mounted, open network): `Lima.start` already refuses a missing instance (unchanged).
 5. **E2E quiet period.**
-`capacity.restart_quietly` (agent-core, SCN-07 decision 15) waits 30 s for settled VMs
+   `capacity.restart_quietly` (agent-core, SCN-07 decision 15) waits 30 s for settled VMs
    before a runner restart.
    It belongs to agent-core and stays; the acceptance run of this package removes the wait in
    a local variant only (report KOR-03).
@@ -143,9 +143,9 @@ A `limactl clone` killed in its first
       the delivery row stays (it alone keeps a final prompt from being delivered again); kept: prompts without
       delivery row or with an open one, and per task the earliest prompt that was not refused or failed (restart
       detection `queue.earlier_of_task`); accepted never changes again, so the kept prompt is stable across rounds.
-    A routing of a pruned final prompt (the hub may route a final prompt once more) answers its final state in
-    `Deliverer.route_one` instead of `missing` (no inbox refresh, no `prompt_unverified` audit); HOT-03's routing and
-    delivery are otherwise unchanged.
+      A routing of a pruned final prompt (the hub may route a final prompt once more) answers its final state in
+      `Deliverer.route_one` instead of `missing` (no inbox refresh, no `prompt_unverified` audit); HOT-03's routing and
+      delivery are otherwise unchanged.
 16. A hub restored from a backup that asks again for items older than an hour (`409 origin_seq_gap` below the lowest
     stored `origin_seq`) cannot get them from this device any more: the push goes fatal (`origin_seq_gap`, operator
     action, `sync/push.py`) instead of resending for ever; `rewind` and `prune` run under the outbox lock.

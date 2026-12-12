@@ -40,18 +40,18 @@ and `agent_core` (`test_import_boundaries.py`), so it cannot read the tool's pac
    Cost: the web build needs that one
    file next to `web/` (it fails loudly without it, never ships an empty guide).
 2. **Serve the guide from the tool's package data at hub start or per request.**
-No build step, but the hub would
+   No build step, but the hub would
    import or ship `agent_platform`, which the hub image boundary forbids, and the build manifest (whose hash the
    security page shows) would no longer describe what the hub serves at `/agents.md`.
 3. **Generate the copies by a script before committing.**
-Keeps files named `agents.md` committed, so a platform
+   Keeps files named `agents.md` committed, so a platform
    session still cannot run it to the end; the cause stays.
 4. **Rename the copies to a non-protected name (for example `docs/platform/<other-name>.md`) and keep a byte test.**
    A session could maintain them, but every guide change would still have to touch three files, and a forgotten copy
    still fails only in CI.
    A copy that nothing needs is not worth a test.
 5. **Weaken the protected-name rule for these two paths.**
-Excluded: ADR-045 protects every `agents.md` because
+   Excluded: ADR-045 protects every `agents.md` because
    coding agents load such files as instructions.
 
 Option 1 is the simplest that meets the goal: one committed text, no committed file a session cannot maintain has to
@@ -64,7 +64,7 @@ change with the guide, and the served bytes are the source's bytes.
    The tool ships it as package data
    (`agent-platform guide`), unchanged.
 2. **Served from the build.**
-`web/build/guide.ts` (`agentGuide()`, a sequential `writeBundle` hook) writes the exact
+   `web/build/guide.ts` (`agentGuide()`, a sequential `writeBundle` hook) writes the exact
    bytes of the source as `agents.md` into the build output.
    Vite still copies `public/` (the web app files), before
    the bundle is written, so the former copy there is overwritten in every build until a person removes it; the build
@@ -74,7 +74,7 @@ change with the guide, and the served bytes are the source's bytes.
    to the source.
    `scripts/guest-ci.sh` packs the source together with `web/` for the build comparison.
 3. **Documentation points to the source.**
-The documentation links `src/agent_platform/guide.md` and names the URL;
+   The documentation links `src/agent_platform/guide.md` and names the URL;
    no document links a former copy.
 4. **Drift is impossible to miss.**
    - `tests/platform/test_guide_source.py` (pytest, in every session and in CI): the source is package data; the web
@@ -92,7 +92,7 @@ The documentation links `src/agent_platform/guide.md` and names the URL;
      `public/` holds nothing but the web app files and, until removed, the former copy.
    - The hub test serves the source's bytes unchanged.
 5. **The former copies are removed with ordinary git.**
-A platform commit keeps the parent's version of a protected
+   A platform commit keeps the parent's version of a protected
    file, so this change cannot delete them.
    Nothing reads them any more, so the tree is correct and green while they
    exist; a person removes them afterwards:

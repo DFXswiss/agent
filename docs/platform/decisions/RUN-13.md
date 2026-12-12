@@ -34,7 +34,7 @@ there is no ADR.
    The program is resolved
    with the runner's `PATH` before the start.
 6. The authorize URL is the code page link read from the PTY screen, the rows below "Browser didn't open?
-Use the URL
+   Use the URL
    below to sign in" (`setup_token.URL_LABEL`, `full_login.screen_url`), once the input field is drawn below it; the URL
    the program hands to the `BROWSER` capture helper redirects to `http://localhost:<port>/callback` and is not relayed,
    the helper keeps the device from opening a browser and writes that URL to `url.txt`, which the relay does not read;
@@ -56,7 +56,7 @@ Use the URL
    Store failures: no `CK` →
    `credential_missing`, a hub refusal → `upstream_error`, the hub unreachable → `upstream_unreachable`.
 9. `email`: the real CLI and the double print none, so the relay stores `null` and answers `{step:"done"}`.
-After a
+   After a
    successful automation the address the browser signed in with (the `mailbox` credential's `email`) is stored and
    answered — it is a fact the runner observed, not an invention (06-web.md §8.2 shows the subscription e-mail).
    The
@@ -86,7 +86,7 @@ After a
     legacy poll), and a mail counts only when its `From` address is at exactly the domain `mail.anthropic.com`, in
     INBOX only, received after the address was sent, with 5 s tolerance for the mail server's clock (05-runner §11.3).
 13. Trust: Chromium uses its own trust store.
-When `SSL_CERT_FILE` is set (private CA, also used by the legacy IMAP
+    When `SSL_CERT_FILE` is set (private CA, also used by the legacy IMAP
     poll), the authorize origin's certificate is verified against it with Python's TLS (hostname and chain) and
     Chromium gets exactly that server key as `--ignore-certificate-errors-spki-list` (no blanket ignoring of
     certificate errors).

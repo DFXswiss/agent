@@ -59,12 +59,12 @@ included: pull request #690 had six commits and got six full runs, each supersed
    does not react to the completion of every suite (`workflow_run`): each of its runs, also a skipped one, leaves a
    check run on the default branch's tip, the head of the release pull request (section 6).
 2. **(b) This repository adopts the platform CI (`.agent/ci.json`) and drops the Actions suites** - rejected.
-ADR-552:
+   ADR-552:
    the tests of a public repository run on GitHub's runners, never in work VMs of the platform.
    It would also move
    every required check of the guard's lifecycle (`test` / `pytest`) to statuses of another app at once.
 3. **(c) Only static checks on every push, the rest after Review 1** - rejected as the default.
-`platform-static`
+   `platform-static`
    installs the platform extras and runs ruff and mypy over the platform paths; its last 20 pull request runs on
    2026-12-06 took 28 s to 1 min 27 s each (most about 1 min), and each takes a runner of the organization's shared
    pool of 20 concurrent jobs like the others.

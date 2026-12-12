@@ -1019,12 +1019,12 @@ users who read the task's workgroup; a refresh that changes nothing sends nothin
 Only `needs_decision` and `blocked`
 records carry a ref (`operation` or `session`; none for `needs_decision/merge`, an idle task whose own pull request
 - a `pr_link` with a session and no `outcome` - waits for the merge, HOT-53; `user` for `needs_decision/assigned`, a `todo` task without an agent
-captured for another person than its owner, which waits for that person: its `task.attention` goes to that person,
-and `mine` / `needs_decision_mine` count it for that person instead of the owner, ADR-351).
-A task without a record (older than the migration) gets one from the
-job `attention.backfill` within a minute (a backfilled record sends no frame and no notification); until then it
-appears in no group.
-Query values outside their form are `400 request_invalid` with the parameter's pointer.
+  captured for another person than its owner, which waits for that person: its `task.attention` goes to that person,
+  and `mine` / `needs_decision_mine` count it for that person instead of the owner, ADR-351).
+  A task without a record (older than the migration) gets one from the
+  job `attention.backfill` within a minute (a backfilled record sends no frame and no notification); until then it
+  appears in no group.
+  Query values outside their form are `400 request_invalid` with the parameter's pointer.
 
 #### 4.6.1 First-task flow (normative sequence)
 

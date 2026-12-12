@@ -57,7 +57,7 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01).
    the person's agent tool (see "What this changes").
    There is no other path into the session.
 2. **The program.**
-`window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
+   `window install [--org] [--wg]` writes `~/Desktop/DFX Cloud Task.command` (0755), which runs
    `agent-platform window new --wg <wg>` by its absolute path; the workgroup is chosen once (`--wg`, else the default
    workgroup of `--org` or of the only organization, else a numbered list in a terminal).
    Without tmux it runs
@@ -71,7 +71,7 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01).
    It still installs no device, no
    LaunchAgent and no service: the applet runs only when a link of the button is opened.
 3. **The text.**
-`window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
+   `window new` asks in the terminal ("What should the new task on agent.dfx.swiss do?"); Enter sends, a
    line ending in `\` goes on in the next line (as in Claude Code), and the lines of a paste, which arrive in one burst
    (the next line is there within 50 ms), stay one text; the terminal's line editor (`readline`, where Python has it)
    takes lines longer than the terminal's own line limit.
@@ -83,7 +83,7 @@ Decision for [E-51](../KONZEPT.md#e-51) (package CLD-01).
    So it is never created twice: the hub answers a known task ID only for byte-identical events, which a second
    sealing does not give (`id_conflict`).
 4. **The window.**
-A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (a 0700 directory of
+   A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (a 0700 directory of
    the account; the removed local sessions had their own server `tmux` in it), two panes running the agent tool as the person:
    `window log <task>` above and `window input <task>` below (6 rows), `remain-on-exit on` so a pane that ended keeps
    its last words, and the task in the status line.
@@ -99,7 +99,7 @@ A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (a 
    the person may read can be opened (the hub's read check, `GET /v1/tasks/{task}`, comes first), also from another
    computer where the agent tool is paired, and several windows run side by side.
 5. **The text log.**
-`window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
+   `window log` reads the chat with `task_follow` from position 0 (from the beginning) and then live
    (waiting up to 10 s per read), prints prompts with their author by the name the web app shows (the verified profile names of the org: an agent
    by the name of its person, for whom it writes; a name an admin gave marked "(provisional)"; a device as `agent.dfx.swiss`; an ID only where no name is known),
    Claude's answers,
@@ -109,7 +109,7 @@ A tmux session `w-<task_id>` on its own server `/tmp/dfx-agent-<uid>/window` (a 
    Every
    time in the window is the computer's local time.
 6. **Plain words** (acceptance 7).
-After each read the window states the task's situation when it changed, from
+   After each read the window states the task's situation when it changed, from
    `tasks.waiting_reason`, `diagnose.task_next`, `diagnose.start_stuck` and the hub's attention record of the task
    (its category and reason, the start page's situations): waits for a place to run (with the reason and its next
    step, for example `capacity_exhausted`), starting in its work VM, a start that is stuck (with the step of
@@ -133,8 +133,8 @@ After each read the window states the task's situation when it changed, from
    prompt line) are said in words and the pane goes on; a missing tmux or an unsafe private directory names
    `window install`, not the local session.
 7. **Nothing stops the task from here.**
-The window has no stop, interrupt or close; closing it sends nothing.
-Ending
+   The window has no stop, interrupt or close; closing it sends nothing.
+   Ending
    the task is done as for every task (browser, `task close`, `session stop`).
 
 ## What this changes in earlier decisions

@@ -50,7 +50,7 @@ Decision for [E-56](../KONZEPT.md#e-56).
    time limits of the VNC viewer; the VNC viewer itself has its own local end, which first takes the one-time password
    (`agent_platform.vnc.bridge`).
 2. **The VM side: one `sshd -i` per connection, a forced command.**
-`agent_guest.attach` writes a private directory
+   `agent_guest.attach` writes a private directory
    below `/run/agent-guest/attach` with an `sshd_config` and the one allowed key (`restrict,pty,command=...`) and runs
    `sshd -i`: public key only, only `root` and only with the forced command (`PermitRootLogin forced-commands-only`,
    `ForceCommand`), no forwarding of ports, agents, X11 or tunnels, no user rc, no environment from the client, no PAM,
@@ -63,7 +63,7 @@ Decision for [E-56](../KONZEPT.md#e-56).
    client can only type into its pane.
    The directory goes when the connection ends.
 3. **Rights: the hub decides, as for every prompt.**
-The client end joins only for the request's own user (the person
+   The client end joins only for the request's own user (the person
    or the person's agent: [E-49](../KONZEPT.md#e-49)), a session of the task (since the change of 2026-12-04 below any
    session, a subagent's as well as the main session; before, only the main session) that
    runs on the request's device and has not ended, and a person who may read its task (`task:read`, a support release
@@ -75,7 +75,7 @@ The client end joins only for the request's own user (the person
    A person who may not read the task is refused before
    anything is relayed; a device that does not serve the person never gets the request (`device_not_assigned`).
 4. **Keys and credentials ([E-50](../KONZEPT.md#e-50)).**
-The tool makes a fresh Ed25519 key for every connection and
+   The tool makes a fresh Ed25519 key for every connection and
    keeps it in a private temporary directory only while the connection lasts; the VM accepts it only for that one
    `sshd`.
    The host key lives in the VM (`/var/lib/agent-guest/attach`) and reaches the tool only inside the sealed
@@ -84,7 +84,7 @@ The tool makes a fresh Ed25519 key for every connection and
    to be copied to any device; another computer of the person works the same once its agent tool is paired (the open
    deviation of ADR-484 for E-50 is unchanged).
 5. **A main session that starts without a prompt.**
-`POST /v1/tasks` takes `start: true` with only `task.meta`: the
+   `POST /v1/tasks` takes `start: true` with only `task.meta`: the
    main session is created and placed as for a prompt and starts Claude Code without an initial prompt (the runner
    already supports that: `prompts.first`), so `window new` asks nothing.
    Such a session waits in `prompt_delivering`
@@ -94,20 +94,20 @@ The tool makes a fresh Ed25519 key for every connection and
    Once a prompt reaches it,
    its delivery counts from the prompt's arrival (`failover.watchdog.delivering_since`).
 6. **Typed turns do not consume prompts.**
-A turn started by typed text is reported `working` with the reason
+   A turn started by typed text is reported `working` with the reason
    `typed_prompt` (`agent_runner.sessions.journal.turn_reason`: an accepted prompt that the runner never delivered), and
    the hub does not count such a turn as a delivered prompt (`agent_hub.sessions.prompts`).
    Before, the first typed
    turn made the hub take the next prompt a person sent through the platform as delivered, and it never reached the
    session.
 7. **The session stays while a person is on it.**
-The runner does not suspend an idle session while a terminal
+   The runner does not suspend an idle session while a terminal
    is attached to it (`agent_runner.terminal.attached`), and its idle time counts from when the last terminal left,
    also for an attach between two of its rounds (`attached.touched`); a session that was suspended meanwhile is woken
    without a prompt when a window opens (`Deliverer.wake_session`; a subagent's since the change of 2026-12-04 by
    `subagents.turns.Turns.wake_child`), and the window attaches once its pane is there.
 8. **Lifetime.**
-A `terminal.attach` request lives 12 hours (hub `TTL_BY_KIND`, runner `EXPIRY_BY_KIND`); then the
+   A `terminal.attach` request lives 12 hours (hub `TTL_BY_KIND`, runner `EXPIRY_BY_KIND`); then the
    window connects again by itself, as after sleep or a lost network.
    `Ctrl-b d` detaches and ends the window; when
    the session's pane ends, the window waits for the task's next session.
@@ -146,14 +146,14 @@ Now:
    For another device nothing changes:
    `ssh` runs on the terminal itself.
 2. **Pasting an image: Ctrl+V.**
-Cmd+V of an image types nothing in Terminal, so nothing of it reaches the window.
+   Cmd+V of an image types nothing in Terminal, so nothing of it reaches the window.
    Claude Code's own key for pasting an image is Ctrl+V; it reaches the window as the byte 0x16.
    With an image on the
    Mac's clipboard (`osascript`, `the clipboard as «class PNGf»`) the window writes it to a private temporary file
    (`clipboard-<time>.png`, removed after the upload) and handles it like a dragged file; without one the 0x16 goes on
    unchanged.
 3. **The way to the VM: a follow-up of the window's own request.**
-Of the two ways - the attachment delivered into the
+   Of the two ways - the attachment delivered into the
    workspace, or a new device request - the simplest that keeps the rights and the sealing is the first one on the
    request that is already open: the files are sealed under the workgroup key and uploaded as prompt attachments
    (`agent_platform.attachments`, ADR-109: the hub sees ciphertext, checks `task:write` as for `task prompt --file`,
@@ -178,8 +178,8 @@ Of the two ways - the attachment delivered into the
    Keys typed meanwhile wait
    and follow in their order; should the filter fail unexpectedly, the keys go on as typed.
 5. **Unrecorded (E-46).**
-Only the files go through the attachment path.
-The terminal's bytes are passed on, looked at
+   Only the files go through the attachment path.
+   The terminal's bytes are passed on, looked at
    only on the person's computer for a drag or Ctrl+V, and stored or sent nowhere else; the device logs the number of
    files placed, never a name or content.
 
@@ -263,7 +263,7 @@ Pull request #643.
    (`agent_runner.terminal.requests.readable`) no longer refuse a session with `depth > 0`; the rights are its task's,
    unchanged (writers `write`, readers `read`, the per-minute recheck).
 2. **A subagent stays while a person is on it.**
-The subagent controller does not suspend an idle subagent while a
+   The subagent controller does not suspend an idle subagent while a
    terminal is attached (`Subagents.on_pane_at`, fed from `attached.touched(SUBAGENTS)`; `Turns._suspend` checks again
    under the child's lock), its rest counts from when the last terminal left, and a VM move does not end a child a
    person is connecting to (`Turns.rests`).
@@ -308,7 +308,7 @@ The subagent controller does not suspend an idle subagent while a
    the idle time once nobody is on its pane, a main session by the prompt delivery, a subagent by the subagent
    controller.
 3. **A typed turn in a subagent's pane.**
-It is reported `working` with the reason `typed_prompt` when its prompt is no
+   It is reported `working` with the reason `typed_prompt` when its prompt is no
    instruction of the parent (`runner.subagent_instruction`, or the `subagent.request` of a child from before the
    instructions): `sessions.journal.turn_reason`.
    It is no instruction: it does not count as one, the parent gets no
@@ -352,7 +352,7 @@ It is reported `working` with the reason `typed_prompt` when its prompt is no
    accepted prompt that is no instruction of its parent has no acting user, `credentials.acting.instruction_accepted`),
    while one of the main session names the one writer attached to its pane (ADR-636 point 5).
 4. **`window open TASK --session SESSION`** (`agent_platform.window`): the window of that session of the task.
-It
+   It
    connects again after a break like the task's window, and closes once that session ended instead of waiting for the
    task's next main session.
    A session that is not the task's is refused (`session_not_in_task`).

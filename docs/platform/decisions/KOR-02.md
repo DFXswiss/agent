@@ -14,7 +14,7 @@ section 11; 04-crypto.md section 6.4 E8; 08-monitoring.md section 3).
    Flushing is unchanged (100 ms or
    16 KiB of data); one flush may journal several records.
 2. **The runner splits instead of dropping.**
-A well-formed terminal record whose sealed size would exceed E8 (a guest
+   A well-formed terminal record whose sealed size would exceed E8 (a guest
    from before this correction) becomes several `session.terminal` events of consecutive frames
    (`sync.seal.split_terminal`; each event's `offset_ms_start` is its first frame's time, data cut at character
    boundaries to at most 16384 characters, at most 4096 frames per event).
@@ -43,7 +43,7 @@ A well-formed terminal record whose sealed size would exceed E8 (a guest
    sends `PUT .../credential`; the guest's control process hands it to the API process on the next request, so the
    next model request succeeds without user action (Claude Code retries `503`).
 4. **Deleted versus not usable now.**
-When the owner's record is gone, the session is withdrawn like a deleted
+   When the owner's record is gone, the session is withdrawn like a deleted
    credential (`model_access_unavailable` with its `session.status` event, guest session stopped; fact line cause
    `credential_missing`), as the package requires for a session without a valid credential.
    A credential that cannot
@@ -56,7 +56,7 @@ When the owner's record is gone, the session is withdrawn like a deleted
    Sessions whose start or stop runs (they provision or end themselves; checked under the
    session's lock), withdrawn sessions, ended sessions and records of sessions not on this VM are left alone.
 6. **Stale records are ignored for `COOLDOWN_S` (10 s).**
-The API process takes a new credential with the session's
+   The API process takes a new credential with the session's
    next request, so the records of the requests it refused before (a burst, Claude Code retries `503`) are stale.
    The
    guest is untrusted; without the cooldown it could force a decryption and a `PUT` per record, and every provisioning
@@ -76,7 +76,7 @@ The API process takes a new credential with the session's
    `STARTUP` is `registry_invalid`.
    This adds a row to the guest extension points of ADR-027 section 4 (DOC-01).
 8. **Agent watchers again** (`control_routes/sessions.py:STARTUP` -> `SessionManager.reattach`).
-The start now records
+   The start now records
    its run in the root-only meta file (`run: {status_file, started_at, deferred_prompt_id}`; never prompt text or
    token).
    A restarted process watches every session in `agent_starting`/`prompt_delivering`/`working`/`idle` again
@@ -92,12 +92,12 @@ The start now records
    The hooks run synchronously at the end of `ControlService.start` (a stop they finish may take up to two
    `systemctl stop` timeouts); `ControlService(..., startup=())` runs none (tests on machines without tmux).
 9. **Capture and TUI-ready watcher again.**
-`control_routes/capture.py:STARTUP` attaches recorder, transcript follower
+   `control_routes/capture.py:STARTUP` attaches recorder, transcript follower
    and scanner of running sessions at once (`Capture.attach_running`, so the gap of GST-05 decision 2 is closed
    without waiting for an event); the recorder continues its cast file with the marker `recorder restarted`.
    `control_routes/prompts.py:STARTUP` starts the TUI-ready watcher of every `agent_starting` session.
 10. **Prompt queue.**
-Follow-up prompts queued for delivery are not rebuilt: the runner sends a prompt that was handed
+    Follow-up prompts queued for delivery are not rebuilt: the runner sends a prompt that was handed
     over and has no result again after 150 s (RUN-05 decision 9), safe through the registry's `prompt_id` keying.
     The
     deferred initial prompt (too long for the command line) is different: it travels on the runner's `start` channel,
@@ -107,8 +107,8 @@ Follow-up prompts queued for delivery are not rebuilt: the runner sends a prompt
     The VM holds the plaintext of its
     workgroup anyway (00-overview.md section 3 B4; the transcript holds the same text).
 11. **Runner deadline for `agent_starting`.**
-None existed.
-New reconcile step 56 `agent_start_timeout`
+    None existed.
+    New reconcile step 56 `agent_start_timeout`
     (`agent_runner/startguard/reconcile.py`, a new area so no file of another package changes): a session that stays
     `agent_starting` for `AGENT_START_TIMEOUT_S` (120 s, counted in memory from the first reconcile run that saw it;
     a daemon restart starts the count again) fails `agent_start_failed` - decided again under the row lock, so a

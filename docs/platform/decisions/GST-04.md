@@ -14,11 +14,11 @@ Small decisions of the gateway/MCP package (05-runner.md §10.2–§10.5, §4.2,
    The runner owns the catalog (05 §10.5); the
    guest holds only this slice (`catalog.py`, `ModelPolicy`) and never reads `model-catalog.json`.
 2. **Provider audit.**
-The guest cannot write audit items; additive `usage.provider_outside_allowlist: true` lets the
+   The guest cannot write audit items; additive `usage.provider_outside_allowlist: true` lets the
    runner write `model.provider_outside_allowlist` with session and provider from one record.
    Never blocks.
 3. **Missing credential.**
-Additive `guest.error` code `credential_missing` (with the session ID); the runner
+   Additive `guest.error` code `credential_missing` (with the session ID); the runner
    provisions again or ends the session with `model_access_unavailable` (RUN-12).
    The request is answered
    `503 api_error` (Claude Code retries, so a quick re-provisioning stays invisible) and gets a `usage` record with
@@ -104,7 +104,7 @@ Additive `guest.error` code `credential_missing` (with the session ID); the runn
     `401` without a valid token, else `404 not_found_error` plus `guest.error gateway_route` with the session ID
     (unauthenticated callers cannot fill the journal).
 16. `routing.py` (GST-01) gains `do_HEAD`: routes declare `HEAD` themselves and the body is never written.
-Needed for
+    Needed for
     `HEAD /model/api/hello`; no other route changes behaviour.
 
 ## MCP (03 §8)
@@ -113,7 +113,7 @@ Needed for
     GST-01's test used `GET /mcp` as an example of
     an unknown path; it now uses `/mcp/x`, and its exact list of API routes became a membership check.
 18. Authentication before the body is read: Bearer only (`401 {"error":"unauthorized"}`).
-Parse error `-32700` and
+    Parse error `-32700` and
     invalid request `-32600` with HTTP 400 (id echoed only when it is a valid JSON-RPC id; batches are invalid since
     2025-06-18); every method answer with HTTP 200.
     Any notification (no `id`) → `202` without body.

@@ -16,10 +16,10 @@ Decisions taken where `08-monitoring.md` sections 4, 6 and 7, `03-api.md` sectio
    Recomputing is idempotent; a pass after an outage
    catches up with everything received meanwhile.
 2. **One pass at a time.**
-The pass locks the cursor row (`FOR UPDATE`), so passes of several hub processes are
+   The pass locks the cursor row (`FOR UPDATE`), so passes of several hub processes are
    serialised; the cursor moves to the start of the pass's statement, never to a time it has not seen.
 3. **Aggregates.**
-Gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): average and maximum of the
+   Gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): average and maximum of the
    non-null values; integer averages are rounded (PostgreSQL `round`, half away from zero).
    Counters
    (`net_rx_bytes`, `net_tx_bytes`) and `uptime_seconds`: newest non-null value of the bucket.
@@ -27,13 +27,13 @@ Gauges (`cpu_ratio`, memory, disk, `free_vm_slots`, `free_mem_bytes`): average a
    `device_id`: the newest sample's value.
    A bucket is `[300·k, 300·(k+1))` seconds since the epoch.
 4. **Old buckets are not replaced by partial data.**
-An existing rollup is only replaced while the bucket start is
+   An existing rollup is only replaced while the bucket start is
    within the raw retention (all its samples are still kept).
    A late sample of an older bucket would otherwise replace
    the complete rollup by one built from that sample alone; such a sample is kept until the raw retention drops it,
    and only creates a rollup when its bucket had none.
 5. **Retention on the hub clock.**
-Raw samples older than 48 h and rollups older than 90 days are deleted in the same
+   Raw samples older than 48 h and rollups older than 90 days are deleted in the same
    pass, after the rollup (the oldest raw samples are rolled up before they are dropped).
 
 ## Monitoring API (`monitoring/read.py`, `monitoring/routes.py`)
@@ -54,7 +54,7 @@ Raw samples older than 48 h and rollups older than 90 days are deleted in the sa
    Everything else (unknown,
    foreign, pool VM) is `404 not_found`.
 10. **Series source and steps.**
-A range that starts within the raw retention is read from raw samples (`step` >= 15 s),
+    A range that starts within the raw retention is read from raw samples (`step` >= 15 s),
     an older one from rollups (`step` >= 300 s).
     At most 20000 points (the response contract's limit); `to` must be
     after `from`.

@@ -41,7 +41,7 @@ for people and stays internal; agent.dfx.swiss gets its own vault, separate in d
    keys of the existing key model (the collection's scope key); the hub stores ciphertext and metadata it needs for
    routing only.
 2. **Use without seeing (the default).**
-A task refers to an item by name or ID; platform tools put the secret in place
+   A task refers to an item by name or ID; platform tools put the secret in place
    on the execution device, never in the session, the chat, a log or the audit:
    - platform browser: "sign in with item X" fills the login form in the browser sandbox;
    - mailbox: "newest mail from Y in item Z" (the tool of E-37);
@@ -50,22 +50,22 @@ A task refers to an item by name or ID; platform tools put the secret in place
    - second factor: the session receives only the current one-time code, never the seed;
    - tests and builds: secrets as environment of a test VM, masked in every output.
 3. **Plain text only by explicit permission.**
-Per item a person may allow that a session reads the plain value
+   Per item a person may allow that a session reads the plain value
    (for software that cannot be driven otherwise); off by default, limited in time, audited.
 4. **Who may use what.**
-Per item a policy names the workgroups, tasks, working modes and tools that may use it.
-A
+   Per item a policy names the workgroups, tasks, working modes and tools that may use it.
+   A
    request outside the policy is refused with a visible reason; an agent may ask for an item it lacks – the owner
    approves with the passkey (E-05 initiates, never decides).
 5. **People.**
-A vault view on agent.dfx.swiss: add, share with workgroups, edit, rotate, revoke; passkey-protected
+   A vault view on agent.dfx.swiss: add, share with workgroups, edit, rotate, revoke; passkey-protected
    like every write; parity in the agent tool and MCP (E-04) without any plain value in their output.
 6. **Audit and alarms.**
-Every use is a row of the audit (who, which item, which tool, when, result) without content;
+   Every use is a row of the audit (who, which item, which tool, when, result) without content;
    unusual use (new tool, new device, burst) raises a notification.
    Revocation takes effect at once on every device.
 7. **Separate from the internal vault.**
-No synchronisation with the operator's staff vault; an item moves only when a
+   No synchronisation with the operator's staff vault; an item moves only when a
    person copies it by hand.
 
 ## Stages (when commissioned)

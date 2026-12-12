@@ -152,7 +152,7 @@ same 20.
    `platform-static` (lint, format,
    types, about two minutes) is a light check that ADR-823 runs on every push without a gate; it is not delegated.
 5. **The release.**
-`platform-review-hold.yml` re-runs the held runs of a delegated head once the app's `agent/ci` of
+   `platform-review-hold.yml` re-runs the held runs of a delegated head once the app's `agent/ci` of
    the head is `success`: on that status (`status` event, a job only for context `agent/ci` and state `success`) and in
    the sweep twice an hour.
    While the status is not `success` it re-runs nothing, also when the pull request carries the
@@ -160,7 +160,7 @@ same 20.
    The re-run passes
    without the suites.
 6. **The evidence stays GitHub's check runs.**
-The guard's lifecycle (`pr_lifecycle.ci_state`) needs the required
+   The guard's lifecycle (`pr_lifecycle.ci_state`) needs the required
    checks `pytest` and `combine` green, and only the gate, running the default branch's code, makes them green for a
    delegated head.
    A commit status is no evidence: whoever may write statuses (a person with write access, a workflow)

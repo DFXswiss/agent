@@ -1276,7 +1276,7 @@ Each flow lists who does what; every step that sends something to the hub names 
    `pk_inv` (`401 signature_invalid` otherwise, ADR-043), and only then records the invitation's
    `registered_user` (one user per invitation; orphan registrations are deleted after 24 h, `03-api.md` §4.1).
 4. `navigator.credentials.create()` (gesture 1).
-Browser creates the identity and the **unset** recovery slot of §4.1
+   Browser creates the identity and the **unset** recovery slot of §4.1
    (no code, KOR-22) and draws the user's credential key `CK_1` with a self-wrap signed by the new
    identity.
    `POST /v1/passkeys/register/finish` with attestation, identity public keys, recovery bundle,
@@ -1314,7 +1314,7 @@ Registration with a password or an access key instead of a passkey: §5.14.1.
    (`POST /v1/orgs/{org}/log`, expected `seq` = head+1).
    The hub verifies (§6.1) and marks the invite used.
 2. The package keys give immediate read/write access.
-Wraps for the new member are created by key holders
+   Wraps for the new member are created by key holders
    on their next sync (W2, `catch_up`); the new member's own browser also stores wraps for itself
    (self-wrap of the package keys, signed by itself, allowed by W1) so that a second browser can unlock.
 3. The browser sends its `member.profile` event (display name entered during onboarding).
@@ -1340,7 +1340,7 @@ existing `CK` is wrapped for the org's devices by catch-up (W2).
    `platform_invite_id`) with self-wraps for `OK_1` and `WK_1` (its `CK_1` exists since registration), and sends `org.profile` (name: "Privat <display name>"), `wg.profile` (name: the org's name) and
    `member.profile` (display name entered during onboarding) events.
 2. The hub marks the platform invitation used and sets `org.platform_access = true` (ADR-026).
-Without a platform
+   Without a platform
    invitation bound to the user, `genesis{private:true}` is refused (`platform_invite_required`); any user may
    create non-private orgs, which need a root-signed `org_platform_access` entry – or the switch `open_platform_access`
    (ADR-079) – before platform devices can be assigned.
@@ -1353,7 +1353,7 @@ Without a platform
 3. `POST /v1/passkeys/login/finish` → session certificate accepted, user ID, bundle ciphertext for this
    credential slot.
 4. PRF present → decrypt bundle.
-PRF absent (exported passkey, non-PRF manager) → offer recovery code (bundle via
+   PRF absent (exported passkey, non-PRF manager) → offer recovery code (bundle via
    signed `GET /v1/me/bundles/recovery`, no rotation) or the IndexedDB device key; never fail silently
    (`prf_missing` UI state).
    With ADR-563 (AUTH-06) the order without PRF is: the device key, else the passphrase of
@@ -1421,7 +1421,7 @@ built, the passkey assertion of `POST /v1/me/recovery/begin` is the only fresh p
 1. Admin browser draws a code, derives `invite_id`, `pk_inv`, `package_key`; appends `invite{…}`; uploads
    the sealed package (`POST /v1/orgs/{org}/invites`).
 2. Code is passed out of band.
-Link form for users: `<origin>/invite#<code>`; devices type the code into
+   Link form for users: `<origin>/invite#<code>`; devices type the code into
    `agent-runner enroll`.
 3. Revoke: `invite_revoke` + hub deletes the package; the `remove` or demotion of the admin that created it revokes
    it as well (§4.7).

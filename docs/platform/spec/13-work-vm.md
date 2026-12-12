@@ -541,18 +541,18 @@ The runner runs every command over Lima's SSH (vsock) as `sudo /usr/local/sbin/w
   pack after each start of the VM (`volume_ready`), with a key derived from the task's key and the VM
   (`taskwipe.folders.volume_key`); a helper without `crypt` (exit code 2) is an older image, used as before and logged
   once.
-Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
-login session and its user manager.
-Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
-of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
-`_run` runs a job once.
-The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
-file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once.
-An end that
-is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`, `vault_missing`) is
-`reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
-The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
-against a closed schema and treats any other answer as `unavailable`.
+  Lifetime (HOT-60): a job is a system unit of its own, independent of the runner's SSH connection, the slot account's
+  login session and its user manager.
+  Its unit refuses a manual stop and restart (`RefuseManualStop`), an OOM kill of one
+  of its processes does not stop it (`OOMPolicy=continue`: the command decides, the end names `out_of_memory`), and
+  `_run` runs a job once.
+  The answers decide from the state file and the supervisor's PID with its start time (recorded in the state
+  file), never from one `systemctl` call; a supervisor gone without a final state is recorded `killed` once.
+  An end that
+  is not the job's own (`kill`, `timeout`, `stopped`, `out_of_memory`, `signal`, `supervisor_lost`, `not_started`, `vault_missing`) is
+  `reason` in the state file and the last line of the output, `[workvm-job] <sentence>`.
+  The VM is untrusted: the runner caps every answer it reads (header line ≤ 4 KiB, body ≤ `LIMIT`), validates the header
+  against a closed schema and treats any other answer as `unavailable`.
 
 Priority (HOT-45): the control channel - `sshd-vsock@.service`, through which every call of the runner and the helper
 itself run, and Lima's guest agent - lives in `workvm-control.slice` (CPU and I/O weight 1000, nice -5, OOM score
@@ -1031,11 +1031,11 @@ machine-id at first boot (cloud-init new instance-id).
   entering it to the row insert or the pool assignment), clone (the slot's base and `limactl clone`), boot (`limactl
   start`) and the ready check (until the job helper answers); a VM from the warm pool has no clone, boot or ready phase
   - and adds them to the device counters `agent_runner_workvm_starts_total`, `agent_runner_workvm_cold_starts_total`
-  and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3).
-  `held_back` names what held the
-  start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`).
-  A failed start logs
-  `start_failed` as before and is not counted.
+    and `agent_runner_workvm_start_<phase>_seconds_total` (08-monitoring.md section 3).
+    `held_back` names what held the
+    start back at its last look in the queue (`turn`, `cpu`, `memory`, `disk`, `slot`; `none`).
+    A failed start logs
+    `start_failed` as before and is not counted.
 - Slow start (owner, 2026-12-03): a request (new or stopped VM) that waited longer than 60 s in the queue logs
   `runner.alert workvm_start_wait workvm_id= queue_s= held_back= outcome=` (`started`, or `timeout`, `cancelled`,
   `failed` when it left the queue without a VM; `workvm_id=none` before a VM was known) and writes the audit row
@@ -1456,8 +1456,8 @@ Node with the image's Playwright; the runner runs it over Lima's SSH as `sudo /u
   a frame, so a page at rest shows too): per frame one header line `{"bytes":N,"width":W,"height":H}` and N JPEG bytes; ends with
   stdin.
 - `selftest` – starts the daemon, opens `about:blank`, prints `{"ok":true}`.
-The runner caps every answer (header line ≤ 4 KiB, call answer ≤ 4 MiB, frame ≤ 512 KiB), validates it against a
-closed schema and treats anything else as a failed helper (`vm_lost`).
+  The runner caps every answer (header line ≤ 4 KiB, call answer ≤ 4 MiB, frame ≤ 512 KiB), validates it against a
+  closed schema and treats anything else as a failed helper (`vm_lost`).
 
 `/usr/local/bin/workvm-vnc` (Python, ADR-106 §2; packages `xvfb`, `x11vnc`): `start` reads a one-time password
 (8 letters or digits) on stdin and serves the display `:99` with `x11vnc` on the VM's loopback port 5900 for exactly

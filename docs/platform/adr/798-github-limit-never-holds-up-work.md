@@ -298,12 +298,12 @@ files after a checkout: eight requests before, five after - the repository was f
    carried out by addendum 1.
 2. The DFX GitHub App (section 7, the owner's checklist), then the per-hour figure of the meter per quota owner.
 3. Kept answers of an App keyed by installation, repository and permission set (section 7).
-Done: ADR-809.
+   Done: ADR-809.
 4. Inline texts for the keeper's merge commit, `github.merge_base` commits and `github.rebase` (section 2).
-Done: ADR-809
+   Done: ADR-809
    (a `github.merge_base` merge is committed by `github.commit`, inline since this decision).
 5. GraphQL batch reads for the keeper's and the watch's rounds over many pull requests.
-Done: ADR-809.
+   Done: ADR-809.
 6. The production split by endpoint (section 1's query) for an hour of normal load after the release, added to this ADR.
 
 ## Addendum 1 (2026-12-08): events instead of polling, carried out
@@ -340,7 +340,7 @@ In this order, the first failure refused and counted by reason
    Whoever holds one owner's secret cannot announce events of another
    owner's repositories;
 5. its delivery ID was not stored before (`replay`, `409`): the replay guard.
-GitHub's own redelivery of a delivery the
+   GitHub's own redelivery of a delivery the
    hub kept is answered the same way; the hub has it already.
 
 Section 6 names the events: `check_run`, `check_suite`, `workflow_run`, `status`, `pull_request`,

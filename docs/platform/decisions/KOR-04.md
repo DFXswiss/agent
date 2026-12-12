@@ -16,7 +16,7 @@ Corrections from AUD-01 (A-07, A-08, A-16) in the web client and the hub's `GET 
    A list of left orgs would need new
    state at the hub (when was the "last CK state"?) and would still miss holders that lost eligibility in other ways.
 2. **A-07 – how the browser uses it.**
-A holder that no verified log of an org the user belongs to (per `GET /v1/me`)
+   A holder that no verified log of an org the user belongs to (per `GET /v1/me`)
    entitles is a loss "now" (key `<device> holds <epoch>`), merged with the losses from the logs; the rotation itself
    is unchanged (new wraps only for the readers of the verified logs, so the other org's device gets none).
    The hub can
@@ -28,7 +28,7 @@ A holder that no verified log of an org the user belongs to (per `GET /v1/me`)
    This
    closes the residual named in WEB-10 decision 10.
 3. **A-07 – review follow-ups.**
-Records written by a holder the verified logs do not entitle are deleted like those
+   Records written by a holder the verified logs do not entitle are deleted like those
    of any device that lost eligibility (the browser never held that org's log, so it cannot check the author; blocking
    would leave the device the key until the user acted).
    A holder loss is handled once per device and sign-in,
@@ -37,8 +37,8 @@ Records written by a holder the verified logs do not entitle are deleted like th
    The check and the rotation use one snapshot of the verified logs; the hub reads the org list and the holders in one
    repeatable-read snapshot and caps the list at the contract's 10 000 items.
 4. **A-07 – limits.**
-The holder list closes A-07 against an honest hub.
-A hub that leaves holders out, or reports a
+   The holder list closes A-07 against an honest hub.
+   A hub that leaves holders out, or reports a
    `log_head` beyond what it serves, can suppress the holder check (trust boundary: the hub may withhold); the
    log-based losses stay independent of it, and new wraps only ever go to readers of the verified logs.
    After a fresh
@@ -53,7 +53,7 @@ A hub that leaves holders out, or reports a
    `modulepreload` links for every chunk in `index.html` were rejected: the browser would download terminal, charts and
    Markdown on every first load (06-web.md §12.2 budget and TTI).
 7. **A-08 – mechanism.**
-An import map with `integrity` would be the native way, but an inline
+   An import map with `integrity` would be the native way, but an inline
    `<script type="importmap">` falls under `script-src 'self'` of the hub's CSP (03-api.md §1) and would need a hash
    in the policy; external import maps do not exist.
    Instead:
@@ -87,10 +87,10 @@ An import map with `integrity` would be the native way, but an inline
      specified HTML behaviour; Firefox/Safari belong on the manual release checklist of 06-web.md §12.7 – DOC-01).
    - Browser test `web/e2e/lazy-integrity.spec.ts`: the security screen's chunk changed on the way is refused, its code
      does not run; red without the plugin.
-   The new module lives in `web/src/core/assets/` (new directory, no other owner); the replaced helper depends on
-   Vite's internal module ID, which is pinned by the lock file and guarded by the build check.
+     The new module lives in `web/src/core/assets/` (new directory, no other owner); the replaced helper depends on
+     Vite's internal module ID, which is pinned by the lock file and guarded by the build check.
 8. **A-16 – owner from the signed author.**
-The task list shows as owner the author of the task's first verified
+   The task list shows as owner the author of the task's first verified
    `task.meta` in `scope_seq` order whose author the verified org state knows as a user (the event `POST /v1/tasks`
    sends with the task); device-authored `task.meta` (`task.set_title`) are skipped, an unknown author ends the search
    (no owner rather than a later one).

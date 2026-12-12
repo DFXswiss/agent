@@ -67,7 +67,7 @@ every other end must say why.
      `workvm_output`.
      Test runs end `error` with reason `restart` and their log (ADR-087 section 5; unchanged).
 2. **No automatic package update (both images).**
-The work image and the golden image stop and **mask**
+   The work image and the golden image stop and **mask**
    `apt-daily.timer`, `apt-daily-upgrade.timer`, `apt-daily.service`, `apt-daily-upgrade.service` and
    `unattended-upgrades.service`, set `APT::Periodic` to 0 and remove `unattended-upgrades` and `needrestart`
    (the golden image removed both packages before; it now masks the units as well).
@@ -111,7 +111,7 @@ The work image and the golden image stop and **mask**
      through exec and then ignore `workvm_kill` with `HUP`) and lowers its own OOM score to -900; the command keeps
      the unit's 500.
 4. **An outdated work image is noticed and rebuilt (class).**
-Confirmed in operation (2026-12-02, 02:20 MEZ):
+   Confirmed in operation (2026-12-02, 02:20 MEZ):
    `runner.workvm_image` knew only the image of 2026-11-25; a fresh VM had the helper of that day and no
    `workvm-jobs.slice`, `workvm-control.slice` or `workvm-vnc`.
    Four commits had changed the image since (HOT-45 #374,
@@ -148,7 +148,7 @@ Confirmed in operation (2026-12-02, 02:20 MEZ):
      To be reproduced again with the
      rebuilt image once it is in operation.
 5. **`workvm_exec` answers in time and says whether to repeat.**
-The mirror before the command is waited for only
+   The mirror before the command is waited for only
    within the guest's budget.
    When it takes longer, the call answers `unavailable` ("the command was not started.
    Call workvm_exec again") in time and starts nothing; the mirror goes on in the background, so the repetition finds
@@ -157,7 +157,7 @@ The mirror before the command is waited for only
    not answer at all, the guest's `timeout` now says: do not repeat yet, look with `workvm_status` whether the command
    started, repeat only when it did not (a text of the guest, no contract change: no change file of ADR-491).
 6. **`workvm_sync from_vm` times out by the size of the target directory (finding, not changed here).**
-Another task
+   Another task
    (2026-12-02, 01:19 and 01:20 MEZ) brought one new file back into a workspace directory of 7,380 files: twice
    `timeout`, the workspace unchanged; a small new directory came back at once.
    The return path copies the whole
@@ -171,35 +171,35 @@ Another task
    - `_import` gives it to the guest with `replace=True`, which installs the directory as a whole
      (`src/agent_guest/files.py`, module docstring: `replace=true` swaps the directory, `replace=false` needs it
      absent or empty).
-   `workvm_sync` has no `wait_seconds`; the guest waits at most 33 s (`MAX_WAIT_SECONDS`,
-   `src/agent_guest/mcp_tools/_forward/__init__.py`).
-   The runner does not stop the call when the guest gives up
-   (`Calls._answer`, `src/agent_runner/workvm/journal.py`): it goes on and answers a pending call nobody waits for -
-   a failure on the way (each of the four steps is bound by `MAX_BYTES` 512 MiB and `MAX_ENTRIES`; a directory of
-   screenshot baselines can pass that) is never seen, and a successful import lands after the session looked.
-   A
-   repetition runs a second `from_vm` of the same directory at the same time (no lock for `from_vm`; `push` has
-   one), both importing with `replace=true`.
-   Fix (a change of its own: it needs a new guest import mode, so a guest version and contract change): (1) `pack`
-   with the last mirror manifest (`runner.workvm_mirror`) on stdin packs only files whose SHA-256 differs and lists
-   the rest; (2) the workspace export with `known`, as `to_vm`; (3) a guest import that writes the changed files and
-   deletes the named ones below the directory instead of swapping it, then updates the mirror manifest so the next
-   `to_vm` does not send them back; (4) `from_vm` under the mirror lock of the VM and session, waited for within the
-   guest's budget like `workvm_exec`'s mirror here (answer in time that it goes on, the next call joins it).
-   Until then: bring back a small directory (`path` of the new files only), not a large tree.
-   A second case (2026-12-02, 06:06-06:08 MEZ): 32 PNG files (1.05 MB; 24 changed, 8 new) into a directory of 7,380
-   files: `from_vm` of the directory timed out and nothing arrived; `from_vm` of one file as `path` answered
-   `unavailable` "did not answer as expected" twice; the same 32 files as a small directory came back at once (03:04).
-   The file path fails in the helper: `pack ROOT` opens ROOT as a directory (`open_root` -> `SyncError("root not a
-   directory")`, exit 2), the runner reads `workvm_sync_failed` and answers `unavailable`; and a file could not be
-   imported either, the guest import always installs a directory.
-   Expected and part of the change of its own above:
-   only what differs crosses (7,380 files in seconds), a single file is a valid `path` in both directions, and a
-   `from_vm` that outlasts the call answers in time what has arrived so far and goes on.
-   It lands in the follow-up of
-   this pull request (a guest and contract change), not here.
-   The nesting the same task saw on the way there
-   (`baselines-new/baselines-new`) is point 7, fixed here.
+     `workvm_sync` has no `wait_seconds`; the guest waits at most 33 s (`MAX_WAIT_SECONDS`,
+     `src/agent_guest/mcp_tools/_forward/__init__.py`).
+     The runner does not stop the call when the guest gives up
+     (`Calls._answer`, `src/agent_runner/workvm/journal.py`): it goes on and answers a pending call nobody waits for -
+     a failure on the way (each of the four steps is bound by `MAX_BYTES` 512 MiB and `MAX_ENTRIES`; a directory of
+     screenshot baselines can pass that) is never seen, and a successful import lands after the session looked.
+     A
+     repetition runs a second `from_vm` of the same directory at the same time (no lock for `from_vm`; `push` has
+     one), both importing with `replace=true`.
+     Fix (a change of its own: it needs a new guest import mode, so a guest version and contract change): (1) `pack`
+     with the last mirror manifest (`runner.workvm_mirror`) on stdin packs only files whose SHA-256 differs and lists
+     the rest; (2) the workspace export with `known`, as `to_vm`; (3) a guest import that writes the changed files and
+     deletes the named ones below the directory instead of swapping it, then updates the mirror manifest so the next
+     `to_vm` does not send them back; (4) `from_vm` under the mirror lock of the VM and session, waited for within the
+     guest's budget like `workvm_exec`'s mirror here (answer in time that it goes on, the next call joins it).
+     Until then: bring back a small directory (`path` of the new files only), not a large tree.
+     A second case (2026-12-02, 06:06-06:08 MEZ): 32 PNG files (1.05 MB; 24 changed, 8 new) into a directory of 7,380
+     files: `from_vm` of the directory timed out and nothing arrived; `from_vm` of one file as `path` answered
+     `unavailable` "did not answer as expected" twice; the same 32 files as a small directory came back at once (03:04).
+     The file path fails in the helper: `pack ROOT` opens ROOT as a directory (`open_root` -> `SyncError("root not a
+     directory")`, exit 2), the runner reads `workvm_sync_failed` and answers `unavailable`; and a file could not be
+     imported either, the guest import always installs a directory.
+     Expected and part of the change of its own above:
+     only what differs crosses (7,380 files in seconds), a single file is a valid `path` in both directions, and a
+     `from_vm` that outlasts the call answers in time what has arrived so far and goes on.
+     It lands in the follow-up of
+     this pull request (a guest and contract change), not here.
+     The nesting the same task saw on the way there
+     (`baselines-new/baselines-new`) is point 7, fixed here.
 7. **Two defects found by other tasks (HOT-59, 2026-12-02).**
    - **Self-test jobs in the image.**
      Even the image rebuilt at 02:25 MEZ carried two `killed` jobs of its own build
@@ -222,7 +222,7 @@ Another task
      `workvm_sync to_vm path=repos/dfxswiss/agent/src/agent_runner/workvm` produced
      `.../src/agent_runner/workvm/repos/dfxswiss/agent/src/agent_runner/workvm/...` in the VM.
 8. **A subagent released the task VM (HOT-58, 2026-12-02 03:24-03:27 MEZ).**
-Two review subagents requested
+   Two review subagents requested
    `workvm.release` at 03:24:20 and 03:25:24; the task VM went with the main session's running test, a new one
    started at 03:27, and the second reviewer got `released: false`.
    `WorkVms.release` released the scope `task` by
@@ -263,94 +263,94 @@ Two review subagents requested
      A guard against a workspace rewritten during
      an export belongs to the follow-up as well.
 10. **Review of `1e826d0` (passed; run tr-b221de67c820).**
-Fixed after it: the supervisor installs its signal
-   handlers before the command starts and forwards a SIGTERM that came meanwhile, and a `kill` that came before the
-   `running` state (no process group yet) is kept with its signal in the file `kill` and sent by the supervisor; the
-   mirror of `workvm_exec` counts as a call in progress of its VM until it ends (no idle stop under it; with #604 no
-   release of the task VM either), and a repetition during it joins it instead of queueing another full export; the
-   guest's timeout text speaks of
-   jobs only for `workvm_exec`.
-   Left open, minor: a rebuild of a source tag already built the same day fails with
-   `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
-   the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
+    Fixed after it: the supervisor installs its signal
+    handlers before the command starts and forwards a SIGTERM that came meanwhile, and a `kill` that came before the
+    `running` state (no process group yet) is kept with its signal in the file `kill` and sent by the supervisor; the
+    mirror of `workvm_exec` counts as a call in progress of its VM until it ends (no idle stop under it; with #604 no
+    release of the task VM either), and a repetition during it joins it instead of queueing another full export; the
+    guest's timeout text speaks of
+    jobs only for `workvm_exec`.
+    Left open, minor: a rebuild of a source tag already built the same day fails with
+    `workvm_image_exists`, and a failing work image build is retried by every maintenance run without backoff; a file
+    the workspace replaced by a symlink keeps its old copy in the VM (`plan_push` keeps skipped paths).
 11. **Review 1 of `c33aa8c` (rejected; run tr-e3be3566298f), both findings fixed.**
-A repetition of `workvm_exec`
-   that joined the running mirror then started a full export of its own, and when every export outlasted the budget
-   the command never started; now the repetition starts its command on the mirror it joined, or on one that ended
-   after its call answered (at most `UNCLAIMED_SECONDS`, 300 s, old) - a file changed in between follows with the
-   next mirror.
-   `kill` could lose its signal when it read `running` without a process group just before the
-   supervisor named the group and looked for the kill file; now `kill` writes the file first and reads the state
-   again, so one of the two sends it.
-   (`test_sampling_goes_on_without_hub_textfile_or_lima` fails on develop as well,
-   not only as root.)
+    A repetition of `workvm_exec`
+    that joined the running mirror then started a full export of its own, and when every export outlasted the budget
+    the command never started; now the repetition starts its command on the mirror it joined, or on one that ended
+    after its call answered (at most `UNCLAIMED_SECONDS`, 300 s, old) - a file changed in between follows with the
+    next mirror.
+    `kill` could lose its signal when it read `running` without a process group just before the
+    supervisor named the group and looked for the kill file; now `kill` writes the file first and reads the state
+    again, so one of the two sends it.
+    (`test_sampling_goes_on_without_hub_textfile_or_lima` fails on develop as well,
+    not only as root.)
 12. **Review 2 of `c42937d` (rejected; run tr-cc6bfe8152c9), findings fixed.**
-The ended mirror served any later
-   `workvm_exec` for 300 s, so another command could run on files older than the session's edits: now only a
-   repetition (the same command of the same session) joins a running mirror or takes an ended one (at most 120 s),
-   any other command gets a mirror of its own, and `MIRRORING` and spec 13 say that the repetition runs on the
-   workspace as it was at the first call.
-   The kill request is written through a temporary name (the supervisor never
-   reads it empty and sends SIGTERM for KILL).
-   Tests for the join path, the expiry and another command; the release
-   refusal named a mirror in progress (that guard went to #604, point 8); two comments corrected.
+    The ended mirror served any later
+    `workvm_exec` for 300 s, so another command could run on files older than the session's edits: now only a
+    repetition (the same command of the same session) joins a running mirror or takes an ended one (at most 120 s),
+    any other command gets a mirror of its own, and `MIRRORING` and spec 13 say that the repetition runs on the
+    workspace as it was at the first call.
+    The kill request is written through a temporary name (the supervisor never
+    reads it empty and sends SIGTERM for KILL).
+    Tests for the join path, the expiry and another command; the release
+    refusal named a mirror in progress (that guard went to #604, point 8); two comments corrected.
 13. **Follow-up of review 2 on `7192f10` (rejected; run tr-e1ab73cb0b5e), fixed.**
-The kept result was not bound to
-   the command of its own mirror: after `make test` answered `MIRRORING` and `make lint` began a later mirror, the
-   older mirror's result could serve a later `make lint`.
-   Now every mirror carries the command of the call that began
-   it, a joining or later call takes it only for that command, and an ended mirror's result is kept only while no
-   later mirror of the VM and session began (test `test_an_older_mirror_never_serves_another_command`).
+    The kept result was not bound to
+    the command of its own mirror: after `make test` answered `MIRRORING` and `make lint` began a later mirror, the
+    older mirror's result could serve a later `make lint`.
+    Now every mirror carries the command of the call that began
+    it, a joining or later call takes it only for that command, and an ended mirror's result is kept only while no
+    later mirror of the VM and session began (test `test_an_older_mirror_never_serves_another_command`).
 14. **First PR review with Claude Opus 5.5 of `01fa821` (develop merged; 7 defects, fixed).**
-The changed functions
-   of the job helper and `WorkVms.reconcile` were not fully covered: tests for a PID that is gone, `memory.events`
-   without `oom_kill`, the supervisor's own OOM score, `kill` with an unknown signal or of an ended job, `wait` of an
-   unknown job, `start` with an invalid spec or with stdin, and a VM beyond the slot count whose take-up fails.
-   The
-   purge of `unattended-upgrades`/`needrestart` ran before the repair of a half-configured dpkg: `dpkg --configure -a`
-   now runs right after the stop of the catch-up run.
-   Superseded work images were never removed now that the
-   maintenance builds one per change: `image build` keeps the two newest `ready` images and retires the older ones
-   (`image.retire_superseded`: instance, exported disk, clone template, state `retired`).
-   Pass 2 of that review
-   (`b4d56af`): each slot's clone base `wbase-<hash>` of a retired image stayed in the slot account's Lima home, one per
-   slot and build; now the daemon's orphan pass (`WorkVms._delete_orphans`, at every reconciliation and sweep) deletes
-   it through the slot's own Lima, unless a live VM or pool entry still names that image (`base_deleted`,
-   `base_delete_failed` and again in the next pass); `image.base_suffix` is the one naming rule of `service.Bases` and
-   that pass.
-   The reason `stopped` named `systemctl stop`, which the
-   unit refuses; it names `systemctl kill` or a shutdown.
-   The open point (now 15) asked for a rebuild by hand against 4.; the PR text's lists are completed.
-   Second PR review with Claude Fable 5.2 of `3faff05`: the help of `workvm image build --name` still named
-   `<yyyymmdd>-<6 hex>` (now `<source tag>`), and the PR text's Added list lacked the helper's windows
-   `START_GRACE_MS` and the self-test's deadline for the probe's end.
-   First PR review with Claude Opus 5.5 of `4e979ec` (develop merged, the release guard left to #604; 4 defects,
-   fixed): two texts still said a mirror keeps the VM from a release, the PR text lacked the Deviation of `MIRRORING`
-   against the existing `starting` answer and the 1 s wait of `lost()` for another reader, and ADR-074's maintenance
-   steps did not name the work image (amendment HOT-60 there).
-   Pass 2 (`ae3987a`): that amendment said `unknown`
-   meant no answer of the runner; it is a failed or sourceless `workvm image list`, an unreadable answer is its code.
-   Second PR review with Claude Fable 5.2 of `570101b` (1 defect, fixed): the supervisor set SIGHUP to `SIG_IGN`,
-   which the command inherited through exec, so `workvm_kill` with `HUP` left the job running (reproduced under
-   systemd; develop: `killed` 129).
-   Now a handler that does nothing; a test runs the supervisor as a real process.
-   First PR review with Claude Opus 5.5 of `eed8c99` (2 defects, fixed): the work image's smoke step ran the update
-   check from the bundle below `/tmp`, which the step `reboot` before it empties (Ubuntu's `tmp.conf`), so every work
-   image build would have failed there; the provisioning now installs the check into the image and the smoke step
-   runs it from `/usr/local/sbin`.
-   Four helper line numbers of the PR text were off by the new handler.
-   Second PR review with Claude Fable 5.2 of `ea27346` (3 defects, fixed): an OOM kill of one worker ended a job
-   `stopped` (systemd's default `OOMPolicy=stop` sent SIGTERM; reproduced under systemd 255): the unit now runs with
-   `OOMPolicy=continue`; spec 05 §3.1 and the golden runbook name the golden's step `updates` and its masked units;
-   `doctor` answers `workvm_image` `unknown` when the store cannot be read instead of `no_image`.
-   First PR review with Claude Opus 5.5 of `a9a31b5` (2 defects, fixed): `end_of` had put `out_of_memory` before
-   `stopped`, so a `systemctl kill` after a survived OOM kill was named `out_of_memory`; and the note of
-   `out_of_memory` said "ended from outside" also for a command that ended by itself.
-   Both reproduced under systemd.
+    The changed functions
+    of the job helper and `WorkVms.reconcile` were not fully covered: tests for a PID that is gone, `memory.events`
+    without `oom_kill`, the supervisor's own OOM score, `kill` with an unknown signal or of an ended job, `wait` of an
+    unknown job, `start` with an invalid spec or with stdin, and a VM beyond the slot count whose take-up fails.
+    The
+    purge of `unattended-upgrades`/`needrestart` ran before the repair of a half-configured dpkg: `dpkg --configure -a`
+    now runs right after the stop of the catch-up run.
+    Superseded work images were never removed now that the
+    maintenance builds one per change: `image build` keeps the two newest `ready` images and retires the older ones
+    (`image.retire_superseded`: instance, exported disk, clone template, state `retired`).
+    Pass 2 of that review
+    (`b4d56af`): each slot's clone base `wbase-<hash>` of a retired image stayed in the slot account's Lima home, one per
+    slot and build; now the daemon's orphan pass (`WorkVms._delete_orphans`, at every reconciliation and sweep) deletes
+    it through the slot's own Lima, unless a live VM or pool entry still names that image (`base_deleted`,
+    `base_delete_failed` and again in the next pass); `image.base_suffix` is the one naming rule of `service.Bases` and
+    that pass.
+    The reason `stopped` named `systemctl stop`, which the
+    unit refuses; it names `systemctl kill` or a shutdown.
+    The open point (now 15) asked for a rebuild by hand against 4.; the PR text's lists are completed.
+    Second PR review with Claude Fable 5.2 of `3faff05`: the help of `workvm image build --name` still named
+    `<yyyymmdd>-<6 hex>` (now `<source tag>`), and the PR text's Added list lacked the helper's windows
+    `START_GRACE_MS` and the self-test's deadline for the probe's end.
+    First PR review with Claude Opus 5.5 of `4e979ec` (develop merged, the release guard left to #604; 4 defects,
+    fixed): two texts still said a mirror keeps the VM from a release, the PR text lacked the Deviation of `MIRRORING`
+    against the existing `starting` answer and the 1 s wait of `lost()` for another reader, and ADR-074's maintenance
+    steps did not name the work image (amendment HOT-60 there).
+    Pass 2 (`ae3987a`): that amendment said `unknown`
+    meant no answer of the runner; it is a failed or sourceless `workvm image list`, an unreadable answer is its code.
+    Second PR review with Claude Fable 5.2 of `570101b` (1 defect, fixed): the supervisor set SIGHUP to `SIG_IGN`,
+    which the command inherited through exec, so `workvm_kill` with `HUP` left the job running (reproduced under
+    systemd; develop: `killed` 129).
+    Now a handler that does nothing; a test runs the supervisor as a real process.
+    First PR review with Claude Opus 5.5 of `eed8c99` (2 defects, fixed): the work image's smoke step ran the update
+    check from the bundle below `/tmp`, which the step `reboot` before it empties (Ubuntu's `tmp.conf`), so every work
+    image build would have failed there; the provisioning now installs the check into the image and the smoke step
+    runs it from `/usr/local/sbin`.
+    Four helper line numbers of the PR text were off by the new handler.
+    Second PR review with Claude Fable 5.2 of `ea27346` (3 defects, fixed): an OOM kill of one worker ended a job
+    `stopped` (systemd's default `OOMPolicy=stop` sent SIGTERM; reproduced under systemd 255): the unit now runs with
+    `OOMPolicy=continue`; spec 05 §3.1 and the golden runbook name the golden's step `updates` and its masked units;
+    `doctor` answers `workvm_image` `unknown` when the store cannot be read instead of `no_image`.
+    First PR review with Claude Opus 5.5 of `a9a31b5` (2 defects, fixed): `end_of` had put `out_of_memory` before
+    `stopped`, so a `systemctl kill` after a survived OOM kill was named `out_of_memory`; and the note of
+    `out_of_memory` said "ended from outside" also for a command that ended by itself.
+    Both reproduced under systemd.
 15. **Open, outside this change.**
-The work image needs no step by hand: the root maintenance builds it after the
-   merge (4.), and 2.–4. reach the VMs with it.
-   The golden image is rebuilt as usual for the guest message and its
-   masked units.
-   A restart of the runner still leaves
-   the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).
+    The work image needs no step by hand: the root maintenance builds it after the
+    merge (4.), and 2.–4. reach the VMs with it.
+    The golden image is rebuilt as usual for the guest message and its
+    masked units.
+    A restart of the runner still leaves
+    the final `workvm.run` event of a job that ran across it unwritten, and a test run still ends with it (`restart`).

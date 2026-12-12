@@ -42,8 +42,8 @@ Status: Accepted (2026-11-22)
    active member of an org and assigned to a workgroup of that org in which the user (an active member) has access -
    the W2 `cred` reader rule, answered from the membership projections.
 3. **Chains.**
-A root request (`follows = ""`) and its follow-ups form a chain.
-A new root for the same user, device and
+   A root request (`follows = ""`) and its follow-ups form a chain.
+   A new root for the same user, device and
    kind **replaces** an active root: the old chain becomes `failed`, the device gets a `reconcile {}` hint before the
    `request` hint of the new request and drops the replaced flow (it is no longer in its desired `requests` list), so
    a user who restarts a flow is never blocked for 15 minutes.

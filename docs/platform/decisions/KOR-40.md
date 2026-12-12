@@ -117,7 +117,7 @@ Concept references:
 8. **The read key includes a query fingerprint** (review finding H4): paging through a list is many rows, not one
    row with a count.
 9. **A read that cannot be recorded is answered `503`** – no data leaves the hub without its row.
-A refusal whose
+   A refusal whose
    row cannot be written is still answered as a refusal (nothing left the hub), the failure is logged.
 10. **Migration `0015_event_audit_cover`** seeds every existing scope at its current head (their events already have
     their own rows).

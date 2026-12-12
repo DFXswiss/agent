@@ -59,22 +59,22 @@ signs in with the account of the first.
    before the command.
    Note `<request_id>` and the `state` and `code_challenge` of the link.
 3. **Set the address yourself.**
-Clear the address field and type `<address>`, then read it back.
-The field may be
+   Clear the address field and type `<address>`, then read it back.
+   The field may be
    filled from the record (login hint), and that value can be stale.
 4. **Continue with email.**
-The person clicks "Continue with email".
+   The person clicks "Continue with email".
 5. **Magic link.**
-Take the newest mail of claude.ai from the subscription's mailbox (look in spam too) and open its
+   Take the newest mail of claude.ai from the subscription's mailbox (look in spam too) and open its
    link in the **same** browser.
    If a code is shown, enter it in the tab that waits for it.
 6. **Check before "Authorize".**
-The page says "Signed in as `<address>`", and the `state` and `code_challenge` in its
+   The page says "Signed in as `<address>`", and the `state` and `code_challenge` in its
    address bar equal those of the link of step 2: the page belongs to this request, not to an older one.
    If anything
    differs, do not authorize: close the tab, sign out (step 1) and start again at step 2.
 7. **Send the code.**
-Authorize, copy the shown code and send it on stdin:
+   Authorize, copy the shown code and send it on stdin:
 
    ```sh
    printf '%s' "$CODE" | agent-platform claude login --request <request_id> --code

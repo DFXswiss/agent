@@ -20,11 +20,11 @@ sections 1.3, 2.2, ADR-007, ADR-024 and ADR-026 were silent or ambiguous.
    A stored log that does not verify, a head that does not match,
    or a founder without identity is never acted on (`503 unavailable`).
 2. **Entries are authored by the caller.**
-Every entry of a batch must have `by` = the appending principal
+   Every entry of a batch must have `by` = the appending principal
    (`403 forbidden`, before the log rules), and every event of a batch `header.author` = the appending principal.
    A client never submits entries or events signed by somebody else, even if their signatures are valid.
 3. **`expected_seq`.**
-Must equal the current head + 1, else `409 seq_conflict`; `detail.expected_seq` only for an
+   Must equal the current head + 1, else `409 seq_conflict`; `detail.expected_seq` only for an
    active member (a non-member learns no log length).
    Authorship is checked first.
    A first entry whose own `seq`
@@ -53,14 +53,14 @@ Must equal the current head + 1, else `409 seq_conflict`; `detail.expected_seq` 
    Marking an org invitation row used at
    `accept` (direct SQL on `hub.invite`, whose rows HUB-11 creates) belongs to the atomic accept and stays here.
 7. **Codes.**
-Log and crypto codes are passed on unchanged (03-api.md section 11).
-Reader-only codes become their hub
+   Log and crypto codes are passed on unchanged (03-api.md section 11).
+   Reader-only codes become their hub
    form: `log_fork` (an event `lh` beyond the head) → `header_invalid`; anything outside the closed list →
    `request_invalid`.
    A wrap or event with a bad signature answers `signature_invalid`, which section 11 lists with
    status 401 only.
 8. **Body limit.**
-`POST /v1/orgs`, `POST /v1/orgs/{org}/log` and `POST /v1/wraps` accept 4 MiB (a rotation batch can
+   `POST /v1/orgs`, `POST /v1/orgs/{org}/log` and `POST /v1/wraps` accept 4 MiB (a rotation batch can
    carry thousands of wraps); other bodies keep 1 MiB.
 
 ## Genesis (`POST /v1/orgs`)
@@ -73,17 +73,17 @@ Reader-only codes become their hub
    Two *concurrent* creations of the same new ID end in one success and one
    `503` from the unique constraint (UUIDv7 client IDs make this practically impossible; no extra handling).
 10. **Founder identity.**
-`pub` must equal the caller's registered identity in both keys (`kem` and `sig`), not only
+    `pub` must equal the caller's registered identity in both keys (`kem` and `sig`), not only
     `sig`: the hub stores the founder's wraps under that `kem`.
 11. **Platform invitation.**
-Valid = a row with `scope='platform'`, `kind='user'`, `registered_user` = caller, not used,
+    Valid = a row with `scope='platform'`, `kind='user'`, `registered_user` = caller, not used,
     not revoked.
     Its expiry is not checked again at genesis: it governs `register/begin`; the genesis follows the
     registration (orphan registrations are removed after 24 h by HUB-03).
     `platform_invite_id` on a non-private genesis
     is `400 request_invalid` (it would otherwise be silently ignored).
 12. **Profile events.**
-The events of a genesis must be exactly `org.profile`, `wg.profile` and `member.profile`, each
+    The events of a genesis must be exactly `org.profile`, `wg.profile` and `member.profile`, each
     at least once (`kind_not_allowed` for any other kind, `request_invalid` for a missing one); they are checked after
     the genesis rules.
 
@@ -98,11 +98,11 @@ The events of a genesis must be exactly `org.profile`, `wg.profile` and `member.
     anew.
     Platform devices join `org_member` at their first `device_assign`.
 14. **Self-leave.**
-A member that leaves by itself cannot rotate (L8); its R becomes pending (CRY-02) and the hub does
+    A member that leaves by itself cannot rotate (L8); its R becomes pending (CRY-02) and the hub does
     not force later batches to include it (exactly R is required per batch); admin browsers perform the pending
     rotation as their own batch (`rotation.required` notification, HUB-15).
-14a.
-**`rotation_pending`** is derived: the scopes a self-removed member could read (`OrgState.pending`, until rotated)
+    14a.
+    **`rotation_pending`** is derived: the scopes a self-removed member could read (`OrgState.pending`, until rotated)
     plus, for each platform device whose certification ended and that is still assigned, R of unassigning it
     everywhere.
     Every append and the rebuilder recompute it; HUB-04 refreshes it at decertification with
@@ -113,7 +113,7 @@ A member that leaves by itself cannot rotate (L8); its R becomes pending (CRY-02
     `org` columns from `membership_entry` and the platform log.
     `key_wrap` is data, not a projection.
 16. **Wraps of removed principals.**
-`remove` deletes the removed principal's wraps of this org's `org`/`wg` scopes.
+    `remove` deletes the removed principal's wraps of this org's `org`/`wg` scopes.
     `device_unassign` keeps the old-epoch wraps (the device held those keys anyway); `cred` wraps are left to the
     owner's CK rotation (04-crypto.md section 5.10).
 

@@ -40,7 +40,7 @@ repaired it.
      the device is not part of it); with the old plan a `bootstrap` that answers 0 but does not stick ends with
      `result=ok`, which is the reported course.
 2. **`install` reports success only with a running watcher and the matching anchor.**
-The plan's last step is
+   The plan's last step is
    `reload` (`firewall.reload_watcher`): boot out, wait (up to 30 polls) until launchd no longer knows the job, remove
    the state file, bootstrap, wait (10 polls) until launchd reports `state = running`, up to three bootstraps.
    Then
@@ -50,13 +50,13 @@ The plan's last step is
    `watcher_down`, `watcher_unhooked`, `watcher_unordered`, `anchor_mismatch`, … Output line `step=watcher state=ok
    egress=<utunN|->` before `result=ok`.
 3. **The state file never shows an old value.**
-The watcher writes it atomically (temporary file and `mv`) every round
+   The watcher writes it atomically (temporary file and `mv`) every round
    and removes it in a trap when it ends (`HUP`, `INT`, `TERM`: launchd's `bootout`); `install` removes it before the
    new watcher starts; `firewall.read_state` takes only a file younger than 30 s (a watcher killed with `KILL` cannot
    remove it).
    `after-reboot-check.sh` fails `watcher_state` for an older file.
 4. **The runner sees it itself.**
-The boundary check includes the watcher (`firewall.state_problem`: `watcher_down`
+   The boundary check includes the watcher (`firewall.state_problem`: `watcher_down`
    first).
    When it stops holding: log line `runner.alert workvm_boundary problems=<codes>`, audit `runner.alert`
    `{alert: "workvm_boundary", value: <number of problems>}` with target kind `workvm_boundary` and the first problem
@@ -70,12 +70,12 @@ The boundary check includes the watcher (`firewall.state_problem`: `watcher_down
    in its result).
    The runner account itself has no right to load a LaunchDaemon.
 5. **The session hears the real reason.**
-With a failing boundary the refusal is `NO_BOUNDARY`: the network boundary
+   With a failing boundary the refusal is `NO_BOUNDARY`: the network boundary
    of the work VMs is not loaded on this device, waiting does not help, an operator must repair it and the platform has
    reported it.
    The code stays `workvm_unavailable` (closed lists of the hub and the guest).
 6. **Fewer slots (point 5 of the task).**
-Before: `install` with fewer slots left the accounts beyond the new number in
+   Before: `install` with fewer slots left the accounts beyond the new number in
    place and wrote an anchor, a watcher, a wrapper and a sudoers rule without them.
    A VM still running as such an
    account would have had no rule in the anchor - pf then passes its packets to the rest of the ruleset - and the
@@ -90,7 +90,7 @@ Before: `install` with fewer slots left the accounts beyond the new number in
    deleted without asking Lima (`runner.workvm slot_retired`, `pool_slot_retired`) and never lists such a slot, and
    `uninstall` removes these accounts too.
 7. **Review: the update of a running device.**
-The reload itself leaves a gap of seconds without a fresh state (the
+   The reload itself leaves a gap of seconds without a fresh state (the
    old watcher's trap and `install` remove it; the new watcher writes it in its first round).
    With points 2-4 as first
    written, a runner check falling into that gap counted the boundary as failed and `guard_pass` tore down every
@@ -124,9 +124,9 @@ The reload itself leaves a gap of seconds without a fresh state (the
    - **The refusal no longer says that waiting does not help.**
      It says the boundary does not hold right now, is back
      within minutes during an update and is reported to the operator otherwise.
-   The runbook lists for every reason `install` may end with what happens to running work VMs and who recovers it.
+     The runbook lists for every reason `install` may end with what happens to running work VMs and who recovers it.
 8. **Tests.**
-The macOS part runs against a double of `launchctl` (`test_firewall.Launchd`): a `bootout` that answers
+   The macOS part runs against a double of `launchctl` (`test_firewall.Launchd`): a `bootout` that answers
    while the old watcher still ends, a `bootstrap` refused in that moment (`5: Input/output error`) or answering 0
    without sticking, a job that never runs; the old plan against the same double ends without a loaded job, the new
    reload recovers or fails with its reason.

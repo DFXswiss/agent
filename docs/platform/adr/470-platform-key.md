@@ -52,7 +52,7 @@ for **platform devices**; it stays for devices of organizations.
    platform log and would stop at an unknown type (ADR-060 §7), so the certificate is an object of its own that only
    the new code reads.
 2. **Who holds it.**
-The epoch is one more than the number of device decertifications in the operator's **verified**
+   The epoch is one more than the number of device decertifications in the operator's **verified**
    platform log - never taken from the hub's list, so a hub that hides certificates can never get an epoch a
    decertified device held certified again under a later `seq`.
    `agent-hub platform key` certifies that epoch when the
@@ -69,7 +69,7 @@ The epoch is one more than the number of device decertifications in the operator
    Devices of an organization are never recipients (the hub refuses, the runner of
    an organization device never asks).
 3. **`CK` for the platform key.**
-A user's `CK_c` sealed by HPKE to the `kem` of epoch p
+   A user's `CK_c` sealed by HPKE to the `kem` of epoch p
    (`P‖"platform-cred\0"`, bound to user, `c` and `p`), signed by its wrapper.
    The only wrapper the readers accept is
    a platform device the verified platform log certifies now.
@@ -94,7 +94,7 @@ A user's `CK_c` sealed by HPKE to the `kem` of epoch p
    from a membership log.
    Nothing changes for org devices: their `CK` arrives as before (W2) and only with consent.
 4. **The hub stays blind.**
-It stores the certificates, the wraps and the signatures (`hub.platform_key`,
+   It stores the certificates, the wraps and the signatures (`hub.platform_key`,
    `hub.platform_key_wrap`, `hub.platform_cred_wrap`, migration `0071_platform_key`) and checks signatures with public
    keys; it never holds `PK` or `CK` (04-crypto.md §7 gains the rows' metadata: epochs, devices, users, wrappers).
    An
@@ -106,7 +106,7 @@ It stores the certificates, the wraps and the signatures (`hub.platform_key`,
    runner accepts a record authored by a platform device its verified platform log certifies now (records of a user,
    never of an organization).
 5. **Revocation.**
-`decertify` ends the device at the hub at once (as before) and creates the next epoch without it;
+   `decertify` ends the device at the hub at once (as before) and creates the next epoch without it;
    no new secret is sealed for an epoch a decertified device held (the usable rule of section 3).
    What the device read
    or could open before stays read - as for every decertified device.

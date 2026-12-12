@@ -40,7 +40,7 @@ Status: Accepted (2026-11-23); amended by ADR-050 (a late push is sent once more
    A restarted runner remembers no interval and pushes
    at once.
 2. **Hub: token bucket per device.**
-The outbox admits the pushes of a device with a token bucket of rate one push per
+   The outbox admits the pushes of a device with a token bucket of rate one push per
    100 ms and a reserve of **10** pushes (`agent_hub.outbox.pacing`: `MIN_INTERVAL_SECONDS`, `BURST`).
    A refused push is
    `429 rate_limited` with `Retry-After: 1`, is not processed and spends nothing.
@@ -49,22 +49,22 @@ The outbox admits the pushes of a device with a token bucket of rate one push pe
    conforming runner never sees `429`, while a device that pushes faster for good is held to ten pushes per second.
    The pacer stays per hub process and keeps at most 100 000 devices.
 3. **Choice of the interval by measurement.**
-Candidates 100 ms and 50 ms; the larger interval is taken when it keeps
+   Candidates 100 ms and 50 ms; the larger interval is taken when it keeps
    PERF-03 p95 ≤ 240 ms (20 % below the bound) on T1, on T2 and under PERF-05, because a larger interval means fewer,
    larger pushes and less load at the hub.
    The measurements are in `docs/platform/performance/results.md` (agent-core)
    and the decisions KOR-13.
 4. **General device limit.**
-At the full rate a device sends at most 600 pushes per minute plus the reserve of 10; the
+   At the full rate a device sends at most 600 pushes per minute plus the reserve of 10; the
    general limit of 6000 requests per minute and device key (03-api.md §1) keeps more than 5000 for the other device
    requests (state, pulls, requests, operations; heartbeats go over the WebSocket) and is unchanged.
 5. **Hub processing unchanged.**
-With pushes every 100 ms a push under PERF-05 carries a fraction of the earlier 100
+   With pushes every 100 ms a push under PERF-05 carries a fraction of the earlier 100
    items, so the processing per push and the time until the frames go out after the commit shrink with it;
    `agent_hub.outbox.process` keeps its per-item semantics (KOR-13 measured before deciding).
 6. **Order of updates.**
-The new hub admits old runners (one push per 250 ms is well inside the bucket).
-A new runner
+   The new hub admits old runners (one push per 250 ms is well inside the bucket).
+   A new runner
    at an old hub would meet `429` (and wait a second each time).
    The hub is therefore updated before the runners
    (runbook `hub-operation.md` §1).

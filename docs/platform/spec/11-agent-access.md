@@ -1217,7 +1217,7 @@ task owner of a running main session for which `GET /v1/sessions/{id}/orchestrat
    The hub records `orchestrator_at` and hints the device (`session.orchestrator`); a runner that
    missed the hint finds the work in `GET /v1/device/state` (`orchestrators`, step `keys`).
 2. **Keys in the VM.**
-The runner has the guest draw the key pair inside the VM (the private part never leaves it) and
+   The runner has the guest draw the key pair inside the VM (the private part never leaves it) and
    registers it with `POST /v1/device/orchestrator-pairings`, signed by the device, together with
    `device_sig = Ed25519_device(P‖"orchestrator-key\0"‖canonical({"fp","pairing_id","session"}))` over the
    fingerprint `fp` (§3).
@@ -1229,7 +1229,7 @@ The runner has the guest draw the key pair inside the VM (the private part never
    their pairing expired unconfirmed open it anew (new `created_at` and `expires_at`); a confirmed pairing holds the
    session only until its claim deadline, and keys of a confirmed, revoked or claimed pairing are `409 id_conflict`.
 3. **Approval.**
-The dialog reads the pairing (`GET /v1/sessions/{id}/orchestrator`, every second, at most 60 s),
+   The dialog reads the pairing (`GET /v1/sessions/{id}/orchestrator`, every second, at most 60 s),
    checks in the verified log that the organization is the user's private one (private, founded with the user's
    key, no other active user member; else `orchestrator_unavailable`), that the keys have the fingerprint `fp` and
    that `device_sig` verifies under the device's key from the
@@ -1245,7 +1245,7 @@ The dialog reads the pairing (`GET /v1/sessions/{id}/orchestrator`, every second
    The label the browser seals for itself names "A session on DFX hardware" and the
    device (never an ID, ADR-073).
 4. **Signed handover.**
-The browser seals `{k, r}` to the session's key in the remote format of §3
+   The browser seals `{k, r}` to the session's key in the remote format of §3
    (`P‖"agent-handover\0"‖canonical({"agent","user"})`) and signs the ciphertext with the user's identity:
    `sig = Ed25519_user(P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"}))`
    (`POST /v1/agent-pairings/{id}/orchestrator-handover`; the hub checks `sig` too).
@@ -1257,7 +1257,7 @@ The browser seals `{k, r}` to the session's key in the remote format of §3
    The tool in the VM claims within 120 s as a remote agent does; the dialog reads the agent list until the row is
    active (connected) or gone (failed).
 5. **End.**
-Every transition of the session into `stopped`, `failed` (any reason: VM reset, device unassignment, …)
+   Every transition of the session into `stopped`, `failed` (any reason: VM reset, device unassignment, …)
    or `suspended` (a suspended VM holds no keys) revokes its confirmed or active orchestrator in the same transaction
    (`revoked_reason` `session_ended`, its open streams closed after the commit) and deletes an open pairing of it.
    The

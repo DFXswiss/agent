@@ -17,10 +17,10 @@ ADR-027 sections 4 and 7 were silent or ambiguous.
    Every link (`runner-hub`, `browser-hub`, one per
    double) is a relay, so it is logged and can be cut and restored (fault switches of section 9).
 2. **Ports.**
-A run uses `WP_PORT_BASE+4 … +19` (`+0 … +3` stay free for the package's unit-test cluster and the web
+   A run uses `WP_PORT_BASE+4 … +19` (`+0 … +3` stay free for the package's unit-test cluster and the web
    suite): control `+4`, PostgreSQL `+5` (TCP on 127.0.0.1 only, scram passwords, no unix socket), hub `+6`, public `+7`, browser relay `+8`, model double `+9`, its relay `+10`.
 3. **Hermetic rule, literally.**
-Every process gets an allow-list environment with `HTTP(S)_PROXY`/`ALL_PROXY` on the
+   Every process gets an allow-list environment with `HTTP(S)_PROXY`/`ALL_PROXY` on the
    closed loopback port 9 and `NO_PROXY` = loopback names (07 §5.2); Chromium gets `--proxy-server=http://127.0.0.1:9`
    with a loopback bypass.
    The "egress-logging proxy" of §5.1 is realised as (a) the relays, which log every connection
@@ -30,7 +30,7 @@ Every process gets an allow-list environment with `HTTP(S)_PROXY`/`ALL_PROXY` on
    A packet-level
    capture would need root on the work devices; not used.
 4. **T2 control channel.**
-The orchestrator on the second device drives the runner device over **one SSH connection per
+   The orchestrator on the second device drives the runner device over **one SSH connection per
    iteration** running `python -m orchestrator.node` (JSON lines on stdin/stdout).
    When the connection ends, the node
    stops every process it started, so nothing of a run survives a broken link.
@@ -51,7 +51,7 @@ The orchestrator on the second device drives the runner device over **one SSH co
    This is what the acceptance
    criteria ("three consecutive runs") need for later VM scenarios.
 7. **Web build.**
-The orchestrator builds the web unminified into the hub's static directory before the hub starts
+   The orchestrator builds the web unminified into the hub's static directory before the hub starts
    (WEB-01 decision 6: browser coverage maps onto the sources only without minification) with the TEST platform root key
    read from `web/build/manifest.ts`, the same key the hub gets.
    A checkout without `.git` (the copies `tools/wp/remote.sh`
@@ -65,7 +65,7 @@ The orchestrator builds the web unminified into the hub's static directory befor
    module type.
    WEB-01 stays the only owner of web dependencies (ADR-027 §6).
 10. **Model double boot scenario.**
-The double starts with `orchestrator/idle-scenario.json` (no request expected) because
+    The double starts with `orchestrator/idle-scenario.json` (no request expected) because
     a scenario must have at least one step.
     Final check per double: with a spec scenario loaded `state.ok` must hold; with
     the idle scenario still loaded no request may have arrived.
@@ -109,7 +109,7 @@ The double starts with `orchestrator/idle-scenario.json` (no request expected) b
     spec; PRB-01's probe is no suite test), PERF-05 M3.
     E2E-00 (this smoke) is an extra M0 test without requirement.
 18. **Existence.**
-E2E/PERF/LIVE tests exist when a string literal of a spec under `specs/`, `perf/` or `live/` carries
+    E2E/PERF/LIVE tests exist when a string literal of a spec under `specs/`, `perf/` or `live/` carries
     their tag; a requirement tag in a title must list every test ID of that title.
     Gate tests exist through evidence paths
     (`agent-core:` always checked, `agent:` only when an agent checkout is given).
@@ -134,7 +134,7 @@ E2E/PERF/LIVE tests exist when a string literal of a spec under `specs/`, `perf/
     A failing `ps`/`lsof`, an exception in the sampler thread, or a run
     without one successful sampling round is recorded as a violation and fails the run.
 21. **Fresh records.**
-The iteration directory is emptied at start; the remote node empties its run directory at start.
+    The iteration directory is emptied at start; the remote node empties its run directory at start.
 22. **Teardown never stops early**: every step catches every exception and records it; a lost console does not abort it;
     `summary.json` is written before the artefact scan and scanned with the rest; failure texts and notes have the run's
     secrets replaced by `[run secret]`.

@@ -36,7 +36,7 @@ Small decisions of the session package (05-runner.md §4.1, §4.3, §4.4, §5.1,
    `work` trusted.
    Verified with Claude Code 2.1.330: the TUI starts without any dialog.
 5. Token: 32 random bytes b64u (43 characters).
-The session row and cache keep `sha256_hex(token)` (UTF-8 of the
+   The session row and cache keep `sha256_hex(token)` (UTF-8 of the
    b64u text, as `apisock.token_sha256`); the token itself stays in memory until the unit gets it as
    `PLATFORM_SESSION_TOKEN`/`ANTHROPIC_AUTH_TOKEN`.
    The metadata file keeps no token.

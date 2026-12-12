@@ -38,7 +38,7 @@ Small decisions of the package (05-runner.md §9, §5.5, §12 step 7, §13; 03-a
    VM running); earlier sessions get the ping on a later run.
    A ping is never typed into the TUI.
 7. The `ping` hint carries no ping ID, so it cannot be delivered directly (the audit must name the hub row).
-The
+   The
    handler resolves the hint's scope (org/workgroup/task) against the local non-ended sessions and wakes the reconcile
    engine only when one is in scope; the step then fetches the durable list.
 8. Audit: only the first delivery of a ping is recorded (`delivered_at`); only hub pings (`whiteboard.entry`) produce
@@ -52,7 +52,7 @@ The
    The schema version stays 1: the guest database is created with the
    golden image and never migrated in place (decisions/GST-01.md), and these columns ship with the same golden.
 10. Batch = the pings neither noticed by a hook nor fetched by the tool.
-The notice counts that batch; its kinds are
+    The notice counts that batch; its kinds are
     distinct in the contract order `whiteboard.entry, subagent.finished, operation.finished`
     (`mcp/objects.json#/$defs/notice`).
     Each noticed ping is journaled `ping.delivered {via:"hook"}`.

@@ -282,7 +282,7 @@ After the commit (a failure here is logged and never turns the stored retirement
 1. `publish(Audience(kind="device", id=<device>), "decertified", {})`: the existing content-free hint; a socket of the
    device that connected after the check ends with the policy close code.
 2. `signals.emit("device.retired", device_id=<device>)`.
-Its handler (`agent_hub.scheduler.signals.on_retired`) runs
+   Its handler (`agent_hub.scheduler.signals.on_retired`) runs
    one pass of `failover.sweep.sweep` at once and then re-runs the scheduler for the waiting sessions of the device's
    workgroups (what the signal `device.pause` does after an opening), both on the scheduler's one background thread,
    so in this order.

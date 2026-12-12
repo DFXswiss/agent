@@ -29,7 +29,7 @@ agent-core `docs/platform/decisions/KOR-07.md`; the contract change is `contract
    Not covered (left as before): `get_subagent_result` refusing a non-child locally
    (`not_found`), bodies over 1 MiB (router 413), a `get_notifications` of an inactive session (`unavailable`).
 3. **Volume.**
-Each journaled call costs one guest record, at most one event and one audit row - the same as one
+   Each journaled call costs one guest record, at most one event and one audit row - the same as one
    forwarded read; neither path has a rate limit (the controller only caps concurrent forwarded reads per session).
    A session can therefore grow its own audit trail by calling in a loop; auditing every read is what 03-api.md
    section 8 asks for, so no read is dropped.
@@ -41,10 +41,10 @@ Each journaled call costs one guest record, at most one event and one audit row 
 5. **Refused credential records are audited** (supersedes RUN-09 items 10/24): `runner.inbound_rejected`, source
    `credential` (`orgs/audit.SOURCES`), target `credential` / `<owner>:<kind>`, code of the refusal.
 6. **Guest journal schema.**
-The CHECK list of `journal.kind` in `schema.sql` gains the two kinds without a new
+   The CHECK list of `journal.kind` in `schema.sql` gains the two kinds without a new
    `user_version`: code and database come from the same golden image (no migration in place, as RUN-14's ping columns).
 7. **Registration.**
-`session_api` is a new runner area (discovered by `journal.py:HANDLERS`); the skeleton test lists
+   `session_api` is a new runner area (discovered by `journal.py:HANDLERS`); the skeleton test lists
    every area and got the name.
    Files of other areas touched with one change each: `agent_guest/pings.py`,
    `control_routes/journal.py`, `journal.py` (`KINDS`), `schema.sql`, `mcp_tools/get_whiteboard.py`,
@@ -73,15 +73,15 @@ Package: audit complete and faithful to the contracts (AUD-01 B-07, B-08, B-22).
    A row that breaks its schema is a
    programming error of the producer (`AuditRowInvalid`, the message names the property, never its value).
 2. **Word list kept, contract renamed.**
-The plaintext word list of `chain.py` stays as a second guard (it holds even if
+   The plaintext word list of `chain.py` stays as a second guard (it holds even if
    a schema were widened by mistake).
    The `auth.*` contracts named the passkey `credential_id`, which the list refuses;
    the property is now `passkey_id` with the pattern of the reference the hub already writes as `target_id`
    (`contracts/changes/KOR-07.md`).
    `auth.login`, `auth.passkey_add`, `auth.passkey_remove` and `auth.register` carry it.
 3. **`device.enroll`.**
-The hub wrote `{kind, state}` against the contract `{device_kind}`.
-The key is now
+   The hub wrote `{kind, state}` against the contract `{device_kind}`.
+   The key is now
    `device_kind`; `state` (`active` | `pending_certification`) is added to the contract as an optional property because
    it is the only metadata that distinguishes an org enrollment from a platform enrollment awaiting certification.
 4. **`invite.use`** is written in the transaction that sets the invitation's `used_at`, through one helper
@@ -137,8 +137,8 @@ The key is now
       only for a session of that VM (as every session record) and writes at most one audit row per refused read call
       - the same cost per call as a forwarded read.
         Neither path has a rate limit (the runner only caps concurrent
-      forwarded reads per session), so a session can grow its own audit trail in a loop; every read stays audited
-      (03-api.md section 8) and a per-session read rate limit is left as an open risk (agent decisions KOR-07 item 3).
+        forwarded reads per session), so a session can grow its own audit trail in a loop; every read stays audited
+        (03-api.md section 8) and a per-session read rate limit is left as an open risk (agent decisions KOR-07 item 3).
     - The runner-ping branch of the hub looks only at the session's own hub pings (no cross-session existence test);
       the device is trusted for its own sessions as for every runner-side audit row (docstring).
     - `outbox/bodies.py` (outside the package's file list) gets the one enum value of the contract; the contract

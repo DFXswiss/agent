@@ -20,7 +20,7 @@ The architecture-relevant ones are ADR-033.
    "E6" for a reader is "holds the scope key of the epoch" (04 §6.4): the text is opened with the
    stored key of the header's epoch; failing that is `prompt_unreadable`.
 4. A prompt must address its task (`session` and `ref` empty); the consumer refuses others (`prompt_misrouted`).
-The
+   The
    inbox already refuses most of them (kind rule); the consumer check stays as a second line.
    The consumer keeps a
    prompt only while its author still has the right in the verified head (`check_right_at_head`, E5 at receipt like
@@ -66,7 +66,7 @@ The
     place of its event for the stale check of decision 6, also when the consumer does not keep that event for
     delivery (decision 4: the author lost the right after the delivery).
 14. The runner does not report delivered prompt IDs to the hub (no contract field; ADR-033).
-HUB-09 has to derive them.
+    HUB-09 has to derive them.
 
 ## Follow-ups, resume, restart
 15. Resume reuses the start's building blocks of `sessions/start.py` (`Starter._check_guest`, `_model`, `_context`,

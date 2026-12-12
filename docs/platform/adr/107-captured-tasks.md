@@ -229,7 +229,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
    current instruction): it counts as the task owner, and the person of its instruction (`triggered_by`) is named in
    the audit only.
 2. **Created means responsible.**
-`POST /v1/tasks` without `assignee_id` stores the acting person as `assignee_id`,
+   `POST /v1/tasks` without `assignee_id` stores the acting person as `assignee_id`,
    for a captured task and for a task with an agent alike, so the web, the CLI's `task create` and `task capture`, the
    hosted orchestrator (ADR-320) and every later client get it from the hub, not from each client.
    A named
@@ -240,7 +240,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
    A repetition of the request compares the stored value with the value the
    first request resolved to (`Ticket.stored`), so a retry stays a replay.
 3. **The default of a list, at the hub.**
-The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
+   The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
    `GET /v1/orgs/{org}/tasks/counts`, `GET /v1/orgs/{org}/attention` and `GET /v1/orgs/{org}/attention/summary` (the
    last two get it new) takes a user ID or `none` as before and gains two values the hub resolves itself: `me`, the
    acting person of point 1 (today only the CLI turns `me` into an ID), and `all`, no filter.
@@ -266,7 +266,7 @@ The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
    rows `assignee` and `wg` leave.
    With `assignee=all` and no `wg` both answer as today.
 4. **Pull requests follow their task.**
-A pull request is the responsibility of the assignee of the task it is linked
+   A pull request is the responsibility of the assignee of the task it is linked
    to.
    `GET /v1/workgroups/{wg}/pr-links` gains `assignee` (`me`, `all`, a user ID, `none`) with the same default (a
    join with `hub.task` on `task_id`; the link stays opaque).
@@ -288,7 +288,7 @@ A pull request is the responsibility of the assignee of the task it is linked
    A lookup of one
    pull request (`pr show`, `pr link`, `pr unlink`, `pr fix-conflicts`) is no list and is unchanged.
 5. **Devices and sessions.**
-`GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
+   `GET /v1/device/workgroups/{wg}/tasks` gains `assignee` and `for` (the person the
    session acts for).
    Without `assignee` and with `for` the hub applies the agent default of point 3 for that person;
    without either it lists all (a device acts for nobody).
@@ -296,7 +296,7 @@ A pull request is the responsibility of the assignee of the task it is linked
    `all`, a user ID, `none`) and always sends `for` (point 1).
    A process analysis (ADR-097) lists with `all`.
 6. **Clients.**
-CLI: `task list` and `task overview` (the dashboard, ADR-108) already take `--assignee <id>|me|none`;
+   CLI: `task list` and `task overview` (the dashboard, ADR-108) already take `--assignee <id>|me|none`;
    that option gains `all` and is added to `status --attention`, `status --overview`, `pr list` and the twins of the
    list "By person", `agents people` and `agents list` (`src/agent_platform/mainagents.py`), which also gain `--wg`
    (no second option).
@@ -314,14 +314,14 @@ CLI: `task list` and `task overview` (the dashboard, ADR-108) already take `--as
    and the pull-request list, no second control is added.
    The capture form presets the person to the creator.
 7. **Existing tasks.**
-Migration `0074_task_assignee_owner` (the next free number of the hub series on develop
+   Migration `0074_task_assignee_owner` (the next free number of the hub series on develop
    `5718208`, 2026-12-03; the implementing pull request takes the number that is free at its time and renames the
    file when the platform reports a conflict; it also adds the two columns of point 8 and the link columns of point
    9) sets `assignee_id = owner_id` where `assignee_id IS NULL` and the owner is still an active member of the task's
    organization.
    A task of a former member keeps null and shows under "Nobody".
 8. **The start page filter and the stored view ([E-50](../KONZEPT.md#e-50)).**
-The start page ("All tasks – n
+   The start page ("All tasks – n
    open", the situation tiles, "Finished today" and the lists "By situation" / "By person") gets two filters,
    workgroup (one or several of the readable workgroups, across organizations) and person (as point 6).
    They apply to
@@ -356,7 +356,7 @@ The start page ("All tasks – n
    person no longer reads is ignored.
    The view filters, it never widens: rights stay as they are.
 9. **`pr list` in one call, in seconds (owner, 2026-12-02: "muss in 10 sekunden erfolgen sowas").**
-Without an
+   Without an
    argument `pr list` answers the open pull requests of the default of point 3 (an agent: its person's) across every
    organization of the user (`--state open|all`, default `open`).
    For each it gives the number and repository, title,

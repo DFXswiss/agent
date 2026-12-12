@@ -14,35 +14,35 @@ NA-05, NA-08, NA-12, NB-10, NB-15).
    rule of HUB-09 decision 11 and KOR-06 decision 4 for sessions that ended without a failure (documentation need for
    KOR-12: `03-api.md` section 4.6.3 and the two decisions get a reference to this one).
 2. **Failed sessions keep their prompts.**
-A `failed` main session makes the task `failed` with its reason; the
+   A `failed` main session makes the task `failed` with its reason; the
    countdown shows the error and "Retry" (`06-web.md` section 4.4), which sends the newest prompt again.
    Carrying the
    original over as well would deliver it twice, so the undelivered prompts of a failed session stay with it - the
    refusal is visible there.
 3. **The next session starts at once.**
-When the device itself reports `stopped` for the newest main session of an
+   When the device itself reports `stopped` for the newest main session of an
    open task, that session delivered at least one prompt and prompts are pending there, the hub creates the next main
    session in the same transaction (`carry_over`, called by `sessions.transitions.apply`), placed by the scheduler like
    a follow-up's (`resume_from` on the same device, as the ended session is final).
    The online window comes from
    `agent_hub.usage.binding` (the outbox has no hub configuration; the same source the `quota` handler uses).
 4. **No restart without need.**
-Nothing is started when the user asked to stop the session (audit
+   Nothing is started when the user asked to stop the session (audit
    `session.control` with `action: stop`) or closed the task: the prompt then waits for the next follow-up, whose new
    main session delivers it first.
    A session that never delivered a prompt (the device ended it during its start,
    e.g. after an unassignment) does not restart itself either, so a device that keeps refusing a workgroup cannot
    cause a chain of sessions; its first prompt is carried to the next follow-up's session (before, it was lost).
 5. **Trigger on `stopped`, not on `stopping`.**
-A session still `stopping` may hold the prompt in its guest; only the
+   A session still `stopping` may hold the prompt in its guest; only the
    final state guarantees that it will not be accepted there, and only then can the next session resume from it.
    Known limit: a prompt that Claude Code took while the session was already `stopping` (the transition into
    `working` is refused after `stopping`) counts as undelivered and is delivered again by the next session.
 6. **Runner unchanged.**
-The runner already moves an open `prompt_delivery` row of an ended session to the session the
+   The runner already moves an open `prompt_delivery` row of an ended session to the session the
    hub routes it to next (`agent_runner.prompts.queue`), so no runner or contract change is needed.
 7. **Review: locking, the stop signal and the configuration.**
-`carry_over` runs inside the device's transition,
+   `carry_over` runs inside the device's transition,
    which holds the task lock; the per-task advisory lock of the follow-ups is taken before the task lock, so
    `carry_over` cannot take it.
    A follow-up whose hub time was read before such a new session belongs to the ended
@@ -101,14 +101,14 @@ The spec let the device double report
    The operations slice keeps its own round
    (KOR-05); both count the same frames.
 10. **Where the reload lives.**
-Slice frame handlers are synchronous store updates and cannot fetch; what a browser
+    Slice frame handlers are synchronous store updates and cannot fetch; what a browser
     must reload depends on what it shows, which only the screens know.
     So the screens call their existing loaders
     (`loadTasks`, `loadTask`, `loadSession`, `loadNotifications`, `loadMe`) - one line each in the screen files
     (`ui/screens/{tasks,task,session,notifications}`, `ui/shell/header/bell.tsx`), outside the slice files the package
     names but owned by no running package.
 12. **Review: paging, sign-out, overlapping loads.**
-The task list's reload (`loadTasks(…, refresh)`) loads the first
+    The task list's reload (`loadTasks(…, refresh)`) loads the first
     page again even while another load of the list runs (that one may have been answered before the lost frames),
     replaces the rows of the first page's time range and keeps the rows of further pages already loaded, older than
     the page, with their cursor; a failed reload leaves rows and state alone (no error banner over the rows, the next
@@ -123,7 +123,7 @@ The task list's reload (`loadTasks(…, refresh)`) loads the first
     and the first `hello` after a screen mounted loads once more (the screen's load may have been answered before the
     channel was live).
 11. **Tests.**
-Vitest: `tests/core/store/connection-round.test.ts` (the counter) and `tests/ui/live-reload.test.tsx`
+    Vitest: `tests/core/store/connection-round.test.ts` (the counter) and `tests/ui/live-reload.test.tsx`
     (each screen reloads after `hello`/`resync`, not on mount; red before).
     Browser: `e2e/devices/live-reload.spec.ts` –
     the channel cannot connect while the session walks to `working`; after the reconnect the task page shows
@@ -185,8 +185,8 @@ Vitest: `tests/core/store/connection-round.test.ts` (the counter) and `tests/ui/
     - a deadline would rotate `CK` away from devices legitimately entitled only through the org that cannot be
       verified: the rotation wraps for the readers of the verified logs only, the catch-up job cannot wrap for that org
       until its log verifies, and those devices' sessions would lose model access.
-    Remaining (review): a log run that fails with a hub code other than `unavailable`/`rate_limited` is not repeated
-    until the next trigger (`log` frame, `interval` every 10 minutes, sign-in), so the deferral lasts as long as that
-    failure; the sync indicator shows the failed run.
-    The orchestrator decides whether an upper bound is wanted
-    despite the reasons above (report KOR-11).
+      Remaining (review): a log run that fails with a hub code other than `unavailable`/`rate_limited` is not repeated
+      until the next trigger (`log` frame, `interval` every 10 minutes, sign-in), so the deferral lasts as long as that
+      failure; the sync indicator shows the failed run.
+      The orchestrator decides whether an upper bound is wanted
+      despite the reasons above (report KOR-11).

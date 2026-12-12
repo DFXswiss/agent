@@ -44,14 +44,14 @@ nothing is widened; where the placement took a subscription the list left out, t
      device is assigned in; each row now carries `orgs`, the organizations it is released for (`api` 5);
    - the model picker (`GET /v1/orgs/{org}/models`, `choice.shared_with`) with the task's organization;
    - the duplicate check (`accounts`) through the same membership condition (`shared.OWNER_IN_ORG`).
-   So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
-   member of O through O (or through the pool while O is granted) - all of them: the list is not cut (§2 l).
-   The runner (`operator.Pool.allowed`) uses a shared
-   subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
-   [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
-   more, for the placement itself - it chooses the released subscription a session runs on and names it in the
-   session's access order; the runner makes this check for the ordered records and, while a gateway holds their
-   token, for the records its live sessions are bound to - for no other listed record.)
+     So for a session of organization O the subscriptions the hub releases are exactly those the list shows every
+     member of O through O (or through the pool while O is granted) - all of them: the list is not cut (§2 l).
+     The runner (`operator.Pool.allowed`) uses a shared
+     subscription for a session of O only when its row names O **and** its sealed use allows O. (Amended by
+     [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) §3 to §5, 2026-12-08: the hub asks the rule once
+     more, for the placement itself - it chooses the released subscription a session runs on and names it in the
+     session's access order; the runner makes this check for the ordered records and, while a gateway holds their
+     token, for the records its live sessions are bound to - for no other listed record.)
 2. **Every difference found, and its decision.**
 
    - #: a
@@ -138,8 +138,8 @@ nothing is widened; where the placement took a subscription the list left out, t
      keep the existing rules (`Pool.ended`), as does an entry a list with a row the runner cannot read does not name
      (`Pool.unsettled`: such a list is no complete projection, so the entry is neither ended nor revoked).
 5. **Roll-out.**
-Hub first (ADR-090 consequences): it sends `orgs` and `api` 5.
-A runner before this change ignores
+   Hub first (ADR-090 consequences): it sends `orgs` and `api` 5.
+   A runner before this change ignores
    `orgs`; it already gets only records the rule releases for one of its organizations, so with the hub's update case
    (a) ends where the device serves no other organization the use names, and case (c) on a platform device that serves
    no granted organization.

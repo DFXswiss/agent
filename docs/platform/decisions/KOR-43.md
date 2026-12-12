@@ -9,14 +9,14 @@ the ADR.
    Fixed
    templates per language would be a restriction the session has to work around ([E-11](../KONZEPT.md#e-11)).
 2. **`cwd` anywhere.**
-Any absolute path is allowed (the run VM is the session's own; [E-08](../KONZEPT.md#e-08)).
+   Any absolute path is allowed (the run VM is the session's own; [E-08](../KONZEPT.md#e-08)).
 3. **Duplicate rule at the runner.**
-The hub cannot know the workspace state, so `test.run` has no hub dedupe fields
+   The hub cannot know the workspace state, so `test.run` has no hub dedupe fields
    (`dedupe: false`); the runner joins a running run of the same session with the same parameters and workspace
    digest.
    A finished run is never joined (asking again is asking for a new run).
 4. **Operation failure vs. run error.**
-Until the command started, every failure fails the operation (nothing ran;
+   Until the command started, every failure fails the operation (nothing ran;
    the pipeline may retry).
    Afterwards the operation always succeeds and the run carries `error` with a reason – the
    pipeline never re-runs a started command.

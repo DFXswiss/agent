@@ -36,21 +36,21 @@ change.
    Nothing is executed there; Bash and every other execution tool
    stay denied in the session sandbox.
 2. **Request through a platform operation.**
-`workvm.request` (and `workvm.release`) are operations of 03-api.md §9:
+   `workvm.request` (and `workvm.release`) are operations of 03-api.md §9:
    own record, formal check, registration at the hub, audit.
    The runner of the device that runs the session executes
    them.
 3. **Own, separate, isolated Ubuntu VM.**
-A work VM is its own Lima instance (Ubuntu 24.04 LTS, `vz`) from the work
+   A work VM is its own Lima instance (Ubuntu 24.04 LTS, `vz`) from the work
    image, never the workgroup VM and never shared with another task.
 4. **Anything inside.**
-Commands run as root, with full internet, long-running and background processes, services,
+   Commands run as root, with full internet, long-running and background processes, services,
    containers, a browser.
    There is no command filter, no allow-list, no confirmation and no hook on what runs inside
    the VM.
    The yardstick is an experienced developer with a fresh Ubuntu machine.
 5. **Tight outside.**
-The VM reaches the internet only, and only **through Cloudflare** (Cloudflare's shared egress
+   The VM reaches the internet only, and only **through Cloudflare** (Cloudflare's shared egress
    addresses, addendum 3), never with the public address of the site of the execution device (fail-closed: no
    Cloudflare path, no internet).
    It reaches neither the execution device, nor other VMs, nor private, link-local, loopback or metadata
@@ -62,7 +62,7 @@ The VM reaches the internet only, and only **through Cloudflare** (Cloudflare's 
    service) is its own business: no prevention, no monitoring, no scanning inside the VM (decision of the client,
    addendum 1 below).
 6. **How the session works in it – MCP tools plus a mirrored workspace.**
-Platform tools run commands
+   Platform tools run commands
    (`workvm_exec`, `workvm_output`, `workvm_kill`), use the browser (`workvm_browse`), report state (`workvm_status`)
    and move files (`workvm_sync`).
    The session workspace is mirrored to `/workspace` in the VM before every command
@@ -73,7 +73,7 @@ Platform tools run commands
    the session has no VM, `workvm_exec` and `workvm_browse` obtain one (standard size, task scope) on the way; the
    explicit `workvm.request` stays for other sizes and for a session-scoped VM.
 7. **One VM per task for the main session, an own VM per subagent.**
-The main session uses the task's VM (scope
+   The main session uses the task's VM (scope
    `task`); it may also ask for `{"scope": "session"}`.
    A platform subagent ([KONZEPT idea 26](../KONZEPT.md#k-idee-26)) always gets a VM of
    its own (scope `session`, assigned to it, its own limits and attribution): its workspace differs from its
@@ -82,7 +82,7 @@ The main session uses the task's VM (scope
    A subagent that should test its parent's state receives the files through its
    own workspace.
 8. **Temporary ([KONZEPT ideas 27](../KONZEPT.md#k-idee-27), 28, 44; addendum 2).**
-A work VM lives as long as the session needs it: it is torn
+   A work VM lives as long as the session needs it: it is torn
    down on `workvm.release`, after `WORKVM_IDLE_SECONDS` without a call or running job (default 1800 s; since
    addendum 4 the idle VM is stopped and gives its slot back, default 600 s), when its
    session ends (scope `session`) or when no session of the task is active any more (scope `task`), when the task is
@@ -91,30 +91,30 @@ A work VM lives as long as the session needs it: it is torn
    over work VM is deleted; the next command obtains a fresh one.
    The session may request a new VM at any time.
 9. **Every run is kept (idea 27).**
-Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
+   Command, state, exit code, start, end, duration and the output (tail of 64 KiB,
    total size) of every job are stored as the encrypted event `workvm.run` of the session ([KONZEPT §5](../KONZEPT.md#k-5): the hub sees
    ciphertext only), when the job starts and when it ends – also at teardown and after a failure (state `lost`) – and
    are readable in the web client with the session.
    Lifecycle (`created`, `deleted` with reason) and the runtime are
    the encrypted event `workvm.state`.
 10. **Runtime is measured to the second (idea 46).**
-Every work VM's runtime (start to teardown) is recorded per VM
-   with task, session, workgroup and organization in the runner (`runner.workvm`, seconds) and in the `deleted`
-   `workvm.state` event, shown in the web client.
-   Billing and credit (ideas 46/47) are not part of this package; the
-   measurement is complete and attributable for them (a later package moves the per-day sums to the hub as metadata,
-   like the token usage of ADR-037).
+    Every work VM's runtime (start to teardown) is recorded per VM
+    with task, session, workgroup and organization in the runner (`runner.workvm`, seconds) and in the `deleted`
+    `workvm.state` event, shown in the web client.
+    Billing and credit (ideas 46/47) are not part of this package; the
+    measurement is complete and attributable for them (a later package moves the per-day sums to the hub as metadata,
+    like the token usage of ADR-037).
 11. **Capacity and scale (idea 31, §16).**
-Work VMs share the device's RAM budget with workgroup VMs (05 §3.4) and
-   have own limits per task, organization and owner.
-   A request that does not fit waits in a queue (the operation stays
-   `executing`, the MCP call answers `pending`, the session is pinged when the VM is ready) instead of failing.
-   One
-   device carries as many work VMs as RAM allows (a 512 GiB device with 32 GiB reserve: 60 standard work VMs, fewer
-   when workgroup VMs run); the target picture of hundreds of parallel agents with test and browser VMs needs several
-   execution devices: the hub already assigns workgroups to devices (ADR-013), and work VMs are local to the device of
-   the requesting session, so capacity grows with every added device; placement of a work VM on another device than
-   its session is not part of this package (it would need the workspace mirror across devices).
+    Work VMs share the device's RAM budget with workgroup VMs (05 §3.4) and
+    have own limits per task, organization and owner.
+    A request that does not fit waits in a queue (the operation stays
+    `executing`, the MCP call answers `pending`, the session is pinged when the VM is ready) instead of failing.
+    One
+    device carries as many work VMs as RAM allows (a 512 GiB device with 32 GiB reserve: 60 standard work VMs, fewer
+    when workgroup VMs run); the target picture of hundreds of parallel agents with test and browser VMs needs several
+    execution devices: the hub already assigns workgroups to devices (ADR-013), and work VMs are local to the device of
+    the requesting session, so capacity grows with every added device; placement of a work VM on another device than
+    its session is not part of this package (it would need the workspace mirror across devices).
 
 ### Addendum 4 (2026-11-26): idle work VMs give their slot back
 **Finding in operation (2026-11-26).**
@@ -150,25 +150,25 @@ resources, not by a fixed number (points 7-9):
    silently: a VM that cannot start again is deleted with reason `failed` and the call gets a new one; the session's
    workspace and checkpoints (ADR-072, HOT-24) are untouched by all of this.
 3. **Slots only for VMs that are not stopped.**
-The database rule becomes "one VM per slot that is not stopped"
+   The database rule becomes "one VM per slot that is not stopped"
    (migration `0042_workvm_slots`).
    A stopped VM starts again only in its own slot (its disk lives in that slot
    account's Lima home and the slot's pinned SSH port is the only one the host filter opens for it); a new VM prefers
    the free slot with the fewest stopped VMs, so that slot is mostly free when it is needed.
 4. **Queue.**
-Waiting requests take a slot that becomes free at once (the release wakes them, the 2 s poll stays as a
+   Waiting requests take a slot that becomes free at once (the release wakes them, the 2 s poll stays as a
    fallback) and in the order they came in; a stopped VM whose own slot another VM holds cannot start anyway and does
    not hold up the requests behind it.
    The waiting requests are mirrored in `runner.workvm_wait` for the status.
 5. **Reconciliation.**
-At start (every VM left over was deleted, [KONZEPT idea 44](../KONZEPT.md#k-idee-44) - superseded for task and
+   At start (every VM left over was deleted, [KONZEPT idea 44](../KONZEPT.md#k-idee-44) - superseded for task and
    session VMs by addendum 5; the mirror of the waiting requests is cleared) and every minute (`slot_pass`): each row is compared with the instances Lima lists for
    its slot - an instance that is gone, a start nobody finishes, a VM that no longer runs, a stop that was interrupted
    - and with the sessions of the device (a task or session VM whose sessions all ended goes, `session_ended`).
      A slot
-   can therefore never stay held.
+     can therefore never stay held.
 6. **Visible.**
-The chat shows the `stopped`/`idle` event as one quiet line ("Arbeits-VM angehalten, ungenutzt –
+   The chat shows the `stopped`/`idle` event as one quiet line ("Arbeits-VM angehalten, ungenutzt –
    startet bei Bedarf neu"), the metrics `agent_runner_workvm_slots{state="held"|"free"}`,
    `agent_runner_workvm_requests_waiting`, `agent_runner_workvm_stopped` and what the admission sees free (RAM, CPU
    load, disk; 08-monitoring.md §3), and `agent-runner status` the fact `runner.status.workvm` with the same values.
@@ -197,7 +197,7 @@ The chat shows the `stopped`/`idle` event as one quiet line ("Arbeits-VM angehal
    CPU bound holds a work VM waiting in the queue back only while another start boots (the starts go one after the
    other at the host's pace, 05-runner.md §3.7).
 8. **One admission per device, fewest active first.**
-The work VMs use the device's one admission (05-runner.md §3.8,
+   The work VMs use the device's one admission (05-runner.md §3.8,
    `agent_runner/admission.py`) that also admits the workgroup VMs and later CI VMs, in one transaction (one lock).
    No
    kind has a rank or a fixed share (final rule of the client, 2026-11-26: "immer der von dem es am wenigsten aktive
@@ -218,7 +218,7 @@ The work VMs use the device's one admission (05-runner.md §3.8,
    Hub traffic: new VMs are admitted only below the CPU bound, and each slot account's traffic stays capped by the
    host filter (`BANDWIDTH_MBIT`).
 9. **Another device of the workgroup.**
-A work VM still runs on the device of its session (decision 11: the workspace
+   A work VM still runs on the device of its session (decision 11: the workspace
    mirror is local); a request that does not fit waits.
    Because work VMs no longer reduce the free workgroup slots and
    the device reports its work VMs (`work_vms_running`), the hub keeps placing new sessions on the devices with room.

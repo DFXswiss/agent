@@ -34,7 +34,7 @@ Small decisions of the delivery package (05-runner.md §5.4, §5.5, §6.1 steps 
    Browser text areas produce only LF
    line ends, so no ordinary prompt is affected.
 4. tmux ends a command at an argument that ends with `;`.
-A chunk that ends with `;` is therefore sent as `…\;`
+   A chunk that ends with `;` is therefore sent as `…\;`
    (tmux turns it back into `;`); verified with real tmux (`test_prompts_arrive_exactly[semicolons]`).
 5. Verification (05 §6.2 step 3): after `Enter` the delivery polls for one second per attempt, `Enter` is retried
    up to three times.

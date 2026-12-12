@@ -8,14 +8,14 @@ Small decisions taken while building ADR-087; architecture-relevant ones are in 
    The deadline counts
    from the first moment the hub saw the device offline (`offline_since`, hub clock), never from a device clock.
 2. **No new session state.**
-"Interrupted" is a mark on a live session (`interrupted_at`) plus the task reason
+   "Interrupted" is a mark on a live session (`interrupted_at`) plus the task reason
    `device_failed` (category `interrupted`); a new state would have touched every client and the runner for a
    condition only the hub can see.
 3. **The lost session ends `stopped`, not `failed`.**
-`failed` would show "Retry" and count in the refusal chain of
+   `failed` would show "Retry" and count in the refusal chain of
    ADR-049; `stopped` with the reason `device_failed` hands its prompts on by the existing carry-over.
 4. **The interrupted instruction is repeated instead of a platform prompt "continue".**
-Every transition into
+   Every transition into
    `working` consumes one routed prompt, so an injected prompt would shift the queue; the repeated instruction keeps
    the routing exact.
    It is chosen once at the move and stored (`redeliver_event_id`), and a prompt delivered once can

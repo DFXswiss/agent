@@ -52,7 +52,7 @@ point for inbox consumers is ADR-039; the founder pinning of platform devices is
 10. An org is *acting* while its copy is verified and not stopped, the device is certified and is an active member
     through its current certification (a re-certification with new keys does not revive memberships of the old one).
 11. Rollback: offered head (`state.orgs[].log_head`) or answered head below the verified head.
-Fork: same `seq` with
+    Fork: same `seq` with
     another hash, or a refused entry with `seq` = head + 1 whose `prev` is not the verified head, or (inbox, L10) an
     `lh` the refreshed log does not reach.
     Each stops that org only (platform log: every org), persisted in
@@ -84,24 +84,24 @@ Fork: same `seq` with
     A pull ends when the hub
     answers `more:false`, when nothing advanced, or after 1000 rounds.
 17. Before an L10 refresh the header is checked (E1/E2), so a malformed event never refreshes or stops anything.
-The
+    The
     refresh covers the platform log first (a new `device_assign` may name a newer certification).
     An `lh` that the
     hub's own head reaches but whose entries did not verify refuses the event (`log_chain`) without stopping the org;
     only a hub that withholds the entries the author saw is a `log_fork`.
-17a.
-Refused events (format, scope/org mismatch, E1–E5 incl. the author's right at `lh`, decertified authors, body not
+    17a.
+    Refused events (format, scope/org mismatch, E1–E5 incl. the author's right at `lh`, decertified authors, body not
     opening or not an object) are audited, counted and their cursor advances (a refused event never blocks a scope).
 18. Kinds without a consumer are verified but not decrypted.
-A missing epoch key triggers one wrap refresh per pull;
+    A missing epoch key triggers one wrap refresh per pull;
     still missing, the scope waits (`key_waiting`, retried at the next pull) when the verified log says the device held
     that epoch, else the event is skipped with `runner.inbox key_missing` (an epoch before the device's assignment;
     not audited, it is no forgery).
     A waiting scope is left out of the following rounds of the same pull, so it never
     starves the others.
-18a.
-Replays: `scope_seq` is not signed, so a hub can serve an old event again under a new `scope_seq`.
-The inbox
+    18a.
+    Replays: `scope_seq` is not signed, so a hub can serve an old event again under a new `scope_seq`.
+    The inbox
     refuses an event ID it handled in this daemon (`event_conflict`, bounded memory of 100 000 IDs) and ADR-039 makes
     consumers key their effects on the signed `event_id` (no schema change: prompts already have
     `prompt_delivery.event_id`), which also covers replays across restarts.

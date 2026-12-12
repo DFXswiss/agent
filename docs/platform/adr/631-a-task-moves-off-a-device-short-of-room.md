@@ -238,14 +238,14 @@ A move therefore uses a request of its own:
    - the session is not in `kept_parents` (`turns.py:90`: the runner holds its continuation after a credit or model
      pause or a due turn retry);
    - `within_s` has not passed since the device read the request.
-   With `releasing`, still under the locks, it moves the main session to `stopping` with reason `device_short` (the
-   Deliverer refuses a session in that state, `ENDED`, `agent_runner/prompts/deliver.py:142`; `Turns` refuses its
-   children, `ENDING`, `turns.py:67`; and a typed turn is not taken, `PANE_STATES` has no `stopping`,
-   `agent_runner/terminal/requests.py:68` - so no prompt, no instruction and no typed turn starts after the
-   decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
-   refused with the message that the task moves), sends `session.release {session_id, outcome: "releasing"}` at once,
-   and only then lets go of the locks.
-   `busy` is sent at once as well.
+     With `releasing`, still under the locks, it moves the main session to `stopping` with reason `device_short` (the
+     Deliverer refuses a session in that state, `ENDED`, `agent_runner/prompts/deliver.py:142`; `Turns` refuses its
+     children, `ENDING`, `turns.py:67`; and a typed turn is not taken, `PANE_STATES` has no `stopping`,
+     `agent_runner/terminal/requests.py:68` - so no prompt, no instruction and no typed turn starts after the
+     decision), marks the task's work VM scopes as leaving (new calls, jobs and starts are
+     refused with the message that the task moves), sends `session.release {session_id, outcome: "releasing"}` at once,
+     and only then lets go of the locks.
+     `busy` is sent at once as well.
 3. Then the device ends the session `stopped` with reason `device_short` (not a `session.control` stop), its
    subagents with it (a child ends with its parent's end, `agent_runner/subagents/controller.py:27`) and the task's
    work VMs as `session_ended`, and uploads the session's final checkpoint as at every end.
@@ -278,14 +278,14 @@ A move therefore uses a request of its own:
      `prompts.py:298` and `:316`);
    - its two guards stay as they are: none for a task that was closed meanwhile (`prompts.py:275`) or after a
      person's `session.control` stop of the session (`:284-291`).
-   At most one next session is created per release (`carry_over` runs once per end, under the task's lock).
-   It comes
-   after the session's `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
-   (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s).
-   `failover.held` is not involved (it serves
-   the successors of failed sessions).
+     At most one next session is created per release (`carry_over` runs once per end, under the task's lock).
+     It comes
+     after the session's `ended_at`, so `resume_from` names it and the restore waits for its final checkpoint
+     (`agent_runner/contexts/restore.py:451` `wait_final`, at most 180 s).
+     `failover.held` is not involved (it serves
+     the successors of failed sessions).
 5. The mark stays from the request until such an end (after `releasing`) or until `busy`.
-Without any answer within
+   Without any answer within
    `RELEASE_TIMEOUT` (60 s) plus the outbox's delivery window (longer when the hint is lost and the device reads the
    request at its 30 s reconcile) the hub clears it, and then, as on `busy`, the held-back prompts are delivered to the
    session as today, the task's operations are accepted again, and the task stays; no cooldown starts, since nothing
@@ -390,7 +390,7 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
    waiting start belongs to the main session's running turn, and a start beyond `REPORT_MAX` is seen once it moves up.
    The job `capacity.rebalance` checks this every round.
 2. **The bound: no effect outside the platform since the turn began.**
-No clocks of two machines are compared:
+   No clocks of two machines are compared:
    - **At the hub:** no operation of any session of the task was registered since the hub recorded the delivery of
      the prompt the hub delivered last to the main session (a hub time) whose class (`contracts/ops/classes.json`) is
      not `read`, except the `workvm.request` or `browser.open` whose start waits, in any state but `rejected` and
@@ -411,11 +411,11 @@ No clocks of two machines are compared:
      `workvm_exec` or `workvm_browse` call, or browser action, whose implicit start is the waiting one and that was
      answered `starting` without running anything is set aside; so is a call that failed before it reached a VM.
    - No other session of the task has a turn running, on this device or another (sections 2 and 5).
-   The hub checks the operations it has and the task's children on other devices; only the device knows the calls,
-   the browser actions, the operations it has not handed to the hub yet and which prompt started the running turn, so
-   it checks those when it decides (step 3).
+     The hub checks the operations it has and the task's children on other devices; only the device knows the calls,
+     the browser actions, the operations it has not handed to the hub yet and which prompt started the running turn, so
+     it checks those when it decides (step 3).
 3. **The cut request.**
-The hub sets the mark `release_requested` with `cut: true`, the target and `prompt_event_id`,
+   The hub sets the mark `release_requested` with `cut: true`, the target and `prompt_event_id`,
    the queue prompt it will deliver again (the one `redeliver_event_id` names, `agent_hub/sessions/failover.py:117`),
    and checks the operations of the bound in the same transaction under the task's lock (`lock_task`); while the mark
    is set, a new operation of the task's sessions is refused as in section 3 step 1, and the registration re-reads
@@ -433,7 +433,7 @@ The hub sets the mark `release_requested` with `cut: true`, the target and `prom
       The gate is a flag set without an await, so no
       call can begin between the decision to check and the gate.
    2. **Then the checks.**
-   It answers `cutting` only when all of this holds:
+      It answers `cutting` only when all of this holds:
       - the main session's running turn was started by exactly the queue prompt `prompt_event_id` (not by a
         `platform_prompt` or a `typed_prompt`, and not a later turn the hub has not seen yet), and that turn waits for
         the work VM start;
@@ -451,11 +451,11 @@ The hub sets the mark `release_requested` with `cut: true`, the target and `prom
         began, the waiting start's aside;
       - no other session of the task on the device is `working` or `resuming`;
       - `within_s` has not passed since the device read the request.
-      The start in flight of the waiting start itself does not count as busy (`_busy_here`, section 3 step 2).
-      Otherwise
-      it answers `busy` and opens the gate again.
+        The start in flight of the waiting start itself does not count as busy (`_busy_here`, section 3 step 2).
+        Otherwise
+        it answers `busy` and opens the gate again.
    3. **The cut.**
-   With `cutting`, still under the locks, it only moves the session to `stopping` with reason
+      With `cutting`, still under the locks, it only moves the session to `stopping` with reason
       `device_short` (the gate stays closed; nothing of the session starts from then on, section 3 step 2) and sends
       `session.release {outcome: "cutting"}`; then it lets go of the locks.
       Only after that, without any of them, it
@@ -467,7 +467,7 @@ The hub sets the mark `release_requested` with `cut: true`, the target and `prom
       `agent_runner/prompts/deliver.py`), and ends the session `stopped` with reason `device_short` and uploads its
       final checkpoint, as in section 3 step 3.
 4. **The repeat.**
-The end creates the next main session through the extended `carry_over` (section 3 step 4), on the
+   The end creates the next main session through the extended `carry_over` (section 3 step 4), on the
    target, and it repeats the cut turn:
    - the hub delivers `prompt_event_id` again (`redeliver_event_id`, carried forward for a stopped session,
      `agent_hub/sessions/prompts.py:172-173`) and gives the next session `failover_of` the cut session with the mark
@@ -492,7 +492,7 @@ The end creates the next main session through the extended `carry_over` (section
      `deliver.py:319` reads `failover_of` only to route the prompt to the new session, which a cut needs as
      it is.
 5. **When the bound does not hold** (the hub's check fails, or the device answers `busy`): no cut.
-The turn goes on,
+   The turn goes on,
    its start waits as today (and gets `timeout` after `WORKVM_QUEUE_SECONDS`), and the hub sets the mark
    `move_after_turn` on the task.
    As soon as the main session is `idle` the release request of section 3 is sent at
@@ -518,8 +518,8 @@ what names a file is used as it is:
    `agent_runner/subagents/controller.py:310-312`) shares its parent's VM and always stays on the parent's device.
    The placement books the child on its device (section 1) until that device reports its start.
 2. **Start.**
-The parent's device stays the executor of `subagent.request`.
-For a remote child it keeps a record of
+   The parent's device stays the executor of `subagent.request`.
+   For a remote child it keeps a record of
    its own kind (added: `runner.remote_child`, with the instruction, the sender line of `speaker.for_child`,
    `turns.py:228`, and the limits), not a `runner.session` row: `Subagents.reconcile` (`controller.py:827-833`), `tick`,
    `Turns` and `view` work on local child sessions and would stop, suspend or read such a row as a local child and
@@ -534,7 +534,7 @@ For a remote child it keeps a record of
    Model access comes from the child's entry in the desired state of its device, as
    for every child.
 3. **Instructions.**
-`subagent.instruct` keeps its executor on the parent's device (`Turns.instruct`), which writes
+   `subagent.instruct` keeps its executor on the parent's device (`Turns.instruct`), which writes
    the instruction with its sender line as a prompt of the child's session to the hub (added: the hub routes a prompt
    to a session of depth > 0 on its device; today the routing of follow-up prompts addresses the main session only,
    `agent_hub/sessions/prompts.py:259-266`).
@@ -554,14 +554,14 @@ For a remote child it keeps a record of
    lists for it with that parent, and shows its sender line as written by the parent session for the instructing
    person (ADR-083 section 1), as a local child's line is today.
 4. **Result and notice.**
-The parent's device reads a remote child's `session.output` and `session.hook` events from
+   The parent's device reads a remote child's `session.output` and `session.hook` events from
    its inbox (they reach the hub like every device event, and device pulls return them to the devices of the
    workgroup, `agent_hub/device/pull.py:72`) instead of the local outbox drafts (`subagents/results.py`), and pings
    `subagent.finished` when the end of a turn arrived.
    `get_subagent_result` answers the same; it may answer a few
    seconds later than for a local child.
 5. **End.**
-A remote child ends with its parent: the hub lists it `stopping` when the parent ends (added; today the
+   A remote child ends with its parent: the hub lists it `stopping` when the parent ends (added; today the
    parent's device ends its children itself, `parent_ended`, `turns.py:275`), and the reconcile of the child's device
    stops a child the hub marks `stopping` (`controller.py`, reconcile, lines 61-63).
    Its work VMs run on its own
@@ -745,7 +745,7 @@ Decided by the orchestrator on the owner's rule that no task waits for a VM whil
    had one waits to its end, and the task moves then.
    A comment, a push or a merge is never done twice.
 2. **The other cases** (sections 5 and 8): a test run starts on another device with room.
-Waiting stays only where a
+   Waiting stays only where a
    move is technically impossible or would end running work, such as a terminal attached or a means bound to the
    device; section 5 names each with its reason.
 3. **No step before a move** (section 9): the task page shows the move afterwards as a note.
@@ -775,7 +775,7 @@ open, it is recorded here; the sections above stay as accepted.
    placed (`child_elsewhere`); the hub always takes the item `child_prompt` and always lists `child_prompts`,
    `remote_children` and `parent_elsewhere`, which list no child while none was placed elsewhere.
 2. **Request identity (section 3).**
-The device item is named `session_release` (outbox item kinds use underscores)
+   The device item is named `session_release` (outbox item kinds use underscores)
    and carries the device time `at`, like the other session items.
    The release request carries `requested_at`, the
    hub's time of the request, and `session_release` echoes it, so the device answers every new request and the hub
@@ -784,7 +784,7 @@ The device item is named `session_release` (outbox item kinds use underscores)
    The `stopping` transition and the end of a cut session name `cut` and `prompt_event_id`,
    so a late cut and a device failure right after the cut repeat the prompt.
 3. **The refusal of a moving session (sections 3 and 6).**
-The device refuses calls and operations of a session only
+   The device refuses calls and operations of a session only
    while the hub sends `capacity_move` and only for a session it released or cut itself, through a durable mark
    written with the `stopping` transition, so a restart keeps it.
    A refused operation ends `upstream_error` with the
@@ -799,7 +799,7 @@ The device refuses calls and operations of a session only
    The withdrawn `workvm.request` or `browser.open` of a cut ends `device_short`; a guest whose image predates
    this change gets `upstream_error` with the same message.
 4. **The follow-up after a move without a next session (section 4).**
-Within `MOVE_COOLDOWN` (30 minutes) of the
+   Within `MOVE_COOLDOWN` (30 minutes) of the
    released session's end, a follow-up still counts as part of the move: it goes to the stored target first, else the
    next device with room, else the scheduler.
    Later the scheduler places it as before.
@@ -865,16 +865,16 @@ Within `MOVE_COOLDOWN` (30 minutes) of the
      heartbeat or connect of the target came 15 s (one heartbeat interval, `SAMPLE`) after its start; before, its VM
      is in no capacity sample the hub has, so the hub would count its room twice.
 7. **The note on the task page (section 9).**
-The note shows while the session the newest `task.moved` row names (the
+   The note shows while the session the newest `task.moved` row names (the
    released one) is the current main session, is the session the current one repeats a cut turn from, or is the main
    session right before the current one - then only while the current one runs on the row's target device.
    After a
    later session, or when the follow-up runs on another device, no note is shown.
 8. **Migrations.**
-Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
+   Until IDs replace numbers (ADR-504), the later merge of the stack renumbers a migration that
    collides (decided 2026-12-05 by the person instructing the task).
 9. **The device's bound of a cut is wider (section 6 steps 2 and 3, added 2026-12-07).**
-Besides the operations
+   Besides the operations
    recorded since the turn began, the device keeps the turn for every open operation of the task (`received`,
    `accepted`, `executing`) whose class is not `read`, whatever its age - for example a `browser.open` of an earlier
    turn whose start is granted during the decision -, and for every browser action of the task in flight from its

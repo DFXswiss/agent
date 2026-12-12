@@ -52,7 +52,7 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
     and never overwrites.
     Reads use `O_NOFOLLOW` and refuse non-regular files and group/other bits.
 13. Both files are canonical JSON (sorted keys, no white space).
-`device.json` is validated on write and read:
+    `device.json` is validated on write and read:
     canonical UUID `device_id`, `kind` in `org|platform`, non-empty `hub_url`, `hub_key` 32 bytes b64u, `enrolled_at`
     ISO-8601 UTC with milliseconds (03-api.md §1).
     One file without the other is `identity_incomplete`.
@@ -96,7 +96,7 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
     The
     backoff doubles per uninterrupted failure series and resets after a run of at least 60 s.
 21. A task that returns normally is finished and not restarted.
-Dynamic tasks (`guestlink` per VM) use
+    Dynamic tasks (`guestlink` per VM) use
     `Supervisor.spawn` / `cancel`.
 22. SIGTERM/SIGINT: set `context.stopping`, give the shutdown hooks 80 % of the supervisor's stop budget
     (sequentially, each with the remaining hook budget), cancel the tasks with the rest, return 0.
@@ -112,7 +112,7 @@ Dynamic tasks (`guestlink` per VM) use
     `agent-runner` without a command prints help
     and exits 0 (unchanged from the FND-00 placeholder and its test); usage errors exit 2.
 24. `run` facts: `runner.migrate result="<line>"` and `runner.run tasks=<n> enrolled=yes|no`.
-`run` wipes `tmp/`,
+    `run` wipes `tmp/`,
     creates `log/`, starts the cluster and stops it again when the daemon ends.
 25. The plist `EnvironmentVariables` carry `AGENT_RUNNER_HOME`, `PATH` (current `PATH` or a default with the
     Homebrew directories), `HOME` (the runner account's home, since 2026-12-10: a command run with exactly this

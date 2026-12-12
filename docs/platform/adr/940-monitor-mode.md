@@ -468,12 +468,12 @@ to the task, which the session carries out:
    - the hourly count of deliveries in `state`, with hit `no-delivery` for three hours without one between 07 and
      22 Europe/Zurich;
    - the known noise of its brief as filters in the script.
-   The session publishes the check and ends its turn.
-   Keys: the queue ID for a deferred mail, the cause for an
-   error class.
-   Domains only, addresses masked, as its brief says.
+     The session publishes the check and ends its turn.
+     Keys: the queue ID for a deferred mail, the cause for an
+     error class.
+     Domains only, addresses masked, as its brief says.
 2. Liquidity and payout watcher: the same with interval 3 min.
-Its seven checks become queries of `check.py`, and the
+   Its seven checks become queries of `check.py`, and the
    known cases of its start brief become a list in the script.
    Keys: the purchase ID (`buy-<id>`), the payout ID
    (`fiat_output-<id>`), the rule or action of a ping-pong (`pingpong-<action>`), the price rule (`price-<id>`).

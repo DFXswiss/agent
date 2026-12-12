@@ -57,8 +57,8 @@ ADR-015; conventions of `agent_doubles.common` from DBL-01).
     that repository and commit only; public repositories need none.
 11. Unknown routes (including wrong methods and `HEAD`), unparsable or non-object JSON bodies and chunked bodies
     (`transfer-encoding` instead of `content-length`) are failures, as in the model double.
-12a.
-The device-flow endpoints answer JSON when `Accept` names a JSON type (`application/json` or
+    12a.
+    The device-flow endpoints answer JSON when `Accept` names a JSON type (`application/json` or
     `application/vnd.github+json`, the header 05 §12.1 puts on every GitHub request), else form-encoded like GitHub
     without `Accept`.
     Which form github.com sends for `application/vnd.github+json` is not recorded (no GitHub App
@@ -90,8 +90,8 @@ The device-flow endpoints answer JSON when `Accept` names a JSON type (`applicat
     "wait until reset" rule is testable without a refusal).
     Faults on API routes are applied after the header checks
     (a retried request is still checked) and their answers carry the rate-limit headers.
-15a.
-Two faults alter an answer instead of replacing it, so the runner's defensive paths are testable: `tree_mismatch`
+    15a.
+    Two faults alter an answer instead of replacing it, so the runner's defensive paths are testable: `tree_mismatch`
     (`POST …/git/trees` stores and returns a tree with an extra file `.double-tree-mismatch`, 03 §9 `tree_mismatch`) and
     `truncated` (`GET …/git/trees/…` answers `truncated: true` with the first `limit` entries).
 
@@ -102,14 +102,14 @@ Two faults alter an answer instead of replacing it, so the runner's defensive pa
     lock), the faults and expectations, the device grants, the failures and the journal in memory and restarts the
     code, token and id counters (journal sequence numbers continue, as in every double) (unlike the model double, whose scenario stays loaded: the GitHub world is seeded per test).
 17. Every armed fault is an expectation: `state.done` stays false until it fired as often as armed.
-Expectations
+    Expectations
     (`route`, optional `repo`, `count`) are exact: fewer keeps `done` false, more is a failure (E2E-22 "the double got
     one POST").
     `ok` = done and no failure.
     Faults and expectations name routes by template (`METHOD /path/{param}`),
     `*` for any route; the journal records the template as `route` and an injected fault as `fault`.
 18. `GET /_double/repos/{owner}/{repo}` lists refs, pull requests and comments for assertions in E2E tests.
-Issues
+    Issues
     can be seeded (number, title, author) as comment targets for `github.comment`; issues and pull requests share the
     number sequence of a repository.
     Other issue routes are not part of the runner's surface.

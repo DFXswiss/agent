@@ -204,7 +204,7 @@ account, whatever its methods. §9.14 (company GitHub accounts) amended by
    The hub records the
    request and hints the session's runner.
 2. **Keys in the VM.**
-The runner asks the guest (control op `orchestrator.keys`) to start the agent tool inside the
+   The runner asks the guest (control op `orchestrator.keys`) to start the agent tool inside the
    VM (`agent-platform pair --session`): it draws the key pair there and keeps the private part only in the VM
    (`$AGENT_PLATFORM_HOME` in the session's home).
    The guest returns `{pairing_id, pub, pop}`.
@@ -213,20 +213,20 @@ The runner asks the guest (control op `orchestrator.keys`) to start the agent to
    device and its task owner) together with `device_sig = Ed25519_device(P‖"orchestrator-key\0"‖canonical({"fp",
    "pairing_id","session"}))`.
 3. **Approval.**
-The page shows the session, its device and "replaces <name>", checks `device_sig` under the device's
+   The page shows the session, its device and "replaces <name>", checks `device_sig` under the device's
    key from the verified log (platform device: the platform log) and the keys of the pairing against `fp`, and runs
    the login ceremony tagged with the pairing; then it confirms exactly as §2 (same replacement, same batches) and
    seals the handover `{k, r}` to the session's key in the remote format of ADR-067
    (`P‖"agent-handover\0"‖ids`).
    The hub relays it; the tool in the VM claims as a remote agent does.
 4. **Gesture only from the person.**
-`POST /v1/sessions/{id}/orchestrator` and the confirmation are refused for any
+   `POST /v1/sessions/{id}/orchestrator` and the confirmation are refused for any
    principal other than the browser session of the task owner (the confirmation needs the pairing-tagged login, as
    every pairing).
    A session cannot make itself the orchestrator: it has no browser session, and the runner can only
    register keys, never confirm them.
 5. **Channel and tools.**
-The tool in the VM reaches the hub only **through the runner**: it signs every request with
+   The tool in the VM reaches the hub only **through the runner**: it signs every request with
    its key and hands it to the guest (`POST /v1/hub-relay` on the session's local API); the runner forwards it
    unchanged to the hub and returns the hub's signed answer, which the tool verifies with its pinned hub key.
    The
@@ -237,7 +237,7 @@ The tool in the VM reaches the hub only **through the runner**: it signs every r
    ("controlled operations").
    Nothing else changes for the session (no execution right, the sandbox stays).
 6. **End.**
-When the session ends (any end state, VM reset, device unassignment), the hub revokes the orchestrator
+   When the session ends (any end state, VM reset, device unassignment), the hub revokes the orchestrator
    agent at once (reason `session_ended`); the log removal follows by the user's clients (§4).
    The keys never leave
    the VM and do not outlive it.
@@ -246,7 +246,7 @@ When the session ends (any end state, VM reset, device unassignment), the hub re
    workgroup (`key-model.md` §11 KOR-57 point 6).
    Billing as for every session (KOR-31).
 7. **Audit.**
-Every request of the orchestrator is an agent request: actor "Agent of <user>", `agent_id` set, as for a
+   Every request of the orchestrator is an agent request: actor "Agent of <user>", `agent_id` set, as for a
    local agent; the agent list shows where it runs (`session`).
 
 ### 7. Accounts of an agent alone (E-27, ADR-071)
@@ -368,35 +368,35 @@ ADR-071 §3; the recovering agent then holds the identity again.
    Both steps are automatic and no decision of the person about that organization, so neither may
    restore consent; only the person's confirmation of the organization by name does.
 2. **No dormancy.**
-`remove` of a user removes its active agent at the same `seq` ("with its user").
-The same agent
+   `remove` of a user removes its active agent at the same `seq` ("with its user").
+   The same agent
    may come back when the user rejoins (`agent` member of `accept`, or `agent_add` with its own generation), never an
    agent that was removed otherwise.
 3. **`acting` applies to `by` only**, never to `subject`.
-`remove{subject: agent}` by anyone but the agent itself owes
+   `remove{subject: agent}` by anyone but the agent itself owes
    R in the batch; by the agent itself it is pending.
    `remove{subject: user}` by its own agent is the user leaving
    (pending).
 4. **Inheritance of every slot.**
-Catch-up and W2 follow one rule: every wrap slot its user is entitled to (every
+   Catch-up and W2 follow one rule: every wrap slot its user is entitled to (every
    epoch, also older ones delivered on request or after a promotion) is a slot of the user's active agent.
    Holders
    wrap all epochs they hold for the agent; `explicit_access`/`inherited` resolve through `acting`.
 5. **`CK` in every revocation.**
-Every revocation and replacement ends with the rotation of the user's `CK` and the
+   Every revocation and replacement ends with the rotation of the user's `CK` and the
    re-encryption of the user's credential records by the user's client – browser **or** the active agent tool (E-04) –
    after the removal from the logs; records an old agent authored are thereby re-signed (under an epoch within the
    bound of §9.15; one above it is deleted).
    Readers accept a credential
    record authored by an agent that is the owner's active, not revoked agent in the verified logs.
 6. **Orchestrator session only in the user's private organization and only on platform devices.**
-Its workgroup's
+   Its workgroup's
    readers are then only the user, the user's agent and the executing devices, so the session's events (prompts,
    output, tool results) do not show the user's other organizations to anybody else, and only the user (or its agent)
    can prompt it (idea 36 does not apply in a private organization).
    The dialog and the hub refuse every other case.
 7. **The key in the VM.**
-The guest starts the orchestrator's agent tool under its own system account (not the
+   The guest starts the orchestrator's agent tool under its own system account (not the
    session's), with its state directory `0700` of that account; Claude Code reaches its MCP server through a socket
    that the guest offers to that session only.
    Claude Code can neither read the key nor start the tool.
@@ -404,7 +404,7 @@ The guest starts the orchestrator's agent tool under its own system account (not
    stated exception to KM-37 (the tool and its cryptography library are in the guest image, used only by that
    account); the session itself still holds no key and executes nothing new.
 8. **Signed handover.**
-The browser signs the sealed handover with the user's identity
+   The browser signs the sealed handover with the user's identity
    (`P‖"orchestrator-handover\0"‖canonical({"ct","pairing","session"})`); the runner checks the signature under the
    task owner's key from its verified log before it passes the ciphertext and the user's public keys into the VM.
    A
@@ -412,11 +412,11 @@ The browser signs the sealed handover with the user's identity
    (The binding of the session to its task owner is the
    hub's; one of the places KOR-55 would anchor.)
 9. **"Ruht" is a revocation.**
-Idea 34 says the delegation rests at the session's end; since no key outlives the VM,
+   Idea 34 says the delegation rests at the session's end; since no key outlives the VM,
    resting and revocation are the same: the hub revokes, the user's clients remove it with R. A new orchestrator needs
    a new gesture.
 10. **The old form ends.**
-The hub refuses the old confirmation form with `bundle_ct` for an account with a passkey
+    The hub refuses the old confirmation form with `bundle_ct` for an account with a passkey
     (`409 client_outdated`); an old tab reloads.
     Agents still holding the identity convert on their next command;
     agents of an account alone that later gets a passkey are converted the same way.
@@ -436,7 +436,7 @@ The hub refuses the old confirmation form with `bundle_ct` for an account with a
     suspended VM holds no keys) and when the session stops fitting §9.6 while it runs (another user member of the
     private organization, a decertified device), always with `session_ended`.
 14. **Further records follow the re-sign; records of a replaced agent are repaired (2026-12-02).**
-Observed: two
+    Observed: two
     pairings on the same computer within a minute replaced generation 1 by 2 and 2 by 3; one further
     `claude_subscription` record whose newest version generation 1 had written became `unverifiable`
     (`author_not_writer`), every later write of generation 3 was refused, and the web counted the record as usable.
@@ -616,7 +616,7 @@ Observed: two
     - **Not changed here:** the web's own rotation (job 5) still re-seals only the primary records and the further
       GitHub accounts it can open with the reader's rule; the agent tool's step above follows it.
 15. **A former agent never introduces a `CK` epoch (2026-12-04).**
-A wrap of the user's `CK` that only a former agent
+    A wrap of the user's `CK` that only a former agent
     of the user made (removed or superseded since) carries no signed time, so nothing tells an epoch that agent created
     while it was active from one made later with its key; the rotation of §9.5 would then open a record under such an
     epoch and re-sign it as the user or the active agent.

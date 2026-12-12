@@ -40,7 +40,7 @@ Decisions 3–6 stay (no recovery-code step; ADR-563 §9 extends it to every acc
    passkey".
    The provider list lives in one place, the `passkeys` text catalog (`de`, `en`).
 2. **No half account.**
-The order stays (register, then sign in, then upload the passkey slot), because only the
+   The order stays (register, then sign in, then upload the passkey slot), because only the
    sign-in proves PRF; a missing output is cleaned up at once: `DELETE /v1/me/registration` (new, additive) deletes
    the unfinished registration – the same rows the 24 h orphan job deletes; since rule [E-66](../KONZEPT.md#e-66) they stay in `hub.row_history`
    without their sealed key material – and frees the invitation, only while
@@ -55,8 +55,8 @@ The order stays (register, then sign in, then upload the passkey slot), because 
    Recovery: the new passkey removes itself with its own session (the lost ones still count, so it
    is never the last), the browser signs out, and the recovery begins again with the same code, which nothing replaced.
 3. **No recovery-code step at registration.**
-Every new account has a PRF passkey, so the passkey unlocks.
-The
+   Every new account has a PRF passkey, so the passkey unlocks.
+   The
    required recovery slot is an **unset** slot: sealed under `KEK_rec` of a random code that the browser drops at once,
    over zero bytes of the bundle's length, with the nonce `HKDF(ikm=ed25519 seed, info=P‖"recovery-unset\0"‖user_id)
    [:12]` (04-crypto.md §3, §4.1).
@@ -65,7 +65,7 @@ The
    with the unlocked identity recognises the nonce and knows that no code exists.
    No code is shown, nothing reminds.
 4. **Settings, voluntarily.**
-"Recovery code": one quiet line "You have no recovery code yet." while the slot is the
+   "Recovery code": one quiet line "You have no recovery code yet." while the slot is the
    unset one, and "Create recovery code" ("Create a new recovery code" once one is known to exist).
    The code is shown
    with "Copy", "Download as text file" and one "Done", which stores it after one passkey assertion (the KOR-01

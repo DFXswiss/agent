@@ -40,7 +40,7 @@ Decision for [E-72](../KONZEPT.md#e-72).
    A held operation's `waiting` card names the task owner (`for_user`), who is
    the one who can connect or release; `connection_of` of the result names the owner.
 2. **GitHub (1B): the owner's own connection only where released.**
-A `github` credential body may carry the release
+   A `github` credential body may carry the release
    `use: {wgs: [...]}` (`contracts/credentials/github.json`, the form of the mailbox and debug releases).
    The one place
    opens the owner's own record for an operation only while `use.wgs` names the operation's workgroup
@@ -86,7 +86,7 @@ A `github` credential body may carry the release
    checks the chosen `github_identity` against the task owner (`agent_hub.operations.register`); a `triggered_by` that
    names no active member is no refusal any more, the audit then names nobody.
 3. **Reads (2C): only the own workgroup and the organization level** (`agent_runner.queries.rights`).
-Another
+   Another
    workgroup is `forbidden` (`OWN_ONLY`) for every session, whoever instructs it, before anything is asked of the
    hub or the log - also for the process analysis of ADR-097, whose figure reads of other workgroups are gone (its
    scope `org` analyses the organization level from the task's workgroup).
@@ -96,10 +96,10 @@ Another
    the session's workgroup is released to support (ADR-096), support persons write in its tasks and never hold that
    key, so no turn reads it (`ReadScope.require_org`, `SUPPORT_RELEASED`; `get_context` shows IDs instead of names).
 4. **DFX debug (3A): the release suffices** (`agent_runner.dfxdebug.access`).
-The owner's sign-in serves every turn of
+   The owner's sign-in serves every turn of
    the owner's tasks in a workgroup it is released to; only a session without a known owner is refused.
 5. **The typed turn and its audit.**
-Only a person with `task:write` can type: the SSH attach of ADR-544 pairs `write`
+   Only a person with `task:write` can type: the SSH attach of ADR-544 pairs `write`
    only for such a person, and the hub checks the right again every minute.
    While a connection paired with `write`
    runs, its person (`flow.user`, the verified requester of `terminal.attach`, also for a request of the person's
@@ -124,28 +124,28 @@ Only a person with `task:write` can type: the SSH attach of ADR-544 pairs `write
    names the task owner first instead, whose agent the session is - the same person the keeper's App merge commit names
    - so it still carries a human trailer where a repository's guard requires one (ADR-113 section 5).
      A continuation
-   of a typed turn keeps its writer for the audit like every continuation keeps its acting user, and is a typed turn
-   again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
-   `acting.continue_turn`, runner migration `20261210131328_continuation_actor_typed`).
-   The guess is not passed on to a child:
-   a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
-   child takes no person from a typed `subagent.request` (`acting.stamp`); the runner reports no `triggered_by` to the
-   hub for a typed `subagent.request` or `subagent.instruct` (`operations.register.CHILD_TYPES`), so neither the hub's
-   child row nor a child on another device (ADR-631 section 7, `subagents.remote`) gets the guess
-   (`agent_hub.sessions.attribution`).
-   For every other operation of the turn that person is named as its
-   `triggered_by` and so as `on_behalf_of` of the hub's audit row `operation.<state>`
-   (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself.
-   The name is
-   attribution only: what the turn may do follows from the task (points 1-4).
-   One thing needs a person's verified
-   words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
-   instruction of the turn, and typed text is stored nowhere (E-46).
-   `prompt_accepted` marks such a turn
-   (`runner.session.turn_typed`, runner migration `20261210131326_session_turn_typed`; set when the turn's text is accepted and kept after `idle` until the next accepted prompt, so a continuation of the turn reads it), its
-   operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
-   refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
-   which a later turn may have changed before the pre-check runs.
+     of a typed turn keeps its writer for the audit like every continuation keeps its acting user, and is a typed turn
+     again: the pause and the continuation prompt record the person with the typed flag (`acting.TURN_TYPED`,
+     `acting.continue_turn`, runner migration `20261210131328_continuation_actor_typed`).
+     The guess is not passed on to a child:
+     a child's instruction from a typed turn and its sender line carry nobody (`subagents.turns.passed_on`), and a
+     child takes no person from a typed `subagent.request` (`acting.stamp`); the runner reports no `triggered_by` to the
+     hub for a typed `subagent.request` or `subagent.instruct` (`operations.register.CHILD_TYPES`), so neither the hub's
+     child row nor a child on another device (ADR-631 section 7, `subagents.remote`) gets the guess
+     (`agent_hub.sessions.attribution`).
+     For every other operation of the turn that person is named as its
+     `triggered_by` and so as `on_behalf_of` of the hub's audit row `operation.<state>`
+     (ADR-095 section 4), next to `terminal.connect {session_id, access}` of the connection itself.
+     The name is
+     attribution only: what the turn may do follows from the task (points 1-4).
+     One thing needs a person's verified
+     words and so stays closed to a typed turn: switching a working mode on (`task.mode`, ADR-098 section 3) quotes the
+     instruction of the turn, and typed text is stored nowhere (E-46).
+     `prompt_accepted` marks such a turn
+     (`runner.session.turn_typed`, runner migration `20261210131326_session_turn_typed`; set when the turn's text is accepted and kept after `idle` until the next accepted prompt, so a continuation of the turn reads it), its
+     operations carry the mark from their receipt (`runner.operation.actor_typed`, below), and `modes.quote.instructed`
+     refuses a `task.mode` whose own stamp is typed `mode_not_instructed` - the stamp, never the session's current flag,
+     which a later turn may have changed before the pre-check runs.
 6. **The sender line** (`agent_runner.prompts.speaker.PERSON`) no longer says "Personal actions of this turn act as
    this person; GitHub steps act only with a GitHub identity of the task or of its owner" but "You act as the agent of
    this task: its operations use the task's access, whoever instructs it" (also quoted so in ADR-083).

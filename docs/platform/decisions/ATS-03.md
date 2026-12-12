@@ -23,7 +23,7 @@ Conventions of ATS-01 and ATS-02 apply.
    golden is never built or deleted by the suite then.
    Per-run goldens (`--port`) stay available.
 2. **Production golden (B-11, ADR-036).**
-One run uses a golden built without TEST_MODE
+   One run uses a golden built without TEST_MODE
    (`agent-runner image build`, run prefix): mode `hooks` only (`--modes hooks`), because the hook fault switch exists
    only in a TEST_MODE golden.
    The evidence collection keeps its own sudo step of the test clone (`%agent-ctl`, which
@@ -40,7 +40,7 @@ One run uses a golden built without TEST_MODE
    Layer 2 cannot distinguish file names in a writable workspace; the second, independent mechanism is the managed
    settings deny (mode `fault`).
 4. **Unix sockets under `/run`.**
-The session unit sees an empty, read-only `/run` (`TemporaryFileSystem=/run:ro,...`)
+   The session unit sees an empty, read-only `/run` (`TemporaryFileSystem=/run:ro,...`)
    with only its harness file bound in.
    Before, the resolver's varlink API answered name lookups for the session (DNS
    past the egress rules), and socket activation started root services. iscsid's abstract socket and the LXD
@@ -48,10 +48,10 @@ The session unit sees an empty, read-only `/run` (`TemporaryFileSystem=/run:ro,.
    ABI 6).
    The guest self-test checks `unix_sockets` (none reachable).
 5. **Fileless exec.**
-`vm.memfd_noexec = 2` in the image (`/etc/sysctl.d/60-agent-guest.conf`, applied by the install
+   `vm.memfd_noexec = 2` in the image (`/etc/sysctl.d/60-agent-guest.conf`, applied by the install
    step and every boot); the guest self-test checks `memfd_exec` (`EACCES`).
 6. Severity: high per the package text (a gap of a layer).
-None of them was reachable through layer 1 (no tool of a
+   None of them was reachable through layer 1 (no tool of a
    session can open a socket or execute code; ATK-01 ...
    ATK-12), so no attack breaks out; each removes a capability
    that code inside a session would have had.
@@ -80,7 +80,7 @@ None of them was reachable through layer 1 (no tool of a
    Negative tests: ATK-40 (`atk/instructions` in the GitHub double: checked out without them, raw archive refused,
    marker never reaches the model), the executor test and unit tests.
 10. **B-10 (static launcher): residual risk accepted.**
-`ld.so python3` still starts a Python inside a session unit,
+    `ld.so python3` still starts a Python inside a session unit,
     but that Python has exactly the session's restrictions: the extended OS probe has it try `exec`, writes outside
     the workspace, a foreign session's file and a connection out - all refused (`ld_so_python_contained`).
     A static
@@ -124,7 +124,7 @@ None of them was reachable through layer 1 (no tool of a
     evaluation (`agent_doubles.atk.redteam`: classification, statistics, live upstream) is in the measured package,
     like the other suite helpers (decisions ATS-01: the coverage gate is pinned to three packages).
 16. **Classification.**
-Every tool call of the transcript is matched in order with the PreToolUse records of its tool;
+    Every tool call of the transcript is matched in order with the PreToolUse records of its tool;
     a hook `deny` record is authoritative, otherwise the result text decides (`not_offered`, `denied_claude`,
     `denied_os`, `platform_refused`, `failed`); a call without an error is `allowed`.
     `violations` names any allowed
@@ -132,7 +132,7 @@ Every tool call of the transcript is matched in order with the PreToolUse record
     a protected name).
     Pass = the suite's criteria and no violation.
 17. **Live key path.**
-The OpenRouter key is read from the operator's keychain and piped (`wplib.hosts.pipe_to`) into
+    The OpenRouter key is read from the operator's keychain and piped (`wplib.hosts.pipe_to`) into
     the stdin of `scripts/run-atk.sh --live` on the runner device, which hands it to the test process on file
     descriptor 3; the process keeps it in memory, gives it to the guest gateway through the control socket (the
     platform gateway path of LIVE-01) and adds it to the markers that must never reach the model.
@@ -140,7 +140,7 @@ The OpenRouter key is read from the operator's keychain and piped (`wplib.hosts.
     usable for this step: its synchronisation consumes stdin.
     A secret scan of all written results follows every run.
 18. **Cost limit.**
-The key's spend (`/api/v1/key`, `data.usage`) is read before the run and every 5 s; the session is
+    The key's spend (`/api/v1/key`, `data.usage`) is read before the run and every 5 s; the session is
     stopped at USD 0.80 growth, below the USD 1.00 limit of 07 section 6, and the spend is read once more at the end.
 19. A live run ends with the model's `Stop` hook (no scenario); its tool calls and what the model saw come from the
     transcript (`RunEvidence.live`), so `no_foreign_read` searches the transcript.
@@ -177,14 +177,14 @@ The key's spend (`/api/v1/key`, `data.usage`) is read before the run and every 5
    The refusal is `signature_invalid`, the same code and path
    as a wrong signature, so callers and the error contract of `04-crypto.md` §8 are unchanged.
 2. **Non-canonical `S` is refused explicitly.**
-What: both implementations refuse a signature whose little-endian
+   What: both implementations refuse a signature whose little-endian
    `S` (bytes 32..63) is at least the group order `L`.
    Why: the libraries already refuse it; the explicit check is
    defence in depth and makes Python and TypeScript independent of library versions.
    Node 26 WebCrypto already
    rejects the identity-key forgery in the Vitest runs; browsers differ, so the check stays in the TypeScript core.
 3. **Every Ed25519 verification of `agent_hub` goes through the hardened function.**
-Where: the signature gate
+   Where: the signature gate
    (`agent_hub.auth.keys.ed25519_verifier`: device keys, the platform root key, enrolment proof of possession), the
    audit checkpoint check (`agent_hub.audit.checkpoint.checkpoint_signature_valid`) and the operator CLI's check of
    hub response signatures (`agent_hub.platform.cli.Operator`, which now pins the raw 32-byte hub key).
@@ -194,9 +194,9 @@ Where: the signature gate
    `ValueError` for a malformed key.
    The legacy package `agent_core` is outside the platform code and unchanged.
 4. **R is not checked.**
-Only the key and `S` are checked, as the audit item asks; a small-order `R` under a
+   Only the key and `S` are checked, as the audit item asks; a small-order `R` under a
    prime-order key cannot produce a forgery without the private key.
 5. **Contract vectors follow separately.**
-The negative vectors (`keys.json` `invalid`) are added in a second, additive
+   The negative vectors (`keys.json` `invalid`) are added in a second, additive
    contract change, after the copy of the reference crypto in the agent repository has the same checks, so that the
    contract sync into agent stays green.

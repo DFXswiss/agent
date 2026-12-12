@@ -34,10 +34,10 @@ waiting run.
    runner's temporary directory.
    The job uses no action.
 2. **One group per branch**: `auto-release-pr-${{ github.ref }}`, `cancel-in-progress: false`.
-A run in progress is
+   A run in progress is
    never cancelled; a newer run of the same branch replaces the one that waits there, and the newest run decides.
 3. **Parallel runs.**
-Every run still looks at both pairs, so the runs of develop and staging may open the same pair
+   Every run still looks at both pairs, so the runs of develop and staging may open the same pair
    at the same time.
    GitHub keeps one open pull request per pair and refuses the second `gh pr create`; the run then
    looks again and passes when the pull request is open.

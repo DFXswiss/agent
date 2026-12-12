@@ -28,7 +28,7 @@ Status: Accepted (2026-12-03)
    `github.create_pull_request` and `github.update_pull_request` (the texts the gate
    judges with `pull`) may show the sections; a comment keeps the team rule of ADR-382 unchanged.
 2. **Which sections.**
-Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with` is the same
+   Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with` is the same
    section as `Depends on`.
    A section starts at a line that is no list item (`- Depends on: #12.` with any bullet
    is text of the section or summary it is in), does not continue a list item or a block quote (a wrapped or lazy line
@@ -39,8 +39,8 @@ Exactly two: `Production impact` and `Depends on`; `Depends on / conflicts with`
    heading, `Depends on:` and `Production impact: none - docs only` all start one; a sentence that merely begins with
    the words (`Depends on whether ...`) does not.
 3. **Where.**
-After the summary, in either order, each once (`section_repeated`).
-The summary is everything visible
+   After the summary, in either order, each once (`section_repeated`).
+   The summary is everything visible
    before the first section and is judged exactly as before (labels, sentence counts).
    A section ends at the next
    section or where a closed `<details>` outside any other starts; visible text after that `<details>` belongs to the
@@ -72,7 +72,7 @@ The summary is everything visible
    before); a section before a summary that follows later is `summary_missing` with the fix to move the summary above
    the sections.
 4. **How long.**
-Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
+   Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted like the summary
    (ADR-382 section 3: each non-blank visible line at least one sentence; the heading line counts only the text after
    its `:`); more is `section_too_long`.
    Six is the template's longest section (five bullets of one sentence) plus one,
@@ -81,7 +81,7 @@ Each section shows at most six sentences or lines (`SECTION_LIMIT`), counted lik
    not taken from the repository's `Visible summary:` line: the sections have the same shape in every repository,
    and a repository whose rule allows one English sentence still needs room for five bullets.
 5. **Refusals.**
-Three new codes, added to ADR-382's table after `summary_too_long`, with their fix in the message:
+   Three new codes, added to ADR-382's table after `summary_too_long`, with their fix in the message:
 
    | Code | Rule | Fix the message names |
    | --- | --- | --- |

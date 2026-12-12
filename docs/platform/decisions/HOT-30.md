@@ -19,20 +19,20 @@ asked for a better description waited for a person.
      Merging stays
      `github.merge` (class `merge`, its own rights profile, ADR-094); approving is no operation.
 2. **Same rules as every `github.*` type.**
-Formal checks (closed parameters, the workgroup's repository list:
+   Formal checks (closed parameters, the workgroup's repository list:
    `repo_not_allowed`), identity resolution and pre-check `identity.resolved(precheck.repo_access)` (ADR-078:
    `repo_not_accessible`, `github_not_connected`), registration at the hub (audit), class `write` (a `development`
    profile may use it, `read_only`, `review` and `merge` may not).
    No new error code.
 3. **Repository, not authorship.**
-The type applies to pull requests of the repositories the task may use, as the
+   The type applies to pull requests of the repositories the task may use, as the
    package asks; it does not check who opened the pull request (the repository list and the identity's access are the
    boundary, as for `github.comment`).
 4. **No dedupe fields.**
-Setting a title, a text, a draft state or labels again changes nothing further, like
+   Setting a title, a text, a draft state or labels again changes nothing further, like
    `github.update_issue` (KOR-25 #9); a repetition within a turn is held off by the idempotency key as for every type.
 5. **Draft state through GraphQL.**
-GitHub's REST API ignores `draft` on `PATCH …/pulls/{n}`; only the GraphQL
+   GitHub's REST API ignores `draft` on `PATCH …/pulls/{n}`; only the GraphQL
    mutations `convertPullRequestToDraft` and `markPullRequestReadyForReview` change it.
    The client gets one method
    `graphql` (same headers, rate gate and refusals; GraphQL `errors` become `not_found` for `NOT_FOUND`, `forbidden`
@@ -47,6 +47,6 @@ GitHub's REST API ignores `draft` on `PATCH …/pulls/{n}`; only the GraphQL
    failure, since GitHub ignores it) and `POST /graphql` with the two mutations (node of the pull request, write right
    of pull requests checked like a REST write; a closed pull request is `UNPROCESSABLE`; any other query is a failure).
 8. **Guest 0.9.0.**
-The guest checks operation types against its bundled contracts, so the new type needs a new golden
+   The guest checks operation types against its bundled contracts, so the new type needs a new golden
    (as KOR-74 for `mail.find`; 0.8.0 is HOT-33's); an older guest refuses it locally as `unknown_type`.
    The harness text (`images/harness/RULES.md`) names the type with an example.

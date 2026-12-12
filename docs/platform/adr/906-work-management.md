@@ -812,9 +812,9 @@ What it settled:
   - an argument of a function: a duration, a task, a code of the function's list, or a person (below);
   - `tz`: `UTC` or a region's zone the zone database lists (below);
   - a cursor: its shape, and that the hub's own writing of its values is the text it was given.
-  A test with a fixed seed builds queries from the grammar with values from these edges and runs each one the
-  client accepts through the hub's statement on PostgreSQL and through the client's evaluation, and compares the
-  rows both select.
+    A test with a fixed seed builds queries from the grammar with values from these edges and runs each one the
+    client accepts through the hub's statement on PostgreSQL and through the client's evaluation, and compares the
+    rows both select.
 - **The arguments of a function** are of four kinds (`ARGUMENT_KINDS` of `agent_hub.tasks.query`): a duration,
   a task (its ID or the number of its handle), a code of the function's closed list, and a person - a user ID, or
   a function that answers a person and is given no arguments (`currentUser()`), which the hub resolves for the
@@ -1218,8 +1218,8 @@ What it settled:
     case for `~`), so a composed and a decomposed writing match (`contracts/vectors/query/texts.json`); and the hub
     compares no text: it holds no sealed text, and its tree carries IDs, codes of closed lists, numbers and times.
     No vector can fix this limit.
-  `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
-  other scripts, marks that compose and marks that do not, an identifier of marks only.
+    `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
+    other scripts, marks that compose and marks that do not, an identifier of marks only.
 - **The grammar as built**, production by production (the parser, and the resolver where the meaning sits
   there).
   A deviation is recorded here with its reason; everything else is implemented as written, and a
@@ -1959,7 +1959,7 @@ one records the exception and its reason in its amendment of this ADR.
    (`wg_access` of `src/agent_hub/log/state.py:222`, [ADR-058](058-admins-read-every-workgroup.md)) –, and a task left
    in an archived status or in a sprint that is closed would stand in no workflow and appear in no backlog.
 2. **Nothing reveals a task to a person who cannot read it.**
-No list, count, figure, refusal or notification tells of
+   No list, count, figure, refusal or notification tells of
    such a task, and a request that names one is answered like one that names none; the answer and the pages of an act
    under the container rule show the acting person no count and no ID of such tasks.
    *Why:* reading is a right on the
@@ -1974,7 +1974,7 @@ No list, count, figure, refusal or notification tells of
    no bound.
    The count of a column against its WIP limit (section 3) falls under the same exception.
 3. **A tree lives in one workgroup, and a task's workgroup never changes.**
-A parent, its children and their epic
+   A parent, its children and their epic
    are tasks of one workgroup.
    *Why:* whoever reads or writes a task then reads or writes its whole tree, so
    invariants 1 and 2 hold for every figure and act of a hierarchy without an exception.
@@ -1982,15 +1982,15 @@ A parent, its children and their epic
    of a task is written when the task is inserted (`create_task` of `src/agent_hub/tasks/service.py`, `create` of
    `src/agent_hub/tasks/requests.py`) and by no later statement of `src/agent_hub`; no route moves a task (D-906-8).
 4. **A rule names no task.**
-Its conditions, its actions and the record of its runs hold no ID of a task but the
+   Its conditions, its actions and the record of its runs hold no ID of a task but the
    task of the run.
    *Why:* every member reads the rules (invariant 2; D-906-9).
 5. **Every change of a stored value is kept and audited.**
-An overwritten value stays readable in the history, the
+   An overwritten value stays readable in the history, the
    change is an audit row of the task or object it changes, and whatever people can remove is archived, ended or
    voided ([E-66](../KONZEPT.md#e-66)).
 6. **A previous release's writes stay valid.**
-During a rollout and after a rollback the code of the previous hub
+   During a rollout and after a rollback the code of the previous hub
    release writes into the new schema.
    The hub repairs what such a write leaves invalid and never refuses what it
    wrote itself.
@@ -2002,7 +2002,7 @@ During a rollout and after a rollback the code of the previous hub
 8. **No endpoint answers without a bound, and every list has a stated order** (03-api.md §1,
    [ADR-086](086-volume-resilience.md)); every configuration object has a maximum, also for what is archived.
 9. **Every sealed body fits the event size limit** of the hub (03-api.md §12).
-A package that seals a list bounds
+   A package that seals a list bounds
    the list so that its largest form fits.
 10. **The switch gates what people and agents can reach – routes, fields, event kinds, jobs and the user interface –
     while the integrity that keeps stored data valid stays on** in every environment.
@@ -2018,11 +2018,11 @@ A package that seals a list bounds
 13. **Every new page is a calm page from the building blocks, with its one place**
     ([E-70](../KONZEPT.md#e-70), [E-61](../KONZEPT.md#e-61)); no entry is added to the allow-list of the calm guard.
 14. **A package changes only the specification text of what it builds.**
-It writes the sections of its own
+    It writes the sections of its own
     function, and a statement of an existing ADR or specification that its function changes is changed by that
     package, in the same pull request (`REVIEW.md`, "A changed rule, an old text").
 15. **One rule for days.**
-A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
+    A figure or state shown to a reader that depends on a day – overdue, the day buckets of a
     report – is computed by the hub for the time zone the reader's request names - `UTC` or a region's zone of the IANA zone database (section 6) -, and for UTC when
     the request names none.
     Everything the hub does without a reader – the trigger and the notification of a due
@@ -2033,7 +2033,7 @@ A figure or state shown to a reader that depends on a day – overdue, the day b
     hub (section 6; D-906-11, case 1).
     *Why:* a day is a figure like any other (invariant 7), and a job has no reader whose day it could take.
 16. **A reader who cannot open the organization's sealed events sees no name sealed for the organization.**
-Today that
+    Today that
     is a support person, who reads the workgroup scope only and never holds the organization key
     ([ADR-096](096-support-release.md) §2, ADR-636 point 3).
     Nothing is released to such a reader for work management:

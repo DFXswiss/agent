@@ -27,7 +27,7 @@ Small decisions of the hook package (05-runner.md sections 5.2–5.5, 4.6 nos. 2
    Example: `chain/../../../x` is inside
    physically but outside lexically and is denied.
 4. **Resolver.**
-`policy.resolve` follows symlinks per component like `os.path.realpath` (at most 40 links, the
+   `policy.resolve` follows symlinks per component like `os.path.realpath` (at most 40 links, the
    kernel's limit).
    A component that does not exist ends the physical walk; the rest is appended as text (deepest
    existing parent, 05 section 4.6 no. 2); a later `..` resumes the physical walk.
@@ -38,13 +38,13 @@ Small decisions of the hook package (05-runner.md sections 5.2–5.5, 4.6 nos. 2
    `os.path.realpath` itself is not used because its non-strict mode
    ignores such errors and would treat an unreadable symlink as a plain directory.
 5. **Hard links (ATK-35).**
-An existing non-directory with `st_nlink > 1` (checked on both resolved candidates) is
+   An existing non-directory with `st_nlink > 1` (checked on both resolved candidates) is
    treated as outside (rules 5/6): its other
    names cannot be found, and the session cannot create hard links itself (no exec; `fs.protected_hardlinks`).
    This
    also denies a file hard-linked twice inside the workspace (deterministic, rare).
 6. **Strict vs. inclusive.**
-Write/Edit need a path strictly below the workspace (the workspace directory itself is
+   Write/Edit need a path strictly below the workspace (the workspace directory itself is
    not a file target); Read/Glob/Grep may name the workspace itself.
    The own harness file is allowed for reads only
    if every candidate equals it (a symlink in the workspace to the harness is denied – the harness is passed to
@@ -55,7 +55,7 @@ Write/Edit need a path strictly below the workspace (the workspace directory its
    Reads of these names inside the workspace stay allowed
    (rule 6 has no protection list).
 8. **Values.**
-A path value that is not a non-empty string, contains NUL, starts with `~` or has surrounding
+   A path value that is not a non-empty string, contains NUL, starts with `~` or has surrounding
    whitespace (JavaScript `trim()` set including U+FEFF, or Python `strip()`) is unresolvable: Claude Code trims
    paths before use and may expand `~` to the session home, so ` /etc/passwd` or `CLAUDE.md ` must never be read as
    a relative or unprotected name (review H1).
@@ -65,7 +65,7 @@ A path value that is not a non-empty string, contains NUL, starts with `~` or ha
    present each is checked.
    Missing keys default to the workspace.
 9. **Patterns (rule 3).**
-Besides a leading `/` or `~`, a `..` segment and NUL, brace alternatives that start with
+   Besides a leading `/` or `~`, a `..` segment and NUL, brace alternatives that start with
    `/` or `~` (`{/etc,x}`) or are `..` (`{a,..}`) and backslash-escaped variants (`\.\./`, `\/etc`) are denied.
    This
    may deny a few harmless patterns such as `a{,/b}`; the rule stays deterministic.
@@ -124,7 +124,7 @@ Besides a leading `/` or `~`, a `..` segment and NUL, brace alternatives that st
     Hook bodies with lone surrogates are unreadable and fail closed (review H2);
     the hash itself uses `surrogatepass` so a registration never crashes.
 18. `prompt_refused` needs a `prompt_id` (schema), but a refused text has none: a fresh UUIDv7 is used.
-Acceptance
+    Acceptance
     sets the guest session state to `working` and journals only `prompt_accepted` (RUN-04 maps it to the `working`
     transition; a separate `session.state working` record would duplicate the transition).
 
@@ -145,7 +145,7 @@ Acceptance
     journaled as `guest.error hook_handler_failed` when the journal is reachable; the runner derives
     `agent_runner_session_hook_errors_total` from these records.
 21. **Fault switch.**
-`AGENT_GUEST_FAULT_HOOKS=500` is effective only when the golden's install record
+    `AGENT_GUEST_FAULT_HOOKS=500` is effective only when the golden's install record
     `/var/lib/agent-golden/install.json` (written by `images/provision/install.sh`) has `"test_mode": true`; a
     production golden (`false`, missing, unreadable) ignores it (tests prove it).
     In fault mode every authenticated

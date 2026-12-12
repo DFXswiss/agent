@@ -18,7 +18,7 @@ merged coverage gate (06-web.md §2.1–§2.5, §10.1–§10.4, §13; 07-testing
    Added: React hooks rules for
    `src/` and `tests/`, a rule against `import.meta.env.MODE` and a rule keeping `src/core` free of React and `ui/`.
 4. **Coverage.**
-`npm run test:coverage` collects with `@vitest/coverage-v8` through the `vitest-monocart-coverage`
+   `npm run test:coverage` collects with `@vitest/coverage-v8` through the `vitest-monocart-coverage`
    provider: Vitest's own thresholds enforce 100 % (lines, branches, functions, statements) for `src/core/**` and,
    since #789, for `src/ui/**` with unit tests alone, and the raw V8 data of all of `src/` is kept.
    `npm run test:e2e` (Playwright) adds browser V8 data; its global
@@ -27,11 +27,11 @@ merged coverage gate (06-web.md §2.1–§2.5, §10.1–§10.4, §13; 07-testing
    coverage data at all.
    Order of the gate: `test:coverage` before `test:e2e` (Makefile, workflow).
 5. **Coverage data location:** `web/node_modules/.coverage/` instead of `web/coverage/`.
-The raw V8 files hold
+   The raw V8 files hold
    absolute paths; the repository hygiene scan (`tests/platform/test_hygiene.py`, owned by FND-00) skips
    `node_modules` but not `coverage`, so this keeps the scan green without editing a foreign file.
 6. **E2E build unminified.**
-The Playwright suite builds the app with `minify: false` (otherwise identical to
+   The Playwright suite builds the app with `minify: false` (otherwise identical to
    `npm run build`: same plugins, SRI, CSP, hidden source maps).
    Mapping V8 ranges of minified code back to the
    sources yields branch ranges that do not line up with the Vitest ranges and break the merge (measured: 25 %
@@ -44,7 +44,7 @@ The Playwright suite builds the app with `minify: false` (otherwise identical to
    The coverage
    fixture attaches them from disk.
 8. **Window globals.**
-React Router 6 assigns `window.__reactRouterVersion`; the build plugin `web/build/globals.ts`
+   React Router 6 assigns `window.__reactRouterVersion`; the build plugin `web/build/globals.ts`
    removes exactly that statement.
    `build:check` scans the delivered JavaScript for global assignments and
    `__TEST__`; a Playwright spec compares the own properties of `window` against a page without the bundle.
@@ -65,7 +65,7 @@ React Router 6 assigns `window.__reactRouterVersion`; the build plugin `web/buil
     `make platform-web`
     runs it; `platform-web.yml` now runs the full gate (no skip any more).
 12. **Platform root key.**
-The build compiles `VITE_PLATFORM_ROOT_KEY` from the environment (no `.env` file: the
+    The build compiles `VITE_PLATFORM_ROOT_KEY` from the environment (no `.env` file: the
     root `.gitignore` ignores `.env`, and Vite's env-file loading is off).
     Without it, the TEST key
     `TEST_ROOT_KEY` of `web/build/manifest.ts` is compiled in: the Ed25519 public key of the public seed
@@ -85,7 +85,7 @@ The build compiles `VITE_PLATFORM_ROOT_KEY` from the environment (no `.env` file
 14. **Rendering errors** of a screen show the generic error page with the client-side code `ui_error` (not a hub code,
     so the catalog's generic text with the code is shown, as 06 §2.5 prescribes for unknown codes).
 15. **Error catalog source.**
-`contracts/enums/` holds codes only, so `web/scripts/gen-errors.mjs` combines the code
+    `contracts/enums/` holds codes only, so `web/scripts/gen-errors.mjs` combines the code
     lists (`error-codes`, `operation-error-codes`, `session-failure-reasons`, the scheduling reasons of `task-states`;
     105 codes) with the texts in `web/scripts/error-texts.json`.
     It fails on a code without `{title, body, action}` in
@@ -110,7 +110,7 @@ The build compiles `VITE_PLATFORM_ROOT_KEY` from the environment (no `.env` file
     Each glob is proven by a test that checks the literal pattern, the real (mostly empty) result and the collector
     with fixture modules under `web/tests/fixtures/registry/` discovered by the same glob shape.
 18. **Hub test server.**
-HUB-02 was merged while this package was open, so the Playwright suite runs against the
+    HUB-02 was merged while this package was open, so the Playwright suite runs against the
     real hub: `scripts/hub_test_server.py` creates a throwaway database with fresh owner/writer roles on
     `AGENT_HUB_TEST_POSTGRES` (pattern of `tests/platform/hub/conftest.py`), migrates it, runs `python -m agent_hub
     serve` on `WP_PORT_BASE+2` (else `WEB_E2E_PORT`, else 8790) with `AGENT_HUB_PUBLIC_URL=http://localhost:<port>`
@@ -124,7 +124,7 @@ HUB-02 was merged while this package was open, so the Playwright suite runs agai
     server with the same headers (`web/e2e/fixtures/server.ts`) remains only for the probe page (port + 1), which
     the hub does not serve.
 19. **CSP style-injection proof.**
-The probe page `web/e2e/probe/` (built separately, served under `/probe/`) mounts
+    The probe page `web/e2e/probe/` (built separately, served under `/probe/`) mounts
     a read-only xterm terminal with the WebGL and with the canvas renderer and a uPlot chart under the hub CSP.
     A
     MutationObserver installed before any script records `<style>` insertions.
@@ -147,14 +147,14 @@ The probe page `web/e2e/probe/` (built separately, served under `/probe/`) mount
     `Object.defineProperty(window, …)` (`x` = `window`/`globalThis`/`self`).
     SRI also covers `rel="preload"`.
 23. **Review decisions.**
-Kept: source maps stay in the served output (hidden, open-source content, part of the build
+    Kept: source maps stay in the served output (hidden, open-source content, part of the build
     hash, needed to map coverage; decision 7).
     Kept: the merged gate reads the Vitest raw data of the preceding
     `test:coverage` run (Makefile and workflow run both in order; a failed Vitest run deletes the raw data, so the
     gate then stops with "missing").
     The gate compares exact covered/total ratios, not rounded percentages.
 24. **Fix in a HUB-02 test.**
-`tests/platform/hub/core/test_static_headers.py::test_without_a_build_the_page_is_unavailable`
+    `tests/platform/hub/core/test_static_headers.py::test_without_a_build_the_page_is_unavailable`
     used the package static directory and failed as soon as a web build existed there (every `make platform-ci` after
     the first web build).
     It now starts its hub on an empty temporary static directory; the assertions are unchanged.

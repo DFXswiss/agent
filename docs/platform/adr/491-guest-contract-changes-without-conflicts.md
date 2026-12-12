@@ -57,7 +57,7 @@ that it produces no conflicts."
    A change file on `develop` is never changed or
    removed.
 2. **The version is derived.**
-`agent_guest.contract_version` reads `contract_changes/base.json` (`0.32.0`, the last
+   `agent_guest.contract_version` reads `contract_changes/base.json` (`0.32.0`, the last
    version of the former rule) and raises its minor by the number of change files: `__version__` is no tracked line any
    more.
    Each change on `develop` adds a file, so every set of contracts on `develop` has its own version and the
@@ -65,7 +65,7 @@ that it produces no conflicts."
    The golden build derives the same version from the tree
    (`golden.load_source`); a tree of the former rule keeps its `__version__` line and has no named changes.
 3. **The check compares with the base, and with develop as it will be.**
-`scripts/guest_version.py` (and
+   `scripts/guest_version.py` (and
    `test_this_tree_keeps_hot_23` in the test suite) compares the tree with its merge base with `origin/develop` and
    fails with one line per finding when the guest's contracts changed and no change file was added, when the added
    files do not list exactly the changed parts, when a change file of the base was changed or removed, when the version
@@ -90,7 +90,7 @@ that it produces no conflicts."
    Without the base it exits 2 and names what is missing, like
    `test_legacy_untouched.py`: no state passes without the comparison.
 4. **Gates name the change.**
-The version gates of the former rule, all up to 0.32.0, stay and are closed
+   The version gates of the former rule, all up to 0.32.0, stay and are closed
    (`guest_features.VERSION_GATES`).
    A gate of a later change is `guest_features.Change("<NAME>")`: a pull request does
    not pick a version for its gate, so the rule cannot collide between parallel pull requests, and the gate stays right
@@ -102,7 +102,7 @@ The version gates of the former rule, all up to 0.32.0, stay and are closed
    Every comparison of a guest
    version goes through `knows`, also `profiles.session_request.knows_profiles`.
 5. **The golden record holds its changes.**
-`runner.golden.guest_changes` (runner migration
+   `runner.golden.guest_changes` (runner migration
    `0058_golden_guest_changes`) holds the names of the changes of the golden's guest, written by the build and by the
    adoption of a shared cache.
    `current_guest` answers a `Change` from it and a version gate from `guest_version` as

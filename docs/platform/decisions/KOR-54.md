@@ -16,7 +16,7 @@ Concept references: [§5 point 5](../KONZEPT.md#k-5-b5), [§13 point 1](../KONZE
    what" view.
    The formats stay in 04-crypto; the key model repeats none of them.
 2. **Rules with IDs and evidence, checked by a test.**
-Each rule `KM-NN` names shared vectors (by file and name), test
+   Each rule `KM-NN` names shared vectors (by file and name), test
    files (for rules only one component enforces) or a gap with its package.
    `tests/platform/test_key_model.py` fails
    when evidence disappears, when a gap package has no requirement section, or when the concordance misses an anchor
@@ -24,7 +24,7 @@ Each rule `KM-NN` names shared vectors (by file and name), test
    This is the check of E-19 for the
    model: a later change of a rule must bring its evidence.
 3. **New vectors only through the existing generator.**
-The three rules without shared vectors (KM-06 only log
+   The three rules without shared vectors (KM-06 only log
    principals receive wraps, KM-10 the org key needs a workgroup, KM-15 no credential key without consent) got
    negative vectors in `agent_hub.log.vectors` (`log-wraps.json`, `log.json`).
    Negative vectors are run generically by
@@ -32,12 +32,12 @@ The three rules without shared vectors (KM-06 only log
    All three pass against the current code; the comparison found no
    defect in the verifiers.
 4. **The agent vector is a guard, not a statement about the future.**
-`principal_outside_log_is_no_recipient` uses an
+   `principal_outside_log_is_no_recipient` uses an
    agent key as recipient: today an agent holds the user's identity and is never a wrap recipient (ADR-056).
    KOR-57
    makes the agent a sub-principal and must change this vector consciously (key model §11, KOR-57 point 3).
 5. **Pending designs are named, not described as built.**
-Community key (KOR-26), context checkpoints (KOR-33) and
+   Community key (KOR-26), context checkpoints (KOR-33) and
    organization-wide device assignment (KOR-41) are on branches, not on `develop`.
    The model names them "carried
    (pending …)" and lists what each must add when it lands; it does not treat them as built.
@@ -52,7 +52,7 @@ Community key (KOR-26), context checkpoints (KOR-33) and
    holds by assignment; content read from another workgroup lands in the session's own workgroup scope (VM, context
    checkpoints), which KOR-45 must limit or state.
 9. **PRF check without a new account.**
-The procedure for people ([prf-devices.md](../manual-checks/prf-devices.md))
+   The procedure for people ([prf-devices.md](../manual-checks/prf-devices.md))
    uses "Add passkey" on an existing account: the product already refuses a passkey without PRF and labels every
    passkey ("Signs you in and opens your data"), so no new self-report is needed and nothing new reaches the hub.
    The

@@ -25,7 +25,7 @@ The runner logs only the outcome of the revocation.
    The double does not mask credential shapes in general: a leak by a session must stay visible to the
    artefact scan.
 2. **E2E-20 test 1 follows KOR-40 and ADR-066.**
-A device-flow token is revocable, so after disconnecting the page
+   A device-flow token is revocable, so after disconnecting the page
    shows the "revoked" note and not the link to GitHub's settings.
    A later operation of a session is held for a new
    connection: the waiting card appears and GitHub gets no call.
@@ -33,7 +33,7 @@ A device-flow token is revocable, so after disconnecting the page
    Its rejection
    after the 15-minute hold is covered by the runner tests.
 3. **E2E-20 test 4 waits for three holds.**
-Each held request is answered `pending` after 20 s (ADR-066), so the
+   Each held request is answered `pending` after 20 s (ADR-066), so the
    session's answer comes after about 62 s. That is more than the one minute `expectAnswerInChat` allows.
    The test now
    waits up to 180 s. The product behaviour is correct.

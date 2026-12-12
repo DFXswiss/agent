@@ -53,7 +53,7 @@ default and the operator's account are never chosen there and never a fallback:
 - the hub refuses a company record as task choice, workgroup or organization default and enablement in a private
   organization (`403 identity_forbidden`) and denies the registration of an operation that names a company record for
   a task of a private organization (H2a, `rights_denied`), so an older runner cannot act with one there either.
-An organization whose verified log the runner has not loaded counts as private (fail closed).
+  An organization whose verified log the runner has not loaded counts as private (fail closed).
 
 > **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)
 > point 1B):** the own connection that acts is the task owner's, and only while the owner released it to the
@@ -134,8 +134,8 @@ When the author or the committer of `github.commit` is a company record:
   Further co-authors of the task follow as in ADR-078;
 - the pull request of the task is opened by the same company account: every `github.*` type acts with the resolved
   identity, so push, pull request and comments are the company account's as well.
-The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
-turn's prompt, the co-author is that person.
+  The rule "exactly one person per instruction" (ADR-070) is unchanged: the acting user is the verified author of the
+  turn's prompt, the co-author is that person.
 
 > **Amended by [ADR-636](636-the-agent-acts-as-the-agent-of-its-task.md) (2026-12-05, [E-72](../KONZEPT.md#e-72)):**
 > the acting user decides no account any more; it is named as the first co-author and in the audit only.

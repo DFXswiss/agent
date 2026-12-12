@@ -27,10 +27,10 @@ Options:
    a test need; the gateway would send credentials in clear over the VM link; the guest cannot tell a test VM from a
    production VM without extra state.
 2. TLS from the guest to the host (test CA in the image, certificate for the host gateway).
-Needs a test-only image
+   Needs a test-only image
    variant or a CA in every image, and a TLS front for every double; the port problem of option 1 remains.
 3. Double inside every VM (PRB-01 style).
-Scenario switching and state reads through `limactl shell` into every VM;
+   Scenario switching and state reads through `limactl shell` into every VM;
    VMs created during a test would need the double before their first session.
 4. **Reverse SSH tunnel per VM on loopback**: the guest sees the double at exactly the loopback address the runner was
    configured with.

@@ -16,17 +16,17 @@ the interpretation [A19](../KONZEPT.md#a-19), this note and an internal inventor
    the documentation package changes the rule's text before it lands, the rebase conflicts on the "Umsetzung" line
    and is resolved by keeping its text and this package's ADR link.
 2. **A mode belongs to a task.**
-E-32 says "per session or task"; every session belongs to exactly one task
+   E-32 says "per session or task"; every session belongs to exactly one task
    ([Idee 43](../KONZEPT.md#k-idee-43)), so choosing at the start of a session chooses for its task, and all
    sessions of the task, subagents included, work under it.
 3. **Basic functions are not modes (A19).**
-Ledger, knock, dashboard, session store and legacy hub only store, show
+   Ledger, knock, dashboard, session store and legacy hub only store, show
    or wake up; their platform counterparts exist without choice.
    The spine, checklists and done gates are not
    rebuilt.
    This is an interpretation until the owner decides otherwise, therefore in part C, not only here.
 4. **The sentence is checked by a quote, in the runner; sessions have no other way.**
-The hub cannot read prompts;
+   The hub cannot read prompts;
    the runner sees its sessions' plaintext anyway.
    A verbatim quote of the verified prompt of the current turn is
    the smallest formal proof that a person asked ([§10 Punkt 7](../KONZEPT.md#k-10-b7), [E-25](../KONZEPT.md#e-25)).
@@ -35,10 +35,10 @@ The hub cannot read prompts;
 5. **Dependent modes are never switched on implicitly**; the missing choice is initiated (offer in web and tool,
    `human.question` on the sentence path).
 6. **Drivers read external state; no webhooks to the hub; no repository code on the device.**
-Repository code runs
+   Repository code runs
    in test VMs, credentials stay with the driver.
 7. **A38 joins through the existing comment formats.**
-The guard stays a GitHub workflow; the guard and the A38
+   The guard stays a GitHub workflow; the guard and the A38
    author commands stay as a separate package for authors outside the platform.
    In the mode the merge stays human,
    unless a person also switched on auto-merge (ADR-695): then the platform merges into an allowed base.

@@ -482,7 +482,7 @@ The release pull requests stay `agent CI`'s and the release workflows' (opening 
    (No approving review of the App is tested: the
    agent submits none.)
 2. **App.**
-Raise the existing App `dfx-agent-ci` to the permissions and events of section 10 and accept them for its
+   Raise the existing App `dfx-agent-ci` to the permissions and events of section 10 and accept them for its
    installation (all repositories of DFXswiss); generate a new private key in its settings and store it on the
    platform: `agent-platform github connect --org <DFX> --app-id <id of dfx-agent-ci> --private-key <file>`, then
    `github enable` and `github default set` for the workgroups (ADR-681 section 6).
@@ -496,7 +496,7 @@ Raise the existing App `dfx-agent-ci` to the permissions and events of section 1
    permission Variables read (repository and organization, section 10; needed for the gate's own A38 assessment of
    section 7) and the active webhook of section 10 (ADR-798 A1.7; until then no GitHub event reaches the gate).
 3. **DEV.**
-The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
+   The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; the gate then judges in
    DEV only; its check runs appear on the pull requests of DFXswiss but nothing requires them yet.
    Compare its
    verdicts with the guard's Ready for a week.
@@ -506,7 +506,7 @@ The operator sets `AGENT_RUNNER_APPROVAL_GATE=on` on the DEV central executor; t
    workflow token read-only).
    The review counts stay.
 5. **STG, production.**
-`environments.stg`, then `environments.prd` true, each in its own pull request, and
+   `environments.stg`, then `environments.prd` true, each in its own pull request, and
    `APPROVAL_GATE=on` on that environment's central executor (the gate of DEV then goes off: one executor judges).
 6. **Switch-over, per repository** (section 7 phase 2): `a38.inline` names it and `release_held_runs.enabled` turns on
    in one pull request here; `workflow_approval.enabled` false in that repository's `pr-guard.json`.

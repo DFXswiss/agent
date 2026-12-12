@@ -96,7 +96,7 @@
 18. **"Cannot decrypt"** (E2E-31, `openScopeEvents`): an event whose epoch key a principal does not hold is tried with
     every key of the scope it holds and counts as locked only if none opens it.
 19. **R-11.3 on E2E-18**: `traceability.json` (ACC-owned) maps R-11.3 to E2E-22 and E2E-18; the tag follows it.
-E2E-18
+    E2E-18
     proves the hub's permission checks of browser requests and events; the operation checks H2–H4 of 03-api.md section
     8.3 are proven by E2E-22 (M2b, operations).
 20. **Shared steps** `fixtures/identity.ts` is a new file of this package (the steps of the identity scenarios);

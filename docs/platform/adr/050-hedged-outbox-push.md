@@ -28,7 +28,7 @@ Status: Accepted (2026-11-23)
    The first request holds its connection, so the copy goes over
    another one of the hub client's pool (an idle one or a new one) and does not queue behind the hanging one.
 2. **The first answer counts.**
-The first verified answer of the two is applied as before and the other request is
+   The first verified answer of the two is applied as before and the other request is
    cancelled (its connection is closed).
    When one of them fails (transport error or refusal, e.g. `429`), the answer
    of the other is awaited; when both fail, the error of the first request is handled as before (backoff,
@@ -49,7 +49,7 @@ The first verified answer of the two is applied as before and the other request 
    `item_rejected` log line is missing for them; the hub's own audit of the rejection is unaffected and is not
    written a second time.
 3. **The other request ends before the next push.**
-The runner cancels the request that did not count and waits
+   The runner cancels the request that did not count and waits
    until it has ended before the push returns (`agent_runner.sync.push`: `_post` cancels and collects both requests
    and the timer).
    Only then is the answer applied and the next push, for example with the resealed event, started.
@@ -63,7 +63,7 @@ The runner cancels the request that did not count and waits
    on timing, not on a guarantee: a realignment concerns only items the runner pruned, at least an hour after their
    acknowledgement, so a request from before the restore would have to arrive more than an hour late.
 4. **Adaptive wait.**
-`hedge_after` is three times the median time to an answer of the last 16 answered pushes, at
+   `hedge_after` is three times the median time to an answer of the last 16 answered pushes, at
    least 150 ms (`agent_runner.sync.push`: `HEDGE_FACTOR`, `HEDGE_WINDOW`, `HEDGE_MIN_S`).
    On a quiet link (median
    about 20 ms) a hanging push is copied after 150 ms; a hub that is slow for every push (PERF-05: about 110 ms per
@@ -71,7 +71,7 @@ The runner cancels the request that did not count and waits
    The time of a push whose
    copy answered counts from the first request.
 5. **Bounded copies.**
-At most one copy within 2 s (`HEDGE_SPACING_S`) and none for a batch above 256 KiB
+   At most one copy within 2 s (`HEDGE_SPACING_S`) and none for a batch above 256 KiB
    (`HEDGE_MAX_BYTES`, its upload alone may outlast the wait).
    A hedged push lasts at least 150 ms, longer than the
    100 ms interval, so within any 2 s the starts plus the copy stay below the 20 tokens the hub's pacer refills
