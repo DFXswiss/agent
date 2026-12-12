@@ -328,6 +328,10 @@ def test_the_hub_s_low_alarm_is_raised_once_per_window() -> None:
     seen(gate(ctx).budget("core"), reset=7200.0)
     asyncio.run(budgets.report(ctx))
     assert hub.audits[-1]["detail"] == {"alert": "github_budget_low", "value": 0}
+    hub.answer = answer(remaining=1, limit=1, low=True, reset=10800)  # the value is the hub's share, in percent
+    seen(gate(ctx).budget("core"), reset=10800.0)
+    asyncio.run(budgets.report(ctx))
+    assert hub.audits[-1]["detail"] == {"alert": "github_budget_low", "value": 100}
 
 
 def test_an_alarm_the_store_cannot_take_is_logged() -> None:
