@@ -290,6 +290,38 @@ children numbered by `created_at`, `id`); the partial index `task_open_owner` (`
 | `attachment_object` | `id` uuid PK (UUIDv7 chosen by the uploading browser), `org_id`, `wg_id` (no foreign key: `wg` is a projection of the log), `author_id` (the uploading user), `state` CHECK in (`uploading`,`complete`), `chunks`, `size` (sealed bytes stored so far), `digest` NULL, `created_at`, `updated_at` (last chunk), `completed_at` NULL; indexes on `org_id` and on `updated_at` of uploads | `complete` ⇔ `completed_at` and `digest` set. Only complete objects are read. Migration `0045_attachments`; uploads without a chunk for 6 h are moved into `attachment_object_removed` / `attachment_chunk_removed` by the job `attachments.expire` (E-66, §2.10); the quota `AGENT_HUB_ATTACHMENT_ORG_BYTES` sums every object of the org. File name, media type and the prompt that names the object are never stored here (they are inside the prompt's ciphertext) |
 | `attachment_chunk` | (`object_id` → `attachment_object` on delete cascade, `chunk_index`) PK, `ct` bytea (sealed chunk, `04-crypto.md` §4.14), `sha256` bytea | ciphertext only; inside the transactional backup |
 
+#### 2.4.6 Workflows, statuses and resolutions (WM-02, ADR-906 §1)
+
+Migration `20261211180655_workflows`. IDs, codes, positions and times only; every name is a sealed event of the
+organization (`workflow.profile`, `resolution.profile`). An organization, user or topic ID has no foreign key (an
+organization and a user as on `task`; a topic is the `ref` of an event). Nothing is deleted: the writer role has
+`SELECT`, `INSERT`, `UPDATE` on the five tables, and every overwritten value is kept (§2.10).
+
+| Table | Columns | Notes |
+|---|---|---|
+| `workflow` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `version` integer NOT NULL DEFAULT 1 CHECK ≥ 1, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL, `archived_by` uuid NULL; CHECK `workflow_archived` (both archive columns set or both NULL); index `workflow_org` (`org_id`, `id` DESC) | a workflow of an organization; `version` rises with every change and is the `expected_version` of the next write; at most 50 live and 200 stored per organization |
+| `workflow_status` | `id` uuid PK, `workflow_id` uuid NOT NULL FK `workflow`, `org_id` uuid NOT NULL, `category` text NOT NULL CHECK in (`todo`,`inProgress`,`completed`), `position` integer NOT NULL CHECK ≥ 0, `category_default` boolean NOT NULL DEFAULT false, `archived_at` timestamptz NULL, `archived_by` uuid NULL (who archived it), `move_to` uuid NULL FK `workflow_status` (the status that takes over its tasks; NULL: the default status of its category; both cleared when the archive is taken back); CHECK `workflow_status_default_live` (a default status is not archived); unique index `workflow_status_default` (`workflow_id`, `category`) WHERE `category_default`; index `workflow_status_workflow` (`workflow_id`, `position`, `id`) | a status of a workflow; `category` and `category_default` are set once; exactly one default status per category; at most 30 live and 100 stored per workflow |
+| `workflow_transition` | `id` uuid PK, `workflow_id` uuid NOT NULL FK `workflow`, `org_id` uuid NOT NULL, `from_status_id` uuid NULL FK `workflow_status` (NULL: from every status), `to_status_id` uuid NOT NULL FK `workflow_status`, `conditions` jsonb NOT NULL DEFAULT `'[]'` CHECK array (condition codes), `position` integer NOT NULL CHECK ≥ 0, `archived_at` timestamptz NULL; unique index `workflow_transition_pair` (`workflow_id`, COALESCE(`from_status_id`, the nil UUID), `to_status_id`) WHERE `archived_at` IS NULL; index `workflow_transition_workflow` (`workflow_id`, `position`, `id`) | a transition of a workflow; its two ends are set once; one live transition per pair; at most 200 live and 400 stored per workflow |
+| `resolution` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `position` integer NOT NULL CHECK ≥ 0, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `resolution_org` (`org_id`, `position`, `id`) | a resolution of an organization; the built-in resolution has no row; at most 20 live and 100 stored per organization |
+| `topic_workflow` | `topic_id` uuid PK, `org_id` uuid NOT NULL, `workflow_id` uuid NULL FK `workflow`, `mapping` jsonb NOT NULL DEFAULT `'{}'` CHECK object (the mapping of the last change: status of the former workflow → status of the new one or null, by which the job `workflows.moves` finishes the move), `updated_by` uuid NOT NULL, `updated_at` timestamptz NOT NULL; index `topic_workflow_use` (`org_id`, `workflow_id`, `topic_id` DESC) | the workflow a topic uses; a topic without a row, or with `workflow_id` NULL, uses the built-in default workflow, which has no rows |
+
+`task` gains three columns: `status_id` uuid NULL FK `workflow_status` - the own status of the task in the workflow
+of its topic, NULL the default status of the category `status`, its one stored form (index `task_status_id`
+(`status_id`) WHERE `status_id` IS NOT NULL) -, `resolution_id` uuid NULL FK `resolution` - NULL on a completed task
+is the built-in resolution, on any other task none - and `status_at` timestamptz NOT NULL, the time of the last
+status change. The migration fills `status_at` of the existing rows with the time of the task's newest audit row of a
+status change (`task.close`, or `task.fields` with a status), else `closed_at`, else `created_at`; no other value of
+an existing row changes, so every existing task is in the default status of its category.
+
+The trigger `task_workflow_status` (BEFORE INSERT OR UPDATE on `task`, function `hub.task_workflow_status()`) keeps
+the row valid for every writer - this release, the previous hub code and whatever the feature switch says (ADR-906
+§12, invariants 6 and 10) - and only repairs the row as it would be stored: on an insert and whenever the category,
+`status_id` or `topic_id` differs from the old row, a `status_id` that is not a live, non-default status of the
+task's category in the workflow of its topic becomes NULL; `resolution_id` becomes NULL when the task is not
+completed; `status_at` is `created_at` on an insert that names none, and on a change of the category or of
+`status_id` that the statement did not time itself the `state_at` of a statement that changes the state, else the
+time of the transaction.
+
 ### 2.5 Operations
 
 | Table | Columns | Notes |
@@ -488,6 +520,9 @@ transition clears), `session_access` (every replaced access order of a session, 
 `20261211124936_auto_merge`), `host_bridge` (w `enabled`, `switched_at`: the bridge's last poll, `seen_at` and the
 polling `agent_id`, is no change; since `20261212134333_host_bridge_history_polls`) and `host_release` (ADR-904 stage
 S4a, `20261212012623_host_bridge`),
+`workflow`, `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow` (ADR-906 §1: archived or
+overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
+w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
 `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 

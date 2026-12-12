@@ -1,0 +1,53 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-transitions.response.json",
+  "title": "GET /v1/tasks/{task}/transitions response",
+  "description": "The moves the task may take now (ADR-906 section 1): per status a live transition leads to from the task's status, or from every status, the transition the hub would take and the conditions that fail for the task as it is now. Under the built-in default workflow the two other categories, with null IDs. In the order of the transitions; at most 30, the live statuses of a workflow.",
+  "type": "object",
+  "properties": {
+    "task_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "workflow_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the workflow of the task's topic; null: the built-in default workflow"
+    },
+    "category": {
+      "$ref": "../common.json#/$defs/task_status"
+    },
+    "status_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "the effective status of the task: the ID of the default status where the row's status_id is null; null only under the built-in default workflow"
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/task_move"
+      },
+      "minItems": 0,
+      "maxItems": 30
+    }
+  },
+  "required": [
+    "task_id",
+    "workflow_id",
+    "category",
+    "status_id",
+    "transitions"
+  ],
+  "additionalProperties": false
+}

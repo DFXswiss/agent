@@ -653,6 +653,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2846,6 +2848,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "label.profile",
                         "view.profile",
                         "filter.profile",
+                        "workflow.profile",
+                        "resolution.profile",
                         "whiteboard.entry",
                         "whiteboard.edit",
                         "whiteboard.delete",
@@ -2945,6 +2949,18 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                 {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
                 {"type": "null"},
             ],
+            "status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "resolution_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_status_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "cause": [{"type": "string", "enum": ["status_archived", "workflow_change"]}],
         },
         "required": [],
     },
@@ -3459,4 +3475,49 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     },
     "read.monitors": {"properties": {}, "required": []},
     "read.task.monitor": {"properties": {}, "required": []},
+    "read.org.resolutions": {"properties": {}, "required": []},
+    "read.org.topic.work": {"properties": {}, "required": []},
+    "read.org.topics.work": {"properties": {}, "required": []},
+    "read.org.workflow": {"properties": {}, "required": []},
+    "read.org.workflows": {"properties": {}, "required": []},
+    "read.task.transitions": {"properties": {}, "required": []},
+    "resolution.archive": {"properties": {}, "required": []},
+    "resolution.put": {
+        "properties": {
+            "position": [{"type": "integer", "minimum": 0, "maximum": 9999}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["position", "created"],
+    },
+    "resolution.unarchive": {"properties": {}, "required": []},
+    "topic.workflow": {
+        "properties": {
+            "workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+            "from_workflow_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["workflow_id", "from_workflow_id"],
+    },
+    "workflow.archive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
+    "workflow.put": {
+        "properties": {
+            "version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}],
+            "statuses": [{"type": "integer", "minimum": 3, "maximum": 30}],
+            "transitions": [{"type": "integer", "minimum": 0, "maximum": 200}],
+            "created": [{"type": "boolean"}],
+        },
+        "required": ["version", "statuses", "transitions", "created"],
+    },
+    "workflow.unarchive": {
+        "properties": {"version": [{"type": "integer", "minimum": 1, "maximum": 2147483647}]},
+        "required": ["version"],
+    },
 }

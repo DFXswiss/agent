@@ -36,12 +36,12 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime
 from typing import Any
 from urllib.parse import urlencode
 
-from agent_platform import customfields, labels, querydays, queryplan, sessions, taskquery, tickets, work
+from agent_platform import customfields, labels, querydays, queryplan, sessions, taskquery, tickets, work, workflows
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid, new_kind_events, posted
@@ -78,6 +78,27 @@ def parsed(text: str) -> dict[str, Any]:
         raise query_error(error.code, position=error.position) from None
 
 
+class _OnDemand(Mapping[str, Mapping[str, str]]):
+    """Tables of names of which some are read only when a query names a value of them (`later`): the names of the
+    statuses and resolutions of work management (`agent_platform.workflows`) cost a request per live workflow, and a
+    query that names none of them asks nothing of them."""
+
+    def __init__(self, ready: Mapping[str, Mapping[str, str]], later: Mapping[str, Callable[[], Mapping[str, str]]]):
+        self._tables = dict(ready)
+        self._later = later
+
+    def __getitem__(self, key: str) -> Mapping[str, str]:
+        if key not in self._tables:
+            self._tables[key] = self._later[key]()
+        return self._tables[key]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter({**self._later, **self._tables})
+
+    def __len__(self) -> int:
+        return len({**self._later, **self._tables})
+
+
 def names_of(account: Account, org: str) -> queryplan.Names:
     """The names of the organization a query is resolved with, from its sealed profiles."""
     tables = {
@@ -86,7 +107,11 @@ def names_of(account: Account, org: str) -> queryplan.Names:
         "people": tickets.person_names(account, org),
         "labels": {label: str(found["name"]) for label, found in labels.labels(account, org).items()},
     }
-    return queryplan.Names(tables, customfields.definitions(account, org))
+    later = {
+        "statuses": lambda: workflows.status_names(account, org),
+        "resolutions": lambda: workflows.resolution_names(account, org),
+    }
+    return queryplan.Names(_OnDemand(tables, later), customfields.definitions(account, org))
 
 
 def planned(account: Account, org: str, text: str) -> queryplan.Plan:

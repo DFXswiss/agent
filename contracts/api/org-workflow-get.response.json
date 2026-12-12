@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-get.response.json",
+  "title": "GET /v1/orgs/{org}/workflows/{workflow} response",
+  "description": "The workflow with every stored status and transition in their order (position), archived ones with their archived_at.",
+  "type": "object",
+  "properties": {
+    "workflow": {
+      "$ref": "objects.json#/$defs/workflow"
+    }
+  },
+  "required": [
+    "workflow"
+  ],
+  "additionalProperties": false
+}
