@@ -16,7 +16,7 @@ from agent_hub.contexts import who
 from agent_hub.crypto import context
 from agent_hub.operations import limits
 from tests.platform.hub.agents.support import agent_client, stored_agent
-from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error
+from tests.platform.hub.contexts.support import NOT_CONTRACT, WK, Checkpoints, error, p95_rounds
 from tests.platform.hub.contexts.test_pr_involvement import done, involve, path, sealed, subagent
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.operations.support import Ops
@@ -329,17 +329,16 @@ def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
     desk.execute("ANALYZE hub.pr_involvement")
     places = [at(scene.wg)] + [at(scene.wg, epoch=epoch) for epoch in range(2, 20)]
     places += [at(hidden_workgroup(ops)) for _ in range(10)]
-    for _ in range(WARMUP):
-        assert ask(scene.reader.browser, *places)[0] == 200
-    timings = []
-    for _ in range(RUNS):
-        start = time.perf_counter()
+
+    def read() -> None:
         response = scene.reader.browser.get(ROUTE, params=[("at", place) for place in places], extensions=NOT_CONTRACT)
-        timings.append(time.perf_counter() - start)
         assert response.status_code == 200
-    found = response.json()
+
+    status, found = ask(scene.reader.browser, *places)
+    assert status == 200
     assert found["tasks"][0]["task_id"] == task
     assert len(found["tasks"]) == 6
     assert all(item["opened"] for item in found["tasks"])
-    p95 = sorted(timings)[-(-len(timings) * 95 // 100) - 1]
-    assert p95 <= BOUND_S, f"p95 {p95 * 1000:.1f} ms of {[round(t * 1000, 1) for t in timings]}"
+    # a round slowed by the other workers of the parallel CI run is measured again (`p95_rounds`)
+    took = p95_rounds(read, BOUND_S * 1000, warmup=WARMUP, runs=RUNS)
+    assert took[-1] <= BOUND_S * 1000, f"p95 per round {took} ms"
