@@ -474,8 +474,9 @@ transition clears), `session_access` (every replaced access order of a session, 
 `hosted_orchestrator_task`, `prompt_withdrawal`, `pr_link` (also its `linked_by`), `pr_link_watch` (w `state`,
 `conflict_key`, `conflict_since`, `told_key`, `told_at`, `told_session_id`), `pr_link_notice`, `pr_involvement`,
 `auto_merge_release`, `pr_link_auto_merge`, `auto_merge_state` (ADR-695: each overwritten by its next change,
-`20261211124936_auto_merge`), `host_bridge` (w `agent_id`, `enabled`, `switched_at`: the bridge's last poll is no
-change) and `host_release` (ADR-904 stage S4a, `20261212012623_host_bridge`),
+`20261211124936_auto_merge`), `host_bridge` (w `enabled`, `switched_at`: the bridge's last poll, `seen_at` and the
+polling `agent_id`, is no change; since `20261212134333_host_bridge_history_polls`) and `host_release` (ADR-904 stage
+S4a, `20261212012623_host_bridge`),
 `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 

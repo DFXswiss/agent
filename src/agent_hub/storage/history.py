@@ -333,9 +333,11 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
-        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row (its
-        # last poll `seen_at` is no change worth a row), a release overwrites enabled and set_at (hostbridge/service.py)
-        "host_bridge": (Kept(_user(), ("user_id",), watched=("agent_id", "enabled", "switched_at")),),
+        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row; a poll
+        # (`seen_at` and the polling agent `agent_id`) is no change worth a row - two agents of one owner polling in
+        # turn would write rows without end (Review 2 of #998 at 4652180, defect 2; the trigger since
+        # 20261212134333_host_bridge_history_polls); a release overwrites enabled and set_at (hostbridge/service.py)
+        "host_bridge": (Kept(_user(), ("user_id",), watched=("enabled", "switched_at")),),
         "host_release": (Kept(WG, ("user_id", "wg_id")),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
