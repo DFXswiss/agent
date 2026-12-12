@@ -19,6 +19,9 @@ Control routes (not journaled, not counted):
   "uid"}]}``.
 - ``GET /_double/messages?user=…&folder=…``: stored messages (headers, flags, size).
 - ``GET /_double/info``: the endpoints (also written to `info_path` at start); ``GET /_double/ca``: the CA in PEM.
+
+`store.imap_greeting` (in process only) makes the IMAP listeners refuse every new session: ``bye`` (an untagged ``BYE``
+instead of the greeting) or ``close`` (closed before any greeting); ``ok`` is the default.
 """
 
 from __future__ import annotations

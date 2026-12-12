@@ -222,9 +222,13 @@ _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 # an address of at most 254 characters (the contract's `maxLength`, RFC 5321); a subject without a character that ends
 # a line for Python's `str.splitlines` (C0 controls, DEL, NEL, LINE and PARAGRAPH SEPARATOR), which `EmailMessage`
 # refuses in a header; a subject and a body only of text UTF-8 can encode (no lone surrogate, which JSON can carry but a
-# mail cannot); the addresses, the mailbox, the id and the flags are ASCII by their patterns
+# mail cannot); the addresses, the mailbox, the id and the flags are ASCII by their patterns; an address's local part
+# is an RFC 5322 dot-atom (no leading, trailing or double dot, which a header refuses) and never holds `=?`, the start
+# of an RFC 2047 encoded word, which a header parser would decode into other addresses (Review 2 of #967)
 _MAIL_ADDRESS_RE = re.compile(
-    r"(?=.{3,254}\Z)[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}", re.DOTALL
+    r"(?=.{3,254}\Z)(?=[^@]{1,64}@)(?!.*=\?)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*"
+    r"@[A-Za-z0-9-]{1,63}(\.[A-Za-z0-9-]{1,63}){0,8}",
+    re.DOTALL,
 )
 _MAIL_SUBJECT_RE = re.compile(r"[^\x00-\x1f\x7f\x85\u2028\u2029\ud800-\udfff]{0,998}")
 _MAIL_BODY_RE = re.compile(r"[^\ud800-\udfff]{0,65536}", re.DOTALL)

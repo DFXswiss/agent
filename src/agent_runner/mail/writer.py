@@ -35,6 +35,7 @@ import ssl
 import time
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import formatdate, make_msgid
 from typing import Any
@@ -96,16 +97,23 @@ class Draft:
         return (*self.to, *self.cc, *self.bcc)
 
 
+def _addresses(found: Sequence[str]) -> list[Address]:
+    """Each address as an `Address` of its addr-spec: a header is built from these objects and never parsed from text,
+    so nothing in an address is decoded (an RFC 2047 encoded word) into a display name or another address; an
+    addr-spec a header does not accept raises `ValueError` (Review 2 of #967)."""
+    return [Address(addr_spec=address) for address in found]
+
+
 def compose(email: str, draft: Draft, now: float, *, bcc: bool) -> EmailMessage:
     """The mail of a draft (module docstring); `bcc` keeps the `Bcc` header (a stored copy)."""
     mail = EmailMessage()
-    mail["From"] = email
+    mail["From"] = _addresses([email])
     if draft.to:
-        mail["To"] = ", ".join(draft.to)
+        mail["To"] = _addresses(draft.to)
     if draft.cc:
-        mail["Cc"] = ", ".join(draft.cc)
+        mail["Cc"] = _addresses(draft.cc)
     if bcc and draft.bcc:
-        mail["Bcc"] = ", ".join(draft.bcc)
+        mail["Bcc"] = _addresses(draft.bcc)
     mail["Subject"] = draft.subject
     mail["Date"] = formatdate(now, usegmt=True)
     mail["Message-ID"] = make_msgid(domain=email.rpartition("@")[2])
@@ -151,7 +159,7 @@ def _session(server: Server, imap_factory: ImapFactory, work: Callable[[Any], An
         conn = imap_factory(server.host, server.port, ssl_context=ssl.create_default_context(), timeout=TIMEOUT_SECONDS)
     except ssl.SSLError:
         raise
-    except OSError:
+    except (OSError, imaplib.IMAP4.error):  # no connection, or a greeting that is `BYE` or never came (`abort`)
         raise NotSent() from None
     try:
         try:

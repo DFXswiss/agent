@@ -51,6 +51,24 @@ def test_imaplib_flow_over_imaps(mail: Mail) -> None:
     assert mail.double.state()["ok"] is True
 
 
+def test_a_double_that_refuses_the_session_in_its_greeting(mail: Mail, wire: Callable[..., Wire]) -> None:
+    """`store.imap_greeting` (ADR-904 stage S2a, Review 2 of #967): `bye` answers an untagged `BYE` instead of the
+    greeting and closes, `close` closes before any greeting; imaplib raises its `error` / `abort` for both."""
+    double = mail.double
+    double.store.imap_greeting = "bye"
+    client = wire(double.imap.host, double.imap.port)
+    assert client.line() == "* BYE mail double refuses the session\r\n"
+    assert client.closed()
+    with pytest.raises(imaplib.IMAP4.error):
+        imaplib.IMAP4(double.imap.host, double.imap.port, timeout=10)
+    double.store.imap_greeting = "close"
+    assert wire(double.imap.host, double.imap.port).closed()
+    with pytest.raises(imaplib.IMAP4.abort):
+        imaplib.IMAP4(double.imap.host, double.imap.port, timeout=10)
+    double.store.imap_greeting = "ok"
+    assert wire(double.imap.host, double.imap.port).line().startswith("* OK [CAPABILITY IMAP4rev1 MOVE]")
+
+
 def test_login_failures_and_states(mail: Mail, wire: Callable[..., Wire]) -> None:
     client = wire(mail.double.imap.host, mail.double.imap.port)
     client.line()

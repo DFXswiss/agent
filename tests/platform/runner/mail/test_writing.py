@@ -149,6 +149,43 @@ def test_a_server_that_keeps_sent_mail_gets_no_copy_and_a_lost_copy_is_named(
     run(store_dsn, body)
 
 
+@pytest.mark.parametrize("greeting", ["bye", "close"])
+def test_a_server_that_refuses_the_imap_session_changed_nothing(
+    store_dsn: str, mail: Callable[[], MailDouble], greeting: str
+) -> None:
+    """Review 2 of #967: an IMAP server that answers its greeting with `BYE` or closes before it (imaplib's `error` /
+    `abort` from the connection) was reached by nothing - a draft fails retryable with the not-reached sentence (nothing
+    stored), and a mail the SMTP server accepted is sent, only its copy is not stored (`sent_copy: false`)."""
+    double = _double(mail)
+
+    async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+        hub.add(mailbox_body(double, OWNER, name="office", wgs=[WG], smtp=True))
+        double.store.imap_greeting = greeting
+        failed = await _fails(executors.draft, env, op_env, {"mailbox": "office", **MESSAGE})
+        assert (failed.code, failed.retryable, failed.message) == ("timeout", True, executors.NOT_REACHED)
+        found = await _call(executors.send, env, op_env, {"mailbox": "office", **MESSAGE})
+        assert (found["sent_copy"], found["refused"]) == (False, 0)
+        assert len(_stored(double, TO, "INBOX")) == 1
+        assert _stored(double, OWNER, "Drafts") == _stored(double, OWNER, "Sent") == []
+        assert [row[3] for row in _audit(op_env)] == ["timeout", "ok"]
+
+    run(store_dsn, body)
+
+
+def test_a_header_is_built_from_the_addresses_never_parsed_from_text() -> None:
+    """Review 2 of #967: `compose` builds `From`, `To`, `Cc` and `Bcc` from `Address` objects of each addr-spec, so an
+    RFC 2047 encoded word in an address (the formal checks refuse it first) is never decoded into another address; an
+    addr-spec a header refuses raises `ValueError` (`params_invalid` before anything is asked)."""
+    asked = writer.Draft(to=("a=?b@example.com",), cc=(CC,), bcc=(BCC,), subject="x", body="y")
+    mail = writer.compose(OWNER, asked, 0.0, bcc=True)
+    assert [address.addr_spec for address in mail["To"].addresses] == ["a=?b@example.com"]
+    assert (str(mail["Cc"]), str(mail["Bcc"]), str(mail["From"])) == (CC, BCC, OWNER)
+    assert b"To: a=?b@example.com\n" in mail.as_bytes()
+    for probe in ("=?utf-8?q?evil=40attacker.org=2C_?=@example.com", "a..b@example.com"):
+        with pytest.raises(ValueError, match=r"encoded-word|local-part"):
+            writer.compose(OWNER, writer.Draft(to=(probe,)), 0.0, bcc=False)
+
+
 def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
     store_dsn: str, mail: Callable[[], MailDouble], monkeypatch: pytest.MonkeyPatch
 ) -> None:

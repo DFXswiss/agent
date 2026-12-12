@@ -37,7 +37,16 @@ from email.utils import parsedate_to_datetime
 from typing import TYPE_CHECKING, Any
 
 from agent_doubles.mail.record import redacted
-from agent_doubles.mail.store import INBOX, SEEN, Account, Folder, MailStore, StoredMessage
+from agent_doubles.mail.store import (
+    GREETING_BYE,
+    GREETING_CLOSE,
+    INBOX,
+    SEEN,
+    Account,
+    Folder,
+    MailStore,
+    StoredMessage,
+)
 from agent_doubles.mail.tcp import Connection
 
 if TYPE_CHECKING:
@@ -387,6 +396,12 @@ class IMAPConnection(Connection):
     # -- loop ------------------------------------------------------------------------------------------------------
 
     def serve(self) -> None:
+        greeting = self.store.imap_greeting
+        if greeting == GREETING_CLOSE:  # a server that closes before its greeting
+            return
+        if greeting == GREETING_BYE:  # a server that refuses the session in its greeting (RFC 9051 section 7.1.5)
+            self.untagged("BYE mail double refuses the session")
+            return
         self.untagged(f"OK [CAPABILITY {CAPABILITIES}] mail double ready")
         while not self.closing:
             segments = self.read_command()

@@ -223,8 +223,9 @@ DRAFT_UNSURE = (
 SIGN_IN_REFUSED = f"{REFUSED} Nothing was sent or stored."
 NOT_REACHED = "The mailbox server could not be reached; nothing was sent or stored. Try again later."
 NOT_COMPOSED = (
-    "The mail cannot be written: its subject or body holds text that cannot be encoded as UTF-8 (for example a lone"
-    " surrogate character); nothing was sent or stored. Remove those characters and request it again."
+    "The mail cannot be written: an address is one a mail header does not accept, or its subject or body holds text"
+    " that cannot be encoded as UTF-8 (for example a lone surrogate character); nothing was sent or stored. Correct"
+    " them and request it again."
 )
 PROVIDER_SIGN_IN = (
     "This mailbox signs in with the provider's own sign-in, which mail.draft, mail.send and mail.label do not use yet;"

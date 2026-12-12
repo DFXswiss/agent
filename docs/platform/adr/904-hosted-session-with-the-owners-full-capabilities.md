@@ -390,7 +390,18 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
   before this stage after the migration ran keeps the widened table; its `GET /v1/me/vault-confirmations` would list a
   held mail with an `item_id` that names no item (it reads `item_id`, which a mail's hold leaves null, and knows no
   subject), and its decision path would not find it; that release has no `mail.send` either - such a hold runs out
-  after its 15 minutes as `unconfirmed`, nothing is sent; the rows stay and serve again after the roll forward.
+  after its 15 minutes as `unconfirmed`, nothing is sent; the rows stay and serve again after the roll forward. A send
+  held before is answered from its hold whatever `confirm` says now (as S2b's `telegram.decide`): switching the
+  confirmation off decides only whether a later first ask is held, never releases a held, declined or expired send
+  (Review 2 of #967).
+- **Addresses** (Review 2 of #967). An address is an addr-spec whose local part is an RFC 5322 dot-atom without `=?`
+  (the start of an RFC 2047 encoded word, which a header parser would decode into a display name or other addresses),
+  in the contract and the formal checks alike; the writer builds every address header from `email.headerregistry`
+  `Address` objects of the addr-specs, never by parsing text.
+- **Residual: the SMTP host is not checked against the public-address rule** of a web request. The device connects
+  to the `smtp_host` of the owner's sealed record as it connects to the record's IMAP host for `mail.find`
+  ([ADR-099](099-mailboxes-read-by-the-platform.md), the password path): only the owner sets either, and the central
+  executor's network rules bound where it reaches. Checking both hosts like `web.request` is its own change.
 - **Failures.** A server that cannot be reached (no connection) or refuses the sign-in (also one that offers none)
   ends with a sentence that says nothing was sent or stored; only a server that stops answering after the request left
   ends with "may have been sent/stored", never retried, and so does a send or draft found running after a restart.

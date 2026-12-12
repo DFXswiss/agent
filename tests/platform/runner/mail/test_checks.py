@@ -47,6 +47,9 @@ def test_valid_writing_operations_pass_unchanged() -> None:
     assert len(exact) == 254
     assert len(longest) == 256
     assert _check("mail.send", {**SEND, "to": [exact]})["to"] == [exact]
+    # `=` and `?` alone stay atext; only their pair `=?` is refused
+    odd = ["a=b@example.com", "a?b@example.com", "a?=b@example.com", "first.last+x@example.com"]
+    assert _check("mail.send", {**SEND, "to": odd})["to"] == odd
     assert _check("mail.send", {**SEND, "subject": "Grüße \u00e9 \u2027"})["subject"] == "Grüße \u00e9 \u2027"
     assert _check("mail.draft", {**full, "to": []}) == {**full, "to": []}
     label = {"mailbox": "office", "id": "spam:3", "add": ["seen", "$label1"], "remove": ["flagged"], "move": "trash"}
@@ -60,6 +63,14 @@ def test_valid_writing_operations_pass_unchanged() -> None:
         ("mail.send", {**SEND, "to": ["Alice <alice@example.com>"]}, "/params/to"),
         ("mail.send", {**SEND, "to": ["a,b@example.com"]}, "/params/to"),
         ("mail.send", {**SEND, "to": ["alice@example.com", "alice@example.com"]}, "/params/to"),
+        # an RFC 2047 encoded word, which a header parser would decode into another address (Review 2 of #967)
+        ("mail.send", {**SEND, "to": ["=?utf-8?q?evil=40attacker.org=2C_?=@example.com"]}, "/params/to"),
+        ("mail.send", {**SEND, "cc": ["a=?b@example.com"]}, "/params/cc"),
+        ("mail.draft", {"mailbox": "office", "bcc": ["x=?utf-8?b?QQ==?=@example.com"]}, "/params/bcc"),
+        # a local part that is no dot-atom: a header refuses it
+        ("mail.send", {**SEND, "to": ["a..b@example.com"]}, "/params/to"),
+        ("mail.send", {**SEND, "to": [".a@example.com"]}, "/params/to"),
+        ("mail.send", {**SEND, "to": ["a.@example.com"]}, "/params/to"),
         ("mail.send", {**SEND, "cc": "bob@example.org"}, "/params/cc"),
         ("mail.send", {**SEND, "subject": "a\r\nBcc: eve@example.com"}, "/params/subject"),
         # every character that ends a line for a mail header (str.splitlines), not only the C0 controls

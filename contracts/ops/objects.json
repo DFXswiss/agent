@@ -5321,9 +5321,9 @@
     },
     "mail_address": {
       "type": "string",
-      "description": "one address (addr-spec without display name): atext and dots before the @, a host name after it",
+      "description": "one address (addr-spec without display name): a dot-atom of at most 64 characters before the @ (atext, single dots between), a host name after it; never `=?`, the start of an RFC 2047 encoded word a header parser would decode into other addresses",
       "maxLength": 254,
-      "pattern": "^[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]{1,64}@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){0,8}$"
+      "pattern": "^(?=[^@]{1,64}@)(?!.*=\\?)[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+(\\.[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+)*@[A-Za-z0-9-]{1,63}(\\.[A-Za-z0-9-]{1,63}){0,8}$"
     },
     "mail_recipients": {
       "type": "array",

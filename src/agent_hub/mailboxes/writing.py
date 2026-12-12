@@ -25,8 +25,10 @@ hub answers from what it stores.
 4. `workgroup`: the release mirror names the task's workgroup and the owner has access to it now (the device checks the
    sealed release itself, ADR-099 section 3);
 5. `owner`: a personal mailbox (module text above) for another person's task or outside such a workgroup;
-6. for `mail.send` with `confirm` on: the owner's confirmation of this operation for this mailbox, in the one hold of a
-   send that stage S2b keeps for `telegram.send` (`agent_hub.vault.hold`, subject `mailbox`, keyed by operation and
+6. for `mail.send`: a send held before is answered from its hold, whatever `confirm` says now (switching it off never
+   releases a held, declined or expired send); for a first ask with `confirm` on: the owner's confirmation of this
+   operation for this mailbox, in the one hold of a send that stage S2b keeps for `telegram.send`
+   (`agent_hub.vault.hold`, subject `mailbox`, keyed by operation and
    mailbox, so each mailbox's owner confirms an own hold: a use of the same operation for another mailbox never borrows
    another owner's confirmation). None yet: the hub stores one for the mailbox's owner, waiting until
    `hold.CONFIRM_SECONDS` later, and answers `held_until` with `retry_after_seconds` (`hold.ASK_AGAIN_SECONDS`): the
@@ -167,15 +169,19 @@ def _released(connection: Connection, record_id: UUID, wg: UUID) -> bool:
 
 
 def _held(
-    connection: Connection, identity: Identity, op: Operation, now: datetime
+    connection: Connection, identity: Identity, op: Operation, write: Write, now: datetime
 ) -> tuple[str | None, datetime | None]:
-    """Step 6 of the module docstring: (reason, held until) of a `mail.send` that waits for the owner."""
+    """Step 6 of the module docstring: (reason, held until) of a `mail.send`. A send held before is answered from its
+    hold whatever the setting says now (as S2b's `telegram.decide`): switching `confirm` off never releases a held,
+    declined or expired send; the setting decides only whether a first ask is held."""
     row = hold.held(connection, op.id, identity.id)
-    if row is None:
-        owner = identity.owner.id
-        return None, hold.hold(connection, op.held(), hold.MAILBOX, identity.id, confirm_by=owner, now=now)
-    reason, until, _new = hold.asked_again(row, now)
-    return reason, until
+    if row is not None:
+        reason, until, _new = hold.asked_again(row, now)
+        return reason, until
+    if not write.confirm:
+        return None, None
+    owner = identity.owner.id
+    return None, hold.hold(connection, op.held(), hold.MAILBOX, identity.id, confirm_by=owner, now=now)
 
 
 def decide(
@@ -188,9 +194,9 @@ def decide(
     write = write_of(connection, identity.id)
     if not write.business and (op.task_owner != owner or not vault_store.owner_only(connection, op.wg_id, owner)):
         return "owner", None
-    if op.type != SEND or not write.confirm:
+    if op.type != SEND:
         return None, None
-    return _held(connection, identity, op, now)
+    return _held(connection, identity, op, write, now)
 
 
 def use(

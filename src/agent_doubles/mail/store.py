@@ -148,6 +148,10 @@ def parse_account(data: Any) -> tuple[str, str, dict[str, Any]]:
     return user, password, options
 
 
+GREETING_OK, GREETING_BYE, GREETING_CLOSE = "ok", "bye", "close"
+IMAP_GREETINGS = (GREETING_OK, GREETING_BYE, GREETING_CLOSE)
+
+
 class MailStore:
     """All accounts of one mail double."""
 
@@ -159,6 +163,9 @@ class MailStore:
         """Access tokens of `AUTHENTICATE XOAUTH2` -> the user they sign in (`grant_bearer`)."""
         self._uidvalidity = int(clock())
         self.junk_senders = {sender.lower() for sender in junk_senders}
+        self.imap_greeting = GREETING_OK
+        """How a new IMAP session starts (`IMAP_GREETINGS`): `ok` (the greeting), `bye` (an untagged `BYE` instead,
+        then the connection closes) or `close` (closed before any greeting) - a server that refuses a session."""
 
     def add_account(
         self,

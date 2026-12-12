@@ -450,6 +450,53 @@ def test_held_mails_and_telegram_messages_share_one_hold_one_list_and_one_decisi
     assert rows == [("vault_item", tg.item, None), ("mailbox", None, mailbox)]
 
 
+def test_switching_confirm_off_never_releases_a_held_declined_or_expired_send(desk: Desk) -> None:
+    """A send asked about before is answered from its hold whatever `confirm` says now (Review 2 of #967, as S2b's
+    `telegram.decide`): with the setting switched off a held send stays held, a declined one declined and one that ran
+    out unconfirmed; only a first ask after the change acts at once."""
+    writer = desk.scene.writer
+    own = _own(desk)
+    mailbox = _mailbox(desk, writer, [own.wg])
+    assert _write(writer, mailbox, confirm=True).status_code == 200
+    session = _session(desk, _task(desk, own.wg, writer), own.device)
+    expired = _operation(desk, session, "mail.send")
+    assert _use(desk, own.device, mailbox, session, expired).json()["held_until"] is not None
+    desk.hub.clock.advance(hold.CONFIRM_SECONDS)
+    held, declined = _operation(desk, session, "mail.send"), _operation(desk, session, "mail.send")
+    until = _use(desk, own.device, mailbox, session, held).json()["held_until"]
+    assert _use(desk, own.device, mailbox, session, declined).json()["held_until"] is not None
+    assert writer.browser.put(_decision(mailbox, declined), json={"allow": False}).status_code == 200
+    assert _write(writer, mailbox, confirm=False).status_code == 200
+    assert _answer(_use(desk, own.device, mailbox, session, held)) == (
+        200,
+        {"held_until": until, "retry_after_seconds": hold.ASK_AGAIN_SECONDS},
+    )
+    assert _answer(_use(desk, own.device, mailbox, session, declined)) == _refused("declined")
+    assert _answer(_use(desk, own.device, mailbox, session, expired)) == _refused("unconfirmed")
+    assert _answer(_use(desk, own.device, mailbox, session, _operation(desk, session, "mail.send"))) == NOW
+    # still decided by its owner: confirmed, the held send goes
+    assert writer.browser.put(_decision(mailbox, held), json={"allow": True}).status_code == 200
+    assert _answer(_use(desk, own.device, mailbox, session, held)) == NOW
+
+
+def test_a_mailbox_whose_owner_lost_the_workgroup_writes_nothing_there(desk: Desk) -> None:
+    """Step 4 of `writing`: the release mirror still names the workgroup, but the owner's access to it ended (ungranted
+    after the release) - every writing use is refused `workgroup`."""
+    scene = desk.scene
+    writer, reader, admin, draft = scene.writer, scene.reader, scene.admin, scene.draft
+    mailbox = _mailbox(desk, reader, [scene.wg])
+    assert _write(reader, mailbox, business=True).status_code == 200
+    session = _session(desk, _task(desk, scene.wg, writer), scene.device)
+    assert _answer(_use(desk, scene.device, mailbox, session, _operation(desk, session, "mail.draft"))) == NOW
+    draft.add("ungrant", admin, subject=reader.id, wg=scene.wg)
+    draft.add("rotate", admin, scope="wg", scope_id=scene.wg, epoch=2)
+    wraps = draft.wraps(admin, "wg", scene.wg, 2, [admin, writer, scene.device, scene.other_device])
+    assert draft.post(admin, wraps).status_code == 200
+    for kind in ("mail.draft", "mail.send", "mail.label"):
+        refused = _use(desk, scene.device, mailbox, session, _operation(desk, session, kind))
+        assert _answer(refused) == _refused("workgroup")
+
+
 def test_a_held_mail_is_decided_only_while_its_owner_owns_the_mailbox(desk: Desk) -> None:
     """The one decision path checks a held mail's subject as the caller's own mailbox (`mailboxes.store.own`), not only
     the user the hold waits for: a hold whose user does not own the mailbox, and one whose mailbox record was deleted,
