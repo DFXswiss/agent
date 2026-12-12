@@ -747,6 +747,7 @@ first.
 agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
+agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in

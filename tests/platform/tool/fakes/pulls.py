@@ -71,6 +71,8 @@ class Index:
     """How often `GET /v1/me/pr-involvement` was asked."""
     who_edit: Callable[[Json], Json] | None = None
     """Changes the answer of `GET /v1/me/pr-involvement` (a hub that answers other forms)."""
+    older_responsible: bool = False
+    """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
     older_list: bool = False
     """A hub before PR-LIST-OPEN: the list refuses the query parameter `state` (`400 request_invalid`)."""
     list_queries: list[Json] = field(default_factory=list)
@@ -406,19 +408,33 @@ def install_who(hub: HubFake, place: Callable[[Request, str, bool], tuple[int, J
     """`GET /v1/me/pr-involvement` of ADR-930 (module docstring) over the workgroup route `read`."""
     found = index(hub)
 
-    def titled(task: Json) -> Json | None:
-        """The task's newest `task.meta` event as stored."""
-        stored = [
+    def metas(task: Json) -> list[Json]:
+        """The task's `task.meta` events as stored, oldest first."""
+        return [
             item
             for item in hub.events.get(task["wg_id"], [])
             if item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task["task_id"]
         ]
+
+    def titled(task: Json) -> Json | None:
+        """The task's newest `task.meta` event as stored."""
+        stored = metas(task)
         return stored[-1] if stored else None
 
     def task_row(task: Json) -> Json:
         owner = task["owner_id"]
         agent = found.agent_owners.get(owner)
+        # PR-LIST-OPEN: the assignee and the oldest title events (at most three); absent like an older hub's
+        responsible = (
+            {}
+            if found.older_responsible
+            else {
+                "assignee_id": task.get("assignee_id"),
+                "opened": metas(task)[:3],
+            }
+        )
         return {
+            **responsible,
             "task_id": task["task_id"],
             "org_id": task["org_id"],
             "wg_id": task["wg_id"],

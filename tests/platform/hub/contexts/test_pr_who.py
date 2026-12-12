@@ -138,6 +138,32 @@ def test_an_agent_owner_names_its_person(checkpoints: Checkpoints, ops: Ops) -> 
     assert item["title"] is None
 
 
+def test_each_task_names_its_assignee_and_the_events_that_opened_it(checkpoints: Checkpoints, ops: Ops) -> None:
+    """PR-LIST-OPEN: the responsible person of a pull request is the task's assignee, else the person who opened the
+    task - the client reads it from the oldest `task.meta` events (`opened`, at most `OPENED_MAX`, oldest first,
+    exactly as stored) and `assignee_id`."""
+    scene, desk = ops.scene, ops.desk
+    task, _main, _review = created(checkpoints, ops, title=False)
+    titled(ops, task, who.OPENED_MAX + 1)
+    status, found = ask(scene.reader.browser, at(scene.wg))
+    assert status == 200
+    item = found["tasks"][0]
+    assert item["assignee_id"] is None
+    stored = desk.rows(
+        "SELECT scope_seq FROM hub.event WHERE task_id = %s AND kind = 'task.meta' ORDER BY scope_seq", UUID(task)
+    )
+    assert [event["scope_seq"] for event in item["opened"]] == [row[0] for row in stored[: who.OPENED_MAX]]
+    assert {event["event"]["header"]["author"] for event in item["opened"]} == {scene.writer.id}
+    assert item["title"]["scope_seq"] == stored[-1][0]
+    desk.execute("UPDATE hub.task SET assignee_id = %s WHERE id = %s", scene.reader.id, task)
+    assert ask(scene.reader.browser, at(scene.wg))[1]["tasks"][0]["assignee_id"] == scene.reader.id
+    # a task without a title event names no opener events
+    other, pusher = ops.session()
+    assert involve(ops, pusher, done(ops, pusher, "github.push"), "pushed") == (200, {"replayed": False})
+    tasks = {entry["task_id"]: entry for entry in ask(scene.reader.browser, at(scene.wg))[1]["tasks"]}
+    assert tasks[other]["opened"] == []
+
+
 def test_a_workgroup_the_caller_does_not_read_is_never_looked_at(checkpoints: Checkpoints, ops: Ops) -> None:
     scene, desk = ops.scene, ops.desk
     hidden = hidden_workgroup(ops)
@@ -243,3 +269,58 @@ def test_the_lookup_answers_within_its_bound(checkpoints: Checkpoints, ops: Ops)
         timings.append(time.perf_counter() - start)
         assert (status, len(found["places"]), len(found["unread"])) == (200, 1, 60)
     assert sorted(timings)[len(timings) // 2] < BOUND_S, timings  # the median: one slow scheduling is no finding
+
+
+WARMUP, RUNS = 5, 40
+
+
+@pytest.mark.timing
+def test_the_responsible_lookup_answers_within_100_ms_at_the_95th_percentile(
+    checkpoints: Checkpoints, ops: Ops
+) -> None:
+    """PR-LIST-OPEN (owner order of 2026-12-12): the responsible task and person of a pull request within 100 ms at the
+    hub, p95 over `RUNS` reads after `WARMUP`, with the volume of the largest organization: 6000 links and 6000
+    involvement rows of other pull requests over 1000 other tasks, the pull request itself made by one task and touched
+    by five more (with their title events), every epoch of the caller's workgroups named."""
+    scene, desk = ops.scene, ops.desk
+    task, _main, _review = created(checkpoints, ops)
+    for _ in range(5):
+        other, session = ops.session()
+        titled(ops, other, 2)
+        assert involve(ops, session, done(ops, session, "github.push"), "pushed") == (200, {"replayed": False})
+    others = [scene.new_task() for _ in range(1000)]
+    desk.execute(
+        "INSERT INTO hub.pr_link (wg_id, epoch, tag, task_id, session_id, created_at)"
+        " SELECT %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A', (%s::uuid[])[1 + i %% 1000], %s,"
+        " now() - make_interval(secs => i) FROM generate_series(1, 6000) i",
+        scene.wg,
+        others,
+        new_id(),
+    )
+    desk.execute(
+        "INSERT INTO hub.pr_involvement (id, wg_id, epoch, tag, task_id, session_id, role, sealed, at, created_at)"
+        " SELECT gen_random_uuid(), %s, 1, substr(md5(i::text) || md5((i + 7)::text), 1, 42) || 'A',"
+        " (%s::uuid[])[1 + i %% 1000], %s, 'pushed', %s, now(), now() FROM generate_series(1, 6000) i",
+        scene.wg,
+        others,
+        new_id(),
+        BODY,
+    )
+    desk.execute("ANALYZE hub.pr_link")
+    desk.execute("ANALYZE hub.pr_involvement")
+    places = [at(scene.wg)] + [at(scene.wg, epoch=epoch) for epoch in range(2, 20)]
+    places += [at(hidden_workgroup(ops)) for _ in range(10)]
+    for _ in range(WARMUP):
+        assert ask(scene.reader.browser, *places)[0] == 200
+    timings = []
+    for _ in range(RUNS):
+        start = time.perf_counter()
+        response = scene.reader.browser.get(ROUTE, params=[("at", place) for place in places], extensions=NOT_CONTRACT)
+        timings.append(time.perf_counter() - start)
+        assert response.status_code == 200
+    found = response.json()
+    assert found["tasks"][0]["task_id"] == task
+    assert len(found["tasks"]) == 6
+    assert all(item["opened"] for item in found["tasks"])
+    p95 = sorted(timings)[-(-len(timings) * 95 // 100) - 1]
+    assert p95 <= BOUND_S, f"p95 {p95 * 1000:.1f} ms of {[round(t * 1000, 1) for t in timings]}"

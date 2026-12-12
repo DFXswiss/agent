@@ -15,7 +15,11 @@ every workgroup epoch it holds and names them all in one request instead of one 
   its `number`, `state`, `owner_id` and the person behind the owner (`person_id`: the owner itself, or the user of an
   agent of `hub.agent` when the owner is one, `owner_kind` `user` or `agent`), and `title`: its newest `task.meta`
   event exactly as stored (`events.read.stored_json`), or null; the client opens and verifies it, the hub never reads
-  it. The person's name stays a sealed profile event of the organization the client reads itself.
+  it. The person's name stays a sealed profile event of the organization the client reads itself. For the responsible
+  person of a pull request (PR-LIST-OPEN) each task also carries `assignee_id` (the task's responsible user, null
+  without one) and `opened`: its oldest `task.meta` events exactly as stored (at most `OPENED_MAX`, oldest first),
+  whose first signed author that is a person or an agent account opened the task (the client decides it from the
+  verified events and the organization's log, as "only mine" does).
 
 The work is the right check of each named workgroup (one or two queries each, as on the workgroup route), one indexed
 query for the named tags, one for the tasks and `involvement.read` per place found (normally one); no GitHub call.
@@ -38,11 +42,21 @@ PLACES_MAX = 200
 Place = tuple[UUID, int, str]
 _TASKS = (
     "SELECT t.id, t.org_id, t.wg_id, t.number, t.state, t.owner_id, a.user_id,"
-    " e.scope_seq, e.received_at, e.header_text, e.ct, e.sig"
+    " e.scope_seq, e.received_at, e.header_text, e.ct, e.sig, t.assignee_id"
     " FROM hub.task t LEFT JOIN hub.agent a ON a.id = t.owner_id"
     " LEFT JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
     " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq DESC LIMIT 1) e ON true"
     " WHERE t.id = ANY(%s)"
+)
+OPENED_MAX = 3
+"""The oldest `task.meta` events of a task the answer carries (`opened`): the client takes the signed author of the
+first one a person or an agent account wrote as the person who opened the task, as "only mine" does (a device may
+write a title first)."""
+_OPENED = (
+    "SELECT t.id, e.scope_seq, e.received_at, e.header_text, e.ct, e.sig FROM hub.task t"
+    " CROSS JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq LIMIT %s) e"
+    " WHERE t.id = ANY(%s) ORDER BY t.id, e.scope_seq"
 )
 
 
@@ -70,9 +84,11 @@ def _named(connection: Connection, places: list[Place]) -> set[Place]:
     return {(row[0], int(row[1]), str(row[2])) for row in rows}
 
 
-def _task(row: tuple[Any, ...]) -> dict[str, Any]:
+def _task(row: tuple[Any, ...], opened: list[dict[str, Any]]) -> dict[str, Any]:
     agent_user = row[6]
     return {
+        "assignee_id": None if row[12] is None else str(row[12]),
+        "opened": opened,
         "task_id": str(row[0]),
         "org_id": str(row[1]),
         "wg_id": str(row[2]),
@@ -100,8 +116,11 @@ def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any)
         order.extend(task["task_id"] for task in answer["tasks"])
     ids = list(dict.fromkeys(order))
     rows = {str(row[0]): row for row in connection.execute(_TASKS, (ids,)).fetchall()} if ids else {}
+    opened: dict[str, list[dict[str, Any]]] = {}
+    for row in connection.execute(_OPENED, (OPENED_MAX, ids)).fetchall() if ids else []:
+        opened.setdefault(str(row[0]), []).append(stored_json(row[1:6]))
     return {
         "places": found,
-        "tasks": [_task(rows[task]) for task in ids if task in rows],
+        "tasks": [_task(rows[task], opened.get(task, [])) for task in ids if task in rows],
         "unread": sorted(str(wg) for wg in wgs if wg not in readable),
     }
