@@ -25,8 +25,10 @@ from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.model_credentials import store as credential_store
 from agent_hub.models.access import SHARED, Order
+from agent_hub.operations import placement as child_placement
 from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import rows
+from agent_hub.sessions.taskstate import lock_task
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import CATALOG, DEEPSEEK, T0, _current, _decide, _further, _log, _settings
@@ -162,6 +164,11 @@ def test_only_an_admin_changes_the_default_and_only_to_an_allowed_combination(ke
         response = _put(keys, body, checked=False)
         assert response.status_code == 400, body
         assert response.json()["detail"]["pointers"] == pointers
+    # an admin of the organization who does not write in the workgroup (wg:write and org:admin, ADR-1027 section 4)
+    revoke = "UPDATE hub.wg_access SET revoked_seq = %s WHERE wg_id = %s AND user_id = %s AND NOT inherited"
+    keys.execute(revoke, 1, scene.wg, scene.admin.id)
+    assert _put(keys, CODEX_KEY).status_code == 403
+    keys.execute(revoke, None, scene.wg, scene.admin.id)
     keys.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene.wg)
     assert _put(keys, CODEX_KEY).status_code == 403
     assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
@@ -457,6 +464,84 @@ def test_a_program_waits_for_a_device_that_announces_its_runtime(keys: Keys) -> 
     with hub.pool.connection() as connection:
         assert load.runtime_of(connection, task) == "agent.codex-app-server"
         assert load.runtime_of(connection, None) is None
+
+
+def test_a_restart_a_re_placement_and_a_remote_subagent_keep_the_program_and_its_devices(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The pin holds where a session of the task is placed anew: the next attempt after a capacity refusal (restart),
+    the devices a task may move to off its device (re-placement, `load.elsewhere`) and the device of a subagent on
+    another device (`operations.placement.device_for`) - only devices that announce the program's runtime, and the
+    access order of every new session stays the pinned one."""
+    desk = _desk(keys)
+    _obeying(keys, "agent.codex-app-server")
+    desk.online(keys.issuer)  # a second device of the workgroup that does not run the program
+    assert _put(keys, CODEX_KEY).status_code == 200
+    task, session = desk.started()
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(keys.device.id,)]
+    failed = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session)[3] == failed
+    # restart: the device refuses for capacity; the attempt never goes to the device without the runtime
+    desk.walk(session, "vm_assigning")
+    desk.transition(session, "failed", "capacity_exhausted")
+    attempt = mains(desk, task)[-1][0]
+    assert attempt != session
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", attempt)[0][0] in (None, keys.device.id)
+    assert keys.issuer.id not in {
+        str(row[0]) for row in keys.rows("SELECT device_id FROM hub.session WHERE task_id = %s", task)
+    }
+    assert _pinned(keys, task) == [("codex-app-server", "openai", "api_key")]
+    # re-placement: off the program's device there is no other device that runs it
+    desk.online(keys.device)  # its heartbeat after the refusal: a candidate again
+    desk.online(keys.issuer)
+    now = desk.hub.clock()
+
+    def source(device: Actor) -> load.Source:
+        kind, org = keys.rows("SELECT kind, owner_org::text FROM hub.device WHERE id = %s", device.id)[0]
+        return load.Source(device.id, kind, org)
+
+    with keys.hub.pool.connection() as connection:
+        moved = load.elsewhere(
+            connection,
+            desk.wg,
+            source(keys.device),
+            now,
+            task_id=task,
+            owner=keys.bill.scene.writer.id,
+            online_seconds=60,
+        )
+        assert moved.candidates == []
+        # off the other device, the program's device is the one it moves to
+        back = load.elsewhere(
+            connection,
+            desk.wg,
+            source(keys.issuer),
+            now,
+            task_id=task,
+            owner=keys.bill.scene.writer.id,
+            online_seconds=60,
+        )
+        assert [item.device_id for item in back.candidates] == [keys.device.id]
+    # a subagent on another device: only a device that runs the program, else it stays with its parent
+    # (every candidate eligible, and only a device other than the parent's with room)
+    monkeypatch.setattr(child_placement, "room", lambda _connection, item, _now: item.device_id != keys.device.id)
+    monkeypatch.setattr(child_placement.capacity_room, "eligible", lambda found, _now: [(item, 0) for item in found])
+    parent = UUID(keys.device.id)
+
+    def child_device() -> UUID:
+        with keys.hub.pool.connection() as connection:
+            pinned_task = lock_task(connection, task)
+            assert pinned_task is not None
+            return child_placement.device_for(connection, pinned_task, parent, now, 60)
+
+    assert child_device() == parent  # the other device does not run the program
+    # while the switch is off no device is asked for the runtime: the child goes to the device with room
+    hub = keys.hub
+    settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
+    try:
+        assert child_device() == UUID(keys.issuer.id)
+    finally:
+        settings.bind(hub.config)
 
 
 def access_inputs(connection: Any, desk: Desk, task: str) -> list[Any]:

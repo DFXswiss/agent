@@ -50,10 +50,13 @@ def test_the_credential_kind_of_each_relayed_combination() -> None:
         relay.credential_kind(combinations.ALLOWED[0])  # the first program's families have no relayed record
 
 
-def test_no_relay_serves_a_session_yet_and_never_a_subscription_kind() -> None:
+def test_no_relay_serves_a_session_yet_and_never_a_subscription_kind(monkeypatch: pytest.MonkeyPatch) -> None:
     """Until #1030 is in the base branch no combination is served; a subscription kind is not served even then (the
     credential store's `relay_serves`, ADR-1027 section 12 points b and c)."""
-    assert [relay.deployed(item) for item in (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)] == [False] * 4
+    rows = (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)
+    assert [relay.deployed(item) for item in rows] == [False] * 4
+    monkeypatch.setattr(relay, "RELAY_IN_BASE", True)
+    assert [relay.deployed(item) for item in rows] == [True, False, True, False]
     assert (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE) == ("central.relay", "model.relay")  # the names of #1030
 
 

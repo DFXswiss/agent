@@ -96,9 +96,7 @@ def for_new_task(
             raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         return None, model_id
     if requested.names_combination:
-        missing = [f"/{name}" for name in combinations.FIELDS if name not in requested.given]
-        if missing:
-            raise HubError("request_invalid", detail={"pointers": missing})
+        # a field the request leaves out is no known value: `checked` names it among the pointers
         return defaults.checked(catalog, {**requested.values, "model_id": model_id})
     combination, model = defaults.of(connection, wg)
     chosen = model if model_id is None else model_id

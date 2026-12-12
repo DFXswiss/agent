@@ -12,11 +12,12 @@ Each workgroup has a default combination of agent program, provider family, acce
   derived default and the migration's row) and `agent_combinations` (the table, `combinations.published`) of
   `GET /v1/workgroups/{wg}`, only while the feature `multi_agent` is on (the route asks).
 - `set_default(...)`: `PUT /v1/workgroups/{wg}/agent-default` in the caller's transaction - an admin of the workgroup's
-  organization (`org:admin`; the hub has no workgroup admin of its own, the pattern of `PUT /v1/workgroups/{wg}/logs`),
-  never on an archived workgroup (`403 forbidden`), an allowed combination (`400 request_invalid` with the pointers of
-  `combinations.pointers`) and a model of it (`combinations.model_allowed`, pointer `/model_id`). The audit row
-  `workgroup.agent_default` names the new values; the same values again change nothing (`unchanged`). A new default
-  changes no existing task: each keeps the combination it was created with.
+  organization who also writes in the workgroup (`org:admin` and `wg:write`, ADR-1027 section 4: the hub has no
+  workgroup admin of its own; the inherited read of an admin does not suffice), never on an archived workgroup
+  (`403 forbidden`), an allowed combination (`400 request_invalid` with the pointers of `combinations.pointers`) and
+  a model of it (`combinations.model_allowed`, pointer `/model_id`). The audit row `workgroup.agent_default` names
+  the new values; the same values again change nothing (`unchanged`). A new default changes no existing task: each
+  keeps the combination it was created with.
 """
 
 from __future__ import annotations
@@ -108,8 +109,8 @@ def set_default(
     if org is None:
         raise HubError("not_found")
     rights.require(connection, user, rights.ORG_ADMIN, org_id=org, write=True)
-    if rights.wg_archived(connection, wg):
-        raise HubError("forbidden")
+    # `wg:write` holds on no archived workgroup (`rights.require` answers `403 forbidden` there)
+    rights.require(connection, user, rights.WG_WRITE, wg_id=wg, write=True)
     current = connection.execute(
         "SELECT agent_program, provider_family, access_kind, model_id FROM hub.wg_agent_default WHERE wg_id = %s"
         " FOR UPDATE",

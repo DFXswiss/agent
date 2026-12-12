@@ -56,9 +56,13 @@ def has_record(connection: psycopg.Connection[Any], owner: UUID, combination: Co
     return store.has_usable(connection, owner, credential_kind(combination), root_key)
 
 
+RELAY_IN_BASE = False
+"""Whether the central model relay of #1030 is part of this hub (module docstring): False until it is in the base
+branch; the change that connects it replaces this flag by #1030's `agent_hub.central.relay.serves` for the
+organization's central executor."""
+
+
 def deployed(combination: Combination) -> bool:
-    """The relay serves sessions of `combination` (module docstring): for none until #1030 is in the base branch. The
-    change that connects it answers `store.relay_serves(credential_kind(combination))` (never a subscription kind)
-    and #1030's `agent_hub.central.relay.serves` for the organization's central executor here."""
-    del combination  # asked of #1030's relay once it is in the base branch
-    return False
+    """The relay serves sessions of `combination` (module docstring): never a subscription kind
+    (`store.relay_serves`, the owner's open point), and an API key only once the relay is in the base branch."""
+    return store.relay_serves(credential_kind(combination)) and RELAY_IN_BASE
