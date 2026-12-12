@@ -543,13 +543,15 @@ def test_refusals_count_per_head_and_stop_after_three(checkpoints: Checkpoints) 
     assert shown(checkpoints)["refusals"] == 0
 
 
-def test_a_person_setting_ends_an_open_attempt(checkpoints: Checkpoints) -> None:
-    ready(checkpoints)
-    ordered(checkpoints)
+def test_a_person_setting_keeps_an_open_attempt_only_for_its_outcome(checkpoints: Checkpoints) -> None:
+    """The answer of a person's `off` during an attempt shows the attempt `merging` until its outcome is taken; nothing
+    orders it any more."""
+    _task, _session, identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
     status, body = setting(checkpoints, "off")
-    assert (status, body["state"], body["reason"], body["effective"]) == (200, None, None, False)
-    assert assignment(checkpoints) is None
-    assert checkpoints.outbox.desk.rows("SELECT state, attempt FROM hub.auto_merge_state") == [("waiting", None)]
+    assert (status, body["state"], body["reason"], body["effective"]) == (200, "merging", None, False)
+    assert assignment(checkpoints) == pending(identity, attempt)
+    assert checkpoints.outbox.desk.rows("SELECT state, restarted FROM hub.auto_merge_state") == [("merging", True)]
 
 
 def test_a_refusal_stays_shown_until_new_facts_and_a_persons_setting_decides_afresh(checkpoints: Checkpoints) -> None:
@@ -845,8 +847,10 @@ def test_an_open_attempt_of_a_closed_task_is_reported_without_reopening_it(check
     assert body["items"] == [{**answer(), "auto_merge": {"state": "waiting", "reason": None, "attempt": None}}]
     assert [event[0] for event in events(checkpoints)] == ["ordered", "refused"]
     assert desk.rows("SELECT count(*) FROM hub.pr_link_notice") == [(0,)]
-    # the conflict of the closed task's report is not stored: the merge state is the open task's last one
-    assert desk.rows(watch_row, TAG) == kept
+    # the conflict of the closed task's report is not stored: the merge state is the open task's last one; only the
+    # assignment order (`polled_at`) moves on
+    [(*stored, polled)] = desk.rows(watch_row, TAG)
+    assert (stored, polled > kept[0][3]) == (list(kept[0][:3]), True)
     assert desk.rows("SELECT count(*) FROM hub.session WHERE task_id = %s", task) == sessions
     assert desk.rows("SELECT state FROM hub.task WHERE id = %s", task) == [("closed",)]
     assert conflict_audits(checkpoints) == conflicts
@@ -1013,15 +1017,129 @@ def test_a_pending_attempt_the_device_never_began_ends_outdated(checkpoints: Che
     assert again["id"] != attempt["id"]
 
 
-def test_a_persons_off_ends_the_pending_attempt(checkpoints: Checkpoints) -> None:
-    """A person's `off` starts the link afresh (`restarts`): no state to report, nothing assigned for auto-merge."""
+PERSONS_SETTINGS: dict[str, tuple[str, dict[str, Any] | None]] = {
+    "off": ("off", None),
+    "on_with_other_conditions": ("on", {"quiet_minutes": 1}),
+}
+"""A person's setting on a link whose outcome is pending (`restarts`): `off`, or `on` with other conditions (the link
+stays a candidate)."""
+
+
+def persons_setting(checkpoints: Checkpoints, how: str) -> None:
+    value, conditions = PERSONS_SETTINGS[how]
+    assert setting(checkpoints, value, conditions)[0] == 200
+
+
+def setting_audits(checkpoints: Checkpoints) -> int:
+    return len(audit_rows(checkpoints.outbox.desk, store.AUDIT_SETTING))
+
+
+@pytest.mark.parametrize("how", list(PERSONS_SETTINGS))
+def test_a_persons_setting_keeps_a_pending_attempt_for_the_report_only(checkpoints: Checkpoints, how: str) -> None:
+    """Defect 1 of Review 2 on #968: a person's setting on a `merging` link keeps the attempt for the report only - it
+    is never ordered again, also while the link is still a candidate - and its reported `merged` is taken with audit and
+    metric (the device may have merged right after the ordering report)."""
+    desk = checkpoints.outbox.desk
     _task, _session, identity = ready(checkpoints)
-    ordered(checkpoints)
-    assert assignment(checkpoints)["identity_id"] == identity
-    assert setting(checkpoints, "off")[0] == 200
+    attempt = ordered(checkpoints)
+    audited = setting_audits(checkpoints)
+    persons_setting(checkpoints, how)
+    assert setting_audits(checkpoints) == audited + 1
+    assert assignment(checkpoints) == pending(identity, attempt)
+    assert shown(checkpoints)["state"] == "merging"
+    assert desk.rows("SELECT state, attempt, restarted FROM hub.auto_merge_state") == [
+        ("merging", uuid.UUID(attempt["id"]), True)
+    ]
+    # the same setting again changes nothing: the attempt was restarted once
+    persons_setting(checkpoints, how)
+    assert setting_audits(checkpoints) == audited + 1
+    # a report without the outcome changes nothing and orders nothing
+    assert decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS))) == [
+        {"state": "merging", "reason": None, "attempt": None}
+    ]
+    before = dict(metrics.COUNTS)
+    taken = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(attempt, "merged")))
+    assert taken == [{"state": "merged", "reason": None, "attempt": None}]
+    assert events(checkpoints) == [("ordered", None, None), ("merged", None, None)]
+    assert metrics.COUNTS["merged"] == before.get("merged", 0) + 1
     assert assignment(checkpoints) is None
-    assert decided(checkpoints, merge_item(facts())) == [{"state": "waiting", "reason": None, "attempt": None}]
+    assert shown(checkpoints)["state"] == "merged"
+    assert desk.rows("SELECT state, attempt, restarted FROM hub.auto_merge_state") == [("merged", None, False)]
+
+
+@pytest.mark.parametrize("result", ["refused", "outdated"])
+@pytest.mark.parametrize("how", list(PERSONS_SETTINGS))
+def test_after_a_persons_setting_a_refused_or_outdated_attempt_starts_the_link_afresh(
+    checkpoints: Checkpoints, how: str, result: str
+) -> None:
+    """The restarted attempt was refused or outdated: the outcome is audited, then the person's setting applies afresh
+    - no refusals, no facts of an attempt -, so a candidate is ordered a new attempt on the same report's facts (also
+    the facts of the old attempt), and a link set `off` waits without a reason; nothing stops it."""
+    desk = checkpoints.outbox.desk
+    _task, _session, identity = ready(checkpoints)
+    first = ordered(checkpoints)
+    refusal = decided(checkpoints, merge_item(facts(), outcome(first, "refused", "rights_denied")))
+    assert refusal == [{"state": "waiting", "reason": "refused", "attempt": None}]
+    attempt = ordered(checkpoints, facts_key=OTHER_FACTS)
+    assert desk.rows("SELECT refusals FROM hub.auto_merge_state") == [(1,)]
+    persons_setting(checkpoints, how)
+    code = "rights_denied" if result == "refused" else None
+    taken = decided(checkpoints, merge_item(facts(facts_key=OTHER_FACTS), outcome(attempt, result, code)))
+    expected = [("ordered", None, None), ("refused", "refused", "rights_denied"), ("ordered", None, None)]
+    expected.append((result, result, code))
+    if how == "off":
+        assert taken == [{"state": "waiting", "reason": None, "attempt": None}]
+        assert events(checkpoints) == expected
+        assert assignment(checkpoints) is None
+        assert desk.rows("SELECT state, reason, facts_key, attempt, refusals, restarted FROM hub.auto_merge_state") == [
+            ("waiting", None, None, None, 0, False)
+        ]
+        return
+    [answer_] = taken
+    assert (answer_["state"], answer_["reason"]) == ("merging", None)
+    again = answer_["attempt"]
+    assert again["id"] not in (first["id"], attempt["id"])
+    assert (again["head_key"], again["facts_key"]) == (HEAD, OTHER_FACTS)
+    assert events(checkpoints) == [*expected, ("ordered", None, None)]
+    assert assignment(checkpoints) == {**pending(identity), "attempt": again}
+    assert desk.rows("SELECT state, refusals, restarted FROM hub.auto_merge_state") == [("merging", 0, False)]
+
+
+def test_a_restarted_attempt_takes_only_its_own_outcome(checkpoints: Checkpoints) -> None:
+    """An outcome of another attempt changes nothing of a restarted one (it stays for the report)."""
+    _task, _session, identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
+    persons_setting(checkpoints, "off")
+    other = {"id": uuid7(), "outcome": "outdated", "code": None}
+    assert decided(checkpoints, merge_item(None, other)) == [{"state": "merging", "reason": None, "attempt": None}]
+    assert assignment(checkpoints) == pending(identity, attempt)
     assert [event[0] for event in events(checkpoints)] == ["ordered"]
+
+
+def test_a_closed_tasks_report_renews_only_the_assignment_order(checkpoints: Checkpoints) -> None:
+    """Defect 2 of Review 2 on #968: the report of a closed task's link whose outcome is pending - also one the device
+    could not open (`checking`, no `auto_merge`) - renews `polled_at`, so the link moves to the end of the assignment
+    like every reported one; its stored state, times and notice stay."""
+    desk = checkpoints.outbox.desk
+    task, _session, _identity = ready(checkpoints)
+    attempt = ordered(checkpoints)
+    closed = checkpoints.scene.writer.browser.post(f"/v1/tasks/{task}/close", json={})
+    assert closed.status_code == 200, closed.text
+    read = (
+        "SELECT state, conflict_key, checked_at, conflict_since, told_key, polled_at FROM hub.pr_link_watch"
+        " WHERE tag = %s"
+    )
+    [before] = desk.rows(read, TAG)
+    status, body = report(checkpoints, item("checking"))
+    assert (status, body["items"][0]["found"], "auto_merge" in body["items"][0]) == (200, True, False)
+    [after] = desk.rows(read, TAG)
+    assert after[:5] == before[:5]
+    assert after[5] > before[5]
+    status, body = report(checkpoints, item("clean"))
+    assert (status, body["items"][0]["found"]) == (200, True)
+    [later] = desk.rows(read, TAG)
+    assert (later[:5], later[5] > after[5]) == (before[:5], True)
+    assert assignment(checkpoints)["pending_attempt"] == {"id": attempt["id"]}
 
 
 def test_a_closed_tasks_conflict_is_detected_once_the_task_is_reopened(checkpoints: Checkpoints) -> None:
@@ -1070,12 +1188,15 @@ def a_link(state: Any, **changes: Any) -> store.Link:
 
 
 MERGING = store.State("merging", None, HEAD, FACTS, uuid.UUID(uuid7()))
+RESTARTED = store.State("merging", None, HEAD, FACTS, MERGING.attempt, restarted=True)
 
 
 @pytest.mark.parametrize(
     ("state", "changes", "expected"),
     [
         (MERGING, {}, (True, True, True, ("merging", None))),
+        (RESTARTED, {}, (True, False, True, ("merging", None))),
+        (RESTARTED, {"setting": store.OFF}, (True, False, True, ("merging", None))),
         (MERGING, {"setting": store.OFF}, (True, False, True, ("merging", None))),
         (MERGING, {"setting": store.INHERIT}, (True, False, True, ("merging", None))),
         (MERGING, {"task_open": False}, (True, False, True, ("merging", None))),
@@ -1093,8 +1214,9 @@ MERGING = store.State("merging", None, HEAD, FACTS, uuid.UUID(uuid7()))
 def test_what_a_pending_outcome_is_and_what_may_be_carried_out(
     state: Any, changes: dict[str, Any], expected: tuple[bool, bool, bool | None, Any]
 ) -> None:
-    """`outcome_pending` keeps a link assigned whatever changed; only a candidate gets the order (`may_carry_out`), and
-    the merge account only while the workgroup holds nothing (`account` None: no assignment at all)."""
+    """`outcome_pending` keeps a link assigned whatever changed; only a candidate no person's setting restarted gets
+    the order (`may_carry_out`), and the merge account only while the workgroup holds nothing (`account` None: no
+    assignment at all)."""
     pending_, order, account, seen = expected
     link = a_link(state, **changes)
     assert link.outcome_pending is pending_

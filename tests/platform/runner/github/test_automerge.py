@@ -1092,6 +1092,7 @@ GATE = (
     "src/agent_hub/automerge/conditions.py",
     "src/agent_hub/contexts/watch.py",
     "src/agent_hub/db/migrations/20261211124936_auto_merge.sql",
+    "src/agent_hub/db/migrations/20261212055535_auto_merge_restarted.sql",
     "src/agent_runner/github/automerge.py",
     "src/agent_runner/github/watch.py",
     "src/agent_runner/github/approval_policy.py",
