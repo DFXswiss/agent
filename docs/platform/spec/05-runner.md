@@ -1238,7 +1238,10 @@ use it up to 100 %.
   as below). While the newest ready golden reaches the minimum, no session starts or resumes on a VM below it
   (`vm.guest_unsupported`; preferences included): the session gets a running VM with room, a stopped or a new VM of a
   supported guest (§3.3, the room check of HOT-32 applies to them as to every VM). A device whose golden is still below
-  the minimum is unchanged.
+  the minimum is unchanged. **Raised with ADR-538 step P3** (§4 of the decision): the minimum also requires the guest
+  change `ADR-538-P3-relay` (`vm.guest_stand.MIN_CHANGES`) - a guest with a boot key that opens the session grant of
+  the central model relay (§10.2a) - so the VMs of an older golden are replaced as they become idle once the newest
+  ready golden has it.
 - **Clean-up** of unused goldens: §3.1.
 - **Figures**: `status` and `doctor` (§1.2) read the store and the Lima home only (allocated blocks of the instance
   directories); no `limactl` call.
