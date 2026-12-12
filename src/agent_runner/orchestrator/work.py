@@ -15,7 +15,12 @@ refuses while its orchestrator is claimed). The guest draws the keys (`orchestra
 pinned key and the platform root key); the runner checks the guest's answer (well-formed keys, the fingerprint of these
 keys, the proof of possession for this pairing), signs `orchestrator_key_text(fp, pairing_id, session)` with the
 device key and registers the pairing (`POST /v1/device/orchestrator-pairings`); the hub must name the same pairing.
-The row is `registered`.
+The row is `registered`. A registration whose outcome nobody can tell (`HubTransportError`: a timeout, a lost or
+unsigned answer, as at a restart of the hub) writes the row all the same (`register_unknown`): the hub may hold the
+pairing, and without the row its handover was refused `not_ours` and the pairing expired unclaimed - while every
+Telegram text to the orchestrator waited for it (production 2026-12-11). Should the hub not hold it, it still names its
+request (`keys` again), and the next registration replaces the row; a refusal of the hub (`HubRefusal`: nothing was
+stored) writes nothing.
 
 `handover(env, session_id, pairing_id)` - only for this device's own `registered` pairing of the session: the
 session view of the hub (`GET /v1/device/sessions/{id}/orchestrator`) must name this session, its task owner and this
@@ -179,12 +184,22 @@ async def _register(env: OrchestratorEnv, session: LocalSession) -> str:
         "fp": fp,
         "device_sig": agent_format.sign_text(env.signing_key, text),
     }
-    registered = await env.hub.request("POST", REGISTER, body)
+    try:
+        registered = await env.hub.request("POST", REGISTER, body)
+    except HubTransportError as error:
+        # the hub may have stored the pairing (module docstring): the row names it, so its handover is this device's
+        await _registered(env, session.id, pairing_id)
+        return f"register_unknown reason={error.reason}"
     if registered.get("pairing_id") != pairing_id:
         return "register_invalid"
-    async with env.sessions.transaction() as conn:
-        await store.register(conn, session.id, pairing_id, env.now())
+    await _registered(env, session.id, pairing_id)
     return "registered"
+
+
+async def _registered(env: OrchestratorEnv, session_id: str, pairing_id: str) -> None:
+    """The row of the session's pairing registered at the hub, or one whose registration may have reached it."""
+    async with env.sessions.transaction() as conn:
+        await store.register(conn, session_id, pairing_id, env.now())
 
 
 def _handover_of(view: Mapping[str, Any], session: LocalSession, pairing_id: str) -> tuple[str, str] | None:
