@@ -1115,6 +1115,42 @@ a collapsed group renders none, the window moves back when the rows become fewer
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group. A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
 
+**By responsible person (owner order of 2026-12-12; only while the hub has `work_management` on).** "Group by" also
+offers "Responsible person" (`tasks.group.by` value `person`), and the first card "Only open tasks"
+(`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
+figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
+`/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with
+only the open tasks - one click. The responsible person of a task is its person when it has one, else the person who
+opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
+rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
+row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
+known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
+no device is no user or agent of the verified log, or only devices wrote them (a task a person request captured) and
+the row's `owner_id` is no user or agent of the log either - otherwise that owner, an agent read as its user, is the
+opener, the person the hub counts it for -, or none is verified although its title
+event is unverifiable, or the row names no title event and every title page of the workgroup was read; an alert above
+the groups names these tasks by number (`tasks.group.person.unresolved`). A row that names a title event the browser
+does not hold yet (its `task.meta` arrives after the row, or a dropped live channel lost it) stays in "Loading …": once
+every title page is read, the dashboard reads that task's `task.meta` itself (`task=`), when the row appears and again
+after every reconnect, so a knowable opener is never reported. Each header names the person, the number of open tasks and how many of them
+are active now (agent state starting or working) - `people` of the hub's counters (`people=1`,
+`agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same organizations, workgroups
+and hub filters as the counters, so only readable workgroups count and never a page-capped list) - and, when not all
+of them are shown, how many of the open tasks are shown: the group's open rows (status to do or begun), never its
+completed ones (`tasks.group.header.shown`). The groups follow the hub: most open tasks first, also a person none of
+whose rows is loaded yet; then the people of loaded rows the hub names no open task for, by name; then "Loading …".
+While a filter of the browser narrows the rows ("Only my tasks", the search, GitHub organisation or repository,
+labels, the table's filters, "Only not unique"), the hub's figures stay those of the hub filters: a person without a
+row that passes is no group then, and a line says that the figures are not narrowed by those filters
+(`tasks.group.person.narrowed`). An answer without `people` or with an entry without a person is no
+figure: the dashboard says "The figures per person could not be read." (`tasks.group.person.failed`) and forms no
+group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so;
+the board keeps its four status columns and does not group by person, like every other grouping, and reads no figures
+per person. A saved view keeps
+neither (no `view_group_by` value names it). This is not the start page's
+"By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
+this one every open task by its responsible person.
+
 "Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters (every organization
 and workgroup it names; with several the choices read "N chosen"), mode, columns, column names, order and widths; for
@@ -1248,10 +1284,31 @@ The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addend
 tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
 the look of Claude Code started locally.
 
-- **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
-  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
-  failover and grows live with the events of the stream.
+- **In the page frame, full screen on request** (changed 2026-12-12, pull request #1014, a fix of the owner's report:
+  before, the page was always fixed over the whole window): the page (`data-layout="terminal"`, `data-frame="framed"`)
+  stands in the app's frame like every other tab – the app's header and navigation stay – and fills the height left
+  below its top and above the bottom navigation or on-screen keyboard (`useFillHeight`, at least 320 px), so the
+  protocol scrolls in its own box and the input stays docked at its bottom; the page never grows with the protocol. One
+  slim dark bar ("← Tasks", the title, the tabs, "Full screen" / "Vollbild"), below it the text protocol
+  (`task.terminal.protocol`, class `claude-protocol`), real selectable and searchable text, newest at the bottom,
+  earlier pages on demand. Only the page is dark: it carries `theme-base`, and the frame around it keeps the person's
+  theme. "Full screen" lays the page over the whole window (`fixed inset-0`, `data-frame="full"`); while it is there no
+  theme is applied to the document (`OwnLook`, §12.3a). "Exit full screen" / "Vollbild verlassen" or Esc brings it back
+  into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
+  the frame interrupts the turn. The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  there.
+- **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
+  arrive (new events, a folded run opened, a size change; `useFollowEnd`). Scrolled away from the end (more than 24 px)
+  it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
+  lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
+  again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does). While it is away, the first line in view stays in its place: "Load more" and lines above the view that the
+  browser draws only later at their real height move nothing the person sees. The browser's scroll anchoring holds
+  them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
+  when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
+  changed by the same pull request), and `useFollowEnd` notes that line and its place on every scroll and scrolls it
+  back when the content changes or changes its size. In full screen the status line says "esc to exit full screen" /
+  "esc beendet Vollbild" instead of "esc to interrupt". It follows a new main session after a resume or failover and
+  grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
   version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
   (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
@@ -2956,13 +3013,15 @@ look of the client on a hub with the feature off.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them
-  draws what it drew on the base, in both themes. While one of these two pages is shown, no look is applied to the
-  document at all: the root carries no `data-theme`, so the canvas behind the page, the scheme of the root's scroll
-  bar and the browser's `theme-color` (`#ffffff`) are those of before the theme, whatever the person chose and
-  whatever the device asks for – the landing page is drawn pixel for pixel the same for a light and a dark device.
-  The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a first load, on a
-  navigation inside the app to and from the page, and when the task page changes between its tab "Claude Code" and
-  its other tabs, which take part in the theme.
+  draws what it drew on the base, in both themes. While the landing page, or the page "Claude Code" in full screen, is
+  shown, no look is applied to the document at all: the root carries no `data-theme`, so the canvas behind the page,
+  the scheme of the root's scroll bar and the browser's `theme-color` (`#ffffff`) are those of before the theme,
+  whatever the person chose and whatever the device asks for – the landing page is drawn pixel for pixel the same for a
+  light and a dark device. The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a
+  first load, on a navigation inside the app to and from the page, and when the task page changes between its tab
+  "Claude Code" and its other tabs, which take part in the theme. Since 2026-12-12 (pull request #1014) the page
+  "Claude Code" stands in the app's frame by default (§5.2a): the frame keeps the person's theme and only the page with
+  its protocol is dark (`theme-base`); it renders `OwnLook` only while it is in full screen.
 - **The choice** is a setting of the person at the hub (`settings.theme` of `GET /v1/me`, `PUT /v1/me/settings`,
   03-api.md §4.1): `system` – "Like the device", the value of a person who chose nothing –, `light` or `dark`. The
   section "Appearance" of `/settings/preferences` shows the hub's stored value as a group of three buttons and saves

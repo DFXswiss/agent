@@ -10,7 +10,7 @@ itself. It decides centrally **who** watches what and keeps the result:
 
 - **Assignment** (`assigned`, `GET /v1/device/pr-watch`): every link of an open task - whatever made it: the task's own
   `github.create_pull_request`, another task's, a person's `pr link` - with a sealed body and no final outcome, and
-  every link with a sealed body and an open attempt of auto-merge ("Auto-merge"), in a workgroup the device serves, is
+  every link with a sealed body whose auto-merge outcome is pending ("Auto-merge"), in a workgroup the device serves, is
   watched by the device of the task's **newest main session**, in whatever state that
   session is (working, idle, suspended, failed, stopped). That device holds the session's records, the person it acts
   for and the workgroup key, so it can open the link and read the pull request with the identity the task's operations
@@ -50,15 +50,16 @@ itself. It decides centrally **who** watches what and keeps the result:
 - **Live** (PR-LIST-OPEN): a report that changes what a reader is shown of a link - its first report, another state,
   another conflict, or a state the hub no longer called current read again (`_shown_anew`) - sends the frame
   `pr_watch` `{wg_id, epoch, tag, watch}` after the commit, only to the readers of the link's workgroup, so an open
-  "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state and a report that
-  only confirms a current state send nothing.
+  "Pull requests" view updates the row as the device's read arrives; a `checking` of a stored state, a report that
+  only confirms a current state and the report of a closed task's link (it changes no stored state) send nothing.
 - **Closed tasks** are never reopened by the watch: their links are not assigned and a report of one is `found:
-  false` - except a link with an open attempt of auto-merge (below), which stays assigned until the device reported
-  that attempt's outcome; its report keeps the merge state and decides auto-merge, but keeps no notice, starts no
-  session and audits no `pr.conflict`. The conflict stays visible where the last report left it (`watch` of the
-  link) and in `pr list`/`pr show`, which read a stored state the hub no longer calls current (older than
-  `CURRENT_S`, `watches`) fresh through a device; a person who writes into the task reopens it as always, and its
-  next session is told.
+  false` - except a link whose auto-merge outcome is pending (below), which stays assigned until the device reported
+  that outcome; its report only decides auto-merge and renews the link's `polled_at` (so it moves to the end of the
+  assignment like every reported link): it stores no merge state, keeps no notice, starts no session and audits no
+  `pr.conflict`, so a conflict first reported then counts as new once the task is reopened (`detected`).
+  The conflict stays visible where the last report of the open task left it (`watch` of the link) and in `pr
+  list`/`pr show`, which read a stored state the hub no longer calls current (older than `CURRENT_S`, `watches`) fresh
+  through a device; a person who writes into the task reopens it as always, and its next session is told.
 - **Once per conflict**: a notice is kept only for a `conflict_key` that was not told for the link (`told_key`); a
   report of a told session ends the link's waiting notice; a report that settles the state otherwise (`clean`, or the
   pull request `merged` or `closed`) drops it, while `checking` (pending data, or a link the device could not read
@@ -68,19 +69,26 @@ itself. It decides centrally **who** watches what and keeps the result:
   newer one: the device then takes only the person sealed into it), of an open task whose link has no final outcome.
   The device dedupes its own notices the same way (`agent_runner.github.watch`).
 - **Ended pull requests**: the device reports `merged` or `closed` for every link it watches, also for links nobody's
-  `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned (unless it has an open attempt
-  of auto-merge, below); a closed one stays (it may be reopened) and moves to the end of the assignment with every
+  `pr-outcomes` covers (a person's link). A merged pull request is no longer assigned (unless its auto-merge outcome
+  is pending, below); a closed one stays (it may be reopened) and moves to the end of the assignment with every
   report like every other.
 - **Auto-merge** (ADR-695 section 10): the assignment item of a link that is a candidate carries `auto_merge` (the
-  merge account, the protected paths, the release branches, the extra checks and the open attempt); the device reports
-  the facts of the head and the outcome of an attempt with the item (`Item.auto_merge`), and the hub decides on them
-  in the same transaction (`agent_hub.automerge.store.decide`, after the item's merge state was kept), answering the
-  item's `auto_merge` with the link's state and the merge it orders now. The report takes the audit lock before any row
-  of an item with `auto_merge` (`_lock`). A link with an open attempt (`automerge.OPEN_ATTEMPT`: `merging`, the
-  workgroup switch on with a merge account) stays assigned with that attempt and its report is found also when its
-  pull request has an outcome, is reported merged or its task is closed: the device merges right after the report that
-  ordered it, and the outcome route or the task's completion (ADR-387) may come before its next report - the hub takes
-  the outcome then (`merged`, audit and metric) and orders nothing new for a link that is no candidate any more.
+  merge account, the protected paths, the release branches, the extra checks and the attempt the hub ordered); the
+  device reports the facts of the head and the outcome of an attempt with the item (`Item.auto_merge`), and the hub
+  decides on them in the same transaction (`agent_hub.automerge.store.decide`, after the item's merge state was kept),
+  answering the item's `auto_merge` with the link's state and the merge it orders now. The report takes the audit lock
+  before any row of an item with `auto_merge` (`_lock`). A link whose outcome is pending (`automerge.OUTCOME_PENDING`:
+  `merging`) stays assigned and its report is found whatever changed since the order - its pull request has an
+  outcome, is reported merged, its task is closed, a person's setting restarted it, nothing wants it any more, the
+  workgroup switch is off or the merge account is no longer valid: the device merges right after the report that
+  ordered it, and these may come before its next report. Such an item carries `auto_merge` with `attempt` null unless
+  the link may still carry it out (`automerge.assignment`: a candidate no person's setting restarted since), else
+  `pending_attempt` with the attempt's ID only: the device reports the outcome it stored, or `outdated` for an attempt
+  it never began; the hub takes it then (`merged`, audit and metric; `outdated` ends the pending state; after a
+  person's setting a refusal or `outdated` starts the link afresh) and orders nothing new for a link that is no
+  candidate. A link the device cannot open is reported `checking`, with `auto_merge` carrying only that outcome. Which
+  of its attempt rows the device may stop reporting - the hub took the outcome, or no link awaits it any more - the hub
+  answers on `POST /v1/device/auto-merge-attempts` (`automerge.settled`).
 """
 
 from __future__ import annotations
@@ -122,7 +130,7 @@ STATES = ("clean", "conflict", "checking", "merged", "closed")
 ENDED_STATES = ("merged", "closed")
 """A pull request that ended (a closed one the watch reported may be reopened and stays assigned; a merged one is never
 assigned again, nor is a link with an outcome of `POST /v1/device/pr-outcomes`, `merged` or `closed`, until that
-route reports it open again - except while it has an open attempt of auto-merge, module docstring)."""
+route reports it open again - except while its auto-merge outcome is pending, module docstring)."""
 NEWEST_MAIN = (
     "SELECT s.id, s.state, s.device_id FROM hub.session s WHERE s.task_id = {task} AND s.depth = 0"
     " ORDER BY s.created_at DESC, s.id DESC LIMIT 1"
@@ -134,7 +142,7 @@ _ASSIGNED = (
     " LEFT JOIN hub.pr_link_watch w ON w.wg_id = l.wg_id AND w.epoch = l.epoch AND w.tag = l.tag"
     " WHERE l.wg_id = ANY(%s) AND l.sealed IS NOT NULL"
     " AND ((t.state <> 'closed' AND l.outcome IS NULL AND w.state IS DISTINCT FROM 'merged')"
-    f" OR {automerge.OPEN_ATTEMPT.format(link='l')})"
+    f" OR {automerge.OUTCOME_PENDING.format(link='l')})"
     " AND n.device_id = %s ORDER BY w.polled_at ASC NULLS FIRST, l.created_at DESC, l.epoch DESC,"
     ' l.tag COLLATE "C" DESC LIMIT %s'
 )
@@ -157,7 +165,7 @@ text only for the conflict it names and otherwise takes only the person sealed i
 no turn of its own, and `develop` moves while it starts)."""
 _LINK = (
     "SELECT l.task_id, t.state, n.id, n.state, n.device_id, t.org_id,"
-    f" {automerge.OPEN_ATTEMPT.format(link='l')} FROM hub.pr_link l"
+    f" {automerge.OUTCOME_PENDING.format(link='l')} FROM hub.pr_link l"
     " JOIN hub.task t ON t.id = l.task_id"
     f" LEFT JOIN LATERAL ({NEWEST_MAIN.format(task='l.task_id')}) n ON true"
     " WHERE l.wg_id = %s AND l.epoch = %s AND l.tag = %s"
@@ -235,10 +243,7 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
         (item.wg_id, item.epoch, item.tag),
     ).fetchone()
     if item.state == "checking" and previous is not None:
-        connection.execute(
-            "UPDATE hub.pr_link_watch SET polled_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
-            (now, item.wg_id, item.epoch, item.tag),
-        )
+        _polled(connection, item, now)
         return cast(str | None, previous[3])
     conflict = item.state == "conflict"
     since = None
@@ -254,6 +259,15 @@ def _watch(connection: Connection, item: Item, now: datetime) -> str | None:
     if item.state in ("clean", *ENDED_STATES):
         _drop_notice(connection, item)
     return None if previous is None else cast(str | None, previous[3])
+
+
+def _polled(connection: Connection, item: Item, now: datetime) -> None:
+    """Renew only `polled_at` (the assignment order) of the link's stored state; nothing else of it changes, and a link
+    without one stays without."""
+    connection.execute(
+        "UPDATE hub.pr_link_watch SET polled_at = %s WHERE wg_id = %s AND epoch = %s AND tag = %s",
+        (now, item.wg_id, item.epoch, item.tag),
+    )
 
 
 def _drop_notice(connection: Connection, item: Item) -> None:
@@ -380,7 +394,7 @@ def _start(connection: Connection, task: TaskRow, *, now: datetime, online_secon
 @dataclass(frozen=True)
 class Watched:
     """The task of a link the device watches, its newest main session and that session's state; `task_open` False
-    for a closed task's link watched only for its open attempt of auto-merge (module docstring, "Closed tasks")."""
+    for a closed task's link watched only for its pending auto-merge outcome (module docstring, "Closed tasks")."""
 
     org_id: UUID
     task_id: UUID
@@ -391,7 +405,7 @@ class Watched:
 
 def _watched(connection: Connection, view: DeviceView, device: UUID, item: Item) -> Watched | None:
     """The scope of a link the device watches (module docstring, "Report"), else None: outside its workgroups, unknown,
-    of a closed task without an open attempt of auto-merge, of a task whose newest main session is on another device,
+    of a closed task without a pending auto-merge outcome, of a task whose newest main session is on another device,
     or told to a session that is not that one."""
     if not view.reads_wg(item.wg_id):
         return None
@@ -467,19 +481,28 @@ def _one(
     """The answer of one item, the `pr.conflict` events it audited and the auto-merge events it audited (counted after
     the commit); a session is started only for a task whose prompt lock the report took first (`locked`) - a session
     that ended after the report took its locks waits for the next report. An item with `auto_merge` is decided by
-    `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept."""
+    `agent_hub.automerge.store.decide` (ADR-695 section 10 points 4 and 6) after its merge state was kept; the item of
+    a closed task (found only while its auto-merge outcome is pending) is only decided and renews `polled_at`: no merge
+    state, no notice, no session, no audit (module docstring, "Closed tasks")."""
     answer: dict[str, Any] = {"wg_id": item.wg_id, "epoch": item.epoch, "tag": item.tag, "found": False}
     scope = _watched(connection, view, device, item)
     if scope is None:
         return answer, [], []
-    previous = connection.execute(
-        "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch WHERE wg_id = %s AND epoch = %s AND tag = %s",
-        (item.wg_id, item.epoch, item.tag),
-    ).fetchone()
-    told_key = _watch(connection, item, now)
     answer["found"] = True
-    if _shown_anew(previous, item, now):
-        _frame(connection, effects, scope.org_id, item, now)
+    previous: tuple[Any, ...] | None = None
+    told_key: str | None = None
+    if scope.task_open:  # a closed task stores nothing of the watch: a reopened task detects the conflict anew
+        previous = connection.execute(
+            "SELECT conflict_key, state, checked_at FROM hub.pr_link_watch"
+            " WHERE wg_id = %s AND epoch = %s AND tag = %s",
+            (item.wg_id, item.epoch, item.tag),
+        ).fetchone()
+        told_key = _watch(connection, item, now)
+        # the live frame of a kept state the report changed (PR-LIST-OPEN); a closed task's stored state stays as it was
+        if _shown_anew(previous, item, now):
+            _frame(connection, effects, scope.org_id, item, now)
+    else:  # only the assignment order: the link moves to the end like every reported one, its stored state stays
+        _polled(connection, item, now)
     merged: list[str] = []
     if item.auto_merge is not None:
         key = (item.wg_id, item.epoch, item.tag)

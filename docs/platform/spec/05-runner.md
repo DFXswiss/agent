@@ -2056,8 +2056,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
   10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
   checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
-  `task.meta`, `task.agent_name` - of a task that never ran on the device, and every task it holds a key of,
-  `taskkeys.TaskKeys.tasks`; `GET /v1/device/tasks/{task}`,
+  `task.meta`, `task.agent_name` - of a task that never ran on the device, its auto-merge attempts -
+  `runner.auto_merge_attempt`, also the row the watch writes for a link it cannot open of a task the device holds
+  nothing else of, ADR-695 §10 - and every task it holds a key of, `taskkeys.TaskKeys.tasks`;
+  `GET /v1/device/tasks/{task}`,
   `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
   and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
   an unreachable hub change nothing.
@@ -2067,8 +2069,14 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   (`mac_erase.confirmed_at`), one of its operations runs, a checkpoint of it is due or not uploaded, the hub does not
   hold its newest checkpoint (a checkpoint or log the hub refused is the only copy and holds the wipe), usage of its
   sessions is not in the outbox, the outbox still holds an item of the task (`outbox`: by its `task_tag`, also an
-  acknowledged one until the retention prunes it and one held for a newer key epoch), or a pull-request link or
-  involvement of it is not registered (`taskwipe.wipe.GATES`).
+  acknowledged one until the retention prunes it and one held for a newer key epoch), a pull-request link or
+  involvement of it is not registered, or an auto-merge attempt of it (`runner.auto_merge_attempt`) is not reported
+  (`auto_merge`, ADR-695 §10: an outcome the hub has not taken, or none yet; the watch reports it with the link's next
+  report, and after each round it names its unreported rows to the hub, `POST /v1/device/auto-merge-attempts`, and
+  marks reported those the hub answers it no longer awaits - their outcomes taken although the answer was lost, or no
+  link waiting for them any more; only a row the hub still awaits holds the wipe, and only of a task recorded
+  `closed`: of a task recorded `gone` the hub never ends an attempt, it assigns links only in workgroups the device
+  serves, so its rows hold nothing and go with the wipe) (`taskwipe.wipe.GATES`).
   The existing paths end each of them (the step `workvm` deletes the task's VMs at once, §6.3, the Macs are released,
   the final checkpoint is taken and uploaded, §6.6).
 - Then, in this order: the guest of each workgroup VM a session of the task ran on removes the ended session at once,
@@ -2099,10 +2107,11 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   `attempts`) is written.
 - The record keeps how the task was learned (`learned`): the audits of a `gone` task name it only as their target, the
   hub would refuse its ID. A task learned `closed` that the desired state no longer names (the device may have left its
-  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit -
-  before its deleting transaction, once every precondition and the guests let it through, and before a failure with a
-  new reason - and recorded `gone` on that answer; an attempt that waits asks nothing, so these questions follow the
-  retry back-off below, at most one per attempt.
+  workgroup meanwhile) is asked about once more (`GET /v1/device/tasks/{task}`) where an attempt writes an audit or the
+  gate `auto_merge` holds it - before its deleting transaction, once every precondition and the guests let it through,
+  before a failure with a new reason, and before every failure `held_auto_merge`, also with the same reason - and
+  recorded `gone` on that answer, after which the next attempt wipes it; an attempt that waits asks nothing, so these
+  questions follow the retry back-off below, at most one per attempt.
 - A failed attempt is recorded `failed` with a closed code and retried after 30 s, doubling, at most hourly, until one
   succeeds; a precondition still holding a day after the close is a failure `held_<precondition>`. Each failure logs
   `runner.alert task_wipe_failed task_id=… attempts=… reason=…` and counts in
@@ -3146,9 +3155,24 @@ behind the others in the hub's order.
 
 **Auto-merge on the watch** (`github.automerge`, ADR-695 §10, `contracts/changes/ADR-695.md`): the hub decides auto-merge;
 the watching device measures and carries out (ADR-820). An assignment item with `auto_merge` is a link the hub made a
-candidate, or one with an open attempt whose outcome the hub has not taken yet (also of an ended pull request or a closed
-task, ADR-695 §10 point 2); an item without it is read and reported exactly as before. Its report item carries `auto_merge {facts,
-attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
+candidate, or one whose outcome the hub has not taken yet (also of an ended pull request, a closed task, a link a
+person's setting restarted, a link nothing wants any more, with the workgroup switch off or without a valid merge
+account, ADR-695 §10 point 2): for such a link that may not carry the attempt out (no candidate, or restarted by a
+person's setting) the hub sends `attempt` null with the attempt's ID in `pending_attempt` (and `identity_id` null
+while the workgroup holds it): the device carries nothing out and reads nothing, reports the outcome it stored for that
+ID, and writes an ID it has no row for as `outdated` (it never began it; the row keeps a later order of the ID from
+being carried out) and reports that; an item without it is read and reported exactly as before. A link the device
+cannot open (no record of its session, no key of its epoch) is reported `checking`; with an `auto_merge` in its form it
+carries nothing out and reads nothing, and the attempt it names (`attempt` or `pending_attempt`) is reported like a
+pending one, with facts null (`unopened_item`). A row without an outcome (the daemon stopped during its merge call) is
+settled from the pull request with the merge account (`outcome_of`): while `identity_id` is null, or while the device
+cannot open the link, it is not reported, and nothing merges meanwhile. After each round the device names its
+unreported attempt rows (the oldest 100) to the hub (`POST /v1/device/auto-merge-attempts`) and marks reported, also
+without an outcome, exactly those the hub answers it no longer awaits (`settled`: no link is `merging` with them any
+more); a refusal (an older hub without the route) or an unreachable hub changes nothing. The wipe of a closed task
+waits while one of its attempt rows is not reported, unless the device recorded the task `gone` (§6.8, gate
+`auto_merge`). Its report item carries `auto_merge
+{facts, attempt}`. The facts are read on the pull request's current head with the merge account the hub names (`identity_id`,
 an organization's company record, ADR-681; no other identity), scoped to the repository, acting for the task owner while
 the owner still writes in the workgroup: open, draft, fork; the human draft hold as lifecycle reconciliation reads it
 (`none`, `held`, `pending`, `unavailable`); the base against `auto_merge.bases` of the trusted `.github/pr-guard.json`
@@ -3163,14 +3187,16 @@ list GitHub cuts counts as protected); the approvals of the head; the named chec
 state words, counts and a time reach the hub, the head and the facts as opaque keys (`head_key`, `facts_key`,
 04-crypto.md §4.11b like the conflict key, each under its own key of the workgroup epoch). A fact that cannot be read is
 its failing value; a pull request, trusted file or head that cannot be read, a head that moved while the facts were
-read, or an `auto_merge` that misses a field (ADR-820 §4) is `facts` null. An `attempt` the assignment or the answer of
+read, or an `auto_merge` that misses a field or names no merge account (ADR-820 §4) is `facts` null; the oldest
+outcome the hub has not taken is reported also then. An `attempt` the assignment or the answer of
 a report orders is carried out once per ID (`runner.auto_merge_attempt`, written before anything else, so a restart
 never repeats it): the facts are read again right before the merge call, and only with the same `head_key` and
 `facts_key` does the device call `PUT …/pulls/{n}/merge` with `sha` = that head and `merge_method` `merge`; `405` is
 `refused` `rights_denied`, `409` `refused` `merge_outdated`, another failure `refused` `upstream_error`
 (`github_not_connected` without the merge account), otherwise the attempt is `outdated` and nothing is called. The
-outcome goes with the link's next report until the hub's answer names the item; an attempt the daemon stopped in during
-the merge call is settled by the pull request (`merged` when GitHub reports it merged, else `outdated`).
+outcome goes with the link's next report until the hub's answer names the item, or until the hub answers that it no
+longer awaits the attempt; an attempt the daemon stopped in during the merge call is settled by the pull request
+(`merged` when GitHub reports it merged, else `outdated`).
 
 ### 11.6 `claude.login` of a further subscription – full login (KOR-71, ADR-092 §1)
 
@@ -3514,7 +3540,7 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   address, the owner's client ID and secret, refresh token, scope) in place of `imap_password` gets, once per
   operation and before the first look, a short-lived access token from `mail.oauth.access(context, mailbox,
   operation_id)` - the one function of the mailbox path every operation on a released mailbox uses (the writing
-  operations of stage S2a adopt it). First the hub decides the use (`POST /v1/device/mailboxes/{id}/use`, 03-api.md
+  operations of stage S2a are to adopt it in a later step; until then they refuse such a mailbox). First the hub decides the use (`POST /v1/device/mailboxes/{id}/use`, 03-api.md
   §6.1): it allows only the device rule E-62 names - on a platform device the central executor, never the runner
   device the session runs on - and its `403` is `rights_denied` before anything is sent (`hub_unreachable` when the
   hub cannot be asked). The token address must be `https`, and the token address's host and the
@@ -3534,6 +3560,34 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
   answer. The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
   login mailbox for them.
+
+`mail.draft`, `mail.send`, `mail.label` (ADR-904 stage S2a; `agent_runner.mail.executors`, `writer`):
+- **Which mailbox**: as `mail.find`. **The hub decides** (rule E-76): before anything is opened towards the mailbox
+  the device asks `POST /v1/device/mailboxes/{id}/write-use` with the session and the operation (`mailboxes.use`); a
+  refusal ends the operation `rights_denied` (with the reason's sentence), `not_found` or `hub_unreachable`
+  (retryable); while the answer names `held_until` the device does nothing else and asks again after the hub's
+  `retry_after_seconds` (1-60; the hub's schedule, `agent_hub.vault.hold.ASK_AGAIN_SECONDS`, the one hold of
+  `mail.send` and `telegram.send`); an answer without a decision, or one that holds without a valid
+  `retry_after_seconds`, is `upstream_error` with `decision_missing` (never a schedule or default of the device's own,
+  ADR-820 §4) - read as for `telegram.send` (`agent_runner.operations.hold.held`).
+- **Mechanics** (`writer`, in a thread): implicit TLS with the device's trust store, 30 s per command; the folder by its
+  RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
+  password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
+  `UID STORE` and `UID MOVE` (a server without `MOVE` is `upstream_error`, nothing is copied).
+- **Before the hub is asked**: a mailbox with an IMAP password - one with the provider's own sign-in (`oauth`, stage
+  S2c) is `upstream_error` (`executors.PROVIDER_SIGN_IN`, nothing asked, sent or stored) until a later step adopts
+  `mail.oauth.access` for these operations -, the SMTP server of the record (`mail.send`) and the mail composed and
+  serialised once
+  (text that cannot be encoded - the formal checks refuse a lone surrogate in subject or body first -:
+  `params_invalid`, nothing asked or sent).
+- **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused - a refused sign-in
+  or a server without one says nothing was sent or stored -, the SMTP server refused every recipient, no SMTP server in
+  the record, TLS), `timeout` - retryable for `mail.label` and for a server that could not be reached at all (nothing
+  left the device, `writer.NotSent`); a draft or
+  a send whose server stopped answering is not retried and says what to check, and a `mail.send` found `executing`
+  after a restart ends `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `mail.write` (target the mailbox) with `{operation_id, owner_id, action,
+  recipients, result}` for every outcome after the mailbox was chosen - never an address, subject, body, flag or folder.
 
 ### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
 
@@ -3727,9 +3781,10 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
   and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
   `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
-  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.hold.ASK_AGAIN_SECONDS`);
   an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
-  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4; the one reading of a hold,
+  `agent_runner.operations.hold.held`, shared with `mail.send`).
 - **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
   runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
   (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for

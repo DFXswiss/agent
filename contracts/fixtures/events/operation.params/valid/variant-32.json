@@ -1,0 +1,16 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "mail.send",
+  "params": {
+    "mailbox": "office",
+    "to": [
+      "alice@example.com"
+    ],
+    "cc": [
+      "bob@example.org"
+    ],
+    "subject": "Meeting notes",
+    "body": "Hello,\nthe notes are attached below.\n"
+  },
+  "idempotency_key": "notes-2026-12-11"
+}

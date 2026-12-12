@@ -5317,6 +5317,9 @@
               "type": "null"
             }
           ]
+        },
+        "write": {
+          "$ref": "#/$defs/mailbox_write"
         }
       },
       "required": [
@@ -5330,7 +5333,24 @@
         "use"
       ],
       "additionalProperties": false,
-      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose"
+      "description": "metadata of a mailbox (a mailbox credential record, ADR-099); never the address, host, user, password, name or purpose; write: the owner's settings of mail.draft, mail.send and mail.label (ADR-904 stage S2a; sent by the hub since that stage)"
+    },
+    "mailbox_write": {
+      "type": "object",
+      "description": "the owner's settings of the writing operations on a mailbox (ADR-904 stage S2a, decisions 8 and 13): business - a business mailbox serves every task of a workgroup it is released to (ADR-099 section 3); otherwise it is personal and serves only the owner's own tasks in a workgroup of the owner's private organization where the owner is the only writer; confirm - every mail.send waits for the owner's confirmation of the message (optional, off by default, E-11)",
+      "properties": {
+        "business": {
+          "type": "boolean"
+        },
+        "confirm": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "business",
+        "confirm"
+      ],
+      "additionalProperties": false
     },
     "mailbox_record": {
       "type": "object",
@@ -5676,6 +5696,9 @@
         },
         "groups": {
           "$ref": "#/$defs/task_count_groups"
+        },
+        "people": {
+          "$ref": "#/$defs/task_count_people"
         }
       },
       "required": [
@@ -5733,6 +5756,45 @@
       "required": [
         "field",
         "values",
+        "complete"
+      ],
+      "additionalProperties": false
+    },
+    "task_count_people": {
+      "type": "object",
+      "description": "The open tasks (status todo or inProgress) per responsible person (only in an answer to a request with people=1; agent_hub.tasks.people): the task's person, else the person who opened it, an agent read as its user - every task has one, so there is no entry without a person. open counts the person's open tasks that match every other filter of the request, active those of them whose agent works now (state starting or working). The most open tasks first, then the person's ID; at most 200 people, complete false when there are more.",
+      "properties": {
+        "items": {
+          "type": "array",
+          "maxItems": 200,
+          "items": {
+            "type": "object",
+            "properties": {
+              "person_id": {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              "open": {
+                "type": "integer",
+                "minimum": 1
+              },
+              "active": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "person_id",
+              "open",
+              "active"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "complete": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "items",
         "complete"
       ],
       "additionalProperties": false
@@ -6213,7 +6275,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the hub's ordered merge is open with the workgroup switch on and a merge account, until the device's outcome of it is taken; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -6305,10 +6367,17 @@
     },
     "auto_merge_assignment": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link: the merge account (identity_id, the only identity the device merges with), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one)",
       "properties": {
         "identity_id": {
-          "$ref": "../common.json#/$defs/uuid"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "protected_paths": {
           "type": "array",
@@ -6344,6 +6413,19 @@
               "type": "null"
             }
           ]
+        },
+        "pending_attempt": {
+          "description": "contracts/changes/ADR-695.md: present only for a link whose outcome is pending and that may not carry it out (attempt null: no candidate, or restarted by a person's setting): the ID of the attempt the hub ordered and has not taken the outcome of, for the report only - never an order",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
@@ -7121,13 +7203,22 @@
     },
     "vault_confirmation": {
       "type": "object",
-      "description": "a telegram.send the hub holds for the confirmation of the user who switched the item's confirmation on (ADR-904 stage S2b, decision 8): the operation, the item, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
+      "description": "a send the hub holds for the confirmation of one user (ADR-904 decision 8; the one hold of agent_hub.vault.hold): a telegram.send with a vault item (subject vault_item, stage S2b) for the user who switched the item's confirmation on, or a mail.send with a mailbox (subject mailbox, stage S2a) for the mailbox's owner. It names the operation, the subject, the task, session, workgroup and organization, when it was asked and until when it waits; allow and decided_at once the user decided (null before). The message itself - chat and text, or recipients, subject and body - is in the operation's sealed parameters, which the user opens as a member of the workgroup.",
       "properties": {
         "operation_id": {
           "$ref": "../common.json#/$defs/uuid"
         },
+        "subject": {
+          "type": "string",
+          "enum": [
+            "vault_item",
+            "mailbox"
+          ],
+          "description": "what the send acts with: a vault item (telegram.send) or a mailbox record (mail.send)"
+        },
         "item_id": {
-          "$ref": "../common.json#/$defs/uuid"
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the subject's ID - the vault item, or for subject mailbox the mailbox record; the {id} of PUT /v1/vault/items/{id}/confirmations/{operation}"
         },
         "task_id": {
           "$ref": "../common.json#/$defs/uuid"
@@ -7170,6 +7261,7 @@
       },
       "required": [
         "operation_id",
+        "subject",
         "item_id",
         "task_id",
         "session_id",

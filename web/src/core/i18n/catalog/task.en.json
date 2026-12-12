@@ -16,6 +16,8 @@
   "details.charges.loading": "Loading the costs…",
   "terminal.label": "Claude Code",
   "terminal.back": "← Tasks",
+  "terminal.fullscreen": "Full screen",
+  "terminal.fullscreen.leave": "Exit full screen",
   "terminal.offline": "Offline – the input is kept and can be sent once the connection is back",
   "terminal.start.counting": "Starting Claude Code in a VM… {seconds} s",
   "terminal.start.delayed": "Starting Claude Code in a VM – {step} ({seconds} s)",
