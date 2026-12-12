@@ -16,8 +16,15 @@ import { open, paramsOf } from './world';
 
 // the canvas chart is drawn in the browser specs; here it names its series
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({
-  default: (props: { title: string; labels: readonly string[]; formatAxis: (value: number) => string }) => (
-    <p data-testid="uplot">{`${props.title}: ${props.labels.join(', ')}; axis ${props.formatAxis(1_200_000)}`}</p>
+  default: (props: {
+    title: string;
+    labels: readonly string[];
+    formatAxis: (value: number) => string;
+    palette: readonly { name: string }[];
+  }) => (
+    <p data-testid="uplot" data-palette={props.palette.map((token) => token.name).join(' ')}>
+      {`${props.title}: ${props.labels.join(', ')}; axis ${props.formatAxis(1_200_000)}`}
+    </p>
   ),
 }));
 
@@ -182,6 +189,11 @@ describe('the overview of the costs', () => {
       'Computed costs per day: Tokens, vCPU, Memory, Disk, Mac, Network egress; axis 1.2',
     );
     expect(await within(charts[1]!).findByTestId('uplot')).toHaveTextContent('Real costs per day: Tokens, Runtime');
+    // a stacked chart tells every type apart: a token of its own per series
+    const tokens = within(charts[0]!).getByTestId('uplot').dataset.palette!.split(' ');
+    expect(tokens).toHaveLength(6);
+    expect(new Set(tokens).size).toBe(6);
+    expect(within(charts[1]!).getByTestId('uplot').dataset.palette).toBe('chart-series-1 chart-series-2');
     fireEvent.click(within(charts[0]!).getByTestId('monitoring.chart.table-toggle'));
     const table = within(charts[0]!).getByRole('table');
     expect(table).toHaveTextContent('Tokens');

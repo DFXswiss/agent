@@ -278,7 +278,7 @@ export default function UPlotChart(props: ChartProps) {
   // the bar chosen with the keyboard (a bar chart, `bars`); null while none is
   const chosen = useRef<number | null>(null);
   // the colours of the page's theme (`colors.ts`); a new look builds the chart again
-  const colors = useChartColors();
+  const colors = useChartColors(props.palette);
   // the focus comes from a click (not from the keyboard)
   const pointer = useRef(false);
   useLayoutEffect(() => {

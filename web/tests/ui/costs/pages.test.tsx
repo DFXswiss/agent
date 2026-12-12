@@ -131,6 +131,16 @@ describe("one person's page", () => {
     expect(within(rows[2]!).queryByTestId('costs.task.state')).toBeNull();
   });
 
+  it('renders every task of the first page, six of six', async () => {
+    const six = Array.from({ length: 6 }, (_, index) => personTask(task(index), 100 + index, index !== 3));
+    open(`${COSTS}/people/${ADA}`, () => personAnswer(ADA, six));
+    await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(6));
+    expect(screen.getByTestId('costs.person.page.count')).toHaveTextContent('6 entries');
+    expect(screen.getAllByTestId('costs.task.row').map((row) => row.parentElement!.dataset.task)).toEqual(
+      six.map((item) => item.task_id),
+    );
+  });
+
   it('loads further tasks with the hub cursor and then reads no more by itself', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     const { targets } = open(`${COSTS}/people/${BOB}`, (target) =>

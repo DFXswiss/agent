@@ -30,6 +30,7 @@ import { Explain } from '../../responsive/Explain';
 import { useReason } from '../../settings/sections/github/reason';
 import { useUnits } from '../monitoring/units';
 import { useDirectory, useOrgView } from '../tasks/hooks';
+import { COMPUTED_PALETTE, REAL_PALETTE } from './palette';
 import type { CostPeriodState, CostRead } from './useCosts';
 
 export const MAIN = 'mx-auto flex w-full min-w-0 max-w-5xl flex-col gap-4 p-4';
@@ -579,6 +580,7 @@ export function Course({ view }: { readonly view: CostView }) {
         }
         data={computed}
         labels={COMPUTED_TYPES.map((type) => typeName(t, type))}
+        palette={COMPUTED_PALETTE}
         {...shared}
       />
       <Chart
@@ -591,6 +593,7 @@ export function Course({ view }: { readonly view: CostView }) {
         }
         data={real}
         labels={REAL_TYPES.map((type) => typeName(t, type))}
+        palette={REAL_PALETTE}
         {...shared}
       />
     </section>

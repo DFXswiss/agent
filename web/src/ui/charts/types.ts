@@ -23,6 +23,15 @@ export interface ChartProps {
   readonly formatAxis?: ((value: number) => string) | undefined;
   /** The time axis of another chart this one stands below (`ChartAxis`); absent, the axis of its own points. */
   readonly axis?: ChartAxis | undefined;
+  /** Theme tokens of the series in their order, for a chart with more series than the chart tokens
+   *  (`chart-series-1` … `-4`) that must tell every one apart (a stacked chart); absent, the chart tokens in turn. */
+  readonly palette?: readonly SeriesToken[] | undefined;
+}
+
+/** A theme token a series is drawn with (`theme/tokens.ts`), with its light value for a stylesheet that names none. */
+export interface SeriesToken {
+  readonly name: string;
+  readonly light: string;
 }
 
 /** The time axis a chart shares with the one above it (the token use per hour with the course of "net free", "My
