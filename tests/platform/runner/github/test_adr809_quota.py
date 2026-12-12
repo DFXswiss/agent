@@ -130,7 +130,8 @@ def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before
     """GitHub renews an installation token every hour and the daemon mints a new one after a `401`: the new token
     finds what the token before kept - an object named by its SHA is answered without a request, the repository while
     its answer is fresh. GitHub's `ETag` follows the token, so a conditional read of the new token is counted (`200`);
-    another permission set keeps its own answers."""
+    another operation type of the same repository reads with the same read token and finds the same answers (the read
+    token of `app.AppTokens.reader`)."""
     github = start_github(world=app_world())
     context = context_of(github)
     settings = context.github_settings
@@ -143,7 +144,7 @@ def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before
         async with ops.app_client(context, found, scope) as client:
             for path in paths:
                 await client.request("GET", path)
-            return client.cache_key, client._token or ""  # which token read it
+            return client.cache_key, client._read_token or ""  # which token read it
 
     def seen() -> dict[str, dict[str, int]]:
         return {
@@ -166,9 +167,9 @@ def test_every_token_of_one_installation_key_finds_the_answers_of_the_one_before
         third_key, third_token = await read(scope)
         assert (third_key, third_token not in (first_token, second_token)) == (first_key, True)
         assert seen()["commit"] == {"counted": 1, "cached": 2}
-        other_key, _ = await read(app.Scope(keeper.MERGE_TYPE, REPO, reads=frozenset({"checks"})))
-        assert other_key != first_key  # another permission set keeps its own answers
-        assert seen()["commit"] == {"counted": 2, "cached": 2}
+        other_key, other_token = await read(app.Scope("github.get_checks", REPO))
+        assert (other_key, other_token) == (third_key, third_token)  # another type reads with the same read token
+        assert seen()["commit"] == {"counted": 1, "cached": 3}
 
     run(main)
 
@@ -497,13 +498,13 @@ def test_what_the_query_could_not_answer_is_read_with_rest(start_github: Any) ->
                 assert missing.value.kind == "not_found"
                 with pytest.raises(CheckFailed):  # not a branch of a wanted pull request: REST
                     await merge_base._tip(client, REPO, "nowhere")
-                assert (await pulls.read_pull(client, REPO, 2))["state"] == "open"
-        # `mergeable` was not computed before the query: a caller that reads it reads with REST until it is
+                assert (await pulls.read_pull(client, REPO, 2))["mergeable"] is True
+        # `mergeable` was not computed before the query: a caller that reads it gets it from the query asked again
         assert github.paths() == [
             "POST /graphql",
             f"GET /repos/{REPO}/pulls/99",
             f"GET /repos/{REPO}/git/ref/heads/nowhere",
-            f"GET /repos/{REPO}/pulls/2",
+            "POST /graphql",
         ]
 
     run(main)
@@ -525,8 +526,8 @@ def test_a_repository_the_token_does_not_reach_is_read_with_rest(start_github: A
 
 
 def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
-    """The keeper's App token (`pull_requests: read`) is answered; a token of `issues` alone is refused (`FORBIDDEN`)
-    and reads with REST."""
+    """Every App client of the repository reads with its read token (`app.AppTokens.reader`): the keeper's and an
+    issue reader's client share one key, so the round's one query answers both."""
     github = start_github(world=app_world(tasks=1))
     context = context_of(github)
     found = the_app()
@@ -536,10 +537,9 @@ def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
             async with ops.app_client(context, found, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
                 assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
             async with ops.app_client(context, found, app.Scope("github.list_issues", REPO)) as client:
-                with pytest.raises(GitHubError):
-                    await pulls.read_pull(client, REPO, 2, settled=False)
-        assert github.paths().count("POST /graphql") == 2
-        assert github.paths()[-1] == f"GET /repos/{REPO}/pulls/2"
+                assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
+        assert github.paths().count("POST /graphql") == 1
+        assert f"GET /repos/{REPO}/pulls/2" not in github.paths()
 
     run(main)
 
@@ -657,8 +657,9 @@ def test_a_read_that_does_not_use_mergeable_reads_once(start_github: Any) -> Non
 def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
     store_dsn: str, start_github: Any, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """The watch reads `mergeable`: its first round after a move reads the pull request with REST until GitHub computed
-    it (the query found it `UNKNOWN`); the next round takes it from the query without a REST read of it."""
+    """The watch reads `mergeable`: in its first round after a move the query found it `UNKNOWN`, so the round asks the
+    query again for it (`pullbatch.Batch.settle`) instead of reading the pull request with REST; the next round takes
+    it from its one query."""
     github = start_github(world=merge_world())
     hub = Hub()
     with_hub(monkeypatch, hub)
@@ -670,7 +671,8 @@ def test_a_round_of_the_watch_reads_a_settled_pull_request_from_the_query(
         before = len(r.journal())
         await watch.run_once(deliverer)
         first = r.journal()[before:]
-        assert ("POST /graphql", f"GET /repos/{REPO}/pulls/1") == (first[0], first[1])
+        assert (first[0], first[1]) == ("POST /graphql", "POST /graphql")
+        assert f"GET /repos/{REPO}/pulls/1" not in first
         before = len(r.journal())
         await watch.run_once(deliverer)
         second = r.journal()[before:]

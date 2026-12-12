@@ -594,7 +594,7 @@ covers that.
 | GB-06 | low | moves | threshold, local-state, retry-policy | `src/agent_runner/github/moved_target.py` `MAX_ANSWERS`, `store`, `stored`, `settled`, `turn_start`, `answer_id` (98, 454-509, 626) | that a session gets at most 2 answers in a row, that a turn end is judged once, and that an unfinished check is repeated every tick. | WP-28 |
 | GB-16 | low | moves | policy-check | `src/agent_runner/github/ops.py` `text`, `integer`, `obj`, `flag` and the patterns (48-57, 318-343) | that an answer outside the result contract is `upstream_error` instead of being passed on. | WP-26 |
 | GB-17 | low | moves | threshold, rank, fallback | `src/agent_runner/github/pages.py` `fit`, `next_page` (39-54); `src/agent_runner/github/pulls.py` `fit`, `get_pull_request` (163-218); `src/agent_runner/github/pull_list.py` `list_pull_requests` (56-79); `src/agent_runner/github/repos.py` `list_repositories` (72-88); `src/agent_runner/github/push.py` `brought`, `list_commits` (205-247) | what is dropped first when a result is too large (newest comments, then body, files, title; patches by a 1 MiB total), the list defaults when a parameter is absent (`open`, `created`, `desc`, 30, page 1), and how many entries a result names. | WP-27 |
-| GB-23 | low | moves | retry-policy, threshold | `src/agent_runner/github/pulls.py` `read_pull` (142-152) | that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on. | WP-27 |
+| GB-23 | low | moves | retry-policy, threshold, fallback | `src/agent_runner/github/pulls.py` `read_pull` (142-152); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3) | that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST, with the brief GraphQL query, or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer leaves the read to REST. | WP-27 |
 | GB-25 | low | moves | fallback | `src/agent_runner/github/pulls.py` `_brief` (331-348) | that a lasting refusal of the checks reads returns the answer without `checks`, while rate limits, `401` and SSO fail the read. | WP-27 |
 | GB-33 | low | moves | threshold, policy-check, fallback | `src/agent_runner/github/rebase.py` `_line`, `_Reads.blob`, `_merged`, `written_before`, `_replay`, `_move`, `rebase` (162-416) | at most 100 commits and 1000 blob reads, only a linear line, any conflict stops with nothing moved, an already-applied commit is dropped, an earlier attempt's commits are reused, and the forced move is settled like a push. | WP-27 |
 | GB-36 | low | moves | fallback | `src/agent_runner/github/repos.py` `_lists`, `list_repositories` (51-88) | that a token GitHub refuses at the App endpoints lists `/user/repos` instead, and that data without `restricted` counts as restricted when its list is not empty. | WP-27 |
@@ -1126,7 +1126,8 @@ covers that.
 | `src/agent_runner/github/pull_list.py` | GB-17 |
 | `src/agent_runner/github/pull_status.py` | GB-04, GB-21, GB-22 |
 | `src/agent_runner/github/pull_update.py` | none - carries out parameters |
-| `src/agent_runner/github/pullbatch.py` | none - batches the keeper's GitHub reads, transport |
+| `src/agent_runner/github/pullbatch.py` | GB-23 |
+| `src/agent_runner/github/pullquery.py` | GB-23 |
 | `src/agent_runner/github/pulls.py` | GB-17, GB-23, GB-24, GB-25 |
 | `src/agent_runner/github/push.py` | GB-17, GB-26, GB-27 |
 | `src/agent_runner/github/quota.py` | DW-02, GB-28, GB-29, GB-30 |

@@ -1,6 +1,9 @@
 # ADR-809: GitHub quota - an App's answers by installation, inline merges, GraphQL rounds
 
-Status: Accepted (2026-12-08)
+Status: Accepted (2026-12-08); amended by [ADR-1052](1052-one-read-token-per-installation-and-repository.md)
+(2026-12-12): every client of an App reads one repository with one read token of its installation and repository, so
+all operation types share one key of kept answers (section 1), and the round asks its query again while GitHub
+computes `mergeable` (section 3).
 
 - [KONZEPT](../KONZEPT.md): [E-19](../KONZEPT.md#e-19), [E-62](../KONZEPT.md#e-62)
 - Deviates from DESIGN.md: no

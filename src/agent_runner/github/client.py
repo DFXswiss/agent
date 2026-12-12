@@ -42,6 +42,10 @@ noted for the step. A daemon's clients (`GitHubSettings.client`) give a kept ans
 checks again without asking while it is fresh (`quota.fresh_for`; every write to the repository ends that), and a
 `GET` that is already on its way for the same token and URL is joined instead of sent again (`quota.Flights`).
 
+ADR-1052: a client of a GitHub App reads (`GET`, `graphql_read`, `download`) with the read token of its installation and
+repository (`read_with`) and keeps its answers under that token's key; writes, GraphQL mutations and Git fetches go
+with its own token.
+
 `GitHubSettings` (one per daemon, `settings_for(context)`) carries the configured URLs, the client IDs (GitHub App,
 OAuth App), the GitHub App's URL name, the clocks, the rate gates per account, the meter and the response cache; tests
 may set `github_options` (`GitHubOptions`) on the context.
@@ -58,7 +62,7 @@ import time
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field, replace
 from typing import Any
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit
 
 import httpx
 
@@ -409,6 +413,8 @@ class GitHubClient:
         self._token = token
         # the token's digest, or the key all tokens of one App installation share (`quota.installation_key`)
         self._token_key = cache_key if cache_key is not None and token is not None else quota.token_key(token)
+        self._read_token: str | None = None
+        """The token of the reads (`read_with`; an App's read token of the repository), None: the token itself."""
         self.meter = meter if meter is not None else quota.Meter()
         self.cache = cache if cache is not None else quota.ResponseCache()
         self.flights = flights if flights is not None else quota.Flights()
@@ -452,12 +458,20 @@ class GitHubClient:
 
     @property
     def cache_key(self) -> str:
-        """The digest that stands for the client's token in the caches (`quota.token_key`; for an App's installation
-        token `quota.installation_key`), never the token."""
+        """The digest that stands for the token of the client's reads in the caches (`quota.token_key`; for an App's
+        installation token `quota.installation_key`, of its read token once `read_with` named one), never the
+        token."""
         return self._token_key
 
+    def read_with(self, token: str, cache_key: str) -> None:
+        """Read with `token` from now on (`app.AppTokens.reader`, ADR-809 as amended): every `GET`, GraphQL query
+        (`graphql_read`) and download goes with it and keeps its answers under `cache_key`; every write, a GraphQL
+        mutation and a Git fetch go with the client's own token. Only a client with a token reads with another one."""
+        if self._token is not None:
+            self._read_token, self._token_key = token, cache_key
+
     async def aclose(self) -> None:
-        self._token = None
+        self._token = self._read_token = None
         await self._client.aclose()
 
     async def __aenter__(self) -> GitHubClient:
@@ -466,10 +480,12 @@ class GitHubClient:
     async def __aexit__(self, *exc: object) -> None:
         await self.aclose()
 
-    def _headers(self) -> dict[str, str]:
+    def _headers(self, *, read: bool = False) -> dict[str, str]:
+        """The headers of a request; `read`: a read, which goes with the read token where the client has one."""
         headers = {"Accept": ACCEPT, "X-GitHub-Api-Version": API_VERSION, "User-Agent": USER_AGENT}
-        if self._token is not None:
-            headers["Authorization"] = f"Bearer {self._token}"
+        token = self._read_token if read and self._read_token is not None else self._token
+        if token is not None:
+            headers["Authorization"] = f"Bearer {token}"
         return headers
 
     def low(self, resource: str = "core") -> bool:
@@ -517,10 +533,11 @@ class GitHubClient:
             return None, False
         query = urlencode(sorted((name, str(value)) for name, value in (params or {}).items()))
         address = f"{target}?{query}" if query else target
-        path = urlsplit(target).path
-        base = urlsplit(self.api_url).path.rstrip("/")
-        relative = path.removeprefix(base) if base and path.startswith(base) else path
-        fixed = urlsplit(target).query == "" and quota.immutable(method, relative, params)
+        # the query of the path (the A38 guard names `?ref=<sha>` in it) and the parameters together
+        named = parse_qsl(urlsplit(target).query, keep_blank_values=True)
+        query_of = dict(named)
+        fixed = len(query_of) == len(named) and not set(query_of) & set(params or {})
+        fixed = fixed and quota.immutable(method, self._relative(target), {**query_of, **(params or {})})
         return (self._token_key, address), fixed
 
     def _relative(self, target: str) -> str:
@@ -585,7 +602,8 @@ class GitHubClient:
         repository's owner are live, ADR-798 A1), else None - counted as a fallback read when only its window ended."""
         live = self.cache.is_live(repo, self.wall())
         window = quota.fresh_for(method, relative, quota.CALLER.get()[0], live=live) if self.fresh else 0.0
-        if self.cache.fresh(cached, window, self.wall()) and quota.keeps(relative, cached.raw):
+        kept = quota.keeps(relative, cached.raw, app=self.company_app is not None)
+        if self.cache.fresh(cached, window, self.wall()) and kept:
             self.meter.count(endpoint, "fresh")
             return _from_cache(cached)
         if live and window > 0 and self.cache.fallback(cached, window, self.wall()):
@@ -681,7 +699,7 @@ class GitHubClient:
             self._admit(resource, "GET" if ask.reads else method)
             await self._gate_wait(resource)
             content = None if body is None else json.dumps(body, separators=(",", ":")).encode("utf-8")
-            headers = self._headers()
+            headers = self._headers(read=method == "GET" or ask.reads)
             if content is not None:
                 headers["Content-Type"] = "application/json"
             if cached is not None and cached.etag is not None:
@@ -816,7 +834,7 @@ class GitHubClient:
         log; the number of bytes. More than `max_bytes` is `invalid_response`."""
         self._admit("core", "GET")
         await self._gate_wait()
-        request = self._client.build_request("GET", self.api_url + path, headers=self._headers())
+        request = self._client.build_request("GET", self.api_url + path, headers=self._headers(read=True))
         try:
             response = await self._client.send(request, stream=True)
             try:

@@ -4,7 +4,12 @@ Status: Accepted (2026-12-05); amended by [ADR-636](636-the-agent-acts-as-the-ag
 [E-72](../KONZEPT.md#e-72)): the person whose own account and defaults count (sections 3 and 4) is the task owner,
 whose own account acts only where released to the workgroup; the acting person of a commit's trailer is the person of
 the turn, the task owner for a typed turn or a turn without one known person, and the keeper's App merge commit names
-the task owner.
+the task owner. Amended by [ADR-1052](1052-one-read-token-per-installation-and-repository.md) (2026-12-12): section
+2 narrows each token to the permissions of its operation type for what the operation writes; every read of a client
+for one repository (`GET`, GraphQL query, download) goes with one read token of the installation and repository that
+holds every repository permission an operation type reads with, at `read` and narrowed to what the installation
+grants, never a write, organization or `actions_variables` permission; a type that asks for more
+(`github.approval_gate`) reads with its own token.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): for sessions on platform devices the central executor, not the runner, holds the App's private key and mints the installation tokens (§4, P4), and the organization's `cred` scope is rotated at the strip (§5, P6); on devices of an organization the runner keeps doing it until D-538-1 (§6).
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [A15](../KONZEPT.md#a-15), [Idee 37](../KONZEPT.md#k-idee-37), [E-05](../KONZEPT.md#e-05)
