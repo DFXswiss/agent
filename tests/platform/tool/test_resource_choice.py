@@ -388,6 +388,10 @@ def test_task_show_prints_a_device_failure(tool: Tool, hub: HubFake, account: Us
     assert show(interrupted_at=None, failover_of=None)["device_failure"] is None
     shown = show(interrupted_at=since)
     assert shown["waiting"] == "device_failed"
+    # rule E-78: no task is tied to the failed device, so the next step names no placement call
+    assert shown["next"] == WAITING["device_failed"]
+    assert "placement" not in shown["next"]
+    assert "PUT" not in shown["next"]
     assert shown["device_failure"] == {
         "interrupted_since": since,
         "continued_from": None,

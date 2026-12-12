@@ -61,7 +61,8 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
   (scheduling category **`interrupted`**, `contracts/enums/task-states.json`); an interrupted session never counts as
   `working`. Attention (ADR-076): `blocked/device_failed`, a workgroup-wide reason (one notification per owner,
   workgroup and reason - a failed device with many tasks sends one). The web offers the next steps that exist
-  (assign a device, choose "Automatic"), E-05.
+  (assign a device, choose "Automatic"), E-05 (changed by rule E-78 point 6, pull request #960: a `device_failed`
+  task offers no step, it moves by itself).
 - **Back in time.** When the device is online again before the task moved, the sweep clears `interrupted_at` (audit
   `session.interruption_ended`) and the task derives as before: the session simply goes on there.
 
@@ -166,7 +167,8 @@ For every task whose newest main session is live on a failed device (interrupted
   scheduling reason `device_failed` with category `interrupted`, attention reason `device_failed`, operation error code
   `device_failed`. Device state: `failover_seconds` and `failovers`. Migration `0031_device_failure`.
 - Web and `agent-platform task show` show the interruption and the continuation. No new action: the move needs none,
-  and "Automatic" placement and device assignment (ADR-075) are the existing ways out.
+  and "Automatic" placement and device assignment (ADR-075) are the existing ways out (changed by rule E-78 point 6,
+  pull request #960: a `device_failed` task offers no step, it moves by itself).
 
 ## Consequences
 - **One execution device (today):** a device away beyond the deadline shows "interrupted - device failed" on every
