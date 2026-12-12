@@ -1,6 +1,8 @@
 # The required check of every pull request (.github/pr-guard.json, ADR-863): the pull-request lifecycle marks a pull
 # request ready only when each of its required workflows has a green run for the head. It checks out the head without
-# credentials and checks that the repository's JSON configuration files parse, in seconds; the light check of the
+# credentials and checks that the repository's JSON configuration files parse and that every tracked Markdown file keeps
+# one sentence per line, no line over 400 characters and no prose in table cells (scripts/check_markdown.py, ADR-1040,
+# also for a pull request that changes only Markdown), in seconds; the light check of the
 # change itself is platform-static.yml (its paths), which the lifecycle waits for as well when it runs. The heavy suites
 # (test.yml, platform-runner.yml, platform-web.yml, platform-web-e2e.yml) run only on an explicit manual start.
 #
@@ -93,3 +95,5 @@ jobs:
             python3 -I -m json.tool "$file" > /dev/null || { echo "::error file=$file::not valid JSON"; status=1; }
           done < <(find .github .agent -name '*.json' -print0 2>/dev/null)
           exit "$status"
+      - name: The Markdown files keep one sentence per line (ADR-1040)
+        run: python3 -I scripts/check_markdown.py

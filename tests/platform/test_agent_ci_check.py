@@ -201,9 +201,12 @@ def test_matches_reads_paths_as_github_does(path: str, static: bool, web: bool) 
 
 
 def test_a_suite_with_nothing_to_check_passes_at_once(root: Path) -> None:
-    recorder = Recorder(files=["docs/platform/adr/817-x.md"])
+    recorder = Recorder(files=["docs/platform/x.txt"])
     assert ci.main(["static"], ENV, recorder.steps) == 0
     assert recorder.lines[-1] == "agent-ci: static: no file platform-static.yml checks changed"
+    # a change of Markdown files alone runs `static`: `make platform-lint` checks their layout (ADR-1040)
+    assert ci.needed("static", ["docs/platform/adr/817-x.md"]) is None
+    assert ci.needed("static", ["README.md"]) is None
     assert ci.needed("web", ["docs/x.md"]) == "no file platform-web.yml checks changed"
     assert ci.needed("legacy", ["docs/platform/x.md"]).startswith("only platform areas changed")
     assert ci.needed("platform", ["docs/x.md"]) is None  # the plan decides
