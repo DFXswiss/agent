@@ -114,7 +114,8 @@ export interface FullListPageProps<T> extends ShellProps {
   readonly page?: number;
   readonly maxRows?: number;
   /** Server paging of the windowed list. While `hasMore` is true the loaded items are not the whole list, so the page
-   *  states no number of results. */
+   *  states no number of results, and where none of them is shown it says so of the loaded ones only (never `empty`)
+   *  and keeps "Load more". */
   readonly hasMore?: boolean;
   readonly loading?: boolean;
   readonly onLoadMore?: () => void;
@@ -296,7 +297,30 @@ function Listed<T>(
         {...(props.loading !== undefined && { loading: props.loading })}
         {...(props.onLoadMore !== undefined && { onLoadMore: props.onLoadMore })}
         empty={
-          items.length === 0 ? (
+          partial ? (
+            // no loaded item is shown while the hub has a further page: the page says nothing about the whole list
+            // (neither "no entry matches" nor the caller's "no item at all") and keeps the next page reachable – the
+            // windowed list shows its own "Load more" only below rows
+            <div className="flex min-w-0 flex-col items-start gap-1">
+              {items.length > 0 && (
+                <p className="text-sm text-gray-600" data-testid={`${testId}.none-loaded`}>
+                  {t('calm.list.none.loaded')}
+                </p>
+              )}
+              {props.onLoadMore !== undefined && (
+                <button
+                  type="button"
+                  className="min-h-11 min-w-11 py-2 text-left text-sm text-blue-800 underline disabled:text-gray-500"
+                  onClick={props.onLoadMore}
+                  disabled={props.loading === true}
+                  aria-busy={props.loading === true}
+                  data-testid={`${testId}.rows.load-more`}
+                >
+                  {t(props.loading === true ? 'lists.loading' : 'lists.load-more')}
+                </button>
+              )}
+            </div>
+          ) : items.length === 0 ? (
             props.empty
           ) : (
             <p className="text-sm text-gray-600" data-testid={`${testId}.none`}>
