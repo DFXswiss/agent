@@ -12,12 +12,12 @@ from uuid import UUID
 import httpx
 import pytest
 
+from agent_hub.central import store as central_store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.errors import HubError
 from agent_hub.model_credentials import sealed, store
 from agent_hub.requests import purposes
-from agent_hub.requests import store as requests_store
 from tests.platform.hub.central.test_central import certificate, features, join, post, root_public
 from tests.platform.hub.credentials.support import CANARY, Desk
 from tests.platform.hub.orgs.support import Actor
@@ -302,7 +302,7 @@ def test_the_check_and_the_login_go_to_a_central_executor_only(desk: Desk, kind:
     # once the device is no valid central executor any more the request is neither served to it nor answered by it
     reply = desk.response(central, user, request_id, kind, final=True, body={"step": "done", "valid": True})
     with monkeypatch.context() as patched:
-        patched.setattr(requests_store.central, "is_executor", lambda *_args: False)
+        patched.setattr(central_store, "is_executor", lambda *_args: False)
         assert error(desk.client(central).get(f"/v1/device/requests/{request_id}"))[:2] == (404, "not_found")
         refused = desk.client(central).post(f"/v1/device/requests/{request_id}/responses", json={"envelope": reply})
         assert error(refused)[:2] == (404, "not_found")

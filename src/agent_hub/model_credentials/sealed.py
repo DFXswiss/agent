@@ -58,9 +58,7 @@ GOOGLE_API_KEY = "google_api_key"
 GOOGLE_SUBSCRIPTION = "google_subscription"
 KINDS = frozenset({OPENAI_API_KEY, OPENAI_SUBSCRIPTION, GOOGLE_API_KEY, GOOGLE_SUBSCRIPTION})
 """The credential kinds that are sealed only to the central executor (ADR-1027): never a kind of `credential.KINDS`."""
-HEADER_KEYS = frozenset(
-    {"v", "alg", "id", "owner", "kind", "version", "author", "ts", "recipients", "salt", "nonce"}
-)
+HEADER_KEYS = frozenset({"v", "alg", "id", "owner", "kind", "version", "author", "ts", "recipients", "salt", "nonce"})
 RECIPIENT_KEYS = frozenset({"device", "key"})
 MAX_RECIPIENTS = 16
 """At most this many central executors per record (a technical bound; ADR-538 section 1 allows more than one)."""
@@ -173,9 +171,7 @@ def open_(record: object, author_sig_public: bytes, *, device: str, device_kem: 
     """`verify`, then open the entry of `device` with its private key and decrypt (`decrypt_failed` when the record is
     not sealed to the device or the key is wrong). Only a central executor holds such a key."""
     header = verify(record, author_sig_public)
-    entry = next(
-        (item for item in cast(list[dict[str, str]], header["recipients"]) if item["device"] == device), None
-    )
+    entry = next((item for item in cast(list[dict[str, str]], header["recipients"]) if item["device"] == device), None)
     if entry is None:
         fail("decrypt_failed")
     info = key_info(
@@ -185,5 +181,5 @@ def open_(record: object, author_sig_public: bytes, *, device: str, device_kem: 
         owner=cast(str, header["owner"]),
         version=cast(int, header["version"]),
     )
-    key = hpke.open_(device_kem, info, b64u_decode(cast(dict[str, str], entry)["key"]))
+    key = hpke.open_(device_kem, info, b64u_decode(entry["key"]))
     return signed.open_(FORMAT, key, record, author_sig_public)

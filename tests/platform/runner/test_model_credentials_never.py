@@ -24,6 +24,7 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
 import pytest
 
 import agent_runner
@@ -58,7 +59,13 @@ def test_no_runner_or_guest_module_names_these_records() -> None:
 
 def test_the_scan_finds_a_mention() -> None:
     """The pattern of the net matches every name it guards (so an empty finding means something)."""
-    for name in (*KINDS, *REQUEST_KINDS, "credential.openai", "/v1/device/model-credentials/", "hub.central_credential"):
+    for name in (
+        *KINDS,
+        *REQUEST_KINDS,
+        "credential.openai",
+        "/v1/device/model-credentials/",
+        "hub.central_credential",
+    ):
         assert FORBIDDEN.search(f'x = "{name}"'), name
 
 
@@ -127,7 +134,7 @@ def test_a_check_of_such_a_kind_is_refused_before_any_credential(kind: str, monk
             touched.append("provider")
 
     monkeypatch.setattr(login_requests, "opened", opened)
-    monkeypatch.setattr(login_requests.httpx, "AsyncClient", Client)
+    monkeypatch.setattr(httpx, "AsyncClient", Client)
     flow = _Flow({"kind": kind})
     asyncio.run(login_requests.credential_check(flow))  # type: ignore[arg-type]
     assert flow.answers == [({"step": "failed", "code": "upstream_error"}, True)]

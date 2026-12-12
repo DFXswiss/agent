@@ -198,7 +198,7 @@ def put(
             " updated_at = %s WHERE id = %s",
             (header["version"], *content, [str(item) for item in recipients], now, record_id),
         )
-    version = cast(int, header["version"])
+    version = expected_version + 1  # the header's version (checked above)
     detail = {"kind": kind, "version": version}
     _audit(connection, "central_credential.put", author, now=now, record_id=record_id, detail=detail)
     return version
