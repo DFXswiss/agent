@@ -249,7 +249,11 @@ describe('shared stream', () => {
     const a = w.tab('a');
     const b = w.tab('b');
     await a.open();
+    a.client.last.frame('hello', { heads: {} });
+    await settle();
     const first = await b.open();
+    expect(first.text).toBe(frameText('hello', '{"heads":{}}'));
+    // the wait replaces the stream's hello: a tab that joins now gets the wait, not the old hello
     a.shared.report(state({ retryAt: NOW + 3000, error: 'rate_limited' }));
     await settle();
     expect(first.error).toEqual(new HubError('rate_limited', 0, null, 3));
@@ -277,6 +281,50 @@ describe('shared stream', () => {
     w.bus.channel(NAME).postMessage({ kind: 'down', code: 'unavailable', retryAt: NOW - 5000 });
     await settle();
     expect(late.error).toMatchObject({ code: 'unavailable', retryAfter: 0 });
+  });
+
+  it("a tab that becomes the leader during a refused stream request's wait passes the wait on", async () => {
+    const w = world();
+    const a = w.tab('a');
+    const b = w.tab('b');
+    await a.open();
+    const relayed = await b.open();
+    // B's channel waits as A told it (a refused stream request, A's time); as a follower it posts nothing
+    b.shared.report(state({ retryAt: NOW + 12_000, error: 'stream_limited' }));
+    const downs = () => w.bus.posted.filter(([, message]) => (message as { kind: string }).kind === 'down');
+    expect(downs()).toHaveLength(0);
+    relayed.abort.abort();
+    a.shared.close();
+    await settle();
+    // B leads and keeps the wait (`retryNow`): every tab sees it with its remaining time
+    expect(b.shared.leading).toBe(true);
+    expect(downs()).toEqual([[NAME, { kind: 'down', code: 'stream_limited', retryAt: NOW + 12_000 }]]);
+    w.clock.now = NOW + 2000;
+    const c = w.tab('c');
+    const joined = await c.open();
+    expect(joined.error).toMatchObject({ code: 'stream_limited', retryAfter: 10 });
+    // the wait is over: B's channel connects, and a tab that joins waits for its hello again
+    b.shared.report(state({ status: 'connecting' }));
+    const later = await c.open();
+    expect([later.error, later.text]).toEqual([undefined, '']);
+  });
+
+  it('a tab that becomes the leader without a kept wait announces none', async () => {
+    const w = world();
+    const a = w.tab('a');
+    const b = w.tab('b');
+    await a.open();
+    const relayed = await b.open();
+    // B waited (A's ordinary reconnect) and connects again: no wait is left to pass on
+    b.shared.report(state({ retryAt: NOW + 1000, error: 'unavailable' }));
+    b.shared.report(state({ status: 'connecting' }));
+    relayed.abort.abort();
+    a.shared.close();
+    await settle();
+    expect(b.shared.leading).toBe(true);
+    expect(w.bus.posted.some(([, message]) => (message as { kind: string }).kind === 'down')).toBe(false);
+    const joined = await w.tab('c').open();
+    expect(joined.error).toBeUndefined();
   });
 
   it('a leader stopped for good gives the stream up and never relays its fatal code', async () => {

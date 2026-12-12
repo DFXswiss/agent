@@ -3096,7 +3096,9 @@ stream up instead of passing its error on: a leader releases the lock, a followe
 streams with its own session key - tabs can hold different keys - and meets its own refusal and renewal prompt if its
 key is no better. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or
 is frozen, the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
-wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over. A frozen tab asks
+wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over, and
+it passes that wait on: every tab, also one that joins meanwhile, shows "Too many open windows or devices" with the
+remaining time and connects when it is over. A frozen tab asks
 for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
 next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 

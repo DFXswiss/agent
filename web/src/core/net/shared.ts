@@ -26,7 +26,8 @@
 //   opens no stream). A follower whose channel stops for good leaves the lock's queue as well. The next tab in the
 //   queue gets the lock: its relayed stream ends with `Handover` and its channel reconnects at once as the leader, with
 //   its own key; a channel that waits to reconnect ends its wait (`onLead`, `LiveChannel.retryNow`) – except the wait
-//   of a stream request the hub refused (`STREAM_LIMITED`): its `Retry-After` holds for the new leader too.
+//   of a stream request the hub refused (`STREAM_LIMITED`): its `Retry-After` holds for the new leader too, which
+//   passes that wait on to its followers and to every tab that joins before it is over (`#hold`).
 // - The key is the user and the stream query without `cursors` (org, watched browsers with their bandwidth, the
 //   monitoring flag, the account flag): a tab that needs other frames holds a stream of its own, never one that carries
 //   frames it would have to filter. Lock and channel names carry a protocol version, so tabs of two builds never relay
@@ -230,6 +231,8 @@ export class SharedStream {
   readonly #onLead: () => void;
   #member: Member | null = null;
   #closed = false;
+  /** The channel's current wait to reconnect (`report`), whatever this tab's role; null while it is not waiting. */
+  #wait: Down | null = null;
   /** Set while the page is frozen: no stream (and no lock request) until `resume` settles it. */
   #thaw: { readonly promise: Promise<void>; readonly resolve: () => void } | null = null;
   readonly #frozen = (): void => {
@@ -289,22 +292,25 @@ export class SharedStream {
    * The state of this tab's channel. A channel that stopped for good (a fatal code: an expired or revoked key, a
    * forbidden or unknown org) leaves the share – leader or follower – and never relays the code: the lock goes to the
    * next tab, which streams with its own key and meets its own refusal (and renewal notice) if that key is no better;
-   * a stopped tab never keeps the lock or a place in its queue. While it leads, a wait to reconnect reaches every
-   * follower with its next attempt.
+   * a stopped tab never keeps the lock or a place in its queue. The channel's wait to reconnect is kept whatever the
+   * tab's role (`#wait`): while it leads, it reaches every follower with its next attempt, and a tab that becomes the
+   * leader during a wait it keeps (a refused stream request, `LiveChannel.retryNow`) announces it (`#hold`).
    */
   report(state: LiveState): void {
     if (state.status === 'stopped' && state.error !== null) {
       this.#leave();
       return;
     }
+    this.#wait = state.status === 'reconnecting' ? { code: state.error, retryAt: state.retryAt } : null;
     const member = this.#member;
-    if (member === null || !member.leader) return;
-    if (state.status !== 'reconnecting') {
-      member.down = null;
-      return;
-    }
+    if (member !== null && member.leader) this.#announce(member);
+  }
+
+  /** The leader's wait (or none) as the share's state: posted to the followers, answered to every tab that joins. */
+  #announce(member: Member): void {
+    member.down = this.#wait;
+    if (member.down === null) return;
     member.hello = null;
-    member.down = { code: state.error, retryAt: state.retryAt };
     member.channel.postMessage({ kind: 'down', ...member.down } satisfies Message);
   }
 
@@ -387,6 +393,10 @@ export class SharedStream {
     // stream (waiting to reconnect) ends its wait, unless the hub refused the stream (`LiveChannel.retryNow`)
     this.#end(member, new Handover());
     this.#onLead();
+    // a wait the channel keeps (a refused stream request) is the share's state now: followers and tabs that join see
+    // it with its remaining time, instead of waiting for a `hello` that comes only after it (a channel that connects
+    // at once reported `connecting` meanwhile, which cleared the wait)
+    this.#announce(member);
     return member.held;
   }
 

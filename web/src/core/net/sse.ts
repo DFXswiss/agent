@@ -435,9 +435,9 @@ export class LiveChannel {
       return;
     }
     const code = error instanceof HubError ? error.code : 'unavailable';
-    // only a `429` of the stream request itself is the bound of open streams; one of a pull is the session key's
-    // request limit (`STREAM_LIMITED`); a follower tab gets the mark from its leader as its code (with the leader's
-    // time as `retryAfter`)
+    // only a `429` of the stream request itself is the bound of open streams (`STREAM_LIMITED`); one of a pull is the
+    // session key's request limit and keeps its code; a follower tab gets the mark from its leader as its code (with
+    // the leader's time as `retryAfter`)
     const limited = opening && code === 'rate_limited';
     const list = this.#browsers;
     if (code === 'not_found' && list.length > 0 && this.#state.status === 'connecting') {

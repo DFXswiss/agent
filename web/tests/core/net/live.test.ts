@@ -317,6 +317,47 @@ describe('live wiring', () => {
     expect(locks.holds(shareName('u', c.client.last.target))).toBe(false);
   });
 
+  it("the next leader passes a refused stream request's wait on: a tab that joins shows it and goes live after it", async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const b = setup({ [SCOPE]: 1 });
+    const c = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    // A's stream ends and its next request is refused for the bound of open streams (Retry-After 15)
+    a.client.refuse = new HubError('rate_limited', 429, null, 15);
+    a.client.last.end();
+    await settle();
+    a.timers.advance(1000);
+    b.timers.advance(1000);
+    await settle();
+    expect(banner(b.store.getState().connection, b.timers.now)).toEqual({ kind: 'limited', seconds: 15 });
+    // A closes during the wait: B leads, keeps the wait and opens no stream before it is over
+    leader.stop();
+    await settle();
+    expect(b.client.connections).toHaveLength(0);
+    // C opens 5 s later and shows the same wait with B's remaining time (not "Connecting…")
+    c.timers.advance(6000);
+    const third = await connectLive({ ...c.wiring, share, user: 'u' });
+    await settle();
+    expect(banner(c.store.getState().connection, c.timers.now)).toEqual({ kind: 'limited', seconds: 10 });
+    // B's wait is over: one stream, and C goes live after its own wait
+    b.timers.advance(15_000);
+    await settle();
+    expect(b.client.connections).toHaveLength(1);
+    b.client.last.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    await settle();
+    c.timers.advance(10_000);
+    await settle();
+    expect(c.store.getState().connection.status).toBe('live');
+    expect(c.client.connections).toHaveLength(0);
+    third.stop();
+  });
+
   it('a tab waiting to reconnect leads at once when the leader closes', async () => {
     const locks = new FakeLocks();
     const bus = new FakeBus();
