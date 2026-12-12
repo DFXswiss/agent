@@ -75,34 +75,42 @@ both):
 - the JWT for at most 10 minutes (60 s back for clock skew), the installation token per **(installation, repository,
   permission set)**, narrowed to the operation's repository and to exactly the permissions of the endpoints its path
   calls, pre-check included, as GitHub's "Permissions required for GitHub Apps" lists them (`metadata` read for every
-  token; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; `GET /pulls/{n}`
-  `pull_requests` or `contents`; the list of pull requests, their files, commits and reviews `pull_requests`; issues
-  `issues`; check runs `checks`; the combined status `statuses`):
-  `github.create_branch`, `github.commit`, `github.push`, `github.rebase`, `github.merge_base`: `contents` write;
+  token; git refs, commits, trees, blobs, compare, contents, tarball and upload-pack `contents`; `GET /pulls/{n}`,
+  the list of pull requests, their files, commits and reviews `pull_requests`; issues `issues`, an issue route on a
+  pull request's number `pull_requests`; check runs `checks`; the combined status `statuses`). The table follows what
+  GitHub enforces on a **private** repository: a public one answers every read to any token, so a read permission
+  missing from the table shows only there. GitHub's list names `contents` as an alternative for `GET /pulls/{n}`, but
+  GitHub refused that read to a token with `contents` alone on a private repository of a second organization, where
+  `github.merge_base` failed while the App pushed and opened pull requests (PR #1002):
+  `github.create_branch`, `github.commit`, `github.push`, `github.rebase`: `contents` write;
+  `github.merge_base`: `contents` write and `pull_requests` read (it reads the pull request first);
   the keeper's merge (`github.keeper_merge`): `contents` write and `pull_requests` read (the open pull requests of
   the base for an ID series);
-  `github.merge`: `contents` write, and what its gates read: `pull_requests` for separate duties, verdicts and GitHub
+  `github.merge`: `contents` write and `pull_requests` read (the pull request), and what its gates read: `pull_requests` for separate duties, verdicts and GitHub
   approvals, `checks` and `statuses` for green checks and agent CI's gate (from the workgroup's settings); on a base
   that declares migration series also `pull_requests` read for the migration check (ADR-855);
   `github.create_pull_request`, `github.update_pull_request`: `pull_requests` write (labels through `PATCH
   /issues/{n}` of a pull request, which GitHub accepts with it), with a `body` also `contents` read (the comment
-  gate reads `CONTRIBUTING.md`);
+  gate reads `CONTRIBUTING.md`), with `draft` also `contents` write (GitHub refuses the GraphQL mutations
+  `markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without it, `FORBIDDEN`);
   `github.comment`: `issues` write and `pull_requests` write - GitHub decides `POST /issues/{n}/comments` by `issues`
   when the number is an issue and by `pull_requests` when it is a pull request, and refuses `issues` alone there;
   which one a number is would need a read before the token (`GET /issues/{n}`, with a permission of its own) and a
   second mint for every comment, so both are asked and the token stays limited to the one repository; an A38 review
   comment (`text_rules.kind`) is counted only on a pull request, so it asks `pull_requests` write and `contents`
   read, without `issues` (the A38 guard's commits, compare, `REVIEW.md` and the pull request's files);
-  `github.create_issue`, `github.update_issue`: `issues` write (`github.update_issue` reads the number first and
-  refuses a pull request's number before `PATCH /issues/{n}`, so it never needs `pull_requests`);
-  `github.list_issues`, `github.get_issue`: `issues` read; `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
+  `github.create_issue`: `issues` write; `github.update_issue`: `issues` write and `pull_requests` write, as a
+  comment (it closes or reopens a pull request's number with `state` alone, GitHub decides that by `pull_requests`);
+  `github.list_issues`: `issues` read; `github.get_issue`: `issues` read and `pull_requests` read (a pull request's
+  number); `github.get_pull_request`, `github.list_pull_requests`, `github.list_reviews`, `github.list_commits`:
   `pull_requests` read, a brief `github.get_pull_request` also `checks` and `statuses` read; `github.get_checks`:
   `checks` and `statuses` read; `github.get_job_logs`: `actions` read, for a pull request `number` also
   `pull_requests` read and for a `ref` also `contents` read (the head commit whose runs it lists; ADR-552);
   `github.rerun`: `actions` write and `pull_requests` read (the run, the task's pull requests, the re-run);
   `github.checkout`, `github.bundle`: `contents` read; the background readers: the pull
   status with its migration check `contents` and `pull_requests` read, the outcomes and the moved-target check
-  `pull_requests` read, the keeper's watch of a pull request from a fork and an upstream's tip `contents` read; any
+  `pull_requests` read, the keeper's watch of a pull request from a fork and the conflict watch `contents` and
+  `pull_requests` read, an upstream's tip `contents` read; any
   other type, and a token without repository (`github.list_repositories` reads `GET /installation/repositories`):
   `metadata` read alone. A test drives every type and variant through the GitHub double with each permission left
   out once (it must fail or be refused; for `github.comment` on an issue or on a pull request) and with the whole
@@ -116,7 +124,8 @@ both):
   for a commit or tree whose entries stay outside nor for anything else. A `403 Resource not accessible by integration`
   of an App token is a missing permission, not a missing installation: it ends `upstream_error` with a sentence that
   names what the token lacks of what the operation asked for (the installation does not grant it), or says that the
-  operation asked too few; a keeper merge that needs it while the installation does not grant it writes nothing and
+  operation asked too few - in the repository check, in every later read of a pre-check (`reach.forbidden`, also
+  `access.client` and the merge's gates) and in every executor alike; a keeper merge that needs it while the installation does not grant it writes nothing and
   leaves the merge to the session. Tokens are kept in the daemon's memory only and renewed 5 minutes before they
   expire;
 - the installation of the repository's owner from the record's `installations`, else `GET /repos/{repo}/installation`;

@@ -3343,25 +3343,30 @@ Pipeline for every `request_operation`:
    /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
    permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
-   included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
+   included, as GitHub enforces them on a private repository; `metadata` read always): branch writes `contents`
+   write; `github.merge_base` `contents` write and `pull_requests` read (`app.ON_BRANCH`: it reads the pull request
+   first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
-   write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
+   write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
    and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
    series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
-   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
+   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
-   `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
-   writes); `github.list_issues`/`get_issue` `issues` read;
+   `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
+   it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
+   `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a brief
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
+   central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
+   an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
@@ -3369,7 +3374,9 @@ Pipeline for every `request_operation`:
    for any other commit or tree),
    narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
-   install the App. A read of
+   install the App - in the repository check, in a later read of a pre-check (`reach.forbidden` in `access.client`
+   and the merge's gates) and in an executor alike, never the general "The repository could not be checked at
+   GitHub.". A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch

@@ -58,7 +58,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from agent_runner.github import access, app, events, identity, keeper_migrations, migration_numbers, ops, push
+from agent_runner.github import access, app, events, identity, keeper_migrations, migration_numbers, ops, push, reach
 from agent_runner.github.client import PER_PAGE, GitHubClient, GitHubError
 from agent_runner.operations import drain
 from agent_runner.operations import settings as workgroup_settings
@@ -762,6 +762,9 @@ async def merge_check(request: PrecheckRequest) -> PrecheckResult:
             except GitHubError as error:
                 if error.kind == "not_found":
                     raise CheckFailed("not_found", message="The pull request does not exist.") from None
+                denied = reach.forbidden(github, repo, error)  # the cause and next step of the repository check
+                if denied is not None:
+                    raise denied from None
                 raise CheckFailed("upstream_error", message="GitHub could not be read for the merge.") from None
     if refused is not None:
         raise CheckFailed("merge_outdated", message=refused)

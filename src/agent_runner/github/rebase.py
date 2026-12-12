@@ -148,7 +148,7 @@ async def _upstream_tip(request: PrecheckRequest, github: GitHubClient, upstream
     ADR-681 (forks share their network's objects, a public upstream answers anyone)."""
     if github.company_app is None:
         return await push.head(github, upstream, onto)
-    reading = ops.on_repo(request.operation, upstream, ops.READ_CONTENTS)
+    reading = ops.on_repo(request.operation, upstream, ops.READ_REFS)
     try:
         async with ops.identity_client(request.context, reading, identity.current().data()) as reader:
             return await push.head(reader, upstream, onto)
