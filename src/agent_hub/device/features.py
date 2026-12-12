@@ -147,13 +147,14 @@ AGENT_CODEX = "agent.codex-app-server"
 """The device runs the program `codex-app-server` (ADR-1027 section 6)."""
 AGENT_ANTIGRAVITY = "agent.antigravity-cli"
 """The device runs the program `antigravity-cli` (ADR-1027 section 6)."""
-MAX_FEATURES = 32
-"""Room for every token a runner announces (at most 32 since `agent.codex-app-server` and `agent.antigravity-cli`,
-ADR-1027, and ADR-538 step P2: the 24 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and
+MAX_FEATURES = 40
+"""Room for every token a runner announces (at most 36 since `agent.codex-app-server` and `agent.antigravity-cli`,
+ADR-1027, and ADR-538 steps P2 and P3: the 26 of `agent_runner.sync.ws.FEATURES` with `telegram`, ADR-706, and
 `orchestrator.lookups`, ADR-912, the three GitHub ways and `ci.checks` after a CI area, ADR-631, the two
-`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of step P2 announces and the two runtime features of an attested
-golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a hub test
-keeps the runner's full announcement whole."""
+`agent_runner.sync.ws.RELAY_FEATURES` of an installation with the relay's settings, the two
+`agent_runner.sync.ws.CENTRAL_FEATURES` every runner of these steps announces and the two runtime features of an
+attested golden) and some more; a token cut off here would read as a missing feature (`409 peer_outdated`), so a
+hub test keeps the runner's full announcement whole."""
 _TOKEN_RE = re.compile(r"[a-z0-9][a-z0-9._-]{0,31}")
 
 

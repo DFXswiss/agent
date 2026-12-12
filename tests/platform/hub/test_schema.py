@@ -973,6 +973,66 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("sealed", T),
     ],
     "github_delivery_count": [("day", "date"), ("outcome", T), ("reason", T), ("count", BI)],
+    # the central repository overview (ADR-1035, migration 20261212121117_repo_overview): names and pull request
+    # bodies only sealed under the workgroup key, states beside an opaque tag
+    "repo_watch": [
+        ("id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("epoch", INT),
+        ("sealed", T),
+        ("added_by", U),
+        ("added_at", TS),
+        ("removed_by", U),
+        ("removed_at", TS),
+        ("read_at", TS),
+        ("read_error", T),
+        ("read_by", U),
+    ],
+    "repo_snapshot": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("private", BOOL),
+        ("open_issues", INT),
+        ("ci_develop", T),
+        ("ci_staging", T),
+        ("ci_main", T),
+        ("superseded_at", TS),
+    ],
+    "repo_item": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("tag", T),
+        ("at", TS),
+        ("state", T),
+        ("class", T),
+        ("draft", BOOL),
+        ("release", BOOL),
+        ("counted", BOOL),
+        ("ci", T),
+        ("mergeable", T),
+        ("review", T),
+        ("epoch", INT),
+        ("sealed", T),
+        ("fp", T),
+        ("links", J),
+        ("superseded_at", TS),
+    ],
+    "repo_change": [
+        ("id", U),
+        ("org_id", U),
+        ("watch_id", U),
+        ("at", TS),
+        ("kind", T),
+        ("tag", T),
+        ("item_id", U),
+        ("ref", T),
+        ("from_value", T),
+        ("to_value", T),
+    ],
     # own rights profiles of orgs and workgroups (KOR-51, migration 0036, ADR-094)
     "agent_profile": [
         ("scope", T),
@@ -1626,6 +1686,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
+    # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
+    # 5, migration 20261212130514_central_secrets)
+    "relay_key": [("id", BI), ("session_id", U), ("device_id", U), ("boot_key", B), ("reported_at", TS)],
+    "relay_grant": [
+        ("grant_id", U),
+        ("session_id", U),
+        ("executor_id", U),
+        ("boot_key", B),
+        ("sealed", B),
+        ("created_at", TS),
+    ],
+    "central_secret": [
+        ("id", U),
+        ("version", INT),
+        ("device_id", U),
+        ("kind", T),
+        ("name", T),
+        ("created_at", TS),
+        ("sealed", B),
+        ("sig", B),
+        ("stored_at", TS),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1810,6 +1893,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
+    "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -2420,7 +2505,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # change), the default of a workgroup, overwritten by an admin (ADR-1027), and the laptop bridge's switch,
             # releases and requests (ADR-904 stage S4a): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
+        elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation", "repo_change"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
             # trigger, since a restore replaces the seeded rows (`agent_hub.backup.restore.insert`); so is the log of
             # the decisions of a session's model access (E-66; ADR-818 section 8, migration
@@ -2445,6 +2530,9 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "vault_item",
             "vault_send",
             "mailbox_write",
+            "repo_watch",
+            "repo_snapshot",
+            "repo_item",
             "renewal_handover",
             "monitor",
             "monitor_run",
@@ -2467,12 +2555,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
             # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
             # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
-            # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
-            # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
+            # 20261212090949_hold_subjects); a watched repository is removed by a mark, an older version of a pull
+            # request or a snapshot is marked superseded (ADR-1035, migration 20261212121117_repo_overview); a
+            # monitor, its runs, hits and wakes are kept when the mode goes off, its check versions and tellings are
+            # append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "central_certificate":
+        elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 20261210111730_central_executor)
+            # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
+            # relay (section 3a, migration 20261212130513_relay_grants) and every version of a central secret (section
+            # 5, migration 20261212130514_central_secrets)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)

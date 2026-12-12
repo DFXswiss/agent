@@ -145,6 +145,7 @@ SPEC_OUTBOX_KINDS = (
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
     " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
+    " relay_key"  # ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md)
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -268,6 +269,9 @@ ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confi
 # ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
 # stored or hidden
 ADR1027_CREDENTIALS_AUDIT = "central_credential.put central_credential.remove"
+ADR538_P3_AUDIT = (
+    "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
+)
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
@@ -519,6 +523,8 @@ CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 # ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
 ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
+REPO_OVERVIEW_AUDIT = "repo_watch.add repo_watch.remove"
+"""ADR-1035 section 1 (contracts/changes/ADR-1035.md): an org admin adds or removes a watched repository."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""
 

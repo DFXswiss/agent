@@ -1060,12 +1060,17 @@ def test_nothing_is_paused_while_another_session_works_or_a_child_lives(harness:
     assert (harness.sql("SELECT state FROM runner.session WHERE id = %s", (idle,))[0]["state"]) == "idle"
 
 
-def outdated_old_guest(harness: Harness, guest: str = "0.2.0") -> VmRow:
-    """A stopped VM of WG_A on golden `g1` with guest `guest`; `g2` (guest 0.12.0) is the newest ready golden."""
-    harness.add_golden(guest=guest)
+RELAY = ("ADR-538-P3-relay",)
+"""The guest change the minimum stand requires since ADR-538 step P3 (`vm.guest_stand.MIN_CHANGES`)."""
+
+
+def outdated_old_guest(harness: Harness, guest: str = "0.2.0", changes: tuple[str, ...] = ()) -> VmRow:
+    """A stopped VM of WG_A on golden `g1` with guest `guest` and `changes`; `g2` (guest 0.12.0 with the relay change)
+    is the newest ready golden."""
+    harness.add_golden(guest=guest, changes=changes)
     harness.settings = settings(pool_size=0)
     stopped: VmRow = stop_vm_of(harness, WG_A)
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     return stopped
 
 
@@ -1086,7 +1091,7 @@ def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness)
     harness.add_golden(guest="0.2.0")
     harness.settings = settings(pool_size=0)
     row: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     impossible = harness.session(row.id, WG_A, "suspended")
     idle = harness.session(row.id, WG_A, "idle")
     hook = Checkpoints(harness)
@@ -1106,7 +1111,8 @@ def test_a_vm_below_the_minimum_pauses_its_idle_sessions_first(harness: Harness)
 def test_an_outgrown_vm_still_waits_without_context_with_work_or_on_a_supported_guest(
     harness: Harness, case: str
 ) -> None:
-    old = outdated_old_guest(harness, "0.7.0" if case == "supported_guest" else "0.2.0")
+    supported = case == "supported_guest"
+    old = outdated_old_guest(harness, "0.7.0" if supported else "0.2.0", RELAY if supported else ())
     impossible = harness.session(old.id, WG_A, "suspended")
     hook = Checkpoints(harness)
     hook.reasons[impossible] = "checkpoint_impossible"

@@ -287,6 +287,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["kind", "version"],
     },
+    "central_secret.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "kept": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 100}],
+        },
+        "required": ["stored", "kept", "refused"],
+    },
     "ci.handover": {
         "properties": {
             "target_id": [
@@ -2099,6 +2107,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
+    "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
@@ -2115,6 +2124,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.pull": {"properties": {}, "required": []},
+    "read.device.repo_overview": {"properties": {}, "required": []},
     "read.device.request": {"properties": {}, "required": []},
     "read.device.state": {"properties": {}, "required": []},
     "read.device.subscription": {"properties": {}, "required": []},
@@ -2176,6 +2186,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.repo_overview": {"properties": {}, "required": []},
+    "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
@@ -2187,6 +2199,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
+    "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
@@ -2446,6 +2459,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
+    "relay_grant.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 500}],
+        },
+        "required": ["stored", "refused"],
+    },
     "renewal_handover.confirm": {
         "properties": {
             "subscription": [
@@ -2469,6 +2489,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["subscription", "base_version", "executors"],
     },
+    "repo_watch.add": {"properties": {}, "required": []},
+    "repo_watch.remove": {"properties": {}, "required": []},
     "request.refused": {
         "properties": {
             "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],

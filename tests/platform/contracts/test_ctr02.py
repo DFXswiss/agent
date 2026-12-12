@@ -74,9 +74,10 @@ SPEC_GUEST = {
         "state boot_key",
     ),
     ("PUT", "/v1/sessions/{id}/credential"): (
-        # access, models_allowed, budget: contracts/changes/GST-04.md
-        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget",
-        "",
+        # access, models_allowed, budget: contracts/changes/GST-04.md; relay and the answer of the relay form:
+        # contracts/changes/ADR-538-P3-relay.md
+        "upstream_base_url auth_header auth_value extra_headers provider_allowlist access models_allowed budget relay",
+        "grant boot_key",
     ),
     ("POST", "/v1/sessions/{id}/prompts"): ("prompt_id text speaker", "state"),  # speaker: ADR-083
     ("POST", "/v1/sessions/{id}/control"): ("action task_id", ""),  # task_id: only with purge (ADR-776)

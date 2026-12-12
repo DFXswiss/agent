@@ -27,6 +27,8 @@ RUNNER_ONLY = {
     "src/agent_runner/crypto/storage.py",
     # ADR-608: only devices derive the conflict and notice keys; the hub keeps both opaque, the web never reads them
     "src/agent_runner/crypto/prnotice.py",
+    # ADR-1035: the hub never opens the overview's sealed fields; its twin is the web client's, not the hub's
+    "src/agent_runner/crypto/repos.py",
     "src/agent_runner/crypto/agents/__init__.py",
     "src/agent_runner/crypto/contexts/__init__.py",
     "src/agent_runner/crypto/methods/__init__.py",
@@ -38,6 +40,7 @@ RUNNER_ONLY_TESTS = {
         "test_copy.py",
         "test_storage.py",
         "test_prnotice.py",
+        "test_repos_seal.py",
         "test_runner_vectors.py",
         "test_agent_vectors.py",
         "data/storage.json",
