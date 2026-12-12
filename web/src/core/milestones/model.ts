@@ -96,11 +96,17 @@ export interface MilestoneItem {
   readonly created_by: string;
 }
 
-/** The hub's counts of the open milestones of the organization (the list's `counts`). */
+/** The hub's counts of the list's `counts`, over the readable milestones within the filters (`wg`, `task`) and the
+ *  same for both states and every page: `open`, `at_risk`, `overdue` the ones neither reached nor cancelled by their
+ *  state now, `live` all of those, `ended` the reached and cancelled ones, `all` both - the numbers of "Show all {n}",
+ *  so the client counts nothing itself. */
 export interface Counts {
   readonly open: number;
   readonly at_risk: number;
   readonly overdue: number;
+  readonly live: number;
+  readonly ended: number;
+  readonly all: number;
 }
 
 const text = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -191,7 +197,8 @@ export function isMilestoneItem(value: unknown): value is MilestoneItem {
   );
 }
 
-export const isCounts = (value: unknown): value is Counts => counts(value, ['open', 'at_risk', 'overdue']);
+export const isCounts = (value: unknown): value is Counts =>
+  counts(value, ['open', 'at_risk', 'overdue', 'live', 'ended', 'all']);
 
 /** `check` holds for `value`, else the hub's answer is refused as malformed. */
 export function checked<T>(value: unknown, check: (value: unknown) => value is T): T {

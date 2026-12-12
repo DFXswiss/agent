@@ -163,8 +163,11 @@ describe('the rows of a milestone', () => {
   });
 
   it('checks the counts', () => {
-    expect(isCounts({ open: 1, at_risk: 0, overdue: 2 })).toBe(true);
+    expect(isCounts({ open: 1, at_risk: 0, overdue: 2, live: 3, ended: 0, all: 3 })).toBe(true);
     expect(isCounts({ open: 1, at_risk: 0 })).toBe(false);
+    // the numbers of "Show all {n}" are the hub's too: an answer without them is of another form
+    expect(isCounts({ open: 1, at_risk: 0, overdue: 2 })).toBe(false);
+    expect(isCounts({ open: 1, at_risk: 0, overdue: 2, live: 3, ended: 0 })).toBe(false);
     expect(isCounts(null)).toBe(false);
   });
 });

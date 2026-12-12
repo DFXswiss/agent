@@ -20,7 +20,10 @@ describe('the overview', () => {
       milestoneRow(t),
       milestoneRow(t, { id: M2, state: 'at_risk', reasons: ['due_soon'], responsible_id: t.ada.id }),
     ]);
-    t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts: { open: 2, at_risk: 1, overdue: 3 } }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      ...answer,
+      counts: { open: 2, at_risk: 1, overdue: 3, live: 6, ended: 0, all: 6 },
+    }));
     open(t, `/o/${t.org}/milestones`);
     expect(screen.getByTestId('milestones.loading')).toBeInTheDocument();
     const rows = await screen.findAllByTestId('milestones.row');
@@ -40,16 +43,34 @@ describe('the overview', () => {
     expect(screen.getByTestId('milestones.overview.figure.open')).toHaveTextContent('2');
     expect(screen.getByTestId('milestones.overview.figure.at_risk')).toHaveTextContent('1');
     expect(screen.getByTestId('milestones.overview.figure.overdue')).toHaveTextContent('3');
-    expect(screen.getByTestId('milestones.overview.remainder')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
+    // six open ones fit, and none ended: no way on
+    expect(screen.queryByTestId('milestones.overview.show-all')).toBeNull();
+    expect(screen.queryByTestId('milestones.overview.remainder')).toBeNull();
     // an admin creates milestones of the organization
     expect(screen.getByTestId('milestones.create')).toHaveAttribute('href', `/o/${t.org}/milestones/new`);
+  });
+
+  it('names the hub\'s number of the open list in "Show all {n}" and of the ended ones on their line', async () => {
+    const t = await milestoneWorld();
+    const answer = await listAnswer(t, [milestoneRow(t)]);
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      ...answer,
+      counts: { open: 9, at_risk: 2, overdue: 1, live: 12, ended: 4, all: 16 },
+    }));
+    open(t, `/o/${t.org}/milestones`);
+    const all = await screen.findByTestId('milestones.overview.show-all');
+    expect(all).toHaveTextContent('Show all 12');
+    expect(all).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
+    const ended = screen.getByTestId('milestones.overview.remainder');
+    expect(ended).toHaveTextContent('Reached or cancelled: 4');
+    expect(ended).toHaveAttribute('href', `/o/${t.org}/milestones/all?state=ended`);
   });
 
   it('says when no milestone is open, without tones for zero', async () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     open(t, `/o/${t.org}/milestones`);
@@ -65,7 +86,7 @@ describe('the overview', () => {
     let fail = true;
     t.client.on(`GET ${listPath(t)}`, () => {
       if (fail) throw new HubError('forbidden', 403);
-      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
     });
     open(t, `/o/${t.org}/milestones`);
     expect(await screen.findByTestId('milestones.error')).toHaveAttribute('data-code', 'forbidden');
@@ -78,7 +99,7 @@ describe('the overview', () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     act(() => t.store.update('me', (me) => ({ ...me, userId: null })));
@@ -95,10 +116,24 @@ describe('every milestone', () => {
     t.client.on(`GET ${listPath(t)}`, () => answer);
     open(t, `/o/${t.org}/milestones/all`);
     expect(screen.getByTestId('milestones.all.loading')).toBeInTheDocument();
+    // before the hub answered, the choices name no number
+    const before = screen.getAllByTestId('calm.filter.select').find((select) => select.dataset.key === 'state')!;
+    expect([...(before as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
+      'All',
+      'Open',
+      'Reached or cancelled',
+    ]);
     await waitFor(() => expect(screen.getAllByTestId('milestones.row')).toHaveLength(2));
     expect(lastList(t)).toBe(`${listPath(t)}?state=open&limit=50`);
     const titles = () => screen.getAllByTestId('milestones.row.link').map((link) => link.textContent);
     expect(titles()).toEqual(['Title e2', 'Title e1']);
+    // the choices of the state with the hub's numbers of the two lists
+    const state = screen.getAllByTestId('calm.filter.select').find((select) => select.dataset.key === 'state')!;
+    expect([...(state as HTMLSelectElement).options].map((option) => option.textContent)).toEqual([
+      'All',
+      'Open (3)',
+      'Reached or cancelled (1)',
+    ]);
     fireEvent.change(screen.getByTestId('milestones.all.sort'), { target: { value: 'title' } });
     expect(titles()).toEqual(['Title e1', 'Title e2']);
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'e2' } });
@@ -109,7 +144,7 @@ describe('every milestone', () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     open(t, `/o/${t.org}/milestones/all?state=ended&wg=${t.wg}`);
@@ -147,7 +182,7 @@ describe('every milestone', () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     open(t, `/o/${t.org}/milestones/all?task=${TASK}`);
@@ -162,7 +197,7 @@ describe('every milestone', () => {
     let fail = true;
     t.client.on(`GET ${listPath(t)}`, () => {
       if (fail) throw new HubError('unavailable', 503);
-      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+      return { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
     });
     open(t, `/o/${t.org}/milestones/all`);
     expect(await screen.findByTestId('milestones.all.error')).toHaveAttribute('data-code', 'unavailable');

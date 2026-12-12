@@ -114,5 +114,11 @@ export async function listAnswer(
 ) {
   const profiles: Record<string, unknown> = {};
   for (const row of rows) profiles[row.id] = await profileEvent(t, row.id, `Title ${row.id.slice(-2)}`, 'Goal');
-  return { items: rows, counts: { open: 2, at_risk: 1, overdue: 0 }, next_cursor: null, profiles, ...extra };
+  return {
+    items: rows,
+    counts: { open: 2, at_risk: 1, overdue: 0, live: 3, ended: 1, all: 4 },
+    next_cursor: null,
+    profiles,
+    ...extra,
+  };
 }

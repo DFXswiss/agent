@@ -3,16 +3,19 @@
 // - `/o/:org/milestones` (`MilestonesScreen`), the one place of the milestone list: the hub's counts of the open
 //   milestones (open, at risk, overdue), then the open milestones by target as the hub orders them, at most ten (one
 //   read of ten), each with its title, its state in words, its target (relative, the exact time on request), the hub's
-//   figures as a sentence and the responsible person; the way to every milestone, and "Create" for whoever may create
-//   one (section 5).
+//   figures as a sentence and the responsible person; "Show all {n}" with the hub's `counts.live` (C3), the reached and
+//   cancelled ones as a line of their own with the hub's `counts.ended`, and "Create" for whoever may create one
+//   (section 5).
 // - `/o/:org/milestones/all` (`MilestonesAllScreen`), every milestone in the shared sub-page shell: open or ended (the
-//   hub's `state`) and one workgroup or all (the hub's `wg`) as filters, read from the hub page by page ("Load more"),
-//   a search over the opened titles and the order by target or by title.
+//   hub's `state`, each choice with the hub's `counts.live` or `counts.ended`), one workgroup or all (the hub's `wg`)
+//   and one task (`?task=`, the way from a task) as filters, read from the hub page by page ("Load more"), a search
+//   over the opened titles and the order by target or by title.
 // Every value is the hub's; the page reloads it with the data and keeps nothing.
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { type Listed, listMilestones, milestoneErrorCode } from '../../../core/milestones/api';
+import type { Counts } from '../../../core/milestones/model';
 import { creatableScopes } from '../../../core/milestones/rights';
 import type { Directory } from '../../../core/tasks/directory';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -135,7 +138,16 @@ export function MilestonesScreen() {
       {read.value !== null && (
         <Overview
           figures={figures}
-          remainder={{ label: t('milestone.overview.all'), to: milestonePath(org, undefined, 'all') }}
+          // "Show all {n}" with the hub's number of the open list (C3); the ended ones are a remainder group of their
+          // own, the full list filtered by its state, with the hub's number of them
+          total={read.value.counts.live}
+          allTo={milestonePath(org, undefined, 'all')}
+          {...(read.value.counts.ended > 0 && {
+            remainder: {
+              label: t('milestone.overview.ended', { count: formatNumber(read.value.counts.ended, locale) }),
+              to: milestonePath(org, undefined, 'all?state=ended'),
+            },
+          })}
           testId="milestones.overview"
         >
           {rows.length === 0 ? (
@@ -177,7 +189,9 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
     readonly next: string | null;
     readonly loading: boolean;
     readonly code: string | null;
-  }>({ key, items: [], next: null, loading: true, code: null });
+    /** The hub's counts of the newest page read (the same for both states and every page). */
+    readonly counts: Counts | null;
+  }>({ key, items: [], next: null, loading: true, code: null, counts: null });
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((n) => n + 1), []);
   useLiveReload(app.store, reload);
@@ -185,9 +199,12 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
   useEffect(() => {
     let live = true;
     listMilestones(app.tasks, org, query).then(
-      (page) => live && setRead({ key, items: page.items, next: page.nextCursor, loading: false, code: null }),
+      (page) =>
+        live &&
+        setRead({ key, items: page.items, next: page.nextCursor, loading: false, code: null, counts: page.counts }),
       (failure: unknown) =>
-        live && setRead({ key, items: [], next: null, loading: false, code: milestoneErrorCode(failure) }),
+        live &&
+        setRead({ key, items: [], next: null, loading: false, code: milestoneErrorCode(failure), counts: null }),
     );
     return () => {
       live = false;
@@ -208,11 +225,12 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: str
           next: page.nextCursor,
           loading: false,
           code: null,
+          counts: page.counts,
         })),
       (failure: unknown) => apply((before) => ({ ...before, loading: false, code: milestoneErrorCode(failure) })),
     );
   };
-  const current = read.key === key ? read : { key, items: [], next: null, loading: true, code: null };
+  const current = read.key === key ? read : { key, items: [], next: null, loading: true, code: null, counts: null };
   // the first page is read (the list exists) unless it is still being read or its read failed
   const empty = current.items.length === 0;
   const ready = !(empty && (current.loading || current.code !== null));
@@ -238,12 +256,29 @@ export function MilestonesAllScreen() {
     if (view === null || page.userId === null) return [];
     return view.readableScopes(page.userId).flatMap(([scope, id]) => (scope === 'wg' ? [id] : []));
   }, [page.state, page.userId]);
+  const counts = all.counts;
   const filters = useMemo<readonly FilterDef[]>(
     () => [
       {
         key: FILTER_STATE,
         label: t('milestone.filter.state'),
-        options: [{ value: 'ended', label: t('milestone.filter.ended') }],
+        // each state with the hub's number of its list (`counts.live`, `counts.ended`), once the hub answered
+        options: [
+          {
+            value: 'open',
+            label:
+              counts === null
+                ? t('milestone.filter.open')
+                : t('milestone.filter.open.count', { count: formatNumber(counts.live, locale) }),
+          },
+          {
+            value: 'ended',
+            label:
+              counts === null
+                ? t('milestone.filter.ended')
+                : t('milestone.filter.ended.count', { count: formatNumber(counts.ended, locale) }),
+          },
+        ],
       },
       {
         key: FILTER_WG,
@@ -254,7 +289,7 @@ export function MilestonesAllScreen() {
         })),
       },
     ],
-    [t, workgroups, page.directory],
+    [t, locale, counts, workgroups, page.directory],
   );
   const sorts = useMemo<readonly SortDef<Row>[]>(
     () => [

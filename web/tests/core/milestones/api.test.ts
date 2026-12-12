@@ -46,7 +46,7 @@ describe('the list', () => {
     t.client.on(`GET ${list(t)}`, () => answer);
     const page = await listMilestones(t.context, t.org);
     expect(t.client.calls[0]!.target).toBe(`${list(t)}?state=open&limit=${PAGE_LIMIT}`);
-    expect(page.counts).toEqual({ open: 2, at_risk: 1, overdue: 0 });
+    expect(page.counts).toEqual({ open: 2, at_risk: 1, overdue: 0, live: 3, ended: 1, all: 4 });
     expect(page.nextCursor).toBeNull();
     // the second one is a milestone of the workgroup: its profile sealed in the org scope does not open there
     expect(page.items.map((item) => [item.milestone.id, item.profile?.title ?? null])).toEqual([
@@ -59,7 +59,7 @@ describe('the list', () => {
     const t = await taskWorld();
     t.client.on(`GET ${list(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: 'c2',
     }));
     const page = await listMilestones(t.context, t.org, {
@@ -70,7 +70,11 @@ describe('the list', () => {
       cursor: 'c1',
     });
     expect(t.client.calls[0]!.target).toBe(`${list(t)}?state=ended&wg=${t.wg}&task=${TASK}&limit=1&cursor=c1`);
-    expect(page).toEqual({ items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, nextCursor: 'c2' });
+    expect(page).toEqual({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
+      nextCursor: 'c2',
+    });
     await listMilestones(t.context, t.org, { cursor: null });
     expect(t.client.calls[1]!.target).toBe(`${list(t)}?state=open&limit=${PAGE_LIMIT}`);
   });

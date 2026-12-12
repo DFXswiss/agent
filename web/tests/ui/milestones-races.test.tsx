@@ -14,7 +14,7 @@ function deferred<T>() {
   return { promise, resolve };
 }
 
-const EMPTY = { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+const EMPTY = { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
 
 describe('late answers', () => {
   it('drops the answer of a page that was left', async () => {

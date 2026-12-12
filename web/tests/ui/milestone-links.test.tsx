@@ -56,7 +56,10 @@ describe('the line on Home', () => {
   it("names the hub's counts as one link to the milestones", async () => {
     const t = await milestoneWorld();
     const answer = await listAnswer(t, [milestoneRow(t)]);
-    t.client.on(`GET ${listPath(t)}`, () => ({ ...answer, counts: { open: 2, at_risk: 1, overdue: 0 } }));
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      ...answer,
+      counts: { open: 2, at_risk: 1, overdue: 0, live: 3, ended: 1, all: 4 },
+    }));
     home(t);
     const line = await screen.findByTestId('home.milestones');
     expect(line).toHaveTextContent('Milestones: 0 overdue, 1 at risk, 2 open');
@@ -68,7 +71,7 @@ describe('the line on Home', () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     home(t);
@@ -97,57 +100,62 @@ describe('the milestones of a task', () => {
       `/o/${t.org}/t/${TASK}`,
     );
 
-  const NONE = { items: [], counts: { open: 0, at_risk: 0, overdue: 0 }, next_cursor: null };
+  const NONE = { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
   const allOfTask = (t: TaskWorld) => `/o/${t.org}/milestones/all?task=${TASK}`;
 
-  it('names the open milestones of the task as links only, and leads to all of them for its ended ones', async () => {
+  const COUNTS = (all: number) => ({ open: 2, at_risk: 0, overdue: 0, live: 2, ended: all - 2, all });
+
+  it('names the open and then the ended milestones of the task as links only', async () => {
     const t = await milestoneWorld();
-    const open = await listAnswer(t, [milestoneRow(t), milestoneRow(t, { id: M2 })]);
-    const ended = await listAnswer(t, [milestoneRow(t, { id: M3, state: 'reached', reasons: [] })]);
+    const open = await listAnswer(t, [milestoneRow(t), milestoneRow(t, { id: M2 })], { counts: COUNTS(3) });
+    const ended = await listAnswer(t, [milestoneRow(t, { id: M3, state: 'reached', reasons: [] })], {
+      counts: COUNTS(3),
+    });
     t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? ended : open));
     details(t);
-    await waitFor(() => expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(2));
+    await waitFor(() => expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(3));
     expect(
       reads(t)
         .map((call) => call.target)
         .sort(),
     ).toEqual(
-      [`${listPath(t)}?state=open&task=${TASK}&limit=10`, `${listPath(t)}?state=ended&task=${TASK}&limit=1`].sort(),
+      [`${listPath(t)}?state=open&task=${TASK}&limit=10`, `${listPath(t)}?state=ended&task=${TASK}&limit=10`].sort(),
     );
     const links = screen.getAllByTestId('task.details.milestone.link');
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
       ['Title e1', `/o/${t.org}/milestones/${M1}`],
       ['Title e2', `/o/${t.org}/milestones/${M2}`],
+      ['Title e3', `/o/${t.org}/milestones/${M3}`],
     ]);
     // no state, no figure: those are the milestone pages'
     expect(screen.getByTestId('task.details.milestones').querySelector('[data-state]')).toBeNull();
-    await waitFor(() =>
-      expect(screen.getByTestId('task.details.milestones.all')).toHaveAttribute('href', allOfTask(t)),
-    );
+    // three fit: no way on
+    expect(screen.queryByTestId('task.details.milestones.all')).toBeNull();
   });
 
-  it('leads to all of them when the hub names more than ten open ones, and only there for ended ones', async () => {
+  it('shows at most ten and "Show all {n}" with the hub\'s number of all of them', async () => {
     const t = await milestoneWorld();
-    const open = await listAnswer(t, [milestoneRow(t)], { next_cursor: 'c1' });
-    t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? NONE : open));
-    details(t);
-    expect(await screen.findByTestId('task.details.milestones.all')).toHaveTextContent(
-      'Show all milestones of this task',
+    const ids = Array.from(
+      { length: 10 },
+      (_, index) => `0190f000-0000-7000-8000-0000000002${String(index).padStart(2, '0')}`,
     );
-    expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(1);
-    const u = await milestoneWorld();
-    const ended = await listAnswer(u, [milestoneRow(u, { id: M3, state: 'cancelled', reasons: [] })]);
-    u.client.on(`GET ${listPath(u)}`, (_body, target) => (target.includes('state=ended') ? ended : NONE));
-    details(u);
-    await waitFor(() => expect(screen.getAllByTestId('task.details.milestones.all')).toHaveLength(2));
-    expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(1);
+    const open = { ...NONE, items: ids.map((id) => milestoneRow(t, { id })), counts: COUNTS(14), profiles: {} };
+    const ended = { ...NONE, items: [milestoneRow(t, { id: M3, state: 'reached', reasons: [] })], counts: COUNTS(14) };
+    t.client.on(`GET ${listPath(t)}`, (_body, target) => (target.includes('state=ended') ? ended : open));
+    details(t);
+    const all = await screen.findByTestId('task.details.milestones.all');
+    expect(all).toHaveTextContent('Show all 14 milestones of this task');
+    expect(all).toHaveAttribute('href', allOfTask(t));
+    expect(all).toHaveAttribute('data-total', '14');
+    expect(screen.getAllByTestId('task.details.milestone')).toHaveLength(10);
+    expect(screen.getAllByTestId('task.details.milestone.link')[0]).toHaveTextContent('Milestone');
   });
 
   it('shows nothing for a task of no milestone and while the feature is off', async () => {
     const t = await milestoneWorld();
     t.client.on(`GET ${listPath(t)}`, () => ({
       items: [],
-      counts: { open: 0, at_risk: 0, overdue: 0 },
+      counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 },
       next_cursor: null,
     }));
     details(t);
