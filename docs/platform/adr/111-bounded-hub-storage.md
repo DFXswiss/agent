@@ -91,7 +91,8 @@ the database.**
 The owner's rule of 1 December: *what is a copy, derivable or only passing through is not kept.* The
 `session.terminal` events are the screen bytes of a session. What the session did is kept already, in a form a person
 reads: the conversation (`session.output`), the facts of every tool call (`session.tool`, no result text) and the file
-changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12. The recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
+changes as path, operation, size and digest (`session.file`), both since the owner's decision of 2026-12-12. The
+recording is a second copy of the same work - 3.4 million events and 3.9 GB of the 6.4 GB event
 table, against 10 MB for all conversations. Rule E-46 (merged with #349): no terminal recording is kept, and the stored
 ones are deleted completely (on 1 December the production hub held about 4.35 million of them, about 8 GB with their
 indexes). Since E-46 (#357) the guest records nothing, the runner forwards nothing and the hub refuses the kind
@@ -123,8 +124,9 @@ described here.
 ### 3. No full copies of outputs; passing-through rows leave the live tables (part 2)
 Since E-66 (section 7) every "go", "pruned" and "retention" of this section means a move into the table's archive
 `hub.<table>_removed`; nothing is deleted.
-- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary`, `input_summary` and a file's
-  `patch` at 8192 characters (`agent_runner.sessions.clip.cap`, marked). The full content stays in the session's
+- **Tool calls and file changes**: the runner caps a tool's `input`, `result_summary` and `input_summary` at 8192
+  characters (`agent_runner.sessions.clip.cap`, marked); since the owner's decision of 2026-12-12 a `session.file`
+  holds no patch ([ADR-025](025-interactive-tui-with-gateway-metrics.md) addendum 2026-12-12). The full content stays in the session's
   transcript, its workspace and git. **`workvm.run`** kept the first 2048 and the last characters of a job's output
   (8192 in all) until the addendum of 2026-12-12, since which it keeps none of it (only its size); a longer output is captured whole as the run's log object (ADR-080), whose retention applies: the
   newest `AGENT_HUB_LOG_KEEP` per task, and, since part 2, gone 30 days after the task closed.
