@@ -1,0 +1,74 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-host-poll.response.json",
+  "title": "POST /v1/me/host/poll response",
+  "description": "The request the bridge takes (the oldest waiting request of the owner; its parameters are read from the sealed operation.params event of the session), or null after the hub held the poll; enabled false: the bridge is switched off and the agent tool stops.",
+  "type": "object",
+  "properties": {
+    "enabled": {
+      "type": "boolean"
+    },
+    "request": {
+      "anyOf": [
+        {
+          "type": "object",
+          "properties": {
+            "operation_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "attempt": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 4
+            },
+            "type": {
+              "type": "string",
+              "enum": [
+                "host.exec",
+                "host.file"
+              ]
+            },
+            "org_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "wg_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "task_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "session_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "device_id": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "created_at": {
+              "$ref": "../common.json#/$defs/time"
+            }
+          },
+          "required": [
+            "operation_id",
+            "attempt",
+            "type",
+            "org_id",
+            "wg_id",
+            "task_id",
+            "session_id",
+            "device_id",
+            "created_at"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "enabled",
+    "request"
+  ],
+  "additionalProperties": false
+}

@@ -1,0 +1,19 @@
+{
+  "description": "Endpoint of a platform operator who retires a device that will not return (03-api.md section 4.11, ADR-1006).",
+  "rights": [
+    "platform:operator"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/platform/devices/{device}/retire",
+      "rights": [
+        "platform:operator"
+      ],
+      "section": "4.11"
+    }
+  ]
+}

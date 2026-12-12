@@ -8,9 +8,12 @@
 # The gate ci-after-review-1.yml dispatches it for every pull request once a Review 1 comment names its current head (a
 # draft also needs the label `ci`); a dispatch whose head moved fails in its first step, and its check run
 # lands on exactly that commit, where the lifecycle and branch protection find it. Every push to develop, staging and
-# main runs it, and so does the release pull request develop -> staging or staging -> main from this repository's own
-# branch (no review comments by the repository's rule). A newer commit on a branch cancels a dispatched run at once
-# (ci-cancel-platform-pr-check.yml, the same group). No label starts it.
+# main runs it. The release pull request develop -> staging or staging -> main has no run of its own (ADR-957): its
+# head is the tip of develop or staging, whose push run checks exactly that commit, so the required check `check` of
+# that push run is the release pull request's (the lifecycle reads the runs of the head's commit, whatever their event,
+# and a check run belongs to the commit). A pull request into staging or main that is no release pull request gets no
+# run of its own (never a skipped `check`): `release source branch` fails it and blocks it. A newer commit on a branch
+# cancels a dispatched run at once (the job `platform-pr-check` of ci-cancel.yml, the same group). No label starts it.
 #
 # The limit of ADR-902: a pull request's own changes to workflow files take effect before Review 1. A commit that adds
 # or changes a workflow with a pull_request or push trigger starts it on a runner before any review, and a run
@@ -31,58 +34,41 @@ on:
         type: string
   push:
     branches: [develop, staging, main]
-  pull_request:
-    # only the release pull requests: the job's condition checks their branches and repository
-    branches: [staging, main]
-    types: [opened, synchronize, reopened]
 
 permissions:
   contents: read
 
 concurrency:
-  # One group per branch (a dispatched run and the canceller of a push share it) or release pull request: a newer
-  # commit cancels the run of the older one at once.
+  # One group per branch (a dispatched run and the canceller of a push share it): a newer commit cancels the run of the
+  # older one at once.
   group: platform-pr-check-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   check:
-    # No CI before Review 1 (ADR-902): a push to develop, staging or main; the release pull request; or the dispatch of
-    # the gate (or a person). A dispatch whose head is no longer the branch's tip runs and fails in its first step
-    # (fail closed: a skipped job would count as passed); that costs seconds of a runner, only in that race.
+    # No CI before Review 1 (ADR-902): a push to develop, staging or main, or the dispatch of the gate (or a person). A
+    # dispatch whose head is no longer the branch's tip runs and fails in its first step (fail closed: a skipped job
+    # would count as passed); that costs seconds of a runner, only in that race.
     if: >-
       (github.event_name == 'push' && (github.ref == 'refs/heads/develop' || github.ref == 'refs/heads/staging' ||
       github.ref == 'refs/heads/main')) ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository &&
-      ((github.head_ref == 'develop' && github.base_ref == 'staging') ||
-      (github.head_ref == 'staging' && github.base_ref == 'main'))) ||
       github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
       - name: The event, branch and head are the ones this job may run for
-        if: github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'workflow_dispatch' || github.event_name == 'push'
         env:
           EVENT: ${{ github.event_name }}
           HEAD_INPUT: ${{ inputs.head }}
           BRANCH_TIP: ${{ github.sha }}
           REF: ${{ github.ref }}
-          HEAD_REF: ${{ github.head_ref }}
-          BASE_REF: ${{ github.base_ref }}
-          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
-          REPO: ${{ github.repository }}
         run: |
           # GitHub compares expressions without case (a branch `Develop` passes them); bash compares with case
           case "$EVENT" in
             workflow_dispatch)
               if [ "$HEAD_INPUT" != "$BRANCH_TIP" ]; then
                 echo "::error title=ci after review 1::the branch moved after the gate's check (${HEAD_INPUT} -> ${BRANCH_TIP}); post Review 1 for the new head"
-                exit 1
-              fi
-              ;;
-            pull_request)
-              if [ "$HEAD_REPO" != "$REPO" ] || { [ "$HEAD_REF:$BASE_REF" != "develop:staging" ] && [ "$HEAD_REF:$BASE_REF" != "staging:main" ]; }; then
-                echo "::error title=ci after review 1::${HEAD_REPO}:${HEAD_REF} -> ${BASE_REF} is no release pull request (names compare with case)"
                 exit 1
               fi
               ;;

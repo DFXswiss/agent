@@ -97,5 +97,11 @@
   "list.top": "Zurück zum Anfang",
   "invites.truncated": "Der Hub hat nur die neuesten Geräte-Einladungen einer längeren Liste gesendet.",
   "truncated": "Der Hub hat nur den Status der neuesten Geräte gesendet; für die übrigen ist er unbekannt.",
-  "assign.truncated": "Der Hub hat nur einen Teil der verfügbaren Plattform-Geräte gesendet."
+  "assign.truncated": "Der Hub hat nur einen Teil der verfügbaren Plattform-Geräte gesendet.",
+  "retired.title": "Stillgelegte Geräte, die noch Mitglied dieser Organisation sind",
+  "retired.body": "Der Plattform-Operator hat diese Geräte stillgelegt: Sie verbinden sich nicht mehr und werden nicht mehr aufgeführt. Entferne jedes aus der Organisation, damit neue Inhalte für es unlesbar bleiben.",
+  "retired.by": "Vom Plattform-Operator stillgelegt",
+  "retired.reason": "Grund: {reason}",
+  "retired.remove": "Aus der Organisation entfernen",
+  "retired.more": "Weitere stillgelegte Geräte: {count}. Sie erscheinen hier, sobald diese entfernt sind."
 }

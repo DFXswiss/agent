@@ -12,8 +12,8 @@
 //   nearest row still shown (the next one, else the previous one), else to the first control of the list, and the
 //   list forgets the row (no anchor on a row that is gone).
 // - After a move, focus goes to the first newly shown row in display (DOM) order; the reading position is kept by
-//   correcting the scroll offset when rows are added or dropped above it (no reliance on `overflow-anchor`, which
-//   iOS Safari lacks).
+//   correcting the scroll offset when rows are added or dropped above the first row in view (no reliance on
+//   `overflow-anchor`, which Safari before 27 lacks).
 // - Rows carry `aria-setsize`/`aria-posinset` of the whole list; the shown range is announced in a polite live region
 //   after a user action only, never on live inflow.
 import '../../core/i18n/lazy/lists';
@@ -138,18 +138,35 @@ interface KeeperProps {
   readonly children: ReactNode;
 }
 
+/** Whether `next` begins with the rows of `previous` (rows only added or dropped at the end), or the reverse. */
+function sameStart(previous: readonly string[], next: readonly string[]): boolean {
+  const length = Math.min(previous.length, next.length);
+  for (let index = 0; index < length; index += 1) if (previous[index] !== next[index]) return false;
+  return true;
+}
+
 /**
  * Keeps the reading position when rows are added or dropped above: before the DOM changes it notes the screen
- * position of the first row that stays, after the change it scrolls by the distance that row moved.
+ * position of the first row that stays and is in view (its bottom below the top edge of the scroll box or window),
+ * else of the first row that stays; after the change it scrolls by the distance that row moved. The row in view counts,
+ * not the first row of the list: rows may come in below a row above the view (older lines of a session load below its
+ * header, pull request #1014), and browsers without scroll anchoring (Safari before 27) move nothing themselves.
  */
 class ScrollKeeper extends Component<KeeperProps> {
   override getSnapshotBeforeUpdate(previous: KeeperProps): Snapshot | null {
-    if (previous.shown[0] === this.props.shown[0]) return null;
+    if (sameStart(previous.shown, this.props.shown)) return null;
     const stays = new Set(this.props.shown);
-    for (const row of this.props.list.current!.querySelectorAll<HTMLElement>('[data-key]')) {
-      if (stays.has((row as HTMLElement).dataset.key!)) return { row, top: row.getBoundingClientRect().top };
+    const list = this.props.list.current!;
+    const parent = scrollParent(list);
+    const edge = parent === window ? 0 : (parent as Element).getBoundingClientRect().top;
+    let first: Snapshot | null = null;
+    for (const row of list.querySelectorAll<HTMLElement>('[data-key]')) {
+      if (!stays.has(row.dataset.key!)) continue;
+      const box = row.getBoundingClientRect();
+      if (box.bottom > edge) return { row, top: box.top };
+      first ??= { row, top: box.top };
     }
-    return null;
+    return first;
   }
 
   override componentDidUpdate(_props: KeeperProps, _state: unknown, snapshot: Snapshot | null): void {

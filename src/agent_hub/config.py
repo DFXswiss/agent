@@ -380,7 +380,9 @@ class HubConfig:
     and an open mark holds no prompt back; a session `stopping` for a move that no person asked to stop still holds its
     prompts for the next session; an open mark is still cleared - the job's `marks.expire`, the end's carry-over, which
     completes the move of a session released before - so switching the gate off strands no mark; a run or check handed
-    before the gate went off still ends on its target)."""
+    before the gate went off still ends on its target). Except the queue rule of ADR-953 (`agent_hub.capacity.stuck`):
+    whatever the gate says it asks for the release of a task whose work VM start is stuck, computes the room after a
+    turn it flagged and lists its own release requests to the device, and every device state carries `queue_move`."""
     features: feature_file.Switches = feature_file.OFF
     """The feature switches of this hub's environment, from the versioned file `agent_hub/features.json` and the
     host of `AGENT_HUB_PUBLIC_URL` (ADR-906 section 11, `agent_hub.features`); a configuration built without the file

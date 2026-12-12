@@ -1,0 +1,10 @@
+{
+  "exit_code": null,
+  "stdout": "",
+  "stderr": "",
+  "stdout_bytes": 0,
+  "stderr_bytes": 0,
+  "truncated": false,
+  "timed_out": true,
+  "duration_ms": 60000
+}

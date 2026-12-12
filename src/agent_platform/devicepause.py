@@ -26,17 +26,22 @@ REASON_MAX = 200
 """Characters of a reason (the hub's limit, `agent_hub.platform.pause.REASON_MAX`)."""
 
 
+def reason_ok(reason: str) -> bool:
+    """The hub's rule of a reason (`common.json#/$defs/placement_pause_reason`, also the retirement's, ADR-1006 C2):
+    1-200 characters, no control character, and at least one that is not the space U+0020 (other Unicode spaces count
+    as characters, as at the hub)."""
+    return (
+        0 < len(reason) <= REASON_MAX
+        and any(c != " " for c in reason)
+        and all(ord(c) >= 0x20 and ord(c) != 0x7F for c in reason)
+    )
+
+
 def set_pause(account: Account, device: str, reason: str | None) -> dict[str, Any]:
     """Close the device (`reason` given) or open it (`reason` None); the hub's answer, checked."""
     if not is_uuid7(device):
         raise PlatformError("invalid_argument", reason="device")
-    # the hub's rule (`common.json#/$defs/placement_pause_reason`): 1-200 characters, no control character, and at
-    # least one that is not the space U+0020 (other Unicode spaces count as characters, as at the hub)
-    if reason is not None and not (
-        0 < len(reason) <= REASON_MAX
-        and any(c != " " for c in reason)
-        and all(ord(c) >= 0x20 and ord(c) != 0x7F for c in reason)
-    ):
+    if reason is not None and not reason_ok(reason):
         raise PlatformError("invalid_argument", reason="reason")
     body: dict[str, Any] = {"paused": True, "reason": reason} if reason is not None else {"paused": False}
     answer = account.call("PUT", f"/v1/platform/devices/{device}/pause", body)

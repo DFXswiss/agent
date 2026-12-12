@@ -138,7 +138,8 @@ def sso_link(web_url: str, header: str) -> str | None:
 
 class GitHubError(Exception):
     """A refused or failed GitHub request: closed `kind`, HTTP `status`, whether a retry may succeed, `retry_after`
-    seconds, GitHub's `message` (kept for classification only, never passed on) and, of `unreachable`, the `cause`:
+    seconds, GitHub's `message` (kept for classification; passed on only in the refusal of a merge,
+    `merge.refusal_text`) and, of `unreachable`, the `cause`:
     the class name of the transport error (`ConnectError`, `ReadError`, `RemoteProtocolError`, ...; it names the
     phase - connecting, sending, reading - and carries no secret) and, of `forbidden`, `sso`: GitHub named an
     organisation that requires SSO authorisation of the token (header `x-github-sso: required; url=...`) and
