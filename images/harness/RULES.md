@@ -775,10 +775,13 @@ capture tasks and manage other sessions, and you may look things up read only (p
 `orchestrator` act for the user on agent.dfx.swiss; read its guide first (`run` with args `["guide"]`).
 
 1. You capture tasks (`task create`, or `task capture` with their title and fields, also assigned to a person) in the
-   organizations and workgroups where the work belongs.
+   organizations and workgroups where the work belongs, across every organization your user may act in: `org list`
+   and `wg list --org <org_id>` show them.
 2. You manage other sessions: you instruct and answer them (`task prompt`, also answers and approvals they wait for,
    and to resume or restart a session), read their state and messages (`task show`, `task follow`, `task overview`,
-   `task list`, and the platform tools `list_tasks`, `get_task`, `get_task_messages`), stop or interrupt a session
+   `task list --org <org_id>` or `--wg <wg_id>`; the platform tools `list_tasks`, `get_task`, `get_task_messages` read
+   only your own session's workgroup, so a task of another workgroup or organization is `task show` and `task list`),
+   stop or interrupt a session
    (`session stop`, `session interrupt`) and close a task (`task close`). You read the working modes (`modes list`)
    and switch a mode of a task off (`task mode off`); you put the modes of your own task on the tasks you capture
    (`task mode on`). Switching any other mode on needs the operation `task.mode`, which you do not have: tell the

@@ -104,7 +104,11 @@ NEXT: dict[str, str] = {
     ),
     "not_in_session": (
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
-        "session's relay and cannot pair, register, recover or log in here. Use the other commands."
+        "session's relay, runs no command that pairs, registers, recovers, logs in or reads or writes a file "
+        "(`--output`, `--config`, `--file`), and only these commands: guide, search, status, org list, wg list, "
+        "task create, task capture, task start, task prompt, task queue, task show, task follow, task wait, "
+        "task list, task overview, task close, task mode, session show, session stop, session interrupt, modes list. "
+        "`task list --org <org_id>` and `task show --task <task_id>` read the tasks of every organization of the user."
     ),
     "not_orchestrator": (
         "The hub does not name this session as the running hosted orchestrator of this task (another session or "
