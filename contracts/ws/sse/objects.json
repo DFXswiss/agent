@@ -539,6 +539,44 @@
       ],
       "additionalProperties": false
     },
+    "data_direct_message": {
+      "type": "object",
+      "description": "a new direct message of the conversation with `with` in `org` (ADR-1050 C6); content-free, the client reads the conversation again",
+      "properties": {
+        "org": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "id": {
+          "$ref": "../../common.json#/$defs/uuid"
+        },
+        "with": {
+          "$ref": "../../common.json#/$defs/uuid"
+        }
+      },
+      "required": [
+        "org",
+        "id",
+        "with"
+      ],
+      "additionalProperties": false
+    },
+    "frame_direct_message": {
+      "type": "object",
+      "properties": {
+        "event": {
+          "type": "string",
+          "const": "direct_message"
+        },
+        "data": {
+          "$ref": "#/$defs/data_direct_message"
+        }
+      },
+      "required": [
+        "event",
+        "data"
+      ],
+      "additionalProperties": false
+    },
     "frame": {
       "description": "one frame: event name and JSON data",
       "oneOf": [
@@ -589,6 +627,9 @@
         },
         {
           "$ref": "#/$defs/frame_pr_watch"
+        },
+        {
+          "$ref": "#/$defs/frame_direct_message"
         }
       ]
     },

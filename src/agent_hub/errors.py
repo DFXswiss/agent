@@ -124,6 +124,7 @@ DETAIL_KEYS = frozenset(
         "paging_required",
         "reason",
         "modes",
+        "readers",
     }
 )
 INTERNAL_ERROR = "unavailable"

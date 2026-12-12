@@ -1,0 +1,59 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-conversations.response.json",
+  "title": "GET /v1/direct-messages/conversations response",
+  "description": "The caller's conversations in the org, newest first; unread and messages are the hub's counts (ADR-1050 C4).",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "unread": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "complete": {
+      "type": "boolean"
+    },
+    "conversations": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "type": "object",
+        "properties": {
+          "with": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "last_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "last_at": {
+            "$ref": "../common.json#/$defs/time"
+          },
+          "unread": {
+            "$ref": "../common.json#/$defs/count"
+          },
+          "messages": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "with",
+          "last_id",
+          "last_at",
+          "unread",
+          "messages"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "org",
+    "unread",
+    "complete",
+    "conversations"
+  ],
+  "additionalProperties": false
+}

@@ -476,6 +476,11 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "community_epoch": ("kept", "never deleted or changed"),
         "community_wrap": ("kept", "never deleted or changed"),
         "community_reject": ("kept", "never deleted or changed"),
+        "direct_message": (
+            "kept",
+            "never deleted; read_at is set once, the trigger direct_message_kept refuses every other change"
+            " (20261212154500_direct_messages, ADR-1050)",
+        ),
         "platform_key": ("kept", "never deleted or changed"),
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),

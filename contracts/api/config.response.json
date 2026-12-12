@@ -162,6 +162,10 @@
         "device_retirement": {
           "type": "boolean",
           "description": "ADR-1006 (contracts/changes/DEVICE-RETIRE.md): POST /v1/platform/devices/{device}/retire exists; absent from a hub older than the feature, which a client reads as off"
+        },
+        "direct_messages": {
+          "type": "boolean",
+          "description": "ADR-1050 (contracts/changes/DIRECT-MESSAGES.md): the routes /v1/direct-messages... exist; absent from a hub older than the feature, which a client reads as off"
         }
       },
       "required": [

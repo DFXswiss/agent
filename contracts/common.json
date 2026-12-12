@@ -3918,6 +3918,104 @@
       ],
       "additionalProperties": false
     },
+    "direct_message_wrap": {
+      "type": "string",
+      "description": "b64u of the HPKE seal of a direct message's key to one reader (enc 32 B, key 32 B, tag 16 B; ADR-1050 C2)",
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+      "minLength": 107,
+      "maxLength": 107
+    },
+    "direct_message_header": {
+      "type": "object",
+      "description": "direct message header, exact key set (04-crypto.md section 4.19, ADR-1050 C2)",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "alg": {
+          "type": "string",
+          "const": "A256GCM-HKDF"
+        },
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org": {
+          "$ref": "#/$defs/uuid"
+        },
+        "author": {
+          "$ref": "#/$defs/uuid",
+          "description": "the signer: the sender person or one of its agents"
+        },
+        "to": {
+          "$ref": "#/$defs/uuid",
+          "description": "the recipient person"
+        },
+        "reply_to": {
+          "$ref": "#/$defs/uuid_or_empty"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "keys": {
+          "type": "object",
+          "description": "reader ID -> wrap of the message key: exactly the two persons and their active agents",
+          "propertyNames": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/direct_message_wrap"
+          },
+          "minProperties": 2,
+          "maxProperties": 64
+        },
+        "salt": {
+          "$ref": "#/$defs/b64u_32"
+        },
+        "nonce": {
+          "$ref": "#/$defs/b64u_12"
+        }
+      },
+      "required": [
+        "v",
+        "alg",
+        "id",
+        "org",
+        "author",
+        "to",
+        "reply_to",
+        "ts",
+        "keys",
+        "salt",
+        "nonce"
+      ],
+      "additionalProperties": false
+    },
+    "direct_message": {
+      "type": "object",
+      "description": "sealed direct message (04-crypto.md section 4.19, ADR-1050 C2)",
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/direct_message_header"
+        },
+        "ct": {
+          "type": "string",
+          "description": "AES-256-GCM ciphertext of the body, at most 16 KiB decoded",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 22,
+          "maxLength": 21846
+        },
+        "sig": {
+          "$ref": "#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
     "community_wrap_text": {
       "type": "string",
       "description": "b64u of an HPKE wrap of the community key (enc 32 B, key 32 B, tag 16 B)",

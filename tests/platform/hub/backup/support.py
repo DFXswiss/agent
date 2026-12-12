@@ -51,6 +51,8 @@ from tests.platform.hub.whiteboards.support import Board
 
 Json = dict[str, Any]
 CANARIES = ("canary-prompt-7f3a", "canary-whiteboard-91bc", "canary-credential-0d2e", "canary-community-5c1d")
+DIRECT_MESSAGE = "01930028-0000-7000-8000-0000000000d1"
+"""The ID of the estate's direct message (ADR-1050)."""
 
 
 @dataclass
@@ -394,6 +396,23 @@ class Estate:
                 "INSERT INTO hub.notification (id, recipient_id, kind, org_id, wg_id, task_id, created_at)"
                 " VALUES (%s, %s, 'task.idle', %s, %s, %s, %s)",
                 (new_id(), writer.id, org, wg, self.task, now),
+            ),
+            # a sealed direct message between two members of the org (ADR-1050)
+            (
+                "INSERT INTO hub.direct_message (id, org_id, sender_id, author_id, recipient_id, reply_to, thread_id,"
+                " created_at, ct_bytes, header, ct, sig) VALUES (%s, %s, %s, %s, %s, NULL, %s, %s, 48, %s, %s, %s)",
+                (
+                    DIRECT_MESSAGE,
+                    org,
+                    writer.id,
+                    writer.id,
+                    scene.admin.id,
+                    DIRECT_MESSAGE,
+                    now,
+                    Jsonb({"v": 1, "id": DIRECT_MESSAGE}),
+                    secrets.token_bytes(48),
+                    secrets.token_bytes(64),
+                ),
             ),
             (
                 "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"

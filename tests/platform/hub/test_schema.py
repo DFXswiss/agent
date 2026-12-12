@@ -1535,6 +1535,22 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("deleted_as", T),
         ("deleted_by", U),
     ],
+    # direct messages between members (ADR-1050, migration 20261212154500_direct_messages)
+    "direct_message": [
+        ("id", U),
+        ("org_id", U),
+        ("sender_id", U),
+        ("author_id", U),
+        ("recipient_id", U),
+        ("reply_to", U),
+        ("thread_id", U),
+        ("created_at", TS),
+        ("ct_bytes", INT),
+        ("header", J),
+        ("ct", B),
+        ("sig", B),
+        ("read_at", TS),
+    ],
     "audit_checkpoint": [
         ("hub_key_id", T),
         ("seq", BI),
@@ -1755,6 +1771,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
         [
             ("device_presence_kept",),
             ("device_retired_final",),
+            ("direct_message_kept",),  # ADR-1050: only the read time changes, once (E-66)
             ("keep_in_place",),
             ("keep_row",),
             ("nonce_owner",),
@@ -2086,6 +2103,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
                 "monitor.alert",  # ADR-940, migration 20261211141501_monitor
+                "message.direct",  # ADR-1050, migration 20261212154500_direct_messages
             ],
         ),
         (
@@ -2229,6 +2247,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "host_bridge",
             "host_release",
             "host_request",
+            "direct_message",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
@@ -2236,7 +2255,7 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
             # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
-            # (ADR-904 stage S4a): never removed
+            # (ADR-904 stage S4a), and the direct messages, whose read time is set once (ADR-1050): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change

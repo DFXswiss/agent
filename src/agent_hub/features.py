@@ -50,7 +50,9 @@ ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
 DEVICE_RETIREMENT = "device_retirement"
 """A platform operator retires a device that will not return (ADR-1006): the route of `agent_hub.platform.retire`."""
-FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT)
+DIRECT_MESSAGES = "direct_messages"
+"""Members write to each other end-to-end encrypted (ADR-1050): the routes of `agent_hub.directmessages`."""
+FEATURES = (WORK_MANAGEMENT, DEVICE_RETIREMENT, DIRECT_MESSAGES)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

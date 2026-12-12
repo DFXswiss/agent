@@ -69,6 +69,10 @@
         {
           "type": "pr_watch",
           "data": "ws/sse/pr_watch.json"
+        },
+        {
+          "type": "direct_message",
+          "data": "ws/sse/direct_message.json"
         }
       ],
       "from_client": []

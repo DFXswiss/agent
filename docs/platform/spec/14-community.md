@@ -14,8 +14,10 @@ Status: binding (KOR-26, ADR-069). Extends `02-data-model.md` (§2 here), `03-ap
   well (it neither posts nor serves key requests), a mute named through the agent binds its user and every agent of
   the user, and an unmute through any of them frees them all. A moderator is never muted: a user granted the role
   while a mute of it or of its agent is stored is free.
-- Not in this version: files and images, direct messages, several rooms, reactions, mentions with notifications,
-  KI-session access (ADR-069 §9), key rotation (ADR-069 §10).
+- Not in this version: files and images, several rooms, reactions, mentions with notifications, KI-session access
+  (ADR-069 §9), key rotation (ADR-069 §10). Messages between two members of an organization are not part of the
+  community: they are the direct messages of [ADR-1050](../adr/1050-direct-messages.md) (`03-api.md` §4.12a), which
+  reuse the community's message format with a key per message instead of the community key.
 
 ## 2. Data model (hub, migration `0018_community`)
 

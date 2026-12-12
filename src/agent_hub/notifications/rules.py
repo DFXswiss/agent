@@ -57,6 +57,8 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
 - `skills.failed` (`agent_hub.notifications.skills`, ADR-433 section 5): to every admin of the organization when the
   hub stores a runner's audit row `session.skills` with the outcome `failed`; `ref` = `skills:<setting>:<error>`, not
   again while the same one is unread.
+- `message.direct` (`direct_message_rule`, ADR-1050 C5): to the recipient person of a new direct message, inside the
+  transaction that stores it (`agent_hub.directmessages.store`); `ref` = `<sender person>:<message>`.
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -185,6 +187,16 @@ def _write(
 def write_account(connection: Connection, recipient: UUID, kind: str, at: datetime, *, ref: str) -> list[Notification]:
     """One account-level row (no org): `subscription.attention` (`agent_hub.subscriptions.need`)."""
     return _write(connection, recipient, kind, at, org_id=None, ref=ref)
+
+
+DIRECT_MESSAGE = "message.direct"
+
+
+def direct_message_rule(
+    connection: Connection, recipient: UUID, org_id: UUID, *, sender: UUID, message_id: UUID, at: datetime
+) -> list[Notification]:
+    """`message.direct` to the recipient of a new direct message (module docstring)."""
+    return _write(connection, recipient, DIRECT_MESSAGE, at, org_id=org_id, ref=f"{sender}:{message_id}")
 
 
 def _wg_reader(connection: Connection, wg_id: UUID, user_id: UUID) -> bool:

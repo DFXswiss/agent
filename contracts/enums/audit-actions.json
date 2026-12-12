@@ -386,6 +386,10 @@
       "group": "community"
     },
     {
+      "action": "direct_message.send",
+      "group": "message"
+    },
+    {
       "action": "community.mute",
       "group": "community"
     },
@@ -847,6 +851,18 @@
     },
     {
       "action": "read.community.requests",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.conversations",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.list",
+      "group": "read"
+    },
+    {
+      "action": "read.direct_messages.message",
       "group": "read"
     },
     {

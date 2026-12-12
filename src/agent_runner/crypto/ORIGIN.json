@@ -81,6 +81,12 @@
     },
     {
       "adaptations": [],
+      "copy": "src/agent_runner/crypto/directmessage.py",
+      "sha256": "1dec30e94562c02ef46817f9caf659381c52b7bdf80421c598e7d6de280fa508",
+      "source": "src/agent_hub/crypto/directmessage.py"
+    },
+    {
+      "adaptations": [],
       "copy": "src/agent_runner/crypto/encoding.py",
       "sha256": "3374ac751950eced4117ce91caf68d93d0de6b843df3e14f1456765931114e1c",
       "source": "src/agent_hub/crypto/encoding.py"
@@ -400,6 +406,12 @@
       "copy_sha256": "94eb4053d7d166a9e93d456ba94fe7902dbac1a475a25dcc01380252a2d69ea2",
       "sha256": "f9fd14a2b2d22e35a0f6cb711c309c99921c10c33166f46ed72b52db3a75f716",
       "source": "tests/platform/hub/crypto/test_central.py"
+    },
+    {
+      "copy": "tests/platform/runner/crypto/test_directmessage.py",
+      "copy_sha256": "7a92fc4b6dcfd877d4f88614cdab61b4ded566ddcd30e71c7aed8e0260846996",
+      "sha256": "8c1c23e76a19a81d1ba07a47e5aa0a28cad33a23ebcb1fd77b7a1384bd137525",
+      "source": "tests/platform/hub/crypto/test_directmessage.py"
     },
     {
       "copy": "tests/platform/runner/crypto/test_formats.py",

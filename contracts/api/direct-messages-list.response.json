@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-list.response.json",
+  "title": "GET /v1/direct-messages response",
+  "description": "One conversation, newest first, one page (ADR-1050 C4).",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "with": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "unread": {
+      "$ref": "../common.json#/$defs/count"
+    },
+    "next_before": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "messages": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "objects.json#/$defs/direct_message_row"
+      }
+    }
+  },
+  "required": [
+    "org",
+    "with",
+    "unread",
+    "next_before",
+    "messages"
+  ],
+  "additionalProperties": false
+}

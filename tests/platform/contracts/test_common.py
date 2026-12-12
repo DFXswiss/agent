@@ -225,6 +225,10 @@ CASES: list[tuple[str, object, bool]] = [
     ("community_wrap_text", b64u(bytes(80)), True),
     ("community_wrap_text", b64u(bytes(97)), False),
     ("community_wrap_text", "", False),
+    # a wrap of a direct message's key: exactly enc 32 B, key 32 B, tag 16 B (ADR-1050 C2)
+    ("direct_message_wrap", b64u(bytes(80)), True),
+    ("direct_message_wrap", b64u(bytes(79)), False),
+    ("direct_message_wrap", b64u(bytes(81)), False),
     ("empty", {}, True),
     ("empty", {"a": 1}, False),
     # the rules text of a level, no line opens a level heading (ADR-478 sections 2, 3 and 5)
