@@ -2697,7 +2697,8 @@ task by its number and, where the caller reads it, its title.
   the hub reads no name and no title - people by their name, tasks by "Task N" and the responsible person's name.
 - **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
   overview kept in the address, the hub's order.
-- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type, course and the
+- **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
+  `Disclosure` closed by default as on the overview, C6; `?types=1`, `?course=1`) and the
   person's tasks (50 per page, "Load more" sends the hub's `next` back as `before` with the same `sort` - an opaque
   cursor the client never builds or reads), each linking to the task's tab Consumption when `readable` ("Task N · not readable for you"
   otherwise, without state, title or link); this is the drill-down person -> tasks -> task consumption. A person

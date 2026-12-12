@@ -116,7 +116,7 @@ export function CostsScreen() {
           </div>
           {/* the details, closed until asked for (C6 of section 12.3c); the address keeps them open for a link */}
           <Disclosure summary={t('costs.types.title')} urlKey="types" testId="costs.types-detail">
-            <ByType view={answer} modelsTo={`${base}/models${state.search}`} heading={false} />
+            <ByType view={answer} modelsTo={`${base}/models${state.search}`} />
           </Disclosure>
           <Disclosure summary={t('costs.course.title')} urlKey="course" testId="costs.course-detail">
             <Course view={answer} />

@@ -539,21 +539,12 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
 }
 
 /** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model and the
- *  quantities on request. `modelsTo`: the full list of the models (null: every model here); `heading`: the section
- *  names itself (absent where a disclosure names it). */
-export function ByType({
-  view,
-  modelsTo,
-  heading = true,
-}: {
-  readonly view: CostView;
-  readonly modelsTo: string | null;
-  readonly heading?: boolean;
-}) {
+ *  quantities on request. `modelsTo`: the full list of the models (null: every model here). The disclosure that holds
+ *  it names it; the section carries the name for assistive technology. */
+export function ByType({ view, modelsTo }: { readonly view: CostView; readonly modelsTo: string | null }) {
   const { t } = useI18n();
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={t('costs.types.title')} data-testid="costs.types">
-      {heading && <h2 className="font-semibold">{t('costs.types.title')}</h2>}
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.computed')}</h3>
       <TypeList view={view} rows={view.byType.computed} kind="computed" />
       <h3 className="text-sm font-medium text-gray-700">{t('costs.types.real')}</h3>

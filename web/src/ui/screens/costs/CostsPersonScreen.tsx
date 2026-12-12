@@ -1,12 +1,13 @@
 // One person of the cost monitoring (ADR-1010, 06-web.md section 9.3, route `/o/:org/costs/people/:user`): the
 // drill-down person -> tasks -> task consumption. The person's two headline figures (real and computed, never added),
-// the split by type and the course, then the person's tasks in the hub's order, 50 per page with "Load more" (the
+// the split by type and the course closed until asked for (C6; `?types=1`, `?course=1`), then the person's tasks in the hub's order, 50 per page with "Load more" (the
 // hub's cursor), each linking to the task's tab "Consumption" where the caller reads it. A person without costs in the
 // period answers zeros. The period is the overview's, kept in the address. The tasks in the hub's order (`sort`:
 // computed or real costs, the task's number; "Load more" asks the next page in the same order) and a search by number
 // in the rows the page holds (the hub reads no title).
 import { useParams } from 'react-router-dom';
 import { TASK_SORTS, type TaskSort } from '../../../core/costs/costs';
+import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { taskAttributes, type TaskItem, taskItems, taskKey, TaskRow, useHubSort, useTaskText } from './lists';
@@ -47,8 +48,13 @@ export function CostsPersonScreen() {
             <>
               {read.error !== null && <ReadState read={read} asked />}
               <Headline view={answer} />
-              <ByType view={answer} modelsTo={null} />
-              <Course view={answer} />
+              {/* the details closed until asked for, as on the overview (C6); the address keeps them open for a link */}
+              <Disclosure summary={t('costs.types.title')} urlKey="types" testId="costs.types-detail">
+                <ByType view={answer} modelsTo={null} />
+              </Disclosure>
+              <Disclosure summary={t('costs.course.title')} urlKey="course" testId="costs.course-detail">
+                <Course view={answer} />
+              </Disclosure>
               <h2 className="font-semibold" data-testid="costs.person.tasks-title">
                 {t('costs.person.tasks')}
               </h2>

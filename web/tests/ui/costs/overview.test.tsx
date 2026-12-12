@@ -466,5 +466,21 @@ describe('the overview of the costs', () => {
     expect(within(screen.getAllByTestId('costs.type')[0]!).getByRole('meter')).toHaveAccessibleName(
       'Anteil von Tokens an den berechneten Kosten',
     );
+    // the app's word is "Task" (D-796-2): the tasks of the overview, their number and their count
+    expect(within(screen.getByTestId('costs.tasks')).getByRole('heading')).toHaveTextContent('Teuerste Tasks');
+    expect(within(screen.getByTestId('costs.tasks.list')).getAllByTestId('costs.task.row')[1]).toHaveTextContent(
+      /^Task 42/,
+    );
+    expect(screen.getAllByTestId('costs.person.tasks')[0]).toHaveTextContent('3 Tasks');
+    expect(screen.getByTestId('costs.tasks.overview.show-all')).toHaveAttribute('href', `${COSTS}/tasks`);
+  });
+
+  it('says "Task" in German everywhere, never "Aufgabe"', async () => {
+    const { catalogs } = await import('../../../src/core/i18n');
+    const german = Object.entries(catalogs.de).filter(([key]) => key.startsWith('costs.'));
+    expect(german.length).toBeGreaterThan(50);
+    expect(german.filter(([, text]) => /aufgabe/i.test(text))).toEqual([]);
+    expect(catalogs.de['costs.sort.number_desc']).toBe('Tasknummer, höchste zuerst');
+    expect(catalogs.de['costs.person.none']).toBe('Kein Task dieser Person hat Kosten in diesem Zeitraum.');
   });
 });

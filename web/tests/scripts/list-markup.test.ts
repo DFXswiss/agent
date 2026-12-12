@@ -469,6 +469,14 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'transitions of one operation (at most 100, hub operations/read.py)',
   },
+  // the cost monitoring (ADR-1010): its people, tasks and models are OverviewLists and WindowedLists
+  'src/ui/screens/costs/parts.tsx': {
+    count: 2,
+    reason:
+      'the cost types of one kind (a closed list: at most six computed, two real) and the market prices in force in ' +
+      'the period, at most one per resource and change of price in it (five resources, the operator adds each entry ' +
+      'by hand, ADR-477 section 7)',
+  },
   'src/ui/task-tabs/consumption/ConsumptionTab.tsx': {
     count: 1,
     reason: 'the models of one task (one row per model the task used, a handful; ADR-477)',
