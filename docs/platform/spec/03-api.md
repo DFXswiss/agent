@@ -1003,7 +1003,7 @@ names its own in `combination_detail` (below).
 
 | Endpoint | Right | Body / answer |
 |---|---|---|
-| `GET /v1/workgroups/{wg}` | wg:read | carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `claude-code` with the other five null: the creator's current access - and `agent_combinations` (the rows of the table) |
+| `GET /v1/workgroups/{wg}` | wg:read | carries in addition (switch on) `agent_default {agent_program, provider_family, access_kind, model_id, set_by, set_at}` - for the migrated default `claude-code` with the other five null: the creator's current access - and `agent_combinations` (the rows of the table, each `{agent_program, provider_family, access_kind, runtime_feature, relayed, held}`; `held` is `owner_decision_open` for a combination waiting for the owner, else null - the client shows it and keeps no list of its own) |
 | `PUT /v1/workgroups/{wg}/agent-default` | wg:write + org:admin (the workgroup's admins; the vocabulary of §3 has no right of its own for them) | `{agent_program, provider_family, access_kind, model_id?}` (an explicit access kind) → `agent_default`; an invalid combination `400 request_invalid`; one waiting for the owner `409 combination_unavailable` (`owner_decision_open`); audit `workgroup.agent_default`; changes no existing task |
 
 Agent tool: `agent-platform workgroup agent-default show|set --program <p> --family <f> --access <k> [--model <m>]`.

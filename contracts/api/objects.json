@@ -626,6 +626,20 @@
         },
         "relayed": {
           "type": "boolean"
+        },
+        "held": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "owner_decision_open"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "description": "why the combination cannot be chosen now, null when it can: owner_decision_open for access kind subscription of openai and google (ADR-1027 section 12 b and c; a task pin or workgroup default of it is 409 combination_unavailable with detail.reason owner_decision_open). The client shows it and keeps no list of its own"
         }
       },
       "required": [
@@ -633,7 +647,8 @@
         "provider_family",
         "access_kind",
         "runtime_feature",
-        "relayed"
+        "relayed",
+        "held"
       ],
       "additionalProperties": false
     },

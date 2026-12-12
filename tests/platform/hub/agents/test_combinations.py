@@ -110,6 +110,7 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
         "access_kind": "subscription",
         "runtime_feature": None,
         "relayed": False,
+        "held": None,
     }
     assert found[3] == {
         "agent_program": "codex-app-server",
@@ -117,4 +118,9 @@ def test_published_lists_every_row_with_its_runtime_and_relay() -> None:
         "access_kind": "subscription",
         "runtime_feature": "agent.codex-app-server",
         "relayed": True,
+        "held": "owner_decision_open",
     }
+    # held exactly where the hub refuses the combination (`OPEN`), from the one table
+    held = {(row["agent_program"], row["provider_family"], row["access_kind"]) for row in found if row["held"]}
+    assert held == {(item.program, item.family, item.kind) for item in combinations.OPEN}
+    assert [row["held"] for row in found].count(None) == len(ALLOWED) - 2

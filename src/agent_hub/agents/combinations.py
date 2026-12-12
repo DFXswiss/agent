@@ -143,8 +143,9 @@ def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | 
 
 
 def published() -> list[dict[str, Any]]:
-    """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs
-    and whether it runs through the relay."""
+    """`agent_combinations` of `GET /v1/workgroups/{wg}`: every allowed combination with the device feature it needs,
+    whether it runs through the relay, and `held` - why it cannot be chosen now (`owner_decision_open` for a
+    combination of `OPEN`, else null): the client shows what the hub holds and keeps no list of its own."""
     return [
         {
             "agent_program": item.program,
@@ -152,6 +153,7 @@ def published() -> list[dict[str, Any]]:
             "access_kind": item.kind,
             "runtime_feature": item.runtime_feature,
             "relayed": item.relayed,
+            "held": OWNER_DECISION_OPEN if item in OPEN else None,
         }
         for item in ALLOWED
     ]

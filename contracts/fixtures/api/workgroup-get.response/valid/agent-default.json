@@ -51,7 +51,8 @@
       "provider_family": "claude",
       "access_kind": "subscription",
       "runtime_feature": null,
-      "relayed": false
+      "relayed": false,
+      "held": null
     }
   ]
 }
