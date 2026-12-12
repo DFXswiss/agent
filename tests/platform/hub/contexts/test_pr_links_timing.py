@@ -5,7 +5,7 @@ tasks - read page by page as `agent-platform pr list` and the web's "Pull reques
 
 The budget is the 95th percentile of `RUNS` reads after `WARMUP` reads, each read the whole open list (every page of
 `LIMIT`): one slow read of a shared CI machine does not fail the test, a slow route does; a round slowed by the other
-workers of the parallel CI run is measured again, at most three rounds (`p95_rounds`). Marked `timing`: CI runs it
+workers of the parallel CI run is measured again, at most three rounds (`rounds_within`). Marked `timing`: CI runs it
 without coverage tracing (CONTRIBUTING, "Tests marked `timing`")."""
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from typing import Any
 import pytest
 
 from agent_hub.crypto.ids import uuid7
-from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, p95_rounds
+from tests.platform.hub.contexts.support import NOT_CONTRACT, Checkpoints, rounds_within
 
 LINKS = 6000
 """Every link the workgroup ever had."""
@@ -90,7 +90,7 @@ def test_the_open_pull_requests_of_a_large_workgroup_answer_within_100_ms(checkp
     assert len(rows) == opened
     assert {row["outcome"] for row in rows} == {None}
     assert {row["watch"]["state"] for row in rows} == {"clean", "conflict"}
-    took = p95_rounds(
+    took = rounds_within(
         lambda: read_all(scene.reader.browser, path, {"state": "open"}), BUDGET_MS, warmup=WARMUP, runs=RUNS
     )
     assert took[-1] <= BUDGET_MS, f"the open list took {took} ms at the 95th percentile, per round"

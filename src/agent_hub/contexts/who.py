@@ -40,23 +40,24 @@ Connection = psycopg.Connection[Any]
 PLACES_MAX = 200
 """The tags one request names at most (`at`): every epoch of every workgroup a person reads, with room to spare."""
 Place = tuple[UUID, int, str]
-_TASKS = (
-    "SELECT t.id, t.org_id, t.wg_id, t.number, t.state, t.owner_id, a.user_id,"
-    " e.scope_seq, e.received_at, e.header_text, e.ct, e.sig, t.assignee_id"
-    " FROM hub.task t LEFT JOIN hub.agent a ON a.id = t.owner_id"
-    " LEFT JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
-    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq DESC LIMIT 1) e ON true"
-    " WHERE t.id = ANY(%s)"
-)
 OPENED_MAX = 3
 """The oldest `task.meta` events of a task the answer carries (`opened`): the client takes the signed author of the
 first one a person or an agent account wrote as the person who opened the task, as "only mine" does (a device may
 write a title first)."""
-_OPENED = (
-    "SELECT t.id, e.scope_seq, e.received_at, e.header_text, e.ct, e.sig FROM hub.task t"
-    " CROSS JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
-    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq LIMIT %s) e"
-    " WHERE t.id = ANY(%s) ORDER BY t.id, e.scope_seq"
+_TASKS = (
+    "SELECT t.id, t.org_id, t.wg_id, t.number, t.state, t.owner_id, a.user_id,"
+    " e.scope_seq, e.received_at, e.header_text, e.ct, e.sig, t.assignee_id,"
+    " o.seqs, o.received, o.headers, o.cts, o.sigs"
+    " FROM hub.task t LEFT JOIN hub.agent a ON a.id = t.owner_id"
+    " LEFT JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq DESC LIMIT 1) e ON true"
+    # the oldest `OPENED_MAX` title events in the same query (one round trip, as before PR-LIST-OPEN), oldest first
+    " LEFT JOIN LATERAL (SELECT array_agg(scope_seq ORDER BY scope_seq) AS seqs,"
+    " array_agg(received_at ORDER BY scope_seq) AS received, array_agg(header_text ORDER BY scope_seq) AS headers,"
+    " array_agg(ct ORDER BY scope_seq) AS cts, array_agg(sig ORDER BY scope_seq) AS sigs"
+    " FROM (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq LIMIT %s) f) o ON true"
+    " WHERE t.id = ANY(%s)"
 )
 
 
@@ -84,11 +85,18 @@ def _named(connection: Connection, places: list[Place]) -> set[Place]:
     return {(row[0], int(row[1]), str(row[2])) for row in rows}
 
 
-def _task(row: tuple[Any, ...], opened: list[dict[str, Any]]) -> dict[str, Any]:
+def _opened(row: tuple[Any, ...]) -> list[dict[str, Any]]:
+    """The task's oldest title events of the row (`OPENED_MAX`, oldest first), each exactly as stored."""
+    if row[13] is None:
+        return []
+    return [stored_json(event) for event in zip(row[13], row[14], row[15], row[16], row[17], strict=True)]
+
+
+def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     agent_user = row[6]
     return {
         "assignee_id": None if row[12] is None else str(row[12]),
-        "opened": opened,
+        "opened": _opened(row),
         "task_id": str(row[0]),
         "org_id": str(row[1]),
         "wg_id": str(row[2]),
@@ -115,12 +123,9 @@ def lookup(connection: Connection, user: UUID, places: list[Place], *, now: Any)
         found.append({"wg_id": str(wg), "org_id": str(readable[wg]), "epoch": epoch, "tag": tag, "answer": answer})
         order.extend(task["task_id"] for task in answer["tasks"])
     ids = list(dict.fromkeys(order))
-    rows = {str(row[0]): row for row in connection.execute(_TASKS, (ids,)).fetchall()} if ids else {}
-    opened: dict[str, list[dict[str, Any]]] = {}
-    for row in connection.execute(_OPENED, (OPENED_MAX, ids)).fetchall() if ids else []:
-        opened.setdefault(str(row[0]), []).append(stored_json(row[1:6]))
+    rows = {str(row[0]): row for row in connection.execute(_TASKS, (OPENED_MAX, ids)).fetchall()} if ids else {}
     return {
         "places": found,
-        "tasks": [_task(rows[task], opened.get(task, [])) for task in ids if task in rows],
+        "tasks": [_task(rows[task]) for task in ids if task in rows],
         "unread": sorted(str(wg) for wg in wgs if wg not in readable),
     }
