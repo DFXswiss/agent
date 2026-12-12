@@ -26,7 +26,7 @@ text of the task written by the user (`mention_event`).
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Any, TypeGuard
 from urllib.parse import urlencode
 
 from agent_platform import work
@@ -34,12 +34,14 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.customfields import invalid
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import rows_of, uuid_argument
+from agent_platform.eventio import uuid_argument
 from agent_platform.hub import segment
 from agent_platform.tasks import send_prompt
 from agent_runner.crypto.ids import is_uuid7
 
 WATCHER_FIELDS = ("user_id", "since", "source")
+SOURCES = ("manual", "creator", "assignee", "mention", "rule")
+"""Why a person watches (`watch_source` of `contracts/common.json`)."""
 FIELD = "work_notifications"
 SWITCH = {"on": True, "off": False}
 USERS_MAX = 20
@@ -85,11 +87,24 @@ def watchers(account: Account, task: str, *, limit: int | None = None, before: s
     query = urlencode({name: value for name, value in (("limit", limit), ("before", before)) if value is not None})
     path = f"/v1/tasks/{segment(uuid_argument(task))}/watchers"
     answer = account.call("GET", f"{path}?{query}" if query else path)
-    rows = [{key: row.get(key) for key in WATCHER_FIELDS} for row in rows_of(answer, "watchers")]
-    total = answer.get("total")
-    if not isinstance(total, int) or isinstance(total, bool) or not all(is_uuid7(row["user_id"]) for row in rows):
+    listed, total, following = answer.get("watchers"), answer.get("total"), answer.get("next_before")
+    if not isinstance(listed, list) or not all(isinstance(row, dict) for row in listed):
         raise unverified("response_invalid")
-    return {"task_id": task, "watchers": rows, "total": total, "next_before": answer.get("next_before")}
+    rows = [{key: row.get(key) for key in WATCHER_FIELDS} for row in listed]
+    if (
+        not isinstance(total, int)
+        or isinstance(total, bool)
+        or not all(_watcher(row) for row in rows)
+        or not (following is None or isinstance(following, str))
+    ):
+        raise unverified("response_invalid")
+    return {"task_id": task, "watchers": rows, "total": total, "next_before": following}
+
+
+def _watcher(row: dict[str, Any]) -> bool:
+    """A watcher of the hub's list in its form: a user ID, a time and a source of the contract."""
+    user, since, source = (row[key] for key in WATCHER_FIELDS)
+    return isinstance(user, str) and is_uuid7(user) and isinstance(since, str) and source in SOURCES
 
 
 def add_watcher(account: Account, task: str, user: str) -> dict[str, Any]:
@@ -122,20 +137,28 @@ def mention(
     if (
         not isinstance(mentioned, list)
         or not isinstance(skipped, list)
+        or not all(isinstance(person, str) for person in [*mentioned, *skipped])
         or sorted([*mentioned, *skipped]) != sorted(named)
     ):
         raise unverified("response_invalid")
     return {"task_id": task, "event_id": sent, "mentioned": mentioned, "skipped": skipped}
 
 
+def _switches(found: object) -> TypeGuard[dict[str, bool]]:
+    """Preferences in their form: an object of booleans."""
+    return isinstance(found, dict) and all(isinstance(value, bool) for value in found.values())
+
+
 def _stored(account: Account) -> tuple[dict[str, Any], dict[str, bool]]:
     """The user's settings and the notification preferences among them (`work_management_off` when the hub answers
-    none: it has the feature off)."""
+    none: it has the feature off; `response_invalid` for preferences of another form)."""
     found = account.me().get("settings")
     settings = dict(found) if isinstance(found, dict) else {}
-    preferences = settings.get(FIELD)
-    if not isinstance(preferences, dict) or not all(isinstance(value, bool) for value in preferences.values()):
+    if FIELD not in settings:
         raise work.switched_off()
+    preferences = settings[FIELD]
+    if not _switches(preferences):
+        raise unverified("response_invalid")
     return settings, dict(preferences)
 
 
@@ -153,7 +176,7 @@ def preferences(account: Account, changes: list[str] | None = None) -> dict[str,
     body = {name: settings.get(name) for name in ("model_access", "model_id", "locale")}
     answer = account.call("PUT", "/v1/me/settings", {**body, FIELD: wanted})
     stored = answer.get(FIELD)
-    if not isinstance(stored, dict) or any(stored.get(key) is not value for key, value in wanted.items()):
+    if not _switches(stored) or any(stored.get(key) is not value for key, value in wanted.items()):
         raise unverified("response_invalid")
     return {FIELD: stored}
 

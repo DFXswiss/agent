@@ -4,7 +4,7 @@ does not fit is refused instead of shown. The commands against the real hub: `re
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
@@ -237,10 +237,111 @@ def test_the_preferences_are_read_and_set_with_the_settings(hub: HubFake, paired
     hub.restore("r_settings")
 
 
-@pytest.mark.parametrize("settings", [{"model_access": "auto"}, {"work_notifications": {"status": "on"}}, None])
+@pytest.mark.parametrize("settings", [{"model_access": "auto"}, None])
 def test_a_hub_without_preferences_has_the_feature_off(paired: Account, account: User, settings: Any) -> None:
     """The settings of a hub that has work management off, or does not know it, carry no preferences."""
     account.settings = settings
     with pytest.raises(PlatformError) as error:
         watchers.preferences(paired)
     assert refusal(error) == ("hub_refused", "work_management_off")
+
+
+@pytest.mark.parametrize("stored", [{"status": "on"}, "all", [], {"status": True, "changed": None}])
+def test_preferences_of_another_shape_are_refused(paired: Account, account: User, stored: Any) -> None:
+    """Preferences the settings carry in another shape are an answer that does not fit, not a hub with the feature
+    off."""
+    account.settings = {"model_access": "auto", "model_id": None, "locale": "en", "work_notifications": stored}
+    with pytest.raises(PlatformError) as error:
+        watchers.preferences(paired)
+    assert refusal(error) == ("hub_refused", "response_invalid")
+
+
+FUZZ_ATOMS: tuple[Any, ...] = (
+    None, True, False, 0, -1, 7, 1.5, "", "x", TASK, BOB, CAROL, "2026-12-11T10:00:00.000Z", "manual", "rule", [], {},
+)  # fmt: skip
+FUZZ_KEYS: tuple[str, ...] = (
+    *("task_id", "user_id", "watching", "watchers", "since", "source", "total", "next_before", "mentioned"),
+    *("skipped", "work_notifications", "status", "changed", "model_access", "x"),
+)
+WATCHER = {"user_id": BOB, "since": "2026-12-11T10:00:00.000Z", "source": "manual"}
+VALID: dict[str, Json] = {
+    "PUT watch": {"task_id": TASK, "watching": True},
+    "DELETE watch": {"task_id": TASK, "watching": False},
+    "GET watchers": {"watchers": [WATCHER], "next_before": None, "total": 1},
+    "POST watchers": {"task_id": TASK, "user_id": BOB, "watching": True},
+    "POST mentions": {"mentioned": [BOB], "skipped": [CAROL]},
+}
+"""An answer of each route that fits; the fuzz changes one part of it, or draws a whole answer."""
+
+
+def _fuzzed(random: Any, depth: int = 0) -> Any:
+    choice = random.random()
+    if depth > 3 or choice < 0.4:
+        return random.choice(FUZZ_ATOMS)
+    if choice < 0.6:
+        return [_fuzzed(random, depth + 1) for _item in range(random.randint(0, 3))]
+    return {random.choice(FUZZ_KEYS): _fuzzed(random, depth + 1) for _key in range(random.randint(0, 5))}
+
+
+def test_an_answer_of_any_shape_is_taken_or_refused_as_not_fitting(
+    hub: HubFake, paired: Account, account: User, double: Double
+) -> None:
+    """A seeded fuzz of every answer the commands read: each command answers, or ends with a refusal of the tool -
+    never with another exception (which the tool would report as `internal`). What it answers has the shape it
+    states."""
+    import random as randomness  # noqa: PLC0415 - only this test draws
+
+    random = randomness.Random(1612)
+    shapes: tuple[tuple[str, Callable[[], dict[str, Any]]], ...] = (
+        ("PUT watch", lambda: watchers.watch(paired, TASK, True)),
+        ("DELETE watch", lambda: watchers.watch(paired, TASK, False)),
+        ("GET watchers", lambda: watchers.watchers(paired, TASK)),
+        ("POST watchers", lambda: watchers.add_watcher(paired, TASK, BOB)),
+        ("POST mentions", lambda: watchers.mention(paired, TASK, [BOB, CAROL], event=EVENT)),
+    )
+    stored_ok = {"assigned": True, "changed": True, "mentioned": True, "status": True}
+    taken, refused = 0, set()
+
+    def answered(work: Callable[[], dict[str, Any]]) -> dict[str, Any] | None:
+        try:
+            return work()
+        except PlatformError as error:
+            refused.add(error.code)
+            return None
+
+    def drawn(valid: Json) -> Json:
+        """A whole drawn answer, or the valid one with one part drawn (also inside a list of rows)."""
+        if random.random() < 0.3:
+            found = _fuzzed(random)
+            return found if isinstance(found, dict) else {"x": found}
+        key = random.choice(sorted(valid))
+        if key == "watchers" and random.random() < 0.5:
+            return {**valid, "watchers": [{**WATCHER, random.choice(sorted(WATCHER)): _fuzzed(random)}]}
+        return {**valid, key: _fuzzed(random)}
+
+    for _round in range(400):
+        for name, command in shapes:
+            double.answers[name] = (200, drawn(VALID[name]))
+            found = answered(command)
+            if found is None:
+                continue
+            taken += 1
+            if name == "GET watchers":
+                assert all(isinstance(row["since"], str) for row in found["watchers"]), found
+                assert found["next_before"] is None or isinstance(found["next_before"], str), found
+        stored = drawn(stored_ok)
+        account.settings = {"model_access": "auto", "model_id": None, "locale": "en", "work_notifications": stored}
+        reply = drawn({"work_notifications": {**stored_ok, "status": False}})
+        hub.override("r_settings", lambda request, body, reply=reply: (200, reply))
+        for changes in (None, ["status=off"]):
+
+            def asked(changes: list[str] | None = changes) -> dict[str, Any]:
+                return watchers.preferences(paired, changes)
+
+            shown = answered(asked)
+            if shown is not None:
+                taken += 1
+                assert all(isinstance(value, bool) for value in shown["work_notifications"].values()), shown
+    hub.restore("r_settings")
+    assert refused <= {"hub_refused", "invalid_argument"}
+    assert taken > 50
