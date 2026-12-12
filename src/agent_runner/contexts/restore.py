@@ -325,33 +325,80 @@ def pending_text(restored: Restored) -> str:
     return text
 
 
+def references_file_text(context: archive.Context) -> str:
+    """The text of `gitpart.REFERENCES_FILE` in the restored workspace: every repository of the checkpoint with the
+    checkout to make and the push to make first - references only, no content."""
+    lines = [
+        "Check out your code from git before you continue (written by the platform at the restore; references only).",
+        "",
+        *(f"- {_reference_text(item)}" for item in context.references),
+    ]
+    return "\n".join(lines) + "\n"
+
+
+def _compact_reference(item: gitpart.Reference) -> str:
+    """One repository in the short form of a long note: directory, repository, ref, and a push to make first."""
+    ref = f"ref {item.branch}" if item.branch is not None else f"at {item.commit}"
+    push = "" if item.head is None else f", first github.push of {item.head} to {item.branch or 'its branch'}"
+    return f"{item.dir}: {item.repo} {ref}{push}"
+
+
+def _counted(restored: Restored) -> str:
+    """Bundles and rebuildable directories of a long note, by their count."""
+    text = ""
+    if restored.context.bundles:
+        count = len(restored.context.bundles)
+        text += f" The checkpoint did not keep {count} git bundles; request github.bundle again before you clone one."
+    if restored.dropped:
+        count = len(restored.dropped)
+        text += f" {count} dependency and cache directories were not kept and must be installed or built again."
+    return text
+
+
 def fit_note(line: str, restored: Restored, max_length: int = NOTE_MAX) -> str:
-    """`line` and `pending_text`, at most `max_length` characters (`restore.note` of the guest's request contract): a
-    longer text names the rebuildable directories only by their count, then cuts the list of repositories off with a
-    pointer to `restore-pending/`. Without the bound a workspace with many such directories or repositories made a
-    note the guest refuses (`400 request_invalid` at `/restore/note`), and every start from that checkpoint failed."""
+    """`line` and `pending_text`, at most `max_length` characters (`restore.note` of the guest's request contract).
+    Without the bound a workspace with many repositories or directories made a note the guest refuses
+    (`400 request_invalid` at `/restore/note`), and every start from that checkpoint failed. A longer note keeps every
+    statement true and complete: fewer unsaved paths (their counts stay), then - for a checkpoint without workspace -
+    the loss first and every repository in a short form, then the loss and the name of `gitpart.REFERENCES_FILE`,
+    which the restore wrote into the workspace with every repository (`references_file_text`); bundles and rebuildable
+    directories by their count. Only a checkpoint sealed before 2026-12-12 with repositories left pending points to
+    `restore-pending/`, which its expansion wrote."""
     note = line + pending_text(restored)
     if len(note) <= max_length:
         return note
     unsaved = restored.context.unsaved
     if unsaved is not None and unsaved.paths:
-        # fewer unsaved paths first (their counts stay): the repositories to check out must stay readable
         for keep in (10, 0):
             fewer = replace(restored.context, unsaved=replace(unsaved, paths=unsaved.paths[:keep]))
             note = line + pending_text(replace(restored, context=fewer))
             if len(note) <= max_length:
                 return note
         restored = replace(restored, context=fewer)
-    count = len(restored.dropped)
-    note = line + pending_text(replace(restored, dropped=()))
-    if count:
-        note += f" {count} dependency and cache directories were not kept and must be installed or built again."
+    context = restored.context
+    if context.workspace == gitpart.WORKSPACE_NONE and context.references:
+        loss = unsaved_text(context.unsaved)
+        listed = "; ".join(_compact_reference(item) for item in context.references)
+        note = f"{line}{loss} Check out your code from git before you continue (github.checkout): {listed}."
+        note += _counted(restored)
+        if len(note) <= max_length:
+            return note
+        if context.referenced:
+            note = (
+                f"{line}{loss} Check out your code from git before you continue: {gitpart.REFERENCES_FILE} in your"
+                f" workspace lists all {len(context.references)} repositories with the branch or commit to check out"
+                " and the pushes to make first; read it now."
+            )
+            note += _counted(restored)
+            if len(note) <= max_length:
+                return note
+    note = line + pending_text(replace(restored, context=replace(context, bundles=()), dropped=())) + _counted(restored)
     if len(note) <= max_length:
         return note
     if restored.pending:
         tail = f" ... (cut; see {gitpart.PENDING}/ for every repository that was not restored)."
     else:
-        tail = " ... (cut; the task's pull requests name the branches to check out)."
+        tail = " ... (the rest of this note was cut)."
     return note[: max(0, max_length - len(tail))].rstrip() + tail
 
 
@@ -840,13 +887,16 @@ class Restorer:
     ) -> tuple[Path, gitpart.Expanded | None]:
         """The archive the guest stages: a checkpoint sealed before 2026-12-12 expanded from the device's copies
         (HOT-37; a blob the device lacks leaves its repository pending), one with the reference of today without its
-        `git.json` (the guest's stage takes no other top-level member; the reference stays here), any other as it is."""
+        `git.json` (the guest's stage takes no other top-level member; the reference stays here) and with
+        `gitpart.REFERENCES_FILE` for the workspace (every repository to check out, `references_file_text`), any
+        other as it is."""
         if context.git:
             staged = tar.with_name("expanded.tar")
             return staged, await offload.expand(tar, staged, self.env.blobs, self._limits(), seal=seal)
         if context.referenced:
             staged = tar.with_name("unreferenced.tar")
-            await offload.unreferenced(tar, staged, self._limits(), seal=seal)
+            text = references_file_text(context) if context.references else None
+            await offload.unreferenced(tar, staged, self._limits(), references=text, seal=seal)
             return staged, None
         return tar, None
 

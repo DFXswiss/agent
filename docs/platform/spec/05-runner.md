@@ -990,8 +990,11 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    it. A failure deletes nothing (`capacity`, `switch_failed`; next attempt after the backoff).
 
 The paused sessions keep their `vm_id`; their next prompt resumes them (§6.3) on a VM of the workgroup – normally the
-new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM … your files
-were carried over" and the audit `session.context_restored` carries `moved: golden`. The status goes to the hub with
+new one – restored from the checkpoint; the restore note says "on the new version of the workgroup VM (it was updated
+while the session was paused); your workspace starts empty, because the platform stores no copies of code - git holds
+it …", followed by the repositories to check out and what git did not hold (ADR-072 addendum 2026-12-12; before it, of
+a checkpoint that still carried the workspace: "… your files were carried over"), and the audit
+`session.context_restored` carries `moved: golden`. The status goes to the hub with
 `vm_state` (`upgrade`, `null` once current) whenever it changes, only to a hub whose desired state names `vm_switch`
 (an older hub refuses unknown fields). The desired state's `vm_switch` lists the VMs a member with administration
 rights asked to switch now (`POST /v1/workgroups/{wg}/vms/{vm}/switch`); reconcile step `vm_switch` (order 85) hands

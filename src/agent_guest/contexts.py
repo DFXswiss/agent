@@ -530,6 +530,9 @@ REBUILDABLE = frozenset(
 )
 """Directory names whose content installing or running the tools builds again (``agent_runner.contexts.gitpart``):
 not counted as unsaved unless git tracks a file below."""
+RESTORE_REFERENCES = "restore-references.txt"
+"""The workspace file the runner's restore writes with every repository to check out (references only,
+``agent_runner.contexts.gitpart.REFERENCES_FILE``): not counted as unsaved - it is no work of the session."""
 UNSAVED_PATHS = 50
 """The most paths ``unsaved`` names (sorted); the counts are complete."""
 
@@ -584,7 +587,7 @@ class Unsaved:
 
     def file(self, path: str, blob: str | None) -> None:
         parts = path.split("/")
-        if len(parts) == 4 and parts[0] == "bundles" and parts[3] == "git.bundle":
+        if (len(parts) == 4 and parts[0] == "bundles" and parts[3] == "git.bundle") or path == RESTORE_REFERENCES:
             return
         owned = self._owner(path)
         if owned is None:

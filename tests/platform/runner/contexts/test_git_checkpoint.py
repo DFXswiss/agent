@@ -68,6 +68,15 @@ async def checkpoint_object(ck: Any, sid: str) -> str:
     return max(obj.object_id for obj in await objects(ck) if obj.session_id == sid)
 
 
+def assert_references_file(staged: dict[str, bytes | None]) -> None:
+    """Of the workspace the staged archive holds only the list of repositories to check out (references, no content),
+    which a note too long for every repository names (Review 1 of #1042 at 039410c8)."""
+    assert [name for name in staged if name.startswith("work")] == ["work", f"work/{gitpart.REFERENCES_FILE}"]
+    listed = (staged[f"work/{gitpart.REFERENCES_FILE}"] or b"").decode()
+    assert f"- {REPO_DIR}: github.checkout of example-org/example-repo ref main (it held {FIRST}" in listed
+    assert not any(data in listed.encode() for data in COMMITTED.values())
+
+
 async def checkpoint_state(ck: Any, sid: str) -> str | None:
     async with ck.pk.env.pool.connection() as conn:
         cur = await conn.execute("SELECT checkpoint_state FROM runner.context_session WHERE session_id = %s", (sid,))
@@ -136,9 +145,9 @@ def test_a_checkpoint_holds_no_workspace_only_the_reference_and_what_is_unsaved(
             f" 1 file outside repositories - notes.md, {REPO_DIR}/src/module_0.py; redo what you still need."
         ) in note
         staged = entries(ck.guest.staged[session_id(2)])
-        assert not [name for name in staged if name.startswith("work")]
+        assert_references_file(staged)
         assert "git.json" not in staged  # the reference stays with the runner: the guest's stage takes none
-        assert real_stage(session_id(2), ck.guest.staged[session_id(2)])["files"] >= 1  # the guest's own stage
+        assert real_stage(session_id(2), ck.guest.staged[session_id(2)])["files"] >= 2  # the guest's own stage
         with pytest.raises(GuestRefused) as refused:  # an archive with the reference is what the guest refuses
             real_stage(session_id(2), uploaded(ck, object_id))
         assert refused.value.error == "request_invalid"

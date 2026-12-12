@@ -310,7 +310,10 @@ unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (produ
    restored with `claude --resume` as before (§7); the workspace starts empty. The `restore.note` names, for every
    repository of `git.json`, the operation to make - `github.checkout` of the repository with `ref` its branch (the
    commit it held at the checkpoint named for comparison), else at its commit -, and an unpushed `head` to
-   `github.push` to the branch first. The restored session adopts the references (`gittree.adopt_references`), so its
+   `github.push` to the branch first. The restore also writes `restore-references.txt` into the new workspace (a
+   `work/` member of the archive the guest stages: every repository with its checkout and push, references only, no
+   content, never counted as unsaved); a note too long for every repository (4096 characters) names the loss first,
+   then every repository in a short form, else that file - never a cut statement. The restored session adopts the references (`gittree.adopt_references`), so its
    next checkpoint names them again until it checks the repositories out. The retention (`gittree.prune`, rows
    untouched for 30 days) drops only `runner.git_tree` rows of sessions that ended or that the runner no longer has,
    never those of a session that has not ended - an idle or suspended one gets no periodic checkpoint and a resume in

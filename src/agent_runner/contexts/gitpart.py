@@ -74,6 +74,9 @@ HISTORY = "transcript/file-history"
 BUNDLES = "bundles"
 """The workspace directory of `github.bundle` (`bundles/<owner>/<name>/git.bundle`, module docstring)."""
 BUNDLE_FILE = "git.bundle"
+REFERENCES_FILE = "restore-references.txt"
+"""The workspace file a restore writes with every repository to check out (`unreferenced`, `restore.fit_note`):
+references only, no content; never counted as unsaved (`UnsavedCount`, `agent_guest.contexts.Unsaved`)."""
 
 
 def bundle_dir(path: str) -> str | None:
@@ -433,7 +436,7 @@ class UnsavedCount:
             self.found.add(directory)
 
     def file(self, path: str, blob: str | None) -> None:
-        if bundle_dir(f"{WORK}/{path}") is not None:
+        if bundle_dir(f"{WORK}/{path}") is not None or path == REFERENCES_FILE:
             return
         owned = self.owner(path)
         if owned is None:
@@ -592,10 +595,12 @@ def strip(
     return counts
 
 
-def unreferenced(source: Path, target: Path, limits: tarsafe.Limits) -> None:
+def unreferenced(source: Path, target: Path, limits: tarsafe.Limits, references: str | None = None) -> None:
     """The archive `source` without its `git.json` v2 to `target`: the reference is the runner's (the restored session
     adopts it, `gittree.adopt_references`), and a guest's stage takes only `context.json`, `transcript/` and `work/`
-    (`agent_guest.contexts`)."""
+    (`agent_guest.contexts`). `references`: the text of `REFERENCES_FILE` - every repository to check out with its
+    branch or commit and the push to make first, references only, no content -, which the guest's stage moves into
+    the restored workspace like any `work/` member, so a note too long for every repository can name the file."""
     with (
         sealfile.open_read(source) as first,
         sealfile.open_write(target) as out,
@@ -606,6 +611,14 @@ def unreferenced(source: Path, target: Path, limits: tarsafe.Limits) -> None:
                 continue
             reader = _Exact(entry.reader, entry.size) if entry.kind == "file" and entry.reader is not None else None
             written.addfile(_member(entry), reader)
+        if references is not None:
+            folder = tarfile.TarInfo(WORK)
+            folder.type, folder.mode, folder.mtime = tarfile.DIRTYPE, 0o755, 0
+            written.addfile(folder)
+            data = references.encode("utf-8")
+            info = tarfile.TarInfo(f"{WORK}/{REFERENCES_FILE}")
+            info.size, info.mode, info.mtime = len(data), 0o644, 0
+            written.addfile(info, io.BytesIO(data))
 
 
 def _without_workspace(context: dict[str, Any], counts: Stripping, *, count: bool = True) -> dict[str, Any]:

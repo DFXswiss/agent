@@ -61,7 +61,8 @@ checkpoint is complete:
   (`restore_failed`),
 - the workspace of that checkpoint was `full` or `empty` (new column `runner.context_session.checkpoint_state`,
   written with every taken or identical checkpoint, `dropped` when a request ended without one, migration
-  `0034_golden_switch`).
+  `0034_golden_switch`); since the ADR-072 addendum of 2026-12-12 also `git` - a checkpoint without workspace whose
+  workspace git held completely (`agent_runner.contexts.store.COMPLETE_STATES`).
 
 Otherwise it is **held**, with one entry per cause (`holds`, at most 16, sessions in ID order):
 
@@ -71,7 +72,7 @@ Otherwise it is **held**, with one entry per cause (`holds`, at most 16, session
 | `subagent` | a child session on the VM that is not stopped or failed (`session_id`): it has its own workspace and no checkpoint, and it never moves (ADR-088). Since ADR-075 addendum 9 no new child is placed on an outdated VM while another VM can be had, so this hold ends without new ones taking its place | its turn ends (an older guest), its parent stops it or ends, the task is closed or the runtime setting is reached |
 | `checkpoint_due` | a paused session whose checkpoint is still due (`session_id`) | it is taken |
 | `checkpoint_missing` | a paused session without checkpoint or without its local object (`session_id`) | a checkpoint is taken |
-| `workspace_incomplete` | a paused session whose newest checkpoint left (part of) the workspace out (`session_id`) | a later complete checkpoint |
+| `workspace_incomplete` | a paused session whose newest checkpoint left (part of) the workspace out (`session_id`); since the ADR-072 addendum of 2026-12-12: whose newest checkpoint is `git_unsaved` - work git does not hold, or not counted | a later complete checkpoint (`git`: everything committed and pushed) |
 | `capacity` | the device has no free slot for the new VM without stopping another workgroup's VM | a slot is free |
 | `switch_failed` | the last attempt could not make the new VM ready | the next attempt (5 min, doubling, at most 1 h) |
 
@@ -178,9 +179,12 @@ No VM with a running session is ever switched; nothing is deleted before the new
 - A used workgroup reaches the newest golden at the latest one pass after all its sessions are paused with complete
   checkpoints; one that keeps a session working stays and says why.
 - A session paused with a workspace above 4 GiB keeps its VM on the old golden until its workspace is checkpointed
-  completely or the session ends (visible as `workspace_incomplete`).
-- E2E-69 (T1): a VM on an old golden with two paused sessions whose files changed is switched; both continue on the
-  new VM with their files.
+  completely or the session ends (visible as `workspace_incomplete`). Since the ADR-072 addendum of 2026-12-12: a
+  session paused with work git does not hold (`git_unsaved`) keeps its VM on the old golden until a checkpoint finds
+  everything committed and pushed (`git`) or the session ends.
+- E2E-69 (T1): a VM on an old golden with two paused sessions is switched; until 2026-12-12 both continued on the new
+  VM with their files, since the ADR-072 addendum both continue with their conversation and check their branches out
+  from git again (the task line "… git held all of the work …").
 
 ## Addendum HOT-24 (2026-11-26): nothing to save, never savable, no loop
 

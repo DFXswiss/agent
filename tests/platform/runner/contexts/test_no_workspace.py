@@ -83,9 +83,61 @@ def test_a_long_list_of_unsaved_paths_is_shortened_first_and_the_checkouts_stay(
     tiny = restore.fit_note(line, many, max_length=len(line) + 400)
     assert paths[0] not in tiny  # no path at all fits, the counts stay
     assert "500 files outside repositories; redo what you still need." in tiny
-    cut = restore.fit_note(line, many, max_length=len(line) + 10)
-    assert cut.endswith(" ... (cut; the task's pull requests name the branches to check out).")
-    assert len(cut) <= len(line) + 10
+    cut = restore.fit_note(line, many, max_length=len(line) + 40)
+    assert cut.endswith(" ... (the rest of this note was cut).")  # only a bound no real note has
+    assert len(cut) <= len(line) + 40
+
+
+def test_thirty_repositories_fit_the_note_or_are_named_in_the_references_file() -> None:
+    """Review 1 of #1042 at 039410c8: above about a dozen repositories the note cut the checkouts, the pushes and the
+    loss and claimed the task's pull requests named the branches - often false. Now the loss comes first, then every
+    repository in a short form; when even that does not fit, the note names `restore-references.txt`, which the
+    restore writes into the workspace with every repository (`references_file_text`). Never a cut statement."""
+    repos = tuple(
+        Reference(
+            f"repos/example-org/svc-{index:02d}",
+            f"example-org/svc-{index:02d}",
+            None if index % 5 == 0 else f"feature/x-{index:02d}",
+            f"{index:040x}",
+            f"{index + 100:040x}" if index % 3 == 0 else None,
+        )
+        for index in range(30)
+    )
+    paths = tuple(f"notes/{index:03d}.md" for index in range(20))
+    many = restored(references=repos, unsaved=Unsaved(changed=4, outside=20, paths=paths), referenced=True)
+    line = restore.restored_line(many, where="other_device", stale=False)
+    assert len(line + restore.pending_text(many)) > restore.NOTE_MAX  # the full note does not fit
+    note = restore.fit_note(line, many)
+    assert len(note) <= restore.NOTE_MAX
+    assert note.index("Lost because git did not hold them") < note.index("Check out your code")
+    assert "4 changed or new files in repositories, 20 files outside repositories" in note
+    for repo in repos:  # every repository in the short form, its ref and a push to make first
+        ref = f"ref {repo.branch}" if repo.branch else f"at {repo.commit}"
+        assert f"{repo.dir}: {repo.repo} {ref}" in note
+        assert (f"first github.push of {repo.head}" in note) == (repo.head is not None)
+    assert "cut" not in note
+    assert "pull requests name" not in note
+    # tighter: the note names the file instead, with every repository in it
+    named = restore.fit_note(line, many, max_length=2000)
+    assert len(named) <= 2000
+    assert "restore-references.txt in your workspace lists all 30 repositories" in named
+    assert "20 files outside repositories" in named
+    text = restore.references_file_text(many.context)
+    assert all(restore._reference_text(repo) in text for repo in repos)
+    assert text.count("\n- ") == 30
+    # bundles and rebuildable directories by their count in a long note
+    counted = replace(many, context=replace(many.context, bundles=("bundles/o/r",)), dropped=("a/node_modules",))
+    with_counts = restore.fit_note(line, counted, max_length=2000)
+    assert "did not keep 1 git bundles" in with_counts
+    assert "1 dependency and cache directories were not kept" in with_counts
+    # a reference without the file (no git.json v2) never names the file: the rest is cut, and says so
+    unnamed = restore.fit_note(line, replace(many, context=replace(many.context, referenced=False)), max_length=2000)
+    assert "restore-references.txt" not in unnamed
+    assert unnamed.endswith(" ... (the rest of this note was cut).")
+    # a bound below even the file form (no real note has one): cut, and the note says so
+    tiny = restore.fit_note(line, many, max_length=len(line) + 60)
+    assert len(tiny) <= len(line) + 60
+    assert tiny.endswith(" ... (the rest of this note was cut).")
 
 
 def test_the_restored_sentence_of_a_checkpoint_without_workspace() -> None:

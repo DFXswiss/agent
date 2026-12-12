@@ -787,3 +787,12 @@ def test_the_stored_tree_round_trips() -> None:
     assert decode(encode(files)) == files
     with pytest.raises(ValueError, match="git tree"):
         decode(encode({"a": 1}))  # type: ignore[dict-item]
+
+
+def test_the_references_file_of_a_restore_is_never_unsaved() -> None:
+    """Review 1 of #1042 at 039410c8: the restore writes `REFERENCES_FILE` into the workspace (references only); the
+    next checkpoint never counts it as a file outside repositories - it is no work of the session."""
+    count = gitpart.UnsavedCount({})
+    count.file(gitpart.REFERENCES_FILE, None)
+    count.file(f"notes/{gitpart.REFERENCES_FILE}", None)  # the same name elsewhere is a file of the session
+    assert count.result() == gitpart.Unsaved(outside=1, paths=(f"notes/{gitpart.REFERENCES_FILE}",))

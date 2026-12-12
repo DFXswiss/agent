@@ -1609,3 +1609,18 @@ def test_route_module_lists_both_endpoints() -> None:
         ("POST", "/v1/sessions/{id}/context/export"),
         ("POST", "/v1/contexts/{id}/stage"),
     ]
+
+
+def test_the_references_file_of_a_restore_is_never_unsaved() -> None:
+    """Review 1 of #1042 at 039410c8: the runner's restore writes ``restore-references.txt`` into the workspace
+    (references only); the guest never counts it as a file outside repositories."""
+    count = contexts.Unsaved([])
+    count.file(contexts.RESTORE_REFERENCES, None)
+    count.file(f"notes/{contexts.RESTORE_REFERENCES}", None)
+    assert count.result() == {
+        "changed": 0,
+        "deleted": 0,
+        "outside": 1,
+        "unread": 0,
+        "paths": [f"notes/{contexts.RESTORE_REFERENCES}"],
+    }
