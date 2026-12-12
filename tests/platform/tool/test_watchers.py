@@ -229,7 +229,13 @@ def test_the_preferences_are_read_and_set_with_the_settings(hub: HubFake, paired
         assert refusal(error) == ("invalid_argument", "preference_unknown")
     assert len(puts) == 1
     # an answer that did not take the change is refused, not shown
-    for answer in ({"work_notifications": stored}, {"work_notifications": "all"}, {}):
+    for answer in (
+        {"work_notifications": stored},
+        {"work_notifications": "all"},
+        {},
+        # the change taken, another preference not a boolean
+        {"work_notifications": {**stored, "status": False, "changed": "on"}},
+    ):
         hub.override("r_settings", lambda request, body, answer=answer: (200, answer))
         with pytest.raises(PlatformError) as error:
             watchers.preferences(paired, ["status=off"])
@@ -328,6 +334,8 @@ def test_an_answer_of_any_shape_is_taken_or_refused_as_not_fitting(
             taken += 1
             if name == "GET watchers":
                 assert all(isinstance(row["since"], str) for row in found["watchers"]), found
+                assert all(row["source"] in watchers.SOURCES for row in found["watchers"]), found
+                assert all(isinstance(row["user_id"], str) for row in found["watchers"]), found
                 assert found["next_before"] is None or isinstance(found["next_before"], str), found
         stored = drawn(stored_ok)
         account.settings = {"model_access": "auto", "model_id": None, "locale": "en", "work_notifications": stored}
