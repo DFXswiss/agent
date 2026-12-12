@@ -1001,6 +1001,9 @@ class Controller:
     """The publisher of each registry host, made once (it keeps its bearer tokens in memory)."""
     commands: Callable[[Repository], Awaitable[Commands]] | None = None
     """Reads the manual commands of a repository (`AppGitHub.orders`, ADR-889; None: no manual start)."""
+    budgets: Any = None
+    """Reports the App's GitHub budgets to the hub's shared view in a background task of its own (`ci.budgets.Budgets.
+    run`, started by `serve`, ADR-1051), so no tick waits for the runner or the hub; None: not reported."""
     seen: dict[int, None] = field(default_factory=dict)
     """The comments of manual commands already handled (at most `ORDERS_SEEN_MAX`); those of `handled` also after a
     restart."""
@@ -2544,24 +2547,31 @@ async def serve(
     """Poll every `poll_seconds` and advance every `tick_s` until `stopping`; a tick that fails is a log line and the
     next tick tries again. The first line of each start names the commit the controller runs (`ci.started`)."""
     controller.log(f"ci.started commit={controller.metrics.commit}")
+    # ADR-1051: the shared GitHub budget is reported by a task of its own; no tick waits for the runner or the hub
+    reporting = None if controller.budgets is None else asyncio.create_task(controller.budgets.run(stopping))
     polled: float | None = None
-    while not stopping.is_set():
-        try:
-            now = controller.clock()
-            if polled is None or now - polled >= controller.config.poll_seconds:
-                polled = now
-                await controller.poll()
-            await controller.advance()
-        except Exception as error:  # the service stays; the log names the class only
-            controller.log(f"ci.tick_failed error={type(error).__name__}")
-        if textfile_dir is not None:
-            text = controller.metrics.render(
-                list(controller.heads.values()), controller.clock(), controller.build_rules
-            )
-            with contextlib.suppress(OSError):
-                write_metrics(textfile_dir, text)
-        with contextlib.suppress(TimeoutError):
-            await asyncio.wait_for(stopping.wait(), tick_s)
+    try:
+        while not stopping.is_set():
+            try:
+                now = controller.clock()
+                if polled is None or now - polled >= controller.config.poll_seconds:
+                    polled = now
+                    await controller.poll()
+                await controller.advance()
+            except Exception as error:  # the service stays; the log names the class only
+                controller.log(f"ci.tick_failed error={type(error).__name__}")
+            if textfile_dir is not None:
+                text = controller.metrics.render(
+                    list(controller.heads.values()), controller.clock(), controller.build_rules
+                )
+                with contextlib.suppress(OSError):
+                    write_metrics(textfile_dir, text)
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), tick_s)
+    finally:
+        if reporting is not None:
+            reporting.cancel()
+            await asyncio.gather(reporting, return_exceptions=True)
 
 
 def _owner_of(repository: Repository) -> dict[str, str]:
@@ -2717,6 +2727,7 @@ def main(  # noqa: PLR0911 - one return per command
     `registry set --host <host> --username <name>`: the registry token of the build rules, from standard input
     (`install.registry_set`, ADR-865).
     `python -m agent_runner.ci.controller` is the same program without the console script `agent-ci`."""
+    from agent_runner.ci.budgets import Budgets  # noqa: PLC0415 - the service only
     from agent_runner.ci.github import AppGitHub  # noqa: PLC0415 - the service only
     from agent_runner.ci.link import RunnerLink  # noqa: PLC0415
     from agent_runner.ci.repos import ConfigError, load  # noqa: PLC0415
@@ -2757,6 +2768,7 @@ def main(  # noqa: PLR0911 - one return per command
         commands=github.orders,
     )
     controller.migrations = MigrationGate(github, line, failed=lambda call: controller.metrics.github.update([call]))
+    controller.budgets = Budgets(github, controller.link, line)
 
     async def service() -> None:
         stopping = asyncio.Event()

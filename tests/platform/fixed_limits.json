@@ -1882,6 +1882,29 @@
    "MAX_TIMEOUT_S": "time",
    "MAX_WAKES_PER_HOUR": "setting"
   },
+  "src/agent_runner/github/budgets.py": {
+   "MAX_APPS": "answer",
+   "MAX_BUDGETS": "answer",
+   "MAX_EVENTS": "answer",
+   "MAX_OWNERS": "answer",
+   "MAX_SESSIONS": "answer"
+  },
+  "src/agent_hub/github_budgets/routes.py": {
+   "COUNT_MAX": "integer",
+   "MAX_APPS": "answer",
+   "MAX_BUDGETS": "answer",
+   "MAX_EVENTS": "answer",
+   "MAX_OWNERS": "answer",
+   "MAX_SESSIONS": "answer",
+   "TIMESTAMP_MAX": "integer",
+   "limit": "external"
+  },
+  "src/agent_hub/github_budgets/store.py": {
+   "limit": "external"
+  },
+  "src/agent_hub/github_budgets/view.py": {
+   "limit": "external"
+  },
   "src/agent_runner/github/label_names.py": {
    "MAX_DEPTH": "structure"
   },
@@ -1958,6 +1981,9 @@
   },
   "src/agent_hub/http/readlog.py": {
    "hashlib.sha256(urlencode(pairs).encode('latin-1')).hexdigest()[:32]": "size"
+  },
+  "src/agent_runner/github/budgets.py": {
+   "hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]": "size"
   },
   "src/agent_hub/http/writelog.py": {
    "route[:256]": "size"
@@ -3546,6 +3572,19 @@
    "/properties/changed/maximum": "answer",
    "/properties/cleared/maximum": "answer",
    "/properties/new/maximum": "answer"
+  },
+  "contracts/api/device-github-budgets.request.json": {
+   "/$defs/count/maximum": "integer",
+   "/$defs/timestamp/maximum": "integer",
+   "/properties/apps/items/properties/events/maxItems": "answer",
+   "/properties/apps/maxItems": "answer",
+   "/properties/budgets/items/properties/limit/maximum": "integer",
+   "/properties/budgets/items/properties/sessions/maxItems": "answer",
+   "/properties/budgets/maxItems": "answer",
+   "/properties/owners/maxItems": "answer"
+  },
+  "contracts/api/device-github-budgets.response.json": {
+   "/properties/budgets/maxItems": "answer"
   },
   "contracts/api/me-host-poll.request.json": {},
   "contracts/api/device-central-secrets-get.response.json": {

@@ -48,7 +48,7 @@ from agent_runner.crypto import context as link_crypto
 from agent_runner.crypto import repos as crypto
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.github import client as github_client
-from agent_runner.github import events, identity, ops
+from agent_runner.github import events, identity, ops, quota
 from agent_runner.github.client import GitHubClient, GitHubError
 from agent_runner.github.pull_status import NIL, Reader, Scope
 from agent_runner.operations import settings as workgroup_settings
@@ -62,6 +62,8 @@ from agent_runner.sync.runtime import runtime
 TARGET = "/v1/device/repo-overview"
 ATTRIBUTE = "github_repo_overview"
 FEATURE = "central.repo_overview"
+KIND = "overview"
+"""The type of work of the overview's reads (`quota.CALLER`): background work, `quota.BACKGROUND_KINDS` (ADR-1051)."""
 PAGE = 100
 BATCH = 50
 REPORT_MAX = 500
@@ -405,12 +407,21 @@ def _owner_name(repo: str) -> dict[str, object]:
 
 
 async def _query(client: GitHubClient, query: str, variables: Mapping[str, object]) -> Mapping[str, Any]:
+    """One query of the overview: a read (`graphql_read`) and background work (`KIND`, `quota.BACKGROUND_KINDS`) on the
+    identity's `graphql` budget (ADR-1051) - nobody waits for it, so it waits below the background floor and never
+    counts as a write or as a hold a person waits for. Any error of the answer fails the whole query, as before."""
+    caller = quota.CALLER.set((KIND, None))
     try:
-        data = await client.graphql(query, variables)
+        found, errors = await client.graphql_read(query, variables)
+        if errors:
+            raise github_client.graphql_failure(errors)
+        data = cast(dict[str, Any], found)
     except GitHubError as error:
         if error.kind in ("not_found", "forbidden", "unauthorized"):
             raise Unreadable("repo_unreadable" if error.kind != "unauthorized" else "github_not_connected") from None
         raise
+    finally:
+        quota.CALLER.reset(caller)
     repository = data.get("repository")
     if not isinstance(repository, Mapping):
         raise Unreadable("repo_unreadable")

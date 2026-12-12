@@ -19,7 +19,7 @@ import pytest
 from agent_runner.crypto import context as link_crypto
 from agent_runner.crypto import repos as crypto
 from agent_runner.github import client as github_client
-from agent_runner.github import events, identity, ops, overview
+from agent_runner.github import events, identity, ops, overview, quota
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.orgs.db import session
@@ -121,8 +121,17 @@ class GitHub:
     facts: dict[str, Any] = field(default_factory=lambda: dict(FACTS))
     error: GitHubError | None = None
     asked: list[tuple[str, dict[str, Any]]] = field(default_factory=list)
+    kinds: list[tuple[str, str | None]] = field(default_factory=list)
+    """The type of work of each query (`quota.CALLER`): the overview's reads are background work (ADR-1051)."""
+    errors: list[dict[str, Any]] = field(default_factory=list)
 
-    async def graphql(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
+    async def graphql_read(
+        self, query: str, variables: dict[str, Any]
+    ) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+        self.kinds.append(quota.CALLER.get())
+        return await self._answer(query, variables), list(self.errors)
+
+    async def _answer(self, query: str, variables: dict[str, Any]) -> dict[str, Any]:
         name = query.split("(", maxsplit=1)[0].rsplit(maxsplit=1)[-1]
         self.asked.append((name, dict(variables)))
         if self.error is not None:
@@ -459,13 +468,40 @@ def test_a_read_that_fails_is_reported_with_its_code(world: World, monkeypatch: 
     assert reports(world)[-1]["error"] == "github_not_connected"
 
 
+def test_the_overview_reads_as_background_work(world: World) -> None:
+    """ADR-1051 with ADR-1035: every query of the overview is a read (`graphql_read`) of the type of work `overview`,
+    background work nobody waits for; the type of work ends with the query."""
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert world.github.asked
+    assert set(world.github.kinds) == {(overview.KIND, None)}
+    assert overview.KIND in quota.BACKGROUND_KINDS
+    assert quota.lane_of("POST", overview.KIND) == "write"  # why the reads must not be sent as `graphql`'s POST
+    assert quota.lane_of("GET", overview.KIND) == "background"
+    assert quota.CALLER.get() == ("other", None)
+
+
+@pytest.mark.parametrize(("kind", "error"), [("NOT_FOUND", "repo_unreadable"), ("FORBIDDEN", "repo_unreadable")])
+def test_an_answer_with_errors_fails_the_query_as_before(world: World, kind: str, error: str) -> None:
+    """An error in GitHub's answer fails the whole query, as `client.graphql` did (`client.graphql_failure`)."""
+    world.github.errors = [{"type": kind, "message": "no"}]
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert reports(world)[-1]["error"] == error
+
+
+def test_an_answer_with_another_error_is_a_failed_read(world: World) -> None:
+    world.github.errors = [{"type": "SOMETHING", "message": "no"}]
+    run(overview.round_once(world.context, b"s", 100.0))
+    assert [body for body in reports(world) if body.get("error")] == []  # not an unreadable repository
+    assert any("read_failed" in line for line in world.context.log.lines)
+
+
 def test_a_repository_github_does_not_answer_and_a_client_that_does_not_open(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def nothing(_query: str, _variables: dict[str, Any]) -> dict[str, Any]:
-        return {"repository": None}
+    async def nothing(_query: str, _variables: dict[str, Any]) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+        return {"repository": None}, []
 
-    monkeypatch.setattr(world.github, "graphql", nothing)
+    monkeypatch.setattr(world.github, "graphql_read", nothing)
     run(overview.round_once(world.context, b"s", 100.0))
     assert reports(world)[-1]["error"] == "repo_unreadable"
 
