@@ -9,9 +9,10 @@ it out and reports what it read with `POST /v1/device/repo-overview/{watch}`; it
 **Entries** (`assignment`): read on the hint `repo_overview` (the list changed, and on every connection of this
 device) and at least every `refresh_s`. An answer without the hub's timing is refused (`decision_missing`, logged):
 the device then reads nothing and never takes a time of its own (rule E-76); before the first valid assignment it
-waits only for the hub's hint. Each entry's name is opened with the workgroup key of its epoch
-(`crypto.repos.open_watch`); an entry this device cannot open is reported with the error `keys_missing`, so the page
-and the CLI show why it is not read.
+waits only for the hub's hint. A read of the assignment that fails is asked again on the sync protocol's backoff
+(03-api.md section 6.2) or after the hub's `Retry-After`. Each entry's name is opened with the workgroup key of its
+epoch (`crypto.repos.open_watch`); an entry this device cannot open is reported with the error `keys_missing`, so the
+page and the CLI show why it is not read.
 
 **Reads** (`read_full`, `read_pulls`, `read_facts`), each one GraphQL query of the identity the entry's workgroup uses
 for the admin who added it (`identity.resolve` with the stand-ins of `github.pull_status`, a token scoped to the
@@ -54,6 +55,7 @@ from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import CheckFailed, PrecheckRequest
 from agent_runner.orgs.db import session
 from agent_runner.orgs.keys import load_scope_key
+from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.sync.runtime import runtime
 
@@ -224,6 +226,10 @@ class State:
     hub's hint and reads nothing)."""
     live_refresh_s: float | None = None
     min_interval_s: float | None = None
+    retry_s: float | None = None
+    """When the last read of the assignment failed: the delay before it is asked again (the protocol's backoff or the
+    hub's `Retry-After`); None after an answer."""
+    backoff: Backoff = field(default_factory=Backoff)
     assigned_at: float | None = None
     full_at: dict[str, float] = field(default_factory=dict)
     facts: dict[str, Facts] = field(default_factory=dict)
@@ -324,7 +330,13 @@ async def assignment(context: Any, storage_key: bytes, state: State, now: float)
         answer = await sync.client.request("GET", TARGET)
     except (HubRefusal, HubTransportError) as failed:
         _line(context, f"assignment_failed error={type(failed).__name__}")
+        # the read is asked again on the sync protocol's backoff (03-api.md section 6.2, as a push), or after the hub's
+        # `Retry-After`: a failed request is retried, never left until the next hint
+        retry = failed.retry_after if isinstance(failed, HubRefusal) else None
+        state.retry_s = state.backoff.next() if retry is None else float(retry)
         return False
+    state.retry_s = None
+    state.backoff.reset()
     items = answer.get("entries") if isinstance(answer, dict) else None
     if not isinstance(items, list):
         _line(context, "assignment_invalid")
@@ -684,7 +696,10 @@ def pause(state: State) -> float | None:
     """How long the daemon waits for a hint or an event before its next round: the hub's `min_interval_s` while it
     reads entries (a read an event asked for, or a full read, may come due), its `refresh_s` without any; None before
     the hub's first valid assignment - the daemon then waits only for the hub's hint `repo_overview`, which the hub
-    sends on every connection of this device (E-76: the device keeps no schedule of its own)."""
+    sends on every connection of this device (E-76: the device keeps no schedule of its own). A failed read of the
+    assignment is asked again after `retry_s` (the protocol's backoff or the hub's `Retry-After`)."""
+    if state.retry_s is not None:
+        return state.retry_s
     if state.refresh_s is None or state.min_interval_s is None:
         return None
     return state.min_interval_s if state.entries else state.refresh_s

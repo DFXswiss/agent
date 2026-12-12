@@ -56,7 +56,8 @@ entry carries its workgroup and epoch, the sealed name, who added it, and the op
 timing the executor follows (`refresh_s`, `live_refresh_s`, `min_interval_s`): the device keeps no schedule of its own.
 An answer without that timing is refused by the device (`decision_missing`, it reads nothing); before its first valid
 answer it waits for the hint `repo_overview`, which the hub sends after a change of the list and on every connection of
-a device that announced the feature. An entry the executor cannot open is reported with the error `keys_missing`. The
+a device that announced the feature; a read of the assignment that fails is asked again on the sync protocol's backoff
+(03-api.md section 6.2, 1 s doubling to 30 s) or after the hub's `Retry-After`. An entry the executor cannot open is reported with the error `keys_missing`. The
 hub refuses an entry or a report under an epoch the workgroup does not have (`400 params_invalid`, as the link route of
 ADR-608), and a version of a pull request is new also when only its link tags changed (a key rotation).
 Every other device gets an empty list; a device of an organization `403` (as the webhook feed).

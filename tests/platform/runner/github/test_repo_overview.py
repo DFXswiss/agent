@@ -23,6 +23,7 @@ from agent_runner.github import client as github_client
 from agent_runner.github import events, identity, ops, overview
 from agent_runner.github.client import GitHubError
 from agent_runner.operations.extensions import CheckFailed
+from agent_runner.sync.backoff import Backoff
 from agent_runner.sync.http import HubRefusal, HubTransportError
 
 WK = bytes(range(32))
@@ -329,6 +330,26 @@ def test_the_assignment_opens_the_entries_and_takes_the_timing(world: World) -> 
     assert run(overview.assignment(world.context, b"s", state, 6.0)) is False
     world.hub.answers[("GET", overview.TARGET)] = HubRefusal(404, "not_found") if True else None
     assert run(overview.assignment(world.context, b"s", state, 7.0)) is False
+
+
+def test_a_failed_first_assignment_is_asked_again(world: World) -> None:
+    """A failed read of the assignment is retried on the protocol's backoff or after the hub's `Retry-After`, never
+    left until the next hint (a connection that stays up gets none)."""
+    state = overview.state_for(world.context)
+    state.backoff = Backoff(random=lambda: 0.5)
+    good = world.hub.answers[("GET", overview.TARGET)]
+    world.hub.answers[("GET", overview.TARGET)] = HubTransportError("down")
+    assert run(overview.assignment(world.context, b"s", state, 0.0)) is False
+    assert overview.pause(state) == 1.0
+    assert run(overview.assignment(world.context, b"s", state, 1.0)) is False
+    assert overview.pause(state) == 2.0
+    world.hub.answers[("GET", overview.TARGET)] = HubRefusal(503, "unavailable", None, 17)
+    assert run(overview.assignment(world.context, b"s", state, 3.0)) is False
+    assert overview.pause(state) == 17.0
+    world.hub.answers[("GET", overview.TARGET)] = good
+    assert run(overview.assignment(world.context, b"s", state, 20.0)) is True
+    assert (state.retry_s, state.backoff.failures) == (None, 0)
+    assert overview.pause(state) == 5.0
 
 
 def test_without_a_hub_nothing_runs(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
