@@ -96,15 +96,15 @@ test('one click from Home groups the open tasks by responsible person with the h
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   // a filter of the browser narrows the rows, never the hub's figures, and the page says so; a person without a
   // passing row is no group then
-  const mine = page.locator('[data-testid="tasks.bar.select"][data-key="mine"]');
+  const mine = page.locator('[data-testid="calm.filter.select"][data-key="mine"]');
   await mine.selectOption('1');
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
   await expect(adas).toHaveAttribute('data-open', String(CAPTURED + 1));
   await mine.selectOption('');
-  await page.getByTestId('tasks.bar.search').fill('Captured idea 1');
+  await page.getByTestId('calm.filter.search').fill('Captured idea 1');
   await expect(bobs).toHaveCount(0, { timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toBeVisible();
-  await page.getByTestId('tasks.bar.search').fill('');
+  await page.getByTestId('calm.filter.search').fill('');
   await expect(bobs).toBeVisible({ timeout: 20_000 });
   await expect(page.getByTestId('tasks.group.person.narrowed')).toHaveCount(0);
   // no task here lacks a known opener: no alert (the hub refuses a task.meta of an author it does not know)

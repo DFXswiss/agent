@@ -20,7 +20,7 @@ test('route:/o/:org/tasks/all', async ({ volume }, info) => {
     id: 'route:/o/:org/tasks/all',
     path: orgPath(volume.data, '/tasks/all'),
     ready: (page) => page.getByTestId('tasks.row').first(),
-    primary: (page) => page.getByTestId('tasks.bar.search'),
+    primary: (page) => page.getByTestId('calm.filter.search'),
     also: ['list:tasks.overview'],
   });
 });

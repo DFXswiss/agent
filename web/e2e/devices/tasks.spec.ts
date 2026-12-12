@@ -66,15 +66,25 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(page.getByTestId('tasks.all.title')).toHaveText('All tasks of Privat Ada Lovelace');
   await expect(rows).toHaveCount(2);
-  const state = page.locator('[data-testid="tasks.bar.select"][data-key="state"]');
+  const state = page.locator('[data-testid="calm.filter.select"][data-key="state"]');
   await state.selectOption('working');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['First question']);
   await state.selectOption('closed');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
   // "Reset" of the bar clears the state filter
-  await page.getByTestId('tasks.bar.reset').click();
+  await expect(page).toHaveURL(/\/all\?state=closed$/);
+  await page.getByTestId('calm.filter.reset').click();
   await expect(state).toHaveValue('');
   await expect(rows).toHaveCount(2);
+  await expect(page).toHaveURL(/\/all$/);
+  // the order of the list, kept in the address (`?sort=`); the latest activity is the default and names no parameter
+  const sort = page.getByTestId('tasks.all.sort');
+  await expect(sort).toHaveValue('activity');
+  await sort.selectOption('created');
+  await expect(page).toHaveURL(/\/all\?sort=created$/);
+  await expect(rows).toHaveCount(2);
+  await sort.selectOption('activity');
+  await expect(page).toHaveURL(/\/all$/);
   // back to the landing page of the workgroup
   await page.getByTestId('tasks.all.back').click();
   await expect(page).toHaveURL(landing);

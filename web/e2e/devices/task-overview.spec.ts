@@ -167,11 +167,11 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   expect(requested.filter((path) => path.includes(secret))).toEqual([]);
 
   // only mine, the title search and the workgroup filter
-  const mine = page.locator('[data-testid="tasks.bar.select"][data-key="mine"]');
+  const mine = page.locator('[data-testid="calm.filter.select"][data-key="mine"]');
   await mine.selectOption('1');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report for the team']);
   await mine.selectOption('');
-  await page.getByTestId('tasks.bar.search').fill('report');
+  await page.getByTestId('calm.filter.search').fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
     'Weekly report for the team',
     'Market report for Switzerland',
@@ -182,14 +182,25 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="workgroup"]')).toContainText(
     'Privat Ada Lovelace · Research',
   );
-  await page.getByTestId('tasks.bar.search').fill('launch');
+  await page.getByTestId('calm.filter.search').fill('launch');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
-  // "Reset" of the bar clears the search and every filter
-  await page.getByTestId('tasks.bar.reset').click();
+  // the state of the list stands in its address: the workgroup in the query, the search text in the fragment, which
+  // a browser never sends; a reload (the identity is locked again and unlocks with the passkey) shows the same list
+  await expect(page).toHaveURL(new RegExp(`[?&]wg=${research}(&|#|$)`));
+  await expect(page).toHaveURL(/#q=launch$/);
+  expect(new URL(page.url()).search).not.toContain('launch');
+  await page.reload();
+  await page.getByTestId('login.submit').click();
+  await expect(page.getByTestId('calm.filter.search')).toHaveValue('launch');
+  await expect(page.getByTestId('tasks.filter.wg')).toHaveValue(research);
+  await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
+  // "Reset" of the chips line clears the search and every filter
+  await page.getByTestId('tasks.active-filters.reset').click();
   await expect(rows).toHaveCount(3);
-  await expect(page.getByTestId('tasks.bar.search')).toHaveValue('');
+  await expect(page.getByTestId('calm.filter.search')).toHaveValue('');
   await expect(page.getByTestId('tasks.filter.wg')).toHaveValue('');
   await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(0);
+  await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);
   await page.getByTestId('tickets.capture.submit').click();

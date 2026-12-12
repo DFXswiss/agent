@@ -140,11 +140,11 @@ test('the dashboard lists, counts, filters and sorts the tasks of every organiza
   await page.getByTestId('tasks.filter.org').selectOption('');
 
   // most urgent first, and the title search
-  await page.getByTestId('tasks.order').selectOption('urgency');
+  await page.getByTestId('tasks.overview.sort').selectOption('urgency');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Fix the payments', 'Write the docs', 'Weekly report']);
-  await page.getByTestId('tasks.bar.search').fill('REPORT');
+  await page.getByTestId('calm.filter.search').fill('REPORT');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report']);
-  await page.getByTestId('tasks.bar.search').fill('');
+  await page.getByTestId('calm.filter.search').fill('');
   await page.getByTestId('tickets.filter.status').selectOption('todo');
   await expect(rows).toHaveCount(3);
 

@@ -105,7 +105,7 @@ async function world() {
 
 /** A select of the calm filter bar: the situation or "My tasks". */
 const barSelect = (key: 'situation' | 'mine') =>
-  document.querySelector<HTMLSelectElement>(`[data-testid="tasks.bar.select"][data-key="${key}"]`);
+  document.querySelector<HTMLSelectElement>(`[data-testid="calm.filter.select"][data-key="${key}"]`);
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
 const listed = (t: TaskWorld) => new Set(t.client.calls.map((call) => call.target.split('?')[0]!));
@@ -367,12 +367,12 @@ describe('task overview', () => {
     expect(screen.getByTestId('tasks.filters.more.panel')).toBeVisible();
     expect(barSelect('situation')).not.toBeNull();
     expect(barSelect('mine')).not.toBeNull();
-    expect(screen.getAllByTestId('tasks.bar.select')).toHaveLength(2);
+    expect(screen.getAllByTestId('calm.filter.select')).toHaveLength(2);
     for (const id of [
-      'tasks.bar.search',
+      'calm.filter.search',
       'tasks.filter.wg',
       'tasks.filter',
-      'tasks.order',
+      'tasks.overview.sort',
       'tickets.filter.overview',
       'tickets.filter.status',
       'tickets.filter.urgency',
@@ -435,19 +435,26 @@ describe('task overview', () => {
     const { t, research } = await world();
     mount(t);
     await waitFor(() => expect(titles()).toHaveLength(3));
-    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'REPORT' } });
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'REPORT' } });
     expect(titles()).toEqual(['Weekly report', 'Market report']);
     fireEvent.change(barSelect('mine')!, { target: { value: '1' } });
     expect(titles()).toEqual(['Weekly report']);
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // the bar offers the one "Reset" while its search or "My tasks" is set; the chips line names the workgroup
-    expect(screen.queryByTestId('tasks.active-filters.reset')).toBeNull();
+    // the chips line names the workgroup; the bar's "Reset" clears the search and "My tasks", which the bar holds
     expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Workgroup: Research');
-    fireEvent.click(screen.getByTestId('tasks.bar.reset'));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
+    expect(barSelect('mine')).toHaveValue('');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(research);
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    // the "Reset" of the chips line clears every filter of the list at once
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'REPORT' } });
+    fireEvent.change(barSelect('mine')!, { target: { value: '1' } });
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
-    expect(screen.getByTestId('tasks.bar.search')).toHaveValue('');
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(barSelect('mine')).toHaveValue('');
     expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
     await waitFor(() => expect(titles()).toHaveLength(3));
@@ -557,12 +564,12 @@ describe('task overview', () => {
     mount(t);
     await waitFor(() => expect(titles()).toEqual(['Weekly report']));
     expect(pages).toHaveLength(1);
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'invoice' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'invoice' } });
     // no "Load more" click: the match on the next page appears, and the end of the lists ends the loading
     await waitFor(() => expect(titles()).toEqual(['Hidden invoice']));
     expect(pages).toHaveLength(2);
     expect(screen.queryByTestId('tasks.more')).toBeNull();
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'nothing' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nothing' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     expect(screen.queryByTestId('tasks.list-loading')).toBeNull();
   });
@@ -591,7 +598,7 @@ describe('task overview', () => {
     expect(asked[0]!.get('since')).toBeNull();
     expect(barSelect('situation')).toHaveValue('mine');
     // the bar keeps the title search of the situation's list and the situation; "My tasks" and the rest give way
-    expect(screen.getByTestId('tasks.bar.search')).toBeInTheDocument();
+    expect(screen.getByTestId('calm.filter.search')).toBeInTheDocument();
     expect(barSelect('mine')).toBeNull();
     expect(screen.queryByTestId('tasks.filters.more')).toBeNull();
     expect(screen.queryByTestId('tasks.table')).toBeNull();
@@ -616,20 +623,20 @@ describe('task overview', () => {
     // the bar's search narrows the situation's list by title; "Reset" clears it and returns to all tasks
     fireEvent.change(barSelect('situation')!, { target: { value: 'mine' } });
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'nothing like it' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nothing like it' } });
     expect(await screen.findByTestId('attention.none')).toBeInTheDocument();
     expect(screen.queryByTestId('attention.item')).toBeNull();
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'WEEKLY' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'WEEKLY' } });
     await waitFor(() => expect(screen.getAllByTestId('attention.item')).toHaveLength(1));
-    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('Situation: Waiting for me');
-    fireEvent.click(screen.getByTestId('tasks.bar.reset'));
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Situation: Waiting for me');
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(router.state.location.search).toBe('');
-    expect(screen.getByTestId('tasks.bar.search')).toHaveValue('');
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(barSelect('situation')).toHaveValue('');
     // a chip of the bar removes the situation alike
     fireEvent.change(barSelect('situation')!, { target: { value: 'blocked' } });
-    fireEvent.click(await screen.findByTestId('tasks.bar.chip'));
+    fireEvent.click(await screen.findByTestId('calm.filter.chip'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(router.state.location.search).toBe('');
   });
@@ -639,7 +646,7 @@ describe('task overview', () => {
     const chips = () =>
       screen.queryAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]);
     // a clicked status counter: the ticket status is set, named as a chip, and sent to the hub
-    mount(t, 'en', '?status=todo');
+    const counter = mount(t, 'en', '?status=todo');
     await waitFor(() => expect(chips()).toEqual([['status', 'Ticket status: To do']]));
     await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('status=todo'))).toBe(true));
     expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
@@ -648,16 +655,29 @@ describe('task overview', () => {
     fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    // the chip removes it
+    // the parameter is the state of the filter, both ways: another choice replaces it, the chip removes it
+    fireEvent.change(screen.getByTestId('tickets.filter.status'), { target: { value: 'inProgress' } });
+    expect(counter.state.location.search).toBe('?status=inProgress&filters=1');
     fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
     expect(chips()).toEqual([]);
+    expect(counter.state.location.search).toBe('?filters=1');
     cleanup();
     // the urgent counter, and "Capture task" of the landing page
-    mount(t, 'en', '?urgency=urgent&capture=1');
+    const captured = mount(t, 'en', '?urgency=urgent&capture=1');
     await waitFor(() => expect(chips()).toEqual([['urgency', 'Urgency: Urgent']]));
     expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'true');
     expect(screen.getByTestId('tickets.capture')).toBeVisible();
+    // closing the form removes its parameter, opening it sets it again: by its button and by "Cancel"
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
+    expect(captured.state.location.search).toBe('?urgency=urgent');
+    fireEvent.click(screen.getByTestId('tickets.capture.open'));
+    expect(captured.state.location.search).toBe('?urgency=urgent&capture=1');
+    fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
+    expect(captured.state.location.search).toBe('?urgency=urgent');
+    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    expect(captured.state.location.search).toBe('');
     cleanup();
     // values the address cannot name are ignored
     mount(t, 'en', '?status=later&urgency=soon&capture=yes');
@@ -666,6 +686,73 @@ describe('task overview', () => {
     expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
     expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
     expect(t.client.calls.some((call) => call.target.includes('status=later'))).toBe(false);
+  });
+
+  it('keeps every filter and the order in the address, so a reload restores the list', async () => {
+    const { t, research } = await world();
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(3));
+    const set = (id: string, value: string) => fireEvent.change(screen.getByTestId(id), { target: { value } });
+    set('calm.filter.search', 'report');
+    fireEvent.change(barSelect('mine')!, { target: { value: '1' } });
+    set('tasks.filter.wg', research);
+    set('tasks.filter', 'idle');
+    set('tickets.filter.overview', 'todo');
+    set('tickets.filter.status', 'todo');
+    set('tickets.filter.urgency', 'high');
+    set('tickets.filter.assignee', 'none');
+    set('tickets.filter.topic', 'none');
+    set('tasks.overview.sort', 'urgency');
+    // a sealed free text stays out of the address
+    set('tickets.filter.github-org', 'acme');
+    const query = () => Object.fromEntries(new URLSearchParams(router.state.location.search));
+    const filters = {
+      mine: '1',
+      wg: research,
+      state: 'idle',
+      overview: 'todo',
+      status: 'todo',
+      urgency: 'high',
+      assignee: 'none',
+      topic: 'none',
+      sort: 'urgency',
+    };
+    expect(query()).toEqual({ filters: '1', ...filters });
+    expect(router.state.location.hash).toBe('#q=report');
+    expect(router.state.historyAction).toBe('REPLACE');
+    const address = `${router.state.location.search}${router.state.location.hash}`;
+    cleanup();
+    // the same address again: every control shows its value, and the hub is asked with the same filters
+    mount(t, 'en', address);
+    await waitFor(() => expect(screen.getByTestId('calm.filter.search')).toHaveValue('report'));
+    expect(barSelect('mine')).toHaveValue('1');
+    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(research);
+    expect(screen.getByTestId('tasks.filter')).toHaveValue('idle');
+    expect(screen.getByTestId('tickets.filter.overview')).toHaveValue('todo');
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('high');
+    expect(screen.getByTestId('tickets.filter.assignee')).toHaveValue('none');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('none');
+    expect(screen.getByTestId('tasks.overview.sort')).toHaveValue('urgency');
+    expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
+    expect(screen.getAllByTestId('tasks.active-filters.item').map((node) => node.dataset.key)).toEqual([
+      'workgroup',
+      'state',
+      'overview',
+      'status',
+      'urgency',
+      'assignee',
+      'topic',
+    ]);
+    await waitFor(() =>
+      expect(
+        t.client.calls.some((call) =>
+          call.target.includes(
+            `${research}/tasks?state=idle&status=todo&urgency=high&assignee=none&topic=none&situation=todo`,
+          ),
+        ),
+      ).toBe(true),
+    );
   });
 
   it('ignores an unknown situation in the address, in German too', async () => {

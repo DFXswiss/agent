@@ -11,15 +11,20 @@
 // While the hub has work management on, the list and the table group also by responsible person (06-web.md section
 // 5.1a: the person, else the signed opener; each header with the hub's open tasks of the person and those active now,
 // `usePeopleCounts`), and "Only open tasks" narrows to the statuses todo and inProgress; the start page's link opens
-// both at once (`?group=person`, read once when the page opens).
-// Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
-// The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
-// the list shows exactly the tasks of that situation, as the hub's
-// attention list of the route's organization (across the readable workgroups, paged by the hub), and the other filters
-// give way to it.
+// both at once (`?group=person`).
+// The state of the list stands in its address (ADR-796 C4 and C5, `useListAddress.ts`), so a reload or a link leads
+// to the same view: every filter with closed values or IDs under its own key in the query (`state`, `status`,
+// `urgency`, `overview`, `assignee`, `topic`, `mine`, `open`, `org`, `wg`, the order as `sort`, the opened capture
+// form as `capture`, the saved view as `view`), the search text in the fragment (`#q=`, which a browser never sends:
+// D-796-4). The sealed free texts – the GitHub organisation and repository and the filters of the table's columns –
+// and the labels, the mode and the columns stay in the page's state.
+// The situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows
+// exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
+// workgroups, paged by the hub), and the other filters give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
-import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
+import { Link, useParams } from 'react-router-dom';
+import { SEARCH_KEY, SORT_KEY } from '../../../core/calm/query';
+import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order, withOpen } from '../../../core/tasks/filters';
@@ -46,9 +51,8 @@ import {
   type ViewMode,
 } from '../../../core/tasks/views';
 import { formatNumber } from '../../../core/i18n';
-import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { Disclosure } from '../../calm/Disclosure';
-import { FilterBar, type FilterDef } from '../../calm/FilterBar';
+import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
@@ -61,21 +65,30 @@ import { ActiveChips, type Chip } from './FilterChips';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
-import {
-  type HiddenFilter,
-  hubKey,
-  NO_FILTERS,
-  type TicketFilterValues,
-  TicketFilters,
-  ticketFiltered,
-  useTicketChips,
-} from './TicketFilters';
+import { type HiddenFilter, hubKey, NO_FILTERS, TicketFilters, ticketFiltered, useTicketChips } from './TicketFilters';
 import { useTopicsOf, useUserOrgs } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, PeopleStatus, useGroupName } from './Grouping';
 import { usePeopleCounts } from './usePeopleCounts';
 import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
+import {
+  ASSIGNEE,
+  idsOf,
+  NO,
+  NO_GITHUB,
+  orderOf,
+  OVERVIEW,
+  STATE,
+  stateOf,
+  STATUS,
+  ticketChanges,
+  TOPIC,
+  URGENCY,
+  useAddressTickets,
+  useListAddress,
+  YES,
+} from './useListAddress';
 import { useViews, ViewsBar } from './ViewsBar';
 import '../../../core/i18n/lazy/ticketing';
 import '../../../core/i18n/lazy/tasks';
@@ -95,7 +108,16 @@ interface Place {
 /** The keys of the filters the bar shows beside the search: the situation and "My tasks". */
 const SITUATION = 'situation';
 const MINE = 'mine';
-const YES = '1';
+/** The other keys of the list's state in the address (module comment). */
+const OPEN = 'open';
+const ORG = 'org';
+const WG = 'wg';
+const CAPTURE = 'capture';
+const VIEW = 'view';
+const GROUP = 'group';
+/** The filters a saved view sets in the address (`viewChanges`). */
+const VIEW_KEYS = [ORG, WG, STATE, OVERVIEW, STATUS, URGENCY, ASSIGNEE, TOPIC, MINE, SORT_KEY, SEARCH_KEY] as const;
+const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP];
 /** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
 const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
 
@@ -116,18 +138,26 @@ function columnFilterText(t: (key: string, params?: Record<string, string | numb
   }
 }
 
-/** What the address asks the full list to open with (read once when the page opens): a counter of the landing page
- *  that was clicked (`?status=`, `?urgency=`), and "Capture task" of the landing page (`?capture=1`). */
-function openWith(params: URLSearchParams): { readonly tickets: TicketFilterValues; readonly capture: boolean } {
-  const status = params.get('status') ?? '';
-  const urgency = params.get('urgency') ?? '';
+/** The filters of a saved view that stand in the address (module comment): the value of each of `VIEW_KEYS`, ''
+ *  for one the view does not set. */
+function viewChanges(view: SavedView): Readonly<Record<string, string>> {
+  const filters = view.filters;
+  const order = hubOrder(view.sort);
   return {
-    tickets: {
-      ...NO_FILTERS,
-      status: (STATUSES as readonly string[]).includes(status) ? status : '',
-      urgency: (URGENCIES as readonly string[]).includes(urgency) ? urgency : '',
-    },
-    capture: params.get('capture') === YES,
+    [ORG]: filters.orgs.join(','),
+    [WG]: filters.workgroups.join(','),
+    [STATE]: filters.state,
+    [OVERVIEW]: filters.overview,
+    [STATUS]: filters.status,
+    [URGENCY]: filters.urgency,
+    [ASSIGNEE]: filters.assignee,
+    [TOPIC]: filters.topic,
+    [MINE]: filters.mine ? YES : '',
+    // one search: the field above the list, or the title column's header while that column is shown (`search`); a view
+    // of an earlier version may keep it as `title` (the title column's filter then), read as the search
+    [SEARCH_KEY]: filters.search !== '' ? filters.search : filters.title,
+    // the list's order: the view's order where the hub has it, else the latest activity (the default, no key)
+    [SORT_KEY]: order === null || order === ORDERS[0] ? '' : order,
   };
 }
 
@@ -137,51 +167,56 @@ export function OverviewScreen() {
   const { t, locale } = useI18n();
   const orgId = useId();
   const wgId = useId();
-  const orderId = useId();
   const captureId = useId();
   const { state, userId } = useOrgView(org);
   const { all, logs } = useUserOrgs(org);
   const directories = useDirectories(all);
-  const [chosenOrgs, setChosenOrgs] = useState<readonly string[]>([]);
   const directory = useDirectory(org, state !== null);
   const now = useNow(true, 30_000);
-  const [params, setParams] = useSearchParams();
-  const asked = params.get('situation');
+  // the state of the list in its address (module comment)
+  const [stored, write] = useListAddress(KEYS);
+  // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
+  const activeView = stored[VIEW] === '' ? null : stored[VIEW]!;
+  const [appliedId, setAppliedId] = useState<string | null>(null);
+  // the filters of a view the address named alone (a link, a bookmark): they apply at once and are written to the
+  // address after the render, until the address holds them
+  const [adopting, setAdopting] = useState<Readonly<Record<string, string>> | null>(null);
+  if (adopting !== null && VIEW_KEYS.every((key) => stored[key] === adopting[key])) setAdopting(null);
+  useEffect(() => {
+    if (adopting !== null) write(adopting, 'effect');
+  }, [adopting, write]);
+  const address = useMemo(() => (adopting === null ? stored : { ...stored, ...adopting }), [stored, adopting]);
+  const asked = address[SITUATION];
   const situation = isSituation(asked) ? asked : null;
-  const [filter, setFilter] = useState<string | null>(null);
-  const [chosen, setChosen] = useState<readonly string[]>([]);
-  const [mine, setMine] = useState(false);
+  const chosenOrgs = useMemo(() => idsOf(address[ORG]!), [address]);
+  const setChosenOrgs = (ids: readonly string[]) => write({ [ORG]: ids.join(',') });
+  const filter = stateOf(address);
+  const setFilter = (next: string | null) => write({ [STATE]: next });
+  const chosen = useMemo(() => idsOf(address[WG]!), [address]);
+  const setChosen = (ids: readonly string[]) => write({ [WG]: ids.join(',') });
+  const mine = address[MINE] === YES;
   // the grouping by responsible person and "only open tasks" (06-web.md section 5.1a): only while the hub has work
-  // management on; the dashboard's link opens the page with both (`?group=person`, read once when the page opens)
+  // management on; the dashboard's link opens the page with both (`?group=person`: "only open tasks" is set until it
+  // is switched off, `open=0`)
   const personOn = useStore(workManagementOn, app.store);
-  const [personAsked] = useState(() => params.get('group') === PERSON);
-  const [open, setOpen] = useState(personAsked);
-  const [search, setSearch] = useState('');
-  // what the landing page asked for (a clicked counter, "Capture task"), read once when the page opens
-  const [first] = useState(() => openWith(params));
-  const [tickets, setTickets] = useState<TicketFilterValues>(first.tickets);
-  const [order, setOrder] = useState<Order>('activity');
+  const personAsked = address[GROUP] === PERSON;
+  const open = address[OPEN] === YES || (personAsked && address[OPEN] !== NO);
+  const setOpen = (next: boolean) => write({ [OPEN]: next === personAsked ? null : next ? YES : NO });
+  const search = address[SEARCH_KEY]!;
+  const setSearch = (text: string) => write({ [SEARCH_KEY]: text });
+  // the ticket filters: the hub's in the address, the sealed GitHub organisation and repository in the page's state
+  const { tickets, setTickets, setGithub } = useAddressTickets(address, write);
+  const order = orderOf(address);
   const [mode, setMode] = useState<ViewMode>('list');
   const [labels, setLabels] = useState<readonly string[]>([]);
   const [table, setTable] = useState<TableConfig>(DEFAULT_CONFIG);
   const [grouping, setGrouping] = useState<Grouping>(personAsked ? { by: PERSON, collapsed: [] } : NO_GROUPING);
-  // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
-  const activeView = params.get('view');
-  const [appliedId, setAppliedId] = useState<string | null>(null);
-  // the view the dashboard moved the address to, until the address shows it: the router changes the address in a
-  // transition, and until then the old address must not apply its view again (`undefined`: no move under way)
-  const [moving, setMoving] = useState<string | null | undefined>(undefined);
-  if (moving !== undefined && moving === activeView) setMoving(undefined);
   const setActiveView = (id: string | null) => {
     // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
     // the next view in the address (also the same one, going back) is applied anew
     setAppliedId(id);
-    if (id === activeView) return;
-    const changed = new URLSearchParams(params);
-    if (id === null) changed.delete('view');
-    else changed.set('view', id);
-    setMoving(id);
-    setParams(changed);
+    // a step of its own in the history: going back returns to the view of before
+    if (id !== activeView) write({ [VIEW]: id }, 'push');
   };
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
@@ -195,7 +230,9 @@ export function OverviewScreen() {
   // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
   // field outside the topic filter, or set without one (a view's field filter)
   const fieldNames = useFieldNamesOf(all);
-  const [captureOpen, setCaptureOpen] = useState(first.capture);
+  // the capture form: open while the address says so (`?capture=1`, the link "Capture task" of the landing page)
+  const captureOpen = address[CAPTURE] === YES;
+  const setCaptureOpen = (next: boolean) => write({ [CAPTURE]: next ? YES : null });
   const [captureOpenCount, setCaptureOpenCount] = useState(0);
   // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
   // several) when there are some
@@ -273,31 +310,14 @@ export function OverviewScreen() {
           people: people.people,
           narrowed,
         };
-  // a saved view's settings applied: its filters, mode, columns, order and grouping (ADR-455 section 6)
+  // a saved view's settings applied (ADR-455 section 6): here the ones of the page's state – mode, columns, the
+  // sealed and the table's filters, labels and grouping; its filters and order of the address are `viewChanges`
   const applySettings = (view: SavedView) => {
     const chosenFilters = view.filters;
     setAppliedId(view.id);
     setMode(view.mode);
-    // every organization and workgroup of the view (a view may name several)
-    setChosenOrgs(chosenFilters.orgs);
-    setChosen(chosenFilters.workgroups);
-    setFilter(chosenFilters.state === '' ? null : chosenFilters.state);
-    setTickets({
-      overview: chosenFilters.overview,
-      status: chosenFilters.status,
-      urgency: chosenFilters.urgency,
-      assignee: chosenFilters.assignee,
-      topic: chosenFilters.topic,
-      githubOrg: chosenFilters.github_org,
-      githubRepo: chosenFilters.github_repo,
-    });
+    setGithub({ githubOrg: chosenFilters.github_org, githubRepo: chosenFilters.github_repo });
     setLabels(chosenFilters.labels);
-    setMine(chosenFilters.mine);
-    // one search: the field above the list, or the title column's header while that column is shown (`search`); a view
-    // of an earlier version may keep it as `title` (the title column's filter then), read as the search
-    setSearch(chosenFilters.search !== '' ? chosenFilters.search : chosenFilters.title);
-    // the list's order: the view's order where the hub has it, else the latest activity
-    setOrder((hubOrder(view.sort) as Order | null) ?? 'activity');
     setTable({
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
@@ -308,10 +328,11 @@ export function OverviewScreen() {
     });
     setGrouping({ by: view.groupBy, collapsed: view.collapsed });
   };
-  /** A view chosen in the views bar: its settings, and its ID in the address. */
+  /** A view chosen in the views bar (another one than the applied one, which the bar does not offer): its settings,
+   *  and its filters and its ID in the address – a step of its own in the history. */
   const apply = (view: SavedView) => {
     applySettings(view);
-    setActiveView(view.id);
+    write({ ...viewChanges(view), [VIEW]: view.id }, 'push');
   };
   // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
   // views are read (state derived during render: the address names a view whose settings are not applied yet)
@@ -320,19 +341,13 @@ export function OverviewScreen() {
   useEffect(() => {
     if (activeView !== null) loadView(app.tasks, org, activeView).catch(() => undefined);
   }, [app, org, activeView]);
-  const pending =
-    moving !== undefined || activeView === null || activeView === appliedId
-      ? null
-      : views.find((item) => item.id === activeView);
-  if (pending !== null && pending !== undefined) applySettings(pending);
-  // until the route's log is verified and the user is known (two checks, KOR-32: each condition on its own, both
-  // reached by the unit tests)
-  const chooseSituation = (next: Situation | null) => {
-    const changed = new URLSearchParams(params);
-    if (next === null) changed.delete('situation');
-    else changed.set('situation', next);
-    setParams(changed, { replace: true });
-  };
+  const pending = activeView === null || activeView === appliedId ? null : views.find((item) => item.id === activeView);
+  if (pending !== null && pending !== undefined) {
+    applySettings(pending);
+    // the filters of that view: the address keeps the ones it carries (a reload restores the filters as they were,
+    // also ones changed after the view was applied); an address that names the view alone takes the view's
+    if (VIEW_KEYS.every((key) => stored[key] === '')) setAdopting(viewChanges(pending));
+  }
   // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
   const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
   const filterDefs = useMemo(
@@ -347,11 +362,17 @@ export function OverviewScreen() {
     ],
     [t],
   );
+  // the other filters give way to a situation: the bar then holds the title search of its list and the situation
+  const situationDefs = useMemo(() => filterDefs.slice(0, 1), [filterDefs]);
+  // the orders of the list (C4, `?sort=`; the first one, the latest activity, is the default)
+  const sorts = useMemo(() => ORDERS.map((id) => ({ id, label: t(`tasks.order.${id}`) })), [t]);
   const loading = (
     <p className="p-4" data-testid="tasks.loading">
       {t('tasks.loading')}
     </p>
   );
+  // until the route's log is verified and the user is known (two checks, KOR-32: each condition on its own, both
+  // reached by the unit tests)
   if (state === null) return loading;
   if (userId === null) return loading;
   const several = verified.length > 1;
@@ -363,25 +384,29 @@ export function OverviewScreen() {
   // a workgroup as the dashboard names it: the select above and the workgroup column's header alike
   const placeName = (item: { readonly org: string; readonly wg: string }) =>
     several ? `${orgName(item.org)} · ${wgName(item.org, item.wg)}` : wgName(item.org, item.wg);
-  const filtered =
+  // the filters behind "More filters" and in the table's headers; with the two the shell's bar holds, every filter
+  const others =
     shown.length !== verified.length ||
     filter !== null ||
     picked.length > 0 ||
-    mine ||
     openOnly ||
-    search.trim() !== '' ||
     labels.length > 0 ||
     table.filters.length > 0 ||
     table.notUnique ||
     ticketFiltered(activeTickets);
+  const filtered = others || mine || search.trim() !== '';
+  // every filter cleared: the ones of the address in one change of it, the ones of the page's state beside it
   const reset = () => {
-    setChosenOrgs([]);
-    setFilter(null);
-    setChosen([]);
-    setMine(false);
-    setOpen(false);
-    setSearch('');
-    setTickets(NO_FILTERS);
+    write({
+      [ORG]: null,
+      [STATE]: null,
+      [WG]: null,
+      [MINE]: null,
+      [OPEN]: personAsked ? NO : null,
+      [SEARCH_KEY]: null,
+      ...ticketChanges(NO_FILTERS),
+    });
+    setGithub(NO_GITHUB);
     setLabels([]);
     setTable({ ...table, filters: [], notUnique: false });
   };
@@ -454,14 +479,9 @@ export function OverviewScreen() {
     title: t('tasks.filter.situation.all'),
     back: { to: `${home}/tasks`, label: t('tasks.overview.title') },
     testId: 'tasks.overview',
+    searchLabel: t('tasks.search.label'),
   };
   const heading = <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>;
-  // the three visible filter controls (C5): the title search, the situation and "My tasks"
-  const barChange = (key: string, value: string) => {
-    if (key === SITUATION) chooseSituation(isSituation(value) ? value : null);
-    else if (key === MINE) setMine(value === YES);
-    else setSearch(value);
-  };
   const captureButton = writable.length > 0 && (
     <button
       type="button"
@@ -491,8 +511,12 @@ export function OverviewScreen() {
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
+      // the other filters give way to a situation: the shell's bar holds the title search of its list and the
+      // situation, whose chip and "Reset" return to all tasks
       <FullListPage
         {...shell}
+        search
+        filters={situationDefs}
         intro={
           <>
             <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
@@ -502,34 +526,19 @@ export function OverviewScreen() {
             {capture}
           </>
         }
-        body={() => (
-          <>
-            {/* the other filters give way to a situation: the bar holds the title search of its list and the
-                situation, whose chip and "Reset" return to all tasks */}
-            <FilterBar
-              search={{ label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') }}
-              filters={filterDefs.slice(0, 1)}
-              values={{ q: search, [SITUATION]: situation }}
-              onChange={barChange}
-              onReset={() => {
-                setSearch('');
-                chooseSituation(null);
-              }}
-              testId="tasks.bar"
-            />
-            <AttentionGroup
-              org={org}
-              category={list.category}
-              filter={list.filter}
-              title={t(`attention.counter.${situation}`)}
-              empty={t(`tasks.situation.empty.${situation}`)}
-              state={state}
-              userId={userId}
-              directory={directory}
-              now={now}
-              query={search}
-            />
-          </>
+        body={(view) => (
+          <AttentionGroup
+            org={org}
+            category={list.category}
+            filter={list.filter}
+            title={t(`attention.counter.${situation}`)}
+            empty={t(`tasks.situation.empty.${situation}`)}
+            state={state}
+            userId={userId}
+            directory={directory}
+            now={now}
+            query={view.query}
+          />
         )}
       />
     );
@@ -627,11 +636,16 @@ export function OverviewScreen() {
       : []),
   ];
   // the search the bar holds: none while the title column's header is the search (named there only)
-  const barSearch = inHeader.has('title') ? '' : search;
-  const barActive = barSearch !== '' || mine;
+  const titleHeader = inHeader.has('title');
   return (
+    // the three visible filter controls (C5) are the shell's: the title search (a view's `search`; while the table
+    // shows the title column, its header is this search), the situation and "My tasks"; the order of the list is the
+    // shell's as well (the table orders by its columns)
     <FullListPage
       {...shell}
+      search={!titleHeader}
+      filters={filterDefs}
+      {...(mode !== 'table' && { sorts })}
       intro={
         <>
           <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
@@ -643,19 +657,12 @@ export function OverviewScreen() {
       }
       body={() => (
         <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
-          {/* the three visible filter controls (C5): the title search (a view's `search`; while the table shows the
-          title column, its header is this search), the situation and "My tasks" */}
-          <FilterBar
-            {...(!inHeader.has('title') && {
-              search: { label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') },
-            })}
-            filters={filterDefs}
-            values={{ q: barSearch, [MINE]: mine ? YES : '' }}
-            onChange={barChange}
-            onReset={reset}
-            testId="tasks.bar"
+          {/* the filters the bar above does not hold, each a chip; "Reset" clears every filter of the list while one
+              of them is set (the bar's own "Reset" clears the search and its two filters) */}
+          <ActiveChips
+            chips={hiddenChips}
+            {...((others || (titleHeader && search.trim() !== '')) && { onReset: reset })}
           />
-          <ActiveChips chips={hiddenChips} {...(!barActive && filtered && { onReset: reset })} />
           {/* every other filter and the counters, closed until they are asked for, with the number of active ones */}
           <Disclosure
             summary={t('tasks.filters.more')}
@@ -775,27 +782,6 @@ export function OverviewScreen() {
             <ViewSwitch value={mode} onChange={setMode} />
             {mode !== 'board' && (
               <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
-            )}
-            {/* the order of the list (C4); the table orders by its columns */}
-            {mode !== 'table' && (
-              <div className={FIELD}>
-                <label htmlFor={orderId} className="text-sm">
-                  {t('tasks.order.label')}
-                </label>
-                <select
-                  id={orderId}
-                  className={SELECT}
-                  value={order}
-                  onChange={(event) => setOrder(event.target.value as Order)}
-                  data-testid="tasks.order"
-                >
-                  {ORDERS.map((value) => (
-                    <option key={value} value={value}>
-                      {t(`tasks.order.${value}`)}
-                    </option>
-                  ))}
-                </select>
-              </div>
             )}
             <ViewsBar
               org={org}

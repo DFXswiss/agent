@@ -145,7 +145,7 @@ describe('bounded title search', () => {
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(titles()).toEqual(['Other 0']));
     expect(screen.getByTestId('tasks.more')).toBeInTheDocument();
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'match' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match' } });
     expect(screen.getByTestId('tasks.list-loading')).toBeInTheDocument();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     const status = await screen.findByTestId('tasks.search.status');
@@ -180,7 +180,7 @@ describe('bounded title search', () => {
     );
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(60));
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'match' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match' } });
     // 60 matches are more than a page: nothing is loaded, the status offers to search further
     expect(await screen.findByTestId('tasks.search.status')).toHaveTextContent('Searched the 60 most recent tasks.');
     expect(pages(t)).toBe(0);
@@ -190,7 +190,7 @@ describe('bounded title search', () => {
     expect(screen.queryByTestId('tasks.search.status')).toBeNull();
     expect(screen.getByTestId('tasks.table')).toHaveAttribute('aria-busy', 'true');
     // a new search text replaces the request while its page is loading: the new one waits for that load
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'match 6' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'match 6' } });
     expect(titles()).toEqual(['Match 6']);
     await act(async () => release({ tasks: rowsOf(t, 60, 1), next_before: null }));
     await waitFor(() => expect(titles()).toEqual(['Match 6', 'Match 60']));
@@ -206,7 +206,7 @@ describe('bounded title search', () => {
     });
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(1));
-    fireEvent.change(document.querySelector('[data-testid="tasks.bar.select"][data-key="mine"]')!, {
+    fireEvent.change(document.querySelector('[data-testid="calm.filter.select"][data-key="mine"]')!, {
       target: { value: '1' },
     });
     expect(await screen.findByTestId('tasks.error')).toBeInTheDocument();

@@ -4,7 +4,7 @@
 // whose opener is not read yet under "Loading …" and never a group "without a person", "Only open tasks" as the hub's
 // query of list, counters and figures, the failed and incomplete figures, the table, the saved view that does not
 // keep it, and nothing of it while the hub has work management off - in jsdom against the core test world.
-import { act, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, renderHook, screen, waitFor, within } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { createMemoryRouter, MemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
@@ -157,11 +157,12 @@ function mount(t: TaskWorld, search = '') {
       </I18nProvider>
     </AppEnvProvider>,
   );
+  return router;
 }
 
 /** The select "My tasks" of the calm filter bar ('1': only the reader's own tasks). */
 const mineSelect = () =>
-  document.querySelector<HTMLSelectElement>('[data-testid="tasks.bar.select"][data-key="mine"]')!;
+  document.querySelector<HTMLSelectElement>('[data-testid="calm.filter.select"][data-key="mine"]')!;
 
 const headers = () => screen.getAllByTestId('tasks.group.header').map((item) => item.textContent);
 const header = (group: string) =>
@@ -209,6 +210,39 @@ describe('the dashboard by responsible person', () => {
     );
   });
 
+  it('keeps "Only open tasks" in the address: set by the link until it is switched off, set by hand else', async () => {
+    const t = await world();
+    const router = mount(t, '?group=person');
+    const open = () => screen.getByTestId('tasks.filter.open');
+    const query = () => router.state.location.search;
+    await waitFor(() => expect(open()).toBeChecked());
+    expect(query()).toBe('?group=person&filters=1');
+    // switched off by its chip: the address says so, and a reload keeps it off
+    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    expect(open()).not.toBeChecked();
+    expect(query()).toBe('?group=person&filters=1&open=0');
+    cleanup();
+    const again = mount(t, '?group=person&open=0');
+    await waitFor(() => expect(screen.getAllByTestId('tasks.group.header').length).toBeGreaterThan(0));
+    expect(open()).not.toBeChecked();
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    // switched on again: the link's default, so the address names it no more; "Reset" switches it off
+    fireEvent.click(open());
+    expect(open()).toBeChecked();
+    expect(again.state.location.search).toBe('?group=person&filters=1');
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(open()).not.toBeChecked();
+    expect(again.state.location.search).toBe('?group=person&filters=1&open=0');
+    cleanup();
+    // without the link the filter is off by default and `open=1` sets it
+    const plain = mount(t);
+    await waitFor(() => expect(screen.getAllByTestId('tasks.row.title')).toHaveLength(4));
+    fireEvent.click(open());
+    expect(plain.state.location.search).toBe('?filters=1&open=1');
+    fireEvent.click(open());
+    expect(plain.state.location.search).toBe('?filters=1');
+  });
+
   it('chooses the grouping and the open filter by hand, and clears the filter with the reset', async () => {
     const t = await world();
     mount(t);
@@ -230,7 +264,7 @@ describe('the dashboard by responsible person', () => {
     expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'open');
     expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent(/^Only open tasks: Yes$/);
     expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
-    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
     expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
@@ -308,7 +342,7 @@ describe('the dashboard by responsible person', () => {
     // the search narrows alike; without a browser filter the person is a group again
     fireEvent.change(mineSelect(), { target: { value: '' } });
     await waitFor(() => expect(header(THIRD)).toBeInTheDocument());
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'rotate' } });
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'rotate' } });
     await waitFor(() =>
       expect(screen.queryAllByTestId('tasks.group.header').map((item) => item.dataset.group)).not.toContain(THIRD),
     );

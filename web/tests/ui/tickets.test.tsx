@@ -251,13 +251,13 @@ describe('ticket filters and rows', () => {
     expect(screen.queryByTestId('tickets.capture.open')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.new.toggle'));
     expect(within(screen.getByTestId('tasks.new.panel')).getByTestId('tickets.capture.open')).toBeInTheDocument();
-    expect(screen.queryByTestId('tasks.bar')).toBeNull();
+    expect(screen.queryByTestId('calm.filter')).toBeNull();
     expect(screen.queryByTestId('tasks.filters.more')).toBeNull();
     await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/all`));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
     // the ticket status is a control of the bar, the other ticket filters stand behind "More filters"
     const status = () =>
-      screen.getAllByTestId('tasks.bar.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+      screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
     expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
     expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
@@ -276,8 +276,8 @@ describe('ticket filters and rows', () => {
       expect(listed.at(-1)).toContain(`status=todo&urgency=high&assignee=none&topic=${TOPIC}&limit=50`),
     );
     // every active filter is a chip: the status in the bar, the ones behind "More filters" below it with their number
-    expect(screen.getByTestId('tasks.bar.chip')).toHaveAttribute('data-key', 'status');
-    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('Ticket status: To do');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'status');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Ticket status: To do');
     expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters3 active$/);
     const chips = () => screen.getAllByTestId('tasks.active-filters.item');
     expect(chips().map((node) => [node.dataset.key, node.textContent])).toEqual([
@@ -285,22 +285,29 @@ describe('ticket filters and rows', () => {
       ['assignee', 'Person: Nobody'],
       ['topic', 'Topic: Billing'],
     ]);
-    // one "Reset" per job: the bar offers it while one of its own controls is set
-    expect(screen.queryByTestId('tasks.active-filters.reset')).toBeNull();
-    // a chip clears its filter
+    // every filter stands in the query of the address, one parameter each
+    expect(router.state.location.search).toBe(`?filters=1&status=todo&urgency=high&assignee=none&topic=${TOPIC}`);
+    // a chip clears its filter and its parameter
     fireEvent.click(chips()[0]!);
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
     expect(chips().map((node) => node.dataset.key)).toEqual(['assignee', 'topic']);
-    fireEvent.click(await screen.findByTestId('tasks.bar.reset'));
+    expect(router.state.location.search).toBe(`?filters=1&status=todo&assignee=none&topic=${TOPIC}`);
+    // the bar's "Reset" clears what the bar holds, the one of the chips line every filter of the list
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    expect(status()).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
+    fireEvent.change(status(), { target: { value: 'todo' } });
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(status()).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('');
     expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(router.state.location.search).toBe('?filters=1');
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'ACME' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.title').map((n) => n.textContent)).toEqual(['Alpha']));
     fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'acme/web' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
     // only filters behind "More filters" are set: their line of chips offers "Reset"
-    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');

@@ -242,9 +242,10 @@ describe('task dashboard', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: t.org } });
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
-    fireEvent.change(screen.getByTestId('tasks.bar.search'), { target: { value: 'nothing' } });
-    fireEvent.click(await screen.findByTestId('tasks.bar.reset'));
+    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nothing' } });
+    fireEvent.click(await screen.findByTestId('tasks.active-filters.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
+    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
     // the chosen organization is a chip that removes it
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
@@ -441,15 +442,15 @@ describe('task dashboard', () => {
     await waitFor(() => expect(loads()).toBeGreaterThan(before));
     fireEvent.click(screen.getByTestId('dashboard.count.overview.todo'));
     await waitFor(() => expect(titles()).toHaveLength(3));
-    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'urgency' } });
+    fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'urgency' } });
     await waitFor(() => expect(titles()).toEqual(['Fix payments', 'Weekly report', 'Write docs']));
     expect(
       t.client.calls.some((call) => call.target.includes(`${t.wg}/tasks?`) && call.target.includes('order=urgency')),
     ).toBe(true);
     // by a consumption figure every row shows the figures; in another order the kept figures are not shown
-    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'tokens' } });
+    fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'tokens' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.consumption')).toHaveLength(3));
-    fireEvent.change(screen.getByTestId('tasks.order'), { target: { value: 'activity' } });
+    fireEvent.change(screen.getByTestId('tasks.overview.sort'), { target: { value: 'activity' } });
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.queryAllByTestId('tasks.row.consumption')).toHaveLength(0);
   });

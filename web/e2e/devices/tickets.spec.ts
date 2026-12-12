@@ -220,9 +220,9 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(listRows).toHaveCount(3);
-  await page.locator('[data-testid="tasks.bar.select"][data-key="status"]').selectOption('completed');
+  await page.locator('[data-testid="calm.filter.select"][data-key="status"]').selectOption('completed');
   await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices of October']);
-  await page.getByTestId('tasks.bar.reset').click();
+  await page.getByTestId('calm.filter.reset').click();
   await expect(listRows).toHaveCount(3);
   await openMoreFilters(page);
   await expect(page.getByTestId('tickets.filter.status')).toHaveCount(0);

@@ -948,10 +948,15 @@ that opens the composer and "Capture task", and "Process analysis" (`tasks.analy
 sentence of what it is and "Optimize processes" (§4.0b). Then the ten tasks with the newest activity and "Show all {n}"
 (the hub's total) to the sub-page `/o/:org/w/:wg/all`: every task in the sub-page shell (`FullListPage`, heading "All
 tasks of <workgroup>", the way back) with three visible filter controls – the title search (the bounded search of
-§5.1a), the state and the ticket status –, the other ticket filters (situation of the open tasks, urgency, person,
-topic, GitHub organisation and repository) behind "More filters" (`?filters=1`) with the number of active ones, every
-active filter a chip that removes it, and "Reset" (C5). The filters live in the page's state as before; whether they
-move into the address is open decision D-796-4. A row shows its title once: below it the agent's handle (its name only
+§5.1a), the state and the ticket status –, the order of the list ("Sort by", the orders of §5.1a), the other ticket
+filters (situation of the open tasks, urgency, person, topic, GitHub organisation and repository) behind "More filters"
+(`?filters=1`) with the number of active ones, every active filter a chip that removes it, and "Reset" (C5): the one
+of the bar clears the search and the bar's two filters, the one of the chips below it every filter of the list. The
+state of the list stands in its address (C4), so a reload or a link shows the same list: the filters with closed
+values or IDs in the query, one parameter each (`state`, `status`, `urgency`, `overview` for the situation of the open
+tasks, `assignee`, `topic`), the order as `sort`, and the search text in the fragment (`#q=`, which a browser never
+sends: D-796-4). The GitHub organisation and repository are sealed free texts and stay in the page's state. A row
+shows its title once: below it the agent's handle (its name only
 when a person gave it one) with the working modes, the ticket fields and the badges in one line; the last activity is a
 relative time, the exact local time the cell's title (C7).
 
@@ -983,24 +988,37 @@ workgroup merged with per-workgroup cursors (a row is shown only when no unloade
 WP-1). The landing page `/o/:org/tasks` has "Tasks", its introduction and "Capture task" (a link to the capture form
 of the full list, `?capture=1`). Its summary shows five figures, each the hub's counter over every organization of the
 user (below): all tasks, the three ticket statuses and the urgent tasks; a figure is a link to the full list with that
-filter set (`?status=`, `?urgency=`, read once when the full list opens). One quiet control, "Situation"
+filter set (`?status=`, `?urgency=`, the full list's own parameters of these filters). One quiet control, "Situation"
 (`?situation=`, below), then the ten tasks with the newest activity – with a situation chosen, the first ten entries of
-its list – and "Show all {n}" with the hub's total ("Show all" for a situation whose number the hub has not delivered
-yet). An address of the landing page that names a saved view or the grouping by responsible person (`?view=`,
+its list – and "Show all {n}" with the hub's total; for a situation the number is the hub's counter of that situation
+in the route's organization (`needs_decision_mine`, `blocked`, `working`, `closed_since` of its attention summary), and
+the link reads "Show all" only while the hub has not delivered it. An address of the landing page that names a saved view or the grouping by responsible person (`?view=`,
 `?group=person`) opens the full list, so older links keep working.
 
 The full list is the sub-page `/o/:org/tasks/all` (`FullListPage`: heading "All tasks", the way back): everything the
-rest of this section describes. Its head has the introduction and "Capture task" (the form is collapsed initially).
-Three filter controls are visible (C5): the title search, "Situation" and "My tasks" (the tasks of the reader, the
-filter "Only my tasks" as a choice). Every other filter stands behind "More filters" (`tasks.filters.more`,
+rest of this section describes. Its head has the introduction and "Capture task" (the form is collapsed until it is
+opened; `?capture=1` is its open state in the address, removed when it closes).
+Three filter controls are visible (C5), the ones of the sub-page shell: the title search, "Situation" and "My tasks"
+(the tasks of the reader, a choice of the bar). Every other filter stands behind "More filters" (`tasks.filters.more`,
 `?filters=1`, a disclosure that names the number of active ones): organization where applicable, workgroup, "Only open
 tasks", the counters, task state, labels, status, urgency, person, topic, GitHub organization and repository. Every
 active filter is a chip that removes it – the bar's own, and below it the ones of "More filters" and of the table's
-columns that are not shown (`tasks.active-filters`) – and "Reset" is offered while any is active. The one view switch
-of ADR-455 offers List, Table and Board, beside it "Group by", the order of the list ("Sort"; the table orders by its
-columns) and the saved views; `?view=<id>` names an applied saved view, never a presentation mode. The filters live in
-the page's state as before, the situation and the applied view in the address; whether the others move there is open
-decision D-796-4 of ADR-796. In a list ordered by a consumption figure a row names that one figure, and "All figures"
+columns that are not shown (`tasks.active-filters`) – and "Reset" is offered while any is active: the one of the bar
+clears the search and the bar's two filters, the one of the chips line every filter of the list. The shell also holds
+the order of the list ("Sort by"; the table orders by its columns). The one view switch of ADR-455 offers List, Table
+and Board, beside it "Group by" and the saved views; `?view=<id>` names an applied saved view, never a presentation
+mode.
+
+The state of the full list stands in its address (C4, C5), so a reload or a link shows the same list. In the query,
+one parameter each: `situation`, `mine=1` ("My tasks"), `org` and `wg` (the chosen organizations and workgroups, IDs
+separated by commas), `state`, `status`, `urgency`, `overview` (the situation of the open tasks), `assignee` and
+`topic` (an ID or `none`), `open` ("Only open tasks": `1`, and `0` where `?group=person` opened the list with it and it
+was switched off), the order as `sort`, `capture=1` and `view`. A value that is no choice of its filter filters
+nothing. The search text stands in the fragment (`#q=`), which a browser never sends (D-796-4). Sealed free texts –
+the GitHub organisation and repository, the filters of the table's columns – stay in the page's state, as do the
+labels, the mode, the columns and the grouping. A saved view applied sets its filters in the address (choosing it is a
+step of the history); an address that names a view and carries filters keeps those filters, one that names the view
+alone takes the view's. In a list ordered by a consumption figure a row names that one figure, and "All figures"
 opens the six of them (C6).
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
@@ -1172,10 +1190,10 @@ single-choice field of the topic filter that is not archived; a view's grouping 
 offers "Responsible person" (`tasks.group.by` value `person`), and "More filters" holds "Only open tasks"
 (`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
 figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
-`/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with
-only the open tasks - one click. The responsible person of a task is its person when it has one, else the person who
+`/o/:org/tasks/all?group=person`), which opens the full list grouped so with only the open tasks - one click; "Only
+open tasks" stays set there until it is switched off (`open=0`). The responsible person of a task is its person when it has one, else the person who
 opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
-rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
+rule of the filter "My tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
 row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
 known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
 no device is no user or agent of the verified log, or only devices wrote them (a task a person request captured) and
@@ -1192,7 +1210,7 @@ and hub filters as the counters, so only readable workgroups count and never a p
 of them are shown, how many of the open tasks are shown: the group's open rows (status to do or begun), never its
 completed ones (`tasks.group.header.shown`). The groups follow the hub: most open tasks first, also a person none of
 whose rows is loaded yet; then the people of loaded rows the hub names no open task for, by name; then "Loading …".
-While a filter of the browser narrows the rows ("Only my tasks", the search, GitHub organisation or repository,
+While a filter of the browser narrows the rows ("My tasks", the search, GitHub organisation or repository,
 labels, the table's filters, "Only not unique"), the hub's figures stay those of the hub filters: a person without a
 row that passes is no group then, and a line says that the figures are not narrowed by those filters
 (`tasks.group.person.narrowed`). An answer without `people` or with an entry without a person is no
