@@ -1,11 +1,11 @@
 """Daemon task `model_relay` of a central executor (ADR-538 sections 3a and 5; 05-runner.md section 10.2a).
 
-Runs only on a central executor (`executor_named`): an installation with `RELAY_URL` and `RELAY_LISTEN` that a
-**central certificate** in the desired state names, verified here under `PLATFORM_ROOT_KEY` (04-crypto.md section
-4.15a) - never the hub's word alone and never a setting of its own (the role is the root's signature). With step P2
-(#1028) this check becomes the role of `agent_runner.central.role` (`acting`, `current`: the certificate checked
-against the device's own verified platform log and its own keys); this module then asks only that. A plain runner
-with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never issues a DFX key. Once
+Runs only on a central executor (`executor_named`): an installation with `RELAY_URL` and `RELAY_LISTEN` whose role
+`agent_runner.central.role` confirms (`acting`, `current`, ADR-538 step P2): a **central certificate** in the desired
+state names it, verified under the root key and against the platform log this device verified, with exactly its own
+keys (04-crypto.md section 4.15a) - never the hub's word alone and never a setting of its own (the role is the root's
+signature). A plain runner with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never
+issues a DFX key. Once
 named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S` seconds and whenever the
 desired state changed it reads the operator's secrets sealed to this executor (`secrets.refresh`), writes the pool's
 tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`) and runs the loop's pass
@@ -23,10 +23,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from agent_runner.central import role
 from agent_runner.credentials import subscriptions
-from agent_runner.crypto import central as central_crypto
 from agent_runner.crypto.encoding import b64u_decode
-from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import operator
 from agent_runner.registry import TaskSpec
 from agent_runner.relay import loop, resolver, secrets, server
@@ -46,40 +45,17 @@ def configured(context: Any) -> bool:
     return getattr(config, "relay_url", None) is not None and getattr(config, "relay_listen", None) is not None
 
 
-def _desired(context: Any) -> Mapping[str, Any] | None:
-    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the service imports the areas
-
-    service = running_service(context)
-    return None if service is None else service.env.desired
-
-
 def executor_named(context: Any, desired: Mapping[str, Any] | None) -> bool:
-    """This installation is a central executor (module docstring): configured for the relay, enrolled, and named in a
-    central certificate of `desired` that verifies under the platform root key. No setting: the role is the root's.
-    With #1028 the certificate check is `agent_runner.central.role.acting(context, desired)`."""
-    identity = getattr(context, "identity", None)
-    if not configured(context) or identity is None:
-        return False
-    section = None if desired is None else desired.get("central")
-    certificates = section.get("certificates") if isinstance(section, Mapping) else None
-    if not isinstance(certificates, list):
-        return False
-    root = b64u_decode(context.config.platform_root_key, 32)
-    own = identity.device.device_id
-    for item in certificates:
-        try:
-            body = central_crypto.verify_certificate(root, item)
-        except CryptoError:
-            continue
-        if body["device"] == own:
-            return True
-    return False
+    """This installation is a central executor (module docstring): configured for the relay and acting by `desired`
+    (`agent_runner.central.role.acting`: a central certificate that verifies under the root key names this device,
+    and the platform log it verified certifies it with exactly its own keys). No setting: the role is the root's."""
+    return configured(context) and role.acting(context, desired)
 
 
 def central_secrets(context: Any) -> secrets.CentralSecrets | None:
     """The executor's central secrets (module docstring), built once per daemon; None on any other installation,
-    before enrollment and while no central certificate names this device."""
-    if not executor_named(context, _desired(context)):
+    before the first reconcile and while no central certificate names this device (`role.current`)."""
+    if not (configured(context) and role.current(context)):
         return None
     found = getattr(context, SECRETS_ATTRIBUTE, None)
     if isinstance(found, secrets.CentralSecrets):

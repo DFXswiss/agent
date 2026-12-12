@@ -669,7 +669,8 @@ path is removed only after every running session moved over by itself.
    the device checks it against its own verified platform log and its own keys; there is no setting of the role
    (ADR-820 §3). While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
    logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
-   there by the same check. Every runner of this step announces `central.requests` and `central.measurement` as a
+   there by the same check. Every runner of this step announces `central.requests` and `central.measurement` (from P3 also
+   `central.relay` and `central.secrets`) as a
    capability of the release, which the hub uses only for a device a valid certificate names. It takes a function
    only while a valid central certificate names it (P1): the
    device requests `claude.login`, `credential.check`, `mailbox.check` and `vnc.open` of kind `login` through the

@@ -16,7 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.central import secretformat
-from agent_runner.crypto import central as central_crypto
+from agent_runner.central import role
 from agent_runner.crypto import hpke
 from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.model import gateways
@@ -221,6 +221,8 @@ CERT_ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(40, 72)))
 
 
 def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = None, certified: bool = False) -> Any:
+    """An installation whose role (`central.role.acting`, checked against a verified platform log in `test_tasks`)
+    is `certified`."""
     key_file = tmp_path / "key"
     key_file.write_text("FILEKEY\n")
     key_file.chmod(0o600)
@@ -236,11 +238,8 @@ def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = 
         ),
         log=io.StringIO(),
     )
-    desired: dict[str, Any] | None = None if functions is None else {"central": {"functions": functions}}
-    if certified:
-        certificate = central_crypto.make_certificate(CERT_ROOT, device=DEVICE, seq=1)
-        desired = {"central": {**((desired or {}).get("central") or {}), "certificates": [certificate]}}
-    context._desired = desired
+    context._desired = {} if functions is None else {"central": {"functions": functions}}
+    context._certified = certified
     return context, key_file
 
 
@@ -248,6 +247,7 @@ def test_the_keys_of_the_issuer_and_the_spend(tmp_path: Path, monkeypatch: pytes
     monkeypatch.setattr(
         gateways, "running_service", lambda context: SimpleNamespace(env=SimpleNamespace(desired=context._desired))
     )
+    monkeypatch.setattr(role, "acting", lambda context, _desired: bool(context._certified))
     # a runner device without a central executor: the files as before
     device, path = keyed_context(tmp_path, relay=False)
     assert keys.management_key(device, path) == "FILEKEY" == keys.spend_key(device, path)

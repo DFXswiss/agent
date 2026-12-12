@@ -1,32 +1,33 @@
 """U-RUN-relay (05-runner.md section 10.2a): the daemon task `model_relay` - only on a central executor: `RELAY_URL`
-and `RELAY_LISTEN`, enrolled, and named in a central certificate of the desired state that verifies under the platform
-root key (a plain runner with the two settings never listens, opens no secret and issues no DFX key). It starts the
+and `RELAY_LISTEN`, and the role of `agent_runner.central.role` (a central certificate of the desired state that
+verifies under the root key names this device, and the platform log it verified certifies it with exactly its own
+keys; a plain runner with the two settings never listens, opens no secret and issues no DFX key). It starts the
 relay's server once the session service and the sync runtime exist, reads the central secrets and runs a pass on every
 new desired state and every `PASS_S`, writes the reports in between, logs a failing step and goes on, serves nothing
-once no certificate names it any more, and stops the server with the daemon."""
+once no certificate names it any more, and stops the server with the daemon. The role is checked against a verified
+platform log (`tests/platform/runner/central/kit.py`)."""
 
 from __future__ import annotations
 
 import asyncio
 import io
+from collections.abc import Awaitable, Callable
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
-from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_runner.credentials import subscriptions
-from agent_runner.crypto import central as central_crypto
-from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.model import gateways, operator
+from agent_runner.orgs.book import book_for
 from agent_runner.relay import loop, secrets, server, tasks
 from agent_runner.sync import runtime as sync_runtime
 
-ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(32)))
-OTHER_ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(1, 33)))
-EXECUTOR = "01a269d0-0000-7000-8000-000000000004"
-OTHER = "01a269d0-0000-7000-8000-000000000009"
+from ..central.kit import DEVICE, OTHER, Env, central, certificate, pid, reverify, world_with_other
+from ..credentials.kit import kit_env
+
+URL = "http://127.0.0.1:1/relay/v1"
 
 
 class Host:
@@ -40,30 +41,39 @@ class Host:
 
 
 def context(relay: bool = True) -> Any:
-    found = SimpleNamespace(
+    """An installation without a verified platform log (for the steps that never ask the role)."""
+    return SimpleNamespace(
         config=SimpleNamespace(
-            relay_url="http://127.0.0.1:1/relay/v1" if relay else None,
+            relay_url=URL if relay else None,
             relay_listen=("127.0.0.1", 0) if relay else None,
             openrouter_key_file=None,
-            platform_root_key=b64u_encode(ROOT.public_key().public_bytes_raw()),
         ),
         stopping=asyncio.Event(),
         log=io.StringIO(),
         identity=SimpleNamespace(
-            device=SimpleNamespace(device_id=EXECUTOR, kind="platform"),
+            device=SimpleNamespace(device_id=pid(DEVICE), kind="platform"),
             keys=SimpleNamespace(kem_key=X25519PrivateKey.generate),
         ),
     )
+
+
+def relay_ready(env: Env, rounds: int = 0, *, relay: bool = True) -> Any:
+    """The kit's installation (enrolled, its platform log verified) with the relay's settings."""
+    found = env.context
+    found.config.relay_url = URL if relay else None
+    found.config.relay_listen = ("127.0.0.1", 0) if relay else None
+    found.config.openrouter_key_file = None
+    if rounds:
+        found.host = Host(found, rounds)
     return found
 
 
-def named(state: dict[str, Any] | None = None, *, device: str = EXECUTOR, root: Any = ROOT) -> dict[str, Any]:
-    """`state` with a central certificate of `device` signed by `root` (the hub sends the valid ones)."""
-    found = dict(state or {})
-    section = dict(found.get("central") or {})
-    section["certificates"] = [central_crypto.make_certificate(root, device=device, seq=1)]
-    found["central"] = section
-    return found
+def in_world(store_dsn: str, body: Callable[[Env], Awaitable[None]]) -> None:
+    async def main() -> None:
+        async with kit_env(store_dsn, world_with_other()) as env:
+            await body(env)
+
+    asyncio.run(main())
 
 
 def serving(monkeypatch: pytest.MonkeyPatch, env: Any) -> None:
@@ -79,73 +89,87 @@ def test_an_installation_without_the_relay_runs_nothing() -> None:
     assert not tasks.configured(SimpleNamespace())
 
 
-def test_only_a_central_certificate_that_verifies_names_the_executor() -> None:
-    found = context()
-    assert tasks.executor_named(found, named())
-    assert not tasks.executor_named(found, None)
-    assert not tasks.executor_named(found, {})
-    assert not tasks.executor_named(found, {"central": []})
-    assert not tasks.executor_named(found, {"central": {"certificates": "x"}})
-    assert not tasks.executor_named(found, named(device=OTHER))  # another device's certificate
-    assert not tasks.executor_named(found, named(root=OTHER_ROOT))  # the hub's word alone: not the root's signature
-    broken = named()
-    broken["central"]["certificates"] = [{"cert": {}, "sig": "x"}, *named()["central"]["certificates"]]
-    assert tasks.executor_named(found, broken)  # an item out of form is skipped
-    assert not tasks.executor_named(context(relay=False), named())
-    unenrolled = context()
-    unenrolled.identity = None
-    assert not tasks.executor_named(unenrolled, named())
-    with_a_setting = context()
-    with_a_setting.config.central_executor = False  # a setting names no role: only the root's certificate does
-    assert tasks.executor_named(with_a_setting, named())
+def test_only_a_central_certificate_this_device_confirms_names_the_executor(store_dsn: str) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env)
+        assert tasks.executor_named(found, central(env, DEVICE))
+        assert tasks.executor_named(found, central(env, OTHER, DEVICE))
+        assert not tasks.executor_named(found, None)
+        assert not tasks.executor_named(found, {})
+        assert not tasks.executor_named(found, {"central": []})
+        assert not tasks.executor_named(found, {"central": {"certificates": "x"}})
+        assert not tasks.executor_named(found, central(env, OTHER))  # another device's certificate
+        # the hub's word alone: not the root's signature
+        assert not tasks.executor_named(found, {"central": {"certificates": [certificate(env, DEVICE, root="alice")]}})
+        # a certificate from before the device's certification in the verified platform log
+        certified = book_for(found).platform_state.devices[pid(DEVICE)]  # type: ignore[union-attr]
+        early = certificate(env, DEVICE, seq=certified - 1)
+        assert not tasks.executor_named(found, {"central": {"certificates": [early]}})
+        broken = central(env, DEVICE)
+        broken["central"]["certificates"] = [{"cert": {}, "sig": "x"}, *broken["central"]["certificates"]]
+        assert tasks.executor_named(found, broken)  # an item out of form is skipped
+        found.config.central_executor = False  # a setting names no role: only the root's certificate does
+        assert tasks.executor_named(found, central(env, DEVICE))
+        found.config.relay_url = None  # without the relay's settings the installation runs no relay
+        assert not tasks.executor_named(found, central(env, DEVICE))
+        found.config.relay_url = URL
+        # a decertified device loses the role at once, whatever certificate the hub still sends
+        env.world.platform.add("device_decertify", device=pid(DEVICE))
+        reverify(env)
+        assert not tasks.executor_named(found, central(env, DEVICE))
+
+    in_world(store_dsn, body)
 
 
-def test_a_runner_with_the_settings_but_no_certificate_never_listens(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    found.host = Host(found, 2)
-    env = SimpleNamespace(desired={"central": {"relay": {"sessions": []}}}, clock=lambda: 0.0)
-    serving(monkeypatch, env)
-    started: list[bool] = []
-    monkeypatch.setattr(server.Server, "start", lambda self: started.append(True))
-    asyncio.run(tasks.run(found))
-    assert started == []
-    assert "relay_listening" not in found.log.getvalue()
-    assert tasks.central_secrets(found) is None
-    assert getattr(found, tasks.ATTRIBUTE, None) is None
+def test_a_runner_with_the_settings_but_no_certificate_never_listens(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env, 2)
+        service = SimpleNamespace(desired=central(env, OTHER, relay={"sessions": []}), clock=lambda: 0.0)
+        serving(monkeypatch, service)
+        started: list[bool] = []
+        monkeypatch.setattr(server.Server, "start", lambda self: started.append(True))
+        await tasks.run(found)
+        assert started == []
+        assert "relay_listening" not in found.log.getvalue()
+        assert tasks.central_secrets(found) is None
+        assert getattr(found, tasks.ATTRIBUTE, None) is None
+
+    in_world(store_dsn, body)
 
 
-def test_the_task_serves_and_passes(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    found.host = Host(found, 4)
-    clock = [0.0]
-    desired: dict[str, Any] = named({"central": {"relay": {"sessions": []}}})
-    env = SimpleNamespace(desired=desired, clock=lambda: clock[0], outbox=SimpleNamespace(enqueue=None))
-    passes: list[Any] = []
-    flushes: list[int] = []
+def test_the_task_serves_and_passes(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env, 4)
+        clock = [0.0]
+        desired = central(env, DEVICE, relay={"sessions": []})
+        service = SimpleNamespace(desired=desired, clock=lambda: clock[0], outbox=SimpleNamespace(enqueue=None))
+        passes: list[Any] = []
+        flushes: list[int] = []
 
-    async def run_pass(self: loop.Relay, seen: Any) -> None:
-        passes.append(seen)
-        if len(passes) == 2:
-            raise RuntimeError("pass")
+        async def run_pass(self: loop.Relay, seen: Any) -> None:
+            passes.append(seen)
+            if len(passes) == 2:
+                raise RuntimeError("pass")
 
-    async def flush(self: loop.Relay) -> None:
-        flushes.append(1)
+        async def flush(self: loop.Relay) -> None:
+            flushes.append(1)
 
-    monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
-    monkeypatch.setattr(loop.Relay, "flush", flush)
-    serving(monkeypatch, env)
-    stopped: list[bool] = []
-    original = server.Server.stop
+        monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
+        monkeypatch.setattr(loop.Relay, "flush", flush)
+        monkeypatch.setattr(secrets, "refresh", _no_refresh)
+        serving(monkeypatch, service)
+        stopped: list[bool] = []
+        original = server.Server.stop
 
-    def stop(self: server.Server) -> None:
-        stopped.append(True)
-        original(self)
+        def stop(self: server.Server) -> None:
+            stopped.append(True)
+            original(self)
 
-    monkeypatch.setattr(server.Server, "stop", stop)
-    second = named({"central": {}})
-    replaced: list[Any] = []
-
-    async def main() -> None:
+        monkeypatch.setattr(server.Server, "stop", stop)
+        second = central(env, DEVICE)
+        replaced: list[Any] = []
         original_sleep = found.host.sleep
 
         async def sleep(seconds: float) -> None:
@@ -153,46 +177,53 @@ def test_the_task_serves_and_passes(monkeypatch: pytest.MonkeyPatch) -> None:
             # the second round sees a new desired state, the third the same one again within PASS_S, the fourth one
             # without a certificate of this device: nothing is served any more
             if found.host.rounds == 3:
-                env.desired = second
+                service.desired = second
             if found.host.rounds == 1:
                 relay = getattr(found, tasks.ATTRIBUTE)
                 monkeypatch.setattr(relay.book, "replace", lambda *args: replaced.append(args))
-                env.desired = {"central": {}}
+                service.desired = {"central": {}}
 
         found.host.sleep = sleep
         await tasks.run(found)
+        # the failed pass of the new state is tried again in the next round
+        assert passes == [desired, second, second]
+        assert flushes == []
+        assert stopped == [True]
+        assert replaced == [({}, {})]
+        text = found.log.getvalue()
+        assert "runner.relay central_executor named=true" in text
+        assert "runner.relay central_executor named=false" in text
+        assert "runner.relay relay_listening port=" in text
+        assert "runner.relay relay_pass_failed error=RuntimeError" in text
+        assert isinstance(getattr(found, tasks.ATTRIBUTE), loop.Relay)
 
-    asyncio.run(main())
-    # the failed pass of the new state is tried again in the next round
-    assert passes == [desired, second, second]
-    assert flushes == []
-    assert stopped == [True]
-    assert replaced == [({}, {})]
-    text = found.log.getvalue()
-    assert "runner.relay central_executor named=true" in text
-    assert "runner.relay central_executor named=false" in text
-    assert "runner.relay relay_listening port=" in text
-    assert "runner.relay relay_pass_failed error=RuntimeError" in text
-    assert isinstance(getattr(found, tasks.ATTRIBUTE), loop.Relay)
+    in_world(store_dsn, body)
 
 
-def test_between_passes_the_reports_are_written(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    found.host = Host(found, 2)
-    env = SimpleNamespace(desired=named(), clock=lambda: 0.0, outbox=SimpleNamespace(enqueue=None))
-    calls: list[str] = []
+async def _no_refresh(held: Any, hub: Any) -> None:
+    return None
 
-    async def run_pass(self: loop.Relay, seen: Any) -> None:
-        calls.append("pass")
 
-    async def flush(self: loop.Relay) -> None:
-        calls.append("flush")
+def test_between_passes_the_reports_are_written(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env, 2)
+        service = SimpleNamespace(desired=central(env, DEVICE), clock=lambda: 0.0, outbox=SimpleNamespace(enqueue=None))
+        calls: list[str] = []
 
-    monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
-    monkeypatch.setattr(loop.Relay, "flush", flush)
-    serving(monkeypatch, env)
-    asyncio.run(tasks.run(found))
-    assert calls == ["pass", "flush"]
+        async def run_pass(self: loop.Relay, seen: Any) -> None:
+            calls.append("pass")
+
+        async def flush(self: loop.Relay) -> None:
+            calls.append("flush")
+
+        monkeypatch.setattr(loop.Relay, "run_pass", run_pass)
+        monkeypatch.setattr(loop.Relay, "flush", flush)
+        monkeypatch.setattr(secrets, "refresh", _no_refresh)
+        serving(monkeypatch, service)
+        await tasks.run(found)
+        assert calls == ["pass", "flush"]
+
+    in_world(store_dsn, body)
 
 
 def test_the_task_waits_for_the_service(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -214,69 +245,82 @@ def test_the_pool_grant_of_the_executor(monkeypatch: pytest.MonkeyPatch) -> None
     assert not tasks._pool_allowed(found, "other")
 
 
-def test_the_central_secrets_of_an_installation(monkeypatch: pytest.MonkeyPatch) -> None:
-    env = SimpleNamespace(desired=named())
-    serving(monkeypatch, env)
-    assert tasks.central_secrets(context(relay=False)) is None
-    unenrolled = context()
-    unenrolled.identity = None
-    assert tasks.central_secrets(unenrolled) is None
-    found = context()
-    held = tasks.central_secrets(found)
-    assert held is not None
-    assert held.device == EXECUTOR
-    assert tasks.central_secrets(found) is held
-    env.desired = {}  # no certificate names the device any more: no secret is handed out
-    assert tasks.central_secrets(found) is None
-    monkeypatch.setattr(gateways, "running_service", lambda _context: None)
-    assert tasks.central_secrets(found) is None
+def test_the_central_secrets_of_an_installation(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env) -> None:
+        service = SimpleNamespace(desired=central(env, DEVICE))
+        serving(monkeypatch, service)
+        assert tasks.central_secrets(context(relay=False)) is None
+        found = relay_ready(env)
+        held = tasks.central_secrets(found)
+        assert held is not None
+        assert held.device == pid(DEVICE)
+        assert tasks.central_secrets(found) is held
+        service.desired = central(env, OTHER)  # no certificate names the device any more: no secret is handed out
+        assert tasks.central_secrets(found) is None
+        service.desired = {}
+        assert tasks.central_secrets(found) is None
+        monkeypatch.setattr(gateways, "running_service", lambda _context: None)  # before the first reconcile
+        assert tasks.central_secrets(found) is None
+
+    in_world(store_dsn, body)
 
 
-def test_a_failing_secrets_step_is_logged(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    serving(monkeypatch, SimpleNamespace(desired=named()))
+def test_a_failing_secrets_step_is_logged(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env)
+        serving(monkeypatch, SimpleNamespace(desired=central(env, DEVICE)))
 
-    class Hub:
-        async def request(self, method: str, target: str, body: Any = None) -> Any:
-            raise OSError("hub")
+        class Hub:
+            async def request(self, method: str, target: str, body: Any = None) -> Any:
+                raise OSError("hub")
 
-    asyncio.run(tasks._secrets(found, Hub()))
-    assert "runner.relay central_secrets_failed error=OSError" in found.log.getvalue()
+        await tasks._secrets(found, Hub())
+        assert "runner.relay central_secrets_failed error=OSError" in found.log.getvalue()
 
-
-def test_the_secrets_step_without_a_certificate_does_nothing(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    serving(monkeypatch, SimpleNamespace(desired={}))
-
-    class Hub:
-        async def request(self, method: str, target: str, body: Any = None) -> Any:
-            raise AssertionError("no request without a certificate")
-
-    asyncio.run(tasks._secrets(found, Hub()))
-    assert found.log.getvalue() == ""
+    in_world(store_dsn, body)
 
 
-def test_the_secrets_step_writes_the_pool_through_the_subscription_store(monkeypatch: pytest.MonkeyPatch) -> None:
-    found = context()
-    serving(monkeypatch, SimpleNamespace(desired=named()))
-    stored: list[tuple[Any, ...]] = []
+def test_the_secrets_step_without_a_certificate_does_nothing(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env)
+        serving(monkeypatch, SimpleNamespace(desired=central(env, OTHER)))
 
-    async def store_login(context: Any, owner: str, record: str, fields: Any, request: Any) -> int:
-        stored.append((owner, record, request))
-        return 1
+        class Hub:
+            async def request(self, method: str, target: str, body: Any = None) -> Any:
+                raise AssertionError("no request without a certificate")
 
-    async def import_pool(self: Any, store: Any) -> int:
-        await store("owner", "record", {})
-        return 1
+        await tasks._secrets(found, Hub())
+        assert "runner.relay" not in found.log.getvalue()
 
-    class Hub:
-        async def request(self, method: str, target: str, body: Any = None) -> Any:
-            return {"secrets": []}
+    in_world(store_dsn, body)
 
-    monkeypatch.setattr(subscriptions, "store_login", store_login)
-    monkeypatch.setattr(secrets.CentralSecrets, "import_pool", import_pool)
-    asyncio.run(tasks._secrets(found, Hub()))
-    assert stored == [("owner", "record", None)]
+
+def test_the_secrets_step_writes_the_pool_through_the_subscription_store(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(env: Env) -> None:
+        found = relay_ready(env)
+        serving(monkeypatch, SimpleNamespace(desired=central(env, DEVICE)))
+        stored: list[tuple[Any, ...]] = []
+
+        async def store_login(context: Any, owner: str, record: str, fields: Any, request: Any) -> int:
+            stored.append((owner, record, request))
+            return 1
+
+        async def import_pool(self: Any, store: Any) -> int:
+            await store("owner", "record", {})
+            return 1
+
+        class Hub:
+            async def request(self, method: str, target: str, body: Any = None) -> Any:
+                return {"secrets": []}
+
+        monkeypatch.setattr(subscriptions, "store_login", store_login)
+        monkeypatch.setattr(secrets.CentralSecrets, "import_pool", import_pool)
+        await tasks._secrets(found, Hub())
+        assert stored == [("owner", "record", None)]
+
+    in_world(store_dsn, body)
 
 
 def test_the_task_is_registered() -> None:

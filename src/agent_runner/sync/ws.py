@@ -141,12 +141,14 @@ def _ci_area(home: Any) -> bool:
     return found is not None and found.spool is not None
 
 
-CENTRAL_FEATURES = ("central.requests", "central.measurement")
-"""What a central executor of this release takes (ADR-538 step P2; the hub's `agent_hub.central.store.FEATURES`): the
-device requests that need a credential (`claude.login`, `credential.check`, `mailbox.check`), and the measurement and
-renewal of subscriptions. A capability of the release, announced by every runner of it: the hub gives a device those
-functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the announcement
-alone makes no device a central executor (ADR-820 section 3)."""
+CENTRAL_FEATURES = ("central.requests", "central.measurement", "central.relay", "central.secrets")
+"""What a central executor of this release takes (ADR-538 steps P2 and P3; the hub's
+`agent_hub.central.store.FEATURES`): the device requests that need a credential (`claude.login`, `credential.check`,
+`mailbox.check`), the measurement and renewal of subscriptions, the central model relay (section 3a,
+`agent_runner.relay`, which serves only with `RELAY_URL` and `RELAY_LISTEN`) and the operator's secrets sealed to it
+(section 5, `relay.secrets`). A capability of the release, announced by every runner of it: the hub gives a device
+those functions only while a valid central certificate names it (`agent_hub.central.store.serving`), so the
+announcement alone makes no device a central executor (ADR-820 section 3)."""
 LOGIN_FEATURES = ("subscriptions", "subscriptions.parallel")
 """The features that bring subscription logins to this device (the hub's purposes `subscription_login`,
 `subscription_parallel` and `subscription_screen`, `agent_hub.requests.purposes`), and with them the mailbox check of a
@@ -201,16 +203,8 @@ def features(context: Any) -> tuple[str, ...]:
     home = getattr(config, "home", None)
     if home is not None and _ci_area(home):
         found.append(CI_CHECKS)
-    if getattr(config, "relay_url", None) is not None and getattr(config, "relay_listen", None) is not None:
-        # a central executor with its model relay (ADR-538 section 3a): it serves the relay and the secrets the
-        # operator sealed to it (`relay.secrets`); the hub gives it either only while a central certificate names it
-        found.extend(RELAY_FEATURES)
     found.extend(CENTRAL_FEATURES)
     return tuple(found)
-
-
-RELAY_FEATURES = ("central.relay", "central.secrets")
-"""What a central executor with `RELAY_URL` and `RELAY_LISTEN` announces (ADR-538 section 3a and section 5)."""
 
 
 def name_headers(name: str | None) -> dict[str, str]:

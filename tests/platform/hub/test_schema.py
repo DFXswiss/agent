@@ -1593,6 +1593,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("confirmed_by", U),
         ("outcome", T),
     ],
+    # the central model relay: the boot keys runners reported and the grants of the central executors (ADR-538
+    # section 3a, migration 20261212130513_relay_grants), and the operator's secrets sealed to the executors (section
+    # 5, migration 20261212130514_central_secrets)
+    "relay_key": [("id", BI), ("session_id", U), ("device_id", U), ("boot_key", B), ("reported_at", TS)],
+    "relay_grant": [
+        ("grant_id", U),
+        ("session_id", U),
+        ("executor_id", U),
+        ("boot_key", B),
+        ("sealed", B),
+        ("created_at", TS),
+    ],
+    "central_secret": [
+        ("id", U),
+        ("version", INT),
+        ("device_id", U),
+        ("kind", T),
+        ("name", T),
+        ("created_at", TS),
+        ("sealed", B),
+        ("sig", B),
+        ("stored_at", TS),
+    ],
     "platform_key_wrap": [
         ("epoch", INT),
         ("device_id", U),
@@ -1777,6 +1800,8 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "platform_key_wrap": ("epoch", "device_id"),
     "central_certificate": ("device_id", "seq"),  # every certificate kept (E-66; 20261210111730_central_executor)
     "renewal_handover": ("id",),  # ADR-538 section 6, step P2 (20261211140635_renewal_handover)
+    # every version of a secret per recipient, all kept (ADR-538 section 5; 20261212130514_central_secrets)
+    "central_secret": ("id", "version", "device_id"),
     "platform_cred_wrap": ("user_id", "cred_epoch", "platform_epoch"),
     "browser_watch": ("session_id", "instance"),
 }
@@ -2424,9 +2449,11 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
             # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table == "central_certificate":
+        elif table in ("central_certificate", "relay_key", "relay_grant", "central_secret"):
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
-            # migration 20261210111730_central_executor)
+            # migration 20261210111730_central_executor); the same for the boot keys and grants of the central model
+            # relay (section 3a, migration 20261212130513_relay_grants) and every version of a central secret (section
+            # 5, migration 20261212130514_central_secrets)
             assert granted == {"SELECT", "INSERT"}, table
         elif table == "task_link":
             # a link is created or deleted, never changed (ADR-455 section 4, migration 0082_task_links)
