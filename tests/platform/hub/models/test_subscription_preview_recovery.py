@@ -298,21 +298,66 @@ def test_a_token_file_the_hub_defers_is_usable_again_when_the_deferral_ends() ->
     )
 
 
+def _named_like(entry: dict[str, Any], *, blocked: bool = False) -> Row:
+    """A record without a reading of its own named like the token file of `entry` (`blocked`: the hub blocks the record
+    itself), as `subscription_rows` lists it."""
+    unread = record(ID_DEFERRED, (), measured=False, blocked=blocked)
+    named = dataclasses.replace(unread, name=summary.name_key(entry["label"]), usage=None, fable_usage=None)
+    [row] = summary.subscription_rows([named], [entry])
+    assert (row.key, row.source, row.name, row.entry) == (ID_DEFERRED, "record", named.name, None)
+    return row
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(NOW + 4 * MINUTE)),
+        file_entry("seat-blocked", "blocked", 30, NOW + 2 * H),
+        file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D)),
+        file_entry("seat-usable", "usable", 40, NOW + 2 * H),
+    ],
+    ids=lambda entry: entry["state"],
+)
+def test_a_record_named_like_a_token_file_takes_every_field_the_file_has_from_its_entry(entry: dict[str, Any]) -> None:
+    """Every field of the file's row from its entry is the record's too (a field added later and not taken over by
+    `subscription_rows` fails here); the record keeps its own key, source, category, verdict, name and no entry."""
+    row, file = _named_like(entry), summary.file_row(entry)
+    for field in dataclasses.fields(Row):
+        if field.name not in ("key", "source", "category", "verdict", "name", "entry"):
+            assert getattr(row, field.name) == getattr(file, field.name), field.name
+
+
+@pytest.mark.parametrize("fable", [False, True])
+def test_a_record_named_like_a_refused_token_file_is_held(fable: bool) -> None:
+    """A token file in the state `blocked` (its device's read was refused): the record named like it is refused too."""
+    row = _named_like(file_entry("seat-blocked", "blocked", 30, NOW + 2 * H))
+    assert row.blocked
+    found = summary.outlook(summary.for_fable([row], fable)[0], NOW)
+    assert found is not None
+    assert found.held == summary.HELD_BLOCKED
+
+
+@pytest.mark.parametrize("fable", [False, True])
+def test_a_refused_record_named_like_a_usable_token_file_stays_held(fable: bool) -> None:
+    """The hub's own block of the record (`Row.blocked` from `hub.access_limit`) stays when the record takes the reading
+    of a token file that is not refused (the other half of `subscription_rows`' rule)."""
+    entry = file_entry("seat-used", "exhausted", 100, NOW + 3 * D, until=summary.when(NOW + D))
+    row = _named_like(entry, blocked=True)
+    assert row.blocked
+    found = summary.outlook(summary.for_fable([row], fable)[0], NOW)
+    assert found is not None
+    assert found.held == summary.HELD_BLOCKED
+    # without the block it recovers at the file's release
+    assert summary.outlook(summary.for_fable([_named_like(entry)], fable)[0], NOW).held is None  # type: ignore[union-attr]
+
+
 @pytest.mark.parametrize("fable", [False, True])
 def test_a_record_named_like_a_deferred_token_file_recovers_when_the_deferral_ends(fable: bool) -> None:
     """A record without a reading of its own takes the reading, the states and the deferral of the token file named
     like it (`subscription_rows`) - never the file's entry, which the answer shows for a token file only."""
     until = NOW + 4 * MINUTE
     entry = file_entry("seat-deferred", "deferred", 30, NOW + 2 * H, until=summary.when(until))
-    unread = record(ID_DEFERRED, (), measured=False)
-    named = dataclasses.replace(unread, name=summary.name_key("seat-deferred"), usage=None, fable_usage=None)
-    [row] = summary.subscription_rows([named], [entry])
-    file = summary.file_row(entry)
-    assert (row.key, row.source, row.name, row.entry) == (ID_DEFERRED, "record", named.name, None)
-    # every field the file's row has from its entry is the record's too
-    for field in dataclasses.fields(Row):
-        if field.name not in ("key", "source", "category", "verdict", "name", "entry"):
-            assert getattr(row, field.name) == getattr(file, field.name), field.name
+    row = _named_like(entry)
     shown = summary.for_fable([row], fable)
     assert summary.outlook(shown[0], NOW) == summary.Outlook(None, until, (Window(summary.FULLEST, 30, NOW + 2 * H),))
     found = summary.preview(shown, LINES[:1], NOW)
