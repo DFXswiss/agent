@@ -86,7 +86,7 @@ Owner addition of 2026-12-12: enter a pull request, get the responsible task (nu
   client names at most 200 per request and reads on, as the tool does.
   The responsible person is the
   task's assignee, else the first signed author of `opened` that is a person or an agent account (a device's title is
-  skipped), an agent account resolved to its person through the verified log, as "only mine" does.
+  skipped), an agent account resolved to its person through the verified log.
   When none resolves
   the answer names why (`older_hub`, `assignee_unresolved`, `opener_unresolved`, `task_unread`) and asks to report it;
   it never shows an unknown person.

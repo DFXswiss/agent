@@ -213,7 +213,7 @@ accepted this reading with the addendum; one setting turns it (point 3).
   Only the
   registration of `person.request` (ADR-351) always sets it.
 - Every list answers every task of the readable workgroups unless a filter is chosen: `task list`, `task overview`
-  (`--mine` filters by owner, in the client), `pr list --wg|--task|--org`, the web lists and the start page's counters,
+  (`--mine` filtered by owner, in the client, then; since 2026-12-11 the hub's `mine=1`, point 6 below), `pr list --wg|--task|--org`, the web lists and the start page's counters,
   and the session tool `list_tasks`.
   An orchestrator working from such a list acted on another person's tasks and pull
   requests.
@@ -301,8 +301,10 @@ accepted this reading with the addendum; one setting turns it (point 3).
    list "By person", `agents people` and `agents list` (`src/agent_platform/mainagents.py`), which also gain `--wg`
    (no second option).
    Without it the hub's agent default applies (point 3) and the answer names it.
-   `--mine` (owner) stays a filter of
-   its own, and so does its web counterpart, the checkbox `tasks.filter.mine` of the task overview.
+   `--mine` (the tasks the person created or
+   is assigned to, the hub's filter `mine=1`, contracts/changes/MY-TASKS.md; before: the owner alone, filtered in
+   the client) stays a filter of its own, and so does its web counterpart, the switch "All tasks | My tasks"
+   (`tasks.whose`; before: the checkbox `tasks.filter.mine`) of the task overview.
    Web: the task
    lists, the overview, the start page and the pull-request list show the person filter with "Everyone", "Me",
    "Nobody" and the members; without a choice they show the stored view (point 8).

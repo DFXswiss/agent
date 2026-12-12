@@ -59,7 +59,10 @@ change.
    State: hub side (per list).
    Workgroup: only that list is loaded.
    "Only mine": the signed owner (author
-   of the first user-written `task.meta`, KOR-04), never the hub's `owner_id`.
+   of the first user-written `task.meta`, KOR-04), never the hub's `owner_id` - replaced on 2026-12-11 by "My tasks"
+   (contracts/changes/MY-TASKS.md, ADR-108): the tasks the reader created or is assigned to, filtered and counted by
+   the hub (`mine=1`), because a filter over the loaded pages is incomplete in a large workgroup; kept in the address
+   as `?mine=1`.
    Title search: case-insensitive part of
    the decrypted title (NFKC), in the browser; titles of all merged rows are pulled for it.
    Filters live in the
@@ -70,7 +73,7 @@ change.
    a list spans several workgroups.
    Test IDs of the existing list are kept (`tasks.row`, `tasks.filter`, `tasks.more`,
    `tasks.end`, `tasks.empty`, `tasks.error`); new ones: `tasks.overview`, `tasks.row.wg`, `tasks.filter.wg`,
-   `tasks.filter.mine`, `tasks.search`, `tasks.filter.reset`, `tasks.overview.create`, `tasks.list-loading`.
+   `tasks.filter.mine` (since 2026-12-11 the switch `tasks.whose` with `tasks.whose.all` and `tasks.whose.mine`), `tasks.search`, `tasks.filter.reset`, `tasks.overview.create`, `tasks.list-loading`.
 8. **Archived workgroups** are included (their tasks stay readable) and marked "(archived)" in the workgroup filter.
 9. **Navigation fixes (small, unambiguous).**
    Main navigation links are marked current only on their own path (Home
@@ -85,7 +88,7 @@ change.
 
 11. **Searching beyond the loaded pages.**
     The title search and "only mine" work on decrypted rows in the browser, so
-    they only see loaded pages.
+    they only see loaded pages ("only mine" until 2026-12-11: "My tasks" is the hub's filter since, point 6).
     While one of them is active, fewer than a page of rows match and a list has a further
     page, the table loads the next pages on its own and says "Loading…" instead of "No task matches" (review finding:
     a match on an older page must not read as "nothing found").
