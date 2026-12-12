@@ -15,9 +15,9 @@
 // - `familyModels`: the models of the organization's list that belong to a family, as the hub names it per model
 //   (`provider_family`); the model of a task changes only inside its family.
 // - `failureDetail`, `sendErrorDetail`, `sessionDetail`: the missing part of `combination_unavailable`
-//   (`device_runtime`, `credential`, `relay`, `feature_off`) from a refused send (the error's `detail.reason`) or a
-//   session row that waits or failed with that reason (`combination_detail`); a refused send may also name
-//   `owner_decision_open`.
+//   (`device_runtime`, `credential`, `relay`, `feature_off`; `subagents`, `profile`, `restore` for a session the further
+//   programs do not run yet, ADR-1027 section 13) from a refused send (the error's `detail.reason`) or a session row
+//   that waits or failed with that reason (`combination_detail`); a refused send may also name `owner_decision_open`.
 // - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
 //   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
 // - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
@@ -40,7 +40,16 @@ export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
 
 /** The details of `combination_unavailable` the catalog names (the session's `combination_detail`, and the refusal's
  *  `detail.reason`, which may also be `owner_decision_open`); any other is shown with the generic text. */
-export const FAILURE_DETAILS = ['device_runtime', 'credential', 'relay', 'feature_off', 'owner_decision_open'] as const;
+export const FAILURE_DETAILS = [
+  'device_runtime',
+  'credential',
+  'relay',
+  'feature_off',
+  'subagents',
+  'profile',
+  'restore',
+  'owner_decision_open',
+] as const;
 export type FailureDetail = (typeof FAILURE_DETAILS)[number];
 
 /** Agent program, provider family and access kind: what a task keeps for its whole life. */

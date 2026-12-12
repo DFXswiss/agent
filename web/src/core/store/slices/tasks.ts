@@ -120,8 +120,8 @@ export interface SessionRow {
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
   /** What is missing while the session waits or failed with `combination_unavailable` (ADR-1027 section 6:
-   *  `device_runtime`, `credential`, `relay`, `feature_off`; `api/objects.json#/$defs/session_row`); absent otherwise
-   *  and from an older hub. */
+   *  `device_runtime`, `credential`, `relay`, `feature_off`; section 13: `subagents`, `profile`, `restore`;
+   *  `api/objects.json#/$defs/session_row`); absent otherwise and from an older hub. */
   readonly combination_detail?: string;
 }
 

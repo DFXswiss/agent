@@ -309,9 +309,18 @@ describe('the request of a new task', () => {
 });
 
 describe('the detail of combination_unavailable', () => {
-  it('knows the five details and nothing else', () => {
-    for (const detail of ['device_runtime', 'credential', 'relay', 'feature_off', 'owner_decision_open'])
-      expect(failureDetail(detail)).toBe(detail);
+  it('knows the eight details and nothing else', () => {
+    const details = [
+      'device_runtime',
+      'credential',
+      'relay',
+      'feature_off',
+      'subagents',
+      'profile',
+      'restore',
+      'owner_decision_open',
+    ];
+    for (const detail of details) expect(failureDetail(detail)).toBe(detail);
     for (const value of ['other', null, undefined, 1, {}]) expect(failureDetail(value)).toBeNull();
   });
 

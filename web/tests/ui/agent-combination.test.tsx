@@ -513,6 +513,10 @@ describe('the agent on the task page', () => {
     ['credential', 'The task owner has no stored access of the pinned kind for this provider.'],
     ['relay', 'This provider runs only through the central model relay'],
     ['feature_off', 'Further agent programs are switched off on this platform'],
+    // ADR-1027 section 13: what the further programs do not run yet
+    ['subagents', 'This agent program cannot start subagents yet.'],
+    ['profile', 'This agent program cannot run with a rights profile yet.'],
+    ['restore', 'This agent program cannot yet continue a session from its saved state'],
     [null, 'The combination of agent, provider and access this task is pinned to cannot run now.'],
   ])('says what is missing when the main session failed combination_unavailable (%s)', async (detail, text) => {
     const row = sessionRow((await taskWorld()) as never, {

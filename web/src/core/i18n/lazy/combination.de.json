@@ -47,5 +47,8 @@
   "unavailable.credential": "Der Task-Owner hat für diesen Anbieter keinen gespeicherten Zugang der gebundenen Art. Richte ihn unter „KI-Abos“ ein; danach startet der Task.",
   "unavailable.relay": "Dieser Anbieter läuft nur über das zentrale Modell-Relay, das diesen Zugang noch nicht tragen kann: Entweder ist das Relay auf dieser Plattform nicht verfügbar, oder es bedient diese Zugangsart (etwa ein Abo-Login dieses Anbieters) noch nicht.",
   "unavailable.owner_decision_open": "Diese Kombination wartet auf einen Entscheid des Owners und lässt sich noch nicht wählen; wähle bis dahin einen Zugang per API-Key.",
-  "unavailable.feature_off": "Weitere Agentenprogramme sind auf dieser Plattform ausgeschaltet; der Agent dieses Tasks kann nicht laufen."
+  "unavailable.feature_off": "Weitere Agentenprogramme sind auf dieser Plattform ausgeschaltet; der Agent dieses Tasks kann nicht laufen.",
+  "unavailable.subagents": "Dieses Agentenprogramm kann noch keine Subagenten starten. Die eigene Sitzung des Tasks läuft weiter.",
+  "unavailable.profile": "Dieses Agentenprogramm kann noch nicht mit einem Rechteprofil laufen. Entferne das Profil oder binde den Task an Claude Code.",
+  "unavailable.restore": "Dieses Agentenprogramm kann eine Sitzung noch nicht aus ihrem gespeicherten Stand fortsetzen, wie nach einem Geräteausfall oder einem Umzug auf ein anderes Gerät. Mit einem anderen Agenten wird nichts versucht."
 }
