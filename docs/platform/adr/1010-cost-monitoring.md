@@ -128,7 +128,10 @@ The rows are written in the same transaction as the counters they mirror, so the
 always agree:
 
 - the `usage` item (`agent_hub.usage.outbox.handle_usage`): its token delta and `cost_micro_usd` delta to the hour of
-  the hub's receive time (`item.now`, as `usage_daily`);
+  the request: the item's `at`, never after the hub's receive time and never before the session's start - the time
+  the real token charge of the same item is booked at (`agent_hub.billing.outbox.book_tokens`), so an outbox that
+  delivers late puts the computed and the real costs of a request into the same hour and period
+  (`agent_hub.costs.record.request_time`; an item without `at`: the receive time);
 - the `runtime` item (`agent_hub.consumption.outbox.record_reservation`): every row it adds to `reservation_counter`,
   split over the UTC hours `[from, to)` covers in proportion to their length (largest remainder, as
   `prices.shares`), so the parts add up to the item's quantity; a resource whose price changes inside the interval is

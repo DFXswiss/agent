@@ -150,8 +150,11 @@ class Costs:
         )
         self.execute("UPDATE hub.task SET request_operation_id = %s WHERE id = %s", operation, task)
 
-    def charge_without_task(self, amount: int, tokens: int, model: str | None = None) -> None:
-        """A token charge of the org without a task (a per-device key's share no session reported)."""
+    def charge_without_task(
+        self, amount: int, tokens: int, model: str | None = None, at: datetime | None = None
+    ) -> None:
+        """A token charge of the org without a task (a per-device key's share no session reported), booked at `at`
+        (default: now)."""
         quantity: dict[str, Any] = {"input_tokens": tokens}
         if model is not None:
             quantity["model"] = model
@@ -163,7 +166,7 @@ class Costs:
             self.org,
             self.scene.device.id,
             seq,
-            self.now(),
+            at or self.now(),
             amount,
             json.dumps(quantity),
         )

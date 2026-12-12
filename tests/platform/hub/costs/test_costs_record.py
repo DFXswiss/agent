@@ -1,8 +1,9 @@
 """U-HUB-costs-record (ADR-1010 section 4): the computed costs per UTC hour (`hub.cost_hour`) are written by the
 writers of the counters of ADR-477, in their transaction, with the same delta:
 
-- the `usage` item: its tokens and `cost_micro_usd` delta to the hour of the hub's receive time, with the item's model,
-  else the session's, else `''`; an empty delta adds no row;
+- the `usage` item: its tokens and `cost_micro_usd` delta to the hour of its request (its `at`, never after the receive
+  time nor before the session's start - the hour of its real charge; the receive time without `at`), with the item's
+  model, else the session's, else `''`; an empty delta adds no row;
 - the `runtime` item: every `reservation_counter` row, split over the UTC hours of its interval by their length
   (largest remainder), each price's part over the hours its price was in force;
 - the egress fold: the bytes of each final bucket to the hour of its start, at the price of that start;
@@ -17,6 +18,7 @@ from typing import Any
 import pytest
 
 from agent_hub.costs import record
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import rollup
 from agent_hub.sessions import rows as session_rows
@@ -64,6 +66,39 @@ def test_a_usage_item_adds_its_tokens_and_value_to_the_hour_of_its_receipt(costs
     assert counted == [
         (sum(row[4] for row in costs.cost_rows(session)), sum(row[5] for row in costs.cost_rows(session)))
     ]
+
+
+def test_a_late_usage_item_books_its_tokens_at_the_hour_of_its_request_like_its_charge(costs: Costs) -> None:
+    """A delayed outbox (review 1, defect 1): the computed tokens go to the hour of the request, as the real token
+    charge of the same item does (`billing.outbox.book_tokens`), not to the hour the hub received the item."""
+    costs.bill.platform()
+    costs.bill.add_prices()
+    _task, session = costs.session(model=OPUS)
+    created = costs.now()  # 12:00:00.x
+    costs.hub.clock.advance(3 * 3600)  # the items arrive three hours later
+    delta = {"input_tokens": 10, "output_tokens": 0, "cache_read_tokens": 0, "cache_write_tokens": 0,
+             "thinking_tokens": 0, "cost_micro_usd": 5}  # fmt: skip
+    requested = created + timedelta(minutes=30)
+    for at in (
+        requested,  # earlier than its receipt: its own hour
+        created - timedelta(hours=1),  # before the session started: the session's start
+        costs.now() + timedelta(hours=1),  # after its receipt: the receipt
+    ):
+        assert costs.bill.usage(session, tokens=delta, at=format_time(at)) == ("ok", None)
+    assert costs.bill.usage(session, tokens=delta) == ("ok", None)  # no time: the receipt
+    late = _hour(costs.now())
+    assert [(row[0], row[4], row[5]) for row in costs.cost_rows(session)] == [
+        (_hour(created), 20, 10),
+        (late, 20, 10),
+    ]
+    # the real charges of the same items lie in the same hours
+    charged = costs.rows(
+        "SELECT date_trunc('hour', at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC', count(*) FROM hub.charge"
+        " WHERE session_id = %s GROUP BY 1 ORDER BY 1",
+        session,
+    )
+    assert charged == [(_hour(created), 2), (late, 2)]
+    assert record.request_time(late, None, created) == late
 
 
 def test_a_usage_item_without_any_model_and_an_empty_delta(costs: Costs) -> None:
@@ -128,16 +163,23 @@ def test_the_largest_remainder_of_the_split() -> None:
     whole = datetime(2026, 11, 21, 10, tzinfo=UTC)
     assert record.hours(whole, whole + timedelta(hours=1)) == [(0, whole, whole + timedelta(hours=1))]
     assert len(record.hours(whole, whole + timedelta(hours=3, milliseconds=1))) == 4
+    # an empty interval on a whole hour: the loop finds no hour, the interval is still its one hour
+    assert record.hours(whole, whole) == [(0, whole, whole)]
 
 
 def test_a_zero_interval_runtime_goes_to_its_hour(bill: Bill) -> None:
     costs = Costs(bill)
     _task, session = costs.session()
     at = costs.now() - timedelta(minutes=1)
+    whole = _hour(at) - timedelta(hours=1)
     with costs.hub.pool.connection() as connection, connection.transaction():
         record.reserved(connection, session, "held", price_id=0, quantity=5, start=at, end=at)
         record.reserved(connection, session, "held", price_id=0, quantity=0, start=at, end=at + timedelta(hours=1))
-    assert costs.cost_rows(session) == [(_hour(at), "held", "", 0, 5, 0, False)]
+        record.reserved(connection, session, "vcpu", price_id=0, quantity=7, start=whole, end=whole)
+    assert costs.cost_rows(session) == [
+        (whole, "vcpu", "", 0, 7, 0, False),
+        (_hour(at), "held", "", 0, 5, 0, False),
+    ]
 
 
 def test_the_egress_fold_adds_each_bucket_to_its_hour(costs: Costs) -> None:

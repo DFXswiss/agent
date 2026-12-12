@@ -4,8 +4,10 @@ The counters of ADR-477 carry no time; the hour table does. Each writer of a cou
 it belongs to, in its own transaction, so the hour table and the totals always agree:
 
 - `tokens(...)`: the `usage` item (`agent_hub.usage.outbox.handle_usage`) - its tokens (input + output + cache read +
-  cache write) and its `cost_micro_usd` delta to the hour of the hub's receive time, with the model of the item, else
-  the session's (`''` when neither is known);
+  cache write) and its `cost_micro_usd` delta to the hour of the request (`request_time`: the item's `at`, never after
+  the hub's receive time nor before the session's start - the time `agent_hub.billing.outbox.book_tokens` books the
+  real token charge at, so a late outbox puts computed and real costs into the same hour), with the model of the item,
+  else the session's (`''` when neither is known);
 - `reserved(...)`: the `runtime` item (`agent_hub.consumption.outbox.record_reservation`) - every quantity it adds to
   `reservation_counter`, split over the UTC hours its interval covers in proportion to their length, largest remainder
   first (`agent_hub.consumption.prices.shares`), so the parts add up to the quantity;
@@ -26,6 +28,7 @@ import psycopg
 
 from agent_hub.consumption import prices
 from agent_hub.costs.periods import HOUR, hour_of
+from agent_hub.crypto.encoding import parse_time
 
 Connection = psycopg.Connection[Any]
 TOKENS = ("input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens")
@@ -71,15 +74,23 @@ def add(
     )
 
 
-def tokens(connection: Connection, session: UUID | str, now: datetime, model: str | None, delta: Any) -> None:
-    """The token delta of a `usage` item to the hour of `now` (module docstring)."""
+def request_time(now: datetime, reported: str | None, created: datetime) -> datetime:
+    """The time of a `usage` item's request: its `at`, never after `now` (the receive time; `now` without one) and never
+    before the session was `created` - the rule of `agent_hub.billing.outbox.book_tokens` (`max(measured(...),
+    created)`), which this module cannot import (the billing area imports the usage area's handler)."""
+    moment = now if reported is None else min(parse_time(reported), now)
+    return max(moment, created)
+
+
+def tokens(connection: Connection, session: UUID | str, at: datetime, model: str | None, delta: Any) -> None:
+    """The token delta of a `usage` item to the hour of its request `at` (module docstring)."""
     counted = sum(int(getattr(delta, name)) for name in TOKENS)
-    add(connection, session, hour_of(now), "tokens", counted, model=model or "", value=int(delta.cost_micro_usd))
+    add(connection, session, hour_of(at), "tokens", counted, model=model or "", value=int(delta.cost_micro_usd))
 
 
 def hours(start: datetime, end: datetime) -> list[tuple[int, datetime, datetime]]:
     """The UTC hours `[start, end)` covers as periods `(0, begin, until)` of `prices.shares`; an empty interval is its
-    one hour."""
+    one hour (also one that starts on a whole hour, which the loop does not enter)."""
     found: list[tuple[int, datetime, datetime]] = []
     hour = hour_of(start)
     while hour < end:

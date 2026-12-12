@@ -12,12 +12,13 @@
 
 from __future__ import annotations
 
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pytest
 
-from agent_hub.costs import read
+from agent_hub.costs import read, record
+from agent_hub.crypto.encoding import format_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring import rollup
 from tests.platform.hub.billing.support import Bill
@@ -396,3 +397,35 @@ def test_a_page_cursor_out_of_form_is_refused(costs: Costs, before: str) -> None
 def test_recorded_since_without_the_migration_row(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(read, "MIGRATION", 99_999_999_999_999)
     assert costs.overview()["recorded_since"] is None
+
+
+def test_the_end_of_the_span_is_excluded(costs: Costs) -> None:
+    """`[from, to)` (review 1, defect 2): an hour row starting exactly at `to` and a charge booked exactly at `to` are
+    in neither the totals nor any bucket; those just before it are."""
+    _task, session = costs.session(model=OPUS)
+    ten, eleven, twelve = (datetime(2026, 11, 21, hour, tzinfo=UTC) for hour in (10, 11, 12))
+    with costs.hub.pool.connection() as connection, connection.transaction():
+        record.add(connection, session, eleven, "tokens", 1, model=OPUS, value=3)
+        record.add(connection, session, twelve, "tokens", 1, model=OPUS, value=100)  # starts at `to`
+    costs.charge_without_task(5, 10, at=twelve - timedelta(milliseconds=1))
+    costs.charge_without_task(700, 10, at=twelve)  # booked at `to`
+    body = costs.overview(period="range", bucket="hour", **{"from": format_time(ten), "to": format_time(twelve)})
+    assert (body["from"], body["to"]) == (format_time(ten), format_time(twelve))
+    assert body["series"]["buckets"] == [format_time(ten), format_time(eleven)]
+    assert (body["totals"]["computed_micro_usd"], body["totals"]["real_micro_usd"]) == (3, 5)
+    assert body["series"]["computed"]["tokens"] == [0, 3]
+    assert body["series"]["real"]["tokens"] == [0, 5]
+    assert body["totals"]["without_task"] == {"real_micro_usd": 5, "charges": 1}
+
+
+def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -> None:
+    """`rates.market_prices` (review 1, defect 3): a price whose successor is valid from exactly the span's start was
+    never in force in the span."""
+    start = datetime(2026, 11, 21, 9, tzinfo=UTC)
+    replaced = costs.price("vcpu", "0.036", start - timedelta(hours=1))
+    current = costs.price("vcpu", "0.072", start)
+    memory = costs.price("memory", "0.0036", start - timedelta(hours=2))  # in force at the start: listed
+    body = costs.overview(period="range", **{"from": format_time(start)})
+    listed = {entry["price_id"] for entry in body["rates"]["market_prices"]}
+    assert listed == {current, memory}
+    assert replaced not in listed
