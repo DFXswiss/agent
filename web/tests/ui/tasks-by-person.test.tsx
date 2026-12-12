@@ -21,7 +21,11 @@ import { WORK_MANAGEMENT } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
 import { Overview } from '../../src/ui/screens/home/Overview';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
-import { usePeopleCounts } from '../../src/ui/screens/tasks/usePeopleCounts';
+import { useOpenerPulls, usePeopleCounts } from '../../src/ui/screens/tasks/usePeopleCounts';
+import { setPage } from '../../src/core/store/slices/pages';
+import { groupKeys, UNKNOWN } from '../../src/core/tasks/grouping';
+import { titleList } from '../../src/core/tasks/list';
+import { pagesKey } from '../../src/core/tasks/paged-list';
 import { arranged, UnresolvedOpeners } from '../../src/ui/screens/tasks/Grouping';
 import { PERSON } from '../../src/core/tasks/people';
 import { AppEnvProvider } from '../../src/ui/shell/context';
@@ -358,6 +362,36 @@ describe('the building blocks of the grouping by person', () => {
     const group = { by: PERSON, collapsed: [], name: () => '', onToggle: () => undefined, people };
     expect(arranged([], group).map((found) => found.key)).toEqual([OTHER]);
     expect(arranged([], { ...group, narrowed: true })).toEqual([]);
+  });
+});
+
+describe('a title event the hub names after every title page was read', () => {
+  it('is read on its own when the row appears and after a reconnect, and the row waits under "Loading …"', async () => {
+    const t = await taskWorld();
+    setPage(t.store, pagesKey(titleList(t.org, t.wg)), { status: 'ready', before: null });
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    const late = taskRow(t, { task_id: G, title_event_id: 'late-meta' }) as TaskRow;
+    const rows = [late];
+    const app = { store: t.store, tasks: t.context } as never;
+    const wrapper = ({ children }: { readonly children: ReactNode }) => (
+      <AppEnvProvider value={{ app, credentials: {} as never, origin: 'https://hub.example' }}>
+        {children}
+      </AppEnvProvider>
+    );
+    const asked = () =>
+      t.client
+        .of(`GET /v1/scopes/${t.wg}/events`)
+        .map((call) => new URLSearchParams(call.target.split('?')[1]).get('task'));
+    const off = renderHook(() => useOpenerPulls(rows, false), { wrapper });
+    expect(asked()).toEqual([]);
+    off.unmount();
+    const on = renderHook(() => useOpenerPulls(rows, true), { wrapper });
+    await waitFor(() => expect(asked()).toEqual([G]));
+    expect(groupKeys(t.store.getState(), late, PERSON)).toEqual([UNKNOWN]);
+    // a reconnect of the live channel reads it again (a dropped channel may have lost the event)
+    act(() => t.store.update('connection', (connection) => ({ ...connection, round: connection.round + 1 })));
+    await waitFor(() => expect(asked()).toEqual([G, G]));
+    on.unmount();
   });
 });
 

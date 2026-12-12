@@ -19,10 +19,10 @@ import { orgEntry } from '../store/slices/orgs';
 import type { TaskRow } from '../store/slices/tasks';
 import type { StoreState } from '../store/store';
 import { countsTarget } from './counts';
-import { selectMetaAuthors, selectOwner, selectTitle } from './directory';
+import { selectMetaAuthors, selectOwner, selectTitle, TITLE_KIND } from './directory';
 import { titleList } from './list';
 import { pagesKey } from './paged-list';
-import type { TasksContext } from './pull';
+import { pullEvents, type TasksContext } from './pull';
 import { taskAssignee } from './tickets';
 
 /** The grouping by responsible person (not a `view_group_by`: a saved view does not keep it). */
@@ -104,7 +104,9 @@ function titlesReadToStart(state: StoreState, org: string, wg: string): boolean 
  * verified org log (an agent as its user). `pending` while the log or the opener is not read yet; `unresolvable` when
  * it can never be known: verified `task.meta` events of the task are read but none names a user or an agent of the log
  * as its first author (an author the log does not know, or devices only), or none is verified though its title event
- * is unverifiable or every title page of the workgroup was read.
+ * is unverifiable, or the row names no title event and every title page of the workgroup was read. A row that names a
+ * title event the store does not hold yet stays `pending` (its `task.meta` may arrive after the row, or a dropped live
+ * channel lost it): `pullOpeners` reads it.
  */
 export function attributionOf(state: StoreState, row: TaskRow): Attribution {
   const log = orgEntry(state.orgs, row.org_id).log;
@@ -113,5 +115,29 @@ export function attributionOf(state: StoreState, row: TaskRow): Attribution {
   if (subject !== null) return { kind: 'person', person: log.state.acting(subject) };
   if (selectMetaAuthors(row.wg_id, row.task_id)(state).length > 0) return UNRESOLVABLE;
   const title = selectTitle(row.wg_id, row.task_id, row.title_event_id)(state);
-  return title.status === 'unverifiable' || titlesReadToStart(state, row.org_id, row.wg_id) ? UNRESOLVABLE : PENDING;
+  if (title.status === 'unverifiable') return UNRESOLVABLE;
+  return row.title_event_id === null && titlesReadToStart(state, row.org_id, row.wg_id) ? UNRESOLVABLE : PENDING;
+}
+
+/**
+ * The rows whose opener waits for a title event the hub names although every title page of the workgroup was read
+ * (`titles` reads no further): their `task.meta` came after the list was read, or a dropped live channel lost it.
+ */
+export function awaitedOpeners(state: StoreState, rows: readonly TaskRow[]): TaskRow[] {
+  return rows.filter(
+    (row) =>
+      row.title_event_id !== null &&
+      titlesReadToStart(state, row.org_id, row.wg_id) &&
+      attributionOf(state, row).kind === 'pending',
+  );
+}
+
+/** Reads the `task.meta` of each row of `awaitedOpeners` (one pull per task, `task=`), so its opener resolves; a
+ *  failed pull leaves it pending for the next call. */
+export async function pullOpeners(context: TasksContext, rows: readonly TaskRow[]): Promise<void> {
+  await Promise.all(
+    awaitedOpeners(context.store.getState(), rows).map((row) =>
+      pullEvents(context, row.org_id, row.wg_id, { kinds: [TITLE_KIND], task: row.task_id }).catch(() => 0),
+    ),
+  );
 }

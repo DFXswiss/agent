@@ -1126,8 +1126,11 @@ rule of "Only my tasks"; a captured task nobody started has its opener too. Ther
 row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
 known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
 no device is no user or agent of the verified log, or only devices wrote them, or none is verified although its title
-event is unverifiable or every title page of the workgroup was read; an alert above the groups names these tasks by
-number (`tasks.group.person.unresolved`). Each header names the person, the number of open tasks and how many of them
+event is unverifiable, or the row names no title event and every title page of the workgroup was read; an alert above
+the groups names these tasks by number (`tasks.group.person.unresolved`). A row that names a title event the browser
+does not hold yet (its `task.meta` arrives after the row, or a dropped live channel lost it) stays in "Loading …": once
+every title page is read, the dashboard reads that task's `task.meta` itself (`task=`), when the row appears and again
+after every reconnect, so a knowable opener is never reported. Each header names the person, the number of open tasks and how many of them
 are active now (agent state starting or working) - `people` of the hub's counters (`people=1`,
 `agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same organizations, workgroups
 and hub filters as the counters, so only readable workgroups count and never a page-capped list) - and, when not all

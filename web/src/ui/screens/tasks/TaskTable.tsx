@@ -34,6 +34,8 @@ import { useNow } from '../../countdown/useNow';
 import { useDirectories, useRowInfo, useTitles } from './hooks';
 import { type SearchScan, useSearchScan } from './scan';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { useOpenerPulls } from './usePeopleCounts';
+import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { sameTaskItem, TaskBoardCard, TaskItem, type TaskItemData, taskKey, taskRowAttributes } from './TaskItem';
 import '../../../core/i18n/lazy/tasks';
@@ -100,6 +102,7 @@ function GroupedRows({
     useMemo(() => selectGroupKeys(rows, group.by), [rows, group.by]),
     app.store,
   );
+  useOpenerPulls(rows, group.by === PERSON);
   const keyOf = (item: TaskItemData) => keys.get(item.row.task_id)!;
   const groups = arranged(groupRows(items, group.by, keyOf, group.name), group);
   // by person: the tasks no group takes (their opener can never be known) are named, never hidden in a group

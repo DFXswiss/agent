@@ -15,6 +15,8 @@ import { titleList } from '../../../src/core/tasks/list';
 import { pagesKey } from '../../../src/core/tasks/paged-list';
 import {
   attributionOf as responsibleOf,
+  awaitedOpeners,
+  pullOpeners,
   loadPeopleCounts,
   parsePeople,
   peopleTarget,
@@ -173,6 +175,33 @@ describe('a row whose opener can never be known', () => {
     expect(responsibleOf(state(), row(t, 'unread'))).toEqual(PENDING);
     setPage(t.store, key, { status: 'ready', before: null });
     expect(responsibleOf(state(), row(t, 'unread'))).toEqual(UNRESOLVABLE);
+    // ... unless the row names a title event the store does not hold yet: its task.meta may come after the row (or a
+    // dropped live channel lost it) - not read yet, and read on its own (`task=`)
+    const late = row(t, 'late', { title_event_id: 'm9' });
+    expect(responsibleOf(state(), late)).toEqual(PENDING);
+    expect(groupKeys(state(), late, PERSON)).toEqual([UNKNOWN]);
+    expect(awaitedOpeners(state(), [late, row(t, 'unread'), row(t, 'stranger')]).map((found) => found.task_id)).toEqual(
+      ['late'],
+    );
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => ({ events: [], next_before: null }));
+    await pullOpeners(t.context, [late, row(t, 'unread')]);
+    const pulled = t.client.of(`GET /v1/scopes/${t.wg}/events`).map((call) => call.target);
+    expect(pulled).toHaveLength(1);
+    expect(new URLSearchParams(pulled[0]!.split('?')[1]).get('task')).toBe('late');
+    // a failed pull leaves it waiting for the next one
+    t.client.on(`GET /v1/scopes/${t.wg}/events`, () => {
+      throw new HubError('unavailable', 503);
+    });
+    await expect(pullOpeners(t.context, [late])).resolves.toBeUndefined();
+    expect(responsibleOf(state(), late)).toEqual(PENDING);
+    // the event arrives: its author is the person
+    putEvents(t.store, t.wg, [meta(t, 9, 'late', t.me.id)]);
+    expect(responsibleOf(state(), late)).toEqual(person(t.me.id));
+    expect(awaitedOpeners(state(), [late])).toEqual([]);
+    // the pages not read to the start: nothing to read on its own (`titles` goes on)
+    setPage(t.store, key, { status: 'ready', before: 3 });
+    expect(awaitedOpeners(state(), [row(t, 'late2', { title_event_id: 'm10' })])).toEqual([]);
+    setPage(t.store, key, { status: 'ready', before: null });
     // the screen names such rows: they are the rows without a group
     const rows = [row(t, 'stranger'), row(t, 'unread'), row(t, 'device', { assignee_id: P1 })];
     expect(ungrouped(rows, (found) => groupKeys(state(), found, PERSON)).map((found) => found.task_id)).toEqual([

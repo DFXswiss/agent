@@ -4,7 +4,8 @@
 // figures never stay stale (owner rule 2026-12-10). Nothing is read while the dashboard is not grouped by person.
 import { useEffect, useMemo, useState } from 'react';
 import { countsPending, selectCountsSignature } from '../../../core/tasks/counts';
-import { loadPeopleCounts, type PeopleCounts } from '../../../core/tasks/people';
+import { awaitedOpeners, loadPeopleCounts, type PeopleCounts, pullOpeners } from '../../../core/tasks/people';
+import type { TaskRow } from '../../../core/store/slices/tasks';
 import type { StoreState } from '../../../core/store/store';
 import { useLiveReload } from '../../hooks/useLiveReload';
 import { useStore } from '../../hooks/useStore';
@@ -19,6 +20,30 @@ export interface LoadedPeople {
 const NONE: LoadedPeople = { people: null, failed: false };
 
 const selectAttentionChanges = (state: StoreState): number => state.attention.changes;
+
+/**
+ * By person (`enabled`): reads the `task.meta` of the rows whose opener waits for a title event the hub names after
+ * every title page was read (`awaitedOpeners`, `pullOpeners`) - when such a row appears and again after a reconnect of
+ * the live channel, so an opener that can be known is never left "Loading …".
+ */
+export function useOpenerPulls(rows: readonly TaskRow[], enabled: boolean): void {
+  const { app } = useAppEnv();
+  const select = useMemo(
+    () => (state: StoreState) =>
+      enabled
+        ? awaitedOpeners(state, rows)
+            .map((row) => row.task_id)
+            .join(',')
+        : '',
+    [rows, enabled],
+  );
+  const awaited = useStore(select, app.store);
+  const [round, setRound] = useState(0);
+  useLiveReload(app.store, () => setRound((value) => value + 1));
+  useEffect(() => {
+    if (awaited !== '') void pullOpeners(app.tasks, rows);
+  }, [app, rows, awaited, round]);
+}
 
 /**
  * The open tasks per responsible person of `orgs` for the list key `filter` (`picked`: the chosen workgroups, `wgs`:

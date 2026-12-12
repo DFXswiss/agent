@@ -109,6 +109,8 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
 import { arranged, type GroupProps, GroupHeader, UnresolvedOpeners } from './Grouping';
+import { useOpenerPulls } from './usePeopleCounts';
+import { PERSON } from '../../../core/tasks/people';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
@@ -1121,6 +1123,7 @@ export function TableView(props: TableViewProps) {
     useMemo(() => (groupBy === null ? noGroupKeys : selectGroupKeys(filtered, groupBy)), [groupBy, filtered]),
     app.store,
   );
+  useOpenerPulls(filtered, groupBy === PERSON);
   const keyOf = (row: TaskRow) => groupKeys.get(row.task_id)!;
   const groups = group === null ? null : arranged(groupRows(filtered, group.by, keyOf, group.name), group);
   // by person: the tasks no group takes (their opener can never be known) are named above the table
