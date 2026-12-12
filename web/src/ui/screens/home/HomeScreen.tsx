@@ -1,5 +1,7 @@
-// Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`): one overview of all
-// tasks, then the composer, then the link to the user's AI subscriptions.
+// Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
+// (rule E-70, ADR-796): the summary of all tasks, "New task" (the composer behind one control, reachable without
+// scrolling), the first ten entries of the shown situation with "Show all {n}" to its sub-page
+// (`/o/:org/situation?show=…`, `HomeSituationScreen`), then the link to the user's AI subscriptions.
 //
 // - First the overview (`Overview.tsx`, `core/attention/tiles.ts`): one set of tiles over every org and workgroup the
 //   user reads – one per situation of the open tasks (HOT-53: "Waiting for an answer", "With a person", "Waiting for
@@ -30,6 +32,9 @@ import { selectNoTask } from '../../../core/attention/view';
 import { formatNumber } from '../../../core/i18n';
 import { withFiles } from '../../../core/subscriptions/summary';
 import { writableWorkgroups } from '../../../core/tasks/send';
+import { Disclosure } from '../../calm/Disclosure';
+import { FullListPage } from '../../calm/FullListPage';
+import { OVERVIEW_LIMIT } from '../../calm/Overview';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -132,9 +137,61 @@ export function HomeScreen() {
       {t('attention.all-tasks', { wg: wgName(state.defaultWg) })}
     </Link>
   );
+  const compose = (
+    <section className="flex flex-col gap-2" data-testid="attention.compose">
+      <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
+        <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
+        <span aria-hidden="true">/</span>
+        {wg !== undefined && (
+          <>
+            <label htmlFor={selectId} className="sr-only">
+              {t('home.wg.label')}
+            </label>
+            <select
+              id={selectId}
+              className="min-h-11 rounded border border-gray-300 px-2"
+              value={wg}
+              onChange={(event) => setChosen(event.target.value)}
+              data-testid="home.wg"
+            >
+              {writable.map((id) => (
+                <option key={id} value={id}>
+                  {wgName(id)}
+                </option>
+              ))}
+            </select>
+            {!empty && (
+              <button
+                type="button"
+                className="min-h-11 px-2 text-blue-800 underline"
+                aria-expanded={chips}
+                onClick={() => setChips(!chips)}
+                data-testid="home.suggestions"
+              >
+                {t('attention.suggestions')}
+              </button>
+            )}
+            <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
+          </>
+        )}
+      </div>
+      {wg === undefined ? (
+        <p className="text-gray-700" data-testid="home.read-only">
+          {t('home.read-only')}
+        </p>
+      ) : (
+        <Composer org={org} wg={wg} suggestions={empty || chips} />
+      )}
+    </section>
+  );
   return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="home.screen">
+    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="home.screen">
       <Overview org={org} show={show} onShow={choose} by={by} onBy={group} requests={requests} />
+      {/* "New task" right below the summary, reachable without scrolling (ADR-796): one control that opens the
+          composer; open by itself while the organization has no task yet (`?new=1` names it in the address) */}
+      <Disclosure summary={t('attention.new')} defaultOpen={empty} urlKey="new" testId="home.new">
+        {compose}
+      </Disclosure>
       {by === 'person' ? (
         <PeopleView org={org} state={state} userId={userId} directory={directory} now={now} />
       ) : (
@@ -150,6 +207,10 @@ export function HomeScreen() {
           directory={directory}
           now={now}
           scope={scope}
+          // the first ten entries of the shown situation; all of them on its sub-page (C3, C4)
+          limit={OVERVIEW_LIMIT}
+          allTo={`/o/${encodeURIComponent(org)}/situation?show=${show}`}
+          total={split?.here ?? null}
           {...(show === 'done' && { extra: allTasks })}
           {...(show === 'decision' && {
             lead: <SubscriptionRequests rows={owned} now={now} />,
@@ -157,51 +218,6 @@ export function HomeScreen() {
           })}
         />
       )}
-      <section className="flex flex-col gap-2" data-testid="attention.compose">
-        <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="home.context">
-          <span data-testid="home.org">{directory.orgName ?? t('home.org.unnamed')}</span>
-          <span aria-hidden="true">/</span>
-          {wg !== undefined && (
-            <>
-              <label htmlFor={selectId} className="sr-only">
-                {t('home.wg.label')}
-              </label>
-              <select
-                id={selectId}
-                className="min-h-11 rounded border border-gray-300 px-2"
-                value={wg}
-                onChange={(event) => setChosen(event.target.value)}
-                data-testid="home.wg"
-              >
-                {writable.map((id) => (
-                  <option key={id} value={id}>
-                    {wgName(id)}
-                  </option>
-                ))}
-              </select>
-              {!empty && (
-                <button
-                  type="button"
-                  className="min-h-11 px-2 text-blue-800 underline"
-                  aria-expanded={chips}
-                  onClick={() => setChips(!chips)}
-                  data-testid="home.suggestions"
-                >
-                  {t('attention.suggestions')}
-                </button>
-              )}
-              <AnalysisButton org={org} scope="org" workgroups={writable} initial={writable[0]!} name={wgName} />
-            </>
-          )}
-        </div>
-        {wg === undefined ? (
-          <p className="text-gray-700" data-testid="home.read-only">
-            {t('home.read-only')}
-          </p>
-        ) : (
-          <Composer org={org} wg={wg} suggestions={empty || chips} />
-        )}
-      </section>
       <Link
         className="flex min-h-11 items-center self-start text-sm underline"
         to="/subscriptions"
@@ -210,5 +226,59 @@ export function HomeScreen() {
         {t('shell.link.subscriptions')}
       </Link>
     </main>
+  );
+}
+
+/** The orders of the full list of a situation: the hub's (the default) and by title. */
+const SITUATION_SORTS = ['hub', 'title'] as const;
+
+/**
+ * Every task of one situation of the start page (the sub-page `/o/:org/situation?show=…`, ADR-796 C4): the list the
+ * start page shows the first ten entries of, in the sub-page shell with the way back, a search over the titles of the
+ * loaded entries (sealed, so the browser searches them) and the order – the hub's or by title. The list keeps its
+ * window and loads the hub's next page on request.
+ */
+export function HomeSituationScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t } = useI18n();
+  const { state, userId } = useOrgView(org);
+  const directory = useDirectory(org, state !== null);
+  const now = useNow(true, 30_000);
+  const [search] = useSearchParams();
+  const show = shownTile(search.get('show'));
+  const sorts = useMemo(() => SITUATION_SORTS.map((id) => ({ id, label: t(`attention.sort.${id}`) })), [t]);
+  const loading = (
+    <p className="p-4" data-testid="home.loading">
+      {t('home.loading')}
+    </p>
+  );
+  if (state === null) return loading;
+  if (userId === null) return loading;
+  const list = tileList(show, userId, now);
+  return (
+    <FullListPage
+      title={t(`attention.overview.list.${show}`)}
+      back={{ to: `/o/${encodeURIComponent(org)}?show=${show}`, label: t('home.nav') }}
+      search
+      searchLabel={t('attention.search')}
+      sorts={sorts}
+      testId="home.situation"
+      body={(view) => (
+        <AttentionGroup
+          key={show}
+          org={org}
+          category={list.category}
+          filter={list.filter}
+          title={t('attention.list.all')}
+          empty={t(`attention.overview.empty.${show}`)}
+          state={state}
+          userId={userId}
+          directory={directory}
+          now={now}
+          query={view.query}
+          byTitle={view.sort === 'title'}
+        />
+      )}
+    />
   );
 }

@@ -1,0 +1,176 @@
+// The landing page of the tasks (route `/o/:org/tasks`, right `org:member`; 06-web.md section 5.1a), a calm page
+// (rule E-70, ADR-796): what a person sees who opens "Tasks" – the summary, then the ten newest tasks, and the way to
+// the full list. Nothing here is a second view of the tasks: the rows are the first rows of the full list
+// (`/o/:org/tasks/all`, `OverviewScreen.tsx`), which holds the table, the board, the saved views, every filter and the
+// capture form.
+//
+// - The summary (C14): at most six figures, each the hub's (`useTaskCounts`, rule E-58) over every organization of the
+//   user – all tasks, the three ticket statuses and the urgent ones. A figure leads to the full list with that filter
+//   set (`?status=`, `?urgency=`).
+// - One quiet control, the situation (`?situation=mine|blocked|working|done`, as before): chosen, the list shows the
+//   first ten tasks of that situation of the route's organization (the hub's attention list).
+// - The list (C3): the ten tasks with the newest activity across the readable workgroups, one row each (title once,
+//   workgroup, the hub's status mark, owner, relative time), then "Show all {n}" with the hub's number.
+// - "Capture task" leads to the capture form of the full list (`?capture=1`).
+// An address that names a saved view or the grouping by responsible person (`?view=`, `?group=person`) names the
+// full list: it opens there, so links and bookmarks from before keep working (C6).
+import { useMemo } from 'react';
+import { Link, Navigate, useParams, useSearchParams } from 'react-router-dom';
+import { isSituation, SITUATIONS, situationList } from '../../../core/attention/situation';
+import { countsScope } from '../../../core/tasks/counts';
+import { formatNumber } from '../../../core/i18n';
+import { readableWorkgroups } from '../../../core/tasks/overview';
+import { writableWorkgroups } from '../../../core/tasks/send';
+import { STATUSES } from '../../../core/tasks/tickets';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
+import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { useQueryParam } from '../../calm/useQuery';
+import { useNow } from '../../countdown/useNow';
+import { useI18n } from '../../i18n';
+import { AttentionGroup } from '../home/AttentionGroup';
+import { useDirectory, useOrgView } from './hooks';
+import { useTaskCounts } from './TaskCounters';
+import { TaskTable } from './TaskTable';
+import { useUserOrgs } from './tickets';
+import '../../../core/i18n/lazy/tasks';
+import '../../../core/i18n/lazy/tickets';
+
+const SITUATION = 'situation';
+/** What the address of the full list carries: a saved view and the grouping by responsible person. */
+const FULL_LIST_KEYS = ['view', 'group'] as const;
+const FIGURE_LINK =
+  '-my-1 inline-flex min-h-11 min-w-11 items-center underline decoration-gray-400 underline-offset-4 ' +
+  'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+
+export function TasksLandingScreen() {
+  const { org } = useParams() as { readonly org: string };
+  const { t, locale } = useI18n();
+  const { state, userId } = useOrgView(org);
+  const { all, logs } = useUserOrgs(org);
+  const directory = useDirectory(org, state !== null);
+  const now = useNow(true, 30_000);
+  const [params] = useSearchParams();
+  const [asked, setSituation] = useQueryParam(SITUATION);
+  const situation = isSituation(asked) ? asked : null;
+  // every readable workgroup of every organization with a verified log, as the full list lists them
+  const verified = all.filter((id) => logs.has(id));
+  const places =
+    userId === null
+      ? []
+      : verified.flatMap((id) => readableWorkgroups(logs.get(id)!, userId).map((wg) => ({ org: id, wg })));
+  const wgs = places.map((item) => item.wg);
+  // the hub counts what the database holds over every organization of the user (`countsScope`, as the full list)
+  const scope = countsScope(all, [], places, []);
+  const { counts } = useTaskCounts(all, null, scope.picked, wgs, scope.excluded);
+  const filters = useMemo(
+    (): FilterDef[] => [
+      {
+        key: SITUATION,
+        label: t('tasks.filter.situation'),
+        options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
+      },
+    ],
+    [t],
+  );
+  const loading = (
+    <p className="p-4" data-testid="tasks.loading">
+      {t('tasks.loading')}
+    </p>
+  );
+  // until the route's log is verified and the user is known (two checks, KOR-32: each condition on its own)
+  if (state === null) return loading;
+  if (userId === null) return loading;
+  const base = `/o/${encodeURIComponent(org)}/tasks`;
+  if (FULL_LIST_KEYS.some((key) => params.has(key)))
+    return <Navigate replace to={`${base}/all?${params.toString()}`} />;
+  const figure = (id: string, label: string, value: number | undefined, query: string): Figure => ({
+    id,
+    label,
+    value: (
+      <Link className={FIGURE_LINK} to={`${base}/all${query}`} data-testid={`tasks.summary.link.${id}`}>
+        {value === undefined ? '–' : formatNumber(value, locale)}
+      </Link>
+    ),
+  });
+  const figures: Figure[] = [
+    figure('total', t('tasks.filter.situation.all'), counts?.total, ''),
+    ...STATUSES.map((status) =>
+      figure(status, t(`tickets.status.${status}`), counts?.byStatus[status], `?status=${status}`),
+    ),
+    figure('urgent', t('tickets.urgency.urgent'), counts?.byUrgency.urgent, '?urgency=urgent'),
+  ];
+  const list = situation === null ? null : situationList(situation, userId, now);
+  return (
+    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="tasks.landing">
+      <div className="flex flex-col justify-between gap-x-4 gap-y-2 md:flex-row md:items-start">
+        <div className="flex min-w-0 flex-col gap-1">
+          <h1 className="text-xl font-semibold" data-testid="tasks.landing.title">
+            {t('tasks.overview.title')}
+          </h1>
+          <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
+        </div>
+        {writableWorkgroups(state, userId).length > 0 && (
+          <Link
+            className="flex min-h-11 shrink-0 items-center self-start rounded border border-blue-700 px-4 text-blue-800 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+            to={`${base}/all?capture=1`}
+            data-testid="tasks.landing.capture"
+          >
+            {t('tickets.capture.open')}
+          </Link>
+        )}
+      </div>
+      <Overview
+        figures={figures}
+        testId="tasks.summary"
+        {...(list === null && { total: counts?.total ?? 0, allTo: `${base}/all` })}
+      >
+        <FilterBar
+          filters={filters}
+          values={{ [SITUATION]: situation ?? '' }}
+          onChange={(_key, value) => setSituation(value)}
+          onReset={() => setSituation(null)}
+          testId="tasks.bar"
+        />
+        {list === null ? (
+          <TaskTable
+            org={org}
+            orgs={verified}
+            listId="tasks.overview"
+            wgs={wgs}
+            state={null}
+            showWorkgroup
+            limit={OVERVIEW_LIMIT}
+            empty={
+              <div className="flex flex-col items-start gap-2 text-gray-700">
+                <p>{t('tasks.overview.empty')}</p>
+                <p>{t('tasks.overview.how')}</p>
+                <Link
+                  className="flex min-h-11 items-center rounded bg-blue-700 px-4 text-white"
+                  to={`/o/${encodeURIComponent(org)}`}
+                  data-testid="tasks.overview.create"
+                >
+                  {t('tasks.overview.create')}
+                </Link>
+              </div>
+            }
+          />
+        ) : (
+          <AttentionGroup
+            key={situation}
+            org={org}
+            category={list.category}
+            filter={list.filter}
+            title={t(`attention.counter.${situation}`)}
+            empty={t(`tasks.situation.empty.${situation}`)}
+            state={state}
+            userId={userId}
+            directory={directory}
+            now={now}
+            limit={OVERVIEW_LIMIT}
+            allTo={`${base}/all?situation=${situation}`}
+          />
+        )}
+      </Overview>
+    </main>
+  );
+}

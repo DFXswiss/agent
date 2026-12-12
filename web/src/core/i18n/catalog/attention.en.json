@@ -144,5 +144,16 @@
   "reason.unstarted": "No agent started",
   "agent": "Main agent: {state}",
   "state.merge": "Waiting for the merge",
-  "state.assigned.name": "Waiting for {name}"
+  "state.assigned.name": "Waiting for {name}",
+  "overview.more": "More situations",
+  "overview.elsewhere": "In other organizations",
+  "new": "New task",
+  "item.next": "Next step",
+  "item.since": "Since {time}",
+  "show-all": "Show all",
+  "search": "Search title",
+  "search.none": "No loaded task matches the search.",
+  "sort.hub": "Order of the situation",
+  "sort.title": "Title",
+  "list.all": "All tasks of this situation"
 }

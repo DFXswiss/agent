@@ -75,14 +75,26 @@ const VIEWS: Readonly<Record<string, string>> = {
 /** View components rendered by several modules, with why that is one place. */
 const SHARED: Readonly<Record<string, { readonly modules: readonly string[]; readonly reason: string }>> = {
   TaskTable: {
-    modules: ['src/ui/screens/tasks/OverviewScreen.tsx', 'src/ui/screens/tasks/TaskListScreen.tsx'],
-    reason: 'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`)',
+    modules: [
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TaskListScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
+    reason:
+      'the page "All tasks" and its scope of one workgroup – one navigation entry (`tasks`, `also`); each as a ' +
+      'landing page with the first ten rows and the sub-page of the full list (ADR-796: the overview is the ' +
+      'beginning of the list, not a second form of it)',
   },
   AttentionGroup: {
-    modules: ['src/ui/screens/home/HomeScreen.tsx', 'src/ui/screens/tasks/OverviewScreen.tsx'],
+    modules: [
+      'src/ui/screens/home/HomeScreen.tsx',
+      'src/ui/screens/tasks/OverviewScreen.tsx',
+      'src/ui/screens/tasks/TasksLandingScreen.tsx',
+    ],
     reason:
       'Home lists open tasks by situation (HOT-53); "All tasks" offers the situation filter and, in board mode, the ' +
-      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once",
+      "hub's attention.overview columns (ADR-108, E-58) – each classification shown once; a landing page shows the " +
+      'first ten entries of the list its sub-page shows in full (ADR-796)',
   },
   AuditView: {
     modules: ['src/ui/screens/audit/AuditScreen.tsx', 'src/ui/task-tabs/audit/AuditTab.tsx'],
@@ -323,6 +335,22 @@ const SUB_PAGES: Readonly<
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
+  },
+  // the task pages (calm pages WP-1): each full list in the shared shell around a body of its own
+  '/o/:org/situation': {
+    landing: '/o/:org',
+    // every task of one situation of the start page: the attention list with its window, searched and ordered
+    module: 'src/ui/screens/home/HomeScreen.tsx',
+  },
+  '/o/:org/tasks/all': {
+    landing: '/o/:org/tasks',
+    // every task of the readable workgroups: list, table and board, the saved views and every filter (ADR-108)
+    module: 'src/ui/screens/tasks/OverviewScreen.tsx',
+  },
+  '/o/:org/w/:wg/all': {
+    landing: '/o/:org/w/:wg',
+    // every task of one workgroup with its filters
+    module: 'src/ui/screens/tasks/TaskListScreen.tsx',
   },
 };
 

@@ -1,65 +1,120 @@
-// Task list of a workgroup (06-web.md section 5.1, route `/o/:org/w/:wg`, right `wg:read`): newest activity first
-// with the decrypted title, state, owner and last activity, and the ticket fields of ADR-107 (status, urgency, person,
-// topic); a state filter and the ticket filters (`TicketFilters.tsx`); a windowed list with "Load more"; the composer at
-// the top for users with `wg:write`, with "Capture task" beside it (a task without an agent, E-41), who also get
-// "Optimize processes" (an analysis of this workgroup, ADR-097 section 6); a
-// link to the workgroup settings (WEB-09). The list is the shared task table (`TaskTable.tsx`, also used by the task
-// overview of the organization). A workgroup the user cannot read is "not
-// found" (existence is not revealed, 03-api.md section 1).
-import { useState } from 'react';
+// The tasks of a workgroup (06-web.md section 5.1, right `wg:read`), calm pages (rule E-70, ADR-796):
+//
+// - `/o/:org/w/:wg`, the landing page (`TaskListScreen`): the heading says these are the tasks of the workgroup; the
+//   links to its settings (WEB-09), its pull requests and its whiteboard; the summary of the hub's counters (all tasks
+//   and per status); "New task" as one control that opens the composer and "Capture task" (a task without an agent,
+//   E-41) for users with `wg:write`, who also get "Optimize processes" (an analysis of this workgroup, ADR-097 section
+//   6) under its labelled disclosure; then the ten tasks with the newest activity and "Show all {n}".
+// - `/o/:org/w/:wg/all`, the sub-page (`TaskListAllScreen`): every task in the sub-page shell – the title search, the
+//   state and ticket-status filters, the other filters behind "More filters" with their number, the active ones as
+//   chips, "Reset" – and the windowed list with "Load more".
+//
+// Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization). A workgroup
+// the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
+import { type ReactNode, useMemo, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
 import { WG } from '../../../core/log/state';
-import { useI18n } from '../../i18n';
-import { Composer } from '../../composer/Composer';
-import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { TASK_STATES } from '../../../core/tasks/countdown';
 import { writableWorkgroups } from '../../../core/tasks/send';
-import { useDirectory, useOrgView } from './hooks';
-import { StateFilter, TaskTable } from './TaskTable';
-import { CaptureForm } from './CaptureForm';
-import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, ticketFiltered } from './TicketFilters';
+import { STATUSES } from '../../../core/tasks/tickets';
+import { AnalysisButton } from '../../analysis/AnalysisButton';
+import { Disclosure } from '../../calm/Disclosure';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
+import { FullListPage } from '../../calm/FullListPage';
+import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
+import { Composer } from '../../composer/Composer';
+import { useI18n } from '../../i18n';
 import { Unlocking } from '../../unlock/Unlocking';
+import { CaptureForm } from './CaptureForm';
+import { ActiveChips, type Chip } from './FilterChips';
+import { useDirectory, useOrgView } from './hooks';
+import { type PickedWorkgroup, useTaskCounts } from './TaskCounters';
+import { TaskTable } from './TaskTable';
+import { hubKey, NO_FILTERS, type TicketFilterValues, TicketFilters, useTicketChips } from './TicketFilters';
+import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/tasks';
+import '../../../core/i18n/lazy/tickets';
 
 export interface TaskListProps {
   readonly org: string;
   readonly wg: string;
 }
 
-/** The rows of a workgroup's list with the state and ticket filters and paging. */
+/** The keys of the filters the bar shows: the search (`q`), the state and the ticket status. */
+const STATE = 'state';
+const STATUS = 'status';
+/** The ticket filters "More filters" holds: every one but the status, which the bar shows. */
+const BAR_FILTERS: ReadonlySet<'status'> = new Set(['status'] as const);
+
+/**
+ * Every task of a workgroup with its filters and paging (the body of the sub-page): three visible controls – the
+ * title search, the state and the ticket status –, the other ticket filters behind "More filters" with the number of
+ * active ones, each active one a chip, and "Reset" (ADR-796 C5). The filters live in the screen's state as before
+ * (a search text in the address would reach the hub on a reload; open decision D-796-4).
+ */
 export function TaskList({ org, wg }: TaskListProps) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const [search, setSearch] = useState('');
   const [filter, setFilter] = useState<string | null>(null);
   const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
-  const filtered = filter !== null || ticketFiltered(tickets);
+  const filters = useMemo(
+    (): FilterDef[] => [
+      {
+        key: STATE,
+        label: t('tasks.filter.label'),
+        options: TASK_STATES.map((name) => ({ value: name, label: t(`tasks.state.${name}`) })),
+      },
+      {
+        key: STATUS,
+        label: t('tickets.field.status'),
+        options: STATUSES.map((value) => ({ value, label: t(`tickets.status.${value}`) })),
+      },
+    ],
+    [t],
+  );
+  const reset = () => {
+    setSearch('');
+    setFilter(null);
+    setTickets(NO_FILTERS);
+  };
+  // the filters behind "More filters" that are set, each with the control that clears it
+  const hidden: Chip[] = useTicketChips(org, tickets, setTickets, BAR_FILTERS);
+  const filtered = search.trim() !== '' || filter !== null || tickets.status !== '' || hidden.length > 0;
+  const barActive = search !== '' || filter !== null || tickets.status !== '';
   return (
-    <div className="flex flex-col gap-2">
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-        <StateFilter value={filter} onChange={setFilter} />
-        <TicketFilters org={org} values={tickets} onChange={setTickets} />
-      </div>
+    <div className="flex min-w-0 flex-col gap-3">
+      <FilterBar
+        search={{ label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') }}
+        filters={filters}
+        values={{ q: search, [STATE]: filter ?? '', [STATUS]: tickets.status }}
+        onChange={(key, value) => {
+          if (key === STATE) setFilter(value === '' ? null : value);
+          else if (key === STATUS) setTickets({ ...tickets, status: value });
+          else setSearch(value);
+        }}
+        onReset={reset}
+        testId="tasks.bar"
+      />
+      <Disclosure
+        summary={t('tasks.filters.more')}
+        {...(hidden.length > 0 && { hint: t('tasks.filters.active', { count: formatNumber(hidden.length, locale) }) })}
+        testId="tasks.filters.more"
+      >
+        <TicketFilters org={org} values={tickets} onChange={setTickets} hidden={BAR_FILTERS} />
+      </Disclosure>
+      <ActiveChips chips={hidden} {...(!barActive && hidden.length > 0 && { onReset: reset })} />
       <TaskTable
         org={org}
         wgs={[wg]}
         state={hubKey(filter, tickets)}
+        search={search}
         githubOrg={tickets.githubOrg}
         githubRepo={tickets.githubRepo}
         empty={
           filtered ? (
-            <div className="flex flex-wrap items-center gap-2 text-gray-700">
-              <p>{t('tasks.overview.no-match')}</p>
-              <button
-                type="button"
-                className="min-h-11 underline"
-                onClick={() => {
-                  setFilter(null);
-                  setTickets(NO_FILTERS);
-                }}
-                data-testid="tasks.filter.reset"
-              >
-                {t('tasks.filter.reset')}
-              </button>
-            </div>
+            <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
           ) : (
             <p className="text-gray-600">{t('tasks.empty')}</p>
           )
@@ -69,36 +124,70 @@ export function TaskList({ org, wg }: TaskListProps) {
   );
 }
 
-export function TaskListScreen() {
-  const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
+/** What both pages of a workgroup need: its name and the user's rights, or what to show instead. */
+function useWorkgroup(org: string, wg: string) {
   const { t } = useI18n();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
   if (state === null) {
-    return (
-      <p className="p-4" data-testid="tasks.loading">
-        {t('tasks.loading')}
-      </p>
-    );
+    return {
+      instead: (
+        <p className="p-4" data-testid="tasks.loading">
+          {t('tasks.loading')}
+        </p>
+      ),
+    };
   }
   if (userId === null || !state.canRead(userId, WG, wg)) {
-    return (
-      <p className="p-4" data-testid="tasks.not-found">
-        {t('tasks.not-found')}
-      </p>
-    );
+    return {
+      instead: (
+        <p className="p-4" data-testid="tasks.not-found">
+          {t('tasks.not-found')}
+        </p>
+      ),
+    };
   }
   const wgName = (id: string) => directory.workgroups.get(id) ?? t('tasks.wg.unnamed');
-  const name = wgName(wg);
-  const writer = state.canWriteWg(userId, wg);
-  return (
-    <main className="mx-auto flex w-full max-w-3xl flex-col gap-4 p-4" data-testid="tasks.screen">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h1 className="text-xl font-semibold" data-testid="tasks.title">
-          {name}
-        </h1>
-        <div className="flex flex-wrap items-center gap-2">
-          {writer && (
+  return { instead: null, state, userId, wgName, name: wgName(wg), writer: state.canWriteWg(userId, wg) };
+}
+
+const LINK = 'flex min-h-11 items-center text-sm text-blue-800 underline';
+
+export function TaskListScreen() {
+  const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
+  const { t, locale } = useI18n();
+  const found = useWorkgroup(org, wg);
+  // the hub's counters of this workgroup (rule E-58): all its tasks and per ticket status
+  const picked = useMemo((): PickedWorkgroup[] => [{ org, wg }], [org, wg]);
+  const orgs = useMemo(() => [org], [org]);
+  const wgs = useMemo(() => [wg], [wg]);
+  const { counts } = useTaskCounts(found.instead === null ? orgs : NO_ORGS, null, picked, wgs);
+  if (found.instead !== null) return found.instead;
+  const { state, userId, wgName, name, writer } = found;
+  const base = `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`;
+  const figure = (id: string, label: string, value: number | undefined): Figure => ({
+    id,
+    label,
+    value: value === undefined ? '–' : formatNumber(value, locale),
+  });
+  const figures: Figure[] = [
+    figure('total', t('tasks.filter.situation.all'), counts?.total),
+    ...STATUSES.map((status) => figure(status, t(`tickets.status.${status}`), counts?.byStatus[status])),
+  ];
+  let create: ReactNode = null;
+  if (writer) {
+    create = (
+      <>
+        {/* one control that opens the composer and "Capture task" (`?new=1` names it in the address) */}
+        <Disclosure summary={t('tasks.new')} urlKey="new" testId="tasks.new">
+          <div className="flex min-w-0 flex-col gap-3">
+            <Composer org={org} wg={wg} />
+            <CaptureForm org={org} wgs={[wg]} name={wgName} />
+          </div>
+        </Disclosure>
+        <Disclosure summary={t('tasks.analysis')} testId="tasks.analysis">
+          <div className="flex min-w-0 flex-col items-start gap-2">
+            <p className="text-sm text-gray-700">{t('analysis.intro')}</p>
             <AnalysisButton
               org={org}
               scope="wg"
@@ -106,20 +195,66 @@ export function TaskListScreen() {
               initial={wg}
               name={wgName}
             />
-          )}
-          <Link
-            className="flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={`/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}/settings`}
-            data-testid="tasks.settings"
-          >
+          </div>
+        </Disclosure>
+      </>
+    );
+  }
+  return (
+    <main className="mx-auto flex w-full min-w-0 max-w-3xl flex-col gap-3 p-4" data-testid="tasks.screen">
+      <div className="flex flex-wrap items-center justify-between gap-x-4">
+        <h1 className="text-xl font-semibold" data-testid="tasks.title">
+          {t('tasks.wg.title', { name })}
+        </h1>
+        <nav className="flex flex-wrap items-center gap-x-4" aria-label={t('tasks.wg.links')}>
+          <Link className={LINK} to={`${base}/pulls`} data-testid="tasks.pulls">
+            {t('tasks.wg.pulls')}
+          </Link>
+          <Link className={LINK} to={`${base}/whiteboard`} data-testid="tasks.whiteboard">
+            {t('tasks.wg.whiteboard')}
+          </Link>
+          <Link className={LINK} to={`${base}/settings`} data-testid="tasks.settings">
             {t('wg-settings.link')}
           </Link>
-        </div>
+        </nav>
       </div>
       <Unlocking org={org} wg={wg} />
-      {writer && <Composer org={org} wg={wg} />}
-      {writer && <CaptureForm org={org} wgs={[wg]} name={wgName} />}
-      <TaskList org={org} wg={wg} />
+      <Overview figures={figures} total={counts?.total ?? 0} allTo={`${base}/all`} testId="tasks.summary">
+        {create}
+        <TaskTable
+          org={org}
+          wgs={[wg]}
+          state={null}
+          limit={OVERVIEW_LIMIT}
+          empty={<p className="text-gray-600">{t('tasks.empty')}</p>}
+        />
+      </Overview>
     </main>
+  );
+}
+
+const NO_ORGS: readonly string[] = [];
+
+/** The sub-page `/o/:org/w/:wg/all`: every task of the workgroup in the sub-page shell. */
+export function TaskListAllScreen() {
+  const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
+  const { t } = useI18n();
+  const found = useWorkgroup(org, wg);
+  if (found.instead !== null) return found.instead;
+  return (
+    <FullListPage
+      title={t('tasks.wg.all', { name: found.name })}
+      back={{
+        to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`,
+        label: t('tasks.wg.title', { name: found.name }),
+      }}
+      testId="tasks.all"
+      body={() => (
+        <>
+          <Unlocking org={org} wg={wg} />
+          <TaskList org={org} wg={wg} />
+        </>
+      )}
+    />
   );
 }

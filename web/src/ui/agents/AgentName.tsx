@@ -53,8 +53,22 @@ export interface AgentNameIds {
   readonly handle: string;
 }
 
-/** `<name> #<number>` of the task's main agent (no handle from a hub that sends no number). */
-export function AgentName({ row, ids, className }: { row: TaskRow; ids: AgentNameIds; className?: string }) {
+/**
+ * `<name> #<number>` of the task's main agent (no handle from a hub that sends no number). `titled`: the label stands
+ * beside the task's title (a row of a task list), so the automatic name – which is that title again – is left out and
+ * only a name a person gave is shown; the handle always is (no row shows its title twice, rule E-70).
+ */
+export function AgentName({
+  row,
+  ids,
+  className,
+  titled = false,
+}: {
+  row: TaskRow;
+  ids: AgentNameIds;
+  className?: string;
+  titled?: boolean;
+}) {
   const label = useAgentLabel(row);
   const text = useLabelText();
   const number = taskNumber(row);
@@ -65,7 +79,7 @@ export function AgentName({ row, ids, className }: { row: TaskRow; ids: AgentNam
         data-testid={ids.name}
         data-status={label.status}
       >
-        {text(label)}
+        {titled && label.status === 'automatic' ? null : text(label)}
       </span>
       {number !== null && (
         <span className="text-gray-600 tabular-nums" data-testid={ids.handle}>

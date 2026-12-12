@@ -19,7 +19,6 @@
 // give way to it.
 import { useEffect, useId, useMemo, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { meOrgs } from '../../../core/account/session';
 import { isSituation, type Situation, SITUATIONS, situationList } from '../../../core/attention/situation';
 import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
@@ -46,6 +45,11 @@ import {
   VIEW_MODES,
   type ViewMode,
 } from '../../../core/tasks/views';
+import { formatNumber } from '../../../core/i18n';
+import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
+import { Disclosure } from '../../calm/Disclosure';
+import { FilterBar, type FilterDef } from '../../calm/FilterBar';
+import { FullListPage } from '../../calm/FullListPage';
 import { useNow } from '../../countdown/useNow';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -53,6 +57,7 @@ import { ToggleGroup } from '../../responsive/ToggleGroup';
 import { useAppEnv } from '../../shell/context';
 import { AttentionGroup } from '../home/AttentionGroup';
 import { CaptureForm } from './CaptureForm';
+import { ActiveChips, type Chip } from './FilterChips';
 import { useDirectories, useDirectory, useOrgView } from './hooks';
 import { TaskCounters, useTaskCounts } from './TaskCounters';
 import { StateFilter, TaskTable } from './TaskTable';
@@ -63,8 +68,9 @@ import {
   type TicketFilterValues,
   TicketFilters,
   ticketFiltered,
+  useTicketChips,
 } from './TicketFilters';
-import { selectLogs, useTopicsOf } from './tickets';
+import { useTopicsOf, useUserOrgs } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, PeopleStatus, useGroupName } from './Grouping';
 import { usePeopleCounts } from './usePeopleCounts';
@@ -86,136 +92,55 @@ interface Place {
   readonly wg: string;
 }
 
-/** The existing hub situation view selector. */
-function SituationFilter({
-  value,
-  onChange,
-}: {
-  readonly value: Situation | null;
-  readonly onChange: (value: Situation | null) => void;
-}) {
-  const { t } = useI18n();
-  const id = useId();
-  return (
-    <div className={FIELD}>
-      <label htmlFor={id} className="text-sm">
-        {t('tasks.filter.situation')}
-      </label>
-      <select
-        id={id}
-        className={SELECT}
-        value={value ?? ''}
-        onChange={(event) => onChange(isSituation(event.target.value) ? event.target.value : null)}
-        data-testid="tasks.filter.situation"
-      >
-        <option value="">{t('tasks.filter.situation.all')}</option>
-        {SITUATIONS.map((name) => (
-          <option key={name} value={name}>
-            {t(`attention.counter.${name}`)}
-          </option>
-        ))}
-      </select>
-    </div>
-  );
+/** The keys of the filters the bar shows beside the search: the situation and "My tasks". */
+const SITUATION = 'situation';
+const MINE = 'mine';
+const YES = '1';
+/** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
+const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
+
+/** The value of a browser filter of the table in words (the chip of an active filter, `FilterChips.tsx`). */
+function columnFilterText(t: (key: string, params?: Record<string, string | number>) => string, filter: ColumnFilter) {
+  switch (filter.kind) {
+    case 'text':
+      return t('ticketing.filters.text', { text: stripped(filter.text) });
+    case 'options':
+      return t('ticketing.table.chosen', { count: filter.values.length });
+    case 'range': {
+      // an open side of a range is named by the catalog (no text of the screen's own)
+      const side = (text: string) => stripped(text) || t('ticketing.filters.open');
+      return t('ticketing.filters.range', { min: side(filter.min), max: side(filter.max) });
+    }
+    default:
+      return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
+  }
 }
 
-/**
- * The browser filters of the table the list applies as well (list mode), each named, with a button to clear it; with
- * `onClearNotUnique` also "Only not unique" (on in the list, or in the table while no unique column shows its box).
- */
-function ActiveFilters({
-  filters,
-  name,
-  onClear,
-  onClearNotUnique,
-}: {
-  readonly filters: readonly ColumnFilter[];
-  readonly name: (column: string) => string;
-  readonly onClear: (filter: ColumnFilter) => void;
-  readonly onClearNotUnique: (() => void) | null;
-}) {
-  const { t } = useI18n();
-  if (filters.length === 0 && onClearNotUnique === null) return null;
-  const notUniqueName = t('ticketing.table.duplicates');
-  const value = (filter: ColumnFilter): string => {
-    switch (filter.kind) {
-      case 'text':
-        return t('ticketing.filters.text', { text: stripped(filter.text) });
-      case 'options':
-        return t('ticketing.table.chosen', { count: filter.values.length });
-      case 'range': {
-        // an open side of a range is named by the catalog (no text of the screen's own)
-        const side = (text: string) => stripped(text) || t('ticketing.filters.open');
-        return t('ticketing.filters.range', { min: side(filter.min), max: side(filter.max) });
-      }
-      default:
-        return t(filter.value === 'empty' ? 'ticketing.value.empty' : `ticketing.bool.${filter.value}`);
-    }
+/** What the address asks the full list to open with (read once when the page opens): a counter of the landing page
+ *  that was clicked (`?status=`, `?urgency=`), and "Capture task" of the landing page (`?capture=1`). */
+function openWith(params: URLSearchParams): { readonly tickets: TicketFilterValues; readonly capture: boolean } {
+  const status = params.get('status') ?? '';
+  const urgency = params.get('urgency') ?? '';
+  return {
+    tickets: {
+      ...NO_FILTERS,
+      status: (STATUSES as readonly string[]).includes(status) ? status : '',
+      urgency: (URGENCIES as readonly string[]).includes(urgency) ? urgency : '',
+    },
+    capture: params.get('capture') === YES,
   };
-  return (
-    <div className="flex flex-wrap items-center gap-2 text-sm" data-testid="tasks.active-filters">
-      <span className="text-gray-700">{t('ticketing.filters.active')}</span>
-      {/* at most one filter per column of the table: the built-ins and the fields of one topic (at most 50) */}
-      <ul className="flex flex-wrap gap-2">
-        {filters.map((filter) => (
-          <li
-            key={filter.column}
-            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
-            data-testid="tasks.active-filters.item"
-            data-column={filter.column}
-          >
-            <span>
-              {name(filter.column)}: {value(filter)}
-            </span>
-            <button
-              type="button"
-              className="min-h-11 min-w-11 underline"
-              aria-label={t('ticketing.filters.clear-named', { name: name(filter.column) })}
-              onClick={() => onClear(filter)}
-              data-testid="tasks.active-filters.clear"
-            >
-              {t('ticketing.filters.clear')}
-            </button>
-          </li>
-        ))}
-        {onClearNotUnique !== null && (
-          <li
-            className="flex items-center gap-1 rounded border border-gray-300 pl-2"
-            data-testid="tasks.active-filters.item"
-            data-column="notUnique"
-          >
-            <span>{notUniqueName}</span>
-            <button
-              type="button"
-              className="min-h-11 min-w-11 underline"
-              aria-label={t('ticketing.filters.clear-named', { name: notUniqueName })}
-              onClick={onClearNotUnique}
-              data-testid="tasks.active-filters.clear"
-            >
-              {t('ticketing.filters.clear')}
-            </button>
-          </li>
-        )}
-      </ul>
-    </div>
-  );
 }
 
 export function OverviewScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const orgId = useId();
   const wgId = useId();
-  const searchId = useId();
   const orderId = useId();
   const captureId = useId();
   const { state, userId } = useOrgView(org);
-  const profile = useStore((store) => store.me.profile, app.store);
-  const allKey = [org, ...meOrgs(profile).flatMap((item) => (item.org_id === org ? [] : [item.org_id]))].join(',');
-  const all = useMemo(() => allKey.split(','), [allKey]);
-  const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
-  const logs = useStore(selectAll, app.store);
+  const { all, logs } = useUserOrgs(org);
   const directories = useDirectories(all);
   const [chosenOrgs, setChosenOrgs] = useState<readonly string[]>([]);
   const directory = useDirectory(org, state !== null);
@@ -232,7 +157,9 @@ export function OverviewScreen() {
   const [personAsked] = useState(() => params.get('group') === PERSON);
   const [open, setOpen] = useState(personAsked);
   const [search, setSearch] = useState('');
-  const [tickets, setTickets] = useState<TicketFilterValues>(NO_FILTERS);
+  // what the landing page asked for (a clicked counter, "Capture task"), read once when the page opens
+  const [first] = useState(() => openWith(params));
+  const [tickets, setTickets] = useState<TicketFilterValues>(first.tickets);
   const [order, setOrder] = useState<Order>('activity');
   const [mode, setMode] = useState<ViewMode>('list');
   const [labels, setLabels] = useState<readonly string[]>([]);
@@ -268,7 +195,7 @@ export function OverviewScreen() {
   // the name of any field of the user's organizations (field IDs are unique): a filter named above the list may be of a
   // field outside the topic filter, or set without one (a view's field filter)
   const fieldNames = useFieldNamesOf(all);
-  const [captureOpen, setCaptureOpen] = useState(false);
+  const [captureOpen, setCaptureOpen] = useState(first.capture);
   const [captureOpenCount, setCaptureOpenCount] = useState(0);
   // the organizations with a verified log (the others appear once verified); the chosen ones (one or, from a view,
   // several) when there are some
@@ -406,6 +333,20 @@ export function OverviewScreen() {
     else changed.set('situation', next);
     setParams(changed, { replace: true });
   };
+  // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
+  const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
+  const filterDefs = useMemo(
+    (): FilterDef[] => [
+      {
+        key: SITUATION,
+        label: t('tasks.filter.situation'),
+        options: SITUATIONS.map((name) => ({ value: name, label: t(`attention.counter.${name}`) })),
+      },
+      // "My tasks": one of the three visible controls (the tasks the reader owns, filtered over the loaded rows)
+      { key: MINE, label: t('tasks.filter.mine.label'), options: [{ value: YES, label: t('tasks.filter.mine') }] },
+    ],
+    [t],
+  );
   const loading = (
     <p className="p-4" data-testid="tasks.loading">
       {t('tasks.loading')}
@@ -508,14 +449,19 @@ export function OverviewScreen() {
   });
   const writable = writableWorkgroups(state, userId);
   const home = `/o/${encodeURIComponent(org)}`;
-  const heading = (
-    <div className="flex min-w-0 flex-col gap-1">
-      <h1 className="text-xl font-semibold" data-testid="tasks.overview.title">
-        {t('tasks.overview.title')}
-      </h1>
-      <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>
-    </div>
-  );
+  // the sub-page shell (ADR-796 C4): the way back to the landing page of the tasks and the heading
+  const shell = {
+    title: t('tasks.filter.situation.all'),
+    back: { to: `${home}/tasks`, label: t('tasks.overview.title') },
+    testId: 'tasks.overview',
+  };
+  const heading = <p className="text-sm text-gray-700">{t('tasks.overview.intro')}</p>;
+  // the three visible filter controls (C5): the title search, the situation and "My tasks"
+  const barChange = (key: string, value: string) => {
+    if (key === SITUATION) chooseSituation(isSituation(value) ? value : null);
+    else if (key === MINE) setMine(value === YES);
+    else setSearch(value);
+  };
   const captureButton = writable.length > 0 && (
     <button
       type="button"
@@ -545,27 +491,47 @@ export function OverviewScreen() {
   if (situation !== null) {
     const list = situationList(situation, userId, now);
     return (
-      <main className="mx-auto flex w-full max-w-screen-2xl flex-col gap-4 p-4" data-testid="tasks.overview">
-        <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-          {heading}
-          {captureButton}
-        </div>
-        {capture}
-        <div className="rounded-lg border border-gray-200 bg-white p-4" data-testid="tasks.filters">
-          <SituationFilter value={situation} onChange={chooseSituation} />
-        </div>
-        <AttentionGroup
-          org={org}
-          category={list.category}
-          filter={list.filter}
-          title={t(`attention.counter.${situation}`)}
-          empty={t(`tasks.situation.empty.${situation}`)}
-          state={state}
-          userId={userId}
-          directory={directory}
-          now={now}
-        />
-      </main>
+      <FullListPage
+        {...shell}
+        intro={
+          <>
+            <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+              {heading}
+              {captureButton}
+            </div>
+            {capture}
+          </>
+        }
+        body={() => (
+          <>
+            {/* the other filters give way to a situation: the bar holds the title search of its list and the
+                situation, whose chip and "Reset" return to all tasks */}
+            <FilterBar
+              search={{ label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') }}
+              filters={filterDefs.slice(0, 1)}
+              values={{ q: search, [SITUATION]: situation }}
+              onChange={barChange}
+              onReset={() => {
+                setSearch('');
+                chooseSituation(null);
+              }}
+              testId="tasks.bar"
+            />
+            <AttentionGroup
+              org={org}
+              category={list.category}
+              filter={list.filter}
+              title={t(`attention.counter.${situation}`)}
+              empty={t(`tasks.situation.empty.${situation}`)}
+              state={state}
+              userId={userId}
+              directory={directory}
+              now={now}
+              query={search}
+            />
+          </>
+        )}
+      />
     );
   }
   const empty = filtered ? (
@@ -583,142 +549,230 @@ export function OverviewScreen() {
       </Link>
     </div>
   );
+  // the filters behind "More filters" that are set (C5): each a chip that removes it. A filter the table shows in the
+  // header of a column is named there only, as before; the bar names its own (search, situation, "My tasks")
+  const tableFilters = table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column));
+  const columnName = (column: string) => {
+    const field = fieldOf(column);
+    if (field === null) return t(`ticketing.column.${column}`);
+    return fieldNames.get(field) ?? t('ticketing.field.unknown');
+  };
+  const hiddenChips: Chip[] = [
+    ...(picks.length > 0
+      ? [
+          {
+            key: 'org',
+            label: t('tasks.filter.org'),
+            value: picks.length > 1 ? t('ticketing.table.chosen', { count: picks.length }) : orgName(picks[0]!),
+            onClear: () => setChosenOrgs([]),
+          },
+        ]
+      : []),
+    ...(picked.length > 0 && !inHeader.has('workgroup')
+      ? [
+          {
+            key: 'workgroup',
+            label: t('tasks.filter.wg'),
+            value: picked.length > 1 ? t('ticketing.table.chosen', { count: picked.length }) : placeName(picked[0]!),
+            onClear: () => setChosen([]),
+          },
+        ]
+      : []),
+    ...(openOnly
+      ? [
+          {
+            key: 'open',
+            label: t('tickets.field.status'),
+            value: t('tasks.filter.open'),
+            onClear: () => setOpen(false),
+          },
+        ]
+      : []),
+    ...(filter !== null
+      ? [
+          {
+            key: 'state',
+            label: t('tasks.filter.label'),
+            value: t(`tasks.state.${filter}`),
+            onClear: () => setFilter(null),
+          },
+        ]
+      : []),
+    ...ticketChips.filter((chip) => !inHeader.has(chip.key)),
+    ...(labels.length > 0 && !inHeader.has('labels')
+      ? [
+          {
+            key: 'labels',
+            label: t('ticketing.labels.filter'),
+            value: t('ticketing.table.chosen', { count: labels.length }),
+            onClear: () => setLabels([]),
+          },
+        ]
+      : []),
+    ...tableFilters.map((item) => ({
+      key: item.column,
+      label: columnName(item.column),
+      value: columnFilterText(t, item),
+      onClear: () => setTable({ ...table, filters: table.filters.filter((other) => other !== item) }),
+    })),
+    ...(table.notUnique && !uniqueShown
+      ? [
+          {
+            key: 'notUnique',
+            label: t('ticketing.table.duplicates'),
+            value: t('ticketing.bool.yes'),
+            onClear: () => setTable({ ...table, notUnique: false }),
+          },
+        ]
+      : []),
+  ];
+  const barActive = search !== '' || mine;
   return (
-    <main
-      className={`mx-auto flex w-full ${mode === 'list' ? 'max-w-3xl' : 'max-w-6xl'} min-w-0 flex-col gap-4 p-4`}
-      data-testid="tasks.overview"
-      data-mode={mode}
-    >
-      <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
-        {heading}
-        {captureButton}
-      </div>
-      {capture}
-      <div
-        className="flex flex-wrap items-end gap-x-4 gap-y-3 rounded-lg border border-gray-200 bg-white p-4"
-        data-testid="tasks.filters"
-      >
-        {/* the search (a view's `search`); while the table shows the title column, its header is this search */}
-        {!inHeader.has('title') && (
-          <div className="flex w-full flex-col gap-1 sm:w-auto">
-            <label htmlFor={searchId} className="text-sm">
-              {t('tasks.search.label')}
-            </label>
-            <input
-              id={searchId}
-              type="search"
-              className="min-h-11 rounded border border-gray-300 px-2"
-              value={search}
-              placeholder={t('tasks.search.placeholder')}
-              onChange={(event) => setSearch(event.target.value)}
-              data-testid="tasks.search"
-            />
+    <FullListPage
+      {...shell}
+      intro={
+        <>
+          <div className="flex flex-col justify-between gap-3 md:flex-row md:items-start">
+            {heading}
+            {captureButton}
           </div>
-        )}
-        {several && (
-          <div className={FIELD}>
-            <label htmlFor={orgId} className="text-sm">
-              {t('tasks.filter.org')}
-            </label>
-            <select
-              id={orgId}
-              className={SELECT}
-              value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
-              onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
-              data-testid="tasks.filter.org"
-            >
-              <option value="">{t('tasks.filter.org.all')}</option>
-              {picks.length > 1 && (
-                <option value={SEVERAL} disabled>
-                  {t('ticketing.table.chosen', { count: picks.length })}
-                </option>
-              )}
-              {verified.map((id) => (
-                <option key={id} value={id}>
-                  {orgName(id)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        {/* the chosen workgroups: here, or in the workgroup column's header while the table shows it (one control) */}
-        {!inHeader.has('workgroup') && (
-          <div className={FIELD}>
-            <label htmlFor={wgId} className="text-sm">
-              {t('tasks.filter.wg')}
-            </label>
-            <select
-              id={wgId}
-              className={SELECT}
-              value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
-              onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
-              data-testid="tasks.filter.wg"
-            >
-              <option value="">{t('tasks.filter.wg.all')}</option>
-              {picked.length > 1 && (
-                <option value={SEVERAL} disabled>
-                  {t('ticketing.table.chosen', { count: picked.length })}
-                </option>
-              )}
-              {places.map((item) => (
-                <option key={item.wg} value={item.wg}>
-                  {placeName(item)}
-                </option>
-              ))}
-            </select>
-          </div>
-        )}
-        <label className="flex min-h-11 items-center gap-2 text-sm">
-          <input
-            type="checkbox"
-            className="h-5 w-5"
-            checked={mine}
-            onChange={(event) => setMine(event.target.checked)}
-            data-testid="tasks.filter.mine"
+          {capture}
+        </>
+      }
+      body={() => (
+        <div className="flex min-w-0 flex-col gap-4" data-testid="tasks.dashboard" data-mode={mode}>
+          {/* the three visible filter controls (C5): the title search (a view's `search`; while the table shows the
+          title column, its header is this search), the situation and "My tasks" */}
+          <FilterBar
+            {...(!inHeader.has('title') && {
+              search: { label: t('tasks.search.label'), placeholder: t('tasks.search.placeholder') },
+            })}
+            filters={filterDefs}
+            values={{ q: search, [MINE]: mine ? YES : '' }}
+            onChange={barChange}
+            onReset={reset}
+            testId="tasks.bar"
           />
-          {t('tasks.filter.mine')}
-        </label>
-        {personOn && (
-          <label className="flex min-h-11 items-center gap-2 text-sm">
-            <input
-              type="checkbox"
-              className="h-5 w-5"
-              checked={open}
-              onChange={(event) => setOpen(event.target.checked)}
-              data-testid="tasks.filter.open"
-            />
-            {t('tasks.filter.open')}
-          </label>
-        )}
-        {filtered && (
-          <button
-            type="button"
-            className="min-h-11 text-blue-800 underline"
-            onClick={reset}
-            data-testid="tasks.filter.reset"
+          <ActiveChips chips={hiddenChips} {...(!barActive && filtered && { onReset: reset })} />
+          {/* every other filter and the counters, closed until they are asked for, with the number of active ones */}
+          <Disclosure
+            summary={t('tasks.filters.more')}
+            {...(hiddenChips.length > 0 && {
+              hint: t('tasks.filters.active', { count: formatNumber(hiddenChips.length, locale) }),
+            })}
+            testId="tasks.filters.more"
           >
-            {t('tasks.filter.reset')}
-          </button>
-        )}
-      </div>
-      <details className="rounded-lg border border-gray-200 bg-white" data-testid="tasks.filters.more">
-        <summary className="flex min-h-11 cursor-pointer items-center px-4 py-2 font-medium">
-          {t('tasks.filters.more')}
-        </summary>
-        <div className="flex flex-col gap-4 border-t border-gray-200 p-4">
-          <TaskCounters
-            loaded={loaded}
-            overview={mode === 'board' ? '' : tickets.overview}
-            overviewEnabled={mode !== 'board'}
-            status={tickets.status}
-            urgency={tickets.urgency}
-            onOverview={(overview) => setTickets({ ...tickets, overview })}
-            onStatus={(status) => setTickets({ ...tickets, status })}
-            onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
-          />
-          <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
-            <SituationFilter value={null} onChange={chooseSituation} />
-            <StateFilter value={filter} onChange={setFilter} />
+            <div className="flex min-w-0 flex-col gap-4">
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-3" data-testid="tasks.filters">
+                {several && (
+                  <div className={FIELD}>
+                    <label htmlFor={orgId} className="text-sm">
+                      {t('tasks.filter.org')}
+                    </label>
+                    <select
+                      id={orgId}
+                      className={SELECT}
+                      value={picks.length > 1 ? SEVERAL : shown.length === 1 ? shown[0] : ''}
+                      onChange={(event) => setChosenOrgs(event.target.value === '' ? [] : [event.target.value])}
+                      data-testid="tasks.filter.org"
+                    >
+                      <option value="">{t('tasks.filter.org.all')}</option>
+                      {picks.length > 1 && (
+                        <option value={SEVERAL} disabled>
+                          {t('ticketing.table.chosen', { count: picks.length })}
+                        </option>
+                      )}
+                      {verified.map((id) => (
+                        <option key={id} value={id}>
+                          {orgName(id)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {/* the chosen workgroups: here, or in the workgroup column's header while the table shows it (one control) */}
+                {!inHeader.has('workgroup') && (
+                  <div className={FIELD}>
+                    <label htmlFor={wgId} className="text-sm">
+                      {t('tasks.filter.wg')}
+                    </label>
+                    <select
+                      id={wgId}
+                      className={SELECT}
+                      value={picked.length > 1 ? SEVERAL : (picked[0]?.wg ?? '')}
+                      onChange={(event) => setChosen(event.target.value === '' ? [] : [event.target.value])}
+                      data-testid="tasks.filter.wg"
+                    >
+                      <option value="">{t('tasks.filter.wg.all')}</option>
+                      {picked.length > 1 && (
+                        <option value={SEVERAL} disabled>
+                          {t('ticketing.table.chosen', { count: picked.length })}
+                        </option>
+                      )}
+                      {places.map((item) => (
+                        <option key={item.wg} value={item.wg}>
+                          {placeName(item)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+                {/* "Only open tasks" of the grouping by responsible person (06-web.md section 5.1a) */}
+                {personOn && (
+                  <label className="flex min-h-11 items-center gap-2 text-sm">
+                    <input
+                      type="checkbox"
+                      className="h-5 w-5"
+                      checked={open}
+                      onChange={(event) => setOpen(event.target.checked)}
+                      data-testid="tasks.filter.open"
+                    />
+                    {t('tasks.filter.open')}
+                  </label>
+                )}
+              </div>
+              <TaskCounters
+                loaded={loaded}
+                overview={mode === 'board' ? '' : tickets.overview}
+                overviewEnabled={mode !== 'board'}
+                status={tickets.status}
+                urgency={tickets.urgency}
+                onOverview={(overview) => setTickets({ ...tickets, overview })}
+                onStatus={(status) => setTickets({ ...tickets, status })}
+                onUrgency={(urgency) => setTickets({ ...tickets, urgency })}
+              />
+              <div className="flex flex-wrap items-end gap-x-4 gap-y-2">
+                <StateFilter value={filter} onChange={setFilter} />
+                {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
+                  <div className={FIELD}>
+                    <span className="text-sm">{t('ticketing.labels.filter')}</span>
+                    <LabelFilter
+                      label={t('ticketing.labels.filter')}
+                      labels={allLabels}
+                      values={labels}
+                      onChange={setLabels}
+                      testId="tasks.filter.label"
+                    />
+                  </div>
+                )}
+              </div>
+              <TicketFilters
+                org={org}
+                orgs={listOrgs}
+                values={tickets}
+                onChange={setTickets}
+                hidden={inHeader as ReadonlySet<HiddenFilter>}
+                includeOverview={mode !== 'board'}
+                overviewCounts={loaded.counts?.byOverview}
+              />
+            </div>
+          </Disclosure>
+          <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
+            <ViewSwitch value={mode} onChange={setMode} />
+            {mode !== 'board' && (
+              <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />
+            )}
+            {/* the order of the list (C4); the table orders by its columns */}
             {mode !== 'table' && (
               <div className={FIELD}>
                 <label htmlFor={orderId} className="text-sm">
@@ -739,114 +793,77 @@ export function OverviewScreen() {
                 </select>
               </div>
             )}
-            {(labelOptions.length > 0 || labels.length > 0) && !inHeader.has('labels') && (
-              <div className={FIELD}>
-                <span className="text-sm">{t('ticketing.labels.filter')}</span>
-                <LabelFilter
-                  label={t('ticketing.labels.filter')}
-                  labels={allLabels}
-                  values={labels}
-                  onChange={setLabels}
-                  testId="tasks.filter.label"
-                />
-              </div>
+            <ViewsBar
+              org={org}
+              userId={userId}
+              current={current}
+              active={activeView}
+              onApply={apply}
+              onActive={setActiveView}
+              orderKept={mode === 'table' || isColumn(order)}
+            />
+            {!dialog && (
+              <button
+                type="button"
+                className="min-h-11 rounded border border-gray-300 px-3 text-sm"
+                onClick={() => setDialog(true)}
+                data-testid="tasks.labels.manage"
+              >
+                {t('ticketing.labels.manage')}
+              </button>
             )}
           </div>
-          <TicketFilters
-            org={org}
-            orgs={listOrgs}
-            values={tickets}
-            onChange={setTickets}
-            hidden={inHeader as ReadonlySet<HiddenFilter>}
-            includeOverview={mode !== 'board'}
-            overviewCounts={loaded.counts?.byOverview}
-          />
+          {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
+          {mode !== 'board' && groupBy === PERSON && (
+            <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
+          )}
+          {mode === 'list' || mode === 'board' ? (
+            <TaskTable
+              org={org}
+              orgs={listOrgs}
+              listId="tasks.overview"
+              wgs={wgs}
+              state={key}
+              mine={mine ? userId : null}
+              search={search}
+              githubOrg={tickets.githubOrg}
+              githubRepo={tickets.githubRepo}
+              columns={listFilters}
+              notUnique={table.notUnique}
+              showWorkgroup
+              group={mode === 'board' ? null : group}
+              layout={mode === 'board' ? 'board' : 'list'}
+              empty={empty}
+            />
+          ) : (
+            <TableView
+              org={org}
+              orgs={listOrgs}
+              wgs={wgs}
+              listKey={key}
+              mine={mine ? userId : null}
+              search={search}
+              onSearch={setSearch}
+              workgroupFilter={viewWgs}
+              onWorkgroupFilter={setChosen}
+              workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
+              githubOrg={tickets.githubOrg}
+              githubRepo={tickets.githubRepo}
+              labelFilter={labels}
+              onLabelFilter={setLabels}
+              config={table}
+              onConfig={setTable}
+              tickets={tickets}
+              onTickets={setTickets}
+              fields={fields}
+              labels={labelsBy}
+              group={group}
+              empty={empty}
+            />
+          )}
         </div>
-      </details>
-      <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">
-        <ViewSwitch value={mode} onChange={setMode} />
-        {mode !== 'board' && <GroupControl value={applied} onChange={setGrouping} fields={fields} person={personOn} />}
-        <ViewsBar
-          org={org}
-          userId={userId}
-          current={current}
-          active={activeView}
-          onApply={apply}
-          onActive={setActiveView}
-          orderKept={mode === 'table' || isColumn(order)}
-        />
-        {!dialog && (
-          <button
-            type="button"
-            className="min-h-11 rounded border border-gray-300 px-3 text-sm"
-            onClick={() => setDialog(true)}
-            data-testid="tasks.labels.manage"
-          >
-            {t('ticketing.labels.manage')}
-          </button>
-        )}
-      </div>
-      {dialog && <LabelsDialog org={org} onClose={() => setDialog(false)} />}
-      {mode !== 'board' && groupBy === PERSON && (
-        <PeopleStatus people={people.people} failed={people.failed} narrowed={narrowed} />
       )}
-      {/* the list shows every browser filter here; the table those of a column it does not show (hidden, or a field of
-          another topic), which apply all the same */}
-      <ActiveFilters
-        filters={table.filters.filter((item) => !HUB_COLUMNS.has(item.column) && !headerColumns.has(item.column))}
-        name={(column) => {
-          const field = fieldOf(column);
-          if (field === null) return t(`ticketing.column.${column}`);
-          return fieldNames.get(field) ?? t('ticketing.field.unknown');
-        }}
-        onClear={(filter) => setTable({ ...table, filters: table.filters.filter((item) => item !== filter) })}
-        onClearNotUnique={table.notUnique && !uniqueShown ? () => setTable({ ...table, notUnique: false }) : null}
-      />
-      {mode === 'list' || mode === 'board' ? (
-        <TaskTable
-          org={org}
-          orgs={listOrgs}
-          listId="tasks.overview"
-          wgs={wgs}
-          state={key}
-          mine={mine ? userId : null}
-          search={search}
-          githubOrg={tickets.githubOrg}
-          githubRepo={tickets.githubRepo}
-          columns={listFilters}
-          notUnique={table.notUnique}
-          showWorkgroup
-          group={mode === 'board' ? null : group}
-          layout={mode === 'board' ? 'board' : 'list'}
-          empty={empty}
-        />
-      ) : (
-        <TableView
-          org={org}
-          orgs={listOrgs}
-          wgs={wgs}
-          listKey={key}
-          mine={mine ? userId : null}
-          search={search}
-          onSearch={setSearch}
-          workgroupFilter={viewWgs}
-          onWorkgroupFilter={setChosen}
-          workgroupOptions={places.map((item) => ({ id: item.wg, label: placeName(item) }))}
-          githubOrg={tickets.githubOrg}
-          githubRepo={tickets.githubRepo}
-          labelFilter={labels}
-          onLabelFilter={setLabels}
-          config={table}
-          onConfig={setTable}
-          tickets={tickets}
-          onTickets={setTickets}
-          fields={fields}
-          labels={labelsBy}
-          group={group}
-          empty={empty}
-        />
-      )}
-    </main>
+    />
   );
 }
 

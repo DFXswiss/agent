@@ -126,9 +126,12 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/connect` (pairing in fragment `#…`) | confirm the pairing of the user's AI agent with one passkey gesture (`11-agent-access.md` §5.1); shows the agent's request message (`t`) as a quote | anon → user |
 | `/login` | login and unlock (§3.4) | anon |
 | `/recover` | recovery (§3.5) | anon |
-| `/o/:org` | home: first-task composer (§4) and recent tasks of the default workgroup | org:member |
-| `/o/:org/tasks` | task overview: all tasks of the readable workgroups (§5.1a, KOR-32) | org:member |
-| `/o/:org/w/:wg` | task list + composer of a workgroup (§5.1) | wg:read |
+| `/o/:org` | home: the summary of all tasks, "New task" (the first-task composer, §4) and the first ten tasks of the shown situation (§4.0, ADR-796) | org:member |
+| `/o/:org/situation` | its full list: every task of one situation (`?show=`) with search and order (§4.0, ADR-796) | org:member |
+| `/o/:org/tasks` | the tasks of the readable workgroups: the summary and the ten newest tasks (§5.1a, KOR-32, ADR-796) | org:member |
+| `/o/:org/tasks/all` | its full list: every task with list, table and board, the saved views, every filter and "Capture task" (§5.1a, ADR-108, ADR-796) | org:member |
+| `/o/:org/w/:wg` | the tasks of a workgroup: the summary, "New task" (composer and "Capture task") and the ten newest tasks (§5.1, ADR-796) | wg:read |
+| `/o/:org/w/:wg/all` | its full list: every task of the workgroup with its filters (§5.1, ADR-796) | wg:read |
 | `/o/:org/t/:task` | the task (§5.2b Details, default since 2026-12-02), tabs: Details, Claude Code (§5.2a, `?tab=terminal`), Chat (§5.2), Sessions, Pull requests (§5.6), CI (§5.6a, `?tab=ci`), Operations, Costs, Whiteboard, Audit | task:read |
 | `/o/:org/s/:session` | session detail: terminal (§5.5), chat of that session, children; below its facts the Claude subscriptions that served it, each named as in §5.2c with its tokens, requests, share and first and last use, the one in use now, or "now on no subscription (<access>)" (`session.subscriptions`, ADR-103 §5); below that one line why it runs on its model access (`session.access`, `SessionAccess.tsx`, ADR-818 §8, from `subscriptions.decision` of the detail answer): "Runs on <name> – 72.5% free, the most of the subscriptions it may use." - the figure "net free" the hub decided with, written as "My subscriptions" writes it; "the most" only when the hub says so (`most_free`) and the starts in flight did not decide; when they did (`in_flight`: another subscription had the higher figure and the sessions started on it since its reading put it behind) "Another subscription it may use had more free quota; the sessions started on that one since its reading were counted against it"; else "It keeps the subscription it runs on while that stays usable"; a session that waits on a subscription says why instead of "Runs on" ("The subscription it waits on, <name>, is used up" / "does not cover its model right now" / "cannot be used right now"); the owner's own subscription or API key, DFX platform access and "Waits for model quota until <time>" with their own sentences - a session that waits on its owner's own subscription or on DFX access says why it waits on that access, never that it runs on it: DFX access is used up, and the own subscription "is used up or does not cover its model right now" ("The owner's own subscription, which it waits on, is used up or does not cover its model right now" - the hub orders that wait for both, and its decision names no cause for an own access, so the sentence never says "used up" alone); a session without an access says the text of the error catalog for the hub's reason (the `body` of `model_access_unavailable` or `model_quota_exhausted`, §2.5 - no second wording), for a reason the catalog does not know "No model access: no subscription was eligible"; then how many other subscriptions it may use are usable and not usable, a note when the session's device does not carry out the hub's choice yet, when it was chosen, and the link "Go to your AI subscriptions" (`shell.link.subscriptions`, the link the home screen and the settings section of the model quotas have - no second wording). The other subscriptions are counted, never listed: their list is `/subscriptions` (E-61; `one-place.test.tsx` holds the link). The chosen one is named as the reader may read it - a token file by its label, a record as "My subscriptions" names it, one the hub sent without a name as "a subscription of the organization". The client computes and compares no figure (E-58). Nothing is shown for a session the hub never decided for | task:read |
 | `/o/:org/whiteboard` and `/o/:org/w/:wg/whiteboard` | whiteboards (§6.1) | org:member / wg:read |
@@ -980,7 +983,7 @@ one overview (§4.0) lists a tile's tasks itself
 ("Finished today" there is the same list as here). Chosen, the list shows exactly the tasks of that situation: the
 hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting for me" with `mine=1`, "Finished
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
-it. "All tasks" returns to the full list. This situation view keeps its row entries and has no view switch.
+it. "All" of the choice, the chip of the situation or "Reset" returns to the full list. This situation view keeps its row entries and has no view switch.
 
 **Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
@@ -1006,7 +1009,7 @@ task without a main session "Start agent" (its first prompt: title, blank line, 
 **Task dashboard (KOR-77, [ADR-108](../adr/108-task-dashboard.md)).** §5.1a is the dashboard of every task the
 user reads: every organization of `GET /v1/me` with a verified log and every readable workgroup there, captured tasks
 and agent tasks in one loaded set; with several organizations each row names "organization · workgroup", and the filters
-offer the organization and the workgroups of all of them. The closed "More filters and figures" card contains the
+offer the organization and the workgroups of all of them. The closed disclosure "More filters" contains the
 counters of the hub's situations (HOT-53: `by_situation` and filter `situation`; a captured task that was never
 started has no agent and counts as "No agent started"), then per status and per urgency
 (`GET /v1/orgs/{org}/tasks/counts` of one organization shown, `GET /v1/me/tasks/counts` of several – counted by the
@@ -1021,7 +1024,7 @@ a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
 again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
 after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
-the last numbers and says so. The closed "More filters and figures" card contains those counters and the remaining
+the last numbers and says so. The closed disclosure "More filters" contains those counters and the remaining
 filters. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
 highest USD equivalent (`order=tokens|value|core_time|memory_peak|runtime|equivalent`, the hub orders and the merge
@@ -1116,7 +1119,7 @@ group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per gr
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
 
 **By responsible person (owner order of 2026-12-12; only while the hub has `work_management` on).** "Group by" also
-offers "Responsible person" (`tasks.group.by` value `person`), and the first card "Only open tasks"
+offers "Responsible person" (`tasks.group.by` value `person`), and "More filters" holds "Only open tasks"
 (`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
 figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
 `/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with

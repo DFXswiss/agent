@@ -183,7 +183,10 @@ def test_spa_routes_are_the_routes_of_the_web_spec() -> None:
     # (ADR-796): the full list of the people (ADR-103 section 7), the full list and one subscription of "Who used how
     # much", the full list of "Manage subscriptions", the full list of "My subscriptions", every device and one device
     # of the platform overview, and the full list of one collection of the agent vault (ADR-904 S1e)
-    assert len(SPA_ROUTES) == 50
+    assert len(SPA_ROUTES) == 53
+    # the sub-pages of the task pages (calm pages WP-1, ADR-796): every task of one situation, of every readable
+    # workgroup and of one workgroup
+    assert {"/o/{org}/situation", "/o/{org}/tasks/all", "/o/{org}/w/{wg}/all"} <= set(SPA_ROUTES)
     assert "/settings/connections/vault" in SPA_ROUTES
     assert "/o/{org}/skills" in SPA_ROUTES
     assert "/o/{org}/starts" in SPA_ROUTES

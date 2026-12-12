@@ -3,4 +3,14 @@
 import type { NavEntry } from '../../nav';
 import { AttentionBadge } from './Badge';
 
-export const nav: NavEntry[] = [{ id: 'home', order: 10, to: '/o/:org', labelKey: 'home.nav', Badge: AttentionBadge }];
+export const nav: NavEntry[] = [
+  {
+    id: 'home',
+    order: 10,
+    to: '/o/:org',
+    labelKey: 'home.nav',
+    Badge: AttentionBadge,
+    // the sub-page with every task of one situation (ADR-796)
+    also: ['/o/:org/situation'],
+  },
+];

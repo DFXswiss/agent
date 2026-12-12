@@ -19,7 +19,6 @@ export interface Allowed {
   readonly reason: string;
 }
 
-const HOME: Allowed = { wp: 'WP-1', reason: 'home, task overview and task list are not converted yet' };
 const TASK: Allowed = { wp: 'WP-2', reason: 'the task and session pages are not converted yet' };
 const ORG: Allowed = { wp: 'WP-3', reason: 'the administration pages of an organization are not converted yet' };
 const WATCH: Allowed = { wp: 'WP-4', reason: 'monitoring and audit are not converted yet' };
@@ -38,9 +37,6 @@ const PUBLIC: Allowed = { wp: 'WP-7', reason: 'the public and sign-in pages are 
  * and `/settings/connections` (WP-5).
  */
 export const CALM_ALLOW: Readonly<Record<string, Allowed>> = {
-  'route:/o/:org': HOME,
-  'route:/o/:org/tasks': HOME,
-  'route:/o/:org/w/:wg': HOME,
   'route:/o/:org/t/:task': TASK,
   'route:/o/:org/s/:session': TASK,
   // "Who started whom" (ADR-715): the start tree of the sessions goes with the session pages (WP-2)

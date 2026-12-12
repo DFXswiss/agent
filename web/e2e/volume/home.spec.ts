@@ -1,8 +1,9 @@
-// Volume gate (ADR-086 §4): the home screen of an org whose default workgroup holds 5 000 tasks.
+// Volume gate (ADR-086 §4): the home screen of an org whose default workgroup holds 5 000 tasks, and the sub-page
+// with every task of one situation (calm pages, ADR-796).
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
-export const COVERS = ['route:/o/:org'];
+export const COVERS = ['route:/o/:org', 'route:/o/:org/situation'];
 
 test('route:/o/:org', async ({ volume }, info) => {
   await openView(volume, info, {
@@ -12,6 +13,16 @@ test('route:/o/:org', async ({ volume }, info) => {
     // answer", holds none)
     path: orgPath(volume.data, '?show=todo'),
     ready: (page) => page.getByTestId('attention.item').first(),
-    primary: (page) => page.getByTestId('composer.prompt'),
+    // "New task": the one control that opens the composer
+    primary: (page) => page.getByTestId('home.new.toggle'),
+  });
+});
+
+test('route:/o/:org/situation', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/situation',
+    path: orgPath(volume.data, '/situation?show=todo'),
+    ready: (page) => page.getByTestId('attention.item').first(),
+    primary: (page) => page.getByTestId('calm.filter.search'),
   });
 });
