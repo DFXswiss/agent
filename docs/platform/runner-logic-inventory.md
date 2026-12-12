@@ -63,7 +63,7 @@ added what the first reading missed (the `additions-*` files):
 | low | 92 | 22 | 78 | 192 |
 | total | 433 | 54 | 95 | 582 |
 
-582 items in 815 modules; 347 modules decide nothing (their line in the module table names why).
+582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -1221,6 +1221,7 @@ covers that.
 | `src/agent_runner/mail/__init__.py` | none - docstring only |
 | `src/agent_runner/mail/executors.py` | CR-42 |
 | `src/agent_runner/mail/mailboxes.py` | CR-40, CR-41 |
+| `src/agent_runner/mail/oauth.py` | none - carries out what the hub decides (ADR-904 S2c): the hub decides each use of a mailbox's provider sign-in (`POST /v1/device/mailboxes/{id}/use`, rule E-62: never a platform runner device) and the write-back of a rotated refresh token; the device writes once and never retries (a failed write keeps the documented residual), caches and schedules nothing; the public-address check protects the device (zero trust), the token timeout is transport; the device classifies a failure as retryable or not like every executor (CR-42), it repeats nothing itself |
 | `src/agent_runner/mail/reader.py` | CR-42 |
 | `src/agent_runner/mail/rules.py` | none - the rules between the fields of the writing mail operations (format, bound: at most 50 recipients, the schema's own bound) |
 | `src/agent_runner/mail/writer.py` | none - carries out `mail.draft`, `mail.send` and `mail.label` of the central executor after the hub decided the use (`mail.use`, rule E-76: `mailboxes.use`); the folder by its special-use flag, else its usual name, reads the mailbox, which only the executing side may (content the hub must not read, E-76); `TIMEOUT_SECONDS` transport |
@@ -1517,6 +1518,7 @@ covers that.
 | `src/agent_runner/telegram/bridge.py` | EC-03, TG-01, TG-02, TG-03, TG-04, TG-05, TG-06, TG-07, TG-10 |
 | `src/agent_runner/telegram/client.py` | TG-06, TG-10 |
 | `src/agent_runner/telegram/forms.py` | TG-04, TG-11 |
+| `src/agent_runner/telegram/forwarded.py` | none - the text of a prompt with forwarded messages (format); its only bound is the agent tool's prompt length |
 | `src/agent_runner/telegram/inbound.py` | EC-03, TG-06, TG-07, TG-08, TG-09 |
 | `src/agent_runner/telegram/linking.py` | TG-11, TG-12 |
 | `src/agent_runner/telegram/markup.py` | none - a format: Markdown as Telegram HTML and its parts within Telegram's bound of a message, no rule of its own |

@@ -15,7 +15,7 @@ hub answers from what it stores.
 - `confirm`: every `mail.send` waits for the owner's confirmation of that message (decision 8). An optional setting,
   off by default (E-11): a mailbox without a row has both off. Audited as `mail.settings`.
 
-**Use** (`use`, `POST /v1/device/mailboxes/{id}/use`): in this order
+**Use** (`use`, `POST /v1/device/mailboxes/{id}/write-use`): in this order
 1. the session (`vault.store.session`: for a session on a platform device only a valid central executor that serves
    its workgroup, for a session on a device of an organization only that device; a session that ended `404`);
 2. the operation: a `mail.draft`, `mail.send` or `mail.label` of that session, `accepted` or `executing`, executed by

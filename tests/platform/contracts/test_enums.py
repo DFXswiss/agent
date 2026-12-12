@@ -218,6 +218,8 @@ DECIDED_AUDIT = (
 KOR31_AUDIT = "credit.changed billing.fx_set billing.export"
 
 ADR544_AUDIT = "terminal.connect terminal.close"
+# ADR-904 stage S2c: the hub's decision on a device's use of a mailbox's provider sign-in
+ADR904_S2C_AUDIT = "mailbox.use"
 # ADR-798 addendum 1: a platform operator creates or ends a GitHub webhook of a GitHub owner
 ADR798_WEBHOOKS_AUDIT = "github_hook.create github_hook.retire"
 """ADR-544: the tunnel of the person's terminal on a session's pane joined and ended (metadata only)."""

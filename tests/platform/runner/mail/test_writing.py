@@ -94,7 +94,7 @@ def test_a_draft_is_stored_in_the_drafts_folder_with_its_bcc(store_dsn: str, mai
         assert draft["Message-ID"] == found["message_id"]
         assert found["message_id"].endswith("@example.org>")
         assert double.store.summary(OWNER, "Drafts")[0]["flags"] == ["\\Draft", "\\Seen"]
-        assert next((record_id, use["operation_id"]) for record_id, use in hub.uses)[0] == record
+        assert next((record_id, use["operation_id"]) for record_id, use in hub.write_uses)[0] == record
         assert _audit(op_env) == [("ok", "draft", 3, "ok")]
         detail = op_env.audits()[0]
         env.hub.check("audit/mail.write.json", detail["detail"])
@@ -162,7 +162,7 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
         params = {"to": ["nobody@example.org"], "subject": "x", "body": "y"}
         failed = await _fails(executors.send, env, op_env, {"mailbox": "nosmtp", **params})
         assert (failed.code, failed.message) == ("upstream_error", executors.NO_SMTP)
-        assert hub.uses == []  # every local precondition before the hub is asked (and may hold the send)
+        assert hub.write_uses == []  # every local precondition before the hub is asked (and may hold the send)
         # a subject or body a mail cannot hold - a line break in a header, text UTF-8 cannot encode (the formal checks
         # refuse both first; here past them): nothing is asked or sent
         for field, broken in (
@@ -178,7 +178,7 @@ def test_a_send_that_fails_is_never_retried_and_says_what_to_check(
             assert failed.code == "params_invalid"
         assert "UTF-8" in executors.NOT_COMPOSED
         assert "line break" not in executors.NOT_COMPOSED
-        assert hub.uses == []
+        assert hub.write_uses == []
         failed = await _fails(executors.send, env, op_env, {"mailbox": "office", **params})
         assert (failed.code, failed.message, failed.retryable) == ("upstream_error", executors.SEND_REFUSED, False)
         failed = await _fails(executors.send, env, op_env, {"mailbox": "wrong", **params})
@@ -272,12 +272,12 @@ def test_a_held_send_waits_for_the_hub_and_its_refusals_reach_the_session(
     async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
         hub.add(mailbox_body(double, OWNER, name="office", wgs=[WG], smtp=True))
         params = {"mailbox": "office", "to": [TO], "subject": "x", "body": "y"}
-        hub.decisions[:] = [held, held]
+        hub.write_decisions[:] = [held, held]
         started = time.monotonic()
         assert (await _call(executors.send, env, op_env, params))["recipients"] == 1
         assert time.monotonic() - started >= 2  # twice the hub's one second
-        assert len(hub.uses) == 3
-        assert len({use["operation_id"] for _, use in hub.uses}) == 1
+        assert len(hub.write_uses) == 3
+        assert len({use["operation_id"] for _, use in hub.write_uses}) == 1
         cases: list[tuple[tuple[int, dict[str, Any]], str, str]] = [
             (
                 (403, {"error": "forbidden", "detail": {"reason": "declined"}}),
@@ -294,7 +294,7 @@ def test_a_held_send_waits_for_the_hub_and_its_refusals_reach_the_session(
             ((200, {}), "upstream_error", mailboxes.NO_DECISION),
         ]
         for answer, code, message in cases:
-            hub.decisions[:] = [answer]
+            hub.write_decisions[:] = [answer]
             failed = await _fails(executors.send, env, op_env, params)
             assert (failed.code, failed.message) == (code, message), answer
         assert len(_stored(double, TO, "INBOX")) == 1  # nothing else was sent
@@ -466,7 +466,7 @@ def test_the_smtp_server_of_a_mailbox_body() -> None:
     assert mailboxes._smtp({**body, "smtp_host": "s", "smtp_port": 465, "smtp_saves_sent": True}) == writer.Smtp(
         "s", 465, True
     )
-    assert mailboxes._mailbox("id", "owner", {**body, "smtp_host": "s", "smtp_port": "x"}, WG) is None
+    assert mailboxes._mailbox("id", "owner", {**body, "smtp_host": "s", "smtp_port": "x"}, WG, 1) is None
 
 
 def test_the_rules_between_the_fields() -> None:
@@ -479,3 +479,40 @@ def test_the_rules_between_the_fields() -> None:
     rules.label_check({"remove": ["seen"]})
     with pytest.raises(CheckFailed):
         rules.label_check({"add": [], "remove": []})
+
+
+def test_a_mailbox_with_the_providers_own_sign_in_is_refused_before_anything_is_asked(
+    store_dsn: str, mail: Callable[[], MailDouble]
+) -> None:
+    """After stage S2c: the writing operations sign in with the IMAP password, so a mailbox with `oauth` fails visibly -
+    no crash, no hub asked, nothing stored - until a later step adopts `oauth.access` for them."""
+    double = _double(mail)
+
+    async def body(env: Env, hub: MailboxHub, op_env: OpEnv) -> None:
+        plain = mailbox_body(double, OWNER, name="provider", wgs=[WG])
+        del plain["imap_password"]
+        grant = {"token_url": "https://login.example.com/token", "client_id": "client", "refresh_token": "refresh"}
+        hub.add({**plain, "oauth": grant})
+        for executor, params in (
+            (executors.draft, {"mailbox": "provider", **MESSAGE}),
+            (executors.send, {"mailbox": "provider", **MESSAGE}),
+            (executors.label, {"mailbox": "provider", "id": "INBOX:1", "add": ["seen"]}),
+        ):
+            failed = await _fails(executor, env, op_env, params)
+            assert (failed.code, failed.message, failed.retryable) == (
+                "upstream_error",
+                executors.PROVIDER_SIGN_IN,
+                False,
+            )
+        assert "nothing was sent or stored" in executors.PROVIDER_SIGN_IN
+        assert hub.write_uses == []
+        assert hub.uses == []
+        assert _audit(op_env) == [
+            ("failed", "draft", 3, "upstream_error"),
+            ("failed", "send", 3, "upstream_error"),
+            ("failed", "label", 0, "upstream_error"),
+        ]
+        assert _stored(double, OWNER, "Drafts") == []
+        assert _stored(double, TO, "INBOX") == []
+
+    run(store_dsn, body)

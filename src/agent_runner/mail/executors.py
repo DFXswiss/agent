@@ -14,6 +14,12 @@ workgroup (`mailboxes.choose`), the runner opens the record on the device and lo
   address, subject, text, link or the password.
 - **Failures**: `not_found` (no such mailbox released here, or the mail of `id` is gone), `upstream_error` (the server
   refused the sign-in or a command), `timeout` (the server did not answer in time; retryable), `hub_unreachable`.
+- **The provider's own sign-in** (ADR-904 stage S2c): a mailbox with `oauth` first gets the hub's yes for this use
+  and then a short-lived access token and the checked address of its IMAP host from `oauth.access` (once per
+  operation; every look of a wait signs in with it, `AUTHENTICATE XOAUTH2`). Its failures (`rights_denied` when the hub
+  refuses this device - on a platform runner device always, rule E-62 - or for an address that is not public,
+  `hub_unreachable`, `upstream_error` with the remedy "sign in again", `timeout`) are audited like every outcome, with
+  nothing looked at.
 """
 
 from __future__ import annotations
@@ -22,11 +28,12 @@ import asyncio
 import json
 import ssl
 from collections.abc import Callable, Mapping
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from email.message import EmailMessage
 from typing import Any
 
-from agent_runner.mail import mailboxes, reader, writer
+from agent_runner.mail import mailboxes, oauth, reader, writer
 from agent_runner.operations.extensions import OperationContext, OperationFailed
 
 POLL_SECONDS = 5.0
@@ -41,6 +48,8 @@ TLS = "The mailbox server's certificate was not accepted; its owner checks the I
 BROKEN = "The mailbox could not be read; try again later."
 imap_factory: reader.ImapFactory | None = None
 """Tests replace the IMAP connection factory (None: `imaplib.IMAP4_SSL`)."""
+pinned_factory: reader.ImapFactory | None = None
+"""Tests replace the factory of the connection to a checked address (None: `reader.PinnedIMAP4_SSL`)."""
 
 
 def _time(text: object) -> datetime | None:
@@ -132,9 +141,23 @@ async def _audit(ctx: OperationContext, mailbox: mailboxes.Mailbox, detail: dict
 
 
 async def _look(server: reader.Server, look: reader.Query) -> list[reader.Message]:
-    if imap_factory is None:
-        return await asyncio.to_thread(reader.find, server, look)
-    return await asyncio.to_thread(reader.find, server, look, imap_factory=imap_factory)
+    factories: dict[str, reader.ImapFactory] = {}
+    if imap_factory is not None:
+        factories["imap_factory"] = imap_factory
+    if pinned_factory is not None:
+        factories["pinned_factory"] = pinned_factory
+    return await asyncio.to_thread(reader.find, server, look, **factories)
+
+
+async def _server(ctx: OperationContext, mailbox: mailboxes.Mailbox) -> reader.Server:
+    """The server to sign in to: as stored, or with an access token of the provider's own sign-in (`oauth.access`)."""
+    if mailbox.grant is None:
+        return mailbox.server
+    try:
+        found = await oauth.access(ctx.context, mailbox, ctx.operation.id)
+    finally:
+        mailbox.grant.body.clear()
+    return replace(mailbox.server, token=found.token, address=found.address)
 
 
 async def find(ctx: OperationContext) -> dict[str, Any]:
@@ -143,12 +166,17 @@ async def find(ctx: OperationContext) -> dict[str, Any]:
     look = query(params, datetime.fromtimestamp(env.wall(), UTC))
     wait = int(params.get("wait_seconds", 0))
     start = env.clock()
+    try:
+        server = await _server(ctx, mailbox)
+    except OperationFailed as failed:
+        await _audit(ctx, mailbox, {"count": 0, "waited_seconds": 0, "timed_out": False, "result": failed.code})
+        raise
     deadline = start + wait
     found: list[reader.Message] = []
     outcome, failure = "ok", None
     try:
         while True:
-            found = await _look(mailbox.server, look)
+            found = await _look(server, look)
             if found or env.clock() >= deadline:
                 break
             await asyncio.sleep(min(POLL_SECONDS, max(deadline - env.clock(), 0.0)))
@@ -198,6 +226,12 @@ NOT_COMPOSED = (
     "The mail cannot be written: its subject or body holds text that cannot be encoded as UTF-8 (for example a lone"
     " surrogate character); nothing was sent or stored. Remove those characters and request it again."
 )
+PROVIDER_SIGN_IN = (
+    "This mailbox signs in with the provider's own sign-in, which mail.draft, mail.send and mail.label do not use yet;"
+    " nothing was sent or stored. Write with a mailbox that signs in with an IMAP password."
+)
+"""ADR-904 stage S2a writes with the IMAP password (and SMTP with the same sign-in); a mailbox with `oauth` (stage S2c)
+fails visibly before the hub is asked, until a later step adopts `oauth.access` for the writing operations."""
 smtp_factory: writer.SmtpFactory | None = None
 """Tests replace the SMTP connection factory (None: `smtplib.SMTP_SSL`)."""
 
@@ -295,11 +329,14 @@ async def _write[T](
     *,
     unsure: str | None,
 ) -> dict[str, Any]:
-    """One writing operation: the released mailbox, every local precondition (`prepare`: the SMTP server, the mail
+    """One writing operation: the released mailbox, every local precondition (a mailbox with an IMAP password -
+    `PROVIDER_SIGN_IN` for one with the provider's own sign-in of stage S2c; `prepare`: the SMTP server, the mail
     composed) before the hub is asked, the hub's decision, the work in a thread, the audit `mail.write` (operation,
     owner, action, number of recipients, outcome - never content)."""
     mailbox = mailboxes.choose(await mailboxes.released(ctx.context, ctx.session), str(ctx.params["mailbox"]))
     try:
+        if mailbox.grant is not None:
+            raise OperationFailed("upstream_error", message=PROVIDER_SIGN_IN)
         prepared = prepare(mailbox)
         await _allowed(ctx, mailbox)
     except OperationFailed as failed:

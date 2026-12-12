@@ -142,7 +142,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/notifications` | notification center (§6.2) | user |
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
-| `/settings/preferences` | personal rules, push notifications, language (§2.5, §8.2a, §10.6) | user |
+| `/settings/preferences` | personal rules, push notifications, language, and on a hub with work management switched on the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5) | user |
 | `/settings/connections/vault` | the full list of one collection of the agent vault (`?collection=`, §8.5, ADR-796) | user |
 | `/subscriptions` | the overview of the category "AI subscriptions", "My subscriptions": the hub's figures, the two charts open at the top, the subscriptions that need an action, and the ten with the least left behind one closed line (`?list=1`; owner decision 2026-12-11) (§4.0 "My subscriptions", ADR-091, ADR-796) | user |
@@ -2378,7 +2378,11 @@ login" on the primary one; "Add a mailbox" (name, purpose, address, IMAP host, p
 to; the sealed `use {wgs}` and its plaintext mirror), "Check" (device request `mailbox.check` with the mailbox body,
 sealed to the device) and "Remove" (one confirmation). Sessions of a released workgroup read the mailbox with
 `mail.find`; the password never leaves the record and the device. The view and its texts (area `mailbox`) are a chunk
-of their own loaded when the settings show the section, so the first load keeps its budget.
+of their own loaded when the settings show the section, so the first load keeps its budget. A mailbox with the
+provider's own sign-in (ADR-904 stage S2c, body `oauth`, made with `agent-platform mailbox signin`) shows "Signs in at
+its provider" with the command that signs it in again, and offers "Release" and "Remove" only: there is no sign-in
+form in the web, no "Change" and no "Check" (`startMailboxCheck` refuses it); no token or client secret reaches the
+DOM.
 
 **Subscriptions side by side (KOR-73, [ADR-100](../adr/100-parallel-subscription-logins.md)).** When the preselected
 device can run logins side by side (`can` `subscription_parallel`: it announced `subscriptions.parallel`;
@@ -2854,7 +2858,7 @@ The `blue` scale is `50 #e6f0ff`, `100 #d4e5ff`, `200 #b3d1ff`, `300 #5fa8ff`, `
 Existing `bg-blue-700` primary buttons therefore use `#1e6ef7`, which has 4.55:1 contrast with white.
 Primary buttons use the existing pattern with `bg-blue-700`; toasts, tooltips, the text protocol of the task tab
 "Claude Code" (`.claude-protocol` in `src/index.css`, fixed colours that do not follow these scales), and command blocks
-stay dark.
+stay dark, in the light and in the dark theme (below).
 Existing `text-blue-800` links use `#0b57cf`, which has 6.4:1 contrast on white and 6.1:1 on `gray-50`.
 The Tailwind red, amber, green, purple, and indigo scales stay unchanged. The DFX status colours already match the
 Tailwind defaults, while the DFX accent red `#f5516c` does not provide AA contrast as text or below white text.
@@ -2870,6 +2874,79 @@ Work sidebar with medium neutral links and an active entry in `blue-800` on `blu
 At application start the DFX loader is centred on `gray-50` until the first application, error, or unsupported page
 replaces it. When reduced motion is requested, the loader is paused on its first frame. This start loader is not the
 VM or session start indicator prohibited by principle 5.
+
+**Theme: light and dark** (work package WM-04, [ADR-906](../adr/906-work-management.md) §10; only on a hub that has
+the feature `work_management` switched on, ADR-906 §11). Everything above is the **light theme**, and it is the one
+look of the client on a hub with the feature off.
+
+- **Tokens.** Every colour of an app page that differs between the themes is a semantic token with a light and a dark
+  value: `web/theme/tokens.ts` is the one list – surfaces (`surface`, `surface-page`, `surface-sunken`,
+  `surface-strong`, `surface-inverse`), text (`text` … `text-subtle`), lines (`border-subtle` … `border-emphasis`),
+  the accent, the focus ring, the status families (danger, warning, caution, success, and purple, indigo, pink,
+  orange for marks and badges), and own tokens for what no class reaches (the mark of a closed task, the start
+  loader, the charts). The classes in `src/` keep their Tailwind names: a token names the palette steps it stands for
+  (`text-gray-600` is `text-muted`, `bg-white` is `surface`, a border without a colour class is `border`), its light
+  value is the value of that step above – read from the palette, so the light theme is the base look colour for
+  colour – and only the dark value is new. `web/theme/tailwind.ts` writes the two sets as custom properties
+  (`--theme-<name>`, an RGB triple, so the opacity forms keep working) and draws each class with its property; every
+  token is also a colour of the namespace `theme` (`bg-theme-surface`, `fill-theme-mark-closed`), which new parts use.
+- **The same in both themes,** on purpose: a solid fill under white text (`bg-blue-700`, `bg-red-700`, …) and the
+  marks in a status colour, and light text on a surface that stays dark (`text-white`, `text-gray-100` …
+  `text-gray-400`). Toasts, tooltips and command blocks stay dark in both themes (`surface-inverse`, a step lighter
+  than the dark page so they stand out). The backdrop behind a sheet (`bg-black/40`) and the light lines of the
+  parts that keep their look (`border-white/…`) are the same as well. Each such class stands on the list `SAME` of
+  `web/theme/tokens.ts` with its reason. `web/tests/build/theme-tokens.test.ts` reads every `.ts` and `.tsx` source of `src/` with
+  the matcher of `web/theme/classes.ts` and fails for a colour class that is neither a token's nor on `SAME`. A
+  colour class is there: a colour utility of Tailwind – `bg`, `text`, `border` and its sides, `divide`, `outline`,
+  `ring`, `ring-offset`, `shadow`, `from`/`via`/`to`, `caret`, `accent`, `placeholder`, `stroke`, `fill`,
+  `decoration`; the test compares this list with the theme keys of the installed Tailwind that hold the palette – with
+  a step of any Tailwind scale or `white` or `black`, behind any variant and with any opacity (`hover:`,
+  `placeholder:`, `/40`). The test fails as well for an **arbitrary colour**: a colour utility with a value in
+  brackets, unless the value is clearly no colour – the rule fails closed. Clearly no colour is (a) a value with a
+  type hint of Tailwind that excludes a colour (`length:`, `size:`, `position:`, `percentage:`, `number:`, `url:`,
+  `line-width:`, `absolute-size:`, `relative-size:`, `family-name:`, `generic-name:`; `image:` only with an address
+  or a variable), and (b) a value all of whose parts – split at `_` and `,` outside brackets – are a number or a
+  length (`14px`, `1.5`, `10%`, `1/2`), a length function (`calc(`, `min(`, `max(`, `clamp(`), `url(…)`, or one of
+  the listed keywords of that utility (`inset` and `none` of a shadow; the positions and sizes of a background). So
+  `text-[14px]`, `border-[3px]`, `ring-[3px]`, `stroke-[1.5]`, `from-[10%]`, `bg-[url(x.svg)]`, `bg-[length:…]` and
+  `shadow-[0_1px_2px]` are none. Everything else is a colour use and fails: a hex value, a colour function
+  (`rgb(`, `hsl(`, `oklch(`, `color-mix(`), a colour name (`bg-[red]`), `theme(…)`, a gradient, a value with the
+  hint `color:`, `any:` or `shadow:`, a shadow with one part that is no length (`shadow-[0_0_0_1px_red]`), and a
+  variable without a type hint (`text-[var(--x)]`) – a variable that is no colour gets its hint
+  (`text-[length:var(--x)]`). The test does not look at: the keywords `transparent`, `current` and `inherit`, the
+  landing page's scale `dfx`, the namespace `theme`, the stylesheet `src/index.css`, and colours that are no class –
+  a colour written into an SVG attribute, a style or a canvas call, as the status marks and the terminal look have
+  them. So a new colour class is a decision: a token, or the same in both themes.
+- **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
+  "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
+  parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them
+  draws what it drew on the base, in both themes. While one of these two pages is shown, no look is applied to the
+  document at all: the root carries no `data-theme`, so the canvas behind the page, the scheme of the root's scroll
+  bar and the browser's `theme-color` (`#ffffff`) are those of before the theme, whatever the person chose and
+  whatever the device asks for – the landing page is drawn pixel for pixel the same for a light and a dark device.
+  The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a first load, on a
+  navigation inside the app to and from the page, and when the task page changes between its tab "Claude Code" and
+  its other tabs, which take part in the theme.
+- **The choice** is a setting of the person at the hub (`settings.theme` of `GET /v1/me`, `PUT /v1/me/settings`,
+  03-api.md §4.1): `system` – "Like the device", the value of a person who chose nothing –, `light` or `dark`. The
+  section "Appearance" of `/settings/preferences` shows the hub's stored value as a group of three buttons and saves
+  a click; the chosen button and the look change only with the hub's answer, and a refusal is said in words. The
+  client keeps no choice of its own, in no build and in no storage of the browser (KONZEPT E-50): until the hub's
+  answer names the choice – before the sign-in, and after a reload until the profile is read – the client follows
+  the device (`prefers-color-scheme`, also when it changes while the page is open).
+- **On the page** the look is the attribute `data-theme` (`light` or `dark`) of the document's root, which the dark
+  set answers to, with `color-scheme` for the browser's own parts (form controls, scroll bars; a text field stands on
+  `surface`) and the browser's `theme-color` (the token `surface`). Before the hub's configuration is read – the
+  start loader, the blocking error page, the unsupported-browser page – the client cannot know the switch and
+  applies nothing: these pages are light. On a page that keeps its own look nothing is applied either (above). The header's logo has light letters in the dark theme. A chart draws on a
+  canvas and in SVG attributes: it reads its colours from the chart tokens when it is drawn and is drawn again when
+  the look changes (`ui/charts/colors.ts`); in the light theme its axes are uPlot's own.
+- **Contrast** (§12.3) holds in both themes: the token test computes WCAG AA for every pair of a text token and the
+  surfaces it stands on (4.5:1) and for the focus ring, the strong lines and the drawn marks (3:1), in the light and
+  in the dark set, and `web/e2e/theme.spec.ts` runs axe-core on the dark pages on the desktop and both phones.
+- **With the feature off** (and on a hub from before it) the client sets no `data-theme`, shows no section
+  "Appearance" and sends no `theme`: the page is the light theme whatever the device asks for and whatever is
+  stored.
 
 ### 12.3b One presentation per piece of information
 

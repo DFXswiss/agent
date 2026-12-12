@@ -112,6 +112,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'mail.settings',
   'mail.use',
   'mail.write',
+  'mailbox.use',
   'model.provider_outside_allowlist',
   'notification.push_subscribe',
   'notification.push_unsubscribe',

@@ -990,7 +990,7 @@ class MailRead(Strict):
     count: Annotated[int, Field(ge=0, le=20)]
     waited_seconds: Annotated[int, Field(ge=0, le=330)]
     timed_out: bool
-    result: Literal["ok", "not_found", "upstream_error", "timeout"]
+    result: Literal["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"]
 
 
 class MailWrite(Strict):

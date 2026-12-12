@@ -83,6 +83,12 @@ def test_the_body_check_knows_the_smtp_fields() -> None:
     assert not credentials.valid_mailbox(body(smtp_host="smtp example"))
     assert not credentials.valid_mailbox(body(smtp_port=0))
     assert not credentials.valid_mailbox(body(smtp_saves_sent="yes"))
+    # the SMTP sign-in is the IMAP password: a body with the provider's own sign-in (ADR-904 S2c) names no server
+    grant = {"token_url": "https://login.example.com/token", "client_id": "client", "refresh_token": "refresh"}
+    signed = {key: value for key, value in body().items() if key != "imap_password"} | {"oauth": grant}
+    assert credentials.valid_mailbox(signed)
+    assert not credentials.valid_mailbox({**signed, "smtp_host": "smtp.example.com", "smtp_port": 465})
+    assert not credentials.valid_mailbox({**signed, "smtp_saves_sent": True})
 
 
 def test_the_owner_sets_how_sessions_write(tool: Tool, hub: HubFake, account: User) -> None:

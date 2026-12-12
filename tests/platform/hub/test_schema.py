@@ -51,6 +51,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("updated_at", TS),
         ("fallback_own_to_dfx", BOOL),  # KOR-50, migration 0025 (ADR-081)
         ("fallback_operator_to_platform", BOOL),
+        ("theme", T),  # WM-04, migration 20261211172650_user_theme (ADR-906 section 10)
     ],
     "identity_bundle": [("user_id", U), ("slot", T), ("ct", B), ("updated_at", TS)],
     # the hosted orchestrator of a user (ADR-320, migration 0053)
@@ -1851,6 +1852,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("principal", "kind", ["user", "device"]),
         ("user_settings", "model_access", ["auto", "subscription", "api_key", "platform"]),
         ("user_settings", "locale", ["de", "en"]),
+        ("user_settings", "theme", ["system", "light", "dark"]),
         ("ceremony", "kind", ["register", "login", "add_passkey", "recovery", "recovery_rotate"]),
         ("device", "kind", ["platform", "org"]),
         ("device", "state", ["pending_certification", "active", "decertified", "removed"]),
@@ -2015,6 +2017,7 @@ def test_session_states_equal_the_contract(owner: psycopg.Connection[Any], repo_
     [
         ("user_settings", "model_access", "'auto'::text"),
         ("user_settings", "locale", "'en'::text"),
+        ("user_settings", "theme", "'system'::text"),
         ("session", "agent_kind", "'claude-code'::text"),
         ("task", "status", "'inProgress'::text"),  # KOR-77: the previous hub code inserts agent tasks
         ("task", "urgency", "'normal'::text"),

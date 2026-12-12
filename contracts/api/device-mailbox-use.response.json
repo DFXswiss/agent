@@ -2,35 +2,8 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-mailbox-use.response.json",
   "title": "POST /v1/device/mailboxes/{id}/use response",
-  "description": "held_until null (and retry_after_seconds null): the device may act now; a time: the hub holds this mail.send for the owner's confirmation until then - the device acts nothing and asks again after retry_after_seconds, the schedule the hub sets (rule E-76; a device refuses an answer that holds without it, decision_missing) (ADR-904 decision 8).",
+  "description": "The hub allows the use (an empty object); a refusal is 403 forbidden.",
   "type": "object",
-  "properties": {
-    "held_until": {
-      "anyOf": [
-        {
-          "$ref": "../common.json#/$defs/time"
-        },
-        {
-          "type": "null"
-        }
-      ]
-    },
-    "retry_after_seconds": {
-      "anyOf": [
-        {
-          "type": "integer",
-          "minimum": 1,
-          "maximum": 60
-        },
-        {
-          "type": "null"
-        }
-      ]
-    }
-  },
-  "required": [
-    "held_until",
-    "retry_after_seconds"
-  ],
+  "properties": {},
   "additionalProperties": false
 }

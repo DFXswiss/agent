@@ -83,7 +83,7 @@ def _operation(desk: Desk, session: str, kind: str, state: str = "executing", ex
 
 def _use(desk: Desk, device: Actor, mailbox: str, session: str, operation: str) -> httpx.Response:
     return desk.client(device).post(
-        f"/v1/device/mailboxes/{mailbox}/use", json={"session_id": session, "operation_id": operation}
+        f"/v1/device/mailboxes/{mailbox}/write-use", json={"session_id": session, "operation_id": operation}
     )
 
 

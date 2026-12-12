@@ -1194,6 +1194,9 @@
    "DEFAULT_LIMIT": "page",
    "MAX_ANSWER_BYTES": "size"
   },
+  "src/agent_runner/mail/oauth.py": {
+   "MAX_TOKEN_ANSWER_BYTES": "size"
+  },
   "src/agent_runner/mail/reader.py": {
    "MAX_BODY_BYTES": "size",
    "MAX_FROM": "size",
@@ -2709,9 +2712,9 @@
    "/$defs/token_form/properties/use/properties/wgs/maxItems": "answer"
   },
   "contracts/credentials/mailbox.json": {
-   "/properties/imap_port/maximum": "integer",
-   "/properties/use/properties/wgs/maxItems": "answer",
-   "/properties/smtp_port/maximum": "integer"
+   "/$defs/imap_port/maximum": "integer",
+   "/$defs/use/properties/wgs/maxItems": "answer",
+   "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/telegram_bot.json": {
    "/properties/accounts/maxItems": "open"
@@ -3076,11 +3079,6 @@
   "contracts/requests/github.pull_status.response.json": {
    "/oneOf/0/properties/pulls/maxItems": "answer"
   },
-  "contracts/requests/mailbox.check.request.json": {
-   "/$defs/mailbox/properties/imap_port/maximum": "integer",
-   "/$defs/mailbox/properties/use/properties/wgs/maxItems": "answer",
-   "/$defs/mailbox/properties/smtp_port/maximum": "integer"
-  },
   "contracts/requests/objects.json": {
    "/$defs/github_body/properties/scopes/maxItems": "answer",
    "/$defs/migration_check/properties/added/items/properties/late/maximum": "integer",
@@ -3221,7 +3219,7 @@
   "contracts/audit/mail.write.json": {
    "/properties/recipients/maximum": "answer"
   },
-  "contracts/api/device-mailbox-use.response.json": {
+  "contracts/api/device-mailbox-write-use.response.json": {
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   }
  }
