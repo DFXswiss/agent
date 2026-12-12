@@ -10,7 +10,7 @@ import { bodyJson } from '../../../src/core/encoding/json';
 import { AGENT, DEVICE, epochKey, USER, WG } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { lookupPull, personOf, PLACES_MAX, readResponsible, resolved } from '../../../src/core/pulls/responsible';
-import { addKeys, setLog } from '../../../src/core/store/slices/orgs';
+import { addKeys, orgEntry, setLog } from '../../../src/core/store/slices/orgs';
 import { type Actor, idOf, TS } from '../log/world';
 import { taskWorld, type TaskWorld } from '../tasks/world';
 import { sealedRow, wgKey } from './rows';
@@ -292,6 +292,40 @@ describe('answers of other forms', () => {
       others: [],
       unverified: 1,
     });
+  });
+});
+
+describe('a title under an epoch the browser holds no key for', () => {
+  it('names the task without a title', async () => {
+    const t = await taskWorld({ member: true });
+    const link = await sealedRow(t, { task: TASK, ref: REF });
+    const rows = [await involved(t, link.tag, TASK, 'created')];
+    // the workgroup rotates to epoch 2; the browser has the new log but no key of epoch 2
+    await t.world.batch(t.ada, [{ type: 'rotate', scope: 'wg', scope_id: t.wg, epoch: 2 }]);
+    setLog(t.store, t.org, t.world.log!);
+    const newer = t.world.held.get(t.ada.id)!.get(epochKey(WG, t.wg, 2))!;
+    expect(orgEntry(t.store.getState().orgs, t.org).keys.has(epochKey(WG, t.wg, 2))).toBe(false);
+    counter += 1;
+    const header = newHeader({
+      id: await idOf(`epoch 2 meta ${counter}`),
+      org: t.org,
+      scope: WG,
+      scope_id: t.wg,
+      epoch: 2,
+      author: t.ada.id,
+      kind: 'task.meta',
+      ts: TS,
+      lh: t.world.log!.head.seq,
+      wg: t.wg,
+      task: TASK,
+      ref: '',
+    });
+    const event = await sealEvent(newer, header, bodyJson({ title: 'Sealed under epoch 2' }), t.ada.identity.sig.privateKey);
+    const title = { scope_seq: counter, received_at: AT, event };
+    answer(t, link.tag, link, rows, [taskRow(t, TASK, { title, assignee_id: null, opened: [await meta(t, TASK, 'x')] })]);
+    const found = await readResponsible(t.context, t.org, REF);
+    expect(found.task).toMatchObject({ taskId: TASK, title: null });
+    expect(found.task!.person).toEqual({ userId: t.ada.id, rule: 'opener', via: null });
   });
 });
 
