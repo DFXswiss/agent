@@ -1,11 +1,13 @@
 """The tool for AI chat programs without a command line (KOR-63): `mcp` serves it as a local MCP server over stdio,
 `install-connector` enters that server in the configuration of Claude Desktop.
 
-The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP, stdio transport) and has three tools: `search`
+The server speaks newline-delimited JSON-RPC 2.0 on stdin/stdout (MCP, stdio transport) and has four tools: `search`
 (the lookup of `agent-platform search`), `run` (one command, run in-process exactly as `cli.run` runs it, with the
-same result object) and `set_task_mode` (`{task_id, mode, on}`: the command `task mode on|off --task --mode`, KOR-75,
-ADR-098 section 3). It serves both eras of the protocol: a client that sends `initialize` gets the handshake of
-revision 2025-11-25 and earlier, a request carrying the version in `_meta` is served without one (2026-07-28,
+same result object), `set_task_mode` (`{task_id, mode, on}`: the command `task mode on|off --task --mode`, KOR-75,
+ADR-098 section 3) and `send_direct_message` (`{org, to, text}` or `{reply_to, text}`: the command `message send` or
+`message reply` with the text on stdin, ADR-1050 C7). It serves both eras of the protocol: a client that sends
+`initialize` gets the handshake of revision 2025-11-25 and earlier, a request carrying the version in `_meta` is
+served without one (2026-07-28,
 https://modelcontextprotocol.io/specification/latest). Nothing but protocol messages reaches stdout: while serving,
 `sys.stdout` is stderr, and commands get their stdin from the tool call, never from the protocol stream.
 
@@ -113,6 +115,28 @@ TOOLS: list[dict[str, Any]] = [
             "additionalProperties": False,
         },
     },
+    {
+        "name": "send_direct_message",
+        "title": "Send a direct message to a member",
+        "description": (
+            "Write an end-to-end encrypted direct message to another member of an organization your user belongs to "
+            '(ADR-1050), as the command "message send --org <org> --to <user> --text -" does, or answer one with '
+            'reply_to (the command "message reply --message <id>"), with the same JSON result. Read messages with run '
+            'and args ["message", "list", "--org", "<org>"]. Only when your user asks for it; the hub refuses it with '
+            "direct_messages_off where the feature is switched off."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "org": {"type": "string", "description": "the organization both belong to (not with reply_to)"},
+                "to": {"type": "string", "description": "the recipient's user ID (not with reply_to)"},
+                "reply_to": {"type": "string", "description": "the message to answer (instead of org and to)"},
+                "text": {"type": "string", "description": "the text, at most 2000 characters"},
+            },
+            "required": ["text"],
+            "additionalProperties": False,
+        },
+    },
 ]
 
 
@@ -169,10 +193,26 @@ def tool_set_task_mode(arguments: Mapping[str, Any], environ: Mapping[str, str])
     return tool_run({"args": ["task", "mode", "on" if on else "off", f"--task={task}", f"--mode={mode}"]}, environ)
 
 
+def tool_send_direct_message(arguments: Mapping[str, Any], environ: Mapping[str, str]) -> dict[str, Any]:
+    """`message send` (`org`, `to`) or `message reply` (`reply_to`) with the text on stdin (ADR-1050 C7)."""
+    text = arguments.get("text")
+    names = set(arguments)
+    if not isinstance(text, str) or not all(isinstance(value, str) for value in arguments.values()):
+        return _bad()
+    if names == {"reply_to", "text"}:
+        argv = ["message", "reply", f"--message={arguments['reply_to']}", "--text", "-"]
+    elif names == {"org", "to", "text"}:
+        argv = ["message", "send", f"--org={arguments['org']}", f"--to={arguments['to']}", "--text", "-"]
+    else:
+        return _bad()
+    return tool_run({"args": argv, "stdin": text}, environ)
+
+
 HANDLERS: dict[str, Callable[[Mapping[str, Any], Mapping[str, str]], dict[str, Any]]] = {
     "search": tool_search,
     "run": tool_run,
     "set_task_mode": tool_set_task_mode,
+    "send_direct_message": tool_send_direct_message,
 }
 
 

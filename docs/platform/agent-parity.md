@@ -250,6 +250,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | community-delete | screens/community (own message; moderators any message) | `community delete --id` | done |
 | community-moderate | screens/community (mute, unmute, muted users) | `community mutes`, `community mute\|unmute --user` | done |
 | community-key | screens/community (key request, serving requests of others; background job) | `community key --wait`, `community serve` | done |
+| direct-messages-send | screens/messages (write to a member, reply; ADR-1050, feature `direct_messages`) | `message send --org --to --text`, `message reply --message --text` | done |
+| direct-messages-read | screens/messages (conversations with unread counts, one conversation, read marks; ADR-1050, feature `direct_messages`) | `message list --org --with --before`, `message read --org --with --until` | done |
 | account-user-id | settings/account | `status` | done |
 | situation-view | – (not in the web client yet) | package KOR-39 delivers (situation view) | pending |
 | credit-balance | shell (header item "Credit": the balance, "Credit used up") | `billing --org` | done |
