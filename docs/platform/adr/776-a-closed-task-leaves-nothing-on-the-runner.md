@@ -34,7 +34,9 @@ Status: Accepted (2026-12-07)
   the hub itself (`Wiper.sweep`, `taskwipe.hubstate`): at most every 10 minutes, for up to 20 tasks it still holds
   rows of (`wipe.HELD`: sessions, checkpoints and logs, and the kept chat and task whiteboard - `read_event` - and
   title and agent name - `profile_event` kinds `task.meta`, `task.agent_name` - of a task that never ran on the
-  device; and every task it holds a key of, `TaskKeys.tasks`, whose event copies are sealed with it), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
+  device; its auto-merge attempts, `runner.auto_merge_attempt`, also of a link the watch cannot open of a task the
+  device holds nothing else of, ADR-695 section 10; and every task it holds a key of, `TaskKeys.tasks`, whose event
+  copies are sealed with it), none listed and none recorded, in turn by task ID, it reads the existing `GET /v1/device/tasks/{task}`. An
   open task is asked again only after every other such task was, so the requests stay at 20 per 10 minutes however
   many tasks the device received events of. `closed` records the task; `404` (`gone`: the device was unassigned from
   the task's workgroup, or the task does not exist) records it as well, as `gone` (`runner.task_wipe.learned`, see §3)

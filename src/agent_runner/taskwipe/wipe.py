@@ -10,16 +10,19 @@ whose wipe made an attempt it also deletes the copies the task's key no longer o
 destroyed the key and its commit failed). The desired state
 lists only sessions that have not ended, in workgroups the device serves; so `sweep` also learns the closed tasks
 without a listed session: at most every `SWEEP_S` it asks the hub (`GET /v1/device/tasks/{task}`, `taskwipe.hubstate`)
-for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, and
-the kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event`
-kinds `task.meta` and `task.agent_name` - and every task it holds a key of, `taskkeys.TaskKeys.tasks`), none of them
+for the state of up to `SWEEP_BATCH` tasks the device still holds rows of (`HELD`: sessions, checkpoints and logs, the
+kept chat, task whiteboard, title and agent name of a task that never ran here - `read_event`, `profile_event` kinds
+`task.meta` and `task.agent_name` -, auto-merge attempts - `auto_merge_attempt`, also the row the watch writes for a
+link it cannot open of a task the device holds nothing else of - and every task it holds a key of,
+`taskkeys.TaskKeys.tasks`), none of them
 listed and none recorded, in turn by task ID: an open task is
 asked again only after every other candidate was, so the requests stay at `SWEEP_BATCH` per `SWEEP_S` however many
 tasks the device holds rows of. `closed` records the task, and so does `gone` - the hub does not let the device read
 it any more (`404`: the device was unassigned from its workgroup, or the task does not exist): what the device may no
 longer read, it no longer keeps. `open` and an unreachable hub change nothing. This covers a task whose sessions all
-ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a device
-unassigned from the workgroup, and the tasks closed before this change. The row keeps
+ended before the close, a task that never ran on this device but whose chat, whiteboard or title it received, a task
+the device holds only the auto-merge attempts of, a device unassigned from the workgroup, and the tasks closed before
+this change. The row keeps
 how the task was learned (`learned`): the hub refuses an audit item naming a task the device may not read, so the
 audits of a `gone` task name it only as their target (`audit_body`) and the hub stores them as rows of the device. The
 device may leave the workgroup while the wipe waits, so a task learned `closed` that the desired state no longer names
@@ -102,7 +105,9 @@ blobs another task of the device also used (step 3; an archive taken by a caller
 goes with the first wipe of a task that used it, a later use downloads or stores it again), the daemon log (IDs and
 codes only, rotated), the rows of open tasks that refer to the closed one and the merge gate's references with
 session tags (`merge_gate_fact`, step 4: a rejection by a closed reviewing task still blocks its head, and a session
-that wrote the pull request is still kept apart from its verdicts). The runner's PostgreSQL keeps
+that wrote the pull request is still kept apart from its verdicts). No auto-merge attempt row of the task stays: each
+goes in step 4 once the gate `auto_merge` lets the wipe through, also the row of a link the watch could not open of a
+task the device holds nothing else of (`HELD` finds that task). The runner's PostgreSQL keeps
 deleted rows as dead row versions in its data files and WAL until the space is reused (normal autovacuum; no `VACUUM
 FULL`, which would not reach the WAL or a clone either); of an operation's result and answer, and of the task's event
 copies, they hold only the ciphertext under the destroyed key next to the reference keys of its type
@@ -170,11 +175,13 @@ HELD = (
     " UNION SELECT task_id::text FROM runner.context_object"
     " UNION SELECT task_id::text FROM runner.read_event WHERE task_id IS NOT NULL"
     " UNION SELECT object_id::text FROM runner.profile_event WHERE kind = ANY(%(profile_kinds)s)"
+    " UNION SELECT task_id::text FROM runner.auto_merge_attempt"
 )
 """The tasks the device holds rows of (the sweep's candidates): sessions, checkpoints and logs, and - for a task that
 never ran here - its kept chat and task whiteboard (`read_event`) and its title and agent name (`profile_event` kinds
-`task.meta`, `task.agent_name`). The sweep adds every task the device holds a key of (`TaskKeys.tasks`): its event
-copies are sealed with it."""
+`task.meta`, `task.agent_name`), and its auto-merge attempts (`auto_merge_attempt`: the watch records the attempt of a
+link it cannot open under the link's task, also of a task the device holds nothing else of; ADR-695 section 10). The
+sweep adds every task the device holds a key of (`TaskKeys.tasks`): its event copies are sealed with it."""
 STATES = frozenset({"closed", "gone", "open"})
 """The answers of a sweep's question: closed, gone (the device does not read the task: unassigned from its workgroup,
 or the task does not exist) or open; None while the hub cannot be asked."""

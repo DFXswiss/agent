@@ -2056,8 +2056,10 @@ registry of what a move closes is `agent_runner.sessions.moving`.
   lists only sessions that have not ended, in workgroups the device serves, the step also asks the hub at most every
   10 minutes about up to 20 tasks it holds rows of without a listed session (`taskwipe.wipe.HELD`: sessions,
   checkpoints and logs, and the kept chat, task whiteboard, title and agent name - `read_event`, `profile_event` kinds
-  `task.meta`, `task.agent_name` - of a task that never ran on the device, and every task it holds a key of,
-  `taskkeys.TaskKeys.tasks`; `GET /v1/device/tasks/{task}`,
+  `task.meta`, `task.agent_name` - of a task that never ran on the device, its auto-merge attempts -
+  `runner.auto_merge_attempt`, also the row the watch writes for a link it cannot open of a task the device holds
+  nothing else of, ADR-695 §10 - and every task it holds a key of, `taskkeys.TaskKeys.tasks`;
+  `GET /v1/device/tasks/{task}`,
   `taskwipe.hubstate`), in turn by task ID, so an open task is asked again only after every other candidate: `closed`
   and `404` (the device no longer serves the task's workgroup, or the task does not exist) record the task; `open` and
   an unreachable hub change nothing.

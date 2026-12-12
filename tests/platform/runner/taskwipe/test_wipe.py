@@ -1758,6 +1758,39 @@ def test_the_sweep_wipes_the_chat_and_title_of_a_closed_task_that_never_ran_here
     run(store_dsn, tmp_path / "home", body)
 
 
+def test_the_sweep_wipes_the_attempt_of_an_unopened_link_of_a_task_the_device_holds_nothing_else_of(
+    store_dsn: str, tmp_path: Path
+) -> None:
+    """Defect 1 of Review 2 on 0bd038a: the watch records the attempt of a link it cannot open under the link's task
+    (`automerge.UNBEGUN`), also when the device holds nothing else of that task (its wipe ran before). The sweep finds
+    the task by that row (`HELD`), reported or not; the gate `auto_merge` holds its wipe while the row is not reported,
+    and once the hub answered it no longer awaits the attempt (`automerge.SETTLE`) the wipe removes it. Another task's
+    row stays."""
+
+    async def body(rig: Rig) -> None:
+        task, reported, other, attempt, taken = uuid7(), uuid7(), uuid7(), uuid7(), uuid7()
+        for ident, owner in ((attempt, task), (taken, reported), (uuid7(), other)):
+            await rig.execute(automerge.UNBEGUN, ident, owner, uuid7(), 1, "t" * 43)
+        await rig.execute(automerge.ACKNOWLEDGE, [taken])  # the hub took its outcome before the sweep
+        asked: list[str] = []
+
+        async def ask(task_id: str) -> str | None:
+            asked.append(task_id)
+            return "open" if task_id == other else "closed"
+
+        assert sorted(await wiper(rig).sweep(frozenset(), ask)) == sorted([task, reported])
+        assert sorted(asked) == sorted([task, reported, other])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "waiting"
+        assert (await rig.row(task)).reason == "auto_merge"
+        assert await wiper(rig).attempt(await rig.row(reported), frozenset()) == "done"
+        await rig.execute(automerge.SETTLE, [attempt])
+        assert await wiper(rig).attempt(await rig.row(task), frozenset()) == "done"
+        assert await rig.rows("SELECT task_id::text FROM runner.auto_merge_attempt") == [(other,)]
+        assert len(await rig.audits()) == 2
+
+    run(store_dsn, tmp_path / "home", body)
+
+
 def test_a_checkpoint_that_holds_the_blob_store_holds_the_wipe(store_dsn: str, tmp_path: Path) -> None:
     """A checkpoint or restore holds the blob store's shared lock: the wipe removes no blob under it and waits."""
     home = tmp_path / "home"

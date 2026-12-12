@@ -162,10 +162,14 @@ def merged_part(hub: Hub) -> Any:
     return hub.reports[-1]["auto_merge"]
 
 
-async def attempts(r: R10) -> list[tuple[Any, ...]]:
+async def attempts(r: R10, *, task: bool = False) -> list[tuple[Any, ...]]:
+    """The device's attempt rows, oldest first: ID, outcome, code, reported; with `task`, then the task they belong to
+    (the column the wipe and its gate `auto_merge` find them by)."""
+    owner = ", task_id::text" if task else ""
     async with r.ok.env.pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT id::text, outcome, code, reported_at IS NOT NULL FROM runner.auto_merge_attempt ORDER BY created_at"
+            f"SELECT id::text, outcome, code, reported_at IS NOT NULL{owner} FROM runner.auto_merge_attempt"
+            " ORDER BY created_at"
         )
         return list(await cur.fetchall())
 
@@ -475,14 +479,14 @@ def test_an_outcome_whose_answer_was_lost_is_settled_once_the_hub_no_longer_awai
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
 
-async def stored(r: R10, ident: str, tag: str, outcome: str | None) -> None:
-    """A row of the device for the attempt `ident` of the link `tag` (`outcome` None: its daemon stopped during the
-    merge call)."""
+async def stored(r: R10, ident: str, tag: str, outcome: str | None, task: str = TASK) -> None:
+    """A row of the device for the attempt `ident` of the link `tag` of `task` (`outcome` None: its daemon stopped
+    during the merge call)."""
     async with r.ok.env.pool.connection() as conn:
         await conn.execute(
             "INSERT INTO runner.auto_merge_attempt (id, task_id, wg_id, epoch, tag, outcome, done_at)"
             " VALUES (%s, %s, %s, 1, %s, %s, CASE WHEN %s::text IS NULL THEN NULL ELSE now() END)",
-            (ident, TASK, WG, tag, outcome, outcome),
+            (ident, task, WG, tag, outcome, outcome),
         )
 
 
@@ -550,25 +554,29 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
     """Defect 3 of Review 2 on 5c16404: a link this device cannot open (it holds no record of the link's session) is
     reported `checking`; the attempt its assignment names - pending or ordered - is never carried out and no fact is
     read: an attempt without a row is recorded and reported `outdated`, a stored outcome is reported, a row without an
-    outcome is not (no pull request is read), and an item without an order carries no `auto_merge`."""
+    outcome is not (no pull request is read), and an item without an order carries no `auto_merge`. The row belongs to
+    the item's task (Review 2 on 0bd038a, defect 2), here one the device holds nothing else of: the sweep finds it by
+    that row (`wipe.HELD`, defect 1)."""
     github = start_github(world=world())
     hub = MergeHub()
     with_hub(monkeypatch, hub)
     state = World()
     state.install(monkeypatch)
+    task = str(uuid7())
 
     async def body(r: R10) -> None:
         sid, deliverer = await checked_out(r)
         tag = await candidate(r, hub, sid)
         hub.items[0]["session_id"] = str(uuid7())  # no record of that session on this device
+        hub.items[0]["task_id"] = task  # nor anything else of its task
         ident, key = str(uuid7()), "A" * 43
+        if named == "stored":
+            await stored(r, ident, tag, "merged", task)
+        elif named == "unsettled":
+            await stored(r, ident, tag, None, task)
         raw: Any = order(identity_id=None, pending_attempt={"id": ident})
         if named == "ordered":
             raw = order(attempt={"id": ident, "head_key": key, "facts_key": key})
-        elif named == "stored":
-            await stored(r, ident, tag, "merged")
-        elif named == "unsettled":
-            await stored(r, ident, tag, None)
         elif named == "candidate":
             raw = order()  # a candidate without an attempt: nothing to record, nothing stored
         elif named == "none":
@@ -586,8 +594,11 @@ def test_a_link_the_device_cannot_open_reports_the_outcome_of_its_attempt_and_me
         expected = None if outcome is None else {"id": ident, "outcome": outcome, "code": None}
         assert report["auto_merge"] == {"facts": None, "attempt": expected}
         # the answer took a reported outcome; a row without one stays, and the hub awaits it (asked, kept)
-        assert await attempts(r) == [(ident, outcome, None, outcome is not None)]
+        assert await attempts(r, task=True) == [(ident, outcome, None, outcome is not None, task)]
         assert hub.asked == ([[ident]] if outcome is None else [])
+        async with r.ok.env.pool.connection() as conn:
+            cur = await conn.execute(wipe.HELD, {"profile_kinds": []})
+            assert task in {row[0] for row in await cur.fetchall()}
 
     run10(store_dsn, github, tmp_path, body, guest=guest(tmp_path), extra=SIGNED)
 
