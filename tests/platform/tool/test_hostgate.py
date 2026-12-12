@@ -205,15 +205,26 @@ def test_a_permission_counts_only_within_its_bound_whatever_the_file_says(home: 
 
 
 def test_each_operation_is_handed_over_once(home: Home, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Review 1 of #998, defect 3: the record of handed operations is durable and bounded."""
+    """Review 1 of #998, defect 3, and pass 2, defect 1: the record of handed operations is durable; an ID is kept as
+    long as its request could be accepted (`HANDLED_KEEP`), a young ID is never evicted - at the cap a new request is
+    refused - and only older IDs are dropped."""
     assert hostgate.first_hand_over(home, "a", NOW)
     assert not hostgate.first_hand_over(home, "a", NOW)
     assert hostgate.first_hand_over(home, "b", NOW + timedelta(milliseconds=500))
     monkeypatch.setattr(hostgate, "MAX_HANDLED", 2)
-    assert hostgate.first_hand_over(home, "c", NOW + timedelta(seconds=1))
+    # the cap reached with young IDs: the new one is refused and nothing young is dropped
+    assert not hostgate.first_hand_over(home, "c", NOW + timedelta(seconds=1))
+    assert set(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == {"a", "b"}
+    assert not hostgate.first_hand_over(home, "a", NOW + hostgate.HANDLED_KEEP)  # still young: never twice
+    # once older than HANDLED_KEEP an ID is dropped (its request can no longer be accepted), which makes room
+    later = NOW + hostgate.HANDLED_KEEP + timedelta(milliseconds=1)
+    assert hostgate.first_hand_over(home, "c", later)
     assert set(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == {"b", "c"}
+    # a time that does not read never counts as old
+    (home.path / hostgate.HANDLED_FILE).write_text(json.dumps({"x": "never", "y": "2020-01-01T00:00:00.000Z"}))
     (home.path / (hostgate.HANDLED_FILE + ".tmp")).write_text("left over")
-    assert hostgate.first_hand_over(home, "d", NOW + timedelta(seconds=2))
+    assert hostgate.first_hand_over(home, "d", NOW)
+    assert set(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == {"x", "d"}
     for broken in ("{", "[]"):
         (home.path / hostgate.HANDLED_FILE).write_text(broken)
         with pytest.raises(PlatformError) as refused:

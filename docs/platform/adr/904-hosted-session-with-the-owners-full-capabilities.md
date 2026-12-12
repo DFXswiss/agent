@@ -206,8 +206,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
   `host.browser.*` (rows 2g and 3b) and the menu bar switch. Specification: 03-api.md sections 4.1, 4.5, 6.1 and 9,
   05-runner.md section 12.3e, 11-agent-access.md section 8.4; contracts: `contracts/changes/ADR-904.md`.
   The laptop's gate also holds: the question shows the whole command, the size and an escaped start of standard input
-  or of a file's content (no control or invisible character hides a part); an operation runs at most once (the IDs the
-  bridge was handed are kept on the laptop) and only while its `operation.params` event is at most 15 minutes old; a
+  or of a file's content (no control, invisible or blank character and no run of spaces hides a part); an operation runs
+  at most once (the IDs of verified requests are kept on the laptop for 20 minutes, never evicted while young) and only while its `operation.params` event is at most 15 minutes old; a
   standing permission counts only within 480 minutes of its grant; a switch off at the hub stops a running command and
   stays off on the laptop. Residual, accepted with decision 5: `host.file` never touches the agent tool's state
   directory, but a command the owner allows runs in the owner's account and can write the gate's settings

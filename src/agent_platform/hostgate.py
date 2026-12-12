@@ -19,8 +19,10 @@ agent tool: this gate is the person's own, like a passkey, not a policy of the p
   best effort: a shell can always find another way to a credential the account holds. The owner accepts this residual
   as an exception of rule E-50 (ADR-904 decision 5); the harness rules tell every session that the bridge is never for
   GitHub, model access or SSH.
-- **Once per operation** (`first_hand_over`): the IDs of the operations handed over are kept in `host-handled.json`
-  (the newest `MAX_HANDLED`), so an operation handed over again never runs a second time.
+- **Once per operation** (`first_hand_over`): the IDs of the verified operations handed over are kept in
+  `host-handled.json` for `HANDLED_KEEP` - as long as their `operation.params` event could still be accepted - so an
+  operation handed over again never runs a second time. Only a request whose parameters verified as the session
+  device's is recorded, and a young ID is never evicted: at `MAX_HANDLED` young IDs a new request is refused instead.
 
 The file `host.json` (0600, in the agent tool's directory) holds `{confirm, permissions:[{task, category, granted,
 until}]}`. A permission counts only while `until` lies at most `MAX_PERMISSION_MINUTES` after `granted` and `granted`
@@ -52,8 +54,10 @@ SETTINGS_FILE = "host.json"
 OFF_FILE = "host.off"
 HANDLED_FILE = "host-handled.json"
 MAX_HANDLED = 1000
-"""Operation IDs kept as handed over (far more than requests can arrive while an `operation.params` event is fresh,
-`hostbridge.MAX_PARAMS_AGE`)."""
+"""Young operation IDs kept at most; at this count a new request is refused, a young ID is never evicted."""
+HANDLED_KEEP = timedelta(minutes=20)
+"""How long an operation ID is kept: the oldest accepted `operation.params` event (`hostbridge.MAX_PARAMS_AGE`, 15
+minutes) plus the clock skew it may have (`hostbridge.MAX_SKEW`, 5 minutes); an older ID cannot be accepted again."""
 HUB_CHECK_SECONDS = 5.0
 """How often a running command or question asks the hub whether the bridge is still on (`OffWatch`)."""
 CONFIRMER_ENV = "AGENT_PLATFORM_HOST_CONFIRMER"
@@ -212,10 +216,19 @@ def permitted(settings: Settings, task: str, op_type: str, now: datetime) -> boo
     return False
 
 
+def _older(value: object, limit: datetime) -> bool:
+    """The recorded time lies before `limit` (a time that does not read never counts as old)."""
+    found = _parsed(value)
+    return found is not None and found < limit
+
+
 def first_hand_over(home: Home, operation_id: str, now: datetime | None = None) -> bool:
-    """Record that the operation was handed over; False when it was handed over before (it must not run again). The
-    record is written before anything runs and keeps the newest `MAX_HANDLED`; a record that does not read is
+    """Record that the verified operation was handed over (the caller records it after its parameters verified and
+    before anything runs); False when it was handed over before, or when `MAX_HANDLED` young IDs are kept already (it
+    must not run). IDs older than `HANDLED_KEEP` are dropped - their `operation.params` event can no longer be accepted
+    - and a young one is never dropped, also one whose time does not read; a record that does not read is
     `state_damaged` (the bridge stops rather than run an operation twice)."""
+    moment = datetime.now(UTC) if now is None else now
     home.ensure_dir()
     path = home.path / HANDLED_FILE
     try:
@@ -228,8 +241,10 @@ def first_hand_over(home: Home, operation_id: str, now: datetime | None = None) 
         raise PlatformError("state_damaged", reason=HANDLED_FILE)
     if operation_id in data:
         return False
-    data[operation_id] = _time(datetime.now(UTC) if now is None else now)
-    kept = dict(sorted(data.items(), key=lambda item: str(item[1]))[-MAX_HANDLED:])
+    kept = {key: value for key, value in data.items() if not _older(value, moment - HANDLED_KEEP)}
+    if len(kept) >= MAX_HANDLED:
+        return False
+    kept[operation_id] = _time(moment)
     temporary = path.with_name(path.name + ".tmp")
     with contextlib.suppress(FileNotFoundError):
         temporary.unlink()

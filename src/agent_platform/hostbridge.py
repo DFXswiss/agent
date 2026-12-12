@@ -32,6 +32,7 @@ import base64
 import contextlib
 import json
 import os
+import re
 import subprocess
 import threading
 import time
@@ -296,21 +297,62 @@ def bounded(result: dict[str, Any]) -> dict[str, Any]:
     return result
 
 
+DEFAULT_IGNORABLE = (
+    (0x00AD, 0x00AD),
+    (0x034F, 0x034F),
+    (0x061C, 0x061C),
+    (0x115F, 0x1160),
+    (0x17B4, 0x17B5),
+    (0x180B, 0x180F),
+    (0x200B, 0x200F),
+    (0x202A, 0x202E),
+    (0x2060, 0x206F),
+    (0x3164, 0x3164),
+    (0xFE00, 0xFE0F),
+    (0xFEFF, 0xFEFF),
+    (0xFFA0, 0xFFA0),
+    (0xFFF0, 0xFFF8),
+    (0x1BCA0, 0x1BCA3),
+    (0x1D173, 0x1D17A),
+    (0xE0000, 0xE0FFF),
+)
+"""Unicode's `Default_Ignorable_Code_Point` (DerivedCoreProperties): drawn as nothing, also the Hangul fillers and
+variation selectors whose category is a letter or a mark."""
+BLANK = frozenset({0x2800})
+"""Letter- or symbol-class characters drawn blank that are no default ignorable: the Braille blank."""
+SPACE_RUN = 4
+"""Plain spaces in a row from which a run is written as `\\u{20}*<count>` (a long run pushes a part out of sight)."""
+
+
+def _hidden(char: str) -> bool:
+    """A character a person would not see as itself (`visible`)."""
+    point = ord(char)
+    if point in BLANK or any(low <= point <= high for low, high in DEFAULT_IGNORABLE):
+        return True
+    return char != " " and unicodedata.category(char)[0] in "CZ"
+
+
+def _escaped(char: str) -> str:
+    if char == "\\":
+        return "\\\\"
+    if char in "\n\t\r":
+        return {"\n": "\\n", "\t": "\\t", "\r": "\\r"}[char]
+    return f"\\u{{{ord(char):04X}}}" if _hidden(char) else char
+
+
 def visible(text: object) -> str:
     """`text` with every character a person would not see as itself escaped: control characters (also newline and
     tab), format characters (the bidirectional overrides and isolates, zero-width joiners), separators other than the
-    plain space, private-use and unassigned ones, as `\\n`, `\\t`, `\\r` or `\\u{XXXX}`, and the backslash doubled - so
-    what the owner reads is what runs, on one line per field."""
+    plain space, private-use and unassigned ones, the default ignorable ones and blank letters (the Hangul fillers,
+    the Braille blank), as `\\n`, `\\t`, `\\r` or `\\u{XXXX}`, the backslash doubled, and a run of `SPACE_RUN` or more
+    plain spaces as `\\u{20}*<count>` - so what the owner reads is what runs, on one line per field."""
     found = []
-    for char in str(text):
-        if char == "\\":
-            found.append("\\\\")
-        elif char in "\n\t\r":
-            found.append({"\n": "\\n", "\t": "\\t", "\r": "\\r"}[char])
-        elif char != " " and unicodedata.category(char)[0] in "CZ":
-            found.append(f"\\u{{{ord(char):04X}}}")
+    for run in re.finditer(r" +|[^ ]", str(text)):
+        part = run.group()
+        if part.startswith(" "):
+            found.append(part if len(part) < SPACE_RUN else f"\\u{{20}}*{len(part)}")
         else:
-            found.append(char)
+            found.append(_escaped(part))
     return "".join(found)
 
 
@@ -353,9 +395,10 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
     try:
         if request.get("type") not in TYPES:
             raise Refusal("invalid")
+        params = params_of(account, request)
+        # recorded only once its parameters verified (a flood of made-up IDs records nothing) and before anything runs
         if not hostgate.first_hand_over(home, str(request["operation_id"])):
             raise Refusal("unverified")  # a request handed over again never runs twice
-        params = params_of(account, request)
         settings = hostgate.load(home)
         if request["type"] == "host.exec" and hostgate.refused_command(str(params.get("command", ""))):
             raise Refusal("refused_tool")

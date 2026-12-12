@@ -1099,12 +1099,14 @@ never queued for later. One-time setup on a Mac: a LaunchAgent in your login ses
 files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
 `agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
 bridge off - `host off` here, or at the hub from another computer or the web - stops a running command or question
-within seconds and leaves the off marker on this computer; while it is there, every start with `--respect-off` ends at
+and leaves the off marker on this computer: at once for `host off` here, within seconds for a switch at the hub while
+this computer reaches the hub (while it does not, the command runs to its own timeout unless you run `host off` here); while it is there, every start with `--respect-off` ends at
 once and switches nothing on. Only your own `host on` (without `--respect-off`) switches it on again.
 
 What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
 standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
-written out (for example `\n` or `\u{202E}`). An operation is run at most once (this computer keeps the IDs it was handed),
+written out (for example `\n` or `\u{202E}`), blank letters such as the Hangul fillers too, and four or more spaces in a
+row as `\u{20}*<count>`. An operation is run at most once (this computer keeps the IDs of verified requests for 20 minutes),
 and one whose request the session's device signed more than 15 minutes earlier is refused. A command gets your
 environment without the agent tool's own variables (`AGENT_PLATFORM_*`). `host.file` never touches this tool's state
 directory, so a session cannot change these settings through it; a command you allow runs as you and could still write

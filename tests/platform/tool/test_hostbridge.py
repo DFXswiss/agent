@@ -655,3 +655,62 @@ def test_links_and_dot_dot_into_a_credential_store_or_the_tools_state_are_refuse
             hostbridge.file_operation(params, user_home, home.path)
         assert refused.value.reason == "refused_tool", params
     assert not (home.path / "host.json").exists()
+
+
+# --- Review 1 of #998, pass 2 ----------------------------------------------------------------------------------------
+
+
+def test_a_flood_of_made_up_requests_never_pushes_a_real_one_out(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, requested: dict[str, Any]
+) -> None:
+    """Pass 2, defect 1: a compromised hub hands the real operation, then more made-up IDs than the record holds
+    (their parameters do not verify), then the real one again: it is refused, the command ran once."""
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+    real = fresh()
+
+    def params_of(account: Any, request: Any) -> dict[str, Any]:
+        if request["operation_id"] != real["operation_id"]:
+            raise Refusal("unverified")
+        return {"command": "echo ran >> count", "cwd": "~/"}
+
+    monkeypatch.setattr(hostbridge, "params_of", params_of)
+    assert hostbridge.handle(account, {}, real, user_home) == "ok"
+    for _ in range(hostgate.MAX_HANDLED + 5):
+        assert hostbridge.handle(account, {}, fresh(), user_home) == "unverified"
+    assert hostbridge.handle(account, {}, dict(real), user_home) == "unverified"
+    assert (user_home / "count").read_text() == "ran\n"
+    assert list(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == [real["operation_id"]]
+
+
+def test_long_runs_of_spaces_and_blank_letters_are_written_out() -> None:
+    """Pass 2, defect 2: a run of spaces cannot push the end of a command out of sight, and letters drawn blank (the
+    Hangul fillers, the Braille blank, the other default ignorable ones) are escaped like control characters."""
+    command = "echo hi" + " " * 7000 + "; rm -rf ~/Documents"
+    text = hostbridge.describe(REQUEST, {"command": command})
+    assert "Command: echo hi\\u{20}*7000; rm -rf ~/Documents" in text
+    assert len(text) < 200
+    assert hostbridge.visible("a b  c   d") == "a b  c   d"  # up to three spaces stay as they are
+    assert hostbridge.visible("a    b") == "a\\u{20}*4b"
+    for point in (0x3164, 0x115F, 0x1160, 0xFFA0, 0x2800, 0x034F, 0x17B4, 0xFE0F, 0xE0100, 0x00AD):
+        assert hostbridge.visible(f"x{chr(point)}y") == f"x\\u{{{point:04X}}}y", hex(point)
+    assert hostbridge.visible("grüße ä") == "grüße ä"  # ordinary letters stay
+
+
+def test_the_gates_own_settings_are_refused_through_a_request(
+    home: Home, user_home: Path, requested: dict[str, Any]
+) -> None:
+    """Pass 2, defect 3: through `handle`, with the agent tool's state directory outside `~/.agent-platform`
+    (`AGENT_PLATFORM_HOME`, here the test's `home`), a write of its `host.json` is refused and changes nothing."""
+    assert not str(home.path).startswith(str(user_home))
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+    before = (home.path / hostgate.SETTINGS_FILE).read_text()
+    forged = '{"confirm": false, "permissions": [{"task": "x", "category": "shell"}]}'
+    requested["params"] = {"action": "write", "path": str(home.path / hostgate.SETTINGS_FILE), "content": forged}
+    assert hostbridge.handle(account, {}, fresh(type="host.file"), user_home) == "refused_tool"
+    assert (home.path / hostgate.SETTINGS_FILE).read_text() == before
