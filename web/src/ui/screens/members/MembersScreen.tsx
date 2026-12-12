@@ -39,6 +39,7 @@ import { Chips } from './Chips';
 import { InviteSection } from './InviteSection';
 import { NameDialog } from './NameDialog';
 import { givenBy } from '../../names/names';
+import { conversationPath } from '../messages/paths';
 import { MAX_ROWS, PAGE, sameValue } from './lists';
 import '../../../core/i18n/lazy/names';
 
@@ -166,7 +167,7 @@ function MemberRowView({ item }: { readonly item: MemberEntry }) {
         {messagesOrg !== null && !row.isMe && (
           <Link
             className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
-            to={`/o/${encodeURIComponent(messagesOrg)}/messages/${encodeURIComponent(row.id)}`}
+            to={conversationPath(messagesOrg, row.id)}
             data-testid="members.item.write"
           >
             {t('messages.write')}

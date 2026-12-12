@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the direct messages of the volume org (ADR-1050, behind
 // the feature `direct_messages`, on in the hub's `local` environment) - the landing page of the conversations, their
-// full list, the conversation with another member (its address is read from the control "Write to" of the landing
-// page) and the full list of its messages.
+// full list, the seeded long conversation with the founder (its address is read from its row on the landing page) and
+// the full list of its messages.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -34,15 +34,18 @@ test('route:/o/:org/messages/all', async ({ volume }, info) => {
 });
 
 test('route:/o/:org/messages/:member', async ({ volume }, info) => {
+  // the seeded long conversation: the founder's `direct_messages` long messages to the joined user
+  // (scripts/hub_test_volume.py `Seeder.direct_messages`), the newest conversation of the landing page, so the calm
+  // guard measures the page with more than ten long messages (C2)
   await volume.open(orgPath(volume.data, '/messages'));
-  const choice = volume.page.getByTestId('direct.start.member').locator('option:not([value=""])').first();
-  const member = await choice.getAttribute('value', { timeout: 120_000 });
-  if (member === null) throw new Error('the volume org names no other member to write to');
-  const path = orgPath(volume.data, `/messages/${encodeURIComponent(member)}`);
+  const row = volume.page.getByTestId('direct.conversation').first();
+  const path = await row.getAttribute('href', { timeout: 120_000 });
+  if (path === null) throw new Error('the volume data holds no conversation of the joined user');
   await openView(volume, info, {
     id: 'route:/o/:org/messages/:member',
     path,
-    ready: (page) => page.getByTestId('direct.thread'),
+    // measured with its ten newest messages on the page, not before they are read and opened
+    ready: (page) => page.getByTestId('direct.messages'),
     primary: (page) => page.getByTestId('direct.composer.text'),
   });
   await openView(volume, info, {

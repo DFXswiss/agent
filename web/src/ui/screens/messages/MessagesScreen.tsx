@@ -11,32 +11,17 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import type { Conversation } from '../../../core/direct/messages';
 import { formatNumber } from '../../../core/i18n';
 import { memberRows } from '../../../core/org/members';
-import type { Directory } from '../../../core/tasks/directory';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { personName } from '../../names/names';
 import { LoadError } from '../errors/pages';
 import { memberName } from '../members/MembersScreen';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { type Load, useConversations } from './data';
-
-/** The path of the conversation with `other` in `org`. */
-export const conversationPath = (org: string, other: string): string =>
-  `/o/${encodeURIComponent(org)}/messages/${encodeURIComponent(other)}`;
-
-/** The path of the landing page of the messages of `org`. */
-export const messagesPath = (org: string): string => `/o/${encodeURIComponent(org)}/messages`;
-
-/** A person's name as the member list shows it (own, provisional or "Name not known yet"), never an ID. */
-export function personName(
-  t: (key: string, params?: Record<string, string>) => string,
-  directory: Directory,
-  id: string,
-) {
-  return memberName(t, { name: directory.members.get(id) ?? null, nameSource: directory.sources.get(id) ?? null });
-}
+import { conversationPath, messagesPath } from './paths';
 
 interface Item {
   readonly org: string;

@@ -19,7 +19,13 @@ import { featureCheck } from '../../src/core/work/features';
 import { I18nProvider } from '../../src/ui/i18n';
 import { preloadScreens } from '../../src/ui/lazy/screen';
 import { servedRoutes } from '../../src/ui/router';
-import { ConversationScreen, quote, QUOTE_CHARS, ThreadScreen } from '../../src/ui/screens/messages/ConversationScreen';
+import {
+  ConversationScreen,
+  previewOf,
+  quote,
+  QUOTE_CHARS,
+  ThreadScreen,
+} from '../../src/ui/screens/messages/ConversationScreen';
 import { useConversations, useThread } from '../../src/ui/screens/messages/data';
 import { ConversationsScreen, MessagesScreen } from '../../src/ui/screens/messages/MessagesScreen';
 import { nav } from '../../src/ui/screens/messages/nav';
@@ -789,5 +795,51 @@ describe('quotes of a reply', () => {
     const long = 'ä'.repeat(QUOTE_CHARS + 5);
     expect(quote(long)).toBe(`${'ä'.repeat(QUOTE_CHARS)}…`);
     expect(T0).toBeGreaterThan(0);
+  });
+
+  it('previews a long or multi-line text on the landing page, and shows a short line as it is', () => {
+    expect(previewOf('Hallo Bob')).toBeNull();
+    expect(previewOf('x'.repeat(QUOTE_CHARS))).toBeNull();
+    expect(previewOf('x'.repeat(QUOTE_CHARS + 1))).toBe(`${'x'.repeat(QUOTE_CHARS)}…`);
+    expect(previewOf('first\nsecond')).toBe('first second');
+  });
+});
+
+describe('the landing page of a long conversation (ADR-796 C2, C6)', () => {
+  it('shows each long message as its preview, opens the whole text on request and keeps "Reply"', async () => {
+    const w = await setup();
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden');
+    conversations(w, []);
+    const long = `${'Ein langer Absatz. '.repeat(100)}\n\nDas Ende.`;
+    const sealed = await Promise.all(
+      Array.from({ length: 12 }, (_, n) => w.seal(w.bob, w.ada, `${n} ${long}`, { minutes: 20 - n })),
+    );
+    const short = await w.seal(w.bob, w.ada, 'kurz', { minutes: 30 });
+    w.client.on('GET /v1/direct-messages', () => ({
+      unread: 0,
+      total: 40,
+      next_before: null,
+      messages: [short, ...sealed].map((m) => w.row(m, w.bob, w.bob, w.ada, { read_at: '2026-11-21T12:30:00.000Z' })),
+    }));
+    open(w, `/o/${w.org}/messages/${w.bob.id}`);
+    const messages = await screen.findAllByTestId('direct.message');
+    expect(messages).toHaveLength(10);
+    // a short line is shown as it is; every long one as its first line, the whole text closed
+    expect(within(messages[9]!).getByTestId('community.message.text')).toHaveTextContent('kurz');
+    const previews = screen.getAllByTestId('direct.message.more');
+    expect(previews).toHaveLength(9);
+    expect(previews.every((preview) => preview.dataset.open === 'false')).toBe(true);
+    expect(screen.queryByText(/Das Ende\./)).toBeNull();
+    const first = within(messages[0]!).getByTestId('direct.message.more.toggle');
+    expect(first).toHaveTextContent(`8 ${'Ein langer Absatz. '.repeat(5)}`.slice(0, 40));
+    expect(first).toHaveTextContent('…');
+    fireEvent.click(first);
+    expect(within(messages[0]!).getByTestId('community.message.text')).toHaveTextContent('Das Ende.');
+    expect(within(messages[0]!).getByTestId('direct.message.reply')).toBeInTheDocument();
+    cleanup();
+    // the full list shows every text whole
+    open(w, `/o/${w.org}/messages/${w.bob.id}/all`);
+    expect(await screen.findAllByTestId('direct.message')).toHaveLength(13);
+    expect(screen.queryByTestId('direct.message.more')).toBeNull();
   });
 });

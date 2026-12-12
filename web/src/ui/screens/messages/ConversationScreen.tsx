@@ -5,11 +5,13 @@
 //
 // A message shows who wrote it ("You", the other person's name, marked when an agent of the person signed it), "New"
 // while the signed-in person has not read it, its time (a chat shows the clock, the date in front when not today), the
-// message it answers and its text; one that failed a check shows "Message could not be verified", never content. While
-// the page is visible, the newest unread message from the other person among the ten shown is marked read (the hub
-// counts). The composer (the shared `TextComposer`) sends to the other person while both are members (Enter sends, Shift+Enter breaks the line, a counter near the
-// limit, "Reply" on a message answers it); a refused send keeps the text, and the same text after a failure whose
-// outcome is unknown sends the same sealed message again.
+// message it answers and its text; one that failed a check shows "Message could not be verified", never content. On the
+// landing page a text longer than one short line shows its first line (`previewOf`), and the whole text opens below it
+// on request (closed by default), so ten long messages keep the page short (ADR-796 C2, C6); the full list shows every
+// text whole. While the page is visible, the newest unread message from the other person among the ten shown is marked
+// read (the hub counts). The composer (the shared `TextComposer`) sends to the other person while both are members
+// (Enter sends, Shift+Enter breaks the line, a counter near the limit, "Reply" on a message answers it); a refused send
+// keeps the text, and the same text after a failure whose outcome is unknown sends the same sealed message again.
 import '../../../core/i18n/lazy/direct';
 import '../../../core/i18n/lazy/names';
 import { type ReactElement, useEffect, useMemo, useRef, useState } from 'react';
@@ -21,18 +23,21 @@ import type { Sealed } from '../../../core/crypto/signed';
 import { type DirectMessage, type Draft, markRead, sealDraft, sendSealed } from '../../../core/direct/messages';
 import { USER } from '../../../core/log/state';
 import { sendErrorCode } from '../../../core/tasks/send';
+import { Disclosure } from '../../calm/Disclosure';
 import { FullListPage, type SortDef } from '../../calm/FullListPage';
 import { Overview, OVERVIEW_LIMIT, OverviewList } from '../../calm/Overview';
 import { TimeLabel } from '../../calm/TimeLabel';
 import { type ComposerTexts, TextComposer } from '../../composer/TextComposer';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
+import { personName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
 import { usePageVisible } from '../community/CommunityScreen';
 import { MessageText } from '../community/parts';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { useThread } from './data';
-import { conversationPath, LoadState, messagesPath, personName } from './MessagesScreen';
+import { LoadState } from './MessagesScreen';
+import { conversationPath, messagesPath } from './paths';
 
 /** The most characters of the message a reply quotes. */
 export const QUOTE_CHARS = 80;
@@ -45,8 +50,19 @@ export function quote(text: string): string {
   return length(line) > QUOTE_CHARS ? `${[...line].slice(0, QUOTE_CHARS).join('')}…` : line;
 }
 
+/**
+ * The preview of a text on the landing page (ADR-796 C2: the page stays short however long the messages are): null
+ * when the text is one short line that is shown as it is, else its first line of `QUOTE_CHARS` characters (`quote`).
+ */
+export function previewOf(text: string): string | null {
+  const line = quote(text);
+  return line === text ? null : line;
+}
+
 interface Item {
   readonly message: DirectMessage;
+  /** The landing page: a long text shows its preview, the whole text opens on request (closed by default, C6). */
+  readonly preview: boolean;
   /** The signed-in person (null while signed out). */
   readonly me: string | null;
   readonly name: string;
@@ -87,6 +103,17 @@ function Answered({ item }: { readonly item: Item }) {
   );
 }
 
+/** A verified text: whole on the full list; on the landing page a long one as its preview that opens the whole text. */
+function Text({ text, preview }: { readonly text: string; readonly preview: boolean }) {
+  const short = preview ? previewOf(text) : null;
+  if (short === null) return <MessageText text={text} />;
+  return (
+    <Disclosure summary={short} testId="direct.message.more">
+      <MessageText text={text} />
+    </Disclosure>
+  );
+}
+
 function MessageRow({ item }: RowProps<Item>) {
   const { t, locale } = useI18n();
   const { message, onReply } = item;
@@ -123,7 +150,7 @@ function MessageRow({ item }: RowProps<Item>) {
       </header>
       <Answered item={item} />
       {message.status === 'verified' ? (
-        <MessageText text={message.text!} />
+        <Text text={message.text!} preview={item.preview} />
       ) : (
         <p className="italic text-gray-600" data-testid="direct.message.unverifiable">
           {t('direct.message.unverifiable')}
@@ -272,9 +299,14 @@ function Conversation() {
   const loaded = useMemo(() => byId(messages), [messages]);
   const items = useMemo(
     () =>
-      [...shown]
-        .reverse()
-        .map((message): Item => ({ message, me, name, byId: loaded, onReply: writable ? setReplyTo : null })),
+      [...shown].reverse().map((message): Item => ({
+        message,
+        preview: true,
+        me,
+        name,
+        byId: loaded,
+        onReply: writable ? setReplyTo : null,
+      })),
     [shown, me, name, loaded, writable],
   );
   const newest = messages[0];
@@ -356,7 +388,7 @@ function ThreadPage() {
   const messages = useMemo(() => (load.status === 'ready' ? load.data.messages : []), [load]);
   const items = useMemo(() => {
     const known = byId(messages);
-    return messages.map((message): Item => ({ message, me, name, byId: known, onReply: null }));
+    return messages.map((message): Item => ({ message, preview: false, me, name, byId: known, onReply: null }));
   }, [messages, me, name]);
   const sorts = useMemo(
     (): SortDef<Item>[] => [

@@ -291,11 +291,14 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
   // the conversation with a member (ADR-1050): from the member list, from a notification `message.direct`, and from the
-  // conversations of the organization and the way back of its full list of messages
+  // conversations of the organization and the way back of its full list of messages; `paths.ts` holds the link helper
+  // `conversationPath` they use
   '/o/:org/messages/:member': [
     'src/ui/screens/members/MembersScreen.tsx',
     'src/ui/screens/notifications/useOpen.ts',
     'src/ui/screens/messages/MessagesScreen.tsx',
+    'src/ui/screens/messages/ConversationScreen.tsx',
+    'src/ui/screens/messages/paths.ts',
   ],
 };
 
@@ -369,6 +372,7 @@ const code = (text: string): string =>
 const LINK_HELPERS: Readonly<Record<string, string>> = {
   loginPath: 'src/core/subscriptions/subscriptions.ts',
   notificationTarget: 'src/core/notifications/text.ts',
+  conversationPath: 'src/ui/screens/messages/paths.ts',
 };
 
 /** The modules that hold the navigation itself (its entries, the settings pages and the redirects of ADR-642 section
