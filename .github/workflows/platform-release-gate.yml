@@ -73,8 +73,10 @@
 # an App (`performed_via_github_app` set) - a record or not, since the API does not show the body before the edit -
 # taints both kinds ("edited record - post a new record comment"): a `pass` older than the newest taint no longer
 # counts, so an edit that turned a newer `fail` into anything else never lets an older `pass` count. A listed
-# recorder's comment that holds the marker but does not parse taints both kinds the same way ("malformed record - post
-# a new record comment"); a well-formed record of another head is ignored. A record is clean and counts when it is
+# recorder's comment that holds the record token (`A38-RELEASE-RECORD`, any case) but is not exactly one parsing
+# record - every occurrence of the token must be that exact record, so a broken marker next to a valid record makes the
+# whole comment malformed - taints both kinds the same way ("malformed record - post a new record comment"); a
+# well-formed record of another head is ignored. A record is clean and counts when it is
 # untainted and its poster is a GitHub user of type User with write, maintain or admin permission. The record rule of
 # all repositories: per kind, each listed recorder's NEWEST clean record for the head counts (a recorder corrects their
 # own mistake); the kind passes only when no recorder's newest clean record is a `fail` and at least one recorder's
@@ -155,6 +157,7 @@ jobs:
           KINDS = ("release-review", "cloudflare-security-review")
           RESULTS = ("pass", "fail")
           MARKER = "<!-- A38-RELEASE-RECORD:v1 "
+          TOKEN = re.compile(r"A38-RELEASE-RECORD", re.IGNORECASE)
           RECORD = re.compile(r"<!-- A38-RELEASE-RECORD:v1 (\{[^\n]*?\}) -->")
           SHA = re.compile(r"[0-9a-f]{40}")
           LOGIN = re.compile(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})")
@@ -203,8 +206,10 @@ jobs:
 
           def record(body):
               """The record a comment holds as (kind, head, result), else None: exactly one marker, strict JSON with
-              exactly the keys kind, head and result and their allowed values."""
-              if not isinstance(body, str) or body.count(MARKER) != 1:
+              exactly the keys kind, head and result and their allowed values. Every occurrence of the record token
+              (`A38-RELEASE-RECORD`, any case or spacing around it) must be that one exact record: a second, broken
+              or differently written marker next to a valid record makes the whole comment malformed."""
+              if not isinstance(body, str) or len(TOKEN.findall(body)) != 1 or body.count(MARKER) != 1:
                   return None
               found = RECORD.findall(body)
               if len(found) != 1:
@@ -329,7 +334,7 @@ jobs:
                       continue
                   # a recorder's comment with the marker that does not parse is a broken record: it taints as well
                   # (a well-formed record of another head stays ignored below)
-                  if listed and found is None and MARKER in str(comment.get("body") or ""):
+                  if listed and found is None and TOKEN.search(str(comment.get("body") or "")):
                       taints = (comment["id"], MALFORMED)
                       print(f"release gate: comment {comment['id']}: {MALFORMED}")
                       continue

@@ -754,6 +754,30 @@ def test_a_malformed_record_of_a_recorder_taints_both_kinds(tmp_path: Path, body
     assert final(run_release_gate(tmp_path / "renewed", comments=[*passing_records(), broken, *renewed])) == "success"
 
 
+STRAY_MARKERS = (
+    "<!-- A38-RELEASE-RECORD:v1 { -->",  # the marker, nothing the parser matches
+    "<!--A38-RELEASE-RECORD:v1 {} -->",  # no space after the comment opener
+    "<!-- a38-release-record:v1 -->",  # another case
+    "<!-- A38-RELEASE-RECORD:v2 {} -->",  # another version
+    "A38-RELEASE-RECORD",  # the bare token
+)
+
+
+@pytest.mark.parametrize("stray", STRAY_MARKERS)
+@pytest.mark.parametrize("where", ["before", "after"])
+def test_a_stray_marker_next_to_a_valid_record_makes_the_comment_malformed(
+    tmp_path: Path, stray: str, where: str
+) -> None:
+    """Every occurrence of the record token in a comment must be the one exact record: a valid `pass` with a marker the
+    parser does not match next to it is no record, and a recorder's such comment taints both kinds."""
+    valid = record_body("release-review")
+    body = f"{stray}\n{valid}" if where == "before" else f"{valid}\n{stray}"
+    comments = [comment(body, ident=101), _cloudflare_pass()]
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=comments, output=output)) == "failure"
+    assert "comment 101: malformed record - post a new record comment" in output[0]
+
+
 def test_a_well_formed_record_of_another_head_stays_ignored(tmp_path: Path) -> None:
     other = comment(record_body("release-review", head=OLDER, result="fail"), ident=200)
     unlisted = comment(record_body("release-review").replace(" -->", "-->"), ident=201, login="unlisted")
@@ -1055,7 +1079,8 @@ MUTATIONS = (
         'if not NOT_FOUND.search(error.stderr or ""):',
         "if \"404\" not in f\"{error.stdout or ''}{error.stderr or ''}\":",
     ),
-    ("malformed-ignored", 'if listed and found is None and MARKER in str(comment.get("body") or ""):', "if False:"),
+    ("malformed-ignored", 'if listed and found is None and TOKEN.search(str(comment.get("body") or "")):', "if False:"),
+    ("stray-markers-allowed", "len(TOKEN.findall(body)) != 1 or ", ""),
     (
         "default-recorder",
         'raw = os.environ.get("RECORDERS", "").strip()',
@@ -1261,6 +1286,14 @@ def _fail_then_pass(second: str) -> list[dict[str, Any]]:
 
 
 @scenario
+def stray_marker_next_to_a_valid_pass(tmp_path: Path, script: str) -> bool:
+    """A valid `pass` and a marker written without the space after the comment opener in one comment: malformed."""
+    body = record_body("release-review") + "\n<!--A38-RELEASE-RECORD:v1 {} -->"
+    comments = [comment(body, ident=101), _cloudflare_pass()]
+    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+
+
+@scenario
 def older_fail_taint_other_pass(tmp_path: Path, script: str) -> bool:
     return final(run_release_gate(tmp_path, comments=_older_fail_taint_other_pass(), script=script)) == "failure"
 
@@ -1433,6 +1466,7 @@ MUTATION_SCENARIO = {
     "any-repo": "green_fork_run",
     "loose-404": "server_error_with_404",
     "malformed-ignored": "malformed_recorder_comment",
+    "stray-markers-allowed": "stray_marker_next_to_a_valid_pass",
     "default-recorder": "recorders_unset",
     "loose-logins": "bot_login_in_recorders",
     "dispatch-any-ref": "dispatch_from_a_feature_branch",
