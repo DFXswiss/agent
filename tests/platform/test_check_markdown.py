@@ -391,7 +391,7 @@ def test_the_bounds_are_inclusive() -> None:
 def test_main_help_and_default_root(capsys: pytest.CaptureFixture[str]) -> None:
     with pytest.raises(SystemExit):
         TOOL.main(["--help"])
-    assert "(ADR-1040)" in capsys.readouterr().out
+    assert "\nThe layout of Markdown files (ADR-1040).\n" in capsys.readouterr().out
     assert TOOL.main(["CONTRIBUTING.md"]) == 0
     assert capsys.readouterr().out == "markdown: 1 files, 0 findings (ADR-1040)\n"
 
@@ -463,6 +463,124 @@ def test_a_block_tag_that_interrupts_a_paragraph_is_a_finding(text: str, number:
 )
 def test_real_html_blocks_are_no_finding(text: str) -> None:
     assert found(text) == []
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # the first and the last of the block tags interrupt a paragraph
+        ("a\n<address>\n", ["prose", "html"]),
+        ("a\n<ul>\n", ["prose", "html"]),
+        # a tag with attributes alone on its line starts an HTML block
+        ('<x9 a="1" b>\nText\n', ["html", "html"]),
+        # a heading ends the paragraph before it: the next line starts a new one, which the underline makes a heading
+        ("a\n# H\nb\n===\n", ["prose", "heading", "heading", "heading"]),
+        # a delimiter row under a heading makes no table
+        ("# a | b\n|---|---|\n", ["heading", "prose"]),
+        # a line that leaves a table's block quote is no row of that table
+        ("> | a | b |\n> |---|---|\nc | d\n", ["table", "table", "prose"]),
+        # a list item ends the paragraph it interrupts: its content is no setext underline of it
+        ("Text\n- ===\n", ["prose", "prose"]),
+        # each HTML block kind ends with its own end mark, also over several lines and across a blank line
+        ("a\n<!- x -->\n", ["prose", "prose"]),
+        ("<!--\na -> b\n-->\nText\n", ["html", "html", "html", "prose"]),
+        ("<!--\n\n-->\nText\n", ["html", "html", "html", "prose"]),
+        ("<!-- c -->\nText\n", ["html", "prose"]),
+        ("<?x\na > b\n?>\nText\n", ["html", "html", "html", "prose"]),
+        ("<?x ?>\nText\n", ["html", "prose"]),
+        ("<!X\ny>\nText\n", ["html", "html", "prose"]),
+        ("<!X>\nText\n", ["html", "prose"]),
+        ("<![CDATA[\nx ]> y ]]\n]]>\nText\n", ["html", "html", "html", "prose"]),
+        ("<![CDATA[x]]>\nText\n", ["html", "prose"]),
+        # a tag alone on its line cannot interrupt a paragraph, so it is a lazy line of a block quote's paragraph
+        ("> a\n<x9>\n", ["prose", "prose"]),
+        # fences: indented by up to three spaces, opening and closing; a backtick in the info string only of a backtick
+        # fence ends it
+        ("```\nx\n  ```\nText\n", ["code", "code", "code", "prose"]),
+        (" ```\nx\n```\nText\n", ["code", "code", "code", "prose"]),
+        # a closing fence counts its characters without its indentation
+        ("````\nx\n  ```\nText\n", ["code", "code", "code", "code"]),
+        (" ```a`b\n", ["prose"]),
+        ("~~~a`b\nx\n~~~\n", ["code", "code", "code"]),
+        # three spaces are no indented code
+        ("   x\n", ["prose"]),
+        # an empty item's content indent is the marker and one space: a line indented by five is text behind three
+        ("-\n     code\n", ["blank", "prose"]),
+    ],
+)
+def test_where_a_block_ends(text: str, expected: list[str]) -> None:
+    assert kinds(text) == expected
+
+
+def test_paragraphs_and_starts() -> None:
+    # a block quote ends the paragraph it interrupts
+    assert [line.paragraph for line in TOOL.scan("a\n> b\n")] == [0, 1]
+    # a line that starts with an `X` starts at its first character
+    assert TOOL.scan("Xa\n")[0].start == 0
+
+
+def test_the_column_is_that_of_the_first_new_sentence() -> None:
+    assert found("One. Two. Three.\n") == ["a.md:1: one-sentence-per-line: a new sentence starts at column 6"]
+
+
+def test_a_delimiter_row_is_no_prose() -> None:
+    assert found("| a |\n|" + "-" * 130 + "|\n| b |\n") == []
+
+
+def test_a_kept_table_header_is_read_behind_its_own_prefix(monkeypatch: pytest.MonkeyPatch) -> None:
+    # the header line's block quote marker has no space, the body rows' have one
+    monkeypatch.setattr(TOOL, "DATA_TABLES", {("d.md", "| A | B |"): "ADR-001: tests/test_d.py"})
+    assert found(">| A | B |\n> |---|---|\n> | One. Two. | b |\n", "d.md") == []
+
+
+ABBREVIATIONS = (
+    *("e.g", "i.e", "vs", "cf", "approx", "incl", "excl", "resp", "no", "nr", "fig", "ca", "al", "inc", "ltd"),
+    *("co", "bzw", "ggf", "inkl", "vgl", "sog", "abs", "art", "ziff", "lit", "kap"),
+    *("mr", "mrs", "ms", "dr", "prof", "st"),
+    *("jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "oct", "nov", "dez", "dec"),
+)
+MONTHS = (
+    *("januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober"),
+    *("november", "dezember", "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez"),
+)
+
+
+@pytest.mark.parametrize("word", ABBREVIATIONS)
+def test_every_abbreviation(word: str) -> None:
+    assert TOOL.boundaries(f"See {word}. Next") == []
+
+
+@pytest.mark.parametrize("word", MONTHS)
+def test_every_month(word: str) -> None:
+    assert TOOL.boundaries(f"Am 12. {word.capitalize()} kam er") == []
+
+
+def test_a_line_after_a_heading_in_a_block_quote_is_no_lazy_line() -> None:
+    lines = TOOL.scan("> # H\nText\n")
+    assert [(line.kind, line.paragraph, line.lazy) for line in lines] == [("heading", -1, False), ("prose", 0, False)]
+    assert [line.paragraph for line in TOOL.scan("Text\n- b\n")] == [0, 1]
+
+
+def test_a_pipe_after_an_escaped_backslash_separates_cells() -> None:
+    assert TOOL.cells("a \\\\| b") == ["a \\\\", "b"]
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        # an `X` after the point closes nothing, and a word that starts with `X` is a new sentence
+        ("file.X Then", []),
+        ("One. Xylophone", [(4, 5)]),
+        # an abbreviation is read only before a `.`, and a single character only when it is a letter
+        ("Who is Dr? Nobody", [(10, 11)]),
+        ("Rate of 5 %. Next", [(12, 13)]),
+        # an `X` before the point escapes nothing, and a numbering opens the text behind emphasis only
+        ("aX. Then", [(3, 4)]),
+        ("X**2. Next", [(5, 6)]),
+    ],
+)
+def test_marks_abbreviations_and_letters(text: str, expected: list[tuple[int, int]]) -> None:
+    assert TOOL.boundaries(text) == expected
 
 
 def test_long_lines_that_are_exempt() -> None:
@@ -553,9 +671,15 @@ def test_tracked_reads_git_and_falls_back_to_the_tree(tmp_path: Path) -> None:
     (tmp_path / "b").mkdir()
     (tmp_path / "b" / "c.md").write_text("c\n")
     (tmp_path / "a.md").write_text("a\n")
+    # neither a file whose name only ends in `md` nor one below a `.git` directory (here no repository yet)
+    (tmp_path / "bmd").write_text("b\n")
+    (tmp_path / ".git").mkdir()
+    (tmp_path / ".git" / "x.md").write_text("x\n")
     assert TOOL.tracked(tmp_path) == ["a.md", "b/c.md"]
+    (tmp_path / ".git" / "x.md").unlink()
+    (tmp_path / ".git").rmdir()
     _git(tmp_path, "init", "-q")
-    _git(tmp_path, "add", "a.md")
+    _git(tmp_path, "add", "a.md", "bmd")
     assert TOOL.tracked(tmp_path) == ["a.md"]
 
 

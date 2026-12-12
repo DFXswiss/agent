@@ -150,6 +150,10 @@ def test_a_token_longer_than_a_line_stands_alone() -> None:
         # no break at the start or the end of the content
         (" a b ", {2: (3, "space")}),
         (f"a; b: c, d {EN_DASH} e", {2: (3, ";"), 5: (6, ":"), 8: (9, ","), 10: (11, "dash"), 12: (13, "space")}),
+        # a dash behind a run of a space and a tab; a letter before or after the run is no clause boundary
+        (f"a \t{EN_DASH} b", {1: (3, "dash"), 4: (5, "space")}),
+        (f"a X{EN_DASH} b", {1: (2, "space"), 4: (5, "space")}),
+        ("aX b", {2: (3, "space")}),
     ],
 )
 def test_no_break_where_the_next_line_would_start_a_block_or_behind_a_backslash(
@@ -214,6 +218,8 @@ def test_a_short_table_and_a_data_table_stay(monkeypatch: pytest.MonkeyPatch) ->
         (["| a | b |", "|" + "-" * 401 + "|---|", "| c | d |"], True),
         (["| a | b |", "|---|---|", "| " + "c" * 121 + " | d |"], True),
         (["| a | b |", "|---|---|", "| c | One. Two. |"], True),
+        # the delimiter row's cells are no prose, however long
+        (["| a |", "|" + "-" * 130 + "|", "| b |"], False),
     ],
 )
 def test_needs_list(rows: list[str], needs: bool) -> None:
@@ -236,6 +242,55 @@ def test_every_table_of_a_file_is_converted() -> None:
     assert reflowed(text) == "| A | B |\n|---|---|\n| a | b |\n\n- C: One.\n  Two.\n  - D: d\n"
 
 
+def test_an_escaped_pipe_of_a_header_becomes_a_pipe() -> None:
+    assert reflowed("| A \\| B | C |\n|---|---|\n| One. Two. | c |\n") == "- A | B: One.\n  Two.\n  - C: c\n"
+
+
+def test_a_row_without_a_pipe_in_a_table_of_one_column() -> None:
+    assert reflowed("| A |\n|---|\nOne. Two.\n") == "- A: One.\n  Two.\n"
+
+
+def test_a_continuation_line_leaves_room_for_its_prefix() -> None:
+    """The second line of a list item has two characters of indentation, so its content has 398 characters of room."""
+    lines = reflowed("- " + "x" * 390 + " " + "y" * 397 + " zz\n").splitlines()
+    assert lines == ["- " + "x" * 390, "  " + "y" * 397, "  zz"]
+
+
+def test_the_third_of_the_room_counts_from_the_start_of_each_line() -> None:
+    """On the second line too, a `;` 50 characters in ranks behind a later `,`."""
+    text = "a" * 399 + " " + "b" * 50 + "; " + "c" * 200 + ", " + "d " * 100 + "end.\n"
+    assert reflowed(text).splitlines()[1] == "b" * 50 + "; " + "c" * 200 + ","
+
+
+def test_a_break_keeps_the_last_character_before_the_space() -> None:
+    assert reflowed("x" * 300 + "X " + "y" * 200 + "\n").splitlines()[0] == "x" * 300 + "X"
+
+
+def test_main_help(capsys: pytest.CaptureFixture[str]) -> None:
+    with pytest.raises(SystemExit):
+        TOOL.main(["--help"])
+    out = capsys.readouterr().out
+    assert "\nReflow Markdown files into the layout of ADR-1040.\n" in out
+    assert "--verify REV" in out
+
+
+def test_a_first_line_leaves_room_for_its_marker() -> None:
+    assert [len(line) for line in reflowed("- " + "x" * 397 + " yy\n").splitlines()] == [399, 4]
+
+
+def test_a_part_whose_spaces_all_fit_is_broken_at_the_last() -> None:
+    assert reflowed("x" * 300 + " " + "y" * 200 + "\n") == "x" * 300 + "\n" + "y" * 200 + "\n"
+
+
+def test_a_converted_table_before_a_blank_line_gets_no_second_one() -> None:
+    assert reflowed("| A |\n|---|\n| One. Two. |\n\nText\n") == "- A: One.\n  Two.\n\nText\n"
+
+
+def test_a_break_takes_the_whole_run_of_whitespace() -> None:
+    """A run of two spaces that starts at the end of the room: the next line starts behind both."""
+    assert reflowed("x" * 400 + "  y\n") == "x" * 400 + "\ny\n"
+
+
 @pytest.mark.parametrize(
     ("row", "count", "expected"),
     [
@@ -248,6 +303,10 @@ def test_every_table_of_a_file_is_converted() -> None:
         # as many cells as the header: GitHub splits at the pipe in the code span, and so does the list
         ("| a | `x|y` |", 3, ["a", "`x", "y`"]),
         ("|a|b|c|", 2, ["a", "b|c"]),
+        # a row without its last pipe keeps its last character
+        ("| a | b | c", 2, ["a", "b | c"]),
+        # an escaped pipe separates no cells when the rest joins the last cell
+        ("| a \\| x | b | c |", 2, ["a \\| x", "b | c"]),
     ],
 )
 def test_row_cells_lose_no_text(row: str, count: int, expected: list[str]) -> None:
@@ -318,6 +377,14 @@ def test_resolve_leaves_a_conflict_of_the_same_sentence(tmp_path: Path, capsys: 
     out, err = capsys.readouterr()
     assert out == "a.md: 1 conflict(s) left\n"
     assert err == "b.md: no stage 2 in the index (no conflict of content); left as it is\n"
+
+
+def test_resolve_names_the_base_in_the_diff3_style(tmp_path: Path) -> None:
+    """`git merge-file` takes the conflict style of the repository's configuration: diff3 shows the base too."""
+    root = _repo(tmp_path, "One. Two.\n", "One, ours. Two.\n", "One, theirs.\nTwo.\n")
+    _git(root, "config", "merge.conflictStyle", "diff3")
+    assert TOOL.main(["--resolve", "--root", str(root), "a.md"]) == 1
+    assert "\n||||||| base\nOne.\n=======\n" in (root / "a.md").read_text()
 
 
 def test_resolve_fails_for_a_file_without_a_conflict_of_content(
