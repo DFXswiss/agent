@@ -487,6 +487,9 @@
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"
     },
+    "agent_runner.model.provision": {
+      "platform_policy": "format"
+    },
     "agent_runner.model.relay": {
       "GRANT_WAIT_S": "transport",
       "POLL_S": "transport"

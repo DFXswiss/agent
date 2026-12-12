@@ -247,8 +247,8 @@ async def relay_target(
     policy: dict[str, Any] = {"models_allowed": provision.models_of(env.catalog, kind)}
     budget = None
     if kind == "platform":
-        budget = await access.platform_budget_of(env, session.org_id, session.vm_id)
-        policy.update(provision.platform_policy(env.catalog, budget))
+        found, budget = await access.platform_body(env, session.org_id, None, session.vm_id)
+        policy.update(found)
     key = relay.current_key(env, session.id, getattr(session, "boot_key", None))
     grant = relay.grant_of(env, session.id, key)
     if grant is None:

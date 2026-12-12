@@ -247,6 +247,13 @@ def test_dfx_access_carries_the_budget_and_never_the_platform_key(store_dsn: str
         assert credential["relay"] == {"grant_id": GRANT, "sealed": SEALED}
         assert credential["budget"]["usd_per_day"] == 5.0
         assert {"upstream_base_url", "auth_value", "auth_header"}.isdisjoint(credential)
+        # the budget comes through the platform provisioning itself, without a key: its policy fields only
+        from agent_runner.model import access as access_module  # noqa: PLC0415
+
+        keyless, budget_found = await access_module.platform_body(found.kit.session_env, ORG, None)
+        assert set(keyless) == {"access", "models_allowed", "provider_allowlist", "budget"}
+        assert keyless["budget"] == budget_found
+        assert budget_found is not None and budget_found["usd_per_day"] == 5.0
         # the renewal of DFX access carries the budget of the day with the hub's newest grant
         await found.state(sid, "idle")
         session = await found.stored(sid)
@@ -490,6 +497,50 @@ def test_a_subagent_keeps_its_model_on_the_relay_path(
     case(store_dsn, tmp_path, body)
 
 
+def test_a_gateway_that_kept_its_direct_credential_reports_the_providers_answers(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect fixed in the second review: the runner decided from what the VM can take (the relay change), not from
+    what the gateway holds. A session whose guest takes the relay form but whose renewal kept the direct credential
+    (`relay_target` answers `KEEP`: no grant listed yet) talks to the provider directly - its refusals are reported."""
+    from agent_runner import registry  # noqa: PLC0415
+    from agent_runner.model import merge  # noqa: PLC0415
+    from agent_runner.sessions.consume import VmJournal  # noqa: PLC0415
+    from agent_runner.vm import records as vm_records  # noqa: PLC0415
+
+    from .test_usage import consume, record  # noqa: PLC0415
+
+    monkeypatch.setattr(merge, "WINDOW_S", 0.0)
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "claude_subscription", subscription_body())
+        await relay_golden(found, ())  # started with the direct credential
+        given = order(1, "subscription", "own")
+        found.set_desired(relay_state(1, given))
+        assert (await found.start(1, access=None)).started
+        sid = session_id()
+        await found.state(sid, "idle")
+        session = await found.stored(sid)
+        env = found.kit.session_env
+        # the guest now takes the relay form, but the hub lists no grant yet: the renewal keeps the direct credential
+        await relay_golden(found)
+        assert await relay.applies(env, session.vm_id)
+        count = len(found.credentials())
+        wanted, held_order = gateways.read_order(env, session)
+        assert await gateways.relay_target(env, session, held_order, wanted) == gateways.KEEP
+        await gateways.refresh(env, session)
+        assert len(found.credentials()) == count
+        assert not relay.relayed(found.context, sid)
+        row = await vm_records.get(found.env.pool, str(session.vm_id))
+        assert row is not None
+        found.kit.guest.emit(sid, "usage", record("claude-opus-5-5", status=401))
+        await consume(found.kit, VmJournal(env, row, handlers=registry.journal_handlers()))
+        observed = await found.kit.of_kind("access_observation")
+        assert [(item["session_id"], item["status"]) for item in observed] == [(sid, "401")]
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_the_usage_of_a_relayed_session_reports_nothing_about_the_access(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -522,8 +573,9 @@ def test_the_usage_of_a_relayed_session_reports_nothing_about_the_access(
         orders.memory(found.context).held[sid] = 1  # even with an order held, nothing is reported
         session = await found.stored(sid)
         env = found.kit.session_env
-        assert await relay.relayed(env, session)
-        assert not await relay.relayed(SimpleNamespace(device_kind="org", desired=env.desired, db=None), session)
+        assert relay.relayed(found.context, sid)  # the gateway holds the relay form
+        assert not relay.relayed(None, sid)
+        assert not relay.relayed(found.context, "another-session")
         row = await vm_records.get(found.env.pool, str(session.vm_id))
         assert row is not None
         reader = VmJournal(env, row, handlers=registry.journal_handlers())

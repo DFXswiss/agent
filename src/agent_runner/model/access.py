@@ -289,20 +289,17 @@ def _select(env: Any, request: selection.Request) -> Choice | None:
         return None
 
 
-async def platform_budget_of(env: Any, org_id: str, vm_id: str | None = None) -> dict[str, Any] | None:
-    """The organization's daily platform budget as `platform_body` carries it, without any key (the relay form of
-    ADR-538 section 3a)."""
-    desired = env.desired
-    return await uncounted.budget(env, desired, provision.platform_budget(desired, org_id), org_id, vm_id)
-
-
 async def platform_body(
-    env: Any, org_id: str, key: str, vm_id: str | None = None
+    env: Any, org_id: str, key: str | None, vm_id: str | None = None
 ) -> tuple[dict[str, Any], dict[str, Any] | None]:
     """The platform provisioning with the budget of the organization: the hub's amount plus what it has not counted
-    yet, and the journal position of the session's VM (`model.uncounted`, KOR-10)."""
+    yet, and the journal position of the session's VM (`model.uncounted`, KOR-10). Without a key (`None`, the relay
+    form of ADR-538 section 3a) only its policy fields - no upstream and no secret."""
     desired = env.desired  # one snapshot: the reconcile step may replace it while the store is read
     budget = await uncounted.budget(env, desired, provision.platform_budget(desired, org_id), org_id, vm_id)
+    if key is None:
+        policy = {"access": "platform", "models_allowed": provision.models_of(env.catalog, "platform")}
+        return {**policy, **provision.platform_policy(env.catalog, budget)}, budget
     body = provision.platform_credential(key=key, upstream=env.upstream_openrouter, catalog=env.catalog, budget=budget)
     return body, budget
 

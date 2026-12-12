@@ -265,12 +265,6 @@
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
     },
-    "agent_runner.model.access": {
-      "platform_budget_of": "MQ-53"
-    },
-    "agent_runner.model.provision": {
-      "platform_policy": "MQ-53"
-    },
     "agent_runner.relay.loop": {
       "PASS_S": "MQ-54",
       "WINDOW_S": "MQ-54",

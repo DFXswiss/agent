@@ -59,11 +59,11 @@ added what the first reading missed (the `additions-*` files):
 | Risk | moves | removed | stays | total |
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
-| medium | 199 | 22 | 14 | 235 |
+| medium | 199 | 22 | 13 | 234 |
 | low | 92 | 22 | 79 | 193 |
-| total | 433 | 54 | 97 | 584 |
+| total | 433 | 54 | 96 | 583 |
 
-584 items in 829 modules; 354 modules decide nothing (their line in the module table names why).
+583 items in 829 modules; 356 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -545,7 +545,6 @@ covers that.
 | WV-13 | medium | stays | measure-decide | `src/agent_runner/workvm/manager.py` `WorkVms.pressure_pass` (1692) | that idle work VMs are stopped when the host's really free memory falls below the reserve. | - |
 | WV-19 | medium | stays | admit, measure-decide, threshold | `src/agent_runner/workvm/manager.py` `WorkVms._availability` (850), `WorkVms._ready_image` (864), `WorkVms._volume_back` (881) | refuses every start (`workvm_unavailable`) without slots, a ready image, the volume or the boundary, and waits up to 90 s for the volume. | - |
 | WV-21 | medium | stays | policy-check, threshold | `src/agent_runner/workvm/firewall.py` `BLOCKED_V4` (157), `BLOCKED_V6` (181), `resolvers` (197), `_render` (276), `watch_script` (343); `service.py` `BANDWIDTH_MBIT` (81) | what a work VM may reach: only the tunnel interface, never private or special ranges, never port 25, fixed public resolvers, fixed state limits; the watcher kills the slot accounts' processes without the hook. | - |
-| MQ-53 | medium | stays | local-state | `src/agent_runner/model/relay.py` `ready`, `relayed`; `src/agent_runner/model/gateways.py` `relay_target`; `src/agent_runner/model/access.py` `platform_budget_of`; `src/agent_runner/model/provision.py` `platform_policy`; `src/agent_runner/relay/keys.py` `management_key`, `spend_key` | the runner carries the hub's order out in the relay form of ADR-538 section 3a: it provisions the grant the hub lists for the guest's boot key and nothing else, keeps the boot key it reported per session, keeps the gateway as it is while no grant for the key is listed, reports nothing about the access of a relayed session (the relay does), and stops issuing DFX keys and measuring the platform key's spend while the hub names the function `secrets`. The order's steps are those of `ordered_target` (`_without_access`, `_kind_step`; MQ-38's successor rules, ADR-818), the model check is `ordered.model_of`. The wait for the grant (`GRANT_WAIT_S`, `POLL_S`) is transport (`not-decisions.json`): the time a start waits for the hub's answer, failing with the hub's code `model_access_unavailable`. It decides no access: the kind, the wait and the grant are the hub's and the central executor's. | - |
 | AD-04 | low | moves | policy-check | `src/agent_guest/skills.py` `check` (106), `imitates` (89) | that the guest refuses a set with duplicate names or paths, a protected path segment, content that is not canonical, files or a set over the size bounds, or a `SKILL.md` that imitates a line only the platform writes. | WP-33 |
 | AG-01 | low | moves | threshold, fallback | `src/agent_guest/mcp.py` `forward_query` (200); `src/agent_guest/mcp_tools/_forward/__init__.py` `read` (71), `waiting_read` (129), `workvm` (162); `src/agent_guest/mcp_tools/request_operation.py` `wait_for` (80), `ask` (87); `src/agent_guest/control_routes/pending.py` `wait` (72) | after how many seconds without the runner's answer a read tool ends with the tool error `timeout` (10 s, 20 s without a named wait, at most 33 s), a work VM or browser tool ends with `timeout` (the call's `wait_seconds`, 30 s when it names none, at most 33 s), and `request_operation` answers `pending` instead of the result (20 s, for `mail.find` up to 320 s). | WP-10 |
 | AG-02 | low | moves | retry-policy | `src/agent_guest/mcp.py` `McpServer.tools_listed` (339), `McpServer._report_again` (354) | that a report the control process could not take (`unavailable`) is repeated every second, at most 30 times, and then dropped; without the report the watcher of GU-16 counts the tools as missing and starts the agent again. | WP-10 |
@@ -1249,11 +1248,11 @@ covers that.
 | `src/agent_runner/metrics/vmdisk.py` | CT-35 |
 | `src/agent_runner/metrics/workvm.py` | CT-34 |
 | `src/agent_runner/model/__init__.py` | none - empty file |
-| `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, EB-06, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44, MQ-53 |
+| `src/agent_runner/model/access.py` | DV-01, DV-02, DV-03, EB-06, MQ-21, MQ-22, MQ-23, MQ-27, MQ-30, MQ-33, MQ-38, MQ-40, MQ-43, MQ-44 |
 | `src/agent_runner/model/catalog.py` | MQ-30, MQ-31 |
 | `src/agent_runner/model/dfxkey.py` | MQ-41 |
 | `src/agent_runner/model/fallback.py` | MQ-34, MQ-35, MQ-36 |
-| `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51, MQ-53 |
+| `src/agent_runner/model/gateways.py` | DV-03, MQ-29, MQ-38, MQ-39, MQ-40, MQ-51 |
 | `src/agent_runner/model/hosted.py` | MQ-42 |
 | `src/agent_runner/model/journal.py` | none - handler registration only |
 | `src/agent_runner/model/limits.py` | MQ-23, MQ-28, MQ-29, MQ-32 |
@@ -1263,9 +1262,9 @@ covers that.
 | `src/agent_runner/model/orders.py` | none - parsing of the hub's access order |
 | `src/agent_runner/model/pauses.py` | MQ-33, MQ-34 |
 | `src/agent_runner/model/policy.py` | EB-06, MQ-22, MQ-44 |
-| `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40, MQ-53 |
+| `src/agent_runner/model/provision.py` | MQ-23, MQ-30, MQ-40 |
 | `src/agent_runner/model/reconcile.py` | MQ-34, MQ-38 |
-| `src/agent_runner/model/relay.py` | MQ-53 |
+| `src/agent_runner/model/relay.py` | none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code); the access, the model and the grant are the hub's and the central executor's |
 | `src/agent_runner/model/retry.py` | AD-01, MQ-35, MQ-37 |
 | `src/agent_runner/model/revocation.py` | MQ-32, MQ-36 |
 | `src/agent_runner/model/selection.py` | MQ-21, MQ-30 |
@@ -1410,7 +1409,7 @@ covers that.
 | `src/agent_runner/relay/book.py` | none - parsing of the hub's list and a lookup of the relay's state |
 | `src/agent_runner/relay/families.py` | none - the protocol of the provider families (a format) |
 | `src/agent_runner/relay/grants.py` | none - the session grant (a cryptographic format) |
-| `src/agent_runner/relay/keys.py` | MQ-53 |
+| `src/agent_runner/relay/keys.py` | none - says where a key comes from: the central secrets on a central executor, nothing while the hub names the function `secrets` (the hub's flag carried out), else the file as before |
 | `src/agent_runner/relay/loop.py` | MQ-54 |
 | `src/agent_runner/relay/resolver.py` | MQ-54 |
 | `src/agent_runner/relay/secrets.py` | MQ-54 |

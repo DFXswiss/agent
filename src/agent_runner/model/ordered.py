@@ -221,10 +221,10 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     if kind == "platform":
         if start:
             await outside(env, desired)
-        budget = await access.platform_budget_of(env, desired.org_id)
+        found, budget = await access.platform_body(env, desired.org_id, None)
         if start and provision.budget_exhausted(budget):
             raise AccessRefused(access.BUDGET)
-        policy.update(provision.platform_policy(env.catalog, budget))
+        policy.update(found)
     stamp = Stamp(access=kind, owner_id=desired.owner_id, grant="")
     key = access.dfx_key(env) if kind == "platform" else None
     label = orders.OPERATOR if order.label == orders.OPERATOR else kind

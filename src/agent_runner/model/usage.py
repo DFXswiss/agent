@@ -214,8 +214,9 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
         # a fact for the hub (ADR-064 section 1a): the conversation fit again; the runner only carries it
         await context_fact(journal, conn, session, ANSWERED, record)
     # through the central model relay the status is the relay's answer as the guest saw it - also the relay's own
-    # refusal of an ended grant -, never a fact about the owner's access: only the relay reports (ADR-538 section 3a)
-    relayed = await relay.relayed(journal.env, session)
+    # refusal of an ended grant -, never a fact about the owner's access: only the relay reports (ADR-538 section 3a).
+    # What counts is what the gateway holds: one that kept its direct credential reports as before
+    relayed = relay.relayed(journal.env.context, session.id)
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
     if not relayed:
         await orders.observed(journal.env, conn, session.id, body, record.ts)
