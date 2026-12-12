@@ -73,6 +73,9 @@ export interface TaskRow {
    *  (contracts/changes/PR-LINKS.md); absent from an older hub. */
   readonly pr_links?: number;
   readonly pr_open?: number;
+  /** The pinned agent combination `{agent_program, provider_family, access_kind, model_id}` (ADR-1027;
+   *  `core/tasks/combination.ts` checks its form); absent from an older hub. */
+  readonly combination?: unknown;
 }
 
 /** The fields of `session_row` the client uses (the row is kept as received). */
@@ -116,6 +119,9 @@ export interface SessionRow {
   readonly model_id?: string | null;
   readonly model_access?: string | null;
   readonly agent_version?: string | null;
+  /** What is missing for a failure `combination_unavailable` (ADR-1027 section 6: `device_runtime`, `credential`,
+   *  `relay`, `feature_off`); absent for every other state and from an older hub. */
+  readonly state_detail?: string | null;
 }
 
 /** `session_transition`: `at` is the device clock, `received_at` the hub clock. */

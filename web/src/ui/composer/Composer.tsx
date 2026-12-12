@@ -21,6 +21,11 @@
 // The field "Model" (`ModelChoice`, ADR-641 section 7) offers the hub's list of the organization (`GET
 // /v1/orgs/{org}/models`), "Default (settings)" first; a chosen model goes with the task as `model_id`. While the list
 // is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
+// The field "Agent" (`AgentChoice`, ADR-1027) appears only while the hub has `multi_agent` on: the combinations the
+// hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as
+// `agent_program`, `provider_family` and `access_kind`, and the field "Model" then offers only the models of its
+// family. A refusal of the hub (`combination_unavailable`) is shown with the part it names as missing. Off: neither
+// the field nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -29,6 +34,19 @@ import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { AUTOMATIC_PLACEMENT, samePlacement } from '../../core/tasks/placement';
 import { selectable } from '../../core/tasks/models';
+import {
+  type AgentTriple,
+  COMBINATION_UNAVAILABLE,
+  type FailureDetail,
+  familyModels,
+  multiAgentOn,
+  otherProgram,
+  sameTriple,
+  sendErrorDetail,
+  tripleOf,
+} from '../../core/tasks/combination';
+import { AgentChoice, initialTriple, useAgentSetup } from './AgentChoice';
+import { CombinationUnavailable } from '../combination/CombinationUnavailable';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
@@ -43,6 +61,7 @@ import { DEFAULT_MODEL, ModelChoice, useOrgModels } from './ModelChoice';
 import { ModeChoice } from './ModeChoice';
 import { AttachButton, attachHandlers, AttachmentList, useAttachments } from './Attachments';
 import type { AttachmentRef } from '../../core/attachments/transfer';
+import '../../core/i18n/lazy/combination';
 
 /** Whether two lists of attachment references name the same objects in the same order. */
 export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentRef[]): boolean {
@@ -51,6 +70,12 @@ export function sameObjects(a: readonly AttachmentRef[], b: readonly AttachmentR
 
 const sameModes = (a: readonly string[], b: readonly string[]): boolean =>
   a.length === b.length && a.every((name, index) => name === b[index]);
+
+/** The prepared request names the same agent as the composer (both none, or the same triple). */
+export function sameAgent(known: PreparedTask, agent: AgentTriple | null): boolean {
+  const sent = tripleOf(known.body);
+  return agent === null ? sent === null : sameTriple(sent, agent);
+}
 
 /** Failures after which the same request (same IDs) is sent again: the hub may not have seen it or may succeed later. */
 export const RETRYABLE: ReadonlySet<string> = new Set(['unavailable', 'rate_limited', 'seq_conflict']);
@@ -68,7 +93,7 @@ export interface ComposerProps {
 type Status =
   | { readonly kind: 'idle' }
   | { readonly kind: 'sending'; readonly startedAt: number; readonly assigning: boolean }
-  | { readonly kind: 'error'; readonly code: string };
+  | { readonly kind: 'error'; readonly code: string; readonly detail: FailureDetail | null };
 
 export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const { app } = useAppEnv();
@@ -81,13 +106,30 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
   const [modes, setModes] = useState<readonly string[]>([]);
-  const [model, setModel] = useState(DEFAULT_MODEL);
+  // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on; null: the person left it untouched,
+  // so it stands on the workgroup's default as the hub lists it
+  const multiAgent = useStore(multiAgentOn, app.store);
+  const agentSetup = useAgentSetup(wg, multiAgent);
+  const [agentPick, setAgentPick] = useState<AgentTriple | null>(null);
+  const agentListed = agentSetup.status === 'ready' ? agentSetup.setup.combinations : [];
+  const agent =
+    agentSetup.status !== 'ready'
+      ? null
+      : (agentListed.find((row) => sameTriple(row, agentPick)) ?? initialTriple(agentSetup.setup));
+  // null: untouched - the workgroup default's model while the agent is the default's, else the family's default
+  const [model, setModel] = useState<string | null>(null);
   const models = useOrgModels(org);
+  const agentDefault = agentSetup.status === 'ready' ? agentSetup.setup.default : null;
+  const defaultModel: string | null = sameTriple(agent, agentDefault) ? agentDefault!.model_id : null;
+  const wanted: string = model ?? defaultModel ?? DEFAULT_MODEL;
+  // with an agent chosen, only the models of its provider family are offered (as the hub names the family)
+  const modelList =
+    models.status !== 'ready' ? null : agent === null ? models.list : familyModels(models.list, agent.provider_family);
   // only a model the list of this organization offers for choice goes with the task; else the default (a model chosen
   // in another organization that this one lists without an access is not kept)
   const chosenModel =
-    models.status === 'ready' && models.list.models.some((item) => item.modelId === model && selectable(item))
-      ? model
+    modelList !== null && modelList.models.some((item) => item.modelId === wanted && selectable(item))
+      ? wanted
       : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
@@ -134,7 +176,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         samePlacement(known.placement, placement) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
         sameModes(known.body.modes ?? [], modes) &&
-        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel
+        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
+        sameAgent(known, agent)
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -145,6 +188,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
               ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
+              ...(agent !== null && { agent }),
             });
       prepared.current = task;
       const sent = await sendTask(app.tasks, task, {
@@ -152,13 +196,15 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       });
       prepared.current = null;
       attachments.clear();
-      // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details")
-      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=terminal`);
+      // the person started an agent: the task opens on "Claude Code" with its start (the plain link opens "Details"); a
+      // task of another agent program has no terminal and opens on the shared chat (ADR-1027)
+      const tab = otherProgram(sent.task) ? 'chat' : 'terminal';
+      navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(sent.task.task_id)}?tab=${tab}`);
     } catch (failure) {
       const code = sendErrorCode(failure);
       // only a retry that can succeed re-uses the request; anything else is prepared anew (e.g. after a rotation)
       if (!RETRYABLE.has(code)) prepared.current = null;
-      setStatus({ kind: 'error', code });
+      setStatus({ kind: 'error', code, detail: sendErrorDetail(failure) });
     }
   };
 
@@ -240,9 +286,42 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           disabled={sending}
           testId="composer.identity"
         />
-        {models.status === 'ready' && (
+        {agentSetup.status === 'loading' && (
+          <p className="text-xs text-gray-600" data-testid="composer.agent.loading">
+            {t('combination.composer.loading')}
+          </p>
+        )}
+        {agentSetup.status === 'error' && (
+          <p className="text-xs text-gray-600" data-testid="composer.agent.load-failed">
+            {t('combination.composer.load-failed', { reason: error(agentSetup.code).title })}
+          </p>
+        )}
+        {agentSetup.status === 'ready' && agent === null && (
+          <p className="text-xs text-gray-600" data-testid="composer.agent.none">
+            {t('combination.composer.none')}
+          </p>
+        )}
+        {agentSetup.status === 'ready' && agent !== null && (
+          <div className="flex flex-col gap-1">
+            <AgentChoice
+              setup={agentSetup.setup}
+              value={agent}
+              onChange={(next) => {
+                setAgentPick(next);
+                // the model belongs to the family: a new agent starts on its default again
+                setModel(null);
+              }}
+              disabled={sending}
+              testId="composer.agent"
+            />
+            <p className="text-xs text-gray-600" data-testid="composer.agent.hint">
+              {t('combination.composer.hint')}
+            </p>
+          </div>
+        )}
+        {modelList !== null && (
           <ModelChoice
-            list={models.list}
+            list={modelList}
             value={chosenModel}
             onChange={setModel}
             disabled={sending}
@@ -271,6 +350,9 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           >
             <p className="font-semibold">{error(status.code).title}</p>
             <p>{error(status.code).body}</p>
+            {status.code === COMBINATION_UNAVAILABLE && (
+              <CombinationUnavailable detail={status.detail} testId="composer.error.detail" />
+            )}
           </div>
         )}
         {status.kind === 'sending' && <PreparingPanel startedAt={status.startedAt} assigning={status.assigning} />}

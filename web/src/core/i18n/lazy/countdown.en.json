@@ -29,6 +29,7 @@
   "reason.load_unknown": "No device reports its load – the task starts as soon as one sends a current measurement.",
   "reason.platform_access_required": "This organization has no execution device yet – DFX has been notified.",
   "reason.device_failed": "Interrupted: the device failed – the task continues once the device is back or another suitable device can take it over.",
+  "reason.combination_unavailable": "No device of this workgroup can run this task's agent program yet – the task starts as soon as one can.",
   "chosen-device": "device",
   "assign-device": "Assign a device",
   "ask-admin": "An admin of the organization can assign one.",

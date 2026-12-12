@@ -8,10 +8,12 @@
 // owner's accesses (the hub answers anyone else `403 forbidden`). For the same reason only the owner sees why the
 // chosen model is not offered now; everyone else sees the model read-only. The form says that a change applies to the
 // task's next session (a session keeps its model, ADR-791). A list that cannot be read is said with "Reload"; a refused change in the words of the error
-// catalog.
+// catalog. While the hub has `multi_agent` on, the picker offers only the models of the task's pinned provider family
+// (ADR-1027: the model changes only inside the family; the hub refuses anything else).
 import { useId, useState } from 'react';
 import { modelName } from '../../../core/chat/claude';
 import { modelLabel, modelState, setTaskModel } from '../../../core/tasks/models';
+import { familyModels, multiAgentOn, taskCombination } from '../../../core/tasks/combination';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { requestErrorCode } from '../../../core/requests/client';
 import { DEFAULT_MODEL, ModelChoice, useModelText, useOrgModels } from '../../composer/ModelChoice';
@@ -30,6 +32,10 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
   const heading = useId();
   const models = useOrgModels(row.org_id);
   const list = models.status === 'ready' ? models.list : null;
+  // with `multi_agent` on, the model changes only inside the task's pinned provider family (ADR-1027 section 4)
+  const multiAgent = useStore(multiAgentOn, app.store);
+  const pinned = multiAgent ? taskCombination(row) : null;
+  const offered = list === null || pinned === null ? list : familyModels(list, pinned.provider_family);
   const text = useModelText();
   const chosen = typeof row.model_id === 'string' ? row.model_id : null;
   // the list describes the caller's own accesses and the task runs on its owner's: only the owner changes the model
@@ -105,9 +111,9 @@ export function TaskModel({ row, writer }: { readonly row: TaskRow; readonly wri
           </button>
         </div>
       )}
-      {editing && list !== null && (
+      {editing && offered !== null && (
         <div className="flex flex-col gap-2">
-          <ModelChoice list={list} value={value} onChange={setValue} disabled={busy} testId="task.model.select" />
+          <ModelChoice list={offered} value={value} onChange={setValue} disabled={busy} testId="task.model.select" />
           <p className="text-xs text-gray-600" data-testid="task.model.next-turn">
             {t('model.task.next-turn')}
           </p>

@@ -5,13 +5,16 @@
 // refused and at which field, the saved state the start restored): a sentence in the reader's language follows the
 // reason, so the cause of a failed start is readable at the task and not only the closed code (`sandbox_failed`). A
 // `skills` event (ADR-433 section 5) names the organization's skill source of this start and the commit it was pinned
-// to, or the error that stopped the start.
+// to, or the error that stopped the start. A failure `combination_unavailable` (ADR-1027) adds the sentence of what is
+// missing for the task's agent (its `detail`).
 import { isRecord } from '../../core/registry';
 import type { TimelineItem } from '../../core/chat/timeline';
 import type { ChatItem, ChatItemProps } from '../registries/chat-items';
 import { useI18n } from '../i18n';
 import { EventTime } from '../task-tabs/chat/EventTime';
 import { WaitingCard } from './waiting/WaitingCard';
+import { COMBINATION_UNAVAILABLE, statusDetail } from '../../core/tasks/combination';
+import { CombinationUnavailable } from '../combination/CombinationUnavailable';
 
 const PLAIN = new Set(['suspended', 'stopped', 'closed']);
 const STEPS = new Set(['create_session', 'credential']);
@@ -72,6 +75,8 @@ function Status({ item }: ChatItemProps) {
   else line = t('task.chat.status.other', { state });
   // the cause of a failed start (a stored status of an ended local session, ADR-484, names its English cause)
   const cause = state === 'failed' ? failureCause(body, t) : null;
+  // a combination that cannot run names what is missing (ADR-1027 section 6)
+  const unavailable = state === 'failed' && reason === COMBINATION_UNAVAILABLE;
   return (
     <p
       className={`text-center text-xs ${state === 'failed' ? 'text-red-800' : 'text-gray-600'}`}
@@ -80,6 +85,7 @@ function Status({ item }: ChatItemProps) {
       data-source={source}
     >
       {line}
+      {unavailable && <CombinationUnavailable detail={statusDetail(body)} testId="chat.status.combination" />}
       {cause !== null && (
         <span className="block" data-testid="chat.status.cause">
           {cause}

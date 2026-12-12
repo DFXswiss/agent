@@ -1,5 +1,7 @@
 // A tab bar whose active tab is the `tab` search parameter (`?tab=sessions`), so a tab is a link that survives a reload
-// and the back button; the first tab is the default. Used by the task page and the session detail.
+// and the back button; the first tab is the default. A caller may name the tab it shows instead (`activeId`): the task
+// page does so when an address asks for the terminal of a task of another agent program, which opens the chat
+// (ADR-1027; carried over from #431). Used by the task page and the session detail.
 import { Link, useLocation } from 'react-router-dom';
 
 export interface TabLink {
@@ -36,14 +38,17 @@ export function Tabs({
   label,
   testId,
   tone = 'light',
+  activeId,
 }: {
   readonly tabs: readonly TabLink[];
   readonly label: string;
   readonly testId: string;
   readonly tone?: keyof typeof TONES;
+  /** The tab the page shows when it is not the one the address names (absent: the address decides). */
+  readonly activeId?: string;
 }) {
   const location = useLocation();
-  const active = activeTab(location.search, tabs);
+  const active = activeId ?? activeTab(location.search, tabs);
   const look = TONES[tone];
   return (
     <nav aria-label={label} className={look.bar} data-testid={testId}>

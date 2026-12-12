@@ -1,0 +1,268 @@
+// The agent combination of a task in the core (ADR-1027, `src/core/tasks/combination.ts`): the feature switch, the
+// form of a triple and a combination, the hub's default and list of a workgroup, the default's change, the pinned
+// combination of a task row, the models of a family, the request body of a task, and the detail of a failure
+// `combination_unavailable` from a refused send, a session row and a status event.
+import { describe, expect, it } from 'vitest';
+import type { PlatformConfig } from '../../../src/core/config/check';
+import { HubError } from '../../../src/core/net/signedFetch';
+import { createStore } from '../../../src/core/store';
+import { setConfig } from '../../../src/core/store/slices/config';
+import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
+import {
+  CLAUDE_CODE,
+  combinationBody,
+  combinationKey,
+  combinationOf,
+  familyModels,
+  failureDetail,
+  loadAgentSetup,
+  multiAgentOn,
+  otherProgram,
+  parseAgentSetup,
+  sameTriple,
+  sendErrorDetail,
+  sessionDetail,
+  setAgentDefault,
+  statusDetail,
+  taskCombination,
+  tripleOf,
+} from '../../../src/core/tasks/combination';
+import { type OrgModels, parseOrgModels, setTaskModel } from '../../../src/core/tasks/models';
+import { prepareTask } from '../../../src/core/tasks/send';
+import older from '../../../../contracts/fixtures/api/config.response/valid/basic.json';
+import { MODELS } from './models-fixtures';
+import { taskRow, taskWorld } from './world';
+
+const CLAUDE = { agent_program: 'claude-code', provider_family: 'claude', access_kind: 'subscription' };
+const DFX = { agent_program: 'claude-code', provider_family: 'openrouter', access_kind: 'platform' };
+const CODEX = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'api_key' };
+const AGY = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' };
+const config = (features: unknown) => ({ ...older, features }) as PlatformConfig;
+
+describe('the feature switch multi_agent', () => {
+  it('is on only where the hub says true', () => {
+    const store = createStore();
+    expect(multiAgentOn(store.getState())).toBe(false);
+    setConfig(store, config({ multi_agent: true }));
+    expect(multiAgentOn(store.getState())).toBe(true);
+    setConfig(store, config({ multi_agent: false, work_management: true }));
+    expect(multiAgentOn(store.getState())).toBe(false);
+    setConfig(store, older as PlatformConfig);
+    expect(multiAgentOn(store.getState())).toBe(false);
+  });
+});
+
+describe('the form of a combination', () => {
+  it('takes a triple of three texts and nothing else', () => {
+    expect(tripleOf({ ...CODEX, extra: 1 })).toEqual(CODEX);
+    for (const value of [
+      null,
+      'x',
+      [],
+      { ...CODEX, agent_program: '' },
+      { ...CODEX, provider_family: 1 },
+      { ...CODEX, access_kind: null },
+    ])
+      expect(tripleOf(value)).toBeNull();
+  });
+
+  it('takes a model as text, null or absent', () => {
+    expect(combinationOf({ ...CODEX, model_id: 'gpt-x' })).toEqual({ ...CODEX, model_id: 'gpt-x' });
+    expect(combinationOf({ ...CODEX, model_id: null })).toEqual({ ...CODEX, model_id: null });
+    expect(combinationOf(CODEX)).toEqual({ ...CODEX, model_id: null });
+    expect(combinationOf({ ...CODEX, model_id: '' })).toBeNull();
+    expect(combinationOf({ ...CODEX, model_id: 5 })).toBeNull();
+    expect(combinationOf({ agent_program: 'x' })).toBeNull();
+  });
+
+  it('keys and compares triples', () => {
+    expect(combinationKey(CODEX)).toBe('codex-app-server/openai/api_key');
+    expect(sameTriple(CODEX, { ...CODEX, model_id: 'm' } as never)).toBe(true);
+    expect(sameTriple(CODEX, { ...CODEX, access_kind: 'subscription' })).toBe(false);
+    expect(sameTriple(CODEX, { ...CODEX, provider_family: 'google' })).toBe(false);
+    expect(sameTriple(CODEX, { ...CODEX, agent_program: 'claude-code' })).toBe(false);
+    expect(sameTriple(null, CODEX)).toBe(false);
+    expect(sameTriple(CODEX, null)).toBe(false);
+  });
+
+  it('builds the body of the four fields and nothing more', () => {
+    expect(combinationBody({ ...CODEX, model_id: null, extra: 1 } as never)).toEqual({ ...CODEX, model_id: null });
+  });
+});
+
+describe('the agents of a workgroup', () => {
+  it('reads the default and the allowed rows in the hub order, dropping malformed rows and repeats', () => {
+    const setup = parseAgentSetup({
+      devices: [],
+      agent_default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
+      agent_combinations: [CLAUDE, DFX, { agent_program: 'x' }, CODEX, { ...CODEX }, AGY, null],
+    });
+    expect(setup).toEqual({
+      default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
+      combinations: [CLAUDE, DFX, CODEX, AGY],
+    });
+  });
+
+  it('reads an older hub without either part as no default and no row', () => {
+    expect(parseAgentSetup({ devices: [] })).toEqual({ default: null, combinations: [] });
+    expect(parseAgentSetup({ agent_default: 'x', agent_combinations: 'y' })).toEqual({
+      default: null,
+      combinations: [],
+    });
+    expect(() => parseAgentSetup(null)).toThrow(HubError);
+  });
+
+  it('asks GET /v1/workgroups/{wg} each time (no cache)', async () => {
+    const t = await taskWorld();
+    let round = 0;
+    t.client.on(`GET /v1/workgroups/${t.wg}`, () => {
+      round += 1;
+      return {
+        agent_default: { ...(round === 1 ? CLAUDE : CODEX), model_id: null },
+        agent_combinations: [CLAUDE, CODEX],
+      };
+    });
+    expect((await loadAgentSetup(t.context, t.wg)).default).toEqual({ ...CLAUDE, model_id: null });
+    expect((await loadAgentSetup(t.context, t.wg)).default).toEqual({ ...CODEX, model_id: null });
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}`)).toHaveLength(2);
+  });
+
+  it('saves the default with PUT …/agent-default and returns what the hub stored', async () => {
+    const t = await taskWorld();
+    const path = `PUT /v1/workgroups/${t.wg}/agent-default`;
+    t.client.on(path, (body) => ({ agent_default: { ...(body as object), model_id: 'stored-model' } }));
+    expect(await setAgentDefault(t.context, t.wg, { ...CODEX, model_id: null })).toEqual({
+      ...CODEX,
+      model_id: 'stored-model',
+    });
+    expect(t.client.of(path)[0]!.body).toEqual({ ...CODEX, model_id: null });
+    // the hub may answer the object itself
+    t.client.on(path, (body) => body);
+    expect(await setAgentDefault(t.context, t.wg, { ...AGY, model_id: 'gemini' })).toEqual({
+      ...AGY,
+      model_id: 'gemini',
+    });
+    // an answer outside the contract
+    t.client.on(path, () => ({ ok: true }));
+    await expect(setAgentDefault(t.context, t.wg, { ...AGY, model_id: null })).rejects.toThrow(HubError);
+    // a refusal stays the hub's
+    t.client.on(path, () => {
+      throw new HubError('forbidden', 403);
+    });
+    await expect(setAgentDefault(t.context, t.wg, { ...AGY, model_id: null })).rejects.toMatchObject({
+      code: 'forbidden',
+    });
+  });
+});
+
+describe('the pinned combination of a task', () => {
+  const row = (combination: unknown) => ({ combination }) as unknown as TaskRow;
+
+  it('reads it from the task row, null without one', () => {
+    expect(taskCombination(row({ ...CODEX, model_id: 'm' }))).toEqual({ ...CODEX, model_id: 'm' });
+    expect(taskCombination(row(undefined))).toBeNull();
+    expect(taskCombination(row({ agent_program: 'x' }))).toBeNull();
+  });
+
+  it('names another program than Claude Code only with a combination that says so', () => {
+    expect(otherProgram(row({ ...CODEX, model_id: null }))).toBe(true);
+    expect(otherProgram(row({ ...AGY, model_id: null }))).toBe(true);
+    expect(otherProgram(row({ ...DFX, model_id: null }))).toBe(false);
+    expect(otherProgram(row(undefined))).toBe(false);
+    expect(CLAUDE_CODE).toBe('claude-code');
+  });
+
+  it('lets a model change follow into the combination, and leaves a row without one as it is', async () => {
+    const t = await taskWorld();
+    const task = taskRow(t, { combination: { ...CODEX, model_id: null } }) as TaskRow;
+    putTasks(t.store, [task, taskRow(t, { task_id: 'plain' }) as TaskRow]);
+    t.client.on(`PUT /v1/tasks/${task.task_id}/model`, () => ({}));
+    t.client.on('PUT /v1/tasks/plain/model', () => ({}));
+    await setTaskModel(t.context, task.task_id, 'gpt-x');
+    expect(t.store.getState().tasks.tasks[task.task_id]).toMatchObject({
+      model_id: 'gpt-x',
+      combination: { ...CODEX, model_id: 'gpt-x' },
+    });
+    await setTaskModel(t.context, 'plain', 'claude-opus-5-5');
+    expect(t.store.getState().tasks.tasks.plain).not.toHaveProperty('combination');
+  });
+});
+
+describe('the models of a family', () => {
+  const named = (): OrgModels => {
+    const list = parseOrgModels(MODELS);
+    return {
+      ...list,
+      models: list.models.map((item, index) => ({ ...item, family: index === 0 ? 'openai' : 'claude' })),
+    };
+  };
+
+  it('reads the family the hub names for a model', () => {
+    const [first, ...rest] = MODELS.models;
+    const list = parseOrgModels({ ...MODELS, models: [{ ...first!, provider_family: 'google' }, ...rest] });
+    expect(list.models[0]!.family).toBe('google');
+    expect(list.models[1]).not.toHaveProperty('family');
+  });
+
+  it('offers only the models of the family the hub names', () => {
+    const list = named();
+    expect(familyModels(list, 'openai').models.map((item) => item.modelId)).toEqual(['claude-opus-5-5']);
+    expect(familyModels(list, 'claude').models).toHaveLength(list.models.length - 1);
+    expect(familyModels(list, 'google').models).toEqual([]);
+    expect(familyModels(list, 'claude').withheld).toEqual([]);
+  });
+
+  it('offers a list of an older hub unchanged for the families of that time, and nothing for a new family', () => {
+    const list = parseOrgModels(MODELS);
+    expect(familyModels(list, 'claude')).toBe(list);
+    expect(familyModels(list, 'openrouter')).toBe(list);
+    expect(familyModels(list, 'openai')).toEqual({ ...list, models: [], withheld: [] });
+  });
+});
+
+describe('the request of a new task', () => {
+  it('names program, family and access kind when an agent is chosen, none otherwise', async () => {
+    const t = await taskWorld();
+    const chosen = await prepareTask(t.context, {
+      org: t.org,
+      wg: t.wg,
+      prompt: 'Build',
+      agent: CODEX,
+      modelId: 'gpt-x',
+    });
+    expect(chosen.body).toMatchObject({ ...CODEX, model_id: 'gpt-x' });
+    const plain = await prepareTask(t.context, { org: t.org, wg: t.wg, prompt: 'Build' });
+    for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
+      expect(plain.body).not.toHaveProperty(field);
+  });
+});
+
+describe('the detail of combination_unavailable', () => {
+  it('knows the four details and nothing else', () => {
+    for (const detail of ['device_runtime', 'credential', 'relay', 'feature_off'])
+      expect(failureDetail(detail)).toBe(detail);
+    for (const value of ['other', null, undefined, 1, {}]) expect(failureDetail(value)).toBeNull();
+  });
+
+  it('reads it from a refused send, as text or as an object', () => {
+    expect(sendErrorDetail(new HubError('combination_unavailable', 409, 'device_runtime'))).toBe('device_runtime');
+    expect(sendErrorDetail(new HubError('combination_unavailable', 409, { detail: 'relay' }))).toBe('relay');
+    expect(sendErrorDetail(new HubError('combination_unavailable', 409, null))).toBeNull();
+    expect(sendErrorDetail(new HubError('forbidden', 403, 'relay'))).toBeNull();
+    expect(sendErrorDetail(new Error('x'))).toBeNull();
+  });
+
+  it('reads it from a session row only for that reason', () => {
+    expect(sessionDetail({ state_reason: 'combination_unavailable', state_detail: 'credential' })).toBe('credential');
+    expect(sessionDetail({ state_reason: 'combination_unavailable' })).toBeNull();
+    expect(sessionDetail({ state_reason: 'vm_start_failed', state_detail: 'credential' })).toBeNull();
+  });
+
+  it('reads it from a status event, at the top or in its details', () => {
+    expect(statusDetail({ reason: 'combination_unavailable', detail: 'feature_off' })).toBe('feature_off');
+    expect(statusDetail({ reason: 'combination_unavailable', details: { detail: 'relay' } })).toBe('relay');
+    expect(statusDetail({ reason: 'combination_unavailable', details: 'relay' })).toBeNull();
+    expect(statusDetail({ reason: 'other', detail: 'relay' })).toBeNull();
+    expect(statusDetail(null)).toBeNull();
+  });
+});
