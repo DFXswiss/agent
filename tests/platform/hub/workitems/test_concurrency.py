@@ -21,7 +21,7 @@ import pytest
 
 from agent_hub.workitems import store, task_fields
 from tests.platform.hub.tasks.support import Desk
-from tests.platform.hub.workitems.support import capture, fields, refusal, stored, task_of, topic
+from tests.platform.hub.workitems.support import capture, fields, refusal, start, stored, task_of, topic
 
 HIERARCHY = (409, "conflict", {"reason": "hierarchy"})
 
@@ -200,6 +200,22 @@ def test_the_bound_of_children_counts_what_another_writer_committed(desk: Desk, 
     )
     assert refusal(found) == (413, "quota_exceeded", {"quota": {"scope": "task", "limit": 2, "used": 2}})
     assert desk.rows("SELECT count(*) FROM hub.task WHERE parent_id = %s", epic)[0][0] == 2
+
+
+def test_a_start_of_keys_numbers_the_task_another_writer_moved_in(desk: Desk) -> None:
+    """The start waits for the organization's lock of its keys (`KEY_LOCK`), which the trigger `task_key_assign` of a
+    move into the topic holds until it commits, and then numbers the moved task: no task of a started topic is left
+    without a key."""
+    subject = topic(desk)
+    there, moved = capture(desk), capture(desk)
+    desk.execute("UPDATE hub.task SET topic_id = %s WHERE id = %s", subject, there)
+    found = _race(
+        desk, _set("UPDATE hub.task SET topic_id = %s WHERE id = %s", subject, moved), lambda: start(desk, subject)
+    )
+    assert found.status_code == 200, found.text
+    keys = desk.rows("SELECT task_id, number FROM hub.task_key WHERE topic_id = %s AND ended_at IS NULL", subject)
+    assert sorted(str(task) for task, _number in keys) == sorted([there, moved])
+    assert sorted(number for _task, number in keys) == [1, 2]
 
 
 @pytest.mark.parametrize(
