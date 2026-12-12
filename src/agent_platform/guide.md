@@ -1336,6 +1336,10 @@ agent-platform subscriptions remove --id <subscription_id>
 agent-platform settings set --fallback on                        # own subscription used up: continue on DFX access
 agent-platform settings set --fallback-platform off              # the organization's subscriptions used up: wait instead
 agent-platform billing --org <org_id>                            # credit balance, prices, credit history, usage
+agent-platform costs overview --org <org_id> --period 7d         # real and computed costs by type, model, person, course
+agent-platform costs overview --org <org_id> --period range --from 2026-12-01T00:00:00Z --to 2026-12-08T00:00:00Z --bucket hour --tz Europe/Zurich --all-people --all-tasks
+agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one person's tasks, 50 per page
+agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -1450,6 +1454,20 @@ Amounts of `billing` and `task charges` are micro-USD; every row's `total_micro_
 top-up. With `exhausted: true` the organization's credit is used up: paid resources (DFX devices and DFX model access)
 are paused until credit is added, then paused tasks continue; own devices with own model access keep working.
 `billing_active: false` means usage is not billed yet.
+
+`costs overview` and `costs person` are the cost monitoring of an organization (ADR-1010), for every member: the
+**real costs** (`real_micro_usd`: the charges booked to the credit, `tokens` and `runtime`) and the **computed costs**
+(`computed_micro_usd`: the USD equivalent at market prices of `tokens`, `vcpu`, `memory`, `disk`, `mac`, `egress` -
+a comparison value, never money spent) side by side; never add them. `labels` names both kinds and `headline` shows
+both totals as USD text (display only); every amount is the hub's, in micro-USD. The overview has `totals` (with
+`without_task`: charges no task is known for, which belong to no person), `by_type`, `models`, `by_person` (each with
+the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
+type), `top_tasks` (`--all-tasks`: up to 1000) and `rates`. `costs person` lists one person's tasks (the assignee's,
+else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot
+read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
+`--from`/`--to` (at most 92 days); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days.
+Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet. While
+the hub has the feature off the commands end with `hub_refused`, `reason` `cost_monitoring_off`.
 
 A used-up subscription is passed over: the next subscription of the organization, then DFX access over OpenRouter
 (`--fallback-platform`, on by default). From your user's own subscription the platform never moves to paid DFX access
