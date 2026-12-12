@@ -476,7 +476,7 @@
   },
   "model_outdated": {
     "title": "Für das gewählte Modell verschoben",
-    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt. Ein so beendeter Subagent wird nicht fortgesetzt: sein Hauptagent sieht ihn als fehlgeschlagen und kann ihn neu anfordern.",
+    "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht von selbst in einer neuen Session auf einem Gerät weiter, das das Modell ausführt; nur wenn jemand den wartenden Start gestoppt oder unterbrochen hat, geht sie mit deinem nächsten Prompt weiter. Ein so beendeter Subagent wird nicht fortgesetzt: Das Gerät seines Hauptagenten stoppt ihn, frühestens eine Minute nachdem er angefordert wurde, und der Hauptagent sieht ihn dann als beendet und kann ihn neu anfordern.",
     "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf den Standard zurück."
   },
   "model_quota_exhausted": {

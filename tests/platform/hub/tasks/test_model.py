@@ -504,13 +504,24 @@ def test_an_operators_choice_of_an_outdated_device_is_left_for_one_that_runs_the
 
 
 def test_the_texts_of_model_outdated_name_both_outcomes() -> None:
-    """The ended start's text promises no successor that may not come (`failover.successor` creates none when nothing
-    waited): the task goes on by itself when an instruction waited, otherwise with the next prompt - in both
-    languages, and the web catalogs are generated from the source texts."""
+    """The ended start's text says what `failover.successor` does: the task goes on by itself in a new session - also
+    after a start without a prompt (`test_a_start_without_a_prompt_on_an_outdated_device_continues_for_its_person`) -
+    and only after a person stopped or interrupted the waiting start with the next prompt
+    (`test_an_interrupted_start_without_a_prompt_ends_and_nothing_follows`). An ended subagent is stopped by its
+    parent's device, which answers the parent's read from its own store: the parent sees it ended, not failed
+    (`tests/platform/runner/subagents/test_reconcile.py`). In both languages; the web catalogs are generated from the
+    source texts."""
     root = Path(__file__).resolve().parents[4]
     source = json.loads((root / "web" / "scripts" / "error-texts.json").read_text(encoding="utf-8"))["model_outdated"]
-    assert "by itself when an instruction was waiting, otherwise with your next prompt" in source["en"]["body"]
-    assert "von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt" in source["de"]["body"]
+    english, german = source["en"]["body"], source["de"]["body"]
+    assert "The task continues by itself in a new session" in english
+    assert "only if someone stopped or interrupted the waiting start does it continue with your next prompt" in english
+    assert "the main agent then sees it ended" in english
+    assert "Die Aufgabe geht von selbst in einer neuen Session" in german
+    assert "nur wenn jemand den wartenden Start gestoppt oder unterbrochen hat" in german
+    assert "sieht ihn dann als beendet" in german
+    wrong = ("otherwise with your next prompt", "sees it failed", "sonst mit deinem nächsten Prompt", "fehlgeschl")
+    assert [text for text in wrong if text in english + german] == []
     for locale in ("en", "de"):
         catalog = json.loads((root / "web" / "src" / "core" / "i18n" / f"errors.{locale}.json").read_text("utf-8"))
         assert catalog["model_outdated"] == source[locale]
