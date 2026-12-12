@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/task-mentions-post.response.json",
+  "title": "POST /v1/tasks/{task}/mentions response",
+  "description": "mentioned: the named people who read the task - each stored once per event, watching the task and told task.mentioned once; skipped: the named people who do not read the task and get nothing (invariant 2). Both in the order of the request.",
+  "type": "object",
+  "properties": {
+    "mentioned": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 0,
+      "maxItems": 20
+    },
+    "skipped": {
+      "type": "array",
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      },
+      "minItems": 0,
+      "maxItems": 20
+    }
+  },
+  "required": [
+    "mentioned",
+    "skipped"
+  ],
+  "additionalProperties": false
+}
