@@ -2,7 +2,7 @@
 -- requires: 20261212130513_relay_grants
 --
 -- `central_secret` holds one version of one secret of the operator for one recipient central executor
--- (`agent_hub.central.secrets`, 04-crypto.md section 4.15d): the platform key of DFX access, the management key of
+-- (`agent_hub.central.secrets`, 04-crypto.md section 4.15e): the platform key of DFX access, the management key of
 -- the DFX key issuer, and the tokens of the operator's pool. `sealed` is HPKE ciphertext to the recipient's device
 -- key, `sig` the platform root's signature; the hub opens nothing. Appended, never changed or deleted (E-66); the
 -- newest version of a secret counts. The device column carries no foreign key, like `hub.central_certificate`.

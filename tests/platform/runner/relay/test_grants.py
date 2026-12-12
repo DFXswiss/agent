@@ -1,4 +1,4 @@
-"""U-RUN-relay (ADR-538 section 3a, 04-crypto.md section 4.15c): a session grant sealed by the central executor opens
+"""U-RUN-relay (ADR-538 section 3a, 04-crypto.md section 4.15d): a session grant sealed by the central executor opens
 with the guest's boot key only, for its own session only; the executor keeps the token's digest only."""
 
 from __future__ import annotations

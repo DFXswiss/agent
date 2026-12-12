@@ -40,6 +40,8 @@ AUDIT_ACTIONS = frozenset(
         "read.platform.central",
         "read.platform.central_secrets",
         "read.device.central_secrets",
+        "renewal_handover.put",
+        "renewal_handover.confirm",
         "read.support.releases",
         "read.org.support",
         "read.device.github_identity",

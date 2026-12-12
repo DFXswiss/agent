@@ -1,10 +1,14 @@
-"""The section `central` of `GET /v1/device/state` (rule E-62, ADR-538 section 7 step P1; 03-api.md section 6.1).
+"""The section `central` of `GET /v1/device/state` (rule E-62, ADR-538 section 7 steps P1 and P2; 03-api.md section
+6.1).
 
-`{"api": 1, "functions", "executor", "certificates", "operations", "routed"}`, sent to every active device:
+`{"api": 2, "functions", "executor", "certificates", "operations", "routed", "renewals", "platform_head"}`, sent to
+every active device (`api` 2 since step P2: the function `measurement` and the fields `renewals` and `platform_head`):
 
 - `functions` - the flag of the desired state: the functions that run centrally now (`agent_hub.central.store`:
-  `requests`, `operations`, `pull_outcomes`, each while a valid central executor announced its feature), sorted. A
-  runner of a later step stops doing what is named here (ADR-538 steps P2 to P4); this release only names it. Empty for
+  `requests`, `operations`, `pull_outcomes`, `measurement`, each while a valid central executor announced its
+  feature), sorted. A runner of step P2 acts on `measurement` (a runner device then hands its pending renewals to the
+  central executors, `agent_runner.central.renewals`); the other functions it only reads, and a runner of a later step
+  stops doing what they name (ADR-538 steps P3 and P4). Empty for
   a device of an organization (the recorded exception of ADR-538 section 6 until D-538-1) and while no valid central
   executor announced anything, so nothing changes for a running device without a central executor. The flag is the
   same for every platform device and says only that a function runs centrally; what goes where is decided per item -
@@ -18,6 +22,14 @@
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
   the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
   decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
+- `renewals` - for a central executor: the pending renewals runner devices handed to it, sealed to its valid
+  certification, that nobody confirmed (`agent_hub.central.renewals.listed`, ADR-538 section 6, step P2), oldest
+  first: it opens each with its device key,
+  writes the renewed record and confirms the hand-over;
+- `platform_head` - for a central executor: the `seq` of the hub's stored platform-log head (absent while the hub
+  stores none). An executor whose verified copy is behind it waits with a hand-over whose sender its copy shows
+  decertified or whose signature fails, instead of refusing it (the sender may be certified again, ADR-471); it
+  refuses only at this head (`agent_runner.central.renewals.behind`);
 - `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
   (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device.
 """
@@ -28,11 +40,12 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import relay, store
+from agent_hub.central import relay, renewals, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
+from agent_hub.platform import log as platform_log
 
-API = 1
+API = 2
 PAGE = 500
 ROUTED_WINDOW = timedelta(hours=1)
 OPEN = ["accepted", "executing"]
@@ -95,6 +108,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     root = request.config.platform_root_key
     platform = store.is_platform_device(request.connection, request.device_id)
     executor = platform and store.is_executor(request.connection, request.device_id, root)
+    head = platform_log.stored_head(request.connection) if executor else None
     section: dict[str, Any] = {
         "api": API,
         "functions": store.functions(request.connection, request.device_id, root),
@@ -102,6 +116,8 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         "certificates": store.valid_certificates(request.connection, root) if platform else [],
         "operations": _operations(request) if executor else [],
         "routed": _routed(request) if platform else [],
+        "renewals": renewals.listed(request.connection, request.device_id, root) if executor else [],
+        **({} if head is None else {"platform_head": head.seq}),
     }
     if executor and relay.serves(request.connection, request.device_id, root):
         section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root)}

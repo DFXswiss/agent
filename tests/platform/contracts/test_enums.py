@@ -257,8 +257,9 @@ KOR51_AUDIT = "agent_profile.set agent_profile.delete task.agent_profile"
 KOR56_AUDIT = "support.people support.write support.name"
 # ADR-470 (contracts/changes/ADR-470.md): the platform key stored by the operator and wraps stored by a platform device
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
-# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
-ADR538_AUDIT = "platform_central.put"
+# ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device;
+# step P2: a platform device handed a pending renewal to the central executors, and one of them confirmed it
+ADR538_AUDIT = "platform_central.put renewal_handover.put renewal_handover.confirm"
 ADR538_P3_AUDIT = (
     "relay_grant.put central_secret.put"  # ADR-538 sections 3a and 5 (contracts/changes/ADR-538-P3-relay.md)
 )

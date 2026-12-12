@@ -1,4 +1,4 @@
-"""U-RUN-relay (04-crypto.md section 4.15c): the shared vectors of the session grant - the runner's seal gives the
+"""U-RUN-relay (04-crypto.md section 4.15d): the shared vectors of the session grant - the runner's seal gives the
 bytes of the file, the guest's open (pyca's HPKE suite, as its boot key uses it) gives the document, and every case of
 `refused` fails with its error."""
 

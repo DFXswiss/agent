@@ -116,8 +116,8 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
-`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15c)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
-§4.15d)**;
+`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15d)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
+§4.15e)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
@@ -733,7 +733,34 @@ carries it, cannot open it (`agent_guest.bootkey`):
   What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact
   that it opens.
 
-### 4.15c Session grant of the central model relay **(new, ADR-538 §3a, step P3 part 2, rule E-62)**
+### 4.15c A pending renewal handed to a central executor **(new, ADR-538 §6, step P2, rule E-62)**
+
+A runner device hands a renewal of a further subscription the hub has not confirmed (ADR-092 §2) to the central
+executors "sealed to the central executor" - before step P5 the device key of every certified central executor, one
+item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
+
+- **Fields.** `fields = {"base_version","owner","recipient","sender","subscription","v":1}`: the handing device, the
+  central executor, the record, its owner (UUIDv7 each) and the record version the renewal replaces.
+- **Sealed.** `HPKE(recipient's X25519 device key, info = P‖"central-renewal\0"‖canonical(fields),
+  canonical({"base_record","record"}))`: the sealed record the renewal replaces and the sealed next version, both
+  still ciphertext under the owner's `CK` inside. So a hand-over opens only for the one executor it names, and the
+  tokens only for a holder of the owner's `CK`.
+- **Signature.** `Ed25519_sender(P‖"central-renewal\0"‖canonical(fields + {"sealed"}))`. The hub checks it with the
+  sender's public key and never holds a key; the executor checks it again with the sender's key from its own verified
+  platform log, opens the seal with its device key and takes the records only when their headers name the record, the
+  owner and the versions `base_version` and `base_version + 1`. A sender its copy shows decertified, or a signature
+  that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
+  head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
+  in the entries it does not have yet (ADR-471).
+- **Recipients.** The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
+  signature, and its own verified platform log certifying the device at the certificate's `seq`. The hub stores an
+  item only for a central executor it judges valid that is eligible for the owner's `CK`, and only when the
+  certification `seq` the item names (the one whose keys the sender sealed to) is the executor's valid one; it keeps
+  one copy per certification, so an executor certified again with new keys gets a copy it can open.
+- From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then
+  ends with the re-sealing that step describes.
+
+### 4.15d Session grant of the central model relay **(new, ADR-538 §3a, step P3 part 2, rule E-62)**
 
 The token with which the gateway of one session reaches the central model relay; issued by the central executor,
 sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner, which cannot open it
@@ -762,7 +789,7 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
   sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
   error.
 
-### 4.15d Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
+### 4.15e Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
 
 A secret of the operator - the platform key of DFX access, the management key of the DFX key issuer, a token of the
 operator's pool - sealed to the central executors and to nobody else (`agent_hub.central.secretformat`,

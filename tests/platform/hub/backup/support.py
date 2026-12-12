@@ -678,6 +678,21 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, %s, %s)",
                 (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
             ),
+            # a pending renewal handed to a central executor (ADR-538 section 6): hub-wide like the certificates
+            (
+                "INSERT INTO hub.renewal_handover (id, device_id, executor_id, executor_seq, subscription_id, owner_id,"
+                " base_version, sealed, sig, created_at) VALUES (%s, %s, %s, 2, %s, %s, 1, %s, %s, %s)",
+                (
+                    new_id(),
+                    device.id,
+                    device.id,
+                    new_id(),
+                    writer.id,
+                    secrets.token_bytes(80),
+                    secrets.token_bytes(64),
+                    now,
+                ),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"

@@ -206,7 +206,7 @@ changing the relay). Nothing in it decides an access: the hub's access order of
 3. *Issue.* For a listed session without a grant this executor holds for its current boot key (`grant_id` null, or
    a grant it lost or ended while the session was briefly out of its list) the central executor draws a grant
    (`grant_id` a UUIDv7, `token` 32 random bytes), keeps only `SHA-256(token)` with the session, the boot key and the
-   time in its store (`runner.relay_grant`), seals the grant document to the boot key (04-crypto.md §4.15c) and posts
+   time in its store (`runner.relay_grant`), seals the grant document to the boot key (04-crypto.md §4.15d) and posts
    it: `POST /v1/device/relay-grants {items: [{session_id, grant_id, boot_key, sealed}]}`. The hub stores an item only
    from a valid central executor that announced `central.relay` and only while `boot_key` is the session's current
    one (`hub.relay_grant`, appended, never changed; the newest per session counts).
@@ -241,8 +241,8 @@ changing the relay). Nothing in it decides an access: the hub's access order of
    session. The relay's own refusals are no observation of the access, and for a relayed session the hub takes
    `access_observation` only from its executor (the session's runner sees the relay's answers, not the provider's).
 
-**Grant document** (04-crypto.md §4.15c): body JSON
-`{v: 1, grant_id, session_id, device_id, executor, family, wire, relay, token, issued_at}` (04-crypto.md §4.15c) - `relay` the base URL of the
+**Grant document** (04-crypto.md §4.15d): body JSON
+`{v: 1, grant_id, session_id, device_id, executor, family, wire, relay, token, issued_at}` (04-crypto.md §4.15d) - `relay` the base URL of the
 relay (`https://…/relay/v1`), `wire` the wire name, `token` b64u of 32 bytes. Sealed with the single-shot HPKE of
 04-crypto.md §1 to the boot key, `info = P‖"relay-grant\0"‖session_id`, empty AAD. Not authenticated (§4.15b): a
 runner host that names a key of its own can seal a grant of its own; it gains nothing it did not hold, because the
@@ -661,6 +661,41 @@ path is removed only after every running session moved over by itself.
 3. **P2 central executor live**: enrolled, certified, holds the platform key; takes `claude.login`, the checks,
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so, and hand their pending renewal rows sealed to the central executor (section 6).
+   Built (code and runbook; no central executor is enrolled, certified or named by this step - that is the operator's
+   step of [central-executor.md](../runbooks/central-executor.md); D-538-1 stays open, and by D-538-2 no central
+   executor is installed in production before the owner names its host). **The
+   program and its role:** the central executor is the runner program, enrolled and certified like a platform
+   device, while a valid central certificate names it (`agent_runner.central.role`): the hub sends the certificate,
+   the device checks it against its own verified platform log and its own keys; there is no setting of the role
+   (ADR-820 §3). While it acts it reports no VM capacity and keeps no warm session VM, keeps the login VMs of its own
+   logins (`LOGIN_SANDBOX=vm`, the work VMs of scope `login`); `doctor` `hardware_only` answers `central_executor`
+   there by the same check. Every runner of this step announces `central.requests` and `central.measurement` as a
+   capability of the release, which the hub uses only for a device a valid certificate names. It takes a function
+   only while a valid central certificate names it (P1): the
+   device requests `claude.login`, `credential.check`, `mailbox.check` and `vnc.open` of kind `login` through the
+   hub's `preferred` device of P1, unchanged. **Measurement and renewal:** the new function `measurement` of the flag
+   (`central.api` 2). The hub elects the device that measures and renews an owner's subscriptions among the central
+   executors that announced it, for every owner one of them is eligible for (`agent_hub.usage.polling`): a runner
+   device of the platform is then no candidate any more, also while every such executor is offline (a renewal by two
+   parties loses the refresh token); an owner no central executor is eligible for, and every owner without a central
+   executor, keeps the election of before. A runner device elected nothing itself before either (`quota_poll_owners`
+   is the hub's word, ADR-820 §4); it now stops because the hub no longer names it. **Renewal rows:** for such an
+   owner the hub accepts the write of a renewal only from the measuring device or another central executor that
+   takes the measurement (one that took a hand-over or finishes its own renewal after the duty moved; the record's
+   version check keeps a stale write out); a runner device hands every pending
+   row sealed to the device key of each central executor it confirms itself and signed with its own key
+   (`POST /v1/device/renewal-handovers`, 03-api.md §4.16a, 04-crypto.md §4.15c; hub migration
+   `20261211140635_renewal_handover`), the executor takes it as its own pending renewal, writes it and confirms how it
+   ended (`written`, `gone`, `superseded`, `refused`), and the runner device deletes its row only then; `refused`
+   closes only that executor's copy and is given only once the executor's verified platform log reached the hub's
+   head (a sender certified again with new keys, ADR-471, waits instead); the runner device is told `refused` once the
+   newest copy of every executor is `refused`, and keeps its row while one copy is refused and another - of another
+   executor or of the same executor's newer certification - is still open. **Not yet,
+   and where:** the operator's token files with their quota, the platform key's spend and the DFX key issuer stay on
+   the runner devices that hold these files until P3 imports them as records; a client may still address a login or a
+   check to a runner device it names itself (the hub only prefers the central executor) until the strip (P6); devices
+   of an organization are outside (section 6, D-538-1): they are candidates of the election as before, finish their
+   own renewals and hand nothing over.
 4. **P3 central model relay**: on platform devices (devices of an organization keep their provisioning until D-538-1,
    section 6) new sessions and every renewal of a running session's provisioning get a relay grant
    (renewals happen anyway, 05-runner.md §10.2); a session keeps its old provisioning until then, so none loses model
@@ -683,12 +718,12 @@ path is removed only after every running session moved over by itself.
    ([guest-services-restart.md](../runbooks/guest-services-restart.md)) - is part 2. Devices of an organization get
    the same guest and report a key as well; nothing is decided for them (D-538-1).
    Built, part 2 (pull request #1030) - the relay of section 3a: the grants (`agent_runner.relay.grants`, 04-crypto.md
-   §4.15c), the relay with its families and wires (`agent_runner.relay`, settings `RELAY_URL` and `RELAY_LISTEN` of the
+   §4.15d), the relay with its families and wires (`agent_runner.relay`, settings `RELAY_URL` and `RELAY_LISTEN` of the
    central executor), the hub's list, grant store and reports (`agent_hub.central.relay`, hub migration
    `20261212130513_relay_grants`), the runner's relay form (`agent_runner.model.relay`, runner migration
    `20261212130515_relay_grant`), the guest's opening of the grant (`agent_guest.relay_grant`, guest change
    `ADR-538-P3-relay`) and the raised minimum guest stand. The operator's secrets of this step are **central secrets**
-   (04-crypto.md §4.15d): `agent-hub platform secret --kind platform-key|management-key|pool` seals each to the device
+   (04-crypto.md §4.15e): `agent-hub platform secret --kind platform-key|management-key|pool` seals each to the device
    key of every valid central executor (section 1) and signs it with the root; the hub stores ciphertext
    (`agent_hub.central.secrets`, `hub.central_secret`) and hands each executor its own entries
    (`GET /v1/device/central-secrets`, function `secrets`, feature `central.secrets`). The central executor opens them

@@ -40,7 +40,7 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
 ## Hub -> runner (`GET /v1/device/state`)
 
 - `sessions[].relay` (optional): `{grant_id, boot_key, sealed}` - the newest grant of the session, sealed to its
-  boot key (04-crypto.md section 4.15c), while its executor is valid. Only for a runner that announced `model.relay`.
+  boot key (04-crypto.md section 4.15d), while its executor is valid. Only for a runner that announced `model.relay`.
 
 ## Runner -> guest (`PUT /v1/sessions/{id}/credential`, 03-api.md section 7.1)
 
@@ -58,7 +58,7 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
 ## The operator's secrets at the central executor (ADR-538 sections 2 and 5)
 
 - `POST /v1/platform/central-secrets` (root, `api/platform-central-secrets-post.{request,response}.json`): items
-  `{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md section 4.15d) -> `{results: [{id,
+  `{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md section 4.15e) -> `{results: [{id,
   device, version, result}]}` with `result` `stored`, `kept`, `not_central`, `stale` or `conflict`. Hub migration
   `20261212130514_central_secrets` (`hub.central_secret`, appended, never changed).
 - `GET /v1/platform/central-secrets` (root, read `platform.central_secrets`): the newest version of every secret,

@@ -26,6 +26,9 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
   (`route_operation`);
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
   of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
+- `measurement` (`central.measurement`, step P2): the election of the device that measures and renews an owner's
+  subscriptions runs among such executors only (`measuring`, `agent_hub.usage.polling`), and the runner devices of
+  the platform hand their pending renewals to them (`agent_hub.central.renewals`);
 - `relay` (`central.relay`, ADR-538 section 3a): the central model relay - the hub lists the sessions whose grants it
   issues and serves, and stores the grants (`agent_hub.central.relay`);
 - `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
@@ -69,12 +72,13 @@ from agent_hub.platformjoin.sql import self_joined
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
-REQUESTS, OPERATIONS, PULL_OUTCOMES, RELAY = "requests", "operations", "pull_outcomes", "relay"
-SECRETS = "secrets"
+REQUESTS, OPERATIONS, PULL_OUTCOMES, MEASUREMENT = "requests", "operations", "pull_outcomes", "measurement"
+RELAY, SECRETS = "relay", "secrets"
 FEATURES = {
     REQUESTS: "central.requests",
     OPERATIONS: "central.operations",
     PULL_OUTCOMES: "central.pull_outcomes",
+    MEASUREMENT: "central.measurement",
     RELAY: "central.relay",
     SECRETS: "central.secrets",
 }
@@ -140,6 +144,12 @@ def _announced(connection: Connection, devices: Iterable[UUID], feature: str) ->
 def serving(connection: Connection, root_key: bytes, function: str) -> list[UUID]:
     """The valid central executors that take `function` (their runner announced its feature), by ID."""
     return _announced(connection, executors(connection, root_key), FEATURES[function])
+
+
+def measuring(connection: Connection, root_key: bytes | None) -> list[UUID]:
+    """The valid central executors that take the measurement and renewal of subscriptions (ADR-538 step P2), by ID;
+    none while the hub's root key is not bound yet (`agent_hub.usage.binding`)."""
+    return [] if root_key is None else serving(connection, root_key, MEASUREMENT)
 
 
 def is_platform_device(connection: Connection, device: UUID) -> bool:

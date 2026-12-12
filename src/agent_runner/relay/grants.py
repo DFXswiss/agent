@@ -1,4 +1,4 @@
-"""Session grants of the central model relay (ADR-538 section 3a; 04-crypto.md section 4.15c).
+"""Session grants of the central model relay (ADR-538 section 3a; 04-crypto.md section 4.15d).
 
 The central executor issues one grant per session and boot key: a token of 32 random bytes, sealed in the grant
 document to the guest's boot key, so the runner that carries it cannot open it. The executor keeps only the token's

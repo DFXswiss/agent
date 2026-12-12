@@ -1,5 +1,5 @@
 """The operator's secrets at the central executor (rule E-62, ADR-538 sections 2, 5 and 7 item 4, step P3; 04-crypto.md
-section 4.15d).
+section 4.15e).
 
 The operator imports its secrets once with `agent-hub platform secret`, sealed to the device key of every central
 executor (`agent_hub.central.secretformat`; never to the platform key of ADR-470, which every runner device holds until

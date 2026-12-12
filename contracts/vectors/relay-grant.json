@@ -1,7 +1,7 @@
 {
   "boot_private": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
   "boot_public": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
-  "description": "04-crypto.md section 4.15c: the session grant of the central model relay, sealed to the guest's boot key",
+  "description": "04-crypto.md section 4.15d: the session grant of the central model relay, sealed to the guest's boot key",
   "document": "{\"device_id\":\"01a269d0-0000-7000-8000-000000000003\",\"executor\":\"01a269d0-0000-7000-8000-000000000004\",\"family\":\"claude\",\"grant_id\":\"01a269d0-0000-7000-8000-000000000005\",\"issued_at\":\"2026-12-12T12:00:00.000Z\",\"relay\":\"https://relay.example/relay/v1\",\"session_id\":\"01a269d0-0000-7000-8000-000000000001\",\"token\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1,\"wire\":\"anthropic-messages\"}",
   "ephemeral_private": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
   "info": "YWdlbnQuZGZ4LnN3aXNzL3YxL3JlbGF5LWdyYW50ADAxYTI2OWQwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMQ",

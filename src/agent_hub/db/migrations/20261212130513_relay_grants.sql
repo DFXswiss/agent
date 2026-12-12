@@ -5,7 +5,7 @@
 -- guest's control process that answered the session's newest start or resume, 32 bytes. Appended, never changed or
 -- deleted (E-66); the newest row of a session counts (`agent_hub.central.relay`).
 -- `relay_grant` holds the session grants a central executor issued (`POST /v1/device/relay-grants`): ciphertext sealed
--- to the boot key (04-crypto.md section 4.15c), which the hub cannot open. Appended, never changed or deleted; the
+-- to the boot key (04-crypto.md section 4.15d), which the hub cannot open. Appended, never changed or deleted; the
 -- newest row of a session and key counts. The device columns carry no foreign key, like `hub.central_certificate`.
 
 CREATE TABLE hub.relay_key (

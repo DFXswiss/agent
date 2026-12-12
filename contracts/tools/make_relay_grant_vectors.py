@@ -1,4 +1,4 @@
-"""Generate `contracts/vectors/relay-grant.json` (04-crypto.md section 4.15c, ADR-538 section 3a).
+"""Generate `contracts/vectors/relay-grant.json` (04-crypto.md section 4.15d, ADR-538 section 3a).
 
 The session grant of the central model relay: a boot key (X25519, fixed seed), a grant document, the HPKE seal with a
 fixed ephemeral key (so the bytes are reproducible), and the cases a guest must refuse. Run from the repository root:
@@ -48,7 +48,7 @@ def build() -> dict[str, object]:
     changed[40] ^= 1
     return {
         "description": (
-            "04-crypto.md section 4.15c: the session grant of the central model relay, sealed to the guest's boot key"
+            "04-crypto.md section 4.15d: the session grant of the central model relay, sealed to the guest's boot key"
         ),
         "boot_private": b64u(boot.private_bytes_raw()),
         "boot_public": boot_public,
@@ -70,7 +70,7 @@ SECRETS_OUT = OUT.parent / "central-secret.json"
 
 
 def build_secret() -> dict[str, object]:
-    """04-crypto.md section 4.15d: one central secret with fixed keys (the operator's seal) and what it opens to."""
+    """04-crypto.md section 4.15e: one central secret with fixed keys (the operator's seal) and what it opens to."""
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey  # noqa: PLC0415
 
     from agent_hub.central import secretformat  # noqa: PLC0415 - the operator's side is the hub package's
@@ -90,7 +90,7 @@ def build_secret() -> dict[str, object]:
     item = secretformat.seal(root, fields, executor.public_key().public_bytes_raw(), body, ephemeral)
     return {
         "description": (
-            "04-crypto.md section 4.15d: a central secret sealed to a central executor and signed by the root"
+            "04-crypto.md section 4.15e: a central secret sealed to a central executor and signed by the root"
         ),
         "root_public": b64u(root.public_key().public_bytes_raw()),
         "executor_private": b64u(executor.private_bytes_raw()),

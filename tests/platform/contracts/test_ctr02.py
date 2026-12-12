@@ -105,7 +105,7 @@ SPEC_GUEST = {
     ("POST", "/v1/sessions/{id}/orchestrator/telegram"): ("text prompt_id", "event_id scope_seq session_id"),
     # a voice message, transcribed by the guest (ADR-835)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/voice"): ("audio prompt_id", "event_id scope_seq session_id"),
-    # a photo, document or audio file of a linked account, sealed by the guest as an attachment (ADR-908)
+    # a picture or a file, handed to the tool as an attachment (ADR-908)
     ("POST", "/v1/sessions/{id}/orchestrator/telegram/file"): (
         "data name type caption album prompt_id",
         "event_id scope_seq session_id",

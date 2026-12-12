@@ -1,4 +1,4 @@
-"""U-RUN-relay (ADR-538 sections 2 and 5, 04-crypto.md section 4.15d): the operator's secrets at the central executor -
+"""U-RUN-relay (ADR-538 sections 2 and 5, 04-crypto.md section 4.15e): the operator's secrets at the central executor -
 sealed by the operator's command (`agent_hub.central.secretformat`), opened here only when the root signed them for
 this executor; the newest version counts; the pool's tokens become further subscriptions with `use: pool`; the issuer
 and the spend take their keys from the secrets, and a runner device stops once the hub names `secrets`."""

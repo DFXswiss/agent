@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/device-relay-grants-post.request.json",
   "title": "POST /v1/device/relay-grants request",
-  "description": "Request of POST /v1/device/relay-grants (03-api.md section 6.1, ADR-538 section 3a): the session grants a central executor issued for the sessions the hub lists to it, each sealed to the session's boot key (04-crypto.md section 4.15c).",
+  "description": "Request of POST /v1/device/relay-grants (03-api.md section 6.1, ADR-538 section 3a): the session grants a central executor issued for the sessions the hub lists to it, each sealed to the session's boot key (04-crypto.md section 4.15d).",
   "type": "object",
   "properties": {
     "items": {

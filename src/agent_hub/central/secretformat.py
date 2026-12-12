@@ -1,5 +1,5 @@
 """Central secrets: the operator's secrets sealed to the central executors (rule E-62, ADR-538 sections 1, 2 and 5,
-step P3; 04-crypto.md section 4.15d).
+step P3; 04-crypto.md section 4.15e).
 
 Before step P5 "sealed to the central executor" means sealed to the device key of every certified central executor,
 one recipient entry each (ADR-538 section 1). A **central secret** is one version of one secret of the operator for

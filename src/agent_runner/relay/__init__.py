@@ -8,7 +8,7 @@ reports what it observed to the hub. No provider credential reaches a runner dev
 - `wires` - the HTTP protocols between agent programs and providers (`anthropic-messages`; ADR-1027 adds
   `openai-responses` and `gemini`);
 - `families` - the provider families (ADR-791) with their wire and the injection of each access kind;
-- `grants` - the session grant: document, seal to the boot key, digest, store (04-crypto.md section 4.15c);
+- `grants` - the session grant: document, seal to the boot key, digest, store (04-crypto.md section 4.15d);
 - `book` - the hub's list and what the relay serves now, shared with the HTTP threads;
 - `resolver` - how the executor opens the credential of an order;
 - `loop` - the executor's pass: end, issue and post grants, resolve, report;

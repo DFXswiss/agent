@@ -1,5 +1,5 @@
 """The session grant of the central model relay, opened in the control process (ADR-538 section 3a; 04-crypto.md
-section 4.15c).
+section 4.15d).
 
 The runner provisions a session on a platform device with the relay form of ``PUT /v1/sessions/{id}/credential``:
 ``{relay: {grant_id, sealed}, access, models_allowed, provider_allowlist?, budget?}``. ``sealed`` is the grant document

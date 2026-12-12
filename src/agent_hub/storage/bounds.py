@@ -303,6 +303,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "record",
             "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
+        "renewal_handover": (
+            "record",
+            "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
+            " confirmation (ADR-538 section 6, step P2; the writer has no DELETE)",
+        ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
         "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---

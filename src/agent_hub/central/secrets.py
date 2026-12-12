@@ -1,5 +1,5 @@
 """The operator's central secrets at the hub (rule E-62, ADR-538 sections 1, 2 and 5, step P3; 03-api.md section
-4.16a; the format: `agent_hub.central.secretformat`, 04-crypto.md section 4.15d).
+4.16a; the format: `agent_hub.central.secretformat`, 04-crypto.md section 4.15e).
 
 The hub stores ciphertext the operator sealed to the device keys of the central executors and opens nothing:
 
