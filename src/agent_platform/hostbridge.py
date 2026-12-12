@@ -558,13 +558,24 @@ SCRIPT_MARK = "  | "
 """The start of each line of a script in the question: a script's own line can never look like another field."""
 
 
-def _script_lines(script: str, label: str = "Script") -> list[str]:
+APPLESCRIPT_LINE_ENDS = re.compile("(\r\n|\r|\n)")
+"""Where AppleScript ends a line: a line feed, a lone carriage return or both."""
+JAVASCRIPT_LINE_ENDS = re.compile("(\r\n|\r|\n|\u2028|\u2029)")
+"""Where JavaScript ends a line (ECMAScript LineTerminatorSequence): also a lone carriage return and the line and
+paragraph separators U+2028 and U+2029, which end a `//` comment as a line feed does."""
+
+
+def _script_lines(script: str, label: str = "Script", ends: re.Pattern[str] = APPLESCRIPT_LINE_ENDS) -> list[str]:
     """The whole script for the question (ADR-904 stage S4b: the owner sees everything that runs): its size, then each
-    of its lines after `SCRIPT_MARK`, escaped (`visible`; a carriage return, a tab or any invisible character is written
-    out, only the line feed starts a new marked line)."""
-    lines = script.split("\n")
+    of its lines after `SCRIPT_MARK`, escaped (`visible`), and the line's end written out after it (`\\n`, `\\r`,
+    `\\r\\n`, `\\u{2028}`, `\\u{2029}`). A line ends at every line terminator of the language (`ends`), so code after a
+    line comment that a lone carriage return or a line separator ends stands on a marked line of its own, never inside
+    the comment's line (Review 1 of #1044 at ff31704, defect 2); a backslash of the script itself is doubled, so a
+    written-out end cannot be faked."""
+    parts = ends.split(script)
+    lines, terminators = parts[0::2], [*parts[1::2], ""]
     shown = [f"{label} ({len(script)} characters, {len(lines)} lines):"]
-    shown.extend(SCRIPT_MARK + visible(line) for line in lines)
+    shown.extend(SCRIPT_MARK + visible(line) + visible(end) for line, end in zip(lines, terminators, strict=True))
     return shown
 
 
@@ -588,7 +599,7 @@ def _browser_lines(op_type: str, params: Mapping[str, Any]) -> list[str]:
     if "text" in params:
         lines.append(_block("Text", params["text"]))
     if "expression" in params:
-        lines.extend(_script_lines(str(params["expression"]), "JavaScript"))
+        lines.extend(_script_lines(str(params["expression"]), "JavaScript", JAVASCRIPT_LINE_ENDS))
     return lines
 
 

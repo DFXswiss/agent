@@ -226,7 +226,8 @@ that lists the row, or the question the row names); **no** – not possible, wit
   same hub decision (rule E-76, decisions 5 and 13), class `run`, sealed answer and content-free audit `host.use` -
   the bridge answers `host.applescript` (a script run with `osascript` from its standard input in the owner's home,
   the result of `host.exec`; the question shows the whole script, line by line after a mark, every invisible character
-  written out) and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` (the platform
+  and every line's end written out, a line ending at every line terminator of the language - for JavaScript also a
+  lone carriage return, U+2028 and U+2029 -, so no code hides behind a line comment) and `host.browser.navigate`, `.snapshot`, `.click`, `.type`, `.evaluate` and `.screenshot` (the platform
   browser's tool shape: the page after each action with a snapshot of `[ref=e12]` lines; `ok: false` with `error` for
   a failed action). The standing permission gets the categories `applescript` and `browser`; there is still no
   keychain or hardware-key category, and a script that names the keychain, the Security framework, the password manager
@@ -235,7 +236,9 @@ that lists the row, or the question the row names); **no** – not possible, wit
   reaches only a developer protocol the owner opened on the laptop's loopback (Chrome's own switch
   "Allow remote debugging for this browser instance", whose port it reads from `DevToolsActivePort`, or a Chrome the
   owner started with `--remote-debugging-port` and named to the bridge), never another address, and works in a tab of
-  its own; it uses only the `Target`, `Page`, `Runtime` and `Input` domains, never a cookie or password store, and a
+  its own; a switch off ends a browser operation within a fraction of a second, also while a call waits for the
+  browser, and an operation ended by off or by its time closes that tab, so nothing it started in the page keeps
+  running; it uses only the `Target`, `Page`, `Runtime` and `Input` domains, never a cookie or password store, and a
   snapshot never shows a password field's value. Residual, accepted with this section: the tab has the owner's
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
   reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate. A session that waits

@@ -26,8 +26,13 @@ weigh in the question, which shows the whole expression.
 
 **Bounds.** One operation takes at most `OPERATION_SECONDS`, one protocol call at most `CALL_SECONDS`; a snapshot keeps
 `MAX_SNAPSHOT` characters, an evaluated value `MAX_VALUE`, a picture `MAX_IMAGE` characters of base64 (the JPEG of
-lower quality first, then `ok: false`), so the sealed answer fits `hostbridge.MAX_ANSWER_BYTES`. The off switch is
-looked at between the steps (`off`).
+lower quality first, then `ok: false`), so the sealed answer fits `hostbridge.MAX_ANSWER_BYTES`.
+
+**Off and time.** The off switch is looked at every `STEP` while the bridge waits for the browser's answer to a call
+(`Browser.call`), not only between calls, so a call that never ends (an expression whose promise never settles) is
+ended within a `STEP` of the owner's `host off` and answered `off`. When an operation ends by off or by its time
+(`Stopped`), the bridge closes its own tab (`Target.closeTarget`), so nothing the operation started in the page - a
+timer, a pending request - keeps running; the next operation opens a new tab (Review 1 of #1044 at ff31704, defect 1).
 """
 
 from __future__ import annotations
@@ -56,6 +61,8 @@ LOOPBACK = "127.0.0.1"
 TAB_FILE = "host-browser.json"
 OPERATION_SECONDS = 60.0
 CALL_SECONDS = 15.0
+CLOSE_SECONDS = 5.0
+"""How long closing the bridge's tab after off or a timeout may take (`close_tab`)."""
 STEP = 0.2
 SETTLE_SECONDS = 0.5
 """How long a click or a typed text is given to change the page before it is read."""
@@ -147,6 +154,11 @@ class Unavailable(Exception):
         self.reason = reason
 
 
+class Stopped(Unavailable):
+    """The operation was stopped while it ran - `off` (switched off) or `failed` (its time or a call's time ran out):
+    the bridge closes its tab (`close_tab`)."""
+
+
 class ProtocolError(Exception):
     """An error the browser answered to a protocol call."""
 
@@ -184,11 +196,19 @@ def _browser_path(path: str) -> bool:
 
 
 class Browser:
-    """One connection to the browser's developer protocol for one operation (`operate`); calls with a deadline, the
-    page events of its session collected for `loaded`."""
+    """One connection to the browser's developer protocol for one operation (`operate`); calls with a deadline and the
+    off watch (`watch`, looked at every `STEP` while a call waits), the page events of its session collected for
+    `loaded`."""
 
-    def __init__(self, url: str, deadline: float, opener: Callable[..., ClientConnection] = connect) -> None:
+    def __init__(
+        self,
+        url: str,
+        deadline: float,
+        opener: Callable[..., ClientConnection] = connect,
+        watch: hostgate.OffWatch | None = None,
+    ) -> None:
         self.deadline = deadline
+        self.watch = watch
         self.counter = 0
         self.events: list[str] = []
         self.stack = contextlib.ExitStack()
@@ -202,32 +222,44 @@ class Browser:
             self.stack.close()
 
     def call(self, method: str, params: Mapping[str, Any] | None = None, session: str | None = None) -> dict[str, Any]:
-        """The result of one call; `ProtocolError` for the browser's error, `failed` when the connection or the time
-        ends."""
+        """The result of one call; `ProtocolError` for the browser's error, `failed` when the connection ends, `Stopped`
+        when the time ends (`failed`) or the bridge is switched off (`off`) while the call waits - the wait is cut into
+        `STEP` slices, each followed by a look at the off switch."""
         self.counter += 1
         message: dict[str, Any] = {"id": self.counter, "method": method, "params": dict(params or {})}
         if session is not None:
             message["sessionId"] = session
         try:
             self.socket.send(json.dumps(message))
+            until = min(self.deadline, time.monotonic() + CALL_SECONDS)
             while True:
-                left = min(self.deadline, time.monotonic() + CALL_SECONDS) - time.monotonic()
+                self.look()
+                left = until - time.monotonic()
                 if left <= 0:
-                    raise Unavailable("failed")
-                found = json.loads(self.socket.recv(timeout=left))
+                    raise Stopped("failed")
+                try:
+                    raw = self.socket.recv(timeout=min(STEP, left))
+                except TimeoutError:
+                    continue
+                found = json.loads(raw)
                 if not isinstance(found, dict):
                     continue
                 if found.get("id") == self.counter:
                     break
                 if isinstance(found.get("method"), str) and len(self.events) < 1000:
                     self.events.append(found["method"])
-        except (OSError, WebSocketException, TimeoutError, ValueError):
+        except (OSError, WebSocketException, ValueError):
             raise Unavailable("failed") from None
         error = found.get("error")
         if isinstance(error, dict):
             raise ProtocolError(str(error.get("message", "error"))[:MAX_ERROR])
         result = found.get("result")
         return result if isinstance(result, dict) else {}
+
+    def look(self) -> None:
+        """`Stopped` with `off` when the bridge was switched off (no watch: the closing of the tab, `close_tab`)."""
+        if self.watch is not None and self.watch.off():
+            raise Stopped(hostgate.OFF)
 
     def pump(self) -> None:
         """Read what the browser sends within one `STEP` (its events, kept in `events`); `failed` when the connection
@@ -296,9 +328,9 @@ class Operation:
     def step(self) -> None:
         """Between two steps: `off` when the bridge was switched off, `failed` past the operation's time."""
         if self.watch.off():
-            raise Unavailable(hostgate.OFF)
+            raise Stopped(hostgate.OFF)
         if time.monotonic() > self.browser.deadline:
-            raise Unavailable("failed")
+            raise Stopped("failed")
 
     def value(self, expression: str) -> Any:
         self.step()
@@ -471,11 +503,29 @@ def operate(
     check(op_type, params)
     if watch.off(now=True):
         raise Unavailable(hostgate.OFF)
-    browser = Browser(endpoint(environ, user_home, get), time.monotonic() + OPERATION_SECONDS, opener)
+    browser = Browser(endpoint(environ, user_home, get), time.monotonic() + OPERATION_SECONDS, opener, watch)
     try:
         operation = Operation(browser, tab(browser, home), watch)
         return ACTIONS[op_type](operation, params)
     except ProtocolError:
         raise Unavailable("failed") from None
+    except Stopped:
+        close_tab(browser, home)
+        raise
     finally:
         browser.close()
+
+
+def close_tab(browser: Browser, home: Home) -> None:
+    """After off or a timeout (`Stopped`): close the bridge's own tab, so no code the operation started in its page
+    keeps running, and forget it (the next operation opens a new one). Without the off watch and on a time of its own
+    (`CLOSE_SECONDS`); a browser that does not answer or a tab already closed leaves nothing more to do."""
+    target = _read_tab(home)
+    with contextlib.suppress(OSError):
+        (home.path / TAB_FILE).unlink()
+    if target is None:
+        return
+    browser.watch = None
+    browser.deadline = time.monotonic() + CLOSE_SECONDS
+    with contextlib.suppress(Unavailable, ProtocolError):
+        browser.call("Target.closeTarget", {"targetId": target})
