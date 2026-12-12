@@ -47,11 +47,38 @@ test('saves the model access from the hub catalog @R-4.2', async ({ page, baseUR
   );
   await page.getByTestId('model.access.api_key').check();
   await page.getByTestId('model.model').selectOption('claude-sonnet-5-5');
+  // the subagents' model (ADR-1032): directly under the main agent's, "Like the main agent" by default, the same list
+  await expect(page.getByLabel('Main agent')).toHaveValue('claude-sonnet-5-5');
+  const subagents = page.getByLabel('Subagents');
+  await expect(subagents).toHaveValue('');
+  await expect(subagents.locator('option').first()).toHaveText('Like the main agent');
+  expect(await subagents.locator('option').allTextContents()).toEqual([
+    'Like the main agent',
+    ...(await page.getByTestId('model.model').locator('option').allTextContents()).slice(1),
+  ]);
+  await expect(page.getByTestId('model.subagents.hint')).toHaveText(
+    'Applies to every subagent for which the main agent names no model of its own at the start.',
+  );
   await page.getByTestId('model.save').click();
   await expect(page.getByTestId('model.saved')).toBeVisible();
   await settings(page);
   await expect(page.getByTestId('model.access.api_key')).toBeChecked();
   await expect(page.getByTestId('model.model')).toHaveValue('claude-sonnet-5-5');
+  // never set: still like the main agent
+  await expect(page.getByTestId('model.subagents')).toHaveValue('');
+  // a model for the subagents is stored by the hub and read again; the main agent's model stays
+  await page.getByTestId('model.subagents').selectOption('claude-haiku-5-5');
+  await page.getByTestId('model.save').click();
+  await expect(page.getByTestId('model.saved')).toBeVisible();
+  await settings(page);
+  await expect(page.getByTestId('model.model')).toHaveValue('claude-sonnet-5-5');
+  await expect(page.getByTestId('model.subagents')).toHaveValue('claude-haiku-5-5');
+  // back to "Like the main agent"
+  await page.getByTestId('model.subagents').selectOption('');
+  await page.getByTestId('model.save').click();
+  await expect(page.getByTestId('model.saved')).toBeVisible();
+  await settings(page);
+  await expect(page.getByTestId('model.subagents')).toHaveValue('');
 });
 
 test('stores, checks and deletes the API key encrypted @R-4.2 @R-5.1', async ({ page, baseURL }) => {

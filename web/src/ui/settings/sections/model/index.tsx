@@ -2,6 +2,9 @@
 // Anthropic API key, DFX platform) and the model, saved in the user's settings (`PUT /v1/me/settings`). The models come
 // only from the hub's configuration (`GET /v1/config`, `models` per access kind; `core/credentials/model.ts`); a model
 // the new preference does not allow falls back to the default. The platform is available only on DFX devices.
+// The model stands in two rows (ADR-1032), "Main agent" and directly under it "Subagents": the model of the child
+// sessions a main agent starts without naming one, from the same list, with "Like the main agent" first (the default);
+// saved with the same button, and named in the request only when the person changed it.
 // Below, the two fallback settings of ADR-081 section 1, saved with the same button: "Use DFX access when my own
 // subscription is used up" (default off) and "… when the operator's subscriptions are used up" (default on); a hub of
 // an older release has none, then they are not shown.
@@ -11,6 +14,7 @@ import {
   type AccessPreference,
   type FallbackSettings,
   modelChoices,
+  type ModelSettings,
   modelSettings,
   platformDefault,
   saveModelSettings,
@@ -40,14 +44,16 @@ export function ModelSection() {
     setStatus('idle');
     setSettings({ ...settings, fallback: { ...settings.fallback!, ...change } });
   };
+  const { subagentModelId: subagents = null, ...others } = settings;
+  // the settings with the subagents' model, none for "like the main agent"
+  const withSubagents = (base: typeof others, model: string | null): ModelSettings =>
+    model === null ? base : { ...base, subagentModelId: model };
   const changeAccess = (access: AccessPreference) => {
+    const offered = modelChoices(config, access);
+    // a model the new preference does not allow falls back to the default, for the main agent and for the subagents
+    const kept = (model: string | null) => (model !== null && offered.includes(model) ? model : null);
     setStatus('idle');
-    setSettings({
-      ...settings,
-      access,
-      modelId:
-        settings.modelId !== null && modelChoices(config, access).includes(settings.modelId) ? settings.modelId : null,
-    });
+    setSettings(withSubagents({ ...others, access, modelId: kept(settings.modelId) }, kept(subagents)));
   };
   const save = async (event: FormEvent) => {
     event.preventDefault();
@@ -83,32 +89,56 @@ export function ModelSection() {
       <p className="text-sm text-gray-600" data-testid="model.platform-note">
         {t('model.platform-note')}
       </p>
-      <label htmlFor="model-id">{t('model.model.label')}</label>
-      <select
-        id="model-id"
-        className="min-h-11 self-start rounded border border-gray-400 px-3"
-        value={settings.modelId ?? DEFAULT}
-        onChange={(event) =>
-          setSettings({ ...settings, modelId: event.target.value === DEFAULT ? null : event.target.value })
-        }
-        data-testid="model.model"
-      >
-        <option value={DEFAULT}>
-          {settings.access === 'platform' && fallback !== null
-            ? t('model.model.default-named', { model: fallback })
-            : t('model.model.default')}
-        </option>
-        {choices.map((id) => (
-          <option key={id} value={id}>
-            {id}
+      <fieldset className="flex flex-col gap-2" data-testid="model.models">
+        <legend className="mb-1">{t('model.model.label')}</legend>
+        <label htmlFor="model-id">{t('model.model.main')}</label>
+        <select
+          id="model-id"
+          className="min-h-11 self-start rounded border border-gray-400 px-3"
+          value={settings.modelId ?? DEFAULT}
+          onChange={(event) =>
+            setSettings({ ...settings, modelId: event.target.value === DEFAULT ? null : event.target.value })
+          }
+          data-testid="model.model"
+        >
+          <option value={DEFAULT}>
+            {settings.access === 'platform' && fallback !== null
+              ? t('model.model.default-named', { model: fallback })
+              : t('model.model.default')}
           </option>
-        ))}
-      </select>
-      {choices.length === 0 && (
-        <p className="text-sm text-gray-600" data-testid="model.model.none">
-          {t('model.model.none')}
+          {choices.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+        {choices.length === 0 && (
+          <p className="text-sm text-gray-600" data-testid="model.model.none">
+            {t('model.model.none')}
+          </p>
+        )}
+        <label htmlFor="model-subagents">{t('model.model.subagents')}</label>
+        <select
+          id="model-subagents"
+          className="min-h-11 self-start rounded border border-gray-400 px-3"
+          value={subagents ?? DEFAULT}
+          onChange={(event) =>
+            setSettings(withSubagents(others, event.target.value === DEFAULT ? null : event.target.value))
+          }
+          aria-describedby="model-subagents-hint"
+          data-testid="model.subagents"
+        >
+          <option value={DEFAULT}>{t('model.model.subagents.like-main')}</option>
+          {choices.map((id) => (
+            <option key={id} value={id}>
+              {id}
+            </option>
+          ))}
+        </select>
+        <p id="model-subagents-hint" className="text-sm text-gray-600" data-testid="model.subagents.hint">
+          {t('model.model.subagents.hint')}
         </p>
-      )}
+      </fieldset>
       {settings.fallback !== undefined && (
         <fieldset className="flex flex-col gap-1" data-testid="model.fallback">
           <legend className="mb-1">{t('model.fallback.label')}</legend>

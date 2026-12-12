@@ -3,8 +3,10 @@
 // operator's subscriptions, DFX access) and the model switch line of the task view.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { PlatformConfig } from '../../src/core/config/check';
 import { formatClock, localTimeZone } from '../../src/core/i18n';
 import { HubError } from '../../src/core/net/signedFetch';
+import { setConfig } from '../../src/core/store/slices/config';
 import { setProfile } from '../../src/core/store/slices/me';
 import { setActiveOrg } from '../../src/core/store/slices/session';
 import { putSession } from '../../src/core/store/slices/tasks';
@@ -146,6 +148,112 @@ describe('fallback settings', () => {
     mount(t, [{ path: '/settings', element: <ModelSection /> }], '/settings');
     expect(screen.getByTestId('model.form')).toBeVisible();
     expect(screen.queryByTestId('model.fallback')).toBeNull();
+  });
+});
+
+describe('the model of the subagents (ADR-1032)', () => {
+  const CONFIG = {
+    models: {
+      platform: ['deepseek/deepseek-v4.1-flash-1017'],
+      api_key: ['claude-sonnet-4-5', 'claude-opus-4-1'],
+      subscription: ['claude-opus-4-1'],
+    },
+    defaults: { platform: 'deepseek/deepseek-v4.1-flash-1017' },
+  } as unknown as PlatformConfig;
+  const options = (select: HTMLElement) =>
+    within(select)
+      .getAllByRole('option')
+      .map((option) => option.textContent);
+
+  it('shows "Subagents" directly under "Main agent" with the same list and "Like the main agent" first', async () => {
+    const t = await taskWorld();
+    setConfig(t.store, CONFIG);
+    t.client.on('PUT /v1/me/settings', (body) => body);
+    setProfile(t.store, { settings: { model_access: 'api_key', model_id: 'claude-opus-4-1', locale: 'en' } });
+    mount(t, [{ path: '/settings', element: <ModelSection /> }], '/settings');
+    const models = screen.getByTestId('model.models');
+    // one group "Model" with the two rows in this order, each a labelled select, then the one helper line
+    expect(within(models).getByText('Model')).toBeVisible();
+    expect(Array.from(models.querySelectorAll('label, select, p')).map((item) => item.tagName)).toEqual([
+      'LABEL',
+      'SELECT',
+      'LABEL',
+      'SELECT',
+      'P',
+    ]);
+    const main = screen.getByLabelText('Main agent');
+    const subagents = screen.getByLabelText('Subagents');
+    expect(main).toBe(screen.getByTestId('model.model'));
+    expect(subagents).toBe(screen.getByTestId('model.subagents'));
+    // the default is "Like the main agent"; the choices are those of the main agent's model
+    expect(subagents).toHaveValue('');
+    expect(options(subagents)).toEqual(['Like the main agent', ...options(main).slice(1)]);
+    expect(options(subagents)).toEqual(['Like the main agent', 'claude-sonnet-4-5', 'claude-opus-4-1']);
+    expect(screen.getByTestId('model.subagents.hint')).toHaveTextContent(
+      'Applies to every subagent for which the main agent names no model of its own at the start.',
+    );
+    expect(subagents).toHaveAccessibleDescription(
+      'Applies to every subagent for which the main agent names no model of its own at the start.',
+    );
+    // untouched: the request of before
+    fireEvent.click(screen.getByTestId('model.save'));
+    expect(await screen.findByTestId('model.saved')).toBeVisible();
+    expect(t.client.of('PUT /v1/me/settings').at(-1)!.body).toEqual({
+      model_access: 'api_key',
+      model_id: 'claude-opus-4-1',
+      locale: 'en',
+    });
+    // chosen: saved with the same button and the same message; the main agent's model stays
+    fireEvent.change(subagents, { target: { value: 'claude-sonnet-4-5' } });
+    fireEvent.click(screen.getByTestId('model.save'));
+    await waitFor(() =>
+      expect(t.client.of('PUT /v1/me/settings').at(-1)!.body).toEqual({
+        model_access: 'api_key',
+        model_id: 'claude-opus-4-1',
+        locale: 'en',
+        subagent_model_id: 'claude-sonnet-4-5',
+      }),
+    );
+    expect(await screen.findByTestId('model.saved')).toHaveTextContent('Saved. New sessions use this setting.');
+    expect(screen.getByTestId('model.subagents')).toHaveValue('claude-sonnet-4-5');
+    expect(screen.getByTestId('model.model')).toHaveValue('claude-opus-4-1');
+    // back to "Like the main agent": null clears it
+    fireEvent.change(screen.getByTestId('model.subagents'), { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('model.save'));
+    await waitFor(() =>
+      expect(t.client.of('PUT /v1/me/settings').at(-1)!.body).toHaveProperty('subagent_model_id', null),
+    );
+  });
+
+  it('starts from the stored model and drops one the new preference does not allow', async () => {
+    const t = await taskWorld();
+    setConfig(t.store, CONFIG);
+    t.client.on('PUT /v1/me/settings', (body) => body);
+    setProfile(t.store, {
+      settings: { model_access: 'api_key', model_id: null, locale: 'de', subagent_model_id: 'claude-opus-4-1' },
+    });
+    mount(t, [{ path: '/settings', element: <ModelSection /> }], '/settings', 'de');
+    expect(screen.getByLabelText('Hauptagent')).toBe(screen.getByTestId('model.model'));
+    const subagents = screen.getByLabelText('Subagenten');
+    expect(subagents).toHaveValue('claude-opus-4-1');
+    expect(options(subagents)[0]).toBe('Wie Hauptagent');
+    expect(screen.getByTestId('model.subagents.hint')).toHaveTextContent(
+      'Gilt für jeden Subagenten, für den der Hauptagent beim Start kein eigenes Modell nennt.',
+    );
+    // the subscription allows it too: kept; the platform does not: like the main agent
+    fireEvent.click(screen.getByTestId('model.access.subscription'));
+    expect(subagents).toHaveValue('claude-opus-4-1');
+    fireEvent.click(screen.getByTestId('model.access.platform'));
+    expect(subagents).toHaveValue('');
+    expect(options(subagents)).toEqual(['Wie Hauptagent', 'deepseek/deepseek-v4.1-flash-1017']);
+    fireEvent.click(screen.getByTestId('model.save'));
+    expect(await screen.findByTestId('model.saved')).toBeVisible();
+    expect(t.client.of('PUT /v1/me/settings').at(-1)!.body).toEqual({
+      model_access: 'platform',
+      model_id: null,
+      locale: 'de',
+      subagent_model_id: null,
+    });
   });
 });
 
