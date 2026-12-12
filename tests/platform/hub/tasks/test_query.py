@@ -1582,6 +1582,7 @@ def test_the_counters_across_take_a_query_for_the_workgroups_the_caller_reads(de
     tree = json.dumps({"where": _leaf("status", "=", value="todo")})
     assert _get(writer, "/v1/me/tasks/counts", wg=desk.wg, query=tree).json()["total"] == 1
     elsewhere = Desk(Scene.build(desk.scene.world))
-    for asked in ({"query": tree}, {}):
+    forms: list[dict[str, Any]] = [{"query": tree}, {}]
+    for asked in forms:
         refused = _get(writer, "/v1/me/tasks/counts", wg=elsewhere.wg, **asked)
         assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})
