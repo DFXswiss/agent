@@ -194,11 +194,6 @@ def _row(connection: Connection, milestone_id: UUID, *, lock: bool = False) -> R
     return None if found is None else Row(*found)
 
 
-def _is_user(connection: Connection, principal: UUID) -> bool:
-    found = connection.execute("SELECT kind FROM hub.principal WHERE id = %s", (principal,)).fetchone()
-    return found is not None and found[0] == "user"
-
-
 # --- rights --------------------------------------------------------------------------------------------------------
 
 
@@ -243,8 +238,9 @@ def readable(connection: Connection, user: UUID, org_id: UUID, milestone_id: UUI
 
 def _check_responsible(connection: Connection, org_id: UUID, wg_id: UUID | None, person: UUID) -> None:
     """The responsible person is an active user member of the organization, of a workgroup milestone one with
-    `wg:write` there (`400 request_invalid` at `/responsible_id` otherwise)."""
-    member = _is_user(connection, person) and rights.can(connection, person, rights.ORG_MEMBER, org_id=org_id)
+    `wg:write` there (`400 request_invalid` at `/responsible_id` otherwise). `org:member` holds for users only: the
+    membership of a device has the role `device` (`hub.org_member`, `agent_hub.orgs.rights.org_role`)."""
+    member = rights.can(connection, person, rights.ORG_MEMBER, org_id=org_id)
     if not member or (wg_id is not None and not rights.can(connection, person, rights.WG_WRITE, wg_id=wg_id)):
         raise _invalid("/responsible_id")
 

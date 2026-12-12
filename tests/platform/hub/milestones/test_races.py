@@ -7,6 +7,7 @@ from __future__ import annotations
 import base64
 import json
 from typing import Any
+from uuid import UUID
 
 import pytest
 
@@ -68,6 +69,24 @@ def test_the_rights_and_the_end_are_checked_again_under_the_lock(board: Board, m
     monkeypatch.setattr(service, "_lock", cancelled_meanwhile)
     response = board.edit(scene.admin, milestone, {"responsible_id": scene.writer.id})
     assert _error(response) == (409, "conflict")
+
+
+def test_a_responsible_person_who_left_manages_no_more(board: Board) -> None:
+    """The check under the lock: a responsible person whose membership ended after the route's check of `org:member`
+    is no manager of a milestone of the organization any more."""
+    scene = board.scene
+    milestone = board.created(responsible=scene.writer)
+    with board.hub.pool.connection() as connection:
+        row = service.readable(connection, UUID(scene.writer.id), UUID(board.org), UUID(milestone))
+        assert service.is_manager(connection, UUID(scene.writer.id), row) is True
+        assert service.is_manager(connection, UUID(scene.reader.id), row) is False
+    board.execute(
+        "UPDATE hub.org_member SET removed_seq = 1000 WHERE org_id = %s AND principal_id = %s",
+        board.org,
+        scene.writer.id,
+    )
+    with board.hub.pool.connection() as connection:
+        assert service.is_manager(connection, UUID(scene.writer.id), row) is False
 
 
 def test_a_milestone_is_found_only_through_its_own_organization(board: Board) -> None:
