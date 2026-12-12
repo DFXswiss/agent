@@ -3,8 +3,9 @@ section 9).
 
 `get_pull_request` answers brief unless `brief` is false (`_brief`). The full answer: `GET /repos/{r}/pulls/{n}`,
 `GET /repos/{r}/pulls/{n}/files` and `GET /repos/{r}/issues/{n}/comments` (both paginated). Patches are included
-while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the result
-travels in one encrypted event of at most 256 KiB, 04-crypto.md section 4.3); every patch left out sets `truncated`.
+while their total stays within 1 MiB **and** the whole result within `RESULT_BUDGET` bytes of body JSON (the bound of
+the session's answer; the `operation.result` event carries only the stored form without patches,
+`operations.contentfree.result`, owner decision of 2026-12-12); every patch left out sets `truncated`.
 Titles, bodies and comments are cut to the contract's lengths (also `truncated`); file and comment entries that do not
 fit the contract are left out (`truncated`). Before patches are added the rest is fitted into the budget as well
 (`fit`: newest comments, then the body, then the last files, then the title).
