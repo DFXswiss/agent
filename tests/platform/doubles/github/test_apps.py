@@ -306,8 +306,9 @@ def test_an_installation_token_acts_as_the_bot_and_expires(gh: Any) -> None:
 
 def test_a_check_run_of_an_installation_token_names_its_app_and_the_list_filters_by_name(gh: Any) -> None:
     """GitHub records the App whose installation token created a check run and lists it with `app.id` and `app.slug`
-    (ADR-871: auto-merge counts only `agent/approval` of the App `check_app_id`); a person's run names no App, and
-    `check_name` lists only the runs of exactly that name."""
+    (ADR-871: auto-merge counts only `agent/approval` of the App `check_app_id`), and `check_name` lists only the runs
+    of exactly that name. The double also takes a run of a person's token (GitHub refuses it), which names no App:
+    such a run never counts for the App."""
     head = gh.get(f"/repos/{REPO}/git/ref/heads/main")["object"]["sha"]
     token = token_of(gh)
     by_app = gh.api(

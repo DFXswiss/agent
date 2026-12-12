@@ -116,7 +116,7 @@
   "auto-merge.reason.release_base": "release branch, a person merges it",
   "auto-merge.reason.base_not_allowed": "the base branch is not allowed for auto-merge",
   "auto-merge.reason.draft_hold": "a person holds it as a draft",
-  "auto-merge.reason.guard": "the A38 guard is not green",
+  "auto-merge.reason.guard": "A38 is not approved (the guard, or the approval gate where the guard is removed)",
   "auto-merge.reason.review2": "the second review is missing or found defects",
   "auto-merge.reason.checks": "the checks are not green",
   "auto-merge.reason.migrations": "the migration check is not green",

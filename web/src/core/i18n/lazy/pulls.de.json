@@ -116,7 +116,7 @@
   "auto-merge.reason.release_base": "Release-Branch, eine Person merget ihn",
   "auto-merge.reason.base_not_allowed": "der Basis-Branch ist für Auto-Merge nicht erlaubt",
   "auto-merge.reason.draft_hold": "eine Person hält ihn als Entwurf zurück",
-  "auto-merge.reason.guard": "der A38-Guard ist nicht grün",
+  "auto-merge.reason.guard": "A38 ist nicht freigegeben (der Guard, oder das Freigabe-Gate, wo der Guard entfernt ist)",
   "auto-merge.reason.review2": "der zweite Review fehlt oder hat Mängel gefunden",
   "auto-merge.reason.checks": "die Checks sind nicht grün",
   "auto-merge.reason.migrations": "die Migrationsprüfung ist nicht grün",
