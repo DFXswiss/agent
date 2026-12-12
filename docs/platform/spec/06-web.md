@@ -144,6 +144,8 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/o/:org/github` | company GitHub accounts of the organization (§8.1, KOR-47) | org:admin |
 | `/notifications` | notification center (§6.2) | user |
 | `/orchestrator` | the user's one hosted orchestrator (ADR-320, ADR-763, 11-agent-access.md §11a): opening the page finds it, or creates it on first use (the hub refuses a second one), continues it and opens its task; no list, no "New orchestrator"; the hub's status while it starts, "Try again" after a refusal. It shows the state as the hub computes it (`status`: starting with its step, paused with the reason, since when and when it continues, "Jetzt fortsetzen" where possible) while the orchestrator is created or started, continued and approved in the background (ADR-320 §1a) | user |
+| `/monitors` | the monitors of the tasks the user reads: the hub's six figures and the ten most recently changed monitors, "Show all {total}" (§5.1d, ADR-940 §8, ADR-796); outside the navigation tree, reached from a task's monitor block (§5.2b) | user |
+| `/monitors/all` | its full list: every monitor the hub lists with search, order and the state filter (§5.1d, ADR-796) | user |
 | `/settings` | account and security: the account ID, passkeys and recovery code, connected agents, sign out (§3.6, §8.3; ADR-642: a former anchor `/settings#<section>` leads to the page of that section) | user |
 | `/settings/preferences` | personal rules, push notifications, language, and on a hub with work management switched on the appearance – the theme (§2.5, §8.2a, §10.6, §12.3a) | user |
 | `/settings/connections` | GitHub, mailboxes (§8.1), Telegram (§8.4), agent vault (§8.5) | user |
@@ -921,6 +923,14 @@ Newest activity first (`GET /v1/workgroups/{wg}/tasks?order=activity`, KOR-32), 
 state. Composer at the top (same as §4.1) for users with `wg:write`. Task creation is possible in any workgroup with
 write access.
 
+**Monitor chip (ADR-940 §8).** A task with a monitor carries the chip "Monitor: <state word>" ("Monitor: Running",
+"… Degraded", "… Silent", "… Paused", "… Off") with the tone of its state, next to the chips of its working modes. The
+state is the hub's task-row field `monitor_state` (`rowMonitorState`), never derived by the client: the record's state
+while the mode is on and the task open (`running` while no record exists yet), `off` once the mode is off or the task
+is closed; a task that never had the mode has no field and no chip. A monitor's state change reaches the row as the
+`task` frame with the new `monitor_state`. The chip sits inside the row's link and links nowhere itself; the monitor's
+values have their one place in the task's monitor block (§5.2b).
+
 **Volume (ADR-086 §1).** The rows are a windowed list (`tasks.list`; the home screen's recent tasks use the same list
 with 5 rows and no paging): newest first, 100 rows at first, 50 more per "older" move, at most 200 rows rendered;
 "Load more" (`next_before`, 50 per page) appears only when the window reaches the loaded end and loads on request only
@@ -1272,6 +1282,29 @@ own subscription → DFX access over OpenRouter (model) · used up until 14:05" 
 the time, `unusable`, `released`; the owner's own subscription is named "own subscription" / "eigenes Abo", the operator's pool "organization's subscription" / "Abo der Organisation"; no customer text says "operator" / "Betreiber"). A session the platform continued after its access was renewed (cause `renewed`, HOT-26, ADR-092 §5) shows the quiet line "Access renewed – continuing (own subscription)" / "Zugang erneuert – weiter (eigenes Abo)" instead; a session that waits because no subscription covers its model (cause `model_unavailable`, ADR-081 §4 point 8) shows "Waiting: no subscription with access to <model> free" / "Wartet: kein Abo mit Zugang zu <Modell> frei". It is read when the page opens, when the task or its main session changes state and
 after a reconnect; without a switch, or when the task cannot be read, nothing is shown.
 
+### 5.1d Monitors (`/monitors`, `/monitors/all`, [ADR-940](../adr/940-monitor-mode.md) §8)
+
+The page "Monitors" shows the monitors of the tasks the user reads (`ui/screens/monitors/`, a calm page of §12.3c,
+ADR-796), all from `GET /v1/monitors`: at most 100 monitors, newest change first, with the hub's `total`, its number
+per state (`by_state`) and `truncated`, figures and items from one snapshot of the hub. The client counts, sorts into
+figures and derives nothing (rule E-58); an answer without the figures is read as `unavailable`. A failed read is
+"The monitor could not be loaded: <reason>" with "Try again".
+
+- **Landing** (`/monitors`): six figures, "All" and one per state (Running, Degraded, Silent, Paused, Off), each the
+  hub's number; the ten most recently changed monitors as rows (`MonitorRow`: the task's number and title as the link
+  to the task, the state word with its reason, the interval, the last run, the open hits); "Show all {total}" with the
+  hub's total leads to the full list. Without a monitor: "No task you can read has a monitor."
+- **Full list** (`/monitors/all`, `FullListPage`): the hub's items with the search (task title or number, state word),
+  the order (the hub's "Newest change first", or "By state") and the filter by state; when the hub says `truncated`
+  the cut-note line "Showing the {shown} most recently changed of {total} monitors." The way back leads to `/monitors`.
+- **Place.** The page is outside the navigation tree of §12.1: no category and no menu entry lead to it. It is reached
+  from the link "All monitors" of a task's monitor block (§5.2b), the one place a monitor is shown with its values;
+  the chip of the task list (§5.1) sits inside its row's link and links nowhere. A monitor belongs to its task, so the
+  page is an overview below the tasks, not a top-level item; `one-place.test.tsx` lists both routes among the pages
+  outside the main navigation, each with how it is reached.
+- The page reads the list when it opens, on "Try again" and after every reconnect or resync of the live channel
+  (`useLiveReload`); nothing is kept across loads.
+
 ### 5.2a Claude Code (`/o/:org/t/:task?tab=terminal`, [E-43](../KONZEPT.md#e-43), [ADR-105](../adr/105-claude-code-view-as-task-default.md))
 
 The second tab of the task page since the owner's decision of 2026-12-02 ("wenn ich sage gib mir den link zum task dann
@@ -1493,6 +1526,19 @@ the UI health report names it `task.details`. "Claude Code" (§5.2a) and Chat fo
   with `detail.quota.scope` `task` (at most 1000 links per task) reads as such.
 - **Pull requests**: the link to the tab "Pull requests" (§5.6), the one place of the task's linked pull requests on
   its page ([ADR-642](../adr/642-every-view-in-one-place.md); until then this tab listed them a second time).
+- **Monitor** (`TaskMonitor`, [ADR-940](../adr/940-monitor-mode.md) §8): the task's monitor from
+  `GET /v1/tasks/{task}/monitor` - the state word with its reason ("paused by a person", "too many wake-ups within one
+  hour", "daily cost cap reached", "the check failed", "the check ran out of time") and since when, the interval, the
+  check version ("not published yet" before the first), the last run with its outcome (ordered, ok, failed, timed
+  out), the last success, the last hit ("never" for each that did not happen), the open hits, the wakes of the last
+  hour against their limit ("1 of at most 6") and the cost of the UTC day against its cap. "Pause" / "Resume"
+  (`PUT /v1/tasks/{task}/monitor` with `paused`) for writers of the workgroup while the monitor is not `off` - never for
+  a closed task, whose monitor the hub names `off`, nor once the mode is off; a refusal is shown in its words
+  (`forbidden`: "You do not have the right to pause or resume this monitor."). The block reads the monitor again when
+  the task changes its state or the task row names another `monitor_state` (the frame of a pause at a cap), so it never
+  offers a stale "Pause"; a failed read is an alert with "Try again", never the older answer. The link "All monitors"
+  leads to the page "Monitors" (§5.1d). The block is left out when the hub answers `404` (a task that never had the
+  mode).
 - While the workgroup's key is missing (ADR-058 §2) the "being unlocked" line stands above the tab instead of replacing
   it: the metadata stays visible; the title shows as loading and the panel's sealed fields (description, GitHub
   organisation, repository) as "–", as the panel shows them on the other tabs (one status line, not two).
@@ -1976,6 +2022,11 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 - Toasts for live notifications (auto-dismiss 6 s, accessible live region).
 - `prompt.waiting_for_device` (KOR-46): "Your instruction in task Y waits for the device of its session", opening the
   task.
+- `monitor.alert` (ADR-940 §8), one text per event of the detail, opening the task: `degraded` "The monitor of task Y
+  is degraded: its check failed", `stale` "The monitor of task Y has reported no run for a while", `wake_cap` "The
+  monitor of task Y was paused: too many wake-ups within one hour", `cost_cap` "The monitor of task Y was paused: the
+  daily cost cap is reached", `recovered` "The monitor of task Y runs again"; an event the client does not know reads
+  "The monitor of task Y reports" (German texts in the same catalog).
 
 ## 7. Organization management
 
@@ -2834,7 +2885,9 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   a category are a bar above each of its pages (in the look of the light tab bar). The settings are the category
   "Account", reached from the one account entry of the header (an icon named "Account and settings", on every width);
   the header holds no other navigation ([ADR-765](../adr/765-header-without-navigation.md)); the tree with every page
-  is ADR-642 §2.
+  is ADR-642 §2. Pages outside the tree are reached from the page they belong to, each named with how it is reached in
+  the list of pages outside the main navigation of `one-place.test.tsx`; among them the page "Monitors" and its full
+  list (§5.1d), reached from the link "All monitors" of a task's monitor block.
 - Mobile-first Tailwind; breakpoints `sm` 640, `md` 768, `lg` 1024 px. Below `md`: a white bottom navigation with a
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
