@@ -397,10 +397,11 @@ agent-platform org task-handling --set orchestrator_model=<model_id> --set defau
 
 `task show`, `task list` and `task overview` name each task's `handling`. A running main session never changes its
 rights: `task handling` is refused with `handling_running` until it ended, and the next main session takes the new
-handling; a closed task (`handling_closed`), the hosted orchestrator's task and an analysis (`handling_fixed`) keep
-theirs. Without `--handling` the tool sends the organization's preselection (`default_handling`; a task with its
-prompt and a started to-do get `session` when that is `todo`, a captured task `todo`), so the organization's role model
-applies; a handling chosen with `task handling` before a start stays. `org task-handling` prints `values`: per setting its
+handling; a task whose agent has started never becomes a to-do again (`handling_started`), and a closed task
+(`handling_closed`), the hosted orchestrator's task and an analysis (`handling_fixed`) keep theirs. Without
+`--handling` the tool sends no handling: the hub gives a task with its prompt the organization's preselection
+(`default_handling`, `session` when that is `todo`) with its role model, stores a captured task as `todo` and starts a
+to-do as `session` with its role model; a handling chosen with `task handling` before a start stays. `org task-handling` prints `values`: per setting its
 value, DFX's default and where it applies (`orchestrator_model` and `session_model`: the model of a new task handled
 that way when none is chosen; `executor_model`: a subagent an orchestrator session starts without a model;
 `default_handling`: the preselection). `--set NAME=VALUE` is repeatable and changes only the named values; a model the

@@ -12,8 +12,9 @@
   value `400 request_invalid` at `/handling`; an unchanged value is answered at once; then a closed task `409 conflict`
   with `detail.reason: "closed"`, the hosted orchestrator's task (`orchestrator` true on the row) and an analysis with
   a value other than `session` `403 forbidden` with `detail.reason`, a main session that has not ended
-  (`Handling.running`, or a stored session row that runs) `409 conflict` with `detail.reason: "running"`; answers
-  `{task}`;
+  (`Handling.running`, or a stored session row that runs) `409 conflict` with `detail.reason: "running"`, then `todo`
+  for a task that already had a main session (`Handling.started`: created with its prompt or prompted, or a
+  `main_session_id` on the row) `409 conflict` with `detail.reason: "started"`; answers `{task}`;
 - `GET /v1/orgs/{org}/task-handling` (members, else `404`; a feature route) and `PUT` (admins, else `403 forbidden`;
   the four values exactly, else `400 request_invalid`; a model outside `hubfake.CATALOG_MODELS` `400 params_invalid`
   at the field, an unknown handling `400 request_invalid` at `/default_handling`): `{settings, defaults, stored,
@@ -60,6 +61,8 @@ class Handling:
     """The stored setting per organization with its time."""
     running: set[str] = field(default_factory=set)
     """Tasks whose main session has not ended (beside a stored session row that runs)."""
+    started: set[str] = field(default_factory=set)
+    """Tasks that had a main session (created with their prompt or prompted; beside a `main_session_id` on the row)."""
     changes: list[tuple[str, str]] = field(default_factory=list)
 
 
@@ -115,14 +118,18 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         status, answer = create(request, body)
         if status == 200 and not known:
             org = cast(str, hub.org_of_wg(body["wg_id"]))
-            preset = setting(org)["default_handling"]
+            preset = setting(org)["default_handling"] if switched_on(hub) else "session"
             fallback = "session" if preset == "todo" or body.get("analysis") else preset
             hub.tasks[body["task_id"]]["task"]["handling"] = "todo" if captured else value or fallback
+            if not captured:
+                found.started.add(body["task_id"])
         return status, answer
 
     def task_prompt(request: Request, body: Json, task: str) -> tuple[int, Any]:
         status, answer = prompt(request, body, task)
         row = hub.tasks[task]["task"] if status == 200 else {}
+        if status == 200:
+            found.started.add(task)
         if row.get("handling") == "todo":
             row["handling"] = "session"
         return status, answer
@@ -157,6 +164,8 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
                 return 403, {"error": "forbidden", "detail": {"reason": fixed}}
             if runs(stored):
                 return 409, {"error": "conflict", "detail": {"reason": "running"}}
+            if value == "todo" and (task in found.started or row.get("main_session_id") is not None):
+                return 409, {"error": "conflict", "detail": {"reason": "started"}}
             row["handling"] = value
             found.changes.append((task, value))
         changed = {"task": task_facts(row)}

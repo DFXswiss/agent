@@ -443,6 +443,11 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "ended (`agent-platform task wait --task <task_id>`) or stop it (`agent-platform session stop`), then change "
         "the handling; the next main session takes it."
     ),
+    ("hub_refused", "handling_started"): (
+        "The task's agent has already started, so it cannot become a to-do again; nothing was changed. Choose session "
+        "or orchestrator (`agent-platform task handling --task <task_id> --handling session`), or close the task "
+        "(`agent-platform task edit --task <task_id> --status completed`) when no agent is to work on it."
+    ),
     ("hub_refused", "handling_closed"): (
         "The task is closed, so its handling stays as it is; reopen it first (`agent-platform task edit --task "
         "<task_id> --status inProgress`) when it is to go on."

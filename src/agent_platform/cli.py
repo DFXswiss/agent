@@ -62,7 +62,6 @@ from agent_platform.commands import (
 )
 from agent_platform.credentials import put_record, read_record
 from agent_platform.errors import PlatformError
-from agent_platform.eventio import uuid_argument
 from agent_platform.pairing import guard_existing, pair, register, replace_options
 from agent_platform.state import Home
 from agent_runner.crypto.identity import account_code, format_account_code
@@ -469,11 +468,8 @@ def cmd_task_create(account: Account, args: argparse.Namespace, context: Context
     """`task create`; with `--id` (the `task_id` a failed attempt names) a repetition never creates a second task: the
     hub refuses the new sealing under a known ID (`id_conflict`), and the task an earlier attempt created is the
     answer (`tasks.existing_task`). `--handling` (ADR-1012) is checked, and the hub's switch asked, before anything is
-    written (`handling.chosen`); without it the organization's preselected handling is sent while the switch is on
-    (`handling.started_default`)."""
+    written (`handling.chosen`); without it no handling is sent, and the hub applies the organization's preselection."""
     chosen = handling.chosen(account, args.handling, handling.STARTED)
-    if chosen is None:
-        chosen = handling.started_default(account, orgs.find_org(account, uuid_argument(args.wg)))
     try:
         return tasks.task_create(
             account,
@@ -522,11 +518,9 @@ def _ticket(args: argparse.Namespace, context: Context) -> tickets.Ticket:
 
 def cmd_task_capture(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     """`task capture`; with `--id` a repetition never captures a second task, as `task create --id`. `--handling` takes
-    only `todo` (ADR-1012), checked with the hub's switch before anything is written; without it `todo` is sent while
-    the switch is on (`handling.captured_default`)."""
+    only `todo` (ADR-1012), checked with the hub's switch before anything is written; without it nothing is sent (the
+    hub stores a captured task as `todo`)."""
     chosen = handling.chosen(account, args.handling, handling.CAPTURED)
-    if chosen is None:
-        chosen = handling.captured_default(account)
     try:
         return tickets.task_capture(account, args.wg, _ticket(args, context), args.id, chosen)
     except PlatformError as error:
@@ -602,7 +596,7 @@ MESSAGE_HELP = "a personal message shown where the request is approved (one line
 MODEL_HELP = "the task's model, a model ID of `agent-platform models` (default: the model of your settings)"
 STARTED_HELP = (
     "how the task is handled: session (one session works on it) or orchestrator (a main session that writes no code"
-    " and coordinates subagents); default the organization's (`org task-handling`)"
+    " and coordinates subagents); default: the hub applies the organization's (`org task-handling`)"
 )
 
 

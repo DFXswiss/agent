@@ -12,15 +12,15 @@ before any request to a route of the feature, and `task show`, `task list` and `
   which these two never do) and of `task capture` (only `todo`): the value is checked here first (`invalid_argument`
   `handling_invalid`), then the switch, before anything is written (`chosen`). `task create` sends it as `handling` of
   `POST /v1/tasks`; `task capture` sends `todo` the same way; `task start` changes it with
-  `PUT /v1/tasks/{task}/handling` before the first prompt, since the hub starts a to-do as `session` otherwise. Without
-  the option, while the switch is on, the tool sends the preselection of the web's dialog, because the hub applies the
-  organization's role model only to a handling the request names: `task create` the organization's `default_handling`
-  (`session` for `todo`), `task start` the same for a task that is still a to-do (a handling chosen before stays), and
-  `task capture` `todo` (`started_default`, `captured_default`); while the switch is off, or the setting answers `404`,
-  nothing is sent. A refusal of the hub at `/handling` is `handling_invalid` as well (`refusal`).
+  `PUT /v1/tasks/{task}/handling` before the model and the first prompt. Without the option nothing is sent and
+  nothing is read: the hub gives a new task the organization's preselected handling (`session` for `todo`) with its
+  role model, stores a captured task as `todo` and starts a to-do at its first prompt as `session` with its role
+  model; a handling chosen before a start stays. A refusal of the hub at `/handling` is `handling_invalid` as well
+  (`refusal`).
 - `task handling --task --handling` (`change`): `PUT /v1/tasks/{task}/handling {handling}`, answered with the task row.
   The hub refuses while a main session of the task has not ended (`409 conflict`, `detail.reason` `running`: reason
-  `handling_running`) and for a closed task (`closed`: `handling_closed`); the hosted orchestrator's task and an
+  `handling_running`), `todo` for a task that already had a main session (`started`: `handling_started`) and a closed
+  task (`closed`: `handling_closed`); the hosted orchestrator's task and an
   analysis always stay `session` (`403 forbidden`, `detail.reason` `orchestrator` or `analysis`: `handling_fixed` with
   `fixed_for`). Every other refusal stays what it is (a task the account cannot read is `404 not_found`).
 - `task show`, `task list` and `task overview` (`Shown`): the row's `handling` while the switch is on; the switch is
@@ -57,6 +57,8 @@ MODELS = ("orchestrator_model", "executor_model", "session_model")
 SETTINGS = (*MODELS, "default_handling")
 FIXED = ("orchestrator", "analysis")
 """`detail.reason` of the hub's `403 forbidden`: tasks whose handling is always `session`."""
+CONFLICTS = ("running", "started", "closed")
+"""`detail.reason` of the hub's `409 conflict`, each shown as reason `handling_<reason>`."""
 APPLIES = {
     "orchestrator_model": ("the model of a new task handled by an orchestrator session when no model is chosen for it"),
     "executor_model": "the model of a subagent an orchestrator session starts without naming a model",
@@ -121,7 +123,7 @@ def refusal(error: PlatformError) -> PlatformError:
 def _changed(error: PlatformError) -> PlatformError:
     """The refusal of `PUT /v1/tasks/{task}/handling` as the tool shows it (module docstring)."""
     code, reason = error.fields.get("hub_error"), error.detail.get("reason")
-    if code == "conflict" and reason in ("running", "closed"):
+    if code == "conflict" and reason in CONFLICTS:
         return PlatformError("hub_refused", **{**error.fields, "reason": f"handling_{reason}"})
     if code == "forbidden" and reason in FIXED:
         return PlatformError("hub_refused", **{**error.fields, "reason": "handling_fixed", "fixed_for": reason})
@@ -207,27 +209,6 @@ def org_setting(account: Account, org: str | None) -> dict[str, Any]:
     found = chosen_org(account, org)
     require(account)
     return _answer(found, account.call("GET", _path(found)))
-
-
-def captured_default(account: Account) -> str | None:
-    """The handling `task capture` sends without `--handling`: `todo` while the switch is on, else None (nothing)."""
-    return "todo" if enabled(account) else None
-
-
-def started_default(account: Account, org: str) -> str | None:
-    """The handling `task create` and `task start` send without `--handling` (the preselection of the web's dialog):
-    the organization's `default_handling`, `session` for `todo`; None (nothing is sent) while the switch is off or the
-    setting cannot be read (`404`). The hub applies a role model only to a handling the request names."""
-    if not enabled(account):
-        return None
-    try:
-        answer = account.call("GET", _path(org))
-    except PlatformError as error:
-        if error.fields.get("hub_error") == "not_found":
-            return None
-        raise
-    value = _answer(org, answer)["settings"]["default_handling"]
-    return "session" if value == "todo" else str(value)
 
 
 def parsed(pairs: list[str]) -> dict[str, str]:

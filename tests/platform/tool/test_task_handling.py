@@ -135,10 +135,10 @@ def test_task_create_sends_the_chosen_handling(tool: Tool, on: HubFake, account:
     assert _row(on, created["task_id"])["handling"] == "orchestrator"
     single = tool.run("task", "create", "--wg", wg, "--text", "Do it", "--handling", "session")[1]
     assert (single["handling"], _row(on, single["task_id"])["handling"]) == ("session", "session")
-    # without --handling: the organization's preselected handling is sent (DFX's default: session)
+    # without --handling nothing is sent; the hub applies the organization's preselection (DFX's default: session)
     plain = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
-    assert plain["handling"] == "session"
-    assert _bodies(on, "POST", "/v1/tasks")[-1]["handling"] == "session"
+    assert "handling" not in plain
+    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
     assert _row(on, plain["task_id"])["handling"] == "session"
 
 
@@ -199,10 +199,10 @@ def test_task_capture_takes_only_todo(tool: Tool, on: HubFake, account: User) ->
         assert (refused["reason"], refused["allowed"]) == ("handling_invalid", ["todo"])
     assert _written(on, seen) == []
     assert ("GET", "/v1/config") not in _since(on, seen)
-    # without the option todo is sent all the same while the switch is on
+    # without the option nothing is sent: the hub stores a captured task as todo
     plain = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
-    assert plain["handling"] == "todo"
-    assert _bodies(on, "POST", "/v1/tasks")[-1]["handling"] == "todo"
+    assert "handling" not in plain
+    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
     assert _row(on, plain["task_id"])["handling"] == "todo"
 
 
@@ -230,62 +230,42 @@ def test_task_start_changes_the_handling_before_the_first_prompt(tool: Tool, on:
         "prompt",
     ]
     assert _row(on, task)["handling"] == "orchestrator"
-    # without --handling a to-do gets the organization's preselected handling (DFX's default: session)
+    # without --handling nothing is sent: the hub starts a to-do as session
     other = tool.run("task", "capture", "--wg", wg, "--title", "Another one")[1]["task_id"]
     plain = tool.run("task", "start", "--task", other)[1]
-    assert plain["handling"] == "session"
-    assert _bodies(on, "PUT", f"/v1/tasks/{other}/handling") == [{"handling": "session"}]
+    assert "handling" not in plain
+    assert _bodies(on, "PUT", f"/v1/tasks/{other}/handling") == []
     assert _row(on, other)["handling"] == "session"
 
 
-def test_without_handling_the_organizations_preselection_is_sent(tool: Tool, on: HubFake, account: User) -> None:
-    """The hub applies a role model only to a handling the request names, so the tool preselects as the web's dialog
-    does: the organization's `default_handling`, `session` for `todo`; nothing while it cannot be read or the switch
-    is off; a handling chosen before a start stays."""
-    org = private_org(on, account)
-    wg = default_wg(on, account)
+@pytest.mark.parametrize("features", [{"work_management": True, "task_handling": True}, {"work_management": True}])
+def test_without_handling_nothing_is_sent_or_read(tool: Tool, hub: HubFake, account: User, features: Any) -> None:
+    """The hub applies the organization's preselection and role model itself, so without `--handling` the tool sends
+    no handling and reads neither the organization's setting nor the switch, whether it is on or off; a handling
+    chosen before a start stays."""
+    org = private_org(hub, account)
+    wg = default_wg(hub, account)
+    hub.features = {"work_management": True, "task_handling": True}
     assert tool.run("org", "task-handling", "--set", "default_handling=orchestrator")[0] == 0
-    created = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
-    assert (created["handling"], _bodies(on, "POST", "/v1/tasks")[-1]["handling"]) == ("orchestrator", "orchestrator")
-    todo = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
     chosen = tool.run("task", "capture", "--wg", wg, "--title", "Chosen")[1]["task_id"]
     assert tool.run("task", "handling", "--task", chosen, "--handling", "session")[0] == 0
-    assert tool.run("task", "start", "--task", todo)[1]["handling"] == "orchestrator"
-    assert _row(on, todo)["handling"] == "orchestrator"
-    # a handling chosen before the start stays: no PUT, and the answer names none
-    seen = len(on.requests)
+    hub.features = features
+    seen, sent = len(hub.requests), len(_bodies(hub, "POST", "/v1/tasks"))
+    created = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
+    todo = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
+    started = tool.run("task", "start", "--task", todo["task_id"])[1]
     kept = tool.run("task", "start", "--task", chosen)[1]
-    assert "handling" not in kept
-    assert ("PUT", f"/v1/tasks/{chosen}/handling") not in _since(on, seen)
-    assert _row(on, chosen)["handling"] == "session"
-    # a to-do as the preselection: a task with its prompt is sent as session, a captured one as todo
-    assert tool.run("org", "task-handling", "--set", "default_handling=todo")[0] == 0
-    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["handling"] == "session"
-    assert tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["handling"] == "todo"
-    # the setting answers 404: nothing is sent
-    path = ("GET", f"/v1/orgs/{org}/task-handling")
-    on.hooks[path] = _answering((404, {"error": "not_found"}))
-    unread = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
-    assert "handling" not in unread
-    assert "handling" not in _bodies(on, "POST", "/v1/tasks")[-1]
-    later = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
-    assert "handling" not in tool.run("task", "start", "--task", later)[1]
-    # another refusal of the read, or an answer without its form, stands: nothing is created
-    sent = len(_bodies(on, "POST", "/v1/tasks"))
-    on.hooks[path] = _answering((403, {"error": "forbidden"}))
-    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["hub_error"] == "forbidden"
-    on.hooks[path] = _answering((200, {"settings": None}))
-    assert tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]["reason"] == "response_invalid"
-    assert len(_bodies(on, "POST", "/v1/tasks")) == sent
-    del on.hooks[path]
-    # the switch off: nothing is sent, the setting is not read
-    on.features = {"work_management": True}
-    seen = len(on.requests)
-    off = tool.run("task", "create", "--wg", wg, "--text", "Do it")[1]
-    captured = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]
-    assert ("handling" in off, "handling" in captured) == (False, False)
-    assert path not in _since(on, seen)
-    assert all("handling" not in body for body in _bodies(on, "POST", "/v1/tasks")[-2:])
+    assert [("handling" in answer) for answer in (created, todo, started, kept)] == [False] * 4
+    assert all("handling" not in body for body in _bodies(hub, "POST", "/v1/tasks")[sent:])
+    asked = _since(hub, seen)
+    assert ("GET", f"/v1/orgs/{org}/task-handling") not in asked
+    assert ("GET", "/v1/config") not in asked
+    assert [path for method, path in asked if method == "PUT" and path.endswith("/handling")] == []
+    # the hub's own choice: the preselection for a task with its prompt (while on), todo for a captured one, session
+    # for a started to-do; a handling chosen before stays
+    on = "task_handling" in features
+    assert _row(hub, created["task_id"])["handling"] == ("orchestrator" if on else "session")
+    assert (_row(hub, todo["task_id"])["handling"], _row(hub, chosen)["handling"]) == ("session", "session")
 
 
 def test_task_start_is_not_started_when_the_hub_refuses_the_handling(tool: Tool, on: HubFake, account: User) -> None:
@@ -381,6 +361,35 @@ def test_task_handling_shows_every_refusal_of_the_hub(tool: Tool, on: HubFake, a
         {"error": "conflict", "detail": {"reason": "other"}},
     )
     assert "reason" not in tool.run("task", "handling", "--task", task, "--handling", "session")[1]
+
+
+def test_a_started_task_never_becomes_a_to_do_again(tool: Tool, on: HubFake, account: User) -> None:
+    """The hub refuses `todo` for a task that already had a main session (`409 conflict` `started`): shown as
+    `handling_started` with its next step, and nothing changes; another handling stays allowed."""
+    wg = default_wg(on, account)
+    for task in (new_task(tool, wg), tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]):
+        if _row(on, task)["handling"] == "todo":
+            assert tool.run("task", "start", "--task", task)[0] == 0
+        code, refused = tool.run("task", "handling", "--task", task, "--handling", "todo")
+        assert code == 1
+        assert (refused["error"], refused["reason"], refused["hub_error"], refused["status"]) == (
+            "hub_refused",
+            "handling_started",
+            "conflict",
+            409,
+        )
+        assert refused["next"] == NEXT_FOR_REASON[("hub_refused", "handling_started")]
+        assert refused["next"].startswith("The task's agent has already started")
+        assert _row(on, task)["handling"] == "session"
+        assert tool.run("task", "handling", "--task", task, "--handling", "orchestrator")[1]["handling"] == (
+            "orchestrator"
+        )
+    # a main session the row names counts as well
+    task = tool.run("task", "capture", "--wg", wg, "--title", "Later")[1]["task_id"]
+    _row(on, task)["handling"] = "session"
+    _row(on, task)["main_session_id"] = uuid7()
+    assert tool.run("task", "handling", "--task", task, "--handling", "todo")[1]["reason"] == "handling_started"
+    assert handling_state(on).changes[-1] != (task, "todo")
 
 
 @pytest.mark.parametrize("answer", [{}, {"task": "x"}, {"task": {"handling": "many"}}, {"task": {}}])
