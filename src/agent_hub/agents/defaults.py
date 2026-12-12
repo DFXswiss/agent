@@ -60,11 +60,28 @@ def of(connection: Connection, wg: UUID) -> tuple[Combination, str | None]:
         found = combinations.find(row[0], row[1], row[2])
         assert found is not None  # the table's check admits only allowed combinations
         return found, row[3]
+    return claude(connection, wg), None
+
+
+def claude(connection: Connection, wg: UUID) -> Combination:
+    """The first agent program on `claude` with the access kind of the derived default (`DERIVED`): the default of a
+    workgroup without a stored row, and the combination of a task of the first program only (`first_program`) when the
+    workgroup's default names another program."""
     derived = connection.execute(DERIVED, (wg,)).fetchone()
     kind = combinations.SUBSCRIPTION if derived is None else derived[0]
     found = combinations.find(combinations.CLAUDE_CODE, combinations.CLAUDE, kind)
     assert found is not None  # both kinds of the rule are rows of the table
-    return found, None
+    return found
+
+
+def first_program(connection: Connection, wg: UUID) -> tuple[Combination, str | None]:
+    """The default of a task that runs only the first agent program (ADR-1027 section 13: a captured task, an analysis;
+    `agent_hub.agents.pinning.for_new_task`): the workgroup's default while it names the first program, else the first
+    program with the workgroup's `claude` access (`claude`) and the program's default model."""
+    combination, model = of(connection, wg)
+    if combination.program == combinations.CLAUDE_CODE:
+        return combination, model
+    return claude(connection, wg), None
 
 
 def view(connection: Connection, wg: UUID) -> dict[str, Any]:

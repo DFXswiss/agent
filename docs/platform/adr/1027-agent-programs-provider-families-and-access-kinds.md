@@ -223,6 +223,16 @@ the owner's and are not decided here; each is applied in its most restrictive re
 | d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
 | e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
 | f | Does `agy acp` of the pinned binary honour the effort setting (the `-low` … `-xhigh` model IDs or `--effort`), the switch-off of its automatic update and the telemetry setting (`--disable-telemetry`), and does it support `session/set_model` for a change of model inside the pinned family? Google's ACP page lists the flags, but not how they act in an ACP session. | To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700). |
+### 13. Tasks that run only the first agent program for now
+
+The hosted orchestrator, a captured task, an analysis and a session that becomes the main orchestrator run only
+`claude-code` for now: the orchestrator's second MCP server is wired for the first program only. A request that names
+another program for such a task is `400 request_invalid` at `/agent_program` (as #431 did); the hosted orchestrator is
+never pinned at all. A workgroup default of another program does not apply to a captured task or an analysis: it takes
+`claude-code` with the workgroup's `claude` access (the derived default's access kind) and the program's default model
+(`agent_hub.agents.defaults.first_program`). A session of a task pinned to another program never becomes the main
+orchestrator (`409 orchestrator_unavailable`, reason `program`).
+
 ## Sources
 
 Read 2026-12-12; official pages of the providers only.

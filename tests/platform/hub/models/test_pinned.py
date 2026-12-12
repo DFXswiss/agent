@@ -18,7 +18,7 @@ from uuid import UUID
 import psycopg
 import pytest
 
-from agent_hub.agents import combinations, defaults, pinning, relay
+from agent_hub.agents import combinations, defaults, orchestrator, pinning, relay
 from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
@@ -566,6 +566,64 @@ def test_effective_and_the_request_rules() -> None:
     assert error.value.detail == {"pointers": ["/agent_program"]}
     assert named.names_combination
     assert not pinning.NONE.names_combination
+
+
+def test_a_captured_task_and_an_analysis_run_only_the_first_program(keys: Keys) -> None:
+    """ADR-1027 section 13: another program a captured task names is refused at `/agent_program`, and a workgroup
+    default of another program gives it the first program with the workgroup's `claude` access."""
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    assert _put(keys, {**CODEX_KEY, "model_id": None}).status_code == 200
+
+    def captured(**extra: Any) -> Any:
+        task = new_id()
+        events = desk.task_events(writer, task)[:1]  # only the task.meta: a captured task
+        body = {"task_id": task, "wg_id": desk.wg, "events": events, **extra}
+        return writer.browser.post("/v1/tasks", json=body)
+
+    taken = captured()
+    assert taken.status_code == 200, taken.text
+    assert taken.json()["task"]["combination"] == {**ALLOWED[0].as_json(None)}  # not the default's program
+    refused = captured(**CODEX_KEY)
+    assert (refused.status_code, refused.json()["detail"]) == (400, {"pointers": ["/agent_program"]})
+    named = captured(**CLAUDE_KEY)
+    assert named.status_code == 200, named.text
+    assert named.json()["task"]["combination"] == {**CLAUDE_KEY, "model_id": None}
+    # a task that is started takes the default's program as before
+    started = desk.create(writer)
+    assert started.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
+    # an analysis takes the same rule (`first_only`, `defaults.first_program`)
+    hub, wg, catalog = keys.hub, UUID(desk.wg), keys.hub.config.model_catalog
+    named_codex = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
+    with hub.pool.connection() as connection:
+        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, first_only=True) == (ALLOWED[0], None)
+        with pytest.raises(HubError) as error:
+            pinning.for_new_task(connection, wg, named_codex, None, catalog, first_only=True)
+        assert error.value.detail == {"pointers": ["/agent_program"]}
+        # a default of the first program applies as it is, with its model
+        assert _put(keys, {**CLAUDE_KEY, "model_id": None}).status_code == 200
+        assert defaults.first_program(connection, wg) == (ALLOWED[1], None)
+
+
+def test_a_session_of_another_program_never_becomes_the_main_orchestrator(keys: Keys) -> None:
+    """ADR-1027 section 13: the orchestrator's MCP server is wired for the first program only (reason `program`)."""
+    session = str(keys.bill.scene.start_session()[1])
+    with keys.hub.pool.connection() as connection:
+        assert orchestrator.facts(connection, UUID(session)).program is False
+    keys.execute(
+        "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+        " SELECT task_id, 'antigravity-cli', 'google', 'api_key', %s FROM hub.session WHERE id = %s",
+        T0,
+        session,
+    )
+    with keys.hub.pool.connection() as connection:
+        found = orchestrator.facts(connection, UUID(session))
+    assert found.program is True
+    assert orchestrator.reason(found) == "program"
+    assert orchestrator.reason(dataclasses.replace(found, program=False)) != "program"
+    assert orchestrator.reason(dataclasses.replace(found, analysis=True)) == "analysis"  # the order of REASONS
+    with pytest.raises(HubError) as error:
+        orchestrator.allowed(found)
+    assert (error.value.code, error.value.detail) == ("orchestrator_unavailable", {"reason": "program"})
 
 
 def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:

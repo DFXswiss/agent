@@ -459,7 +459,13 @@ def create_task(
         pinned: Combination | None = None
         if context.config.features.enabled(MULTI_AGENT):
             pinned, model_id = pinning.for_new_task(
-                connection, wg_id, combination, model_id, context.config.model_catalog, orchestrator=orchestrator
+                connection,
+                wg_id,
+                combination,
+                model_id,
+                context.config.model_catalog,
+                orchestrator=orchestrator,
+                first_only=captured or analysis is not None,
             )
         if github_identity is not None:
             identities.require_choice(

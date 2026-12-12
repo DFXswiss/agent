@@ -7,6 +7,11 @@
   `400 request_invalid` with the pointers of `combinations.pointers`, a model outside it the pointer `/model_id`. The
   hosted orchestrator (ADR-320) is never pinned: it runs on the subscriptions of an organization of its owner only
   (`agent_hub.models.access.pooled`), so a request that names a combination for it is refused at `/agent_program`.
+  A captured task and an analysis run only the first agent program for now (ADR-1027 section 13; the orchestrator's
+  second MCP server is wired for it only): another program they name is refused at `/agent_program`, and a workgroup
+  default of another program gives them the first program with the workgroup's `claude` access
+  (`defaults.first_program`). A session of a task pinned to another program never becomes the main orchestrator
+  (`agent_hub.agents.orchestrator`, reason `program`).
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
   change of program, family or kind.
 - **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
@@ -88,17 +93,22 @@ def for_new_task(
     catalog: ModelCatalog,
     *,
     orchestrator: bool = False,
+    first_only: bool = False,
 ) -> tuple[Combination | None, str | None]:
     """The combination and model of a new task while the feature is on (module docstring): `(None, model_id)` for the
-    hosted orchestrator, which is never pinned."""
+    hosted orchestrator, which is never pinned. `first_only`: a task that runs only the first agent program for now
+    (ADR-1027 section 13: a captured task, an analysis) - another program it names is `400 request_invalid` at
+    `/agent_program`, and a workgroup default of another program does not apply to it (`defaults.first_program`)."""
     if orchestrator:
         if requested.names_combination:
             raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         return None, model_id
     if requested.names_combination:
+        if first_only and requested.values.get("agent_program") != combinations.CLAUDE_CODE:
+            raise HubError("request_invalid", detail={"pointers": ["/agent_program"]})
         # a field the request leaves out is no known value: `checked` names it among the pointers
         return defaults.checked(catalog, {**requested.values, "model_id": model_id})
-    combination, model = defaults.of(connection, wg)
+    combination, model = (defaults.first_program if first_only else defaults.of)(connection, wg)
     chosen = model if model_id is None else model_id
     if not combinations.model_allowed(catalog, combination, chosen):
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
