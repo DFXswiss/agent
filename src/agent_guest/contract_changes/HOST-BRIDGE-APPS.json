@@ -1,0 +1,14 @@
+{
+  "summary": "The operations host.applescript and host.browser.* of the owner's laptop bridge (ADR-904 stage S4b); host.applescript answers the result of host.exec, every host.browser.* the page after the action.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_host_browser",
+    "contracts/ops/objects.json#/$defs/result_host_applescript",
+    "contracts/ops/objects.json#/$defs/result_host_browser_navigate",
+    "contracts/ops/objects.json#/$defs/result_host_browser_snapshot",
+    "contracts/ops/objects.json#/$defs/result_host_browser_click",
+    "contracts/ops/objects.json#/$defs/result_host_browser_type",
+    "contracts/ops/objects.json#/$defs/result_host_browser_evaluate",
+    "contracts/ops/objects.json#/$defs/result_host_browser_screenshot"
+  ]
+}

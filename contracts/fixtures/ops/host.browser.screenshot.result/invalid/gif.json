@@ -1,0 +1,11 @@
+{
+  "ok": true,
+  "url": "https://example.com/",
+  "title": "Example",
+  "snapshot": null,
+  "truncated": false,
+  "image": {
+    "format": "gif",
+    "data": "R0lGODlh"
+  }
+}

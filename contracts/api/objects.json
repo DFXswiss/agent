@@ -2106,7 +2106,8 @@
         "subscription.attention",
         "task.reply",
         "skills.failed",
-        "monitor.alert"
+        "monitor.alert",
+        "host.waiting"
       ]
     },
     "notification_ref": {
@@ -2192,6 +2193,19 @@
           },
           "required": [
             "prompt"
+          ],
+          "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "description": "host.waiting (ADR-904 stage S4b): the host operation that waits for the owner's laptop bridge; no command, path or parameter",
+          "properties": {
+            "operation": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "operation"
           ],
           "additionalProperties": false
         },

@@ -1,5 +1,5 @@
-"""Executors of `host.exec` and `host.file` (ADR-904 section 4, stage S4a; 05-runner.md section 12.3f;
-`<area>/executors.py:EXECUTORS`).
+"""Executors of the laptop bridge's operations - `host.exec` and `host.file` (stage S4a), `host.applescript` and
+`host.browser.*` (stage S4b) - (ADR-904 section 4; 05-runner.md section 12.3f; `<area>/executors.py:EXECUTORS`).
 
 The owner's laptop bridge runs the operation, never this device. The executor asks the hub (`POST
 /v1/device/host/request` with the operation, its session, the attempt and the session's `wait_seconds` - never the
@@ -94,4 +94,16 @@ async def request(ctx: OperationContext) -> dict[str, Any]:
         raise OperationFailed("upstream_error", message=BROKEN)
 
 
-EXECUTORS: dict[str, Callable[..., Any]] = {"host.exec": request, "host.file": request}
+TYPES = (
+    "host.exec",
+    "host.file",
+    "host.applescript",
+    "host.browser.navigate",
+    "host.browser.snapshot",
+    "host.browser.click",
+    "host.browser.type",
+    "host.browser.evaluate",
+    "host.browser.screenshot",
+)
+"""The operations of the laptop bridge (stages S4a and S4b); each takes the same path."""
+EXECUTORS: dict[str, Callable[..., Any]] = dict.fromkeys(TYPES, request)

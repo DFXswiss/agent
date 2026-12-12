@@ -1780,8 +1780,14 @@
   },
   "src/agent_runner/hostbridge/answer.py": {
    "CONTENT_MAX": "size",
+   "ERROR_MAX": "size",
    "FILE_BYTES_MAX": "size",
-   "TEXT_MAX": "size"
+   "IMAGE_MAX": "size",
+   "SNAPSHOT_MAX": "size",
+   "TEXT_MAX": "size",
+   "TITLE_MAX": "size",
+   "URL_MAX": "size",
+   "VALUE_MAX": "size"
   },
   "src/agent_runner/hostbridge/executors.py": {
    "MAX_MESSAGE": "size"

@@ -356,8 +356,76 @@ def test_the_result_must_fit_the_contract(op_type: str, result: Any, fits: bool)
     assert answer.fits(op_type, result) is fits
 
 
+PAGE_RESULT: Json = {
+    "ok": True,
+    "url": "https://example.com/",
+    "title": "Example",
+    "snapshot": '- link "More" [ref=e1]',
+    "truncated": False,
+}
+
+
+@pytest.mark.parametrize(
+    ("op_type", "result", "fits"),
+    [
+        # ADR-904 stage S4b: host.applescript answers the result of host.exec, every host.browser.* the page
+        ("host.applescript", EXEC_RESULT, True),
+        ("host.applescript", FILE_RESULT, False),
+        ("host.browser.navigate", PAGE_RESULT, True),
+        ("host.browser.snapshot", {**PAGE_RESULT, "snapshot": None, "truncated": True}, True),
+        ("host.browser.click", {**PAGE_RESULT, "ok": False, "error": "no element of that target"}, True),
+        ("host.browser.evaluate", {**PAGE_RESULT, "value": "3"}, True),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "jpeg", "data": "/9j/4AAQ"}}, True),
+        ("host.browser.navigate", {**PAGE_RESULT, "ok": "yes"}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "truncated": None}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "url": "x" * 4097}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "title": 3}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "snapshot": "x" * 60001}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "error": "x" * 501}, False),
+        ("host.browser.evaluate", {**PAGE_RESULT, "value": 3}, False),
+        ("host.browser.navigate", {**PAGE_RESULT, "cookies": []}, False),
+        ("host.browser.navigate", {key: PAGE_RESULT[key] for key in ("ok", "url", "title", "snapshot")}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": None}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "gif", "data": "R0lG"}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "not base64!"}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "A" * 160001}}, False),
+        ("host.browser.screenshot", {**PAGE_RESULT, "image": {"format": "png", "data": "AA", "x": 1}}, False),
+        ("host.browser.click", EXEC_RESULT, False),
+    ],
+)
+def test_the_results_of_stage_s4b_must_fit_the_contract(op_type: str, result: Any, fits: bool) -> None:
+    assert answer.fits(op_type, result) is fits
+
+
+def test_an_applescript_and_a_page_come_back_sealed_like_a_command(store_dsn: str) -> None:
+    """Stage S4b adds operations on the same path: the hub holds them, the bridge's sealed answer is opened only as the
+    task owner's answer to this operation and only when it fits the type's result."""
+
+    async def body(env: Env, op_env: OpEnv) -> None:
+        for op_type, result, params in (
+            ("host.applescript", EXEC_RESULT, {"script": "beep", "wait_seconds": 120}),
+            ("host.browser.navigate", PAGE_RESULT, {"url": "https://example.com/"}),
+        ):
+            op = operation(op_type)
+            seen = serve(
+                env.hub, [(200, {"outcome": "pending"}), (200, {"outcome": "ok", "answer": sealed(env, op, result)})]
+            )
+            assert await request(context(env, op_env, params, op=op)) == result
+            assert seen[0]["wait_seconds"] == params.get("wait_seconds", 0)
+        # a page where a command's result belongs (and the other way round) is never opened
+        op = operation("host.browser.snapshot")
+        answering(env.hub, {"outcome": "ok", "answer": sealed(env, op, EXEC_RESULT)})
+        assert (await _fails(context(env, op_env, {}, op=op))).message == answer.BROKEN
+
+    run(store_dsn, body)
+
+
 def test_the_executors_and_their_types() -> None:
-    assert {"host.exec": request, "host.file": request} == executors.EXECUTORS
+    assert dict.fromkeys(executors.TYPES, request) == executors.EXECUTORS
+    assert executors.TYPES[:2] == ("host.exec", "host.file")
+    assert {name for name in executors.TYPES if name.startswith("host.browser.")} == {
+        f"host.browser.{action}" for action in ("navigate", "snapshot", "click", "type", "evaluate", "screenshot")
+    }
     source = inspect.getsource(executors)
     assert 'params"' not in source  # the parameters never go to the hub
     assert "retryable=True" not in source

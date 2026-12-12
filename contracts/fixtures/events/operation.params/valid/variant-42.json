@@ -1,0 +1,7 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d8",
+  "type": "host.browser.screenshot",
+  "params": {
+    "full_page": false
+  }
+}

@@ -27,6 +27,10 @@ WEBAUTHN = {
     ("POST", "/v1/me/recovery/begin"),
 }
 EXCEPTED = WEBAUTHN
+BRIDGE = {("PUT", "/v1/me/host"), ("POST", "/v1/me/host/poll"), ("POST", "/v1/me/host/answer")}
+"""The laptop bridge's writes (ADR-904 section 4): the pipeline admits the browser and the agent alike, and the handler
+refuses the browser (`403 forbidden`, `agent_only`) - the bridge is a part of the user's agent tool - and the agent of a
+platform session (`personal_agent_only`, stage S4b); the user's personal agent gets the handler's answer."""
 BROWSER_CLASSES = {"browser", "anon_or_browser", "anon"}
 NO_CONTRACT = {"contract": False}
 
@@ -129,6 +133,10 @@ def test_an_agent_gets_the_answer_of_a_browser_session_on_every_browser_route(hu
         agent = answer(stored_agent(hub).client(hub).request(method, url, **kwargs))
         if (method, path) in EXCEPTED:
             assert agent == (403, "forbidden"), path
+            continue
+        if (method, path) in BRIDGE and agent[0] != 400:  # an empty body is refused for both before the handler
+            assert browser == (403, "forbidden"), path
+            assert agent[0] == 200, path
             continue
         assert agent == browser, (method, path, browser, agent)
         compared += 1

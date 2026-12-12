@@ -1,0 +1,8 @@
+{
+  "ok": false,
+  "url": "about:blank",
+  "title": "",
+  "snapshot": null,
+  "truncated": false,
+  "error": "the page did not open: net::ERR_NAME_NOT_RESOLVED"
+}

@@ -7,6 +7,7 @@ import json
 import logging
 from collections.abc import Callable, Iterator
 from datetime import datetime
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -102,10 +103,23 @@ def user(hub: HubHarness) -> Actor:
         ("whiteboard.entry", "x", None),
         ("operator.request", "credit_exhausted:x", None),
         ("subscription.attention", "x", None),
+        # ADR-904 stage S4b: a session waits for the owner's laptop
+        ("host.waiting", "0193002d-0000-7000-8000-000000000042", "laptop"),
     ],
 )
 def test_variants(kind: str, ref: str | None, expected: str | None) -> None:
     assert sender.variant(kind, ref) == expected
+
+
+def test_every_variant_has_its_sentence_in_the_service_worker() -> None:
+    """The hub sends only the variant; the service worker (`web/public/sw.js`) turns it into its fixed sentence in both
+    languages - a variant without one would show the generic text (ADR-904 stage S4b added `laptop`)."""
+    worker = (Path(__file__).parents[4] / "web/public/sw.js").read_text(encoding="utf-8")
+    variants = {value for value in sender.VARIANTS.values() if value is not None}
+    variants |= {"answer", "decision", "assigned", "blocked"}  # the variants of `task.attention`
+    for name in sorted(variants):
+        assert worker.count(f"    {name}: [") == 2, name
+    assert sender._urgency("laptop") == "high"  # the session waits at most 300 s
 
 
 def test_the_payload_holds_no_content(hub: HubHarness, user: Actor, requests: list[httpx.Request]) -> None:
