@@ -571,9 +571,7 @@ def test_the_launch_agents_start_serves_while_the_hub_holds_the_bridge_on(home: 
     ]
 
 
-def test_the_launch_agents_start_never_switches_on_while_the_hub_cannot_be_asked(
-    home: Home, user_home: Path
-) -> None:
+def test_the_launch_agents_start_never_switches_on_while_the_hub_cannot_be_asked(home: Home, user_home: Path) -> None:
     """Fail closed: a hub out of reach is asked again after a pause and nothing is switched on or served meanwhile;
     with `--once` it is the command's failure; a refusal writes the marker and ends."""
     looks: list[Any] = [
