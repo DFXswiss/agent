@@ -32,13 +32,14 @@ FILE: dict[str, Any] = {
     "features": {
         "work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "device_retirement": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "repo_overview": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "workspace_usage": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
         "milestones": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
     },
 }
-ALL = frozenset({"work_management", "device_retirement", "workspace_usage", "milestones"})
+ALL = frozenset({"work_management", "device_retirement", "repo_overview", "workspace_usage", "milestones"})
 """Every feature of the versioned file (each is on in `dev` and `local`)."""
-NONE_ON = {"work_management": False, "device_retirement": False, "workspace_usage": False, "milestones": False}
+NONE_ON = dict.fromkeys(ALL, False)
 ALL_ON = dict.fromkeys(ALL, True)
 DEV_AND_LOCAL = {"dev": True, "stg": False, "prd": False, "local": True}
 
@@ -60,7 +61,14 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 
 
 @pytest.mark.parametrize(
-    "feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.WORKSPACE_USAGE, features.MILESTONES]
+    "feature",
+    [
+        features.WORK_MANAGEMENT,
+        features.DEVICE_RETIREMENT,
+        features.REPO_OVERVIEW,
+        features.WORKSPACE_USAGE,
+        features.MILESTONES,
+    ],
 )
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
     """The decisions of ADR-906 section 11, ADR-1006 and ADR-896 section 8: DEV on, STG off, production off; a hub
@@ -75,7 +83,13 @@ def test_the_versioned_file_switches_device_retirement_on_in_dev_and_locally_onl
     """ADR-1006 C1: the retirement of a device is on in DEV and for a local hub, off in STG and production; it names
     no sealed event kind."""
     assert features.DEVICE_RETIREMENT == "device_retirement"
-    assert features.FEATURES == ("work_management", "device_retirement", "workspace_usage", "milestones")
+    assert features.FEATURES == (
+        "work_management",
+        "device_retirement",
+        "repo_overview",
+        "workspace_usage",
+        "milestones",
+    )
     assert features.load().switches["device_retirement"] == DEV_AND_LOCAL
     assert features.DEVICE_RETIREMENT not in features.KIND_FEATURES.values()
 
@@ -105,10 +119,11 @@ def test_switches_of_an_environment() -> None:
         (changed(("features",), []), "features must be an object"),
         (
             changed(("features",), {}),
-            "features misses keys: device_retirement, milestones, work_management, workspace_usage",
+            "features misses keys: device_retirement, milestones, repo_overview, work_management, workspace_usage",
         ),
         (changed(("features", "milestones"), drop=True), "features misses keys: milestones"),
         (changed(("features", "device_retirement"), drop=True), "features misses keys: device_retirement"),
+        (changed(("features", "repo_overview"), drop=True), "features misses keys: repo_overview"),
         (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
@@ -155,6 +170,9 @@ def test_load_reads_the_file_and_refuses_what_it_cannot_read(tmp_path: Path) -> 
     assert features.load(path).of("prd").enabled("work_management")
     assert not features.load(path).of("prd").enabled("workspace_usage")
     assert features.switches("https://agent.example.org", path) == Switches("prd", frozenset({"work_management"}))
+    path.write_text(json.dumps(changed(("features", "repo_overview", "environments", "stg"), True)), "utf-8")
+    assert features.switches("https://stg-agent.example.org", path) == Switches("stg", frozenset({"repo_overview"}))
+    path.write_text(json.dumps(changed(("features", "work_management", "environments", "prd"), True)), "utf-8")
     assert features.switches("https://dev-agent.example.org", path) == Switches("dev", ALL)
     assert features.switches("https://stg-agent.example.org", path) == Switches("stg")
 
@@ -188,7 +206,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
     assert load_config(hub_environ(), features_path=path).features == Switches(
-        "local", frozenset({"device_retirement", "workspace_usage", "milestones"})
+        "local", frozenset({"device_retirement", "repo_overview", "workspace_usage", "milestones"})
     )
 
 

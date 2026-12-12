@@ -2304,6 +2304,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.device.pr_link": {"properties": {}, "required": []},
     "read.device.pr_watch": {"properties": {}, "required": []},
     "read.device.pull": {"properties": {}, "required": []},
+    "read.device.repo_overview": {"properties": {}, "required": []},
     "read.device.request": {"properties": {}, "required": []},
     "read.device.state": {"properties": {}, "required": []},
     "read.device.subscription": {"properties": {}, "required": []},
@@ -2366,6 +2367,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.models": {"properties": {}, "required": []},
     "read.org.people.agents": {"properties": {}, "required": []},
     "read.org.quotas": {"properties": {}, "required": []},
+    "read.org.repo_overview": {"properties": {}, "required": []},
+    "read.org.repo_watches": {"properties": {}, "required": []},
     "read.org.resolutions": {"properties": {}, "required": []},
     "read.org.session_starts": {"properties": {}, "required": []},
     "read.org.support": {"properties": {}, "required": []},
@@ -2659,6 +2662,8 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["subscription", "base_version", "executors"],
     },
+    "repo_watch.add": {"properties": {}, "required": []},
+    "repo_watch.remove": {"properties": {}, "required": []},
     "request.refused": {
         "properties": {
             "method": [{"type": "string", "enum": ["POST", "PUT", "PATCH", "DELETE"]}],

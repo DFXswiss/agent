@@ -20,6 +20,10 @@ export const LIST_IDS = [
   'workgroups',
   'platform-invites',
   'platform.fleet',
+  // every watched repository, the pull requests of one repository and the watched list of the manage page (ADR-1035)
+  'repos.all',
+  'repos.pulls',
+  'repos.watches',
   // the VMs of one group of a device on its page (ADR-796)
   'platform.fleet.vms',
   'settings.agents.activity',
