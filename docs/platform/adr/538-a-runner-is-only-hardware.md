@@ -541,7 +541,8 @@ path is removed only after every running session moved over by itself.
    renewal and quota measurement. The runner devices stop electing themselves for measurement when the desired state
    says so, and hand their pending renewal rows sealed to the central executor (section 6).
    Built (code and runbook; no central executor is enrolled, certified or named by this step - that is the operator's
-   step of [central-executor.md](../runbooks/central-executor.md), and D-538-1 and D-538-2 stay open). **The
+   step of [central-executor.md](../runbooks/central-executor.md); D-538-1 stays open, and by D-538-2 no central
+   executor is installed in production before the owner names its host). **The
    program and its role:** the central executor is the runner program with the setting `CENTRAL_EXECUTOR=on`
    (`agent_runner.central.role`; refused on a device of an organization): enrolled and certified like a platform
    device, it reports no VM capacity and keeps no session VM from its first start, keeps the login VMs of its own
@@ -555,7 +556,9 @@ path is removed only after every running session moved over by itself.
    parties loses the refresh token); an owner no central executor is eligible for, and every owner without a central
    executor, keeps the election of before. A runner device elected nothing itself before either (`quota_poll_owners`
    is the hub's word, ADR-820 §4); it now stops because the hub no longer names it. **Renewal rows:** for such an
-   owner the hub accepts the write of a renewal only from the measuring device; a runner device hands every pending
+   owner the hub accepts the write of a renewal only from the measuring device or another central executor that
+   takes the measurement (one that took a hand-over or finishes its own renewal after the duty moved; the record's
+   version check keeps a stale write out); a runner device hands every pending
    row sealed to the device key of each central executor it confirms itself and signed with its own key
    (`POST /v1/device/renewal-handovers`, 03-api.md §4.16a, 04-crypto.md §4.15b; hub migration
    `20261211140635_renewal_handover`), the executor takes it as its own pending renewal, writes it and confirms how it

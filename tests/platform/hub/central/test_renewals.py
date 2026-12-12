@@ -222,12 +222,40 @@ def test_only_the_measuring_device_writes_a_renewal_once_it_is_central(desk: Des
     assert device_put(desk, runner, writer, late, 2).status_code == 403
     by_executor = desk.record(writer, KIND, record_id=record_id, version=3, author=executor)
     assert device_put(desk, executor, writer, by_executor, 2).json() == {"version": 3}
-    # an executor that does not measure now (offline) writes nothing either, although it wrote the stored version
+    # nobody measures while the executor is offline: the runner device still writes nothing, but a central executor
+    # that takes the measurement finishes a renewal (its own, or one handed to it); a stale one is a version conflict
     online(desk, executor, ago=WINDOW)
+    assert (
+        device_put(desk, runner, writer, desk.record(writer, KIND, record_id=record_id, version=4), 3).status_code
+        == 403
+    )
+    stale = desk.record(writer, KIND, record_id=record_id, version=3, author=executor)
+    assert device_put(desk, executor, writer, stale, 2).json()["error"] == "version_conflict"
     again = desk.record(writer, KIND, record_id=record_id, version=4, author=executor)
-    assert device_put(desk, executor, writer, again, 3).status_code == 403
-    online(desk, executor)
     assert device_put(desk, executor, writer, again, 3).json() == {"version": 4}
+
+
+def test_a_second_central_executor_writes_the_renewal_handed_to_it(desk: Desk, pair: tuple[Actor, Actor]) -> None:
+    """Two central executors: the one that does not measure the owner took a hand-over and writes it; a runner device
+    of the platform does not, and neither does an executor that does not take the measurement."""
+    runner, executor = pair
+    writer = desk.scene.writer
+    record = further(desk, writer)
+    record_id = record["header"]["id"]
+    second, _ = desk.fleet.platform_device()
+    join(desk, second)
+    online(desk, second)
+    name(desk, executor)
+    assert post(desk, certificate(desk, second)).json() == {"stored": True}  # named, measurement not announced yet
+    late = desk.record(writer, KIND, record_id=record_id, version=2, author=second)
+    assert device_put(desk, second, writer, late, 1).status_code == 403
+    features(desk, second, MEASUREMENT)
+    measuring, other = sorted((executor, second), key=lambda actor: actor.id)
+    assert (polls(desk, measuring), polls(desk, other)) == ([writer.id], [])
+    taken = desk.record(writer, KIND, record_id=record_id, version=2, author=other)
+    assert device_put(desk, other, writer, taken, 1).json() == {"version": 2}
+    by_runner = desk.record(writer, KIND, record_id=record_id, version=3, author=runner)
+    assert device_put(desk, runner, writer, by_runner, 2).status_code == 403
 
 
 def test_a_device_of_an_organization_finishes_its_renewal_as_before(desk: Desk, pair: tuple[Actor, Actor]) -> None:

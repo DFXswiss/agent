@@ -12,15 +12,16 @@ Nothing in this runbook happens by itself, and nothing changes on any device of 
 and runner devices of this release behave as before while no valid central certificate names a device whose runner
 announced a central function.
 
-**Open decisions of the owner** (ADR-538 §9; this runbook decides neither):
+**Decisions of the owner** (ADR-538 §9):
 
-- **D-538-2, which host runs the central executor.** The host must run the login VMs of the logins (hardware
-  virtualization for Lima, the work image, room for parallel logins, ADR-100). ADR-538 recommends a host of its own,
-  neither the hub host nor a runner device. Do not install a central executor in production before the owner named the
-  host. With D-538-2 the owner also decides whether Claude Code of the two login ways runs as a process of that host
-  (as built today) or in a login VM.
-- **D-538-1, devices of an organization.** They are outside: for a device of an organization no function is central,
-  it keeps measuring and renewing as today, and it hands nothing over.
+- **D-538-2, which host runs the central executor - decided 2026-12-12:** a host of its own, neither the hub host nor
+  any runner device, that runs the login VMs of the logins (hardware virtualization for Lima, the work image, room for
+  parallel logins, ADR-100). Which machine that is has not been named yet: do not install a central executor in
+  production before the owner names it.
+- **D-538-4, still open:** whether Claude Code of the two login ways runs as a process of that host (as built today)
+  or in a login VM, like the login's browser.
+- **D-538-1, still open - devices of an organization.** They are outside: for a device of an organization no function
+  is central, it keeps measuring and renewing as today, and it hands nothing over.
 
 ## 1. Prerequisites
 

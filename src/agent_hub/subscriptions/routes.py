@@ -27,8 +27,10 @@ lies under an older epoch than the owner's current `CK` epoch, or the device is 
 (`agent_hub.usage.polling.polls_for`, the rule of the `quota` items), or the device wrote the stored version itself
 (it finishes a renewal it started before the measuring duty moved) - the last one only while the measurement of the
 owner is not central: once a central executor that takes the measurement is eligible for the owner
-(`polling.central_for`, ADR-538 section 6, step P2), a renewal is written by the measuring device only, and a platform
-device that still holds one hands it to the central executor (`agent_hub.central.renewals`); a device of an
+(`polling.central_for`, ADR-538 section 6, step P2), a renewal is written by the measuring device or by another central
+executor that takes the measurement (it writes a renewal handed to it, or finishes its own renewal after the duty moved
+to another executor; `expected_version` keeps a stale write out), and a platform device that is no such executor hands
+it to the central executor instead (`agent_hub.central.renewals`); a device of an
 organization keeps this way (the recorded exception of ADR-538 section 6 until D-538-1); the new version is under the
 current epoch (checked by `put_identity`). Anything else is `403 forbidden`, as is a write of a device that is not
 eligible for the owner's `CK`. A device read needs the same eligibility (`404 not_found` otherwise, also for a
@@ -319,8 +321,9 @@ def _device_write_allowed(
     connection: Any, record_id: UUID, owner: UUID, device: UUID, now: datetime, *, root_key: bytes
 ) -> bool:
     """A write without a request (module docstring): a further subscription of the owner that is re-sealed, renewed by
-    the measuring device or - while the owner is not measured centrally, or by a device of an organization - renewed
-    by the device that wrote the stored version."""
+    the measuring device or by another central executor that takes the measurement of an owner measured centrally, or
+    - while the owner is not measured centrally, or by a device of an organization - renewed by the device that wrote
+    the stored version."""
     found = records.load_identity(connection, record_id, KIND)
     if found is None or found.owner.id != owner or found.primary:
         return False
@@ -332,7 +335,7 @@ def _device_write_allowed(
     if polls_for(connection, device, owner, now, window, central=central):
         return True
     if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
-        return False
+        return device in central
     return bool(json.loads(found.header_text).get("author") == str(device))
 
 
