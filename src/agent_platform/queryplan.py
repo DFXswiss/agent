@@ -198,8 +198,8 @@ _FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
 
 
 def folded(text: str) -> str:
-    """The form names are compared in (`agent_platform.customfields.folded`, the web's rule)."""
-    return text.strip().lower()
+    """The form names and texts are compared in: the normal form NFC (as a query is read), trimmed, lower case."""
+    return unicodedata.normalize("NFC", text).strip().lower()
 
 
 def searched(text: str) -> str:

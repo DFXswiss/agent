@@ -626,7 +626,7 @@ their routes, commands and options, tests.
   request of the search - a page of a list, the counters - is answered at the hub's own instant of that
   request: the API has no parameter for the instant, and none is added.
 - **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
-  `values.json`, `extension.json` and `letters.json`. The rows of `evaluate.json` are created in the hub's tests, and every case
+  `values.json`, `extension.json`, `letters.json` and `texts.json` (a stored text, a query over it and whether it matches: both sides in the normal form). The rows of `evaluate.json` are created in the hub's tests, and every case
   over hub fields must select the same rows from the hub's tables as a client selects from the rows.
   `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
   package registers - a field of every kind of value and a function with an argument of every kind - with the
@@ -669,9 +669,19 @@ their routes, commands and options, tests.
     reads with the browser's `\p{L}` and the agent tool with Python's tables, whose Unicode versions differ and
     move, and a table of letters of our own would be a third one to keep. A test of the agent tool generates the
     classification again with the running interpreter and fails when a newer Unicode moves a swept code point; the
-    file is then generated again and the set left out grows. The normal form has the same kind of limit for a code
-    point one runtime does not know: Unicode keeps the normal form of assigned characters stable, so two runtimes
-    can differ only in the order of marks beside a character that one of them does not know.
+    file is then generated again and the set left out grows.
+  - *The normal form across Unicode versions - a known limit of its own.* Two runtimes with different Unicode
+    versions can also differ in the normal form of a text: beside a code point one of them does not know, in the
+    order of marks and in which of them are composed with the character before them. The two texts are canonically
+    equivalent, but different ones. So a comparison of such a text - a search with `~`, an `=` on a sealed text, a
+    name looked up - can give different results in the two runtimes. Where it can bite: only between two different
+    client runtimes (the agent tool and, later, the web client) that read the same data, and only for texts that
+    hold code points newer than the Unicode data of the older runtime. Where it cannot: within one runtime a client
+    compares texts in its own process and brings both sides - the text of the query and the stored text or name -
+    into the normal form before it compares them (NFC, trimmed, lower case for `=`, `IN` and a name; NFKC and lower
+    case for `~`), so a composed and a decomposed writing match (`contracts/vectors/query/texts.json`); and the hub
+    compares no text: it holds no sealed text, and its tree carries IDs, codes of closed lists, numbers and times.
+    No vector can fix this limit.
   `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
   other scripts, marks that compose and marks that do not, an identifier of marks only.
 - **The grammar as built**, production by production (the parser, and the resolver where the meaning sits

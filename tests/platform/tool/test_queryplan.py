@@ -758,3 +758,26 @@ def test_the_machine_names_its_zone(monkeypatch: pytest.MonkeyPatch, tmp_path: P
     named.write_bytes(b"\xff\xfe")
     monkeypatch.setattr(querydays, "TIMEZONE", named)
     assert querydays.machine_zone() == "UTC"
+
+
+TEXTS = json.loads((CONTRACTS / "vectors" / "query" / "texts.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", TEXTS["cases"], ids=[ascii(case["text"])[:40] for case in TEXTS["cases"]])
+def test_a_sealed_text_is_compared_in_the_normal_form_on_both_sides(case: dict[str, Any]) -> None:
+    """`texts.json`: the stored text and the text of the query are both brought into the normal form before they
+    are compared, so a composed and a decomposed writing match within one runtime - for `=`, `IN` and `~` alike."""
+    item = {"row": ROWS[0]["row"], "sealed": {**ROWS[0]["sealed"], "title": case["title"], "description": None}}
+    plan = _plan(case["text"])
+    assert plan.client is not None
+    assert queryplan.matches(plan.client, item, _reader()) is case["match"]
+
+
+def test_a_name_is_looked_up_in_the_normal_form() -> None:
+    """A name of a query resolves to the thing stored under the other writing of that name; the order by a text
+    puts both writings at one place."""
+    decomposed, composed = "Jo\u0308rg", "J\u00f6rg"
+    names = queryplan.Names({"people": {"p1": decomposed, "p2": "Ada"}}, {})
+    assert names.id_of("people", composed, "assignee") == "p1"
+    assert queryplan.folded(decomposed) == queryplan.folded(f" {composed.upper()} ") == composed.lower()
+    assert queryplan.searched(decomposed) == queryplan.searched(composed)

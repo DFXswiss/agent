@@ -1,0 +1,100 @@
+{
+  "description": "Shared vectors of comparing a sealed text in a client (ADR-906 section 6, \"The characters of a query\"): the title of a task as it is stored, a query over it and whether the task matches. Both sides of a comparison are brought into a normal form by the client that compares them - the stored text as well as the text of the query: NFC, trimmed and in lower case for `=`, `!=`, `IN` and `NOT IN` (no case folding and no compatibility mapping: `stra\\u00dfe` is not `STRASSE`, a ligature is not its letters), NFKC and lower case for `~` and `!~` (contains). So a composed and a decomposed writing of a text match within one runtime. Written in ASCII (\\\\u escapes): the texts hold marks no editor keeps apart. Hand-maintained data, consumed by tests/platform/tool/test_queryplan.py and by the web client's evaluator.",
+  "cases": [
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title = \"J\u00f6rg kommt\"",
+      "match": true
+    },
+    {
+      "title": "J\u00f6rg kommt",
+      "text": "title = \"Jo\u0308rg kommt\"",
+      "match": true
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title = \"Jo\u0308rg kommt\"",
+      "match": true
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title != \"J\u00f6rg kommt\"",
+      "match": false
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title IN (x, \"J\u00d6RG KOMMT\")",
+      "match": true
+    },
+    {
+      "title": "J\u00f6rg kommt",
+      "text": "title NOT IN (x, \"Jo\u0308rg kommt\")",
+      "match": false
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title ~ J\u00f6rg",
+      "match": true
+    },
+    {
+      "title": "J\u00f6rg kommt",
+      "text": "title ~ Jo\u0308rg",
+      "match": true
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "title !~ J\u00f6rg",
+      "match": false
+    },
+    {
+      "title": "Jo\u0308rg kommt",
+      "text": "text ~ \"\u00f6rg k\"",
+      "match": true
+    },
+    {
+      "title": "A\u030a",
+      "text": "title = \u212b",
+      "match": true
+    },
+    {
+      "title": "\u212b",
+      "text": "title = \"A\u030a\"",
+      "match": true
+    },
+    {
+      "title": "stra\u00dfe",
+      "text": "title = STRASSE",
+      "match": false
+    },
+    {
+      "title": "stra\u00dfe",
+      "text": "title ~ STRASSE",
+      "match": false
+    },
+    {
+      "title": "Stra\u00dfe",
+      "text": "title = \"STRA\u00dfE\"",
+      "match": true
+    },
+    {
+      "title": "\ufb01n",
+      "text": "title = fin",
+      "match": false
+    },
+    {
+      "title": "\ufb01n",
+      "text": "title ~ fin",
+      "match": true
+    },
+    {
+      "title": "  Jo\u0308rg  ",
+      "text": "title = j\u00f6rg",
+      "match": true
+    },
+    {
+      "title": "Jorg",
+      "text": "title = J\u00f6rg",
+      "match": false
+    }
+  ]
+}

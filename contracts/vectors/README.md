@@ -32,7 +32,8 @@ query language (ADR-906 section 6, `contracts/changes/WM-10.md`): `parse.json` (
 `split.json` (resolving and splitting with the names of one organization), `evaluate.json` (rows and the cases that
 select them), `days.json` (the rule of days), `values.json` (the values at their edges, taken or refused) and
 `extension.json` (registered fields and functions of every kind, the same at the hub, in the tool and in the schema)
-and `letters.json` (which characters are letters of the language and which alone are a field name),
+`letters.json` (which characters are letters of the language and which alone are a field name) and `texts.json`
+(a stored text, a query over it and whether it matches),
 read by the hub's tests
 (`tests/platform/hub/tasks/test_query_vectors.py`), the agent tool's (`tests/platform/tool/test_taskquery.py`,
 `test_queryplan.py`) and the web client's parser. `features/kinds.json` holds the event kinds of a feature (ADR-906
