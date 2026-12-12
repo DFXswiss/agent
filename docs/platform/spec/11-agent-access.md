@@ -500,7 +500,7 @@ the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub
 here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
 and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `complete`). A text that is no query,
 or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
-of the parser or of the resolver, `not_evaluable` among them) and `position` or `field` - also for a text cut
+of the parser, or of the resolver or the splitter - `not_evaluable` is the splitter's) and `position` or `field` - also for a text cut
 off, for a character that is none of a query (white space other than space, tab, carriage return and line feed;
 half of a surrogate pair; a mark or a digit of another script in a word), for a text nested deeper than the
 language (`too_deep`: more than eight brackets, a function inside a function inside a function), and for a day or

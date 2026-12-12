@@ -526,7 +526,7 @@ def test_a_function_takes_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
 def test_every_function_of_a_time_has_its_own_row() -> None:
     """A function that answers one time is computed by its own row of `MOMENTS`, never by the form of its name: the
     rows are exactly the functions of the table that answer a time, each row is the rule of days for its unit and
-    edge, and a function without a row is refused where it would be computed."""
+    edge, and a function without a row is a `KeyError` where it would be computed."""
     timed = {name for name, entry in queryplan.FUNCTIONS.items() if entry.result == queryplan.TIME}
     assert set(queryplan.MOMENTS) == timed
     assert all(not queryplan.FUNCTIONS[name].is_list and queryplan.FUNCTIONS[name].reader for name in timed)
