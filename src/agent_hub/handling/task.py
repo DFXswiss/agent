@@ -10,8 +10,9 @@
   that is `todo`).
 - `start_model(connection, org, handling, model_id, ...)`: the model a task is stored with when its first main
   session starts and the person chose none - the organization's role model while the feature is on; otherwise none.
-  No device decides it: like every chosen model, a role model runs only on a device that announced `task.model`, and
-  the hub's placement leaves the others out (ADR-641 section 2 as amended 2026-12-12).
+  No device decides it, and it is a preference, not a choice (`model_by_role`, ADR-1012 section 4): the placement
+  treats the task like one without a model (any eligible device, never `device_outdated`, no start ended
+  `model_outdated`), and the session does not require it (`agent_hub.models.access.REQUIRED_MODEL`).
 - `on_first_start(connection, task, ...)`: the first agent of a captured task: a `todo` becomes `session` (audit
   `task.handling`) and a task without a model gets its role model; called under the task lock before its first main
   session is created.
