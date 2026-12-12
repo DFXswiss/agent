@@ -237,6 +237,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
         "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
         "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
+        "task_watcher": (
+            "entity",
+            "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
+        ),
+        "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
@@ -294,6 +299,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),

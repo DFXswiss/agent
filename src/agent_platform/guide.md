@@ -378,9 +378,10 @@ access of your user offers it, the start fails `model_access_unavailable`. `task
 (`main_session.binding`); `task list` the task's.
 A model the platform does not offer is refused with `model_unknown`. Only the task's owner changes its model (the
 task runs on the owner's model access): anyone else, also another writer of the workgroup, gets `hub_error: forbidden`
-with `task_owner_only`. While an execution device of the organization runs a runner too old for chosen models,
-choosing one (not clearing it) is refused with `hub_error: peer_outdated`, which names the `devices` that need a newer
-runner first; tell your user, or create the task without `--model`.
+with `task_owner_only`. A task with a chosen model runs only on an execution device whose runner knows chosen models;
+while no device of its workgroup does, the task waits with the reason `device_outdated`: tell your user that a device
+needs a newer runner, or clear the model (`task model --task <task_id> --model default`). A subagent of a session that
+runs on a device without it is refused with `model_not_allowed` until the device is updated or the model cleared.
 
 **Capturing a task like a ticket** (no agent starts yet): when your user says "note that topic xy must be looked
 at", capture it and start it later:
@@ -446,6 +447,13 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
+agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
+agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
+agent-platform task watchers --task <task_id> --add <user_id>   # another person watches (needs the right to write)
+agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
+# sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
+# and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -549,8 +557,8 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
@@ -646,7 +654,7 @@ agent-platform window open <task_id> --session <session_id>   # one session of t
 agent-platform window url 'dfx-agent://open?task=<task_id>&session=<session_id>'   # what the web's button opens
 agent-platform window log <task_id>              # the text log of a task, live and from its beginning
 agent-platform test list --session <session_id>               # its test runs (or --task <task_id>), newest first
-agent-platform test show <run_id> --session <session_id>      # one run: state, summary, end of the output, log, memory
+agent-platform test show <run_id> --session <session_id>      # one run: state, summary, log, memory (end of the output: runs before 2026-12-12)
 agent-platform test show <job_id> --task <task_id>            # a work VM command or CI check job (j-…) and its memory
 agent-platform test log <run_id> --session <session_id> [--offset 0] [--limit 65536]   # the full output, decrypted
 agent-platform test log <run_id> --session <session_id> --output run.log                  # the whole log into a file
@@ -745,7 +753,9 @@ session runs only targeted tests of the changed files (ADR-655). The one excepti
 pull request a release rule of the repository names (for example `develop` -> `main` from the repository's own
 branch, spec 16 section 18.2): they run under the repository's fixed task without that hold. `test list` gives the
 runs (`run_id` `tr-…`, `state` `running|passed|failed|error|timed_out|cancelled`, `summary` counts, `duration_ms`,
-`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) and, once the run ended, its memory
+`log` with its size); `test show` adds the last 8 KiB of the output (`tail`) only for a run whose event was written
+before 2026-12-12 (the platform stores no output since; the session got it with the run's answer, and a longer
+output is in the run's `log`) and, once the run ended, its memory
 timeline (`memory`: every 5 s the job's bytes and CPU time, the VM's available bytes and memory pressure, with a
 `summary` of points, missed points, the largest job bytes, the smallest available bytes, the largest pressure, the most
 cores, the peak and whether the OOM killer ended it; null while the hub has none). `test show j-…` shows a work VM
@@ -1425,6 +1435,7 @@ whole platform (`limit_exceeded`).
 ```sh
 agent-platform notifications list [--unread]                     # each row with the hub's detail and target
 agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
+agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
@@ -1436,6 +1447,7 @@ agent-platform subscriptions usage --period week                # per subscripti
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
 agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
+agent-platform subscriptions workspace-hours --org <org_id> --range 24h   # the whole workspace per hour: per person, per access kind (hub's sums)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser
 agent-platform subscriptions add --name "Ada" --automatic --org <org_id>   # side by side: its own slot, used by that org

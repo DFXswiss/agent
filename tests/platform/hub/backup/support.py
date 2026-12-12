@@ -364,6 +364,17 @@ class Estate:
                 (new_id(), org, repo_watch, now, "B" * 42 + "Q", repo_item),
             ),
             (
+                # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'creator')",
+                (new_id(), self.task, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_mention (id, org_id, task_id, event_id, user_id, by_id, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
+            ),
+            (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"
                 " VALUES (%s, 1, 'working', %s, %s, %s)",
                 (self.session, now, now, device.id),
@@ -691,6 +702,13 @@ class Estate:
                 "INSERT INTO hub.usage_model_counter (session_id, model_id, requests, input_tokens, cost_micro_usd)"
                 " VALUES (%s, 'claude-opus-5-5', 2, 100, 5000)",
                 (self.session,),
+            ),
+            (
+                # the tokens of the session per slot, person and access kind (ADR-896 section 8)
+                "INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, requests,"
+                " input_tokens, cost_micro_usd) SELECT date_trunc('hour', %s::timestamptz), id, org_id, owner_id,"
+                " 'own_key', 'm-1', 2, 100, 5000 FROM hub.session WHERE id = %s",
+                (now, self.session),
             ),
             (
                 "INSERT INTO hub.metric_total (entity_kind, entity_id, session_id, task_id, samples, measured_seconds,"

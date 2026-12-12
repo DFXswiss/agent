@@ -48,9 +48,12 @@ Developer settings → GitHub Apps → New GitHub App. The platform refuses an A
 | Actions | Read and write | read: the runs, jobs and logs of failed jobs (`github.get_job_logs`); write: re-running a run of a task's own pull request (`github.rerun`) |
 | Workflows | Read and write | when the repositories have workflow files that change on the base or in tasks (see below) |
 
-The App needs these permissions; each token the runner mints holds only what its operation calls (for example a read
-of pull requests holds Pull requests read and Metadata, a commit Contents write, a listing of the App's repositories
-Metadata alone), narrowed to what the installation grants. An App without Checks and Commit statuses read cannot read
+The App needs these permissions. The runner mints two tokens for an operation on a repository, each narrowed to that
+one repository and to what the installation grants: the operation's own token, which holds only what its operation
+calls (for example a commit Contents write, a listing of the App's repositories Metadata alone) and does every write,
+and the repository's read token (ADR-1052), which every operation on the repository shares for its reads - every
+repository permission above at read (not Workflows, not Actions variables, no organization permission), writing
+nothing. `github.approval_gate` and an operation without a repository read with their own token. An App without Checks and Commit statuses read cannot read
 the checks of a private repository, its brief pull request answers carry no checks, and `github.merge` fails where the
 workgroup requires green checks or agent CI gates the merge. An App without Actions read cannot read job logs
 (`github.get_job_logs`), one without Actions write cannot re-run (`github.rerun`); both answer `repo_not_accessible`
@@ -78,7 +81,8 @@ the organization's devices, and neither a browser nor a member can read it back.
 
 App page → **Install App** → the GitHub organization → **Only select repositories** → choose the repositories tasks
 may work on. Do not choose "All repositories" unless every repository of the organization is meant for tasks. The
-platform narrows each token to the one repository and the permissions of the operation anyway; the installation decides
+platform narrows each token to the one repository anyway (the operation's token to the permissions of the operation,
+the read token to read permissions, section 1); the installation decides
 which repositories the App can reach at all.
 
 A repository the App is not installed on cannot be written as the company: such an operation is refused

@@ -15,8 +15,10 @@ the task owner (ADR-636: the registration's `triggered_by`, the person of the tu
 the audit only), and `request_operation_id` names the operation, so a reply finds the asking session (`asking_session`).
 Audit `task.create {origin: device, captured: true}` with the initial urgency and person (ADR-455 section 1) by the
 session on behalf of the owner. Its attention record is
-`needs_decision/assigned`, which tells the person at once (`task.attention`). The decision answers the task's ID
-(`request_task_id`), a repetition the same ID (`request_task`).
+`needs_decision/assigned`, which tells the person at once (`task.attention`). While `work_management` is on the owner
+watches the task as its creator and the person as its assignee from that moment (ADR-906 section 9,
+`agent_hub.watchers.changes.requested`); nobody is told `task.assigned` beside `task.attention`. The decision
+answers the task's ID (`request_task_id`), a repetition the same ID (`request_task`).
 """
 
 from __future__ import annotations
@@ -30,6 +32,7 @@ import psycopg
 from agent_hub.attention import store as attention_store
 from agent_hub.auth.fields import Strict, Uuid7
 from agent_hub.errors import HubError
+from agent_hub.features import Switches
 from agent_hub.orgs import rights
 from agent_hub.sessions import rows
 from agent_hub.sessions.derive import IDLE
@@ -85,6 +88,7 @@ def create(
     owner: UUID,
     now: datetime,
     effects: Effects,
+    switches: Switches,
 ) -> UUID:
     """Capture the task of an accepted request (module docstring; its `task.meta` is stored already); its ID."""
     task_id = UUID(request.task_id)
@@ -129,6 +133,12 @@ def create(
         on_behalf_of=owner,
     )
     attention_store.refresh(connection, task_id, now, effects)
+    # the owner and the person watch it from that moment; the attention record tells the person (ADR-906 section 9)
+    from agent_hub.watchers import changes as watched  # noqa: PLC0415 - the watchers area imports this module
+
+    watched.requested(
+        connection, switches, created, UUID(request.assignee_id), actor=Actor("main_agent", session), now=now
+    )
     effects.org_frame(task.org_id, "task", rows.task_json(connection, task_id) or {})
     return task_id
 

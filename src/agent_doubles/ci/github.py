@@ -81,6 +81,36 @@ NOT_FOUND = {"message": "Not Found"}
 LEVELS = {"read": 1, "write": 2}
 
 
+PAGE = 100
+"""Pull requests of one page (`GET .../pulls` of `pulls` has one; the GraphQL query pages by it)."""
+
+
+def _part(value: object, name: str) -> Any:
+    return value.get(name) if isinstance(value, dict) else None
+
+
+def _node(item: dict[str, Any]) -> dict[str, Any]:
+    """A stored pull request object as GitHub's GraphQL node of the query `CiOpenPulls`."""
+    head, base, labels = item.get("head"), item.get("base"), item.get("labels")
+    head_repo = _part(head, "repo")
+    return {
+        "number": item.get("number"),
+        "title": item.get("title"),
+        "isDraft": item.get("draft") is True,
+        "createdAt": item.get("created_at"),
+        "headRefName": _part(head, "ref"),
+        "headRefOid": _part(head, "sha"),
+        "baseRefName": _part(base, "ref"),
+        "headRepository": {"databaseId": _part(head_repo, "id")} if isinstance(head_repo, dict) else None,
+        "labels": {
+            "pageInfo": {"hasNextPage": False},
+            "nodes": [{"name": label.get("name")} for label in labels if isinstance(label, dict)]
+            if isinstance(labels, list)
+            else [],
+        },
+    }
+
+
 CONVERSION = re.compile(r"/app-manifests/([A-Za-z0-9_-]+)/conversions")
 ORG = re.compile(r"/orgs/([A-Za-z0-9-]+)")
 
@@ -142,6 +172,9 @@ class CiGitHub:
     """The number of the next pull request the app opens."""
     expires_at: str = "2026-11-27T12:00:00Z"
     faults: dict[str, list[tuple[int, Any]]] = field(default_factory=dict)
+    graphql: bool = True
+    """Whether `POST /graphql` answers the query of the open pull requests (`_graphql`; False: `UNSUPPORTED`, so the
+    controller reads REST's pages)."""
     journal: list[tuple[str, str]] = field(default_factory=list)
     tokens: dict[str, int] = field(default_factory=dict)
 
@@ -407,6 +440,37 @@ class CiGitHub:
         self.pulls.setdefault(repo, []).append(item)
         return self._json(201, item)
 
+    def _graphql(self, headers: dict[str, str], body: bytes) -> Answer:
+        """`POST /graphql` (`graphql`): the query `CiOpenPulls` of the open pull requests of a repository
+        (`agent_runner.ci.github.open_pulls_query`), one page of `PAGE` by the cursor (the index of the next one), each
+        stored pull request object as GitHub's node of it; any other query, `graphql` False or a fault queued for
+        `pulls` (the controller then reads REST's list, which answers the fault) is `UNSUPPORTED`. The
+        token needs `pull_requests: read` on the repository (`NOT_FOUND` or `FORBIDDEN` otherwise, as GitHub answers
+        GraphQL with `200`)."""
+        try:
+            request = json.loads(body)
+        except ValueError:
+            return self._json(400, {"message": "Problems parsing JSON"})
+        query = request.get("query") if isinstance(request, dict) else None
+        variables = request.get("variables") if isinstance(request, dict) else None
+        unsupported = not self.graphql or self.faults.get("pulls")  # a fault of the list is REST's: read it there
+        if unsupported or not isinstance(query, str) or not query.startswith("query CiOpenPulls("):
+            return self._json(200, {"errors": [{"type": "UNSUPPORTED", "message": "not answered by the double"}]})
+        assert isinstance(variables, dict)
+        repo = f"{variables['owner']}/{variables['name']}".lower()
+        refused = self._installation(headers, repo, "pull_requests")
+        if refused is not None:
+            kind = "FORBIDDEN" if refused[0] == 403 else "NOT_FOUND"
+            return self._json(200, {"data": {"repository": None}, "errors": [{"type": kind, "message": "refused"}]})
+        listed = [item for item in self.pulls.get(repo, []) if isinstance(item, dict)]
+        after = variables.get("after")
+        start = int(after) if isinstance(after, str) else 0
+        more = start + PAGE < len(listed)
+        nodes = [_node(item) for item in listed[start : start + PAGE]]
+        info = {"hasNextPage": more, "endCursor": str(start + PAGE) if more else None}
+        found = {"databaseId": self.repo_id, "pullRequests": {"pageInfo": info, "nodes": nodes}}
+        return self._json(200, {"data": {"repository": found}})
+
     def handle(  # noqa: PLR0911 - one return per route and answer
         self, method: str, path: str, headers: dict[str, str], query: str = "", body: bytes = b""
     ) -> Answer:
@@ -420,6 +484,8 @@ class CiGitHub:
             return answer
         if method == "POST" and (match := TOKEN.fullmatch(path)):
             return self._token(int(match.group(1)), lowered)
+        if method == "POST" and path == "/graphql":
+            return self._graphql(lowered, body)
         if method == "GET" and (match := CODELOAD.fullmatch(path)):
             if "authorization" in lowered:
                 return self._json(400, {"message": "codeload takes no credential"})

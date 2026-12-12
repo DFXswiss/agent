@@ -62,6 +62,7 @@ from agent_platform import (
     vault,
     vmswitch,
     vnc,
+    watchers,
     wgsettings,
     whiteboards,
     window,
@@ -127,4 +128,5 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     telegrambot.register,
     starts.register,
     repos.register,
+    watchers.register,
 )

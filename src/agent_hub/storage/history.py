@@ -475,6 +475,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("cursor", "the next task number of an org"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
+        "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
@@ -516,6 +517,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             " (20261212121117_repo_overview)",
         ),
         "repo_change": ("kept", "never deleted or changed: the writer may only insert (20261212121117_repo_overview)"),
+        "task_watcher": (
+            "kept",
+            "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
+            " opened and ended watch is audited (task.watch, task.unwatch; 20261211180947_work_watchers,"
+            " watchers/store.py)",
+        ),
+        "task_mention": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
+            " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
+        ),
         "telegram_bot_use": (
             "kept",
             "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"

@@ -268,6 +268,9 @@ RULES: tuple[TableRule, ...] = (
     TableRule("repo_snapshot", ORG_ROWS),
     TableRule("repo_item", ORG_ROWS),
     TableRule("repo_change", ORG_ROWS, append_only=True),
+    # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
+    TableRule("task_watcher", ORG_ROWS),
+    TableRule("task_mention", ORG_ROWS, append_only=True),
     TableRule("session", ORG_ROWS),
     TableRule("session_transition", SESSION_ROWS, append_only=True),
     # every release request of a main session and its answer, kept for good (ADR-631, KONZEPT E-66)
@@ -332,6 +335,8 @@ RULES: tuple[TableRule, ...] = (
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
     TableRule("usage_model_counter", SESSION_ROWS),
+    # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8), by token_usage_org
+    TableRule("token_usage", ORG_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),
