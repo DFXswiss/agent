@@ -11,9 +11,9 @@
   change of program, family or kind.
 - **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
   `feature_off` for another program than the first one, ADR-1027 section 8; else `400 request_invalid` at each named
-  field), no row is written and no answer names a combination: everything runs as before. A task without a row - created before
-  the migration or while the feature was off - is no pinned task: it runs on the first agent program with its owner's
-  access settings, as it always did (`of_task` None).
+  field), no row is written and no answer names a combination: everything runs as before. A task without a row -
+  created before the migration or while the feature was off - is no pinned task: it runs on the first agent program
+  with its owner's access settings, as it always did (`of_task` None).
 - **What a pin means** (`effective`): every session of a pinned task - its first start, a resume, a restart, a
   re-placement, the successor after a device failure, a recovery attempt, a subagent here or on another device, the
   next main session - runs exactly the pinned program on the pinned family with the pinned access kind

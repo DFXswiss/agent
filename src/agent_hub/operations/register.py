@@ -60,7 +60,8 @@ registration runs in one transaction:
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
    names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
-   (`_combination_refusal`): the child runs the task's program, family and access kind. An accepted `subagent.request` creates the child
+   (`_combination_refusal`): the child runs the task's program, family and access kind. An accepted
+   `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094

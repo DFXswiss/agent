@@ -23,6 +23,7 @@ from agent_hub.agents.combinations import ALLOWED, Combination
 from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.model_credentials import store as credential_store
 from agent_hub.models.access import SHARED, Order
 from agent_hub.scheduler import load, reschedule, settings
 from agent_hub.sessions import rows
@@ -339,7 +340,7 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
         return True
 
     # the owner's record of exactly the pinned kind (its storage and sealing: tests/platform/hub/agents/test_relay.py)
-    monkeypatch.setattr(relay.store, "has_usable", usable)
+    monkeypatch.setattr(credential_store, "has_usable", usable)
     _task, session = desk.started()
     assert _order(keys, session) == (None, None, None, RELAY_FAILED)
     assert set(asked) == {(keys.bill.scene.writer.id, "openai_api_key")}
@@ -352,11 +353,9 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
     found = keys.state(keys.device)
     [entry] = [item for item in found["sessions"] if item["session_id"] == session]
     assert entry["access"] == {"seq": 1, "kind": None, "wait": None, "cause": RELAY_FAILED}
-    assert relay.order_for(UUID(session), "openai") is None
-    assert relay.RelayOrder("https://relay.example", "grant", "openai").as_json() == {
-        "kind": "relay",
-        "relay": {"url": "https://relay.example", "grant": "grant", "family": "openai"},
-    }
+    assert "relay" not in entry  # no sealed grant of the relay either: none is deployed
+    assert ALLOWED[4] == Combination("codex-app-server", "openai", "api_key")
+    assert not relay.deployed(ALLOWED[4])
 
 
 def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(keys: Keys) -> None:

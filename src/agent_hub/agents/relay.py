@@ -1,4 +1,4 @@
-"""The hub side of the central model relay for the relayed provider families (ADR-1027; ADR-538 section 3).
+"""The hub side of the central model relay for the relayed provider families (ADR-1027; ADR-538 sections 3 and 3a).
 
 The keys and logins of the families `openai` and `google` never reach a runner device (KONZEPT E-62; the owner's
 decision 1 of 2026-12-12): they are sealed only to the central executor's key (`openai_api_key`,
@@ -6,28 +6,30 @@ decision 1 of 2026-12-12): they are sealed only to the central executor's key (`
 through the central model relay of ADR-538 section 3, which the central executor runs. The runner never opens, checks,
 stores or provisions such a credential.
 
-**The order of such a session** (ADR-818 section 5: the hub decides the access of every session) names the relay and
-nothing a runner could open: `{kind: "relay", relay: {url, grant, family}}` (`RelayOrder.as_json`) - the relay's
-address and a grant the central executor issues for this one session, which the relay checks; never a credential, a
-record ID, a subscription or a token file. No other access is ever ordered for a relayed family: no Claude record, no
-DFX access, no record of another family (`agent_hub.models.access`, `_relayed`).
+**The protocol is the relay's** (pull request #1030, `agent_hub.central.relay` there; this module builds none of it):
+a valid central executor that announced `CENTRAL_FEATURE` lists the live sessions of platform devices whose runner
+announced `RUNNER_FEATURE`, each with its access order and its family (`hub.session.bound_family`, which the pin sets
+to the pinned family), issues a session grant sealed to the guest's boot key, and the hub hands that opaque grant to
+the session's runner as `sessions[].relay` of the device state. The access order of such a session names the pinned
+access kind and nothing a runner could open; no Claude record, no DFX access, no record of another family or kind is
+ever ordered for it (`agent_hub.models.access._fixed`).
 
 **The owner's record** (`has_record`): the relay injects the owner's record of the pinned family and kind
-(`credential_kind`: `<family>_<kind>`, the injection rows of ADR-538 section 3a as #1030 reserves them). The hub asks the
-credential store whether the owner holds a usable one - live and sealed to a valid central executor
-(`agent_hub.model_credentials.store.has_usable`) - before it names the relay; without one the start fails with
-`combination_unavailable` and the detail `credential`. Only the record of exactly the pinned kind counts: never a Claude
-record, never the other kind of the family.
+(`credential_kind`: `<family>_<kind>`, the injection rows of ADR-538 section 3a as #1030 reserves them). The hub asks
+the credential store whether the owner holds a usable one - live and sealed to a valid central executor
+(`agent_hub.model_credentials.store.has_usable`) - before anything else; without one the start fails with
+`combination_unavailable` and the detail `credential`. Only the record of exactly the pinned kind counts: never a
+Claude record, never the other kind of the family.
 
-**While no relay is there** `order_for` answers None, and the start fails visibly with `combination_unavailable` and
-the detail `relay`; nothing falls back. develop has neither the relay nor a central executor that issues session
-grants: the change that deploys them makes `order_for` answer the order and widens the stored order
-(`hub.session_access.kind`) and the device state by the kind `relay` - until then no such order exists anywhere.
+**While the relay is not deployed** (`deployed`: False until #1030 is in the base branch and this module asks its
+`serves` for the organization's central executor and the device's `RUNNER_FEATURE`) the start fails visibly with
+`combination_unavailable` and the detail `relay`; nothing falls back. The kind `subscription` of both families stays
+`relay` until the owner decides the open points b and c of ADR-1027 section 12, also once the relay is deployed (the
+credential store's `relay_serves`).
 """
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
 
@@ -36,21 +38,10 @@ import psycopg
 from agent_hub.agents.combinations import Combination
 from agent_hub.model_credentials import store
 
-RELAY_KIND = "relay"
-"""The `kind` of an order for a relayed family (never one of the access kinds a runner provisions)."""
-
-
-@dataclass(frozen=True)
-class RelayOrder:
-    """The order of a session of a relayed family (module docstring)."""
-
-    url: str
-    grant: str
-    family: str
-
-    def as_json(self) -> dict[str, Any]:
-        """The order's access as the device state will carry it: the relay, never a credential."""
-        return {"kind": RELAY_KIND, "relay": {"url": self.url, "grant": self.grant, "family": self.family}}
+CENTRAL_FEATURE = "central.relay"
+"""The feature a central executor announces when it runs the relay (#1030, `agent_hub.central.relay.FEATURE`)."""
+RUNNER_FEATURE = "model.relay"
+"""The feature a runner announces when its guests reach the relay (#1030, `agent_hub.central.relay.RUNNER_FEATURE`)."""
 
 
 def credential_kind(combination: Combination) -> str:
@@ -65,8 +56,9 @@ def has_record(connection: psycopg.Connection[Any], owner: UUID, combination: Co
     return store.has_usable(connection, owner, credential_kind(combination), root_key)
 
 
-def order_for(session: UUID, family: str) -> RelayOrder | None:
-    """The relay order of a session of `family`: None while no relay is deployed and no central executor issues a
-    grant for it (module docstring) - always, for now."""
-    del session, family  # named by the deployed relay's grant; there is none yet
-    return None
+def deployed(combination: Combination) -> bool:
+    """The relay serves sessions of `combination` (module docstring): for none until #1030 is in the base branch. The
+    change that connects it answers `store.relay_serves(credential_kind(combination))` (never a subscription kind)
+    and #1030's `agent_hub.central.relay.serves` for the organization's central executor here."""
+    del combination  # asked of #1030's relay once it is in the base branch
+    return False

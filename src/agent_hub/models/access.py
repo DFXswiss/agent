@@ -89,9 +89,10 @@ themselves. Where such a walk finds nothing and nothing to wait for, the session
 pinned to a relayed family (`openai`, `google`) walks no step at all: its access is the central relay of ADR-538
 section 3 (`agent_hub.agents.relay`), never a record a runner could open. Its owner needs a usable record of the pinned
 kind, sealed to a central executor (`relay.has_record`), else the session gets no access with `combination_unavailable`
-and the detail `credential`; while no relay is there it gets none with the detail `relay`. While the feature `multi_agent` is off a task pinned to
-the first agent program decides as before, and one pinned to another program gets no access with the detail
-`feature_off`. The detail stands in the order's `cause` (`cause_of`) and in the decision log.
+and the detail `credential`; while no relay is there it gets none with the detail `relay`. While the feature
+`multi_agent` is off a task pinned to the first agent program decides as before, and one pinned to another program
+gets no access with the detail `feature_off`. The detail stands in the order's `cause` (`cause_of`) and in the
+decision log.
 
 Nothing free is left (`order_of`): with a release time among the skipped accesses the session **waits**
 (`wait_until` = the earliest release, `dfx_choice` = a DFX access is barred only by the crossing rule, never while the
@@ -910,9 +911,7 @@ def facts_of(
         logs=bool(row[17]),
         pinned=pinned,
         unavailable=held.unavailable,
-        relay_record=pinned is not None
-        and pinned.relayed
-        and relay.has_record(connection, row[1], pinned, root_key),
+        relay_record=pinned is not None and pinned.relayed and relay.has_record(connection, row[1], pinned, root_key),
     )
 
 
@@ -1346,7 +1345,7 @@ def _fixed(facts: Facts) -> Order | None:
     """The order of a session whose pinned combination decides it without a walk (module docstring, ADR-1027): no
     access with `combination_unavailable` - `feature_off` while the feature is off for a task pinned to another
     program, for a relayed family `credential` while its owner holds no usable record of the pinned kind
-    (`Facts.relay_record`) and else `relay` while no relay is there (`relay.order_for`: its order is the only access
+    (`Facts.relay_record`) and else `relay` while no relay serves it (`relay.deployed`: the relay is the only access
     such a session ever gets, never a record a runner could open). None for every other session: the walk decides."""
     if facts.unavailable is not None:
         return Order(reason=combinations.UNAVAILABLE, detail=facts.unavailable)
@@ -1355,7 +1354,7 @@ def _fixed(facts: Facts) -> Order | None:
     if not facts.relay_record:
         return Order(reason=combinations.UNAVAILABLE, detail=combinations.CREDENTIAL)
     # no relay is deployed yet (`agent_hub.agents.relay`): the session fails visibly, nothing else is tried
-    assert relay.order_for(facts.session, facts.pinned.family) is None
+    assert not relay.deployed(facts.pinned)
     return Order(reason=combinations.UNAVAILABLE, detail=combinations.RELAY)
 
 

@@ -1362,7 +1362,13 @@
           "description": "the rights profile the session works with (ADR-094 section 1): its own, its ancestors' and its task's snapshot intersected, named after the innermost; null without any (every right). Absent from older hubs."
         },
         "combination_detail": {
-          "$ref": "../common.json#/$defs/access_cause/properties/detail",
+          "type": "string",
+          "enum": [
+            "device_runtime",
+            "credential",
+            "relay",
+            "feature_off"
+          ],
           "description": "ADR-1027 section 6: present only while the session's state_reason is combination_unavailable - the part of the task's combination that is missing: the detail of the hub's access order (relay, credential, feature_off), else device_runtime (the session waits unplaced for a device that announces the program's runtime)"
         }
       },

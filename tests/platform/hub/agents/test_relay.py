@@ -14,18 +14,27 @@ from uuid import UUID
 import pytest
 
 from agent_hub.agents import combinations, relay
+from agent_hub.agents.combinations import Combination
 from agent_hub.crypto.ids import uuid7
-from agent_hub.model_credentials import sealed
+from agent_hub.model_credentials.store import KINDS
+from tests.platform.hub.central.test_central import root_public
 from tests.platform.hub.credentials.conftest import desk
 from tests.platform.hub.credentials.support import Desk
-from tests.platform.hub.model_credentials.test_store import executor, put, record, root_public
+from tests.platform.hub.model_credentials.test_store import executor, put, record
 
 __all__ = ["desk"]
 
-OPENAI_KEY = combinations.find("codex-app-server", "openai", "api_key")
-OPENAI_LOGIN = combinations.find("codex-app-server", "openai", "subscription")
-GOOGLE_KEY = combinations.find("antigravity-cli", "google", "api_key")
-GOOGLE_LOGIN = combinations.find("antigravity-cli", "google", "subscription")
+
+def _row(program: str, family: str, kind: str) -> Combination:
+    found = combinations.find(program, family, kind)
+    assert found is not None
+    return found
+
+
+OPENAI_KEY = _row("codex-app-server", "openai", "api_key")
+OPENAI_LOGIN = _row("codex-app-server", "openai", "subscription")
+GOOGLE_KEY = _row("antigravity-cli", "google", "api_key")
+GOOGLE_LOGIN = _row("antigravity-cli", "google", "subscription")
 
 
 def _has(desk: Desk, owner: str, combination: Any) -> bool:
@@ -34,21 +43,25 @@ def _has(desk: Desk, owner: str, combination: Any) -> bool:
 
 
 def test_the_credential_kind_of_each_relayed_combination() -> None:
-    assert [relay.credential_kind(item) for item in (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)] == [
-        sealed.OPENAI_API_KEY,
-        sealed.OPENAI_SUBSCRIPTION,
-        sealed.GOOGLE_API_KEY,
-        sealed.GOOGLE_SUBSCRIPTION,
-    ]
+    found = [relay.credential_kind(item) for item in (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)]
+    assert found == ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"]
+    assert set(found) == set(KINDS)  # exactly the kinds of the central executor's records
     with pytest.raises(AssertionError):
         relay.credential_kind(combinations.ALLOWED[0])  # the first program's families have no relayed record
+
+
+def test_no_relay_serves_a_session_yet_and_never_a_subscription_kind() -> None:
+    """Until #1030 is in the base branch no combination is served; a subscription kind is not served even then (the
+    credential store's `relay_serves`, ADR-1027 section 12 points b and c)."""
+    assert [relay.deployed(item) for item in (OPENAI_KEY, OPENAI_LOGIN, GOOGLE_KEY, GOOGLE_LOGIN)] == [False] * 4
+    assert (relay.CENTRAL_FEATURE, relay.RUNNER_FEATURE) == ("central.relay", "model.relay")  # the names of #1030
 
 
 def test_only_a_usable_record_of_exactly_the_pinned_kind_counts(desk: Desk) -> None:
     owner, other = desk.scene.writer, desk.scene.reader
     assert not _has(desk, owner.id, OPENAI_KEY)
     central = executor(desk)
-    assert put(owner, record(desk, owner, [central], kind=sealed.OPENAI_API_KEY), 0).json() == {"version": 1}
+    assert put(owner, record(desk, owner, [central], kind="openai_api_key"), 0).json() == {"version": 1}
     assert _has(desk, owner.id, OPENAI_KEY)
     # the family's other kind, the other relayed family and another owner: no record
     assert not _has(desk, owner.id, OPENAI_LOGIN)
