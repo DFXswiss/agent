@@ -390,6 +390,36 @@ describe('situation view', () => {
     ]);
   });
 
+  it('keeps "New task" open with the typed prompt when the first task of the organization appears', async () => {
+    const t = await world();
+    const none = { ...SUMMARY, done_since: 0, open_total: 0 };
+    let counters = none;
+    serve(t, () => counters);
+    const router = mount(t);
+    // it stands open because the organization has no task yet
+    await waitFor(() => expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true'));
+    const prompt = screen.getByTestId('composer.prompt');
+    fireEvent.change(prompt, { target: { value: 'Half a sentence' } });
+    // the first task appears while the person types (a live frame updates the counters)
+    counters = SUMMARY;
+    act(() => putSummary(t.store, t.org, SUMMARY));
+    // the organization has tasks now: the suggestions are behind their toggle …
+    expect(await screen.findByTestId('home.suggestions')).toBeInTheDocument();
+    // … and the composer is still the same one, with the typed text
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    expect(screen.getByTestId('composer.prompt')).toBe(prompt);
+    expect(prompt).toHaveValue('Half a sentence');
+    expect(router.state.location.search).toBe('');
+    // until the person closes it; the address then names it closed, and opening it again is its state of before
+    fireEvent.click(screen.getByTestId('home.new.toggle'));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('attention.compose')).toBeNull();
+    expect(router.state.location.search).toBe('?new=0');
+    fireEvent.click(screen.getByTestId('home.new.toggle'));
+    expect(screen.getByTestId('home.new')).toHaveAttribute('data-open', 'true');
+    expect(router.state.location.search).toBe('');
+  });
+
   it('puts a subscription that needs its owner first into "Needs a decision" and counts it in its tile', async () => {
     const SUB = '0190f000-0000-7000-8000-0000000006a1';
     const at = '2026-11-21T00:00:00.000Z';

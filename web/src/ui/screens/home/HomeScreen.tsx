@@ -1,6 +1,7 @@
 // Home of an organization (06-web.md sections 4.0 and 4.1, route `/o/:org`, right `org:member`), a calm landing page
 // (rule E-70, ADR-796): the summary of all tasks with the link to the user's AI subscriptions in its head, "New task"
-// (the composer behind one control, reachable without scrolling; open while the organization has no task yet), then
+// (the composer behind one control, reachable without scrolling; open while the organization has no task yet, and it
+// stays open when the first task appears, until the person closes it), then
 // the first ten entries of the shown situation with "Show all {n}" to its sub-page (`/o/:org/situation?show=…`,
 // `HomeSituationScreen`).
 //
@@ -76,6 +77,11 @@ export function HomeScreen() {
     useMemo(() => selectNoTask(org), [org]),
     app.store,
   );
+  // "New task" stands open while the organization has no task yet. Once it stood open for that reason it stays open
+  // when the first task appears (a person may be typing the prompt: closing it would drop the composer and the typed
+  // text), until the person closes it
+  const [stoodOpen, setStoodOpen] = useState(false);
+  if (empty && !stoodOpen) setStoodOpen(true);
   const now = useNow(true, 30_000);
   // loaded for "Needs a decision" (the subscriptions that need their owner): the own records and, from the hub's
   // summary, the token files of an operator (`withFiles`)
@@ -222,8 +228,9 @@ export function HomeScreen() {
       />
       {/* "New task" right below the summary, reachable without scrolling (ADR-796 C2: the composer with its model,
           device and attachment controls is a third of a screen): one control that opens it; it stands open while the
-          organization has no task yet, and `?new=1` names it in the address */}
-      <Disclosure summary={t('attention.new')} defaultOpen={empty} urlKey="new" testId="home.new">
+          organization has no task yet and from then on until the person closes it (`stoodOpen`), and `?new=1` names it
+          in the address */}
+      <Disclosure summary={t('attention.new')} defaultOpen={stoodOpen} urlKey="new" testId="home.new">
         {compose}
       </Disclosure>
       {by === 'person' ? (
