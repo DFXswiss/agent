@@ -180,8 +180,14 @@ combination that exists already fails its next start the same way, and no device
 
 ### 9. The runtimes in the guest
 
-- Codex runs as its app server (`codex app-server`), `agy` in its headless mode (`agy -p`), each pinned per golden
-  image with its automatic update switched off, inside the session sandbox of
+- Codex runs as its app server (`codex app-server`). `agy` runs as its Agent Client Protocol server (`agy acp`:
+  JSON-RPC of ACP version 1 over stdin and stdout, added in CLI 1.5.0), not in the headless mode `agy -p`: the
+  guest's driver starts one `agy acp` process per session and keeps one ACP session open for its whole life, so every
+  prompt of the session is a turn of the same conversation, and an interrupt is the protocol's own cancel of the
+  running turn (`session/cancel`), not the end of a process. The process runs in the session's workspace as working
+  directory, with `--disable-telemetry`, and signs in with the method `gemini-api-key` (the environment's
+  `GEMINI_API_KEY`, here the session's gateway token, never a provider key). Both programs are pinned per golden
+  image with their automatic update switched off, inside the session sandbox of
   [ADR-008](008-session-isolation-in-shared-vm.md) under the acceptance [ADR-021](021-single-agent-software-v1.md)
   requires of every agent program (amended there): both layers of ADR-008 (the program's own tool restriction and
   hooks or an equivalent the guest enforces, and the OS sandbox: own UID, systemd hardening, Landlock with exec of the
@@ -211,12 +217,12 @@ the owner's and are not decided here; each is applied in its most restrictive re
 
 | | Question | Applied until decided |
 |---|---|---|
-| a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` in headless mode, also as a tool or subagent of another harness, but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
+| a | May a Google AI Pro/Ultra login (`google` / `subscription`) serve sessions of the platform at all? Google's FAQ permits the unmodified `agy` through its supported interfaces - the Agent Client Protocol (`agy acp`, the mode of section 9), headless mode, as a tool or subagent of another harness - but forbids repurposing the harness as a raw model proxy and sharing or pooling individual entitlements across users. | A login serves only its owner's own tasks; no pooling, no organization subscription of this family. |
 | b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. The row `google` of ADR-538 §3a (#1030) injects a Google access token on the `gemini` wire to `MODEL_UPSTREAM_GOOGLE_SUBSCRIPTION`; whether a Google AI Pro/Ultra login is served there is not documented by Google. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
 | c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex, as the row `openai` of ADR-538 §3a (#1030) foresees with `MODEL_UPSTREAM_OPENAI_SUBSCRIPTION`. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
 | d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
 | e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
-
+| f | Does `agy acp` of the pinned binary honour the effort setting (the `-low` … `-xhigh` model IDs or `--effort`), the switch-off of its automatic update and the telemetry setting (`--disable-telemetry`), and does it support `session/set_model` for a change of model inside the pinned family? Google's ACP page lists the flags, but not how they act in an ACP session. | To be checked against the pinned binary before a device announces `agent.antigravity-cli` (part of the sandbox acceptance of ADR-021); where one is not honoured, the driver ends the ACP session and starts a new one with the new model, and the golden blocks the update and telemetry endpoints by its egress rule (only port 7700). |
 ## Sources
 
 Read 2026-12-12; official pages of the providers only.
@@ -239,13 +245,23 @@ Read 2026-12-12; official pages of the providers only.
   Gemini API key (`{"modelProvider": "gemini"}` in `~/.gemini/antigravity-cli/settings.json` plus `GEMINI_API_KEY` in
   the environment; the variable alone has no effect; requests then go directly to the Gemini API without an account
   session) or ADC.
+- [Agent Client Protocol (ACP)](https://antigravity.google/docs/cli/acp/) and [CLI
+  commands](https://antigravity.google/docs/cli/reference/): `agy acp` starts the ACP stdio server (ACP protocol
+  version 1, JSON-RPC over stdin and stdout, launched by the client as a subprocess with the project directory as
+  working directory); authentication methods `oauth-personal`, `oauth-business`, `gemini-api-key` (reads
+  `GEMINI_API_KEY`), `agent-platform`, `terminal-login`, else `Authentication required` (code -32000); flags
+  `--add-dir`, `--agent`, `--sandbox`, `--dangerously-skip-permissions`, `--process-per-session`, `--ide-mcp-port`,
+  `--login`, `--log-file`, `--disable-telemetry`. The [Changelog](https://antigravity.google/docs/changelog/) names
+  CLI 1.5.0 as the release that introduced `agy acp`.
 - [Headless mode](https://antigravity.google/docs/cli/headless/): `agy -p` runs once and exits, `--output-format`
   `text`/`json`/`stream-json`; it uses cached credentials and exits with an error instead of a prompt when not signed
-  in.
+  in. Not used by this decision (section 9): one process per prompt keeps no open session and has no interrupt of a
+  running turn.
 - [Settings](https://antigravity.google/docs/settings/): `GOOGLE_GEMINI_BASE_URL` sends model requests to another
   Gemini-compatible endpoint, in the CLI only.
-- [FAQ](https://antigravity.google/docs/faq/): running the unmodified harness headless, also as a tool or subagent of
-  another harness, is permitted; repurposing it as a raw model proxy for an external agent loop and sharing, pooling or
+- [FAQ](https://antigravity.google/docs/faq/): running the unmodified harness through its supported interfaces is
+  permitted, including wrapping it with a third-party user interface via the Agent Client Protocol, headless use and
+  use as a tool or subagent of another harness; repurposing it as a raw model proxy for an external agent loop and sharing, pooling or
   reselling individual entitlements across users are not (open point a).
 - Gemini CLI: Google's announcement [Transitioning Gemini CLI to Antigravity
   CLI](https://github.com/google-gemini/gemini-cli/discussions/27274) and the notice of 18.06.2026 [Gemini CLI has
