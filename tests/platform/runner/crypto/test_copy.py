@@ -41,6 +41,7 @@ RUNNER_ONLY_TESTS = {
         "test_prnotice.py",
         "test_runner_vectors.py",
         "test_agent_vectors.py",
+        "test_vault_vectors.py",
         "data/storage.json",
         "data/prnotice.json",
     )
