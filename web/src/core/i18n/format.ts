@@ -27,6 +27,14 @@ export function formatCompact(value: number, locale: Locale): string {
   ).format(value);
 }
 
+/** A short form of a count with at most one decimal ("12.3K", "4.1M", German "2.500"), grouped like the chart axis. */
+export function formatCompactCount(value: number, locale: string): string {
+  return numberFormat(
+    `${locale} compact count`,
+    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1, useGrouping: 'always' }),
+  ).format(value);
+}
+
 /** US dollars; four decimals below one dollar, otherwise two. */
 export function formatMoney(usd: number, locale: Locale): string {
   const digits = Math.abs(usd) < 1 ? 4 : 2;
