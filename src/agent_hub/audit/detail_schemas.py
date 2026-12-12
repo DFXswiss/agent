@@ -261,6 +261,14 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["day", "chf_per_usd_e8", "source", "kind"],
     },
+    "central_secret.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "kept": [{"type": "integer", "minimum": 0, "maximum": 100}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 100}],
+        },
+        "required": ["stored", "kept", "refused"],
+    },
     "ci.handover": {
         "properties": {
             "target_id": [
@@ -2289,6 +2297,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
+    "read.device.central_secrets": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},
     "read.device.credential": {"properties": {}, "required": []},
@@ -2380,6 +2389,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.org.workflows": {"properties": {}, "required": []},
     "read.personal_rules": {"properties": {}, "required": []},
     "read.platform.central": {"properties": {}, "required": []},
+    "read.platform.central_secrets": {"properties": {}, "required": []},
     "read.platform.enrollments": {"properties": {}, "required": []},
     "read.platform.fleet": {"properties": {}, "required": []},
     "read.platform.github_hooks": {"properties": {}, "required": []},
@@ -2639,6 +2649,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.workgroup.pr_links": {"properties": {}, "required": []},
     "read.workgroup.tasks": {"properties": {}, "required": []},
     "read.wraps": {"properties": {}, "required": []},
+    "relay_grant.put": {
+        "properties": {
+            "stored": [{"type": "integer", "minimum": 0, "maximum": 500}],
+            "refused": [{"type": "integer", "minimum": 0, "maximum": 500}],
+        },
+        "required": ["stored", "refused"],
+    },
     "renewal_handover.confirm": {
         "properties": {
             "subscription": [

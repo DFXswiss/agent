@@ -324,6 +324,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "entity",
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
         ),
+        "central_secret": (
+            "entity",
+            "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
+        ),
+        "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
+        "relay_grant": (
+            "record",
+            "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
+        ),
         "renewal_handover": (
             "record",
             "one per pending renewal a runner device handed over and central executor it is sealed to, kept with its"
