@@ -98,10 +98,11 @@ def _condition(body: str) -> bool:
 
 
 def _block(body: str) -> dict[str, Any] | None:
-    """The review block as the guard's `parse_review_block` reads it, else None."""
+    """The review block as the guard's `parse_review_block` reads it, else None - also for a block nested too deep to
+    parse, so such a comment does not count and never stops the reading of the others."""
     try:
         return parse_review_block(body)
-    except ReviewError:
+    except (ReviewError, RecursionError):
         return None
 
 

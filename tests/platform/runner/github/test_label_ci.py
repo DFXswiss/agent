@@ -157,6 +157,27 @@ def test_only_a_clean_review_1_of_a_trusted_poster_names_a_head() -> None:
     assert label_ci.review1_head({"body": None}) is None
 
 
+def deep_review(depth: int = 20_000) -> dict[str, Any]:
+    """A Review 1 comment whose machine block nests lists deeper than `json.loads` parses."""
+    found = review(kind="Bot", login="dfx-agent[bot]")
+    block = '{"head":"' + HEAD + '","defects":0,"x":' + "[" * depth + "]" * depth + "}"
+    start, end = found["body"].index("```json\n") + 8, found["body"].index("\n```\n<!-- /A38")
+    return {**found, "body": found["body"][:start] + block + found["body"][end:]}
+
+
+def test_a_review_block_nested_too_deep_does_not_count_and_the_others_are_read() -> None:
+    """Review 2 of #983 at 7438216: such a comment is no Review 1 - it neither raises nor hides a later clean one."""
+    assert len(deep_review()["body"]) < 65536  # GitHub's comment limit
+    assert label_ci.review1_head(deep_review()) is None
+
+    class Client:
+        async def items(self, path: str, max_pages: int) -> list[dict[str, Any]]:
+            return [deep_review(), review(kind="Bot", login="dfx-agent[bot]")]
+
+    found = asyncio.run(label_ci._review1(Client(), REPO, 5, HEAD))  # type: ignore[arg-type]
+    assert found is True
+
+
 # --- the name and what a request is ----------------------------------------------------------------------------
 
 
@@ -265,6 +286,20 @@ def test_other_shapes_of_labels_and_a_query_string_count() -> None:
     assert not label_names.adds_ci("POST", path, None, "labels=bug")
     assert not label_names.adds_ci("POST", f"/repos/{REPO}/pulls/5", None, "labels=ci")
     assert label_ci.web_facts({"url": f"https://api.github.com{path}?labels=ci", "method": "POST"}).requested
+    # a label by its ID in the query string counts as in the body (Review 2 of #983 at 7438216)
+    issue = f"/repos/{REPO}/issues/5"
+    for query in (
+        "labels[][id]=5",
+        "labels[][node_id]=LA_x",
+        "labels[0][id]=5",
+        "Labels%5B%5D%5Bid%5D=5",
+        "label_id=5",
+    ):
+        assert label_names.adds_ci_text("PATCH", issue, "", query), query
+        assert label_names.adds_ci_text("PATCH", issue, '{"title":"x"}', query), query
+    for query in ("labels[]=bug", "labels[0]=bug", "label=bug", "Labels=bug,x", "state=open"):
+        assert not label_names.adds_ci_text("PATCH", issue, '{"title":"x"}', query), query
+    assert label_ci.web_facts({"url": f"https://api.github.com{issue}?labels[][id]=5", "method": "PATCH"}).requested
 
 
 @pytest.mark.parametrize("depth", [600, 1200, 5000, 100_000])  # 100000: deeper than `json.loads` parses

@@ -22,7 +22,8 @@ module only tells what a request is, so the runner can name it to the hub (`labe
     `labels` or `label` key: a list, a single string, any other shape counts; a body that is itself a list or a string
     is one) or names `ci` as `name` or `new_name` (a rename puts `ci` on every issue that carries the label; creating
     a label `ci` counts as well, fail closed) - the Issue Import API takes `{"issue": {"labels": [...]}}` -, or whose
-    query string (split on `&` and `;`) has a value `ci` (`query_ci`).
+    query string (split on `&` and `;`) has a value `ci` or sends a label by another field than its name, such as
+    `labels[][id]` (`query_ci`).
   A body nested deeper than `MAX_DEPTH` counts on such a path (fail closed). Removing a label (`DELETE`) is none.
 - `adds_ci_text(method, path, text)`: the same for a body given as text (`web.request`): JSON is judged as JSON; a
   body that is no JSON, or names a key of an object twice (which one a server keeps is unknown), counts as naming `ci`
@@ -110,13 +111,22 @@ def params(query: str) -> list[tuple[str, str]]:
     return [pair for part in _SEPARATORS.split(query) for pair in parse_qsl(part, keep_blank_values=True)]
 
 
+_LABEL_KEY = re.compile(r"label", re.IGNORECASE)
+_NAME_LIST = re.compile(r"labels?(\[\d*\])?", re.IGNORECASE)
+"""A query key that sends label names (`labels`, `labels[]`, `labels[0]`, `label`); any other key that names `label` -
+`labels[][id]`, `labels[0][node_id]` - sends labels by another field, which counts as `ci` (`_item_ci`)."""
+
+
 def query_ci(query: str) -> bool:
-    """A query string that may name `ci`: a parameter value (in any decoding, also one of a comma list) that is `ci`."""
+    """A query string that may name `ci`: a parameter value (in any decoding, also one of a comma list) that is `ci`,
+    or a key that names `label` but is no plain list of names (a label by its ID, fail closed)."""
     found, escaped = readings(query)
     if escaped:
         return True
-    values = (value for reading in found for _key, value in params(reading))
-    return any(is_ci(part) for value in values for part in value.split(","))
+    pairs = [pair for reading in found for pair in params(reading)]
+    if any(_LABEL_KEY.search(key) and not _NAME_LIST.fullmatch(key.strip()) for key, _value in pairs):
+        return True
+    return any(is_ci(part) for _key, value in pairs for part in value.split(","))
 
 
 def readings(path: str) -> tuple[list[str], bool]:
