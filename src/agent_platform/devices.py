@@ -124,29 +124,10 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def retirement(row: dict[str, Any]) -> dict[str, str] | None:
-    """The hub's retirement mark of a row (ADR-1006 C6, `common.json#/$defs/device_retirement`): `{at, by, reason}`,
-    or None for a device that is not retired (`retired: null`, or no field: a hub from before the retirement). A mark of
-    another form does not verify (`response_invalid`)."""
-    mark = row.get("retired")
-    if mark is None:
-        return None
-    if not (
-        isinstance(mark, dict)
-        and set(mark) == {"at", "by", "reason"}
-        and all(isinstance(mark[key], str) for key in ("at", "by", "reason"))
-    ):
-        raise unverified("response_invalid")
-    return {"at": mark["at"], "by": mark["by"], "reason": mark["reason"]}
-
-
 def _hub_rows(account: Account, org: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str]]]:
     """The hub's rows by device and the retirement marks of the retired devices among them."""
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/devices")
-    rows = answer.get("devices")
-    if not isinstance(rows, list) or not all(isinstance(row, dict) and "device_id" in row for row in rows):
-        raise unverified("response_invalid")
-    marks = {str(row["device_id"]): retirement(row) for row in rows}
+    rows = deviceretire.org_rows(account, org)
+    marks = {str(row["device_id"]): deviceretire.retirement(row) for row in rows}
     retired = {device: mark for device, mark in marks.items() if mark is not None}
     return {str(row["device_id"]): _hub_row(row) for row in rows}, retired
 

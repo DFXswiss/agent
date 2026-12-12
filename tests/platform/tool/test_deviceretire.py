@@ -377,6 +377,66 @@ def test_list_does_not_take_a_malformed_mark(tool: Tool, hub: HubFake, account: 
     assert [row["device_id"] for row in tool.run("device", "list", "--org", org)[1]["orgs"][0]["devices"]] == [device]
 
 
+def test_org_show_leaves_retired_devices_out(tool: Tool, hub: HubFake, account: User) -> None:
+    """`org show` counts no retired device: neither among a workgroup's devices nor among the devices of the whole
+    organization, although the verified log still names them (C6)."""
+    org = team(tool)
+    wg = hub.orgs[org].log.state.default_wg
+    kept, retired = org_device(hub, org, account, [wg]), org_device(hub, org, account, [wg])
+    whole = org_device(hub, org, account, [])
+    assert tool.run("device", "assign", "--org", org, "--device", whole)[1]["ok"] is True
+
+    def shown() -> tuple[list[str], list[str]]:
+        document = tool.run("org", "show", "--org", org)[1]
+        (default,) = [item for item in document["workgroups"] if item["wg_id"] == wg]
+        return default["devices"], document["org_devices"]
+
+    assert shown() == (sorted([kept, retired, whole]), [whole])  # the org's device reaches every workgroup
+    retired_rows(hub, org, {retired: mark(account.id), whole: mark(account.id)})
+    assert shown() == ([kept], [])
+    retired_rows(hub, org, {})
+    assert shown() == (sorted([kept, retired, whole]), [whole])
+    hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = answering(200, {"devices": [{"device_id": kept, "retired": 1}]})
+    assert tool.run("org", "show", "--org", org)[1]["reason"] == "response_invalid"
+
+
+def test_a_retired_device_counts_as_none_for_the_first_task(tool: Tool, hub: HubFake, account: User) -> None:
+    """Rule E-05 (`tasks.ensure_device`): a workgroup whose only assigned device is retired gets a device assigned
+    before an admin's task, as one without any; one that still has a device that is not retired gets none."""
+    org = private_org(hub, account)
+    wg = hub.orgs[org].log.state.default_wg
+    first, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": first, "platform_seq": seq}]
+    assert tool.run("task", "create", "--wg", wg, "--text", "One")[1]["assigned_device"] == first
+    # a usable device is assigned: a further candidate is not taken
+    spare, spare_seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": spare, "platform_seq": spare_seq}]
+    assert tool.run("task", "create", "--wg", wg, "--text", "Two")[1]["assigned_device"] is None
+    assert not hub.orgs[org].log.state.assigned(spare, wg)
+    retired_rows(hub, org, {first: mark(account.id)})
+    created = tool.run("task", "create", "--wg", wg, "--text", "Three")[1]
+    assert created.get("assigned_device") == spare, created
+    assert hub.orgs[org].log.state.assigned(spare, wg)
+    # the retired one is still assigned in the log, the new one is not retired: a further candidate is not taken
+    third, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": third, "platform_seq": seq}]
+    assert tool.run("task", "create", "--wg", wg, "--text", "Four")[1]["assigned_device"] is None
+    assert not hub.orgs[org].log.state.assigned(third, wg)
+
+
+def test_a_member_who_is_no_admin_assigns_nothing(tool: Tool, hub: HubFake, account: User, tmp_path: Path) -> None:
+    """Only an admin's task assigns a device (E-05); a writer's task in a workgroup without a device waits."""
+    org = team(tool)
+    grant_platform_access(hub, org)
+    wg = hub.orgs[org].log.state.default_wg
+    device, seq = hub.certify_device()
+    hub.candidates[wg] = [{"device_id": device, "platform_seq": seq}]
+    bob_tool, _ = join(hub, tool, org, tmp_path, "Bob", "--wg", f"{wg}:write")
+    created = bob_tool.run("task", "create", "--wg", wg, "--text", "Wait")[1]
+    assert (created["ok"], created["assigned_device"]) == (True, None), created
+    assert not hub.orgs[org].log.state.assigned(device, wg)
+
+
 def test_list_of_the_contracts_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
     """The rows of `contracts/fixtures/api/org-devices.response` with a retirement, as the hub serves them, under the
     IDs of devices of this org's log: the valid one leaves its retired org device out and names it for the admin, the

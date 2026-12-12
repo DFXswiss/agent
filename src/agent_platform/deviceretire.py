@@ -25,6 +25,7 @@ from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
 from agent_platform.devicepause import reason_ok
 from agent_platform.errors import PlatformError
+from agent_platform.hub import segment
 from agent_runner.crypto.ids import is_uuid7
 
 FEATURE = "device_retirement"
@@ -51,6 +52,37 @@ def remove_command(org: str, device: str) -> str:
 def decertify_command(origin: str, device: str) -> str:
     """What the platform root runs to decertify a retired platform device (runbooks/device-certification.md)."""
     return f"agent-hub platform decertify --key-file <key> --hub {origin} --device {device}"
+
+
+def retirement(row: dict[str, Any]) -> dict[str, str] | None:
+    """The hub's retirement mark of a row of `GET /v1/orgs/{org}/devices` (ADR-1006 C6,
+    `common.json#/$defs/device_retirement`): `{at, by, reason}`, or None for a device that is not retired
+    (`retired: null`, or no field: a hub from before the retirement). A mark of another form does not verify
+    (`response_invalid`)."""
+    mark = row.get("retired")
+    if mark is None:
+        return None
+    if not (
+        isinstance(mark, dict)
+        and set(mark) == {"at", "by", "reason"}
+        and all(isinstance(mark[key], str) for key in ("at", "by", "reason"))
+    ):
+        raise unverified("response_invalid")
+    return {"at": mark["at"], "by": mark["by"], "reason": mark["reason"]}
+
+
+def org_rows(account: Account, org: str) -> list[dict[str, Any]]:
+    """The rows of the hub's org device list (`GET /v1/orgs/{org}/devices`), each an object with a `device_id`."""
+    rows = account.call("GET", f"/v1/orgs/{segment(org)}/devices").get("devices")
+    if not isinstance(rows, list) or not all(isinstance(row, dict) and "device_id" in row for row in rows):
+        raise unverified("response_invalid")
+    return rows
+
+
+def retired_devices(account: Account, org: str) -> frozenset[str]:
+    """The devices of the org whose hub row carries a retirement mark: in no list, count or choice of a client (C6),
+    although the verified log still names them until an admin removes them."""
+    return frozenset(str(row["device_id"]) for row in org_rows(account, org) if retirement(row) is not None)
 
 
 def _retirement(value: object) -> bool:

@@ -94,6 +94,7 @@ from urllib.parse import urlencode
 from agent_platform import attachments, customfields, tickets
 from agent_platform.account import Account, KeyRing
 from agent_platform.agentnames import agent_fields, read_names, task_names
+from agent_platform.deviceretire import retired_devices
 from agent_platform.diagnose import WAITING, task_next
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, seal
@@ -211,9 +212,13 @@ def _placement(device: str | None, vm: str | None, auto: bool = False) -> dict[s
 def ensure_device(account: Account, org: str, wg: str) -> str | None:
     """Rule E-05 (ADR-079 section 4): an admin's task in a workgroup without an assigned device first assigns the first
     certified platform candidate, as the web client does before sending (`ensureDevice`); the device, or None when one
-    is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked)."""
+    is assigned already, the user is no admin or none can be assigned (the task then waits and the admins are asked).
+    A device the hub marks retired (ADR-1006) counts as none: it never takes a session again."""
     state = account.org_log(org).state
-    if any(state.assigned(principal, wg) for principal in state.principals) or not state.is_admin(account.user_id):
+    if not state.is_admin(account.user_id):
+        return None
+    assigned = {principal for principal in state.principals if state.assigned(principal, wg)}
+    if assigned and assigned - retired_devices(account, org):
         return None
     try:
         return str(device_assign(account, wg)["device_id"])
