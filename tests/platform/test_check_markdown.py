@@ -95,6 +95,12 @@ def test_a_good_file_has_no_findings() -> None:
         ("> Quote one. Quote two.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 14"),
         ("A first line\nthat ends. Then\n", "a.md:2: one-sentence-per-line: a new sentence starts at column 12"),
         ("in 2026. Then\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 10"),
+        # a number of one or two digits ends a sentence unless a German month follows
+        ("ADR-027 section 3. Additive only.\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 20"),
+        ("before Review 1. A commit\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 18"),
+        ("exit\n0. Installation defaults\n", "a.md:2: one-sentence-per-line: a new sentence starts at column 4"),
+        ("Step **2. Next** one\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 11"),
+        ("Im Jahr 2026. Dezember folgt\n", "a.md:1: one-sentence-per-line: a new sentence starts at column 15"),
         (
             "| A | B |\n|---|---|\n| " + "c" * 121 + " | d |\n",
             "a.md:3: table-prose: cell 1 has 121 characters (at most 120)",
@@ -114,6 +120,13 @@ def test_each_rule_fails(text: str, finding: str) -> None:
         "z. B. So\n",
         "A. Smith\n",
         "am 12. Dezember\n",
+        "Stand 21. November 2026\n",
+        "vom 3. März\n",
+        "am 1. Dez. 2026\n",
+        "der 12. MAI\n",
+        "am 1. *Dezember*\n",
+        "**2. Orchestrator-Architektur**\n",
+        "> _3. Title_\n",
         "Nr. 5\n",
         "Done.\n",
         "Done.  \n",
@@ -142,6 +155,9 @@ def test_boundaries_of_a_text() -> None:
     assert TOOL.boundaries("One. Two! Three? (Four.) Five") == [(4, 5), (9, 10), (16, 17), (24, 25)]
     assert TOOL.boundaries("End. ") == []
     assert TOOL.boundaries("End. (") == []
+    # a German date is no boundary, a number before another word is one, also behind opening quotes or brackets
+    assert TOOL.boundaries("Am 1. Dezember. Section 2. (The") == [(15, 16), (26, 27)]
+    assert TOOL.boundaries("Step 3. `x`") == [(7, 8)]
 
 
 def test_code_spans() -> None:

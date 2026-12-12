@@ -17,8 +17,9 @@ The rules (ADR-1040 section 2 states them; the functions below are their exact d
   optionally followed by closing quotes, brackets or emphasis, then a space, then the start of a new sentence - an
   upper-case letter or a backtick, optionally behind opening quotes, brackets or emphasis. A `.` does not end a
   sentence after an abbreviation of `ABBREVIATIONS`, after a single letter (`z. B.`, initials) or after a number of one
-  or two digits (German ordinals and dates, `12. Dezember`); an escaped `\\.` never does. Headings, table rows, HTML
-  blocks, code, front matter and link reference definitions are no prose lines.
+  or two digits that a German month of `MONTHS` follows (a date, `12. Dezember`) or that opens the text in emphasis
+  (a numbering, `**2. Title**`); an escaped `\\.` never does.
+  Headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
 - `table-prose`: a table holds short facts only: no cell has more than `CELL_BOUND` characters or a sentence boundary.
 - `data-table`: an entry of `DATA_TABLES` names a table its file does not have.
 
@@ -50,6 +51,16 @@ ABBREVIATIONS = frozenset(
         *("jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "oct", "nov", "dez", "dec"),
     }
 )
+# German month names and their abbreviations (compared without case): a number of one or two digits with a `.` before
+# one of them is a German date (`12. Dezember`, `1. Dez.`), no sentence end; so is one that opens the text in emphasis
+# (`**2. Title**`, a numbering). A number anywhere else ends a sentence like every other word (`section 3. Additive`).
+MONTHS = frozenset(
+    {
+        *("januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober"),
+        *("november", "dezember", "jan", "feb", "mär", "apr", "jun", "jul", "aug", "sep", "sept", "okt", "nov", "dez"),
+    }
+)
+FIRST_WORD_RE = re.compile(r"\w+")
 
 # Tables that must stay tables: (file, header row) -> the rule that forces it. `table-prose` skips their rows;
 # `line-length` holds for them like for every line. A test reads a table as data through `tests/platform/doc_rows.py`,
@@ -447,16 +458,21 @@ def boundaries(text: str, mask: Sequence[bool] | None = None) -> list[tuple[int,
             start += 1
         if space == end or start == len(text) or not (text[start] == "`" or text[start].isupper()):
             continue
-        if char != "." or not _abbreviation(text[:index]):
+        if char != "." or not _abbreviation(text[:index], text[start:]):
             found.append((end, space))
     return found
 
 
-def _abbreviation(before: str) -> bool:
-    """The word before a `.` is an abbreviation, a single letter or a number of one or two digits."""
+def _abbreviation(before: str, after: str) -> bool:
+    """The word before a `.` is an abbreviation, a single letter, or a number of one or two digits that with the word
+    after the `.` forms a German date (`MONTHS`) or that opens the text in emphasis (a numbering, `**2. Title**`)."""
     token = WORD_SPLIT_RE.split(before)[-1]
     letter = len(token) == 1 and token.isalpha()
-    return token.lower() in ABBREVIATIONS or letter or (token.isdigit() and len(token) < 3)
+    if not (token.isdigit() and len(token) < 3):
+        return token.lower() in ABBREVIATIONS or letter
+    following = FIRST_WORD_RE.match(after)
+    lead = before[: len(before) - len(token)]
+    return (following is not None and following.group().lower() in MONTHS) or (lead != "" and not lead.strip("*_"))
 
 
 def exempt(path: str) -> bool:
