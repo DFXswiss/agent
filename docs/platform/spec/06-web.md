@@ -762,7 +762,8 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   - Below the landing page's list, what the usage through DFX access is, with the link to the page "Credit and usage"
     of the active organization (`/o/:org/billing`), its one place, where it is shown per person (ADR-083 §2, ADR-642).
 - **The list of a tile**: "Needs a decision" longest waiting first, the others newest first. The start page shows its
-  first ten entries and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
+  first ten entries in the calm overview list (`OverviewList` of §12.3c, as the first people of "By person" and the
+  first rows of the task lists) and, where the hub counts more than ten tasks of the list in this organization, "Show all {n}"
   with that number: the tasks alone, which is what the sub-page lists (the subscriptions above the tasks of "Needs a
   decision" are no entries of the list and lead to "My subscriptions"); the full list on the sub-page is the shared windowed list of §12.4 (`attention.list`), paged by
   the hub (50 per page, "Load more" on request; at most 50 entries in the DOM, moved by 25);
@@ -835,8 +836,9 @@ overview with the link to the subscriptions in its head, "New task" (the compose
   and needs nobody; `model_retry` (category `working`, FIX-02 amendment 2026-12-11: the platform continues by itself
   a turn a model rate limit, an overload or a server error ended) names its time the same way ("Model provider busy –
   continues by itself at 00:34") and needs nobody; the title of every entry is the link to its task (`attention.open`; there is no control "Open task"). Users without write access see the entry without controls.
-- **New task**: the composer of §4.1 follows the overview in a compact form (context line with the workgroup selector
-  and the prompt field), so a new task is always one step away; its suggestion chips are shown while the
+- **New task**: right below the overview stands the one control "New task" (`home.new`, `?new=1`), which opens the
+  composer of §4.1 in a compact form (context line with the workgroup selector and the prompt field); it stands open
+  while the organization has no task yet, so a new task is always one step away. Its suggestion chips are shown while the
   organization's counters count no open task and none finished today, otherwise behind "Suggestions". Users without
   write access see a short note instead.
 - Live: stream frames `attention` update the entry and the tiles (batched, counters refetched at most once per
