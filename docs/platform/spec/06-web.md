@@ -2904,11 +2904,13 @@ task by its number and, where the caller reads it, its title.
   `rates`): computed tokens - the comparison value of the usage counters with its bases (`token_bases`, in the words
   of the task's tab Consumption, `consumption.basis.*`); vCPU, memory,
   disk, Mac - reserved capacity x the time it was held x the market price in force then; egress - bytes x the GiB price;
-  each market price with provider, product, region, the price list's address and the day it was read
-  (`rates.market_prices`); real tokens - tokens x the price list's price per million tokens x the factor of the access
-  kind; real runtime - VM hours x the price per hour of its size (`price_list_versions`). Only the overview's answer
-  names `rates`: on the page of one person each (i) shows the formula alone, without bases, market prices or price list
-  versions.
+  real tokens - tokens x the price list's price per million tokens x the factor of the access kind; real runtime - VM
+  hours x the price per hour of its size (`price_list_versions`). The market prices themselves are not listed a second
+  time: the hub sends `rates.market_prices` to an admin only (ADR-477 §7, ADR-1010 §5), and an admin's (i) links to
+  the one place of that list with its sources, the market prices of the section "Credit and usage"
+  (`/o/:org/billing#billing-market`), or says "No market price was in force in this period" where the span had none;
+  the (i) of every other member shows the formula alone. Only the overview's answer names `rates`: on the page of one
+  person each (i) shows the formula alone, without bases, market prices or price list versions.
 - **Empty, loading, failure** as the subscription charts show them; a period without costs shows "No costs in this
   period" and the headline figures at 0.
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list

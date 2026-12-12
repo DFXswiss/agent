@@ -65,7 +65,7 @@ of its span in `rates` (one person's answer names none):
 
 | Rate | Source | Kept in | Named in the overview |
 |---|---|---|---|
-| vCPU-hour, GiB-hour of memory, GiB-month of disk, hour of a dedicated Mac, GiB of egress (computed) | the public on-demand price list of a cloud provider, read by the operator and entered with its provider, product, region, price list address and the day it was read (`agent-hub consumption price add`, audited as `consumption.price_added`; a valid-from never in the past) | `hub.market_price` (pico-USD per unit, exact; `agent_hub.consumption.prices`) | `rates.market_prices`: every entry in force somewhere in the span, as `GET /v1/orgs/{org}/market-prices` shows it |
+| vCPU-hour, GiB-hour of memory, GiB-month of disk, hour of a dedicated Mac, GiB of egress (computed) | the public on-demand price list of a cloud provider, read by the operator and entered with its provider, product, region, price list address and the day it was read (`agent-hub consumption price add`, audited as `consumption.price_added`; a valid-from never in the past) | `hub.market_price` (pico-USD per unit, exact; `agent_hub.consumption.prices`) | `rates.market_prices`: every entry in force somewhere in the span, as `GET /v1/orgs/{org}/market-prices` shows it - only to an admin (the rule of that route, ADR-477 §7; "Who sees what" below) |
 | tokens (computed) | per `usage` item: the provider's reported cost (`provider`, only the platform's OpenRouter access reports it), else the model catalog's list price of the tokens (`list_price`, `AGENT_HUB_MODEL_CATALOG`), else the subscription equivalent (`subscription_equivalent`) | the `cost_micro_usd` of `usage_counter`, `usage_model_counter` and `cost_hour` | `rates.token_bases`: the bases of the span's sessions |
 | tokens and runtime (real) | the platform's price list (12-billing.md §2, ADR-062): USD per million tokens per model with a default entry, the factor per access kind, USD per VM hour per size; a new version applies from its `valid_from` | `hub.price_list` (versions); each charge keeps its `price_version` | `rates.price_list_versions`: the versions of the span's charges |
 
@@ -135,7 +135,15 @@ always agree:
 - the `runtime` item (`agent_hub.consumption.outbox.record_reservation`): every row it adds to `reservation_counter`,
   split over the UTC hours `[from, to)` covers in proportion to their length (largest remainder, as
   `prices.shares`), so the parts add up to the item's quantity; a resource whose price changes inside the interval is
-  split over the hours of the part its price was in force;
+  split over the hours of the part its price was in force. **One item is at most one hour** (`to - from`), the bound of
+  the contract (`contracts/outbox/objects.json` `body_runtime`): the runner sends a longer gap in pieces of one hour
+  (`agent_runner.billing.meter.pieces`, `MAX_ITEM_MS`), and the base handler `agent_hub.billing.outbox.book_runtime`
+  refuses a longer interval (`request_invalid`, `MAX_INTERVAL`) before this extension writes anything - the outbox's
+  normal way for an invalid item: it is acknowledged as rejected and the device's sequence goes on. So one item writes
+  at most two hour rows per resource and price (an hour crossing a whole hour), whatever its `from` claims; without the
+  bound, an item over a year wrote 26 283 rows. Refusing rather than clamping the split changes nothing an item of the
+  runner books (every one is within the bound), and an item that breaks the contract books no charge and no counter
+  either, instead of a counter whose hours would be invented;
 - the egress fold (`agent_hub.monitoring.rollup`, `EGRESS_HOURS` beside `EGRESS_FOLD`): the bytes of each folded bucket to the hour of the
   bucket's start, at the price of that start. Egress therefore reaches the hour table when its bucket becomes final,
   up to 7 hours late; the answer names `egress_through` (the fold cursor).
@@ -193,7 +201,10 @@ READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the d
 their figures, as ADR-896 gives every member of a workspace its whole use. A task of a workgroup the caller does not
 read is listed with its figures and number, `readable: false`, without a link to it (the client opens no title it
 cannot read). The hub sends user IDs, never names (ADR-073); the clients name people from the organization's member
-list.
+list. The market price list with its sources stays the admins' (ADR-477 §7, `GET /v1/orgs/{org}/market-prices` is
+`org:admin`): the overview sends `rates.market_prices` only to an admin (`agent_hub.orgs.rights.can` with
+`org:admin`, the check of that route) and leaves the field out for every other member - absent, not empty, because an
+empty list says that no market price was in force. The amounts priced with them are the same for every member.
 
 ### 6. The feature switch
 
@@ -210,7 +221,9 @@ behind the switch: it only adds rows, and a period switched on later must alread
   task of the period by cost), `/o/:org/costs/models` (every model);
   [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
   The overview shows five rows per list (calm page height, C2), the period as radio buttons, the formulas in the
-  shared `Explain` sheet, "Charged without a task" once under the real figure, and a task the caller does not read as
+  shared `Explain` sheet (for an admin with a link to the market price list of the section "Credit and usage", the
+  one place of that list; for another member the formula alone), "Charged without a task" once under the real
+  figure, and a task the caller does not read as
   "Task #N · not readable for you". Every full list orders by the hub's sort parameters, searches the rows it holds
   (`#q=`), takes "Show all {n}" and its cut from the hub (`people_more`, `tasks_more`, `models_count`, `limits`,
   `*_truncated`).
