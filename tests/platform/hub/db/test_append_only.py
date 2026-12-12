@@ -252,6 +252,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the combination of a task that never changes, before every update (ADR-1027, migration
     # 20261212110500_agent_combinations)
     expected.append(("task_combination", "task_combination_fixed", "O", 1 | 2 | 16, "task_combination_fixed"))
+    # and the subject of the one hold of a send before its insert, also for an insert of the previous hub code (ADR-904
+    # stages S2a and S2b, migration 20261212090949_hold_subjects)
+    expected.append(("vault_send", "vault_send_subject", "O", 1 | 2 | 4, "vault_send_subject"))
     assert sorted(rows) == sorted(expected)
 
 
