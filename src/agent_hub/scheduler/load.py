@@ -45,6 +45,15 @@ longer a live VM there counts as not chosen. Without any candidate the decision 
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
+
+The agent program of a task (ADR-1027, `agent_hub.agents.pinning`): a task pinned to a program that not every runner
+runs (`agent_hub.agents.combinations.RUNTIME_FEATURES`) has as candidates only the devices that announced its runtime
+(`device.features`, `with_runtime`), on every path that places one of its sessions - the first start, a follow-up, a
+refusal attempt, the successor after a device failure, a move, a subagent elsewhere and the rescheduling of a waiting
+session (`inputs`, `decide`, `elsewhere` with `task`, and `agent_hub.scheduler.reschedule`). When the workgroup has
+candidates but none announces the runtime, the session waits with `combination_unavailable` (`no_runtime`, detail
+`device_runtime` in the placement log) until a device that runs the program is there: it never runs on another
+program. A task without a pin, and one pinned to the first program, places as before.
 """
 
 from __future__ import annotations
@@ -56,6 +65,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import DEVICE_RUNTIME, RUNTIME_FEATURES, UNAVAILABLE
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
 from agent_hub.platformjoin.sql import self_joined
@@ -140,6 +150,8 @@ class Inputs:
 
     candidates: list[Candidate]
     pinned: bool = False
+    runtime: str | None = None
+    """The device feature of the task's program that left no candidate (`with_runtime`), None otherwise."""
 
 
 def online_after(now: datetime, online_seconds: int) -> datetime:
@@ -256,6 +268,37 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
     ]
 
 
+PROGRAM = "SELECT agent_program FROM hub.task_combination WHERE task_id = %s"
+
+
+def runtime_of(connection: Connection, task_id: UUID | str | None) -> str | None:
+    """The device feature a device needs to run the program the task is pinned to (module docstring); None for no
+    task, a task without a pin and the first program."""
+    if task_id is None:
+        return None
+    row = connection.execute(PROGRAM, (task_id,)).fetchone()
+    return None if row is None else RUNTIME_FEATURES.get(row[0])
+
+
+def with_runtime(connection: Connection, found: list[Candidate], runtime: str | None) -> list[Candidate]:
+    """The candidates that announced `runtime` (all of them for None): the devices that run the task's program."""
+    if runtime is None or not found:
+        return found
+    announced = {
+        str(row[0])
+        for row in connection.execute(
+            "SELECT id FROM hub.device WHERE id = ANY(%s::uuid[]) AND %s = ANY(features)",
+            ([item.device_id for item in found], runtime),
+        )
+    }
+    return [item for item in found if item.device_id in announced]
+
+
+def no_runtime(runtime: str) -> NoPlacement:
+    """The decision for a session whose workgroup has candidates of which none runs the task's program."""
+    return NoPlacement(UNAVAILABLE, f"detail={DEVICE_RUNTIME} runtime={runtime}")
+
+
 def pinned(found: list[Candidate], pin: Pin | None) -> tuple[list[Candidate], bool]:
     """The candidates restricted to a chosen device while it is one (a chosen VM only while it is live there)."""
     if pin is None:
@@ -275,11 +318,18 @@ def inputs(
     *,
     pin: Pin | None = None,
     owner: UUID | str | None = None,
+    task: UUID | str | None = None,
+    runtime: str | None = None,
 ) -> Inputs:
-    """The scheduler's inputs for a new session of the workgroup (module docstring)."""
+    """The scheduler's inputs for a new session of the workgroup (module docstring): for a session of `task` only the
+    devices that run its program (`runtime_of`; `runtime` names that feature for a task that is not stored yet)."""
     found = with_owner(connection, candidates(connection, wg_id, now, online_seconds), owner)
-    found, is_pinned = pinned(found, pin)
-    return Inputs(found, is_pinned)
+    needed = runtime if runtime is not None else runtime_of(connection, task)
+    kept = with_runtime(connection, found, needed)
+    if found and not kept:
+        return Inputs([], False, needed)
+    kept, is_pinned = pinned(kept, pin)
+    return Inputs(kept, is_pinned)
 
 
 @dataclass(frozen=True)
@@ -304,7 +354,7 @@ def elsewhere(
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device),
     only devices of the same organization when the source is an organization's own: the devices a task may move to
     off a failed device (ADR-087 section 3, points 1-2) or off a device short of room (ADR-631 section 1)."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner)
+    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner, task=task_id)
     rest = [item for item in found.candidates if item.device_id != source.device_id]
     if source.kind == "org" and rest:
         own = {
@@ -350,9 +400,14 @@ def decide(
     *,
     pin: Pin | None = None,
     owner: UUID | str | None = None,
+    task: UUID | str | None = None,
+    runtime: str | None = None,
 ) -> Decision:
-    """The scheduler's decision for a new session of the workgroup (module docstring)."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner)
+    """The scheduler's decision for a new session of the workgroup (module docstring); `task` and `runtime` as for
+    `inputs`."""
+    found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner, task=task, runtime=runtime)
+    if found.runtime is not None:
+        return no_runtime(found.runtime)
     if not found.candidates:
         return without_device(connection, wg_id)
     return choose(found.candidates, now=now, pinned=found.pinned)

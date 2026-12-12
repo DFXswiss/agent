@@ -87,7 +87,7 @@ ALLOWED = (
 )
 """Every allowed combination (ADR-1027, the owner's decisions 2 to 5 of 2026-12-12), in the order clients list them."""
 DEFAULT = ALLOWED[0]
-"""The combination of a workgroup without a stored default whose members hold no record (`agent_hub.agents.defaults`)."""
+"""The combination of a workgroup without a stored default whose people hold no record (`agent_hub.agents.defaults`)."""
 FIELDS = ("agent_program", "provider_family", "access_kind")
 """The request fields of a combination, in the order of `Combination`."""
 

@@ -245,6 +245,17 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     "wg_placement": [("wg_id", U), ("device_id", U), ("vm_id", T), ("set_by", U), ("set_at", TS)],
     # 0048 (HOT-38, ADR-112): a test workgroup runs every task in a VM of its own
     "wg_vm_policy": [("wg_id", U), ("vm_per_task", BOOL), ("set_by", U), ("set_at", TS)],
+    # the default combination of a workgroup's new tasks (ADR-1027, migration 20261212110500_agent_combinations)
+    "wg_agent_default": [
+        ("wg_id", U),
+        ("org_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("model_id", T),
+        ("set_by", U),
+        ("set_at", TS),
+    ],
     "platform_role": [("user_id", U), ("role", T), ("granted_seq", INT), ("revoked_seq", INT)],
     "platform_policy": [("name", T), ("on", BOOL), ("seq", INT)],  # 0023 (ADR-079)
     # support (KOR-56, ADR-096, migration 0038)
@@ -330,6 +341,14 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # 2.4.4 the numbering of an org's tasks (KOR-52, migration 0037)
     "task_counter": [("org_id", U), ("last", BI)],
+    # the combination a task is pinned to (ADR-1027, migration 20261212110500_agent_combinations)
+    "task_combination": [
+        ("task_id", U),
+        ("agent_program", T),
+        ("provider_family", T),
+        ("access_kind", T),
+        ("created_at", TS),
+    ],
     "task_transition": [("task_id", U), ("seq", INT), ("state", T), ("reason", T), ("at", TS), ("by_id", U)],
     # links between two tasks (ADR-455 section 4, migration 0082_task_links): IDs, a kind code and a time
     "task_link": [
@@ -748,20 +767,6 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("owner_kind", T),  # KOR-47, migration 0022
         ("created_at", TS),
         ("is_primary", BOOL),
-    ],
-    # the model-access records sealed only to the central executor (ADR-1027, 20261212104023_central_credential)
-    "central_credential": [
-        ("id", U),
-        ("owner_id", U),
-        ("kind", T),
-        ("version", INT),
-        ("header_text", T),
-        ("ct", B),
-        ("sig", B),
-        ("recipients", A),
-        ("created_at", TS),
-        ("updated_at", TS),
-        ("removed_at", TS),
     ],
     # default GitHub identities of orgs and workgroups (KOR-47, migration 0022)
     "github_default": [("scope", T), ("scope_id", U), ("identity_id", U), ("set_by", U), ("set_at", TS)],
@@ -1631,6 +1636,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("refuse_change",),
             ("session_agent_path",),
             ("session_binding_fixed",),
+            ("task_combination_fixed",),  # ADR-1027, migration 20261212110500_agent_combinations
             ("task_number",),
             ("task_status",),
             *((f"{table}_removed",) for table in ARCHIVED),
@@ -1690,7 +1696,6 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         # bot: `test_partial_unique`)
         ("telegram_bot_use", "owner_id) WHERE (removed_at IS NULL"),
         ("telegram_bot_use", "credential_id) WHERE (removed_at IS NULL"),
-        ("central_credential", "owner_id, kind) WHERE (removed_at IS NULL"),  # ADR-1027, one live record per kind
         ("task_pin", "user_id, task_id) WHERE (unpinned_at IS NULL"),  # one open pin, ADR-715, 0096_task_pins
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
@@ -1941,8 +1946,6 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "process.profile",
                 "terminal.attach",
                 "telegram.link",  # migration 0099_telegram_bot (ADR-706)
-                "model.check",  # 20261212104023_central_credential (ADR-1027): central executors only
-                "model.login",
             ],
         ),
         ("device_request", "state", ["pending", "delivered", "answered", "failed", "expired"]),
@@ -1963,11 +1966,6 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "cloudflare_pages",
                 "telegram_bot",
             ],
-        ),
-        (
-            "central_credential",
-            "kind",
-            ["openai_api_key", "openai_subscription", "google_api_key", "google_subscription"],
         ),
         (
             "telegram_bot_use",
@@ -2065,7 +2063,6 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "task_counter",
             "event_pruned",
             "telegram_bot_use",
-            "central_credential",
             "child_prompt",
             "child_jobs",
             "log_query",
@@ -2073,13 +2070,16 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "task_combination",
+            "wg_agent_default",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link): never removed
+            # change (ADR-695; a link's rows go with the link), the combination of a task (its trigger refuses a change)
+            # and the default of a workgroup, overwritten by an admin (ADR-1027): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -2164,6 +2164,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "request_nonce_owner",
         *(f"{table}_removed" for table in ARCHIVED),
         "session_binding_fixed",
+        "task_combination_fixed",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

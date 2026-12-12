@@ -61,7 +61,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-098 (contracts/changes/KOR-75.md): a mode whose needs are off
     " mode_needs"
     # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
-    " conflict",
+    " conflict"
+    # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
+    " combination_fixed",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",
@@ -122,6 +124,8 @@ SPEC_SESSION_FAILURES = (
     " access_order_missing"
     # ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): the conversation no longer fit, even after compaction
     " context_overflow"
+    # ADR-1027 (contracts/changes/ADR-1027.md): the task's pinned combination cannot run, nothing falls back
+    " combination_unavailable"
 )
 # 03-api.md section 6.1 / 02-data-model.md section 4.
 SPEC_OUTBOX_KINDS = (
@@ -251,9 +255,6 @@ KOR56_AUDIT = "support.people support.write support.name"
 ADR470_AUDIT = "platform_key.put platform_key.wraps"
 # ADR-538 step P1 (contracts/changes/ADR-538.md): the operator stored the central certificate of a platform device
 ADR538_AUDIT = "platform_central.put"
-# ADR-1027 (contracts/changes/ADR-1027-credentials.md): a model-access record sealed only to the central executor
-# stored or hidden
-ADR1027_AUDIT = "central_credential.put central_credential.remove"
 # ADR-107 section 5 (contracts/changes/KOR-77.md): the ticket fields of a task changed
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
@@ -478,6 +479,8 @@ def test_outbox_audit_actions() -> None:
 
 
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
+# ADR-1027 (contracts/changes/ADR-1027.md): an admin changes the default combination of a workgroup
+ADR1027_AUDIT = "workgroup.agent_default"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})
 """`*_AUDIT` constants that are no audit actions of a change (the outbox list has its own test)."""

@@ -1,0 +1,5 @@
+{
+  "agent_program": "claude-code",
+  "provider_family": "claude",
+  "access_kind": "subscription"
+}

@@ -922,6 +922,39 @@ def wg_logs(
     return {"wg_id": wg, **account.call("GET", f"{target}?{urlencode(page)}")}
 
 
+AGENT_DEFAULT_FIELDS = ("agent_default", "agent_combinations")
+
+
+def wg_agent_default(
+    account: Account,
+    wg: str,
+    *,
+    program: str | None = None,
+    family: str | None = None,
+    access: str | None = None,
+    model: str | None = None,
+) -> dict[str, Any]:
+    """The default combination of agent program, provider family, access kind and model that new tasks of the
+    workgroup take (ADR-1027): shown from `GET /v1/workgroups/{wg}` (`agent_default` and the allowed
+    `agent_combinations`; `hub_refused` with `multi_agent_off` from a hub that has the feature off and answers
+    neither), or - with
+    `program`, `family` and `access`, all three - set by `PUT /v1/workgroups/{wg}/agent-default` (an admin of the
+    organization; `model` optional, none: the program's default). The hub checks the combination against its one
+    table; the tool holds no copy of it."""
+    if not is_uuid7(wg):
+        raise PlatformError("invalid_argument")
+    named = (program, family, access)
+    if any(value is not None for value in named) or model is not None:
+        if any(value is None for value in named):
+            raise PlatformError("invalid_argument")
+        body = {"agent_program": program, "provider_family": family, "access_kind": access, "model_id": model}
+        return {"wg_id": wg, **account.call("PUT", f"/v1/workgroups/{segment(wg)}/agent-default", body)}
+    found = account.call("GET", f"/v1/workgroups/{segment(wg)}")
+    if any(name not in found for name in AGENT_DEFAULT_FIELDS):
+        raise PlatformError("hub_refused", reason="multi_agent_off")
+    return {"wg_id": wg, **{name: found[name] for name in AGENT_DEFAULT_FIELDS}}
+
+
 def _cred_wrap(account: Account, device: str, kem: str) -> bool:
     """Wrap the user's current `CK` for the newly assigned device (W2), `POST /v1/wraps`."""
     try:

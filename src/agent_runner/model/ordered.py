@@ -68,7 +68,10 @@ once as a rule, so the whole time passes only when the hub made none."""
 POLL_S = 0.2
 sleep = asyncio.sleep
 """The pause of a start between two tries (`resolve`; a name of its own: tests replace it, never the loop's)."""
-REASONS = frozenset({access.UNAVAILABLE, access.QUOTA})
+COMBINATION_UNAVAILABLE = "combination_unavailable"
+"""The hub's reason for a task whose pinned combination cannot run (ADR-1027, `cause.detail` names why): the runner
+ends the session with it and tries nothing else - the hub decided, the runner only carries it out (E-76)."""
+REASONS = frozenset({access.UNAVAILABLE, access.QUOTA, COMBINATION_UNAVAILABLE})
 """The session failure reasons an order without an access may name."""
 
 

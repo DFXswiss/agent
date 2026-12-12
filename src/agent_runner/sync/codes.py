@@ -23,6 +23,7 @@ HUB_ERROR_CODES = frozenset(
         "claim_invalid",
         "client_data_invalid",
         "client_outdated",
+        "combination_fixed",
         "community_epoch_exists",
         "community_muted",
         "community_no_key",

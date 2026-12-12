@@ -4,7 +4,8 @@
   the caller's transaction - `task:write` (`task_for_write`) and the task's owner only (`403 forbidden` for every other
   writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
   (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
-  the audit row `task.model {model_id}` (none for an unchanged value),
+  for a task pinned to a combination only a model of it (ADR-1027, `agent_hub.agents.pinning.check_model`,
+  `409 combination_fixed`), the audit row `task.model {model_id}` (none for an unchanged value),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
   task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
@@ -57,6 +58,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents import pinning
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
@@ -102,6 +104,8 @@ def set_task_model(
     if task.owner_id != user:
         raise HubError("forbidden")  # the task runs on its owner's accesses (ADR-641 section 1)
     check(catalog, model_id)  # `agent_hub.models.allowed`
+    # a pinned task changes its model only inside its combination (ADR-1027, `409 combination_fixed`)
+    pinning.check_model(connection, task.id, catalog, model_id)
     if model_id is not None:
         require_feature(connection, task.org_id, root_key)
     effects = Effects()

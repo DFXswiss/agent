@@ -24,6 +24,7 @@ from agent_hub.config import (
     HubConfig,
     ModelCatalog,
 )
+from agent_hub.features import OFF, Switches
 
 _lock = threading.Lock()
 _state: dict[str, Any] = {}
@@ -35,6 +36,8 @@ class AccessSettings:
 
     root_key: bytes = field(repr=False)
     catalog: ModelCatalog
+    features: Switches = OFF
+    """The hub's feature switches: whether a task's pinned combination holds (ADR-1027, `agent_hub.agents.pinning`)."""
 
 
 def bind(config: HubConfig) -> None:
@@ -42,7 +45,7 @@ def bind(config: HubConfig) -> None:
     with _lock:
         _state["refusals"] = config.capacity_refusals
         _state["hold"] = config.refusal_hold_seconds
-        _state["access"] = AccessSettings(config.platform_root_key, config.model_catalog)
+        _state["access"] = AccessSettings(config.platform_root_key, config.model_catalog, config.features)
 
 
 def unbind() -> None:

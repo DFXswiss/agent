@@ -412,6 +412,18 @@ def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) ->
     return orgs.wg_logs(account, args.wg, enabled, args.before, args.limit)
 
 
+def cmd_wg_agent_default(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
+    """`wg agent-default show|set` (ADR-1027, `orgs.wg_agent_default`): `set` names the combination, `show` none."""
+    return orgs.wg_agent_default(
+        account,
+        args.wg,
+        program=getattr(args, "program", None),
+        family=getattr(args, "family", None),
+        access=getattr(args, "access", None),
+        model=getattr(args, "model", None),
+    )
+
+
 def cmd_device_assign(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     if args.org is not None:
         return orgs.device_assign_org(account, args.org, args.device)
@@ -1240,8 +1252,40 @@ def _org_commands(tree: Tree) -> None:
     _placement_commands(tree, group)
 
 
+def _agent_default_commands(tree: Tree, wg_group: Any) -> None:
+    """`wg agent-default show|set` (ADR-1027): the default combination new tasks of a workgroup take."""
+    group = tree.group("agent-default", "the agent program, provider family and access kind of new tasks", wg_group)
+    sub = tree.add(
+        group,
+        "show",
+        with_account(cmd_wg_agent_default),
+        "the workgroup's default combination and the allowed combinations",
+        example="agent-platform wg agent-default show --wg <wg_id>",
+        words="agent programm anbieter familie zugang standard vorgabe kombination program provider family access"
+        " default combination",
+        then="agent-platform wg agent-default set --wg <wg_id> --program <program> --family <family> --access <kind>",
+    )
+    sub.add_argument("--wg", required=True)
+    sub = tree.add(
+        group,
+        "set",
+        writing(cmd_wg_agent_default),
+        "set the default combination new tasks of the workgroup take (admins)",
+        example="agent-platform wg agent-default set --wg <wg_id> --program claude-code --family claude"
+        " --access subscription",
+        words="agent programm anbieter zugang vorgabe setzen ändern program provider access default set change",
+        then="agent-platform task create --wg <wg_id> --text -",
+    )
+    sub.add_argument("--wg", required=True)
+    sub.add_argument("--program", required=True, help="the agent program (`agent_combinations` of `show`)")
+    sub.add_argument("--family", required=True, help="the provider family")
+    sub.add_argument("--access", required=True, help="the access kind")
+    sub.add_argument("--model", help="the model (default: the program's default model)")
+
+
 def _placement_commands(tree: Tree, wg_group: Any) -> None:
-    """`wg placement` and `device assign` (ADR-075 sections 5 and 6)."""
+    """`wg placement` and `device assign` (ADR-075 sections 5 and 6), and `wg agent-default` (ADR-1027)."""
+    _agent_default_commands(tree, wg_group)
     group = wg_group
     sub = tree.add(
         group,

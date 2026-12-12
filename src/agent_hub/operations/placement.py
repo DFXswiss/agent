@@ -87,8 +87,15 @@ def device_for(connection: Connection, task: TaskRow, parent_device: UUID, now: 
     """The device of the child of the locked task whose parent runs on `parent_device` (module docstring)."""
     if _bound(connection, task):
         return parent_device
+    # only devices that run the task's program (ADR-1027, `load.with_runtime`): the parent's device runs it already
     found = load.inputs(
-        connection, task.wg_id, now, online_seconds, pin=load.task_pin(connection, task.id), owner=task.owner_id
+        connection,
+        task.wg_id,
+        now,
+        online_seconds,
+        pin=load.task_pin(connection, task.id),
+        owner=task.owner_id,
+        task=task.id,
     )
     ordered = [item for item, _fit in capacity_room.eligible(found.candidates, now)]
     own = str(parent_device)

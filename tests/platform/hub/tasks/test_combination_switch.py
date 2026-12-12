@@ -1,0 +1,55 @@
+"""U-HUB-tasks (ADR-1027): the feature `multi_agent` switched off - everything as before.
+
+While the feature is off (`agent_hub.features.MULTI_AGENT`, off in STG and production) `PUT
+/v1/workgroups/{wg}/agent-default` does not exist (`404 not_found` like any path no route serves), `GET
+/v1/workgroups/{wg}` names neither `agent_default` nor `agent_combinations`, `POST /v1/tasks` refuses the combination
+fields at their pointers, and a new task is stored and answered without a combination: it runs as every task ran
+before. While it is on (the test hub's own state) the same requests take the combination.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from tests.platform.hub.conftest import switched_off
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import Desk
+
+NO_CONTRACT = {"extensions": {"contract": False}}
+CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+
+
+def _create(desk: Desk, **extra: Any) -> Any:
+    writer, task = desk.scene.writer, new_id()
+    body = {"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **extra}
+    return writer.browser.post("/v1/tasks", json=body, **NO_CONTRACT)
+
+
+@switched_off
+def test_off_nothing_of_the_combinations_exists(desk: Desk) -> None:
+    admin = desk.scene.admin
+    put = admin.browser.put(f"/v1/workgroups/{desk.wg}/agent-default", json=CODEX, **NO_CONTRACT)
+    assert (put.status_code, put.json()) == (404, {"error": "not_found"})
+    found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()
+    assert "agent_default" not in found
+    assert "agent_combinations" not in found
+    refused = _create(desk, **CODEX)
+    assert refused.status_code == 400
+    assert refused.json()["detail"]["pointers"] == ["/agent_program", "/provider_family", "/access_kind"]
+    desk.online(desk.scene.device)
+    created = _create(desk)
+    assert created.status_code == 200, created.text
+    assert "combination" not in created.json()["task"]
+    assert desk.rows("SELECT count(*) FROM hub.task_combination") == [(0,)]
+    assert desk.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
+
+
+def test_on_the_same_requests_take_the_combination(desk: Desk) -> None:
+    found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()
+    assert found["agent_default"]["agent_program"] == "claude-code"
+    assert len(found["agent_combinations"]) == 7
+    put = desk.scene.admin.browser.put(f"/v1/workgroups/{desk.wg}/agent-default", json=CODEX)
+    assert put.status_code == 200, put.text
+    created = _create(desk)
+    assert created.status_code == 200, created.text
+    assert created.json()["task"]["combination"] == {**CODEX, "model_id": None}

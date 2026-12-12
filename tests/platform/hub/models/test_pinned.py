@@ -1,0 +1,428 @@
+"""U-HUB-models (ADR-1027): the combination a task is pinned to.
+
+A new task takes its workgroup's default combination (`agent_hub.agents.defaults`) or the one its request names and
+keeps it for its whole life (`agent_hub.agents.pinning`): every session of the task - its first start, the successor
+after a device failure, a subagent, the next main session - runs exactly the pinned access kind and family, whatever
+the owner's preference, fallback settings and the task's consent say (`agent_hub.models.access`); a combination that
+cannot run fails visibly with `combination_unavailable` and a detail, and a relayed family never gets an order a runner
+could open. A program not every runner runs is placed only on a device that announces its runtime
+(`agent_hub.scheduler.load`). The default is the admins' (`PUT /v1/workgroups/{wg}/agent-default`, audited).
+"""
+
+from __future__ import annotations
+
+import dataclasses
+from typing import Any
+from uuid import UUID
+
+import psycopg
+import pytest
+
+from agent_hub.agents import combinations, defaults, pinning, relay
+from agent_hub.agents.combinations import ALLOWED, Combination
+from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
+from agent_hub.errors import HubError
+from agent_hub.features import MULTI_AGENT, OFF, Switches
+from agent_hub.models.access import SHARED, Order
+from agent_hub.scheduler import reschedule, settings
+from tests.platform.hub.failover.test_sweep import fail, mains, sweep
+from tests.platform.hub.models.support import Keys
+from tests.platform.hub.models.test_access import CATALOG, DEEPSEEK, T0, _current, _decide, _further, _log, _settings
+from tests.platform.hub.models.test_binding import _dfx
+from tests.platform.hub.orgs.support import Actor, new_id
+from tests.platform.hub.tasks.support import Desk, audit_rows
+
+SUBSCRIPTION_MODEL = CATALOG["access"]["subscription"]["allowed"][0]
+CODEX_KEY = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "api_key"}
+CLAUDE_KEY = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
+RELAY_FAILED = {"trigger": "start", "reason": "combination_unavailable", "detail": "relay"}
+
+
+def _desk(keys: Keys) -> Desk:
+    desk: Desk = keys.bill.meter.desk
+    return desk
+
+
+NO_CONTRACT = {"extensions": {"contract": False}}
+"""A request the contract refuses already (the test client checks every other one)."""
+
+
+def _put(
+    keys: Keys, body: dict[str, Any], actor: Actor | None = None, wg: str | None = None, *, checked: bool = True
+) -> Any:
+    scene = keys.bill.scene
+    who = actor or scene.admin
+    options: dict[str, Any] = {} if checked else NO_CONTRACT
+    return who.browser.put(f"/v1/workgroups/{wg or scene.wg}/agent-default", json=body, **options)
+
+
+def _workgroup(keys: Keys) -> dict[str, Any]:
+    response = keys.bill.scene.reader.browser.get(f"/v1/workgroups/{keys.bill.scene.wg}")
+    assert response.status_code == 200, response.text
+    return dict(response.json())
+
+
+def _pinned(keys: Keys, task: str) -> list[tuple[Any, ...]]:
+    return keys.rows(
+        "SELECT agent_program, provider_family, access_kind FROM hub.task_combination WHERE task_id = %s", task
+    )
+
+
+def _order(keys: Keys, session: str) -> tuple[Any, ...]:
+    """`(kind, source, key, cause)` of the session's current order."""
+    row = _current(keys, session)
+    return (row[1], row[2], row[3], row[5])
+
+
+def _obeying(keys: Keys, *features: str) -> None:
+    """The scene's org device is online and carries the hub's orders out (and announces `features`)."""
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER, *features], keys.device.id)
+    _desk(keys).online(keys.device)
+
+
+def _pooled(keys: Keys) -> str:
+    """A free subscription of the organization and DFX access on the scene's device: the walk of an unpinned task
+    with the preference `platform` takes DFX access, one with `auto` the subscription."""
+    pooled = _further(keys, keys.bill.scene.writer.id, 20)
+    _dfx(keys)
+    _obeying(keys)
+    _desk(keys).offline(keys.issuer)  # it issued the DFX key; the sessions run on the org device
+    return pooled
+
+
+# --- the table and the default of a workgroup ---
+
+
+def test_a_new_task_takes_the_workgroups_default_and_keeps_it(keys: Keys) -> None:
+    desk, scene = _desk(keys), keys.bill.scene
+    _obeying(keys)
+    found = _workgroup(keys)
+    # the rule of the migration for a workgroup without a stored row: nobody holds a record, so `subscription`
+    assert found["agent_default"] == {
+        "agent_program": "claude-code",
+        "provider_family": "claude",
+        "access_kind": "subscription",
+        "model_id": None,
+        "set_by": None,
+        "set_at": None,
+    }
+    assert found["agent_combinations"] == combinations.published()
+    first, _session = desk.started()
+    assert desk.task(first)["combination"] == {**ALLOWED[0].as_json(None)}
+    # an admin changes the default: audited, and the task created before keeps its combination
+    response = _put(keys, CODEX_KEY)
+    assert response.status_code == 200, response.text
+    changed = response.json()["agent_default"]
+    assert (changed["agent_program"], changed["access_kind"], changed["set_by"]) == (
+        "codex-app-server",
+        "api_key",
+        scene.admin.id,
+    )
+    assert _put(keys, CODEX_KEY).json() == response.json()  # the same values again change nothing
+    assert audit_rows(desk, "workgroup.agent_default") == [
+        ("user", UUID(scene.admin.id), scene.wg, {**CODEX_KEY, "model_id": None})
+    ]
+    assert _pinned(keys, first) == [("claude-code", "claude", "subscription")]
+    assert desk.task(first)["combination"]["access_kind"] == "subscription"
+    # the next task takes the new default
+    second = desk.create(scene.writer)
+    assert second.status_code == 200, second.text
+    assert second.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
+    # an overwritten default stays in the row history (E-66)
+    assert _put(keys, CLAUDE_KEY).status_code == 200
+    kept = keys.rows(
+        "SELECT op, old_values ->> 'agent_program' FROM hub.row_history WHERE table_name = 'wg_agent_default'"
+    )
+    assert kept == [("update", "codex-app-server")]
+
+
+def test_only_an_admin_changes_the_default_and_only_to_an_allowed_combination(keys: Keys) -> None:
+    scene = keys.bill.scene
+    assert _put(keys, CODEX_KEY, scene.writer).status_code == 403
+    assert _put(keys, CODEX_KEY, scene.reader).status_code == 403
+    assert _put(keys, CODEX_KEY, scene.stranger).status_code in (403, 404)
+    assert _put(keys, CODEX_KEY, wg=new_id()).status_code == 404
+    for body, pointers in (
+        ({**CODEX_KEY, "agent_program": "other"}, ["/agent_program"]),
+        ({**CODEX_KEY, "access_kind": "platform"}, ["/access_kind"]),
+        ({**CODEX_KEY, "provider_family": "claude"}, ["/provider_family", "/access_kind"]),
+        ({**CODEX_KEY, "model_id": SUBSCRIPTION_MODEL}, ["/model_id"]),
+        ({**CLAUDE_KEY, "model_id": DEEPSEEK}, ["/model_id"]),  # a model of another family
+    ):
+        response = _put(keys, body, checked=False)
+        assert response.status_code == 400, body
+        assert response.json()["detail"]["pointers"] == pointers
+    keys.execute("UPDATE hub.wg SET archived_seq = 1 WHERE id = %s", scene.wg)
+    assert _put(keys, CODEX_KEY).status_code == 403
+    assert keys.rows("SELECT count(*) FROM hub.wg_agent_default") == [(0,)]
+
+
+def test_the_derived_default_follows_the_records_of_the_organizations_people(keys: Keys) -> None:
+    """The rule of the migration (`defaults.DERIVED`): `api_key` only when a person of the organization holds an own
+    API key record and nobody an own subscription record."""
+    hub, wg = keys.hub, UUID(keys.bill.scene.wg)
+    writer, reader = keys.bill.scene.writer.id, keys.bill.scene.reader.id
+
+    def record(owner: str, kind: str) -> None:
+        keys.execute(
+            "INSERT INTO hub.credential (id, owner_id, kind, version, epoch, header_text, ct, sig, updated_at,"
+            " created_at, is_primary) VALUES (%s, %s, %s, 1, 1, 'h', %s, %s, %s, %s, true)",
+            new_id(),
+            owner,
+            kind,
+            b"ct",
+            bytes(64),
+            T0,
+            T0,
+        )
+
+    def derived() -> str:
+        with hub.pool.connection() as connection:
+            return defaults.of(connection, wg)[0].kind
+
+    assert derived() == "subscription"
+    record(writer, "anthropic_api_key")
+    assert derived() == "api_key"
+    record(reader, "claude_subscription")
+    assert derived() == "subscription"
+    with hub.pool.connection() as connection:
+        assert defaults.of(connection, UUID(new_id())) == (ALLOWED[0], None)
+
+
+# --- the request of a task ---
+
+
+def test_a_request_names_its_own_combination_or_is_refused(keys: Keys) -> None:
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    _obeying(keys, "agent.codex-app-server")
+    task = new_id()
+    body = {**CODEX_KEY}
+    response = writer.browser.post(
+        "/v1/tasks", json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **body}
+    )
+    assert response.status_code == 200, response.text
+    assert response.json()["task"]["combination"] == {**CODEX_KEY, "model_id": None}
+    # a repetition names the same combination; another one is another request
+    again = writer.browser.post(
+        "/v1/tasks", json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **body}
+    )
+    assert again.status_code in (200, 409)
+    other = writer.browser.post(
+        "/v1/tasks",
+        json={"task_id": task, "wg_id": desk.wg, "events": desk.task_events(writer, task), **CLAUDE_KEY},
+    )
+    assert other.status_code == 409
+    for extra, pointers in (
+        ({"agent_program": "codex-app-server"}, ["/provider_family", "/access_kind"]),
+        ({**CODEX_KEY, "access_kind": "platform"}, ["/access_kind"]),
+        ({**CODEX_KEY, "model_id": SUBSCRIPTION_MODEL}, ["/model_id"]),
+        ({"model_id": DEEPSEEK}, ["/model_id"]),  # outside the default `subscription`
+    ):
+        fresh = new_id()
+        refused = writer.browser.post(
+            "/v1/tasks",
+            json={"task_id": fresh, "wg_id": desk.wg, "events": desk.task_events(writer, fresh), **extra},
+            **NO_CONTRACT,
+        )
+        assert refused.status_code == 400, extra
+        assert refused.json()["detail"]["pointers"] == pointers
+    assert keys.rows("SELECT count(*) FROM hub.task_combination") == [(1,)]
+
+
+def test_the_combination_never_changes_and_the_model_stays_inside_it(keys: Keys) -> None:
+    desk, writer = _desk(keys), keys.bill.scene.writer
+    _obeying(keys, TASK_MODEL)
+    keys.execute("UPDATE hub.device SET features = %s", [MODEL_ACCESS_ORDER, TASK_MODEL])
+    task, _session = desk.started()
+    with pytest.raises(psycopg.errors.RaiseException, match="never changes"):
+        keys.execute("UPDATE hub.task_combination SET access_kind = 'api_key' WHERE task_id = %s", task)
+    keys.execute("UPDATE hub.task_combination SET created_at = %s WHERE task_id = %s", T0, task)
+
+    def model(value: str | None) -> Any:
+        return writer.browser.put(f"/v1/tasks/{task}/model", json={"model_id": value})
+
+    refused = model(DEEPSEEK)
+    assert (refused.status_code, refused.json()["error"]) == (409, "combination_fixed")
+    assert refused.json()["detail"] == {"pointers": ["/model_id"]}
+    assert model(SUBSCRIPTION_MODEL).status_code == 200
+    assert desk.task(task)["combination"]["model_id"] == SUBSCRIPTION_MODEL
+    assert model(None).status_code == 200
+    assert _pinned(keys, task) == [("claude-code", "claude", "subscription")]
+
+
+# --- the access of every session of a pinned task ---
+
+
+def test_the_pinned_access_kind_holds_whatever_the_settings_and_the_consent_say(keys: Keys) -> None:
+    desk = _desk(keys)
+    pooled = _pooled(keys)
+    _settings(keys, "platform", own_to_dfx=True)
+    task, session = desk.started()
+    assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+    keys.execute("UPDATE hub.task SET model_consent = true WHERE id = %s", task)
+    assert _decide(keys, session, T0, again=True) == Order("subscription", SHARED, pooled)
+    # the same owner's task without a pin walks the preference as before
+    unpinned = keys.bill.scene.start_session()[1]
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
+    assert _decide(keys, str(unpinned), T0) == Order("platform")
+
+
+def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(keys: Keys) -> None:
+    desk = _desk(keys)
+    pooled = _pooled(keys)
+    _settings(keys, "platform", own_to_dfx=True)
+    task, first = desk.started()
+    # the next main session after the first one ended
+    desk.walk(first, "vm_assigning", "prompt_delivering", "working", "idle")
+    desk.transition(first, "stopped")
+    assert desk.prompt(keys.bill.scene.writer, task).status_code == 200
+    session = mains(desk, task)[-1][0]
+    assert session != first
+    assert _order(keys, session)[:3] == ("subscription", SHARED, pooled)
+    desk.walk(session, "vm_assigning", "prompt_delivering", "working")
+    # a subagent on the same task
+    keys.bill.scene.sessions[session] = (task, desk.wg)
+    child = keys.bill.meter.ops.decide(session, "subagent.request")[1]["child_session_id"]
+    assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
+    # the successor after a device failure
+    fail(desk, keys.device)
+    sweep(desk)
+    desk.online(keys.device)
+    desk.transition(session, "failed", "device_shutdown")
+    successor = mains(desk, task)[-1][0]
+    assert successor not in (first, session)
+    assert _order(keys, successor)[:3] == ("subscription", SHARED, pooled)
+    assert all(row[2] == "subscription" for row in _log(keys, successor))
+
+
+def test_an_access_kind_without_a_record_fails_with_credential(keys: Keys) -> None:
+    desk = _desk(keys)
+    _pooled(keys)  # a subscription of the organization and DFX access would serve an unpinned task
+    assert _put(keys, CLAUDE_KEY).status_code == 200
+    _task, session = desk.started()
+    assert _order(keys, session) == (
+        None,
+        None,
+        None,
+        {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"},
+    )
+    assert _log(keys, session)[-1][6] == "combination_unavailable"
+
+
+def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_could_open(keys: Keys) -> None:
+    desk = _desk(keys)
+    _pooled(keys)
+    _obeying(keys, "agent.codex-app-server")
+    assert _put(keys, CODEX_KEY).status_code == 200
+    _task, session = desk.started()
+    assert _order(keys, session) == (None, None, None, RELAY_FAILED)
+    # no step was walked: no candidate was read for it
+    assert _log(keys, session)[-1][8] == []
+    found = keys.state(keys.device)
+    [entry] = [item for item in found["sessions"] if item["session_id"] == session]
+    assert entry["access"] == {"seq": 1, "kind": None, "wait": None, "cause": RELAY_FAILED}
+    assert relay.order_for(UUID(session), "openai") is None
+    assert relay.RelayOrder("https://relay.example", "grant", "openai").as_json() == {
+        "kind": "relay",
+        "relay": {"url": "https://relay.example", "grant": "grant", "family": "openai"},
+    }
+
+
+def test_while_the_feature_is_off_a_pin_to_another_program_fails_and_the_first_program_runs_as_before(
+    keys: Keys,
+) -> None:
+    hub = keys.hub
+    pooled = _pooled(keys)
+
+    def pinned_session(program: str, family: str, kind: str) -> str:
+        session = str(keys.bill.scene.start_session()[1])
+        keys.execute(
+            "INSERT INTO hub.task_combination (task_id, agent_program, provider_family, access_kind, created_at)"
+            " SELECT task_id, %s, %s, %s, %s FROM hub.session WHERE id = %s",
+            program,
+            family,
+            kind,
+            T0,
+            session,
+        )
+        return session
+
+    first = pinned_session("claude-code", "claude", "api_key")
+    other = pinned_session("antigravity-cli", "google", "subscription")
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
+    settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
+    try:
+        # the first program's pin is not read while the feature is off: the walk of the owner's preference
+        assert _decide(keys, first, T0) == Order("subscription", SHARED, pooled)
+        assert _decide(keys, other, T0) == Order(reason="combination_unavailable", detail="feature_off")
+    finally:
+        settings.bind(hub.config)
+    # on again, both pins hold: no API key record, and no relay for the relayed family
+    assert _decide(keys, first, T0) == Order(reason="combination_unavailable", detail="credential")
+    assert _decide(keys, other, T0) == Order(reason="combination_unavailable", detail="relay")
+
+
+# --- the placement of a program not every runner runs ---
+
+
+def test_a_program_waits_for_a_device_that_announces_its_runtime(keys: Keys) -> None:
+    desk = _desk(keys)
+    _obeying(keys)
+    desk.online(keys.issuer)
+    assert _put(keys, CODEX_KEY).status_code == 200
+    task, session = desk.started()
+    assert desk.task(task)["state_reason"] == "combination_unavailable"
+    assert keys.rows("SELECT device_id FROM hub.session WHERE id = %s", session) == [(None,)]
+    # the rescheduling keeps it waiting with the same reason while no device runs the program
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 0
+    keys.execute(
+        "UPDATE hub.device SET features = %s WHERE id = %s",
+        [MODEL_ACCESS_ORDER, "agent.codex-app-server"],
+        keys.device.id,
+    )
+    assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 1
+    assert keys.rows("SELECT device_id::text FROM hub.session WHERE id = %s", session) == [(keys.device.id,)]
+    # a new session of the task goes to that device only
+    with keys.hub.pool.connection() as connection:
+        found = access_inputs(connection, desk, task)
+    assert [item.device_id for item in found] == [keys.device.id]
+
+
+def access_inputs(connection: Any, desk: Desk, task: str) -> list[Any]:
+    from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler's inputs for the assertion only
+
+    return load.inputs(connection, desk.wg, desk.hub.clock(), 60, task=task).candidates
+
+
+# --- the pure parts ---
+
+
+def test_effective_and_the_request_rules() -> None:
+    on, off = Switches("dev", frozenset({MULTI_AGENT})), OFF
+    codex = combinations.find("codex-app-server", "openai", "subscription")
+    assert pinning.effective(None, on) == pinning.Effective()
+    assert pinning.effective(ALLOWED[0], off) == pinning.Effective()
+    assert pinning.effective(codex, off) == pinning.Effective(unavailable="feature_off")
+    assert pinning.effective(codex, on) == pinning.Effective(combination=codex)
+    named = pinning.Requested({"agent_program": "x"}, frozenset({"agent_program"}))
+    pinning.refused_fields(named, on)
+    pinning.refused_fields(pinning.NONE, off)
+    with pytest.raises(HubError) as error:
+        pinning.refused_fields(named, off)
+    assert error.value.detail == {"pointers": ["/agent_program"]}
+    assert named.names_combination
+    assert not pinning.NONE.names_combination
+
+
+def test_the_hosted_orchestrator_is_never_pinned(keys: Keys) -> None:
+    hub, wg = keys.hub, UUID(keys.bill.scene.wg)
+    catalog = hub.config.model_catalog
+    named = pinning.Requested(dict(CODEX_KEY), frozenset(CODEX_KEY))
+    with hub.pool.connection() as connection:
+        assert pinning.for_new_task(connection, wg, pinning.NONE, None, catalog, orchestrator=True) == (None, None)
+        with pytest.raises(HubError) as error:
+            pinning.for_new_task(connection, wg, named, None, catalog, orchestrator=True)
+        assert error.value.detail == {"pointers": ["/agent_program"]}
+        assert pinning.of_task(connection, new_id()) is None
+        pinning.check_model(connection, UUID(new_id()), catalog, DEEPSEEK)  # a task without a pin: any model
+    assert isinstance(Combination("a", "b", "c"), Combination)

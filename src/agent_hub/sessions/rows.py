@@ -139,13 +139,17 @@ TASK_COLUMNS = (
     " (SELECT min(s.draft_missing_since) FROM hub.session s WHERE s.task_id = t.id AND t.state <> 'closed'"
     " AND NOT EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS DISTINCT FROM 'closed')),"
     " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id),"
-    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL)"
+    " (SELECT count(*) FROM hub.pr_link l WHERE l.task_id = t.id AND l.outcome IS NULL),"
+    " (SELECT jsonb_build_object('agent_program', c.agent_program, 'provider_family', c.provider_family,"
+    " 'access_kind', c.access_kind, 'model_id', t.model_id) FROM hub.task_combination c WHERE c.task_id = t.id)"
 )
 """The task columns: `TASK_FIELDS`, then the chosen device and VM (ADR-075; `placement` only when one is chosen) and
 the working modes that are on (ADR-098 section 3; `modes` only when there is one), who booked a closed task as
 completed (HOT-53; `completed_by` only when known), the "no PR" mark (contracts/changes/DRAFT-PR.md;
 `no_pr_at` only while a session reported a first change and the task has no linked pull request that is open or
-merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always)."""
+merged) and the numbers of the task's links and of those without an outcome (`pr_links`, `pr_open`, always), and
+the combination the task is pinned to (ADR-1027, `agent_hub.agents.pinning`; `combination` only for a pinned task:
+a task without a pin runs as before and names none)."""
 SESSION_FIELDS = (
     "session_id",
     "task_id",
@@ -272,7 +276,9 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
     found["last_change_at"] = as_json(max(state_at, activity))
     found.update(runtime(created, closed, state != CLOSED))
     found["actions"] = task_actions(state, found["analysis"], found["main_session_id"], found["agent_profile"])
-    device, vm, modes, completed_by, first_change, links, unended = row[len(TASK_FIELDS) :]
+    device, vm, modes, completed_by, first_change, links, unended, combination = row[len(TASK_FIELDS) :]
+    if combination is not None:
+        found["combination"] = combination
     if device is not None:
         found["placement"] = {"device_id": str(device), "vm_id": vm}
     if modes is not None:

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/workgroup-agent-default-put.request.json",
+  "title": "PUT /v1/workgroups/{wg}/agent-default request",
+  "description": "Body of PUT /v1/workgroups/{wg}/agent-default (03-api.md section 4.5, ADR-1027): the default combination of agent program, provider family and access kind that new tasks of the workgroup take, and optionally its model (absent or null: the program's default); an admin of the workgroup's organization, only while the feature multi_agent is on. A combination outside the hub's one table is 400 request_invalid with the pointers of the values that do not fit.",
+  "type": "object",
+  "properties": {
+    "agent_program": {
+      "$ref": "objects.json#/$defs/agent_program"
+    },
+    "provider_family": {
+      "$ref": "objects.json#/$defs/provider_family"
+    },
+    "access_kind": {
+      "$ref": "objects.json#/$defs/access_kind"
+    },
+    "model_id": {
+      "$ref": "objects.json#/$defs/agent_model"
+    }
+  },
+  "required": [
+    "agent_program",
+    "provider_family",
+    "access_kind"
+  ],
+  "additionalProperties": false
+}

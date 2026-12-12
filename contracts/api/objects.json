@@ -448,6 +448,10 @@
           "type": "integer",
           "minimum": 0,
           "description": "contracts/changes/PR-LINKS.md: the number of the task's links without an outcome (open, or nothing reported)"
+        },
+        "combination": {
+          "$ref": "#/$defs/agent_combination",
+          "description": "ADR-1027 (contracts/changes/ADR-1027.md): the agent program, provider family, access kind and model the task was created with and keeps for its whole life; absent for a task created before that or while the feature multi_agent was off (it runs on the first agent program as before) and from an older hub"
         }
       },
       "required": [
@@ -465,6 +469,157 @@
         "title_event_id",
         "pr_links",
         "pr_open"
+      ],
+      "additionalProperties": false
+    },
+    "agent_program": {
+      "type": "string",
+      "enum": [
+        "claude-code",
+        "codex-app-server",
+        "antigravity-cli"
+      ],
+      "description": "ADR-1027: an agent program of the hub's one table"
+    },
+    "provider_family": {
+      "type": "string",
+      "enum": [
+        "claude",
+        "openrouter",
+        "openai",
+        "google"
+      ],
+      "description": "ADR-1027 (ADR-791): a provider family"
+    },
+    "access_kind": {
+      "type": "string",
+      "enum": [
+        "subscription",
+        "api_key",
+        "platform"
+      ],
+      "description": "ADR-1027: an access kind"
+    },
+    "agent_model": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/model_id"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "description": "ADR-1027: the model of a combination, null: the program's default"
+    },
+    "agent_combination": {
+      "type": "object",
+      "description": "ADR-1027: one combination of agent program, provider family and access kind of the hub's one table (agent_combinations of GET /v1/workgroups/{wg}), with the model (null: the program's default)",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "access_kind": {
+          "$ref": "#/$defs/access_kind"
+        },
+        "model_id": {
+          "$ref": "#/$defs/agent_model"
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "model_id"
+      ],
+      "additionalProperties": false
+    },
+    "agent_default": {
+      "type": "object",
+      "description": "ADR-1027: the default combination of a workgroup that its new tasks take at their creation, with who set it and when (both null for the default the migration or the hub's rule gave)",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "access_kind": {
+          "$ref": "#/$defs/access_kind"
+        },
+        "model_id": {
+          "$ref": "#/$defs/agent_model"
+        },
+        "set_by": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "set_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "model_id",
+        "set_by",
+        "set_at"
+      ],
+      "additionalProperties": false
+    },
+    "agent_combination_row": {
+      "type": "object",
+      "description": "ADR-1027: one allowed combination as GET /v1/workgroups/{wg} publishes the table: the device feature a device needs to run the program (null for the first program) and whether its family reaches its model only through the central relay",
+      "properties": {
+        "agent_program": {
+          "$ref": "#/$defs/agent_program"
+        },
+        "provider_family": {
+          "$ref": "#/$defs/provider_family"
+        },
+        "access_kind": {
+          "$ref": "#/$defs/access_kind"
+        },
+        "runtime_feature": {
+          "anyOf": [
+            {
+              "type": "string",
+              "enum": [
+                "agent.codex-app-server",
+                "agent.antigravity-cli"
+              ]
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "relayed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "agent_program",
+        "provider_family",
+        "access_kind",
+        "runtime_feature",
+        "relayed"
       ],
       "additionalProperties": false
     },

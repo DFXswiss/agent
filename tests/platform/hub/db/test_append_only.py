@@ -249,6 +249,9 @@ def test_every_append_only_table_has_both_triggers_enabled_always(owner: psycopg
     # and the model binding of a session that never changes, before an update of its columns (ADR-791, migration
     # 0101_session_model_binding; 16 = update)
     expected.append(("session", "session_binding_fixed", "O", 1 | 2 | 16, "session_binding_fixed"))
+    # and the combination of a task that never changes, before every update (ADR-1027, migration
+    # 20261212110500_agent_combinations)
+    expected.append(("task_combination", "task_combination_fixed", "O", 1 | 2 | 16, "task_combination_fixed"))
     assert sorted(rows) == sorted(expected)
 
 

@@ -37,6 +37,7 @@ from uuid import UUID
 from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
+from agent_hub.agents import combinations, pinning
 from agent_hub.agents.identity import actor
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
@@ -104,6 +105,16 @@ class CreateTaskRequest(BaseModel):
     """The task's model (KONZEPT E-65, ADR-641 section 1); omitted: the owner's default. Null is no model ID."""
     imported: StrictBool = False
     """A captured task from a bulk import (ADR-455 section 7)."""
+    agent_program: Any = None
+    provider_family: Any = None
+    access_kind: Any = None
+    """The task's combination (ADR-1027, `agent_hub.agents.pinning`): all three or none, only while the feature
+    `multi_agent` is on; checked by the service against the one table (`agent_hub.agents.combinations`)."""
+
+    def combination(self) -> pinning.Requested:
+        """The combination fields the request named."""
+        given = frozenset(name for name in combinations.FIELDS if name in self.model_fields_set)
+        return pinning.Requested({name: getattr(self, name) for name in given}, given)
 
 
 class LinkRequest(BaseModel):
@@ -195,6 +206,8 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
     identity = None if body.github_identity is None else body_id(body.github_identity, "/github_identity")
     if "model_id" in body.model_fields_set and body.model_id is None:
         raise HubError("request_invalid", detail={"pointers": ["/model_id"]})
+    combination = body.combination()
+    pinning.refused_fields(combination, context.config.features)
     ticket = service.Ticket(
         urgency=fields.URGENCIES[1]
         if body.urgency is None
@@ -215,6 +228,7 @@ async def create_task(context: Context, principal: CurrentPrincipal, body: Creat
         start=body.start,
         model_id=body.model_id,
         imported=body.imported,
+        combination=combination,
     )
     return await asyncio.to_thread(_run, context, write, user, task_id, wg_id, body.events)
 

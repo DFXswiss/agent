@@ -122,6 +122,9 @@ LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
+COMBINATION_UNAVAILABLE = "combination_unavailable"
+"""The workgroup has devices, but none announces the runtime of the agent program the task is pinned to (ADR-1027,
+`agent_hub.scheduler.load.no_runtime`): the session waits for such a device."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
 CAPACITY_KEYS = ("vm_memory_budget_mib", "vm_memory_used_mib", "vm_slots_total", "vm_slots_free", "pool_ready")
 OPTIONAL_KEYS = (
@@ -184,6 +187,7 @@ CATEGORIES: Mapping[str, str] = {
     NO_DEVICE: WAITING_FOR_DEVICE,
     PLATFORM_ACCESS_REQUIRED: WAITING_FOR_DEVICE,
     LOAD_UNKNOWN: WAITING_FOR_DEVICE,
+    COMBINATION_UNAVAILABLE: WAITING_FOR_DEVICE,
     CREDIT_EXHAUSTED: WAITING_FOR_CREDIT,
     DEVICE_FAILED: INTERRUPTED,
 }

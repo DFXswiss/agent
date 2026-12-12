@@ -1,0 +1,26 @@
+{
+  "agent_default": {
+    "agent_program": "codex-app-server",
+    "provider_family": "openai",
+    "access_kind": "subscription",
+    "model_id": null,
+    "set_by": "0193002d-0000-7000-8000-000000000001",
+    "set_at": "2026-12-12T10:00:00.000Z"
+  },
+  "agent_combinations": [
+    {
+      "agent_program": "claude-code",
+      "provider_family": "claude",
+      "access_kind": "subscription",
+      "runtime_feature": null,
+      "relayed": false
+    },
+    {
+      "agent_program": "codex-app-server",
+      "provider_family": "openai",
+      "access_kind": "subscription",
+      "runtime_feature": "agent.codex-app-server",
+      "relayed": true
+    }
+  ]
+}

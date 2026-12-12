@@ -27,8 +27,8 @@ def test_the_table_holds_exactly_the_owners_combinations() -> None:
         ("antigravity-cli", "google", "subscription"),
         ("antigravity-cli", "google", "api_key"),
     ]
-    assert combinations.DEFAULT == Combination("claude-code", "claude", "subscription")
-    assert combinations.RELAYED_FAMILIES == {"openai", "google"}
+    assert Combination("claude-code", "claude", "subscription") == combinations.DEFAULT
+    assert {"openai", "google"} == combinations.RELAYED_FAMILIES
     assert combinations.RUNTIME_FEATURES == {
         "codex-app-server": "agent.codex-app-server",
         "antigravity-cli": "agent.antigravity-cli",
