@@ -1149,7 +1149,6 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found += _canceller_breaches(name, data, workflows)
         elif name.startswith("ci-cancel"):
             found.append(f"{name}: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)")
-            found += _event_breaches(name, data)
         # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
         found += example_breaches(name, data)
         for job_name, job in (data.get("jobs") or {}).items():
@@ -1237,6 +1236,16 @@ def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
+
+
+def test_a_stray_canceller_is_named_as_one_and_judged_by_no_signal_rule() -> None:
+    """A canceller file besides `CANCEL_FILE` is refused as such (ADR-957); no check of the removed release signal
+    (`_event_breaches`, ADR-871 phase 3) runs on it."""
+    workflows = committed()
+    workflows["ci-cancel-extra.yml"] = workflows[CANCEL_NOTHING]
+    found = [line for line in violations(workflows) if line.startswith("ci-cancel-extra.yml")]
+    assert f"ci-cancel-extra.yml: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)" in found
+    assert not [line for line in found if "case-sensitive release check" in line]
 
 
 def test_the_guard_workflows_are_removed_and_a_guard_added_again_is_a_breach() -> None:

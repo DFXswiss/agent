@@ -239,4 +239,6 @@ pinned whole are the gate, the canceller and the workflow it calls, `release sou
 consumer examples of the guard (`CONTROL_FILE_PINS`). No workflow of this repository follows the runs of a pull request (`workflow_run`), and only the
 gate runs on a comment; `tests/platform/test_ci_start_rule.py` fails on either workflow coming back. The sections above
 about the guard's job, its groups and the signal stay the rule for the repositories that still install them from
-`examples/`.
+`examples/`, in the example's form: ADR-957's amendment of the guard's `workflow_run` (a light push run of `develop` or
+`staging` as a release head's run, no run of `main`, the `a38-guard.yml` row of the table above) applied only to this
+repository's removed guard, and the example keeps taking the signal's `pull_request` run alone.
