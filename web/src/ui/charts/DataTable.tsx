@@ -17,6 +17,10 @@ import { useI18n } from '../i18n';
 import { pointKind, pointTime } from './preview';
 import type { ChartProps } from './types';
 
+/** A total of the hub (`ChartProps.totals`) as the chart writes its values; "–" where the hub sent none. */
+const totalOf = (value: number | undefined, format: (value: number) => string): string =>
+  value === undefined ? '–' : format(value);
+
 /** The most buckets of a chart range (30 and 90 days: 360). */
 export const TABLE_ROWS = 360;
 
@@ -64,6 +68,11 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
                 {label}
               </th>
             ))}
+            {props.totals !== undefined && (
+              <th scope="col" className="px-2 py-1" data-testid="monitoring.chart.table.total">
+                {props.totals.label}
+              </th>
+            )}
           </tr>
         </thead>
         <tbody>
@@ -85,6 +94,11 @@ export function DataTable(props: ChartProps & { readonly timeLabel: string }) {
                   </td>
                 );
               })}
+              {props.totals !== undefined && (
+                <td className="px-2 py-1 tabular-nums" data-testid="monitoring.chart.table.total.value">
+                  {totalOf(props.totals.values[index], props.format)}
+                </td>
+              )}
             </tr>
           ))}
         </tbody>

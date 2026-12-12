@@ -8,7 +8,8 @@
 //   müssen nach oben."; one below the other in the full width on one time axis, below one row with the range and the
 //   preview), the course of "net x% free" over time (`FreeChart`, ADR-091
 //   section 3c: one line per category and provider, with the preview, ADR-091 section 3d) and the token use per hour
-//   as bars over the range of its switch (`HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
+//   as bars over the range of its switch (`TokenUseChart`: the whole workspace with `workspace_usage`, ADR-896 section 8;
+//   else `HoursChart`, SUB-HOURS). Below them only the subscriptions that ask their
 //   owner for a login or a check (as "Action needed" counts them, at most three), and the list itself closed behind
 //   one line "Show subscriptions (n)" (`?list=1` opens it: at most ten subscriptions, the least free first – the hub's
 //   order –, one line each, `OverviewRow`: name, usable or not, the share left as a bar, the time to its reset) with
@@ -65,7 +66,7 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
-import { HoursChart } from '../../subscriptions/HoursChart';
+import { TokenUseChart } from '../../subscriptions/WorkspaceHoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
@@ -400,7 +401,7 @@ function Charts({
         now={state.now}
       />
       {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <HoursChart range={range} course={variant.history?.series.map((series) => series.metric)} axis={course.axis} />
+      <TokenUseChart range={range} course={variant.history?.series.map((series) => series.metric)} axis={course.axis} />
     </section>
   );
 }
@@ -438,7 +439,7 @@ export function SubscriptionsScreen() {
             aria-label={t('subscriptions.hours.title')}
             data-testid="subscriptions.charts"
           >
-            <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
+            <TokenUseChart range={historyRange(rangeId)} onRange={setRangeId} />
           </section>
         </>
       )}

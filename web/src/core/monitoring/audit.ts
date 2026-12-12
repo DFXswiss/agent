@@ -229,6 +229,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.session_starts',
   'read.org.support',
   'read.org.tasks.counts',
+  'read.org.usage.hours',
   'read.personal_rules',
   'read.platform.central',
   'read.platform.enrollments',

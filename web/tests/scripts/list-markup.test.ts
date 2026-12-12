@@ -360,6 +360,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     count: 1,
     reason: 'the fixed ranges of a time-series chart (a closed list of at most seven)',
   },
+  'src/ui/subscriptions/WorkspaceHoursChart.tsx': {
+    count: 1,
+    reason: 'the first people of a workspace above its bars (at most PEOPLE_SHOWN, five; ADR-896 section 8)',
+  },
   'src/ui/charts/Sparkline.tsx': {
     count: 3,
     reason:
