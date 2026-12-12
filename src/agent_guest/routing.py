@@ -50,6 +50,7 @@ STATUS_BY_CODE = {
     "not_assigned": 409,
     "id_conflict": 409,
     "state_conflict": 409,
+    "combination_unavailable": 409,
     "size_exceeded": 413,
     "rate_limited": 429,
     "sandbox_failed": 500,

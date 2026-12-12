@@ -132,7 +132,7 @@ from functools import partial
 from pathlib import Path
 from typing import Any, Protocol
 
-from agent_guest import contexts, fscrypt, harness, journalseal, profiles, registry, skills, tmux, toolsready
+from agent_guest import contexts, fscrypt, harness, journalseal, profiles, registry, relay, skills, tmux, toolsready
 from agent_guest.clock import iso_ms
 from agent_guest.control import ControlContext
 from agent_guest.driver import AgentDriver, ClaudeCodeDriver, DriverError, Launch
@@ -188,11 +188,13 @@ CONTINUED_SENTENCE = "Your conversation continues in a new sandbox of the platfo
 
 
 class SessionError(Exception):
-    """A request the manager refuses; ``code`` is a guest error code (``guest/error.response.json``)."""
+    """A request the manager refuses; ``code`` is a guest error code (``guest/error.response.json``) and ``cause`` its
+    ``detail.cause`` (for ``combination_unavailable`` the detail of ADR-1027, for example ``relay``)."""
 
-    def __init__(self, code: str) -> None:
+    def __init__(self, code: str, cause: str | None = None) -> None:
         super().__init__(code)
         self.code = code
+        self.cause = cause
 
 
 @dataclass(frozen=True)
@@ -513,6 +515,7 @@ class SessionManager:
             raise SessionError("request_invalid")
         if data.get("restore") is not None and data.get("resume_claude_session_id") is not None:
             raise SessionError("request_invalid")
+        program_check(data)
         model = data["model"]
         try:
             self.driver.model_env(model["access"], model["env"])
@@ -1597,6 +1600,24 @@ class SessionManager:
             except Exception:
                 sys.stderr.write(f"agent-guest-control: session event {event} failed\n")
                 traceback.print_exc(file=sys.stderr)
+
+
+def program_check(data: Mapping[str, Any]) -> relay.Program:
+    """The agent program of a start request (``agent_program``, absent: the first program; ADR-1027). A start runs
+    exactly this program or is refused - never another one: an unknown name is ``request_invalid``; a relay-only
+    program without the boot key of P3 (``relay.opener``) is ``combination_unavailable`` with cause ``relay``, so the
+    session fails visibly instead of running without its model access; and until the session manager drives the
+    further programs (their runtimes are ``codex_runtime.py`` and ``antigravity_runtime.py``) such a start is
+    ``combination_unavailable`` with cause ``device_runtime``."""
+    try:
+        program = relay.program_of(data.get("agent_program"))
+    except relay.RelayError:
+        raise SessionError("request_invalid") from None
+    if program.relay_only and relay.opener() is None:
+        raise SessionError(relay.UNAVAILABLE, relay.DETAIL_RELAY)
+    if program.relay_only:
+        raise SessionError(relay.UNAVAILABLE, relay.DETAIL_DEVICE_RUNTIME)
+    return program
 
 
 def _identity(data: Mapping[str, Any]) -> dict[str, Any]:
