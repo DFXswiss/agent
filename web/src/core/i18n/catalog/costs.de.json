@@ -78,6 +78,7 @@
   "person.search": "Nach Tasknummer suchen",
   "models.page": "Tokens nach Modell",
   "models.search": "Nach Modell suchen",
+  "models.truncated": "Die Liste zeigt die 1000 Modelle mit den höchsten Kosten.",
   "share.type": "Anteil von {type} an den {kind} Kosten",
   "share.model": "Anteil von {model} an den berechneten Token-Kosten",
   "share.person": "Anteil von {name} an den {kind} Kosten",

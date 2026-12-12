@@ -64,7 +64,16 @@ export function CostsModelsScreen() {
       sorts={order.sorts}
       ready={answer !== null}
       page={50}
-      intro={<PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />}
+      intro={
+        <>
+          <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
+          {answer?.modelsTruncated === true && (
+            <p className="text-sm text-gray-600" data-testid="costs.models.truncated">
+              {t('costs.models.truncated')}
+            </p>
+          )}
+        </>
+      }
       empty={
         answer === null ? (
           <ReadState read={read} asked={state.query !== null} />

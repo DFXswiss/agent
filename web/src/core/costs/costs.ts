@@ -133,6 +133,8 @@ export interface CostView {
   readonly totals: CostTotals;
   readonly byType: { readonly computed: readonly TypeRow[]; readonly real: readonly TypeRow[] };
   readonly models: readonly ModelRow[];
+  /** The span has more models than the hub lists (`models_truncated`, at most 1000 listed). */
+  readonly modelsTruncated: boolean;
   readonly series: CostSeries;
   /** The rates in force in the span (the overview's; null for one person's page, which names none). */
   readonly rates: CostRates | null;
@@ -371,6 +373,7 @@ function view(body: unknown, overview: boolean): CostView & { readonly raw: Reco
     totals: found,
     byType: { computed: rows(types.computed, typeRow), real: rows(types.real, typeRow) },
     models: rows(body.models, modelRow),
+    modelsTruncated: body.models_truncated === true,
     series: course,
     rates: rates(body.rates),
     raw: body,

@@ -78,6 +78,7 @@
   "person.search": "Search by task number",
   "models.page": "Tokens by model",
   "models.search": "Search by model",
+  "models.truncated": "The list shows the 1,000 models with the highest costs.",
   "share.type": "Share of {type} of the {kind} costs",
   "share.model": "Share of {model} of the computed token costs",
   "share.person": "Share of {name} of the {kind} costs",

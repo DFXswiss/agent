@@ -154,6 +154,13 @@ describe('the overview', () => {
     expect([found.people, found.topTasks, found.models, found.byType.computed]).toEqual([[], [], [], []]);
   });
 
+  it('marks the models the hub cut, in both answers; absent: not cut', () => {
+    expect(parseOverview({ ...overview(), models_truncated: true }).modelsTruncated).toBe(true);
+    expect(parseOverview(overview()).modelsTruncated).toBe(false);
+    expect(parsePerson({ ...personAnswer(ADA, []), models_truncated: true }).modelsTruncated).toBe(true);
+    expect(parsePerson(personAnswer(ADA, [])).modelsTruncated).toBe(false);
+  });
+
   it('marks the full lists the hub cut, and reads absent counts of more rows as none', () => {
     const found = parseOverview(
       overview({ extra: { people_truncated: true, tasks_truncated: true, people_more: null, tasks_more: 'x' } }),

@@ -524,6 +524,12 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
           {...(allTo !== null && { allTo })}
           testId="costs.models.overview"
         >
+          {/* every model here (a page that is a full list itself): say where the hub cut them, as on the full list */}
+          {allTo === null && view.modelsTruncated && (
+            <p className={QUIET} data-testid="costs.models.truncated">
+              {t('costs.models.truncated')}
+            </p>
+          )}
           <ResponsiveTable
             label={t('costs.models.title')}
             columns={columns}

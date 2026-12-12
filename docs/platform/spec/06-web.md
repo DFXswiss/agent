@@ -2706,7 +2706,9 @@ task by its number and, where the caller reads it, its title.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
 - **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
   computed first, the model not known last), each with the computed and the real amount, the hub's share as a
-  `UsageBar` and the tokens; a search by the model's name; the period of the overview kept in the address; the order
+  `UsageBar` and the tokens; a search by the model's name; "The list shows the 1,000 models with the highest costs"
+  while the hub cut them (`models_truncated`, also on the page of one person, which lists every model); the period of
+  the overview kept in the address; the order
   control as on the other full lists, sent as `models_sort` (computed or real costs, tokens).
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.

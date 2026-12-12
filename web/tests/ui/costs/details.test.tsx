@@ -6,7 +6,7 @@
 import { cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { HubError } from '../../../src/core/net/signedFetch';
-import { ORG, overview } from '../../core/costs/fixtures';
+import { ADA, ORG, overview, personAnswer } from '../../core/costs/fixtures';
 import { open, paramsOf } from './world';
 
 vi.mock('../../../src/ui/charts/UPlotChart', () => ({ default: () => <p data-testid="uplot" /> }));
@@ -135,6 +135,25 @@ describe('the tokens by model', () => {
     fireEvent.change(screen.getByRole('searchbox', { name: 'Search by model' }), { target: { value: 'not known' } });
     await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(1));
     expect(screen.getByTestId('costs.model.name')).toHaveTextContent('Model not known');
+  });
+
+  it('says when the hub cut the models, on their full list and on the page of one person', async () => {
+    open(`${COSTS}/models`, () => ({ ...overview(), models: MODELS, models_truncated: true }));
+    expect(await screen.findByTestId('costs.models.truncated')).toHaveTextContent(
+      'The list shows the 1,000 models with the highest costs.',
+    );
+    cleanup();
+    open(`${COSTS}/people/${ADA}?types=1&models=1`, () => ({
+      ...personAnswer(ADA, []),
+      models: MODELS,
+      models_truncated: true,
+    }));
+    expect(await screen.findByTestId('costs.models.truncated')).toBeVisible();
+    cleanup();
+    // not cut: no hint
+    open(`${COSTS}/models`, () => ({ ...overview(), models: MODELS }));
+    await waitFor(() => expect(screen.getAllByTestId('costs.model.row')).toHaveLength(9));
+    expect(screen.queryByTestId('costs.models.truncated')).toBeNull();
   });
 
   it('says when the period has no tokens, and shows a failure in place of the list', async () => {
