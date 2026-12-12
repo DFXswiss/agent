@@ -4,7 +4,7 @@
 |---|---|
 | `GET /v1/tasks/{task}/monitor` | `task:read`: the task's monitor (`404` for a task that never had the mode) |
 | `PUT /v1/tasks/{task}/monitor` | `wg:write`: pause, resume, interval, bounds (`409 conflict` `monitor_off`) |
-| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first |
+| `GET /v1/monitors` | `user`: the monitors of the tasks the user reads, newest change first, `truncated` when cut |
 | `PUT /v1/device/tasks/{task}/monitor/runs/{run}` | `device:wg`: the report of a run ordered for the device |
 | `PUT /v1/device/tasks/{task}/monitor/wakes/{wake}` | `device:wg`: the wake was delivered to the session |
 
@@ -190,11 +190,16 @@ async def list_monitors(context: Context, principal: CurrentPrincipal) -> dict[s
                 " ON t.id = m.task_id ORDER BY m.updated_at DESC, m.task_id DESC"
             ).fetchall()
             listed: list[dict[str, Any]] = []
+            truncated = False
             for found in rows:
                 task = TaskRow(*found)
-                if len(listed) < LIST_MAX and rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
-                    listed.append(read(connection, task, now))
-            return {"monitors": listed}
+                if not rights.can(connection, user, rights.TASK_READ, wg_id=task.wg_id):
+                    continue
+                if len(listed) == LIST_MAX:
+                    truncated = True  # one more readable monitor than the list returns: the answer says it was cut
+                    break
+                listed.append(read(connection, task, now))
+            return {"monitors": listed, "truncated": truncated}
 
     return await asyncio.to_thread(run)
 

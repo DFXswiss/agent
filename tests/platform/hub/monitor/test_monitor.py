@@ -185,8 +185,43 @@ def test_the_list_holds_the_monitors_the_user_reads(ops: Ops) -> None:
     listed = ops.scene.reader.browser.get("/v1/monitors")
     assert listed.status_code == 200, listed.text
     assert [item["task_id"] for item in listed.json()["monitors"]] == [other, task]
+    assert listed.json()["truncated"] is False
     ops.desk.execute("UPDATE hub.monitor SET wg_id = wg_id")  # nothing to hide: the stranger reads no workgroup
-    assert ops.scene.stranger.browser.get("/v1/monitors").json() == {"monitors": []}
+    assert ops.scene.stranger.browser.get("/v1/monitors").json() == {"monitors": [], "truncated": False}
+
+
+def _more_monitors(ops: Ops, task: str, count: int) -> None:
+    """`count` more monitors of new tasks in `task`'s workgroup, older than `task`'s monitor."""
+    ids = [new_id() for _ in range(count)]
+    ops.desk.execute(
+        "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+        " SELECT unnest(%s::uuid[]), org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at"
+        " FROM hub.task WHERE id = %s",
+        ids,
+        task,
+    )
+    ops.desk.execute(
+        "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at)"
+        " SELECT unnest(%s::uuid[]), org_id, wg_id, 'running', interval_s, wakes_per_hour, daily_cost_cap_micro_usd,"
+        " state_at, created_at, updated_at - interval '1 second' FROM hub.monitor WHERE task_id = %s",
+        ids,
+        task,
+    )
+
+
+def test_the_list_says_when_it_was_cut(ops: Ops) -> None:
+    task, _session = _on(ops)
+    _checked(ops, task)
+    _more_monitors(ops, task, 99)
+    whole = ops.scene.reader.browser.get("/v1/monitors")
+    assert whole.status_code == 200, whole.text
+    assert (len(whole.json()["monitors"]), whole.json()["truncated"]) == (100, False)  # exactly 100: nothing left out
+    _more_monitors(ops, task, 1)
+    assert ops.desk.rows("SELECT count(*) FROM hub.monitor") == [(101,)]
+    cut = ops.scene.reader.browser.get("/v1/monitors").json()
+    assert (len(cut["monitors"]), cut["truncated"]) == (100, True)  # 101 readable: the list says it was cut
+    assert cut["monitors"][0]["task_id"] == task  # the newest change first
 
 
 def test_no_run_without_a_check_a_live_session_or_the_mode(ops: Ops) -> None:

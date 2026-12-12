@@ -35,5 +35,6 @@
       "wakes_last_hour": 1,
       "cost_today_micro_usd": 1200
     }
-  ]
+  ],
+  "truncated": true
 }
