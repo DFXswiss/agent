@@ -1827,6 +1827,9 @@
   },
   "src/agent_runner/operations/hold.py": {
    "MAX_ASK_AGAIN": "time"
+  },
+  "src/agent_hub/tasks/people.py": {
+   "PEOPLE_MAX": "page"
   }
  },
  "slices": {
@@ -2346,7 +2349,8 @@
    "/$defs/pr_link_auto_merge/properties/refusals/maximum": "retry",
    "/$defs/auto_merge_assignment/properties/release_bases/maxItems": "answer",
    "/$defs/auto_merge_conditions/properties/checks/maxItems": "setting",
-   "/$defs/auto_merge_assignment/properties/protected_paths/maxItems": "answer"
+   "/$defs/auto_merge_assignment/properties/protected_paths/maxItems": "answer",
+   "/$defs/task_count_people/properties/items/maxItems": "page"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -3300,6 +3304,12 @@
   },
   "contracts/api/device-mailbox-write-use.response.json": {
    "/properties/retry_after_seconds/anyOf/0/maximum": "time"
+  },
+  "contracts/api/device-auto-merge-attempts-post.request.json": {
+   "/properties/ids/maxItems": "answer"
+  },
+  "contracts/api/device-auto-merge-attempts-post.response.json": {
+   "/properties/settled/maxItems": "answer"
   }
  }
 }
