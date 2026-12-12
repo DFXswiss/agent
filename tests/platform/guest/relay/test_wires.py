@@ -68,6 +68,84 @@ def test_a_gemini_route_outside_the_wire_is_not_found(path: str) -> None:
     assert (error.value.status, error.value.code) == (404, "not_found")
 
 
+FUNCTION = {"type": "function", "name": "mcp__platform__get_context", "parameters": {}}
+CUSTOM = {"type": "custom", "name": "apply_patch"}
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"tools": []},
+        {"tools": [FUNCTION, CUSTOM]},
+        {"tool_choice": "auto"},
+        {"tool_choice": "none"},
+        {"tool_choice": "required"},
+        {"tool_choice": {"type": "function", "name": "x"}},
+        {"tool_choice": None},
+    ],
+)
+def test_a_responses_request_may_offer_the_programs_own_tools(changes: dict[str, object]) -> None:
+    assert wire_for("openai").request("/v1/responses", raw({**RESPONSES, **changes})).model == "gpt-6-codex"
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"tools": [FUNCTION, {"type": "web_search"}]},
+        {"tools": [{"type": "web_search_preview"}]},
+        {"tools": [{"type": "code_interpreter", "container": {"type": "auto"}}]},
+        {"tools": [{"type": "mcp", "server_url": "https://example.com/mcp"}]},
+        {"tools": [{"type": "local_shell"}]},
+        {"tools": [{"type": "file_search"}]},
+        {"tools": ["function"]},
+        {"tools": [{}]},
+        {"tools": {"type": "function"}},
+        {"tools": None},
+        {"tool_choice": {"type": "web_search"}},
+        {"tool_choice": "web_search"},
+        {"tool_choice": 1},
+    ],
+)
+def test_a_responses_request_with_a_tool_the_provider_runs_is_refused(changes: dict[str, object]) -> None:
+    with pytest.raises(WireRefused) as error:
+        wire_for("openai").request("/v1/responses", raw({**RESPONSES, **changes}))
+    assert (error.value.status, error.value.code) == (400, "request_invalid")
+
+
+GEMINI = "/v1beta/models/gemini-4-neon-high:streamGenerateContent"
+
+
+@pytest.mark.parametrize(
+    "tools",
+    [
+        [{"functionDeclarations": [{"name": "run"}]}],
+        [{"function_declarations": []}, {"functionDeclarations": []}],
+        [{}],
+        [],
+    ],
+)
+def test_a_gemini_request_may_offer_function_declarations(tools: list[object]) -> None:
+    assert wire_for("google").request(GEMINI, raw({"contents": [], "tools": tools})).model == "gemini-4-neon-high"
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        {"tools": [{"googleSearch": {}}]},
+        {"tools": [{"functionDeclarations": [], "codeExecution": {}}]},
+        {"tools": [{"urlContext": {}}]},
+        {"tools": [{"google_search_retrieval": {}}]},
+        {"tools": ["functionDeclarations"]},
+        {"tools": {"functionDeclarations": []}},
+        {"tool_choice": {"type": "googleSearch"}},
+    ],
+)
+def test_a_gemini_request_with_a_tool_the_provider_runs_is_refused(body: dict[str, object]) -> None:
+    with pytest.raises(WireRefused) as error:
+        wire_for("google").request(GEMINI, raw({"contents": [], **body}))
+    assert (error.value.status, error.value.code) == (400, "request_invalid")
+
+
 def test_token_counts_journal_no_usage() -> None:
     wire = wire_for("google")
     assert wire.counts_usage("/v1beta/models/m:streamGenerateContent")

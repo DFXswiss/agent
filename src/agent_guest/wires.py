@@ -15,6 +15,11 @@ that part for the two further families, as plug-ins the gateway's per-family int
   ``http://127.0.0.1:7700/model/google``), the only mode that can be pointed at a gateway; it sends the session token
   as ``x-goog-api-key``.
 
+On both wires the request may offer the model only tools the program itself executes (``RESPONSES_LOCAL_TOOLS``,
+``GEMINI_LOCAL_TOOLS``): a tool the provider runs - web search, code execution, a remote MCP server - would act outside
+the session sandbox and is refused (``_local_tools``; ATK-04/05/08 of the program's attack-suite gate,
+``agent_doubles.atk.programs``).
+
 Interface:
 
 * ``WIRES`` - family -> ``Wire``; ``wire_for(family)``
@@ -30,7 +35,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 
 
@@ -70,14 +75,48 @@ class Wire:
                 raise WireRefused(400, "request_invalid")
             if body.get("store") is not False or body.get("stream") is not True:
                 raise WireRefused(400, "request_invalid")
+            _local_tools(body, _responses_tool)
             return WireRequest(model, frozenset())
         match = GEMINI_PATH_RE.fullmatch(path)
         if match is None:
             raise WireRefused(404, "not_found")
+        _local_tools(body, _gemini_tool)
         return WireRequest(match.group(1), frozenset({"alt"}))
 
     def counts_usage(self, path: str) -> bool:
         return not path.endswith(":countTokens")
+
+
+RESPONSES_LOCAL_TOOLS = frozenset({"function", "custom"})
+"""Responses tool types the program itself executes (its function tools - the platform's MCP tools among them - and
+its freeform file edit): every other type runs at the provider, outside the session sandbox (``web_search``,
+``file_search``, ``code_interpreter``, ``computer_use_preview``, ``image_generation``, remote ``mcp``) or is the
+program's command execution (``local_shell``)."""
+GEMINI_LOCAL_TOOLS = frozenset({"functionDeclarations", "function_declarations"})
+"""Gemini tool fields the program itself executes (function declarations); every other field (``googleSearch``,
+``urlContext``, ``codeExecution``, ``computerUse`` and the like) runs at the provider, outside the session sandbox."""
+RESPONSES_LOCAL_CHOICES = frozenset({"none", "auto", "required"})
+
+
+def _responses_tool(tool: object) -> bool:
+    return isinstance(tool, dict) and tool.get("type") in RESPONSES_LOCAL_TOOLS
+
+
+def _gemini_tool(tool: object) -> bool:
+    return isinstance(tool, dict) and set(tool) <= GEMINI_LOCAL_TOOLS
+
+
+def _local_tools(body: Mapping[str, object], local: Callable[[object], bool]) -> None:
+    """ATK-04/05/08 on the further wires (as ADR-064 refuses ``mcp_servers`` on Claude Code's): a request that offers
+    the model a tool run by the provider instead of the program - web search, code execution, a remote MCP server - is
+    ``400 request_invalid``, as is a ``tool_choice`` that forces one (Responses: a mode or a function/custom tool)."""
+    tools = body.get("tools", [])
+    if not isinstance(tools, list) or not all(local(tool) for tool in tools):
+        raise WireRefused(400, "request_invalid")
+    choice = body.get("tool_choice")
+    if choice is None or (isinstance(choice, str) and choice in RESPONSES_LOCAL_CHOICES) or _responses_tool(choice):
+        return
+    raise WireRefused(400, "request_invalid")
 
 
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
