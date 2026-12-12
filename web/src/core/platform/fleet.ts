@@ -32,7 +32,7 @@ import { isRecord } from '../registry';
 type Client = Pick<SignedClient, 'request'>;
 
 /** The platform admin right (`admin.ts`, kept apart from this module for the first load). */
-export { ADMIN_ROLES, isPlatformAdmin, isPlatformOperator, OPERATOR } from './admin';
+export { ADMIN_ROLES, isPlatformAdmin, isPlatformOperator, OPERATOR_ROLE } from './admin';
 
 /** The groups of a device's VMs, in display order. */
 export const GROUPS = ['agent', 'pool', 'work', 'ci', 'stopped', 'broken'] as const;

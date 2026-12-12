@@ -6,11 +6,12 @@ import { VerifiedPlatformLog } from '../../../src/core/log/platform';
 import { pairKey } from '../../../src/core/log/state';
 import { HubError } from '../../../src/core/net/signedFetch';
 import { isDeviceRetirement } from '../../../src/core/org/retirement';
+import { OPERATOR_ROLE as SUBSCRIPTION_OPERATOR_ROLE } from '../../../src/core/subscriptions/subscriptions';
 import {
   decertifyCommand,
   DEVICE_RETIREMENT,
   isPlatformOperator,
-  OPERATOR,
+  OPERATOR_ROLE,
   readRetired,
   RETIRE_REASON_MAX,
   retireDevice,
@@ -38,7 +39,9 @@ describe('the platform operator right', () => {
         ...current.states,
         current.state.with({ roles: new Map([[pairKey(w.me.id, role), 1]]) }),
       ]).state;
-    expect(OPERATOR).toBe('operator');
+    expect(OPERATOR_ROLE).toBe('operator');
+    // one definition: the subscriptions read the same constant
+    expect(SUBSCRIPTION_OPERATOR_ROLE).toBe(OPERATOR_ROLE);
     expect(isPlatformOperator(null, w.me.id)).toBe(false);
     expect(isPlatformOperator(withRole('operator'), null)).toBe(false);
     expect(isPlatformOperator(current.state, w.me.id)).toBe(false);
@@ -117,9 +120,7 @@ describe('the shared fixtures of the contract', () => {
     const hub = client(() => retiredJson());
     await retireDevice(hub, DEVICE, 'broken for good');
     const [, , options] = hub.request.mock.calls[0] as unknown as [string, string, { body: Record<string, unknown> }];
-    expect(Object.keys(options.body).sort()).toEqual(
-      [...(REQUEST as { required: string[] }).required].sort(),
-    );
+    expect(Object.keys(options.body).sort()).toEqual([...(REQUEST as { required: string[] }).required].sort());
   });
 });
 
