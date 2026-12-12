@@ -1,0 +1,236 @@
+"""The laptop bridge end to end against the real hub (ADR-904 section 4, stage S4a): the owner's agent tool, paired to
+the owner's private organization, switches the bridge on, releases it to the default workgroup, takes the host
+operation an own device of the organization registered for a session, reads its parameters from the device's sealed
+`operation.params` event, asks the owner (a fake confirmer program on this computer), runs the command and answers
+with the result sealed under the workgroup key - which the device opens with the owner agent's key. The hub sees no
+command and no output. A denied question, a refused credential tool and `host off` reach the device as the hub's
+sentences."""
+
+from __future__ import annotations
+
+import secrets
+import stat
+from datetime import timedelta
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from agent_hub.crypto import wrap as wrap_format
+from agent_hub.crypto.encoding import format_time
+from agent_hub.crypto.event import new_header, open_event, seal_event
+from agent_hub.crypto.ids import uuid7
+from agent_hub.hostbridge import routes, service
+from agent_runner.crypto.encoding import body_json, parse_json
+from tests.platform.hub.orgs.support import OrgDraft
+from tests.platform.tool.conftest import make_tool
+
+from .support import Person, RealHub, pair, run_ok
+
+Json = dict[str, Any]
+
+
+def _owner(real: RealHub, name: str) -> tuple[Person, OrgDraft]:
+    """A registered user with its private organization (kept as a draft), `CK_1` and its own computer."""
+    actor = real.world.user()
+    draft = real.world.private_org(actor)
+    key = secrets.token_bytes(32)
+    with real.harness.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "INSERT INTO hub.scope_epoch (scope, scope_id, epoch, created_at) VALUES ('cred', %s, 1, %s)",
+            (actor.id, real.harness.clock()),
+        )
+    fields: dict[str, Any] = {"scope": "cred", "scope_id": actor.id, "epoch": 1, "recipient": actor.id}
+    sealed = wrap_format.wrap_key(actor.identity.kem_public(), **fields, key=key)
+    signature = wrap_format.sign_wrap(actor.identity.sig, **fields, wrap=sealed)
+    wrap = {"scope": "cred", "scope_id": actor.id, "epoch": 1, "recipient_id": actor.id, "wrap": sealed}
+    assert actor.browser.post("/v1/wraps", json={"wraps": [{**wrap, "sig": signature}]}).status_code == 200
+    return Person(actor, make_tool(real.root / name.lower()), key), draft
+
+
+def _confirmer(root: Path, allow: bool) -> str:
+    """A confirmer program that records the question and allows (exit 0) or denies."""
+    program = root / ("allow.sh" if allow else "deny.sh")
+    program.write_text(f"#!/bin/sh\ncat > '{root}/question.txt'\nexit {0 if allow else 1}\n")
+    program.chmod(program.stat().st_mode | stat.S_IXUSR)
+    return str(program)
+
+
+class Bench:
+    """The owner, the owner's device and a session of a task of the owner on it."""
+
+    def __init__(self, real: RealHub) -> None:
+        self.real = real
+        self.owner, self.draft = _owner(real, "Owner")
+        self.wg = self.draft.default_wg
+        self.device = real.fleet.org_device(self.draft)
+        # the device knows agents added alongside (ADR-432): the owner's agent tool can be paired
+        real.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.agents_alongside')")
+        pair(real, self.owner)
+        self.task, self.session = uuid7(), uuid7()
+        now = real.harness.clock()
+        real.fleet.execute(
+            "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
+            " VALUES (%s, %s, %s, %s, 'working', %s, %s, %s)",
+            self.task,
+            self.draft.id,
+            self.wg,
+            self.owner.id,
+            now,
+            now,
+            now,
+        )
+        real.fleet.execute(
+            "INSERT INTO hub.session (id, task_id, org_id, wg_id, owner_id, device_id, depth, state, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s, 0, 'working', %s)",
+            self.session,
+            self.task,
+            self.draft.id,
+            self.wg,
+            self.owner.id,
+            self.device.id,
+            now,
+        )
+
+    @property
+    def client(self) -> Any:
+        return self.real.fleet.client(self.device)
+
+    def register(self, op_type: str, params: Json) -> str:
+        """The device registers a host operation of the session with its sealed `operation.params` event."""
+        operation = uuid7()
+        header = new_header(
+            id=uuid7(),
+            org=self.draft.id,
+            scope="wg",
+            scope_id=self.wg,
+            epoch=1,
+            author=self.device.id,
+            kind="operation.params",
+            ts=format_time(self.real.harness.clock()),
+            lh=len(self.draft.entries) - 1,
+            wg=self.wg,
+            task=self.task,
+            session=self.session,
+            ref=operation,
+        )
+        body = body_json({"operation_id": operation, "type": op_type, "params": params})
+        event = seal_event(self.draft.key("wg", self.wg, 1), header, body, self.device.identity.sig)
+        registration = {
+            "operation_id": operation,
+            "session_id": self.session,
+            "task_id": self.task,
+            "wg_id": self.wg,
+            "type": op_type,
+            "requested_at": format_time(self.real.harness.clock() - timedelta(milliseconds=50)),
+            "local_check": "passed",
+            "dedupe": None,
+            "params_event": event,
+        }
+        response = self.client.post("/v1/device/operations", json=registration)
+        assert (response.status_code, response.json()["state"]) == (200, "accepted"), response.text
+        return operation
+
+    def ask(self, operation: str) -> Json:
+        response = self.client.post(
+            "/v1/device/host/request",
+            json={"operation_id": operation, "session_id": self.session, "attempt": 1, "wait_seconds": 0},
+        )
+        assert response.status_code == 200, response.text
+        return dict(response.json())
+
+    def opened(self, envelope: Json) -> Json:
+        """The device's view: the answer opens with the workgroup key under the owner agent's key."""
+        assert envelope["header"]["author"] == self.owner.agent_id
+        return dict(parse_json(open_event(self.draft.key("wg", self.wg, 1), envelope, self.owner.agent_sig)))
+
+    def serve(self, confirm: bool = True, *argv: str) -> Json:
+        tool = self.owner.tool
+        env = {"AGENT_PLATFORM_HOST_CONFIRMER": _confirmer(tool.root, confirm)}
+        code, document = tool.run("host", "on", "--once", *argv, env=env)
+        assert code == 0, document
+        return document
+
+
+@pytest.fixture
+def bench(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> Bench:
+    monkeypatch.setattr(routes, "HOLD", 0.0)
+    monkeypatch.setattr(routes, "STEP", 0.0)
+    return Bench(real)
+
+
+def test_the_bridge_runs_the_owners_command_and_only_the_session_device_opens_the_result(bench: Bench) -> None:
+    tool = bench.owner.tool
+    assert run_ok(tool, "host", "release", "--wg", bench.wg)["enabled"] is True
+    bench.serve()
+    work = tool.root / "work"
+    work.mkdir()
+    operation = bench.register(
+        "host.exec", {"command": "printf 'hello %s' \"$(cat)\"", "cwd": str(work), "stdin": "laptop"}
+    )
+    assert bench.ask(operation) == {"outcome": "pending"}
+    served = bench.serve()
+    assert served["handled"] == {"ok": 1}
+    question = (tool.root / "question.txt").read_text()
+    assert "printf 'hello %s'" in question
+    assert bench.task in question
+    found = bench.ask(operation)
+    assert found["outcome"] == "ok"
+    result = bench.opened(found["answer"])
+    assert (result["exit_code"], result["stdout"], result["stderr"], result["timed_out"]) == (
+        0,
+        "hello laptop",
+        "",
+        False,
+    )
+    # the hub holds only the sealed answer and content-free audit rows
+    stored = bench.real.fleet.rows("SELECT answer::text FROM hub.host_request")
+    assert "hello laptop" not in str(stored)
+    assert "printf" not in str(stored)
+    audit = bench.real.fleet.rows("SELECT detail::text FROM hub.audit WHERE action = 'host.use'")
+    assert len(audit) == 3  # started, taken, ok
+    assert "printf" not in str(audit)
+    assert "hello" not in str(audit)
+    # a file the session reads through the bridge
+    (work / "note.txt").write_text("a note")
+    read = bench.register("host.file", {"action": "read", "path": str(work / "note.txt")})
+    bench.ask(read)
+    assert bench.serve()["handled"] == {"ok": 1}
+    assert bench.opened(bench.ask(read)["answer"])["content"] == "a note"
+
+
+def test_a_denied_question_and_a_credential_tool_reach_the_session_as_refusals(bench: Bench) -> None:
+    tool = bench.owner.tool
+    run_ok(tool, "host", "release", "--wg", bench.wg)
+    bench.serve()
+    denied = bench.register("host.exec", {"command": "ls"})
+    bench.ask(denied)
+    assert bench.serve(confirm=False)["handled"] == {"denied": 1}
+    assert bench.ask(denied) == {"outcome": "failed", "code": "rights_denied", "message": service.REASONS["denied"][1]}
+    refused = bench.register("host.exec", {"command": "gh auth token"})
+    bench.ask(refused)
+    assert bench.serve()["handled"] == {"refused_tool": 1}
+    assert bench.ask(refused)["message"] == service.REFUSED_TOOL
+    assert not (tool.root / "question.txt").exists() or "gh auth" not in (tool.root / "question.txt").read_text()
+
+
+def test_the_owner_switches_the_bridge_off_and_the_session_carries_on(bench: Bench) -> None:
+    tool = bench.owner.tool
+    run_ok(tool, "host", "release", "--wg", bench.wg)
+    bench.serve()
+    waiting = bench.register("host.exec", {"command": "ls"})
+    bench.ask(waiting)
+    view = run_ok(tool, "host", "off")
+    assert (view["enabled"], view["online"]) == (False, False)
+    assert bench.ask(waiting)["message"] == service.REASONS["off"][1]
+    late = bench.register("host.exec", {"command": "ls"})
+    assert bench.ask(late)["code"] == "host_offline"  # at once, never queued
+    status = run_ok(tool, "host", "status")
+    assert (status["enabled"], status["laptop"]["off"]) == (False, True)
+    assert [(item["wg_id"], item["enabled"]) for item in status["releases"]] == [(bench.wg, True)]
+
+
+def test_the_release_is_refused_outside_the_owners_private_workgroup(bench: Bench, real: RealHub) -> None:
+    team = real.world.public_org(bench.owner.actor)
+    code, document = bench.owner.tool.run("host", "release", "--wg", team.default_wg)
+    assert (code, document["ok"]) == (1, False), document

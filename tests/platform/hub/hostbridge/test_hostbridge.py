@@ -488,4 +488,4 @@ def test_the_rows_stay(scene: Scene) -> None:
     assert scene.release(False).status_code == 200
     rows = scene.desk.world.rows("SELECT enabled FROM hub.host_bridge UNION ALL SELECT enabled FROM hub.host_release")
     assert rows == [(False,), (False,)]
-    assert service.TAKE < timedelta(seconds=service.MAX_WAIT_SECONDS)
+    assert timedelta(seconds=service.MAX_WAIT_SECONDS) > service.TAKE
