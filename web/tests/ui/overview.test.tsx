@@ -334,7 +334,7 @@ describe('task overview', () => {
       session: null,
       events: [],
     }));
-    mount(t, 'en', '');
+    const router = mount(t, 'en', '');
     await screen.findByTestId('tasks.empty');
     const capture = screen.getByTestId('tickets.capture.open');
     expect(capture).toHaveAttribute('aria-expanded', 'false');
@@ -356,17 +356,24 @@ describe('task overview', () => {
     expect(reopenedForm).toBeVisible();
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     expect(capture).toHaveAttribute('aria-expanded', 'false');
-    const more = screen.getByTestId('tasks.filters.more');
-    expect(more).toHaveAttribute('data-open', 'false');
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveAttribute('aria-expanded', 'false');
-    expect(screen.getByTestId('tasks.filters.more.panel')).not.toBeVisible();
+    // the page has one filter bar with three visible controls (C5): the search, the situation and "More filters"
+    expect(screen.getAllByTestId('calm.filter')).toHaveLength(1);
+    const bar = screen.getByTestId('calm.filter');
+    expect(within(bar).getAllByTestId('calm.filter.select')).toEqual([barSelect('situation')]);
+    const more = screen.getByTestId('calm.filter.more');
+    expect(more).toHaveTextContent(/^More filters$/);
+    expect(more).toHaveAttribute('aria-haspopup', 'dialog');
+    expect(screen.queryByTestId('calm.filter.sheet')).toBeNull();
+    expect(barSelect('mine')).toBeNull();
     expect(screen.queryByTestId('tasks.filter.wg')).toBeNull();
-    fireEvent.click(within(more).getByText('More filters'));
-    await waitFor(() => expect(more).toHaveAttribute('data-open', 'true'));
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveAttribute('aria-expanded', 'true');
-    expect(screen.getByTestId('tasks.filters.more.panel')).toBeVisible();
-    expect(barSelect('situation')).not.toBeNull();
-    expect(barSelect('mine')).not.toBeNull();
+    fireEvent.click(more);
+    // every other filter stands in the sheet of "More filters": "My tasks" as a filter of the bar, the others with
+    // their own controls; the opened sheet is named in the address
+    const sheet = screen.getByRole('dialog', { name: 'More filters' });
+    expect(sheet).toBe(screen.getByTestId('calm.filter.sheet'));
+    expect(router.state.location.search).toBe('?filters=1');
+    expect(within(sheet).getAllByTestId('calm.filter.select')).toEqual([barSelect('mine')]);
+    expect(within(sheet).getByTestId('calm.filter.custom')).toContainElement(screen.getByTestId('tasks.filter.wg'));
     expect(screen.getAllByTestId('calm.filter.select')).toHaveLength(2);
     for (const id of [
       'calm.filter.search',
@@ -382,6 +389,10 @@ describe('task overview', () => {
       'tickets.filter.github-repo',
     ])
       expect(screen.getAllByTestId(id)).toHaveLength(1);
+    // "Done" closes the sheet and takes it out of the address
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
+    expect(screen.queryByTestId('calm.filter.sheet')).toBeNull();
+    expect(router.state.location.search).toBe('');
   });
 
   it('merges the readable workgroups newest activity first and never requests the others', async () => {
@@ -442,34 +453,31 @@ describe('task overview', () => {
     expect(titles()).toEqual(['Weekly report']);
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     expect(screen.getByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // the chips line names the workgroup; the bar's "Reset" clears the search and "My tasks", which the bar holds
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Workgroup: Research');
+    // the one line of chips names "My tasks" and the workgroup; the one "Reset" clears every filter of the list
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.textContent)).toEqual([
+      'My tasks: Only my tasks',
+      'Workgroup: Research',
+    ]);
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters \(2 active\)$/);
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
-    expect(barSelect('mine')).toHaveValue('');
-    expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(research);
-    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
-    // the "Reset" of the chips line clears every filter of the list at once
-    fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'REPORT' } });
-    fireEvent.change(barSelect('mine')!, { target: { value: '1' } });
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(barSelect('mine')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.filter.wg'), { target: { value: research } });
     await waitFor(() => expect(titles()).toEqual(['Market report']));
-    // a filter behind "More filters" alone: its chip removes it, and the chips line offers the reset
-    const chip = (key: string) =>
-      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === key);
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
-    expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument();
+    // a filter behind "More filters" alone: its chip removes it, and "Reset" is offered
+    const chip = (key: string) => screen.queryAllByTestId('calm.filter.chip').find((node) => node.dataset.key === key);
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('1 active');
+    expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
     expect(chip('workgroup')).toHaveAccessibleName('Remove the filter Workgroup: Research');
     fireEvent.click(chip('workgroup')!);
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
-    expect(screen.getByTestId('tasks.filters.more.toggle')).not.toHaveTextContent('active');
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
+    expect(screen.getByTestId('calm.filter.more')).not.toHaveTextContent('active');
     await waitFor(() => expect(titles()).toHaveLength(3));
     fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: 'working' } });
     await waitFor(() =>
@@ -483,7 +491,7 @@ describe('task overview', () => {
     expect(chip('state')).toHaveTextContent(/^State: Idle$/);
     fireEvent.change(screen.getByTestId('tasks.filter'), { target: { value: '' } });
     expect(chip('state')).toBeUndefined();
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
   });
 
   it('falls back to all workgroups when the chosen one is no longer readable', async () => {
@@ -600,7 +608,7 @@ describe('task overview', () => {
     // the bar keeps the title search of the situation's list and the situation; "My tasks" and the rest give way
     expect(screen.getByTestId('calm.filter.search')).toBeInTheDocument();
     expect(barSelect('mine')).toBeNull();
-    expect(screen.queryByTestId('tasks.filters.more')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.more')).toBeNull();
     expect(screen.queryByTestId('tasks.table')).toBeNull();
     expect(screen.queryByTestId('tasks.mode')).toBeNull();
     // "Finished today": the tasks closed since local midnight (HOT-53), with its own empty text
@@ -643,22 +651,21 @@ describe('task overview', () => {
 
   it('opens with what the landing page asked for: a counter as its filter, "Capture task" as the form', async () => {
     const { t } = await world();
-    const chips = () =>
-      screen.queryAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]);
+    const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent]);
     // a clicked status counter: the ticket status is set, named as a chip, and sent to the hub
     const counter = mount(t, 'en', '?status=todo');
     await waitFor(() => expect(chips()).toEqual([['status', 'Ticket status: To do']]));
     await waitFor(() => expect(t.client.calls.some((call) => call.target.includes('status=todo'))).toBe(true));
-    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
+    expect(screen.queryByTestId('calm.filter.sheet')).toBeNull();
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('1 active');
     expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
-    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
     // the parameter is the state of the filter, both ways: another choice replaces it, the chip removes it
     fireEvent.change(screen.getByTestId('tickets.filter.status'), { target: { value: 'inProgress' } });
     expect(counter.state.location.search).toBe('?status=inProgress&filters=1');
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
     expect(chips()).toEqual([]);
     expect(counter.state.location.search).toBe('?filters=1');
@@ -676,14 +683,14 @@ describe('task overview', () => {
     expect(captured.state.location.search).toBe('?urgency=urgent&capture=1');
     fireEvent.click(screen.getByTestId('tickets.capture.cancel'));
     expect(captured.state.location.search).toBe('?urgency=urgent');
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     expect(captured.state.location.search).toBe('');
     cleanup();
     // values the address cannot name are ignored
     mount(t, 'en', '?status=later&urgency=soon&capture=yes');
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(chips()).toEqual([]);
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     expect(screen.getByTestId('tickets.capture.open')).toHaveAttribute('aria-expanded', 'false');
     expect(t.client.calls.some((call) => call.target.includes('status=later'))).toBe(false);
   });
@@ -735,7 +742,9 @@ describe('task overview', () => {
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('none');
     expect(screen.getByTestId('tasks.overview.sort')).toHaveValue('urgency');
     expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
-    expect(screen.getAllByTestId('tasks.active-filters.item').map((node) => node.dataset.key)).toEqual([
+    // every filter is a chip of the one bar: its own ("My tasks") first, then the ones with controls of their own
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.dataset.key)).toEqual([
+      'mine',
       'workgroup',
       'state',
       'overview',

@@ -9,7 +9,7 @@ import {
   columnFiltersOf,
   columnParam,
   tableChanges,
-} from '../../src/ui/screens/tasks/useListAddress';
+} from '../../src/ui/screens/tasks/listAddress';
 
 const FIELD = fieldColumn('0190f000-0000-7000-8000-0000000000f1');
 const [SMALL, LARGE] = ['5ad71f3e-b844-7b28-850b-38dbcd6bc028', '5ad71f3e-b844-7b28-850b-38dbcd6bc029'];

@@ -1,24 +1,22 @@
-// The state of a full task list in its address (ADR-796 C4 and C5): every filter with closed values or IDs under its
-// own key in the query, the order as `?sort=`, the search text in the fragment (`#q=`, which a browser never sends:
-// D-796-4) – the parts of the address `core/calm/query.ts` computes, as the sub-page shell reads and writes them
-// (`ui/calm/useQuery.ts`). The shell writes one key per change; a task list also writes several at once (a saved view
-// applied, "Reset", the ticket filters), so it has this writer of its own. The table's column filters with closed
-// values stand in the query as well, one parameter per column (`f.<column>`, `columnParam`). Free texts that are
-// sealed content (the GitHub organisation and repository, the text filters of the table's columns) never stand in the
-// address: they stay in the page's state.
-import { useCallback, useMemo, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router-dom';
-import { readAddress, SORT_KEY, withAddress } from '../../../core/calm/query';
+// The state of a full task list in its address (ADR-796 C4 and C5), as far as it is the task lists' own: what the
+// keys of the address mean. Every filter with closed values or IDs stands under its own key in the query, the order as
+// `?sort=`, the search text in the fragment (`#q=`, which a browser never sends: D-796-4). The address itself is read
+// and written by the hooks of the calm building blocks (`ui/calm/useQuery.ts`, several keys in one change: a saved view
+// applied, "Reset", the ticket filters); nothing here writes it. The table's column filters with closed values stand
+// in the query as well, one parameter per column (`f.<column>`, `columnParam`). Free texts that are sealed content (the
+// GitHub organisation and repository, the text filters of the table's columns) never stand in the address: they stay
+// in the page's state.
+import { useMemo, useState } from 'react';
+import { useLocation } from 'react-router-dom';
+import { type AddressChanges, SORT_KEY } from '../../../core/calm/query';
 import { isUuid7 } from '../../../core/encoding/ids';
 import { COARSE, ORDERS, type Order, OVERVIEWS } from '../../../core/tasks/filters';
 import { TASK_STATES } from '../../../core/tasks/countdown';
 import { checkRange, type ColumnFilter, fieldOf } from '../../../core/tasks/table';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { RANGE_COLUMNS } from '../../../core/tasks/views';
+import type { AddressWriter } from '../../calm/useQuery';
 import type { TicketFilterValues } from './TicketFilters';
-
-/** Changes of the address: null or '' removes a key, every key not named stays. */
-export type AddressChanges = Readonly<Record<string, string | null>>;
 
 /** The value that says "set" for a filter that is a switch ("My tasks", "Only open tasks", the capture form). */
 export const YES = '1';
@@ -182,7 +180,7 @@ export const NO_GITHUB: GithubFilters = { githubOrg: '', githubRepo: '' };
  */
 export function useAddressTickets(
   values: Readonly<Record<string, string>>,
-  write: (changes: AddressChanges) => void,
+  write: AddressWriter,
 ): {
   readonly tickets: TicketFilterValues;
   readonly setTickets: (next: TicketFilterValues) => void;
@@ -195,28 +193,4 @@ export function useAddressTickets(
     if (ticketsDiffer(values, next)) write(ticketChanges(next));
   };
   return { tickets, setTickets, setGithub };
-}
-
-/**
- * How a change reaches the address: `replace` (the default) replaces the history entry and is applied at once, as the
- * shell's changes are (`useQuery.ts`: the address is the state of controlled inputs); `push` adds an entry instead,
- * for a step "back" should undo (a saved view); `effect` replaces the entry from an effect, where React allows no
- * synchronous update.
- */
-export type WriteMode = 'replace' | 'push' | 'effect';
-
-/** The value of each of `keys` in the address ('' when it is not set; `keys` a stable array) and the writer of
- *  changes to it. */
-export function useListAddress(
-  keys: readonly string[],
-): readonly [Readonly<Record<string, string>>, (changes: AddressChanges, mode?: WriteMode) => void] {
-  const { search, hash } = useLocation();
-  const navigate = useNavigate();
-  const values = useMemo(() => readAddress({ search, hash }, keys), [search, hash, keys]);
-  const write = useCallback(
-    (changes: AddressChanges, mode: WriteMode = 'replace') =>
-      void navigate(withAddress({ search, hash }, changes), { replace: mode !== 'push', flushSync: mode !== 'effect' }),
-    [search, hash, navigate],
-  );
-  return [values, write];
 }

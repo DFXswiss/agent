@@ -153,7 +153,7 @@ describe('the landing page of the tasks', () => {
     expect(screen.queryByTestId('tasks.bar.search')).toBeNull();
     expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
     // nothing of the full list stands here
-    for (const absent of ['tasks.mode', 'tasks.filters.more', 'tasks.views', 'tickets.capture', 'attention.overview']) {
+    for (const absent of ['tasks.mode', 'calm.filter.more', 'tasks.views', 'tickets.capture', 'attention.overview']) {
       expect(screen.queryByTestId(absent)).toBeNull();
     }
   });

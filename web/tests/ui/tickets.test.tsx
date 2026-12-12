@@ -19,7 +19,7 @@ import { I18nProvider } from '../../src/ui/i18n';
 import { TaskFields } from '../../src/ui/screens/task/TaskFields';
 import { CaptureForm } from '../../src/ui/screens/tasks/CaptureForm';
 import { EMPTY_VALUES, TicketForm } from '../../src/ui/screens/tasks/TicketForm';
-import { ActiveChips } from '../../src/ui/screens/tasks/FilterChips';
+import { FilterBar } from '../../src/ui/calm/FilterBar';
 import { OverviewScreen } from '../../src/ui/screens/tasks/OverviewScreen';
 import {
   NO_FILTERS,
@@ -252,18 +252,19 @@ describe('ticket filters and rows', () => {
     fireEvent.click(screen.getByTestId('tasks.new.toggle'));
     expect(within(screen.getByTestId('tasks.new.panel')).getByTestId('tickets.capture.open')).toBeInTheDocument();
     expect(screen.queryByTestId('calm.filter')).toBeNull();
-    expect(screen.queryByTestId('tasks.filters.more')).toBeNull();
     await act(() => router.navigate(`/o/${t.org}/w/${t.wg}/all`));
     await waitFor(() => expect(screen.getAllByTestId('tasks.row')).toHaveLength(2));
-    // the ticket status is a control of the bar, the other ticket filters stand behind "More filters"
+    // every other filter than the state stands behind "More filters" of the one bar: the ticket status as a filter
+    // of the bar, the other ticket filters with their own controls
     const status = () =>
       screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
-    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
-    expect(screen.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'false');
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
+    const more = () => screen.getByTestId('calm.filter.more');
+    expect(screen.getAllByTestId('calm.filter.select').map((node) => node.dataset.key)).toEqual(['state']);
+    expect(more()).toHaveTextContent(/^More filters$/);
     expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    fireEvent.click(more());
     expect(router.state.location.search).toBe('?filters=1');
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
     fireEvent.change(status(), { target: { value: 'todo' } });
     for (const [name, value] of [
       ['urgency', 'high'],
@@ -275,12 +276,11 @@ describe('ticket filters and rows', () => {
     await waitFor(() =>
       expect(listed.at(-1)).toContain(`status=todo&urgency=high&assignee=none&topic=${TOPIC}&limit=50`),
     );
-    // every active filter is a chip: the status in the bar, the ones behind "More filters" below it with their number
-    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'status');
-    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Ticket status: To do');
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters3 active$/);
-    const chips = () => screen.getAllByTestId('tasks.active-filters.item');
+    // every active filter is a chip of the one bar, and "More filters" names how many of them it holds
+    expect(more()).toHaveTextContent(/^More filters \(4 active\)$/);
+    const chips = () => screen.queryAllByTestId('calm.filter.chip');
     expect(chips().map((node) => [node.dataset.key, node.textContent])).toEqual([
+      ['status', 'Ticket status: To do'],
       ['urgency', 'Urgency: High'],
       ['assignee', 'Person: Nobody'],
       ['topic', 'Topic: Billing'],
@@ -288,31 +288,28 @@ describe('ticket filters and rows', () => {
     // every filter stands in the query of the address, one parameter each
     expect(router.state.location.search).toBe(`?filters=1&status=todo&urgency=high&assignee=none&topic=${TOPIC}`);
     // a chip clears its filter and its parameter
-    fireEvent.click(chips()[0]!);
+    fireEvent.click(chips()[1]!);
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    expect(chips().map((node) => node.dataset.key)).toEqual(['assignee', 'topic']);
+    expect(chips().map((node) => node.dataset.key)).toEqual(['status', 'assignee', 'topic']);
     expect(router.state.location.search).toBe(`?filters=1&status=todo&assignee=none&topic=${TOPIC}`);
-    // the bar's "Reset" clears what the bar holds, the one of the chips line every filter of the list
+    // the one "Reset" clears every filter of the list
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(status()).toHaveValue('');
-    expect(screen.getByTestId('tickets.filter.topic')).toHaveValue(TOPIC);
-    fireEvent.change(status(), { target: { value: 'todo' } });
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
-    expect(status()).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     expect(router.state.location.search).toBe('?filters=1');
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'ACME' } });
     await waitFor(() => expect(screen.getAllByTestId('tasks.row.title').map((n) => n.textContent)).toEqual(['Alpha']));
     fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'acme/web' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // only filters behind "More filters" are set: their line of chips offers "Reset"
-    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    // only sealed free texts are set, which the address never holds: they are chips, and "Reset" clears them
+    expect(chips().map((node) => node.dataset.key)).toEqual(['githubOrg', 'githubRepo']);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
-    // "More filters" closes again: the address names the default no more
-    fireEvent.click(screen.getByTestId('tasks.filters.more.toggle'));
+    // "More filters" closes again: the address names it no more
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
     expect(router.state.location.search).toBe('');
     expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
   });
@@ -327,12 +324,12 @@ describe('ticket filters and rows', () => {
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'low' } });
     await waitFor(() => expect(listed.some((target) => target.includes('urgency=low'))).toBe(true));
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // the urgency stands behind "More filters": it is a chip, and the chips line offers the reset
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'urgency');
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Urgency: Low');
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    // the urgency stands behind "More filters": it is a chip of the bar, whose "Reset" clears it
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'urgency');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Urgency: Low');
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
   });
 });
 
@@ -343,12 +340,19 @@ describe('the ticket filters and their chips', () => {
     return (
       <>
         <TicketFilters org={org} values={values} onChange={setValues} />
-        <ActiveChips chips={chips} testId="chips" />
+        <FilterBar
+          filters={[]}
+          values={{}}
+          onChange={() => undefined}
+          onReset={() => undefined}
+          custom={{ controls: null, chips }}
+          testId="chips"
+        />
         <output data-testid="filtered">{String(ticketFiltered(values))}</output>
       </>
     );
   }
-  const chips = () => screen.queryAllByTestId('chips.item').map((node) => [node.dataset.key, node.textContent]);
+  const chips = () => screen.queryAllByTestId('chips.chip').map((node) => [node.dataset.key, node.textContent]);
   const set = (name: string, value: string) =>
     fireEvent.change(screen.getByTestId(`tickets.filter.${name}`), { target: { value } });
 
@@ -363,7 +367,7 @@ describe('the ticket filters and their chips', () => {
     expect(options('topic')).toEqual(['All', 'No topic', 'Billing']);
     // without the hub's counts the situations of the open tasks carry no number
     expect(options('overview')).toContain('Waiting for an answer');
-    expect(screen.queryByTestId('chips')).toBeNull();
+    expect(screen.queryByTestId('chips.chips')).toBeNull();
     expect(screen.getByTestId('filtered').textContent).toBe('false');
     set('overview', 'answer');
     set('status', 'todo');
@@ -383,8 +387,6 @@ describe('the ticket filters and their chips', () => {
     ]);
     expect(screen.getByTestId('chips')).toHaveAttribute('data-active', '7');
     expect(screen.getByTestId('filtered').textContent).toBe('true');
-    // the line holds no reset of its own unless the caller gives one
-    expect(screen.queryByTestId('chips.reset')).toBeNull();
     // "nobody" and "no topic" in the words of their controls
     set('assignee', 'none');
     set('topic', 'none');
@@ -396,13 +398,13 @@ describe('the ticket filters and their chips', () => {
     set('github-org', '   ');
     expect(chips().map(([key]) => key)).not.toContain('githubOrg');
     // a chip removes exactly its filter
-    const chip = (key: string) => screen.getAllByTestId('chips.item').find((node) => node.dataset.key === key)!;
+    const chip = (key: string) => screen.getAllByTestId('chips.chip').find((node) => node.dataset.key === key)!;
     expect(chip('assignee')).toHaveAccessibleName('Remove the filter Person: Nobody');
     fireEvent.click(chip('assignee'));
     expect(screen.getByTestId('tickets.filter.assignee')).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.topic')).toHaveValue('none');
     for (const key of ['overview', 'status', 'urgency', 'topic', 'githubRepo']) fireEvent.click(chip(key));
-    expect(screen.queryByTestId('chips')).toBeNull();
+    expect(screen.queryByTestId('chips.chips')).toBeNull();
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
     expect(screen.getByTestId('filtered').textContent).toBe('false');
   });

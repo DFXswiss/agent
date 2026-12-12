@@ -6,9 +6,9 @@
 //   E-41) for users with `wg:write`, who also get "Optimize processes" (an analysis of this workgroup, ADR-097 section
 //   6) under its labelled disclosure; then the ten tasks with the newest activity and "Show all {n}".
 // - `/o/:org/w/:wg/all`, the sub-page (`TaskListAllScreen`): every task in the sub-page shell – the title search, the
-//   state and ticket-status filters, the order, the other filters behind "More filters" with their number, the active
-//   ones as chips, "Reset" – and the windowed list with "Load more". Its filters and order stand in the query of its
-//   address, the search text in the fragment.
+//   state filter, the order, every other filter behind "More filters" of the shell's filter bar with their number, the
+//   active ones as chips, the one "Reset" – and the windowed list with "Load more". Its filters and order stand in the
+//   query of its address, the search text in the fragment.
 //
 // Both are the shared task table (`TaskTable.tsx`, also used by the task overview of the organization). A workgroup
 // the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
@@ -25,12 +25,12 @@ import { AnalysisButton } from '../../analysis/AnalysisButton';
 import { Disclosure } from '../../calm/Disclosure';
 import type { FilterDef } from '../../calm/FilterBar';
 import { FullListPage } from '../../calm/FullListPage';
+import { useUrlFilters } from '../../calm/useQuery';
 import { type Figure, Overview, OVERVIEW_LIMIT } from '../../calm/Overview';
 import { Composer } from '../../composer/Composer';
 import { useI18n } from '../../i18n';
 import { Unlocking } from '../../unlock/Unlocking';
 import { CaptureForm } from './CaptureForm';
-import { ActiveChips, type Chip } from './FilterChips';
 import { useDirectory, useOrgView } from './hooks';
 import { CountsFailed, type PickedWorkgroup, showAll, useTaskCounts } from './TaskCounters';
 import { TaskTable } from './TaskTable';
@@ -44,78 +44,20 @@ import {
   TICKET_KEYS,
   ticketChanges,
   useAddressTickets,
-  useListAddress,
-} from './useListAddress';
+} from './listAddress';
 import '../../../core/i18n/lazy/analysis';
 import '../../../core/i18n/lazy/wg-settings';
 import '../../../core/i18n/lazy/tasks';
 import '../../../core/i18n/lazy/tickets';
 
-export interface TaskListProps {
-  readonly org: string;
-  readonly wg: string;
-}
-
-/** The ticket filters "More filters" holds: every one but the status, which the bar shows. */
+/** The ticket filters "More filters" holds with their own controls: every one but the status, which is a filter of
+ *  the bar. */
 const BAR_FILTERS: ReadonlySet<'status'> = new Set(['status'] as const);
 /** The state of the list in its address: the search (`#q=`), the order (`?sort=`), the state and the hub's ticket
- *  filters, one key each (`useListAddress.ts`). */
+ *  filters, one key each (`listAddress.ts`). */
 const KEYS: readonly string[] = [SEARCH_KEY, SORT_KEY, STATE, ...TICKET_KEYS];
-
-/**
- * Every task of a workgroup with its filters and paging (the body of the sub-page `TaskListAllScreen`, whose shell
- * holds the three visible controls – the title search, the state and the ticket status – and the order): the other
- * ticket filters behind "More filters" with the number of active ones, each active one a chip, and "Reset" (ADR-796
- * C5). The state of the list stands in its address (C4): the filters and the order in the query, the search text in
- * the fragment, which a browser never sends (D-796-4); the GitHub organisation and repository, sealed free texts,
- * stay in the page's state.
- */
-export function TaskList({ org, wg }: TaskListProps) {
-  const { t, locale } = useI18n();
-  const [address, write] = useListAddress(KEYS);
-  const search = address[SEARCH_KEY]!;
-  const filter = stateOf(address);
-  const { tickets, setTickets, setGithub } = useAddressTickets(address, write);
-  // every filter cleared: the ones of the address in one change of it
-  const reset = () => {
-    write({ [SEARCH_KEY]: null, [STATE]: null, ...ticketChanges(NO_FILTERS) });
-    setGithub(NO_GITHUB);
-  };
-  // the filters behind "More filters" that are set, each with the control that clears it
-  const hidden: Chip[] = useTicketChips(org, tickets, setTickets, BAR_FILTERS);
-  const filtered = search.trim() !== '' || filter !== null || tickets.status !== '' || hidden.length > 0;
-  return (
-    <div className="flex min-w-0 flex-col gap-3">
-      <Disclosure
-        summary={t('tasks.filters.more')}
-        {...(hidden.length > 0 && { hint: t('tasks.filters.active', { count: formatNumber(hidden.length, locale) }) })}
-        // `?filters=1` names the opened filters in the address (C6)
-        urlKey="filters"
-        testId="tasks.filters.more"
-      >
-        <TicketFilters org={org} values={tickets} onChange={setTickets} hidden={BAR_FILTERS} />
-      </Disclosure>
-      {/* "Reset" clears every filter of the list while one behind "More filters" is set (the bar's own "Reset" clears
-          the search and its two filters) */}
-      <ActiveChips chips={hidden} {...(hidden.length > 0 && { onReset: reset })} />
-      <TaskTable
-        org={org}
-        wgs={[wg]}
-        state={hubKey(filter, tickets, orderOf(address))}
-        search={search}
-        githubOrg={tickets.githubOrg}
-        githubRepo={tickets.githubRepo}
-        empty={
-          filtered ? (
-            <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
-          ) : (
-            <p className="text-gray-600">{t('tasks.empty')}</p>
-          )
-        }
-      />
-    </div>
-  );
-}
+/** What "Reset" clears in the address beyond the search and the two filters of the bar: the other ticket filters. */
+const RESET = ticketChanges(NO_FILTERS);
 
 /** What both pages of a workgroup need: its name and the user's rights, or what to show instead. */
 function useWorkgroup(org: string, wg: string) {
@@ -230,18 +172,36 @@ export function TaskListScreen() {
 
 const NO_ORGS: readonly string[] = [];
 
-/** The sub-page `/o/:org/w/:wg/all`: every task of the workgroup in the sub-page shell. */
+/**
+ * The sub-page `/o/:org/w/:wg/all`: every task of the workgroup in the sub-page shell, whose one filter bar holds
+ * every filter (ADR-796 C5) – the title search, the state and "More filters" with the ticket status, the other ticket
+ * filters with their own controls and the number of active ones; each active filter a chip, and the one "Reset". The
+ * state of the list stands in its address (C4): the filters and the order in the query, the opened "More filters" as
+ * `?filters=1`, the search text in the fragment, which a browser never sends (D-796-4); the GitHub organisation and
+ * repository, sealed free texts, stay in the page's state.
+ */
 export function TaskListAllScreen() {
   const { org, wg } = useParams() as { readonly org: string; readonly wg: string };
-  const { t } = useI18n();
   const found = useWorkgroup(org, wg);
-  // the three visible filter controls (C5) of the shell: the title search, the state and the ticket status
+  if (found.instead !== null) return found.instead;
+  return <AllTasks org={org} wg={wg} name={found.name} />;
+}
+
+function AllTasks({ org, wg, name }: { readonly org: string; readonly wg: string; readonly name: string }) {
+  const { t } = useI18n();
+  const { values: address, write } = useUrlFilters(KEYS);
+  const search = address[SEARCH_KEY]!;
+  const filter = stateOf(address);
+  const { tickets, setTickets, setGithub } = useAddressTickets(address, write);
+  // the filters with controls of their own that are set, each a chip of the bar
+  const chips = useTicketChips(org, tickets, setTickets, BAR_FILTERS);
+  // the filters of the bar itself (C5): the state beside the title search, the ticket status behind "More filters"
   const filters = useMemo(
     (): FilterDef[] => [
       {
         key: STATE,
         label: t('tasks.filter.label'),
-        options: TASK_STATES.map((name) => ({ value: name, label: t(`tasks.state.${name}`) })),
+        options: TASK_STATES.map((value) => ({ value, label: t(`tasks.state.${value}`) })),
       },
       {
         key: STATUS,
@@ -253,23 +213,46 @@ export function TaskListAllScreen() {
   );
   // the orders of the list (C4, `?sort=`), the ones the task list of the organization offers
   const sorts = useMemo(() => ORDERS.map((id) => ({ id, label: t(`tasks.order.${id}`) })), [t]);
-  if (found.instead !== null) return found.instead;
+  const filtered = search.trim() !== '' || filter !== null || tickets.status !== '' || chips.length > 0;
   return (
     <FullListPage
-      title={t('tasks.wg.all', { name: found.name })}
+      title={t('tasks.wg.all', { name })}
       back={{
         to: `/o/${encodeURIComponent(org)}/w/${encodeURIComponent(wg)}`,
-        label: t('tasks.wg.title', { name: found.name }),
+        label: t('tasks.wg.title', { name }),
       }}
       testId="tasks.all"
       search
       searchLabel={t('tasks.search.label')}
+      searchPlaceholder={t('tasks.search.placeholder')}
       filters={filters}
+      custom={{
+        controls: <TicketFilters org={org} values={tickets} onChange={setTickets} hidden={BAR_FILTERS} />,
+        chips,
+        reset: RESET,
+        onReset: () => setGithub(NO_GITHUB),
+      }}
+      // `?filters=1` names the opened filters in the address (C6)
+      moreKey="filters"
       sorts={sorts}
       body={() => (
         <>
           <Unlocking org={org} wg={wg} />
-          <TaskList org={org} wg={wg} />
+          <TaskTable
+            org={org}
+            wgs={[wg]}
+            state={hubKey(filter, tickets, orderOf(address))}
+            search={search}
+            githubOrg={tickets.githubOrg}
+            githubRepo={tickets.githubRepo}
+            empty={
+              filtered ? (
+                <p className="text-gray-700">{t('tasks.overview.no-match')}</p>
+              ) : (
+                <p className="text-gray-600">{t('tasks.empty')}</p>
+              )
+            }
+          />
         </>
       )}
     />

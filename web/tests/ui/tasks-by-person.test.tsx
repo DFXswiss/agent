@@ -218,19 +218,19 @@ describe('the dashboard by responsible person', () => {
     await waitFor(() => expect(open()).toBeChecked());
     expect(query()).toBe('?group=person&filters=1');
     // switched off by its chip: the address says so, and a reload keeps it off
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     expect(open()).not.toBeChecked();
     expect(query()).toBe('?group=person&filters=1&open=0');
     cleanup();
     const again = mount(t, '?group=person&open=0');
     await waitFor(() => expect(screen.getAllByTestId('tasks.group.header').length).toBeGreaterThan(0));
     expect(open()).not.toBeChecked();
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     // switched on again: the link's default, so the address names it no more; "Reset" switches it off
     fireEvent.click(open());
     expect(open()).toBeChecked();
     expect(again.state.location.search).toBe('?group=person&filters=1');
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(open()).not.toBeChecked();
     expect(again.state.location.search).toBe('?group=person&filters=1&open=0');
     cleanup();
@@ -260,20 +260,20 @@ describe('the dashboard by responsible person', () => {
         ),
       ).toBe(true),
     );
-    // "Only open tasks" stands behind "More filters": it is a chip, and the chips line offers the reset
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'open');
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent(/^Only open tasks: Yes$/);
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
-    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    // "Only open tasks" stands behind "More filters": it is a chip of the bar, whose one "Reset" clears it
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'open');
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent(/^Only open tasks: Yes$/);
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('1 active');
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     await waitFor(() => expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked());
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     // its chip removes it alike
     fireEvent.click(screen.getByTestId('tasks.filter.open'));
     expect(screen.getByTestId('tasks.filter.open')).toBeChecked();
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     expect(screen.getByTestId('tasks.filter.open')).not.toBeChecked();
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     // the table groups the same way, with the same figures
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
     await waitFor(() => expect(screen.getAllByTestId('table.group').length).toBeGreaterThan(0));

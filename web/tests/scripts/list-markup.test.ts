@@ -447,13 +447,6 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
       'situations, "My tasks" and the orders are choices of the sub-page shell (the calm filter bar and its order), ' +
       'the labels a Picker (LabelFilter), the three modes of the view switch a ToggleGroup',
   },
-  'src/ui/screens/tasks/FilterChips.tsx': {
-    count: 1,
-    reason:
-      'the chips of the active filters behind "More filters" (ADR-796 C5): at most one per filter – the ticket ' +
-      'filters (seven), organization, workgroup, state, labels, "Only open tasks", "Only not unique" and one per ' +
-      'column of the table (the twelve built-ins and the fields of one topic, at most 50)',
-  },
   'src/ui/screens/tasks/TaskCounters.tsx': {
     count: 1,
     reason: 'the counter buttons: the nine situations, three statuses and four urgencies (fixed sets)',

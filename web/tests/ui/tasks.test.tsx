@@ -905,44 +905,53 @@ describe('task list and home', () => {
     expect(screen.getByTestId('tasks.all')).toHaveAttribute('data-calm-page', 'full-list');
     const search = screen.getByTestId('calm.filter.search');
     expect(search).toHaveAccessibleName('Search title');
-    expect(search).toHaveAttribute('placeholder', 'Search');
+    expect(search).toHaveAttribute('placeholder', 'Words from the title');
     expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
     fireEvent.change(search, { target: { value: 'opinion' } });
     expect(search).toHaveValue('opinion');
     await waitFor(() => expect(titles()).toEqual(['Second opinion']));
     fireEvent.change(search, { target: { value: 'nothing like it' } });
     expect(await screen.findByTestId('tasks.empty')).toHaveTextContent('No task matches the filters.');
-    // the bar offers the reset while its search is set, the line of chips below it does not repeat it
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    // the page has one filter bar and one "Reset"
+    expect(screen.getAllByTestId('calm.filter')).toHaveLength(1);
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(search).toHaveValue('');
     await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
     expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
-    // the ticket status is the third control of the bar: the hub filters by it, and it is a chip of the bar
+    // three controls are visible (C5): the search, the state and "More filters", which holds every other filter
     const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => call.target);
-    const status = () =>
-      screen.getAllByTestId('calm.filter.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
-    expect(screen.getAllByTestId('calm.filter.select').map((node) => node.dataset.key)).toEqual(['state', 'status']);
+    const selects = () => screen.getAllByTestId('calm.filter.select');
+    const status = () => selects().find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+    const more = () => screen.getByTestId('calm.filter.more');
+    const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent]);
+    expect(selects().map((node) => node.dataset.key)).toEqual(['state']);
+    expect(more()).toHaveTextContent(/^More filters$/);
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
+    fireEvent.click(more());
+    // the opened filters stand in the address (C6)
+    expect(router.state.location.search).toBe('?filters=1');
+    const sheet = screen.getByRole('dialog', { name: 'More filters' });
+    // the ticket status is a filter of the bar: the hub filters by it, and it is a chip
+    expect(within(sheet).getByTestId('calm.filter.select')).toBe(status());
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
     fireEvent.change(status(), { target: { value: 'inProgress' } });
     await waitFor(() => expect(targets().some((target) => target.includes('status=inProgress'))).toBe(true));
     expect(status()).toHaveValue('inProgress');
-    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'status');
-    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent('Ticket status: Begun');
-    // the other ticket filters stand behind "More filters", which names how many of them are set; each is a chip
-    const more = screen.getByTestId('tasks.filters.more');
-    expect(more).toHaveAttribute('data-open', 'false');
-    expect(within(more).getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
-    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
-    fireEvent.click(within(more).getByTestId('tasks.filters.more.toggle'));
-    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
+    expect(chips()).toEqual([['status', 'Ticket status: Begun']]);
+    expect(more()).toHaveTextContent(/^More filters \(1 active\)$/);
+    // the other ticket filters keep their own controls in the same sheet; each one set is counted and is a chip
+    expect(sheet).toContainElement(screen.getByTestId('tickets.filters'));
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
     await waitFor(() =>
       expect(targets().some((target) => target.includes('status=inProgress&urgency=high'))).toBe(true),
     );
-    expect(within(more).getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters1 active$/);
-    const chip = screen.getByTestId('tasks.active-filters.item');
-    expect(chip).toHaveAttribute('data-key', 'urgency');
-    expect(chip).toHaveTextContent('Urgency: High');
+    expect(more()).toHaveTextContent(/^More filters \(2 active\)$/);
+    expect(chips()).toEqual([
+      ['status', 'Ticket status: Begun'],
+      ['urgency', 'Urgency: High'],
+    ]);
     // the order of the list (C4): the orders of the task list of the organization, the latest activity first
     const sort = () => screen.getByTestId('tasks.all.sort');
     expect(within(sort()).getAllByRole('option')).toHaveLength(9);
@@ -954,50 +963,64 @@ describe('task list and home', () => {
     // the state of the list stands in its address (C4): filters and order in the query, the search in the fragment
     fireEvent.change(search, { target: { value: 'opinion' } });
     fireEvent.change(screen.getByTestId('tickets.filter.github-org'), { target: { value: 'acme' } });
-    expect(router.state.location.search).toBe('?status=inProgress&filters=1&urgency=high&sort=created');
+    expect(router.state.location.search).toBe('?filters=1&status=inProgress&urgency=high&sort=created');
     expect(router.state.location.hash).toBe('#q=opinion');
+    // a sealed free text is a chip as well, and is counted
+    expect(chips().at(-1)).toEqual(['githubOrg', 'GitHub organisation: acme']);
+    expect(more()).toHaveTextContent(/^More filters \(3 active\)$/);
     // a reload restores them: the same address shows the same view (a sealed free text is not part of it)
     const address = `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
     cleanup();
     const again = mount(t, [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }], address);
     await waitFor(() => expect(screen.getByTestId('calm.filter.search')).toHaveValue('opinion'));
+    // the link opens "More filters"
+    expect(screen.getByRole('dialog', { name: 'More filters' })).toBeInTheDocument();
     expect(status()).toHaveValue('inProgress');
     expect(sort()).toHaveValue('created');
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('high');
     expect(screen.getByTestId('tickets.filter.github-org')).toHaveValue('');
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Urgency: High');
+    expect(chips()).toEqual([
+      ['status', 'Ticket status: Begun'],
+      ['urgency', 'Urgency: High'],
+    ]);
     expect(targets().at(-1)).toContain('status=inProgress&urgency=high&order=created');
     // the first order is the default and leaves the address without the parameter
     fireEvent.change(sort(), { target: { value: 'activity' } });
-    expect(again.state.location.search).toBe('?status=inProgress&filters=1&urgency=high');
+    expect(again.state.location.search).toBe('?filters=1&status=inProgress&urgency=high');
     // a removed chip removes its parameter
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
-    expect(again.state.location.search).toBe('?status=inProgress&filters=1');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    fireEvent.click(screen.getAllByTestId('calm.filter.chip')[1]!);
+    expect(again.state.location.search).toBe('?filters=1&status=inProgress');
     fireEvent.click(screen.getByTestId('calm.filter.chip'));
     expect(again.state.location.search).toBe('?filters=1');
     expect(again.state.location.hash).toBe('#q=opinion');
-    // the line of chips offers "Reset" of every filter while one behind "More filters" is set
+    // the one "Reset" clears every filter: the search, the ones of the address and the sealed free text
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    fireEvent.change(screen.getByTestId('tickets.filter.github-repo'), { target: { value: 'web' } });
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
+    expect(chips()).toEqual([]);
+    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    expect(more()).toHaveTextContent(/^More filters$/);
     expect(again.state.location.search).toBe('?filters=1');
     expect(again.state.location.hash).toBe('');
+    // "Done" closes the filters and takes them out of the address
+    fireEvent.click(screen.getByTestId('calm.filter.done'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(again.state.location.search).toBe('');
     // a value that is no choice is no filter of the list; the bar shows the ones of its own keys to remove them
     cleanup();
     mount(
       t,
       [{ path: '/o/:org/w/:wg/all', element: <TaskListAllScreen /> }],
-      `/o/${t.org}/w/${t.wg}/all?state=sleeping&status=later&urgency=now&overview=none&sort=random`,
+      `/o/${t.org}/w/${t.wg}/all?state=sleeping&status=later&urgency=now&overview=none&sort=random&filters=0`,
     );
     await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
-    expect(status()).toHaveValue('');
+    expect(screen.queryByRole('dialog')).toBeNull();
     expect(sort()).toHaveValue('activity');
-    expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.dataset.key)).toEqual(['state', 'status']);
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(chips().map(([key]) => key)).toEqual(['state', 'status']);
   });
 
   it('waits on the sub-page of all tasks for the verified log and hides an unreadable workgroup', async () => {

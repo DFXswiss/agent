@@ -7,7 +7,7 @@ import { formatNumber } from '../../../core/i18n';
 import { filterKey, NONE, type Order, type Overview, OVERVIEWS } from '../../../core/tasks/filters';
 import { STATUSES, URGENCIES } from '../../../core/tasks/tickets';
 import { useI18n } from '../../i18n';
-import type { Chip } from './FilterChips';
+import type { FilterChip } from '../../calm/FilterBar';
 import { usePeopleOf, useTopicsOf } from './tickets';
 import '../../../core/i18n/lazy/tickets';
 
@@ -57,7 +57,7 @@ export const hubKey = (state: string | null, values: TicketFilterValues, order: 
 const NO_SKIP: ReadonlySet<string> = new Set();
 
 /**
- * The ticket filters that are set, each as a chip that clears it (ADR-796 C5; `FilterChips.tsx`): the situation of the
+ * The ticket filters that are set, each as a chip of the filter bar that clears it (ADR-796 C5; `ui/calm/FilterBar.tsx`): the situation of the
  * open tasks, status, urgency, person, topic, GitHub organisation and repository in the words their controls use.
  * `skip` leaves out the ones another control names already (the filter bar's own chips, a counter's situation).
  */
@@ -67,7 +67,7 @@ export function useTicketChips(
   onChange: (values: TicketFilterValues) => void,
   skip: ReadonlySet<string> = NO_SKIP,
   orgs?: readonly string[],
-): Chip[] {
+): FilterChip[] {
   const { t } = useI18n();
   const orgList = useMemo(() => orgs ?? [org], [orgs, org]);
   const people = usePeopleOf(orgList);
@@ -108,7 +108,7 @@ export function useTicketChips(
       key: name,
       label: words[name][0],
       value: words[name][1](values[name]),
-      onClear: () => onChange({ ...values, [name]: '' }),
+      onRemove: () => onChange({ ...values, [name]: '' }),
     }));
 }
 
@@ -136,7 +136,7 @@ export function TicketFilters({
   readonly onChange: (values: TicketFilterValues) => void;
   /** Filters left out here: the table shows them in the header of their column (never the same filter twice). */
   readonly hidden?: ReadonlySet<HiddenFilter>;
-  /** The organization overview shows this select in its "More filters and figures" card; board mode leaves it out. */
+  /** The organization overview shows this select behind "More filters" of its filter bar; board mode leaves it out. */
   readonly includeOverview?: boolean;
   /** Hub counts shown beside overview options once the counter request has completed. */
   readonly overviewCounts?: Readonly<Record<Overview, number>> | undefined;

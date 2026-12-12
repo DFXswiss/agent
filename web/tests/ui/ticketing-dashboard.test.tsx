@@ -199,13 +199,13 @@ describe('the dashboard of ADR-455', () => {
     );
     // a filter of the table, then the reset of the empty list clears it too
     fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'nothing like it' } });
-    // the title column's header is the search meanwhile: the bar, which shows no search field then, offers no reset
-    // of its own, and the reset stands at the chips line as for every filter set outside the bar
-    await waitFor(() => expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument());
+    // the title column's header is the search meanwhile: the bar shows no search field then and no chip for it (the
+    // header names it), and its one "Reset" clears it as every filter set outside the bar
+    await waitFor(() => expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument());
     expect(screen.queryByTestId('calm.filter.search')).toBeNull();
-    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
-    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key)).not.toContain('title');
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('table.filter.title')).toHaveValue('');
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
@@ -305,7 +305,8 @@ describe('the dashboard of ADR-455', () => {
     chooseView(BOTH);
     await waitFor(() => expect(screen.getByTestId('calm.filter.search')).toHaveValue('keys'));
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    // the search is the field of the bar: no chip names it
+    expect(screen.queryAllByTestId('calm.filter.chip')).toEqual([]);
   });
 
   it('makes the title column the search and the GitHub columns the GitHub filters', async () => {
@@ -345,15 +346,15 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('audit');
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('acme/vault');
     // the bar names its own search; the repository stands behind "More filters" and is the one chip
-    expect(
-      screen.getAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]),
-    ).toEqual([['githubRepo', 'Repository: acme/vault']]);
-    // the bar's "Reset" clears its search, the one of the chips line every filter
-    expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent])).toEqual([
+      ['githubRepo', 'Repository: acme/vault'],
+    ]);
+    // the bar's one "Reset" clears its search and every filter
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(screen.getByTestId('tickets.filter.github-repo')).toHaveValue('');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
   });
 
   it('applies the field filters of a view in the list too and keeps a grouping that does not apply yet', async () => {
@@ -383,9 +384,7 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
     await waitFor(() => expect(titles()).toEqual(['Rotate keys']));
     // named above the list by the field's own name, though no topic filter names its fields
-    const entry = screen
-      .getAllByTestId('tasks.active-filters.item')
-      .find((node) => node.dataset.key === fieldColumn(FIELD))!;
+    const entry = screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === fieldColumn(FIELD))!;
     expect(entry).toHaveTextContent(/^ID: “sec-”$/);
     fireEvent.click(screen.getByTestId('views.save-as'));
     fireEvent.change(screen.getByTestId('views.name'), { target: { value: 'Copy' } });
@@ -423,8 +422,8 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     chooseView(OWN);
     const column = fieldColumn(UNKNOWN_FIELD);
-    await waitFor(() => expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', column));
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent(/^Unknown field: “orphan”$/);
+    await waitFor(() => expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', column));
+    expect(screen.getByTestId('calm.filter.chip')).toHaveTextContent(/^Unknown field: “orphan”$/);
   });
 
   it('applies and clears "Only not unique" without its column and warns when its scan is incomplete', async () => {
@@ -504,7 +503,7 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect([...titles()].sort()).toEqual(['Rotate certificates', 'Rotate keys']));
     // it never narrows unseen: named above the list with its own button to clear it
     const notUniqueEntry = () =>
-      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === 'notUnique');
+      screen.queryAllByTestId('calm.filter.chip').find((node) => node.dataset.key === 'notUnique');
     expect(notUniqueEntry()).toHaveTextContent('Only not unique');
     // the table gives the same rows
     fireEvent.click(screen.getByTestId('tasks.mode.table'));
@@ -539,9 +538,9 @@ describe('the dashboard of ADR-455', () => {
       ]),
     );
     await waitFor(() => expect(screen.queryAllByTestId('tasks.row.title')).toHaveLength(0));
-    // the filters set stand behind "More filters": the chips line offers the reset, the bar has nothing to reset
-    expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument();
-    expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
+    // the filters set stand behind "More filters": the bar offers its one "Reset" for them
+    expect(screen.getAllByRole('button', { name: 'Reset' })).toHaveLength(1);
+    expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
     // a locked newest value leaves the topic scan incomplete: the list says that uniqueness is unknown
     act(() =>
       putEvents(t.store, t.wg, [
@@ -773,9 +772,7 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
     // every filter of the view behind "More filters" is a chip; a person or a topic the page cannot name is named
     // as unknown, never by its ID
-    expect(
-      screen.getAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]),
-    ).toEqual([
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent])).toEqual([
       ['org', 'Organization: Acme'],
       ['workgroup', 'Workgroup: Default'],
       ['assignee', 'Person: Unknown person'],
@@ -968,7 +965,7 @@ describe('the dashboard of ADR-455', () => {
     // a view in the list names its filter of a field without a definition as an unknown field
     chooseView(LISTED);
     const entry = await waitFor(() =>
-      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === fieldColumn(GONE))!,
+      screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === fieldColumn(GONE))!,
     );
     expect(entry).toHaveTextContent(/^Unknown field: “x”$/);
   });
@@ -983,26 +980,27 @@ describe('the dashboard of ADR-455', () => {
     fireEvent.change(screen.getByTestId('table.filter.number.min'), { target: { value: '2' } });
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
     // no chip names it: the line holds the reset alone
-    expect(screen.queryByTestId('tasks.active-filters.item')).toBeNull();
-    expect(screen.getByTestId('tasks.active-filters')).toHaveAttribute('data-active', '0');
-    expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument();
+    expect(screen.queryByTestId('calm.filter.chip')).toBeNull();
+    expect(screen.getByTestId('calm.filter')).toHaveAttribute('data-active', '0');
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent(/^More filters$/);
+    expect(screen.getByTestId('calm.filter.reset')).toBeInTheDocument();
     // the column hidden: its filter still applies and is named above the table
     fireEvent.click(screen.getByTestId('table.columns'));
     const item = (column: string) =>
       screen.getAllByTestId('table.columns.item').find((node) => node.dataset.column === column)!;
     fireEvent.click(within(item('number')).getByTestId('table.columns.toggle'));
     expect(screen.getAllByTestId('table.row')).toHaveLength(1);
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'number');
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    expect(screen.getByTestId('calm.filter.chip')).toHaveAttribute('data-key', 'number');
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
     // the title column's header is the search: hidden, the search above comes back with its text
     expect(screen.queryByTestId('calm.filter.search')).toBeNull();
     fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'audit' } });
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(1));
     fireEvent.click(within(item('title')).getByTestId('table.columns.toggle'));
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('audit');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryAllByTestId('calm.filter.chip')).toEqual([]);
     expect(screen.getAllByTestId('table.row')).toHaveLength(1);
   });
 
@@ -1230,8 +1228,8 @@ describe('the dashboard of ADR-455', () => {
     chooseView(OWN);
     await waitFor(() => expect(titles()).toEqual(['Audit logs']));
     const item = (column: string) =>
-      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === column)!;
-    const items = () => screen.getAllByTestId('tasks.active-filters.item').map((node) => node.textContent);
+      screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === column)!;
+    const items = () => screen.getAllByTestId('calm.filter.chip').map((node) => node.textContent);
     // the topic filter of the view is a chip as well
     expect(items()).toHaveLength(6);
     expect(item('topic')).toHaveTextContent(/^Topic: Security$/);
@@ -1245,9 +1243,7 @@ describe('the dashboard of ADR-455', () => {
     expect(item('number')).toHaveAccessibleName('Remove the filter #: 2 – …');
     clear('number');
     expect(items()).toHaveLength(5);
-    expect(screen.queryAllByTestId('tasks.active-filters.item').some((node) => node.dataset.key === 'number')).toBe(
-      false,
-    );
+    expect(screen.queryAllByTestId('calm.filter.chip').some((node) => node.dataset.key === 'number')).toBe(false);
     // both keys hold "sec", neither has a flag and both tasks were created after the first of November
     await waitFor(() => expect(titles()).toHaveLength(2));
     clear(fieldColumn(FIELD));
@@ -1256,7 +1252,7 @@ describe('the dashboard of ADR-455', () => {
     clear('activity');
     expect(items()).toHaveLength(1);
     clear('topic');
-    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(screen.queryByTestId('calm.filter.chips')).toBeNull();
   });
 
   it('keeps the applied view in the address: a reload and going back apply it again', async () => {
@@ -1402,8 +1398,8 @@ describe('the dashboard of ADR-455', () => {
     chooseView('');
     expect(router.state.location.search).toBe('?filters=1');
     chooseView(OWN);
-    await waitFor(() => expect(screen.getAllByTestId('tasks.active-filters.item')).toHaveLength(3));
-    expect(screen.getAllByTestId('tasks.active-filters.item').map((node) => node.textContent)).toEqual([
+    await waitFor(() => expect(screen.getAllByTestId('calm.filter.chip')).toHaveLength(3));
+    expect(screen.getAllByTestId('calm.filter.chip').map((node) => node.textContent)).toEqual([
       'Topic: Security',
       'Flag: No',
       'Size: 1 chosen',
@@ -1451,9 +1447,8 @@ describe('the dashboard of ADR-455', () => {
     ]);
     const query = (router: ReturnType<typeof mount>) =>
       Object.fromEntries(new URLSearchParams(router.state.location.search));
-    const chipKeys = () => screen.queryAllByTestId('tasks.active-filters.item').map((node) => node.dataset.key);
-    const chip = (key: string) =>
-      screen.getAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === key)!;
+    const chipKeys = () => screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key);
+    const chip = (key: string) => screen.getAllByTestId('calm.filter.chip').find((node) => node.dataset.key === key)!;
     const closed = {
       topic: TOPIC,
       labels: LABEL,
@@ -1506,7 +1501,7 @@ describe('the dashboard of ADR-455', () => {
     expect(again.state.location.search).toBe(before);
     expect(chipKeys()).toEqual(['topic', fieldColumn(SIZE)]);
     // "Reset" clears the column filters of the address with every other filter
-    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
     expect(query(again)).toEqual({ view: RICH, filters: '1' });
     expect(chipKeys()).toEqual([]);
     cleanup();
@@ -1576,8 +1571,7 @@ describe('the dashboard of ADR-455', () => {
     // both labels chosen: "2 chosen", not "Any"; no task holds both
     await waitFor(() => expect(screen.getByTestId('tasks.filter.label')).toHaveTextContent('2 chosen'));
     // the label filter stands behind "More filters": one chip names the number chosen
-    const labelChip = () =>
-      screen.queryAllByTestId('tasks.active-filters.item').find((node) => node.dataset.key === 'labels');
+    const labelChip = () => screen.queryAllByTestId('calm.filter.chip').find((node) => node.dataset.key === 'labels');
     expect(labelChip()).toHaveTextContent(/^Label: 2 chosen$/);
     fireEvent.click(screen.getByTestId('tasks.filter.label'));
     expect(offered()).toEqual([

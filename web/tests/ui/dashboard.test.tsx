@@ -175,8 +175,7 @@ function mount(t: TaskWorld) {
 
 const titles = () => screen.queryAllByTestId('tasks.row.title').map((node) => node.textContent);
 /** The chips of the active filters behind "More filters": key and text. */
-const chips = () =>
-  screen.queryAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]);
+const chips = () => screen.queryAllByTestId('calm.filter.chip').map((node) => [node.dataset.key, node.textContent]);
 const count = (id: string) => screen.getByTestId(`dashboard.count.${id}`).getAttribute('data-count');
 const countCalls = (t: TaskWorld) => t.client.calls.filter((call) => call.target.includes('/tasks/counts'));
 
@@ -243,7 +242,7 @@ describe('task dashboard', () => {
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Fix payments']));
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue('');
     fireEvent.change(screen.getByTestId('calm.filter.search'), { target: { value: 'nothing' } });
-    fireEvent.click(await screen.findByTestId('tasks.active-filters.reset'));
+    fireEvent.click(await screen.findByTestId('calm.filter.reset'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('');
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
@@ -251,7 +250,7 @@ describe('task dashboard', () => {
     fireEvent.change(screen.getByTestId('tasks.filter.org'), { target: { value: beta.org } });
     await waitFor(() => expect(titles()).toEqual(['Write docs']));
     expect(chips()).toEqual([['org', 'Organization: Beta']]);
-    fireEvent.click(screen.getByTestId('tasks.active-filters.item'));
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
     await waitFor(() => expect(titles()).toHaveLength(3));
     expect(screen.getByTestId('tasks.filter.org')).toHaveValue('');
     expect(chips()).toEqual([]);
@@ -361,7 +360,7 @@ describe('task dashboard', () => {
       ['org', 'Organization: 2 chosen'],
       ['workgroup', 'Workgroup: 2 chosen'],
     ]);
-    expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('2 active');
+    expect(screen.getByTestId('calm.filter.more')).toHaveTextContent('2 active');
     await waitFor(() => expect(titles()).toEqual(['Weekly report', 'Write docs', 'Fix payments']));
     // the counters of exactly the two workgroups, counted once by the hub (rule E-58), never summed here
     await waitFor(() =>

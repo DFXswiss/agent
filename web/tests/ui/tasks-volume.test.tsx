@@ -206,6 +206,8 @@ describe('bounded title search', () => {
     });
     mount(t, `/o/${t.org}/tasks/all`, <OverviewScreen />, '/o/:org/tasks/all');
     await waitFor(() => expect(shown()).toHaveLength(1));
+    // "My tasks" stands behind "More filters" of the bar
+    fireEvent.click(screen.getByTestId('calm.filter.more'));
     fireEvent.change(document.querySelector('[data-testid="calm.filter.select"][data-key="mine"]')!, {
       target: { value: '1' },
     });
