@@ -708,7 +708,8 @@ agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch 
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
-once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
+approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
 mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
 auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the

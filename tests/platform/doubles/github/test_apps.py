@@ -304,6 +304,31 @@ def test_an_installation_token_acts_as_the_bot_and_expires(gh: Any) -> None:
     assert gh.api("GET", f"/repos/{REPO}", token=token).status == 401
 
 
+def test_a_check_run_of_an_installation_token_names_its_app_and_the_list_filters_by_name(gh: Any) -> None:
+    """GitHub records the App whose installation token created a check run and lists it with `app.id` and `app.slug`
+    (ADR-871: auto-merge counts only `agent/approval` of the App `check_app_id`); a person's run names no App, and
+    `check_name` lists only the runs of exactly that name."""
+    head = gh.get(f"/repos/{REPO}/git/ref/heads/main")["object"]["sha"]
+    token = token_of(gh)
+    by_app = gh.api(
+        "POST",
+        f"/repos/{REPO}/check-runs",
+        {"name": "agent/approval", "head_sha": head, "conclusion": "success"},
+        token=token,
+    )
+    assert by_app.status == 201
+    assert by_app.json()["app"] == {"id": APP_ID, "slug": SLUG}
+    by_person = gh.api("POST", f"/repos/{REPO}/check-runs", {"name": "agent/approval", "head_sha": head})
+    assert "app" not in by_person.json()
+    gh.api("POST", f"/repos/{REPO}/check-runs", {"name": "lint", "head_sha": head, "conclusion": "success"})
+    named = gh.get(f"/repos/{REPO}/commits/{head}/check-runs?check_name=agent/approval&filter=all")["check_runs"]
+    assert [(run["name"], run.get("app")) for run in named] == [
+        ("agent/approval", {"id": APP_ID, "slug": SLUG}),
+        ("agent/approval", None),
+    ]
+    assert gh.get(f"/repos/{REPO}/commits/{head}/check-runs?check_name=none")["check_runs"] == []
+
+
 def test_a_public_profile_is_answered_without_a_credential(gh: Any) -> None:
     """`GET /users/{login}` is public at GitHub (`agent-platform github connect --app-id` reads the bot user so): no
     credential, no failure; an unknown login is `404`; a bad credential stays `401`, and other routes still need one."""

@@ -432,8 +432,9 @@ class Review:
 
 @dataclass
 class CheckRun:
-    """A check run of a commit (``POST …/check-runs``, KOR-51); ``app`` the slug of the GitHub App that created it,
-    ``external_id`` its integrator's reference (agent CI: the definition's digest), both None when unset."""
+    """A check run of a commit (``POST …/check-runs``, KOR-51); ``app`` the slug and ``app_id`` the ID of the GitHub App
+    that created it (a run posted with a seeded App's installation token records both), ``external_id`` its
+    integrator's reference (agent CI: the definition's digest), each None when unset."""
 
     id: int
     name: str
@@ -442,6 +443,7 @@ class CheckRun:
     conclusion: str | None
     app: str | None = None
     external_id: str | None = None
+    app_id: int | None = None
 
 
 @dataclass
