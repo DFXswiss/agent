@@ -1868,7 +1868,7 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   "Auto-merge: <state> – <reason>" exactly as the hub decided it - the state (waiting, merging, merged automatically,
   stopped) or, without one, the setting (on, off, as the task), the reason of the closed list
   `enums/auto-merge-reasons.json` in the user's language (for example "release branch, a person merges it",
-  "protected path, a person merges it", "the A38 guard is not green") and the refused attempts of the head. The line
+  "protected path, a person merges it", "A38 is not approved (the guard, or the approval gate where the guard is removed)") and the refused attempts of the head. The line
   is left out for a link that only follows its task (`inherit`) while the hub has it not in effect and gives no state.
   Writers of the workgroup get "Auto-merge settings" in the row of an open link, closed until asked for (C6): on,
   off or as the task (the working mode `auto_merge`), the optional extra conditions (GitHub approvals of the head 0-10,
