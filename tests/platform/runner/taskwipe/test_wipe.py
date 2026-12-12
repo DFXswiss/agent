@@ -2154,6 +2154,48 @@ def test_every_held_auto_merge_failure_asks_the_hub_again(store_dsn: str, tmp_pa
     run(store_dsn, tmp_path / "home", body)
 
 
+@pytest.mark.parametrize("gate", ["listed", wipe.GUEST_GATE, *(name for name in LIVE if name != "auto_merge")])
+def test_a_repeated_failure_of_another_gate_asks_the_hub_nothing(store_dsn: str, tmp_path: Path, gate: str) -> None:
+    """Only `held_auto_merge` asks the hub on every failure: a repeated failure of any other gate (same reason, no new
+    audit) of a task learned `closed` asks nothing and writes no audit."""
+    home = tmp_path / "home"
+    ids = TaskIds()
+    asked: list[str] = []
+
+    async def ask(task_id: str) -> str | None:
+        asked.append(task_id)
+        return None
+
+    async def held_by_guest(vms: Sequence[tuple[str, str]]) -> tuple[int, int]:
+        return 0, 1
+
+    async def body(rig: Rig) -> None:
+        await store_task(rig, ids, home)
+        if gate == wipe.GUEST_GATE:
+            rig.purge_answer = held_by_guest
+        elif gate in LIVE:
+            async with rig.pool.connection() as conn, conn.transaction():
+                await conn.execute(LIVE[gate], vars(ids))
+        listed = frozenset({ids.task}) if gate == "listed" else frozenset()
+        await wiper(rig).note([ids.task], [])
+        rig.advance(wipe.HOLD_MAX_S)
+
+        async def attempt() -> str:
+            result = await wiper(rig).attempt(await rig.row(ids.task), listed, named=frozenset(), ask=ask)
+            rig.advance(wipe.RETRY_MAX_S)
+            return result
+
+        assert await attempt() == "failed"  # a new reason: asked (no answer), audited
+        assert asked == [ids.task]
+        assert await attempt() == "failed"  # the same reason: no question, no audit
+        assert asked == [ids.task]
+        row = await rig.row(ids.task)
+        assert (row.learned, row.reason, row.attempts) == ("closed", f"held_{gate}", 2)
+        assert [item["detail"]["reason"] for item in await rig.audits()] == [f"held_{gate}"]
+
+    run(store_dsn, home, body)
+
+
 def test_an_attempt_asks_the_hub_at_most_once(store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     """An attempt that asked before its deleting transaction and is then held there by the gate `auto_merge` (an
     attempt recorded meanwhile) fails `held_auto_merge` on the answer it already has: at most one question per
