@@ -1209,7 +1209,11 @@ search is not switched on: open a search page with url, like a person."
   set), one per tool call: `{browser_id, seq, tool, action (≤ 64), target (≤ 1024, or null), text (≤ 1024, or null;
   `"••••"` for a password field), url (≤ 8192), title (≤ 1024), tab, ok, error (≤ 2048 or null), notice (≤ 1024 or
   null), at, duration_ms, image, image_omitted}`; `image` `{type: "image/jpeg", width, height, data (b64u, ≤ 100
-  KiB decoded, at most 960 px wide)}` or null; `image_omitted` `"too_large"`, `"unavailable"` or null. A **watched kind** (§13.6).
+  KiB decoded, at most 960 px wide)}` or null; `image_omitted` `"too_large"`, `"unavailable"`, `"unchanged"` or null.
+  An action that can change the page keeps its picture; a call that only looks at it (`browser_snapshot`,
+  `browser_wait`, `browser_evaluate`, `browser_hover`, `browser_screenshot`, `browser_dialog`, `browser_tabs {action:
+  list}`) keeps it only when its JPEG differs from the last picture the record of the same browser kept, else `image`
+  null with `"unchanged"`: the last kept picture shows its page (ADR-085, addendum of 2026-12-12). A **watched kind** (§13.6).
   Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of
   P7): the browser VM's guest builds the record and hands it sealed, and the party open decision D-538-3 names for the
   session's events writes the event; until then its author is the device.

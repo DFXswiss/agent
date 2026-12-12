@@ -606,6 +606,104 @@ def test_the_picture_is_kept_only_when_it_fits(world: World) -> None:
     ]
 
 
+OTHER_JPEG = b"\xff\xd8\xff\xe0other-page"
+
+
+def looking(jpeg: bytes = JPEG) -> dict[str, Any]:
+    return browser_answer(image={"width": 960, "height": 600, "jpeg": base64.b64encode(jpeg).decode()})
+
+
+def kept(jpeg: bytes) -> dict[str, Any]:
+    data = base64.urlsafe_b64encode(jpeg).decode().rstrip("=")
+    return {"type": "image/jpeg", "width": 960, "height": 600, "data": data}
+
+
+def test_a_look_at_an_unchanged_page_keeps_no_second_picture(world: World) -> None:
+    steps: list[tuple[str, dict[str, Any], bytes]] = [
+        ("browser_navigate", {"url": "https://a.test/"}, JPEG),
+        ("browser_snapshot", {}, JPEG),
+        ("browser_click", {"target": "e1"}, JPEG),
+        ("browser_tabs", {"action": "list"}, JPEG),
+        ("browser_tabs", {"action": "select", "index": 0}, JPEG),
+        ("browser_wait", {"ms": 100}, OTHER_JPEG),
+        ("browser_hover", {"target": "e1"}, OTHER_JPEG),
+        ("browser_evaluate", {"expression": "1"}, OTHER_JPEG),
+        ("browser_dialog", {"action": "accept"}, OTHER_JPEG),
+        ("browser_snapshot", {}, JPEG),
+    ]
+    world.browser.script += [looking(jpeg) for _tool, _arguments, jpeg in steps]
+
+    async def body(vms: WorkVms) -> None:
+        browsers = make(vms)
+        for tool, arguments, _jpeg in steps:
+            await browsers.call("env", session(), tool, arguments)
+
+    world.run(body)
+    assert [(b["tool"], b["image"], b["image_omitted"]) for b in events(world, "browser.action")] == [
+        ("browser_navigate", kept(JPEG), None),
+        ("browser_snapshot", None, "unchanged"),
+        ("browser_click", kept(JPEG), None),  # an action that can change the page always keeps its picture
+        ("browser_tabs", None, "unchanged"),
+        ("browser_tabs", kept(JPEG), None),
+        ("browser_wait", kept(OTHER_JPEG), None),  # a look whose page changed keeps it
+        ("browser_hover", None, "unchanged"),
+        ("browser_evaluate", None, "unchanged"),
+        ("browser_dialog", None, "unchanged"),
+        ("browser_snapshot", kept(JPEG), None),
+    ]
+
+
+def test_a_picture_that_was_not_kept_is_no_last_picture(world: World) -> None:
+    big = base64.b64encode(b"x" * (browser.IMAGE_BYTES + 1)).decode()
+    world.browser.script += [
+        looking(),
+        browser_answer(image={"width": 960, "height": 600, "jpeg": big}),
+        browser_answer(image={"width": 960, "height": 600, "jpeg": big}),
+        looking(),
+    ]
+
+    async def body(vms: WorkVms) -> None:
+        browsers = make(vms)
+        for _ in range(4):
+            await browsers.call("env", session(), "browser_snapshot", {})
+
+    world.run(body)
+    assert [(b["image"], b["image_omitted"]) for b in events(world, "browser.action")] == [
+        (kept(JPEG), None),
+        (None, "too_large"),
+        (None, "too_large"),
+        (None, "unchanged"),  # equal to the last picture the record kept
+    ]
+
+
+def test_the_last_picture_is_forgotten_at_a_restart_and_at_the_close(world: World) -> None:
+    async def restart(vms: WorkVms, browsers: Browsers) -> None:
+        assert list(browsers.pictures) == [browser_rows(world)[0]["browser_id"]]
+        await vms.reconcile()
+
+    async def forgotten(_vms: WorkVms, browsers: Browsers) -> None:
+        assert browsers.pictures == {}
+
+    run_calls(
+        world,
+        [
+            ("browser_snapshot", {}),
+            ("hook", {"run": restart}),
+            ("browser_snapshot", {}),  # refused on the fresh VM: no picture, and the memory is gone
+            ("hook", {"run": forgotten}),
+        ],
+    )
+
+    async def body(vms: WorkVms) -> None:
+        browsers = make(vms)
+        await browsers.call("env", session(), "browser_snapshot", {})
+        assert len(browsers.pictures) == 1
+        await browsers.close(ctx({}))
+        assert browsers.pictures == {}
+
+    world.run(body)
+
+
 def test_a_failed_action_is_ok_false_with_the_page(world: World) -> None:
     world.browser.script.append(browser_answer(ok=False, error="No element e9.", notice="A dialog was accepted."))
     answer = call(world, "browser_click", {"x": 10, "y": 20})
@@ -1085,6 +1183,9 @@ def test_picture() -> None:
     base = Answer(True, None, None, "u", "t", 0, [], "", False, None, Image(960, 10, b"j"), None)
     assert picture(base) == ({"type": "image/jpeg", "width": 960, "height": 10, "data": "ag"}, None)
     assert picture(dataclasses.replace(base, image=None)) == (None, "unavailable")
+    assert picture(base, browser.digest(b"j")) == (None, "unchanged")
+    assert picture(base, browser.digest(b"k")) == picture(base)
+    assert picture(dataclasses.replace(base, image=None), browser.digest(b"j")) == (None, "unavailable")
 
 
 def test_calls_of_one_session_are_serialised(world: World) -> None:

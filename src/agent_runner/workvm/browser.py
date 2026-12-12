@@ -15,6 +15,12 @@ of scope `browser` (`WorkVms.obtain`: warm pool, FIFO queue, slot, RAM, disk, bo
   `browser.action` event records it (password text masked, one-time `code`/`state` of a URL redacted - `redact_url` -,
   the picture when it fits) and the answer carries
   `browser_id` and `seq`. A failed action is `ok: false`, not a tool error.
+- **pictures only when the page changed** (spec 13 section 13.5, ADR-085 addendum of 2026-12-12): an action that can
+  change the page always keeps its picture; one that only looks at it (`READ_ONLY`: snapshot, wait, evaluate, hover,
+  screenshot, dialog and the tab list) keeps it only when its JPEG differs from the last picture the record of the
+  same browser kept (`pictures`, SHA-256), else `image: null` with `image_omitted: "unchanged"` - that last picture
+  still shows the page. The memory is per runner process and browser session: it is forgotten at a restart of the
+  browser VM and at the close, and a runner restart starts with none (the next picture is kept).
 - **failure and restart**: a call that runs into its time limit is `ok: false` `timeout` and keeps the VM; only a VM
   that then fails the `selftest` probe (10 s), or whose helper answered outside the closed schema, is deleted
   (`vm_lost`). The next call of an open browser session without a running VM (lost, or deleted by a runner restart or
@@ -32,6 +38,7 @@ Log lines `runner.browser opened|restarted|closed|lost ...`.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import secrets
 import tarfile
@@ -101,6 +108,12 @@ IMAGE_WIDTH = 960
 UPLOAD_BYTES = 100 * 1024 * 1024
 UPLOAD_SCRIPT = 'umask 022 && mkdir -p "$1" && exec tar -x --no-same-owner -f - -C "$1"'
 FILE_TOOLS = frozenset({"browser_download", "browser_screenshot"})
+READ_ONLY = frozenset(
+    {"browser_snapshot", "browser_wait", "browser_evaluate", "browser_hover", "browser_screenshot", "browser_dialog"}
+)
+"""Tools that only look at the page (with `browser_tabs {action: list}`, `reads_only`): their picture is kept only when
+it differs from the last picture of the same browser (spec 13 section 13.5)."""
+UNCHANGED = "unchanged"
 SECRET_PARAMETERS = frozenset({"code", "state"})
 """Query parameters whose values are one-time secrets of a redirect (OAuth, GitHub's app manifest flow)."""
 REDACTED = "redacted"
@@ -199,12 +212,25 @@ def describe(tool: str, arguments: Mapping[str, Any]) -> tuple[str, str | None, 
     return action, target, texts.get(tool)
 
 
-def picture(answer: Answer) -> tuple[dict[str, Any] | None, str | None]:
-    """`(image, image_omitted)` of the event: the viewport JPEG when it fits (at most `IMAGE_BYTES`, `IMAGE_WIDTH`)."""
+def reads_only(tool: str, arguments: Mapping[str, Any]) -> bool:
+    """True for a call that only looks at the page (`READ_ONLY`, or the tab list)."""
+    return tool in READ_ONLY or (tool == "browser_tabs" and arguments.get("action") == "list")
+
+
+def digest(jpeg: bytes) -> bytes:
+    return hashlib.sha256(jpeg).digest()
+
+
+def picture(answer: Answer, last: bytes | None = None) -> tuple[dict[str, Any] | None, str | None]:
+    """`(image, image_omitted)` of the event: the viewport JPEG when it fits (at most `IMAGE_BYTES`, `IMAGE_WIDTH`);
+    `last` (only for a call that `reads_only`) the digest of the browser's last kept picture: an equal one is not kept
+    again (`UNCHANGED`)."""
     if answer.image is None:
         return None, "unavailable"
     if len(answer.image.jpeg) > IMAGE_BYTES or answer.image.width > IMAGE_WIDTH:
         return None, "too_large"
+    if last is not None and digest(answer.image.jpeg) == last:
+        return None, UNCHANGED
     image = answer.image
     return {"type": "image/jpeg", "width": image.width, "height": image.height, "data": b64u_encode(image.jpeg)}, None
 
@@ -217,6 +243,8 @@ class Browsers:
     live: Any = None
     """The live picture (`browser_live.LiveStreams`; stopped when a browser session closes or loses its VM)."""
     locks: dict[str, asyncio.Lock] = field(default_factory=dict)
+    pictures: dict[str, bytes] = field(default_factory=dict)
+    """The digest of the last picture each browser session's record kept (module docstring)."""
 
     @property
     def db(self) -> Any:
@@ -550,7 +578,9 @@ class Browsers:
         duration_ms: int,
     ) -> None:
         action, target, text = describe(tool, arguments)
-        image, omitted = picture(answer)
+        image, omitted = picture(answer, self.pictures.get(row.browser_id) if reads_only(tool, arguments) else None)
+        if image is not None and answer.image is not None:
+            self.pictures[row.browser_id] = digest(answer.image.jpeg)
         body = {
             "browser_id": row.browser_id,
             "seq": seq,
@@ -670,6 +700,7 @@ class Browsers:
         if not await rows.update(self.db, row.browser_id, workvm_id=vm.id):  # closed meanwhile: the VM goes
             await self.workvms.delete(vm, reason="browser_closed")
             raise OperationFailed("upstream_error", retryable=True, message=CLOSED_TEXT)
+        self.pictures.pop(row.browser_id, None)
         await self._state(replace(row, workvm_id=vm.id), "restarted", reason=reason)
         self.log(f"restarted browser_id={row.browser_id} reason={reason} workvm_id={vm.id}")
         return vm, True
@@ -703,6 +734,7 @@ class Browsers:
         closed = await rows.close(self.db, row.browser_id, reason=reason, at=self.now())
         if closed is None:
             return None
+        self.pictures.pop(closed.browser_id, None)
         try:
             self._stop_live(closed.session_id)
             vm = None if closed.workvm_id is None else await vm_records.get(self.db, closed.workvm_id)

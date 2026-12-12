@@ -1,0 +1,18 @@
+{
+  "browser_id": "br-0123456789ab",
+  "seq": 5,
+  "tool": "browser_snapshot",
+  "action": "snapshot",
+  "target": null,
+  "text": null,
+  "url": "https://example.com/login",
+  "title": "Sign in",
+  "tab": 0,
+  "ok": true,
+  "error": null,
+  "notice": null,
+  "at": "2026-12-12T12:00:00.000Z",
+  "duration_ms": 120,
+  "image": null,
+  "image_omitted": "unchanged"
+}

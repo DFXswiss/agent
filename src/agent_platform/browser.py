@@ -60,7 +60,7 @@ REASONS = (
     "restart",
     "failed",
 )
-OMITTED = ("too_large", "unavailable")
+OMITTED = ("too_large", "unavailable", "unchanged")
 IMAGE_BYTES = 160 * 1024
 IMAGE_WIDTH = 960
 KBPS_DEFAULT, KBPS_MIN, KBPS_MAX = 1000, 100, 10000

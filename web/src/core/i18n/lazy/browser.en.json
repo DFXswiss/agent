@@ -60,5 +60,6 @@
   "record.unreadable": "This entry could not be read ({code}).",
   "record.omitted.too_large": "No picture: too large",
   "record.omitted.unavailable": "No picture: not available",
+  "record.omitted.unchanged": "Page unchanged: as in the last picture",
   "record.no-picture": "No picture"
 }

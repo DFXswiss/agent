@@ -18,6 +18,7 @@ describe('browser.action', () => {
     const typed = action(2, { tool: 'browser_type', action: 'type', text: '••••' });
     expect(parseBrowserAction(typed)?.text).toBe('••••');
     expect(parseBrowserAction(action(3, { image: null, image_omitted: 'too_large' }))).not.toBeNull();
+    expect(parseBrowserAction(action(3, { image: null, image_omitted: 'unchanged' }))).not.toBeNull();
     expect(
       parseBrowserAction(action(4, { ok: false, error: 'timeout', notice: 'Dialog accepted', target: null })),
     ).not.toBeNull();

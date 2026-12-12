@@ -33,7 +33,7 @@ export const BROWSER_REASONS = [
 ] as const;
 export type BrowserReason = (typeof BROWSER_REASONS)[number];
 
-export const IMAGE_OMITTED = ['too_large', 'unavailable'] as const;
+export const IMAGE_OMITTED = ['too_large', 'unavailable', 'unchanged'] as const;
 
 /** The tools of the platform browser (13-work-vm.md section 13.4). */
 export const BROWSER_TOOLS = [

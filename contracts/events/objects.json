@@ -3829,9 +3829,11 @@
           "anyOf": [
             {
               "type": "string",
+              "description": "why image is null: too_large, unavailable, or unchanged (a call that only looks at the page and whose picture equals the last picture of the same browser in the record, which still shows the page)",
               "enum": [
                 "too_large",
-                "unavailable"
+                "unavailable",
+                "unchanged"
               ]
             },
             {

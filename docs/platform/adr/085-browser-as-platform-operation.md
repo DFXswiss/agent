@@ -3,6 +3,8 @@
 Status: Accepted (2026-11-25)
 Changed 2026-12-02 by [E-52](../KONZEPT.md#e-52): the terminal of a session is no longer read-only by rule, so "watch
 only" of the live picture no longer rests on it; it stays a decision of its own (below).
+Changed 2026-12-12 by the addendum at the end (task 01a2699c, hub database size): §4 - a call that only looks at the
+page keeps its picture only when the page changed; `image_omitted` `unchanged`.
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §4 - with the last steps of P7 the browser VM's guest builds the `browser.action` record and masks the text of a password field, and the party open decision D-538-3 names for the session's events writes the event; its author is no longer the runner device (§4a); §6 and the `browser.state` event - from the same step the guest hands the event and every frame of the live picture sealed, the central executor seals the frames under `k_frame`, and the runner no longer reads the picture. Until then this decision holds as written.
 
 - [KONZEPT](../KONZEPT.md): [Idee 28](../KONZEPT.md#k-idee-28), [Idee 44](../KONZEPT.md#k-idee-44), [§3 Punkt 7](../KONZEPT.md#k-3-b7), [§6 Punkt 3](../KONZEPT.md#k-6-b3), [§10 Punkt 3](../KONZEPT.md#k-10-b3), [A6](../KONZEPT.md#a-6), [E-04](../KONZEPT.md#e-04), [E-09](../KONZEPT.md#e-09)
@@ -175,3 +177,28 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 - A browser VM costs a VM start (warm pool: about 0.1 s; cold: about 8 s) and is billed like a work VM.
 - Out of scope: tests (ADR-080), billing logic beyond the VM extension point, a resume on another device (KOR-58),
   input into the live picture, JavaScript evaluation, uploads.
+
+## Addendum 2026-12-12: a picture only when the page changed
+**Cause.** The `browser.action` record kept the viewport JPEG of every tool call, also of the calls that only look at
+the page - an accessibility snapshot, a wait, an evaluation, a hover, a screenshot, a dialog setting, the tab list -
+whose picture is usually byte for byte the one of the action before. Such a picture adds no information (rule
+[E-67](../KONZEPT.md#e-67): nothing twice) and costs up to about 140 KiB of TOAST per event that the hub keeps for
+ever ([E-66](../KONZEPT.md#e-66)). Measured context: `hub.event` grew from 14 to 20 GB between 8 and 12 December 2026
+(task 01a2699c; the share of `browser.action` is still to be measured at the hub).
+
+**Decision.** The record of §4 still has one `browser.action` event per tool call with every field. Its `image`:
+- an action that can change the page (navigate, click, type, select, press, scroll, upload, download, a tab other than
+  the list) keeps its picture as before (when it fits, else `too_large`/`unavailable`);
+- a call that only looks at the page (`browser_snapshot`, `browser_wait`, `browser_evaluate`, `browser_hover`,
+  `browser_screenshot`, `browser_dialog`, `browser_tabs {action: list}`) keeps its picture only when its JPEG differs
+  from the last picture the record of the same browser kept (SHA-256 of the bytes); an equal one is `image: null`
+  with `image_omitted: "unchanged"`. A wait, evaluation or hover that changed what the viewport shows therefore keeps
+  its picture.
+
+**How the record still shows the page of every action.** An entry `unchanged` shows the same page as the last kept
+picture before it, which stays valid until the next kept picture; the viewer labels the row "unchanged" and its large
+picture is the newest kept one, as before. The comparison memory is per runner process and browser session: it is
+forgotten when the browser VM restarts and when the browser session closes, and a runner restart starts without it, so
+the next picture is kept - an error only ever keeps a picture too many, never drops a changed one. Pictures already
+stored stay as they are (E-66); whether they are kept after the session is the owner's open decision between E-46 and
+E-66 (`hub.prune_browser`, ADR-111 §2). Contract note: `contracts/changes/BROWSER-PICTURE-UNCHANGED.md`.

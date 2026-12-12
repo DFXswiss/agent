@@ -88,6 +88,7 @@ def test_bodies_follow_the_specification() -> None:
     assert browser.parse_state({**state(), "extra": 1}) is None
     assert browser.parse_action(action(1)) is not None
     assert browser.parse_action(action(1, image=None, image_omitted="too_large")) is not None
+    assert browser.parse_action(action(1, image=None, image_omitted="unchanged")) is not None
     assert browser.parse_action(action(1, image=image(width=961))) is None
     assert browser.parse_action(action(1, image={**image(), "data": "!!"})) is None
     assert browser.parse_action(action(1, image=image(b"x" * (browser.IMAGE_BYTES + 1)))) is None
