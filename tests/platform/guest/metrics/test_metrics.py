@@ -321,7 +321,8 @@ def tool_record(result: str, is_error: bool, name: str = "Read") -> dict[str, An
 def test_a_kernel_refusal_counts_by_its_fact_and_a_stored_record_by_its_text() -> None:
     counters = metrics.JournalCounters()
     refused = cf.tool_record("t", "Bash", {}, "Exit code 1\nPermission denied", is_error=True, duration_ms=1)
-    assert refused["result_summary"] == ""  # before the reduction: the fact, no text
+    # before the reduction: the fact, and of the text only the exit code
+    assert (refused["result_summary"], refused["refused_by_kernel"]) == ("Exit code 1", True)
     counters.count(SESSION_ID, "session.tool", refused)
     counters.count(SESSION_ID, "session.tool", cf.tool_body(refused))  # after the reduction: the same
     # a record journaled before the fact existed (its text unreduced) still counts by its text
