@@ -47,11 +47,21 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(secondRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(firstRow.getByTestId('tasks.row.state')).toHaveText('Running');
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText(['Ada Lovelace', 'Ada Lovelace']);
-  // the last activity is a relative time without milliseconds; the exact local time is the title of its cell
+  // the last activity is a relative time without milliseconds; a press on it – it is a button beside the row's link,
+  // reachable by keyboard and by touch – shows the exact local time (C7)
   const activity = secondRow.getByTestId('tasks.row.activity');
-  await expect(activity).toHaveText(/^(now|\d+ min\. ago)$/);
-  await expect(activity).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
-  await expect(activity.locator('xpath=..')).toHaveAttribute('title', /: \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
+  const exactTime = activity.getByTestId('tasks.row.activity.toggle');
+  await expect(exactTime).toHaveText(/^(now|\d+ min\. ago)$/);
+  await expect(activity.locator('time')).toHaveAttribute('datetime', /^\d{4}-\d{2}-\d{2}T/);
+  await expect(secondRow.locator('a button')).toHaveCount(0);
+  const box = (await exactTime.boundingBox())!;
+  expect(Math.min(box.width, box.height)).toBeGreaterThanOrEqual(44);
+  await exactTime.focus();
+  await page.keyboard.press('Enter');
+  await expect(activity.getByTestId('tasks.row.activity.exact')).toHaveText(/^\d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/);
+  await expect(page).toHaveURL(landing);
+  await page.keyboard.press('Enter');
+  await expect(activity.getByTestId('tasks.row.activity.exact')).toBeHidden();
   // the title stands once in a row: the agent's automatic name is not repeated beside its handle
   await expect(secondRow.getByTestId('tasks.row.title')).toHaveText('Second question');
   await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveText('');
