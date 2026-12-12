@@ -2,7 +2,8 @@
 // set, once it shows its data (`loaded`) and before anything is expanded, at the desktop size and at the phone size - in both
 // volume projects, because `measure` (`budget.ts`) calls `calmCheck` for every id that starts with `route:`:
 //
-// - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone);
+// - C2 height: `document.documentElement.scrollHeight` at most 1385 px (desktop) and 2532 px (phone), not checked for
+//   the landing pages of `C2_ACCEPTED`;
 // - C3 rows: no list inside `main` with more than 10 rendered, visible direct items (`ul`, `ol`, `tbody`,
 //   `[role=list]`, `[role=rowgroup]`, `[data-calm-list]`; the rows of the shared `WindowedList` count by `data-shown`),
 //   and no more than 10 siblings that share one `data-testid` and stand in at least three rows (cards without list

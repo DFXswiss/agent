@@ -50,6 +50,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
       top: number;
       span?: readonly [number, number];
     };
+    axis?: { span: readonly [number, number] };
   }) => {
     drawn.push(props.data);
     return (
@@ -58,6 +59,7 @@ vi.mock('../../src/ui/charts/UPlotChart', () => ({
         data-points={props.data.x.length}
         data-from={props.preview?.from}
         data-span={props.preview?.span?.join(' ')}
+        data-axis={props.axis?.span.join(' ')}
         data-first={props.data.x[0]}
         data-last={props.data.x.at(-1)}
       >
@@ -314,6 +316,10 @@ describe('the course of "net free"', () => {
     expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-from');
     expect(within(section_).getByTestId('uplot')).not.toHaveAttribute('data-span');
     expect(within(section_).getByTestId('uplot')).toHaveAttribute('data-points', '288');
+    // the time axis it shares with the token use below: its first step to the end of its last, the one holding now
+    const axis = within(section_).getByTestId('uplot').getAttribute('data-axis')?.split(' ').map(Number);
+    expect(axis).toHaveLength(2);
+    expect(axis![1]! - axis![0]!).toBe(288 * 300);
   });
 
   it.each([

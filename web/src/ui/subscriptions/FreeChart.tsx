@@ -146,7 +146,7 @@ export function FreeChart({
   readonly now: number;
 }) {
   const { t } = useTexts();
-  const { data, ahead } = course;
+  const { data, ahead, axis } = course;
   const title = t(fable ? 'subscriptions.history.title.fable' : 'subscriptions.history.title');
   return (
     <section className="flex min-w-0 flex-col gap-2" data-testid="subscriptions.history" data-range={range.id}>
@@ -162,6 +162,7 @@ export function FreeChart({
           ahead={ahead}
           marks={foresee ? variant.preview : null}
           now={now}
+          axis={axis}
           info={
             foresee && (
               <ChartInfo title={title} text={t('subscriptions.preview.note')} testId="subscriptions.preview.note" />

@@ -1,7 +1,6 @@
 // U-WEB-ui-charts (SUB-HOURS, ADR-896): a bar chart – every point a bar from its time for `bars` seconds, several series
 // stacked. The shared parts (`bars.ts`: the time axis up to the end of the last bar, the bar the cursor stands in, the
-// keys that move from bar to bar, the rectangles of a sparkline, the stacking), the uPlot chart as bars with named axes
-// whose tooltip names the bar under the
+// keys that move from bar to bar, the rectangles of a sparkline, the stacking), the uPlot chart as bars whose tooltip names the bar under the
 // cursor and that takes the focus – the arrow keys, Home and End choose a bar, its tooltip is read out, leaving hides it
 // – and the sparkline of a phone. uPlot itself is replaced here (drawn in the browser specs).
 import { act, fireEvent, render, screen } from '@testing-library/react';

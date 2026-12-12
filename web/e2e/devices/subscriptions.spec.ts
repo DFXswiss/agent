@@ -11,8 +11,7 @@
 // and a chosen span. The course of "net free" (SUB-HISTORY, ADR-091 §3c):
 // the measurement the hub kept is the chart's newest point at the top of the page – tooltip, data table, ranges and
 // "Fable" – checked as text only (E-46); with the preview as long as the range (ADR-091 §3d, "now" in the middle of the
-// axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip, the legend and
-// the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS, ADR-896):
+// axis): its switch, its sentence, its milestones of the next 7 days, its marked values in the tooltip and the data table, and its value at now equal to the figure of the list. The token use per hour (SUB-HOURS, ADR-896):
 // below the course, one stacked part per line of the course – the reported tokens on the user's own subscription in
 // the line "DFX Workspace" – with its exact value under the mouse, on the keyboard and in the data table (a column per
 // line), the hours without use, and the range of the course's switch.

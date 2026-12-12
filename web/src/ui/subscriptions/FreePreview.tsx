@@ -18,7 +18,7 @@ import type { ChartData } from '../../core/monitoring/series';
 import { centred, type Preview } from '../../core/subscriptions/summary';
 import { Disclosure } from '../calm/Disclosure';
 import { Chart } from '../charts/Chart';
-import { seriesColor, useChartColors } from '../charts/colors';
+import { type ChartAxis, colorOf } from '../charts/types';
 import { useUnits } from '../screens/monitoring/units';
 import { useTexts } from './texts';
 
@@ -33,6 +33,7 @@ export function ChartWithPreview({
   marks,
   now,
   info,
+  axis,
 }: {
   readonly title: string;
   readonly data: ChartData;
@@ -46,6 +47,8 @@ export function ChartWithPreview({
   readonly now: number;
   /** The (i) of the chart beside its title. */
   readonly info: ReactNode;
+  /** The time axis the chart below shares while the switch is off (`useCourse`); with the preview, its `span`. */
+  readonly axis?: ChartAxis | undefined;
 }) {
   const { t, locale, percent } = useTexts();
   const units = useUnits();
@@ -62,6 +65,7 @@ export function ChartWithPreview({
         formatTime={(seconds) => logTime(seconds * 1000, { locale, timeZone: localTimeZone(), now: Date.now() })}
         formatTick={units.tick}
         yMax={TOP}
+        axis={ahead === null ? axis : undefined}
         preview={
           ahead === null
             ? undefined
