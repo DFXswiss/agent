@@ -1,16 +1,17 @@
 // U-WEB-calm-blocks (ADR-796): the small building blocks of calm pages – a state in words, a share as a bar, a name
 // with its ID on demand, a time and a folded detail – in German and English, by keyboard, with their test ids.
-import { act, fireEvent, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { useEffect, useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { type ReactNode, useEffect, useState } from 'react';
+import { createMemoryRouter, RouterProvider, useNavigate } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Disclosure } from '../../../src/ui/calm/Disclosure';
 import { COPIED_MS, NameWithId } from '../../../src/ui/calm/NameWithId';
 import { StateLabel } from '../../../src/ui/calm/StateLabel';
 import { CLOCK_MS, TimeLabel } from '../../../src/ui/calm/TimeLabel';
 import { UsageBar } from '../../../src/ui/calm/UsageBar';
-import { useQueryParam, useUrlFilters } from '../../../src/ui/calm/useQuery';
+import { useQueryParam, useUrlFilters, type WriteMode } from '../../../src/ui/calm/useQuery';
+import { PROVIDER_FUTURE, ROUTER_FUTURE } from '../../../src/ui/router';
 import { address, mount } from './harness';
 
 const ZURICH = 'Europe/Zurich';
@@ -21,6 +22,7 @@ const MINUTE = 60_000;
 afterEach(() => {
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
 });
 
 describe('StateLabel', () => {
@@ -397,13 +399,17 @@ describe('address hooks', () => {
     expect(address()).toBe('/page?tab=all&q=not-the-search');
   });
 
-  function Writer() {
+  /** `fromEffect`: the mode of the write its effect makes (`effect` is the one meant for it). */
+  function Writer({ fromEffect = 'effect' }: { readonly fromEffect?: WriteMode }) {
     const { values, write } = useUrlFilters(KEYS);
     const navigate = useNavigate();
     const [adopt, setAdopt] = useState(false);
     useEffect(() => {
-      if (adopt) write({ state: 'adopted', view: 'v2' }, 'effect');
-    }, [adopt, write]);
+      if (!adopt) return;
+      // once: the writer is a new function after every change of the address
+      setAdopt(false);
+      write({ state: 'adopted', view: 'v2' }, fromEffect);
+    }, [adopt, write, fromEffect]);
     return (
       <>
         <output data-testid="probe">{JSON.stringify(values)}</output>
@@ -440,10 +446,66 @@ describe('address hooks', () => {
     await waitFor(() => expect(address()).toBe('/page?state=open#q=x'));
   });
 
-  it('write from an effect', async () => {
-    mount(<Writer />, 'en', '/page?state=open');
-    fireEvent.click(screen.getByTestId('adopt'));
-    await waitFor(() => expect(address()).toBe('/page?state=adopted&view=v2'));
-    expect(probe()).toEqual({ q: '', state: 'adopted' });
+  describe('under the router of the app', () => {
+    // The app runs a data router (`RouterProvider`, `ui/shell/App.tsx`), which takes the `flushSync` of a navigation;
+    // the `MemoryRouter` of the harness ignores it. So the way a write reaches the router is checked here, under the
+    // app's router kind and flags: what the router's subscribers are told, and what React says about it.
+    const LIFECYCLE = 'flushSync was called from inside a lifecycle method';
+
+    function inApp(node: ReactNode, at: string) {
+      const router = createMemoryRouter([{ path: '*', element: node }], {
+        initialEntries: [at],
+        future: ROUTER_FUTURE,
+      });
+      const told: { readonly flushSync: boolean; readonly action: string }[] = [];
+      router.subscribe((state, { flushSync }) => told.push({ flushSync, action: state.historyAction }));
+      render(<RouterProvider router={router} future={PROVIDER_FUTURE} />);
+      const at_ = () => `${router.state.location.pathname}${router.state.location.search}${router.state.location.hash}`;
+      return { told, address: at_ };
+    }
+    /** What React logged about a synchronous update at a wrong time. */
+    const complaints = (logged: { readonly mock: { readonly calls: readonly (readonly unknown[])[] } }) =>
+      logged.mock.calls.filter((call) => String(call[0]).includes(LIFECYCLE));
+
+    it('apply a change at once: replacing the history entry by default, adding one on request', () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { told, address: at } = inApp(<Writer />, '/page?state=open#q=x');
+      fireEvent.click(screen.getByTestId('replace'));
+      expect(told).toEqual([{ flushSync: true, action: 'REPLACE' }]);
+      // at once: the address and what the hook reads follow the event, not a later render
+      expect(at()).toBe('/page?state=closed#q=x');
+      expect(probe()).toEqual({ q: 'x', state: 'closed' });
+      fireEvent.click(screen.getByTestId('view'));
+      expect(told.at(-1)).toEqual({ flushSync: true, action: 'PUSH' });
+      expect(at()).toBe('/page?view=v1');
+      // the mode not named is `replace`
+      fireEvent.click(screen.getByTestId('many'));
+      expect(told.at(-1)).toEqual({ flushSync: true, action: 'REPLACE' });
+      expect(at()).toBe('/page?view=v1&state=open&owner=me#q=b%C3%BCro');
+      expect(told).toHaveLength(3);
+      expect(complaints(logged)).toEqual([]);
+    });
+
+    it('write from an effect without a synchronous update, which React refuses there', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { told, address: at } = inApp(<Writer />, '/page?state=open');
+      fireEvent.click(screen.getByTestId('adopt'));
+      await waitFor(() => expect(at()).toBe('/page?state=adopted&view=v2'));
+      expect(told).toEqual([{ flushSync: false, action: 'REPLACE' }]);
+      await waitFor(() => expect(probe()).toEqual({ q: '', state: 'adopted' }));
+      expect(complaints(logged)).toEqual([]);
+    });
+
+    it('would make React complain with the mode of an event in an effect', async () => {
+      const logged = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const { told, address: at } = inApp(<Writer fromEffect="replace" />, '/page?state=open');
+      fireEvent.click(screen.getByTestId('adopt'));
+      await waitFor(() => expect(at()).toBe('/page?state=adopted&view=v2'));
+      // (the effect may run again before its own state settles: every write of it is told the same way)
+      expect(told.length).toBeGreaterThan(0);
+      expect(new Set(told.map((entry) => `${entry.action} ${entry.flushSync}`))).toEqual(new Set(['REPLACE true']));
+      // the reason the mode `effect` exists
+      expect(complaints(logged).length).toBeGreaterThan(0);
+    });
   });
 });
