@@ -1033,8 +1033,9 @@ changes wait for the job and are `409 conflict` with `detail.reason` `moving` me
 status whose tasks still wait, and giving a topic back a workflow some of its tasks still wait to leave. A status that
 stays archived may be sent back with its stored `move_to` (the body is the whole workflow); another `move_to` is
 `400`. Each moved task gets one audit row `task.fields` `{status_id, from_status_id, cause}` (`cause`
-`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame. The answer
-names no task and no number of tasks. A task's category never changes by configuration.
+`status_archived` or `workflow_change`) with the admin of the change as its actor, and its `task` frame; a move tells
+no watcher (unlike a status change through the fields route, which tells `task.status`: the notifications of work
+management below). The answer names no task and no number of tasks. A task's category never changes by configuration.
 
 **Bounds.** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization
 (`413 quota_exceeded`, `detail.quota` scope `org`); 30 live statuses and 200 live transitions per workflow
@@ -1150,8 +1151,8 @@ agent's session, a rule), which `detail.by` gives as null.
 | Kind | To | `ref` | `detail` | Preference key |
 |---|---|---|---|---|
 | `task.assigned` | the person a task was assigned to, at its creation or by a change of its person | `<by>:` | `{by}` | `assigned` |
-| `task.status` | the watchers of the task: a field that holds a status changed, the hub moved the status on a prompt (todo or completed to inProgress), or the task was closed by whomever | `<by>:<fields>` | `{by, fields}` | `status` |
-| `task.changed` | the watchers: another registered field changed (urgency, person, topic) | `<by>:<fields>` | `{by, fields}` | `changed` |
+| `task.status` | the watchers of the task: a field that holds a status changed (`status`, or `status_id`, the own status in the workflow of the task's topic, also within one category), the hub moved the status on a prompt (todo or completed to inProgress), or the task was closed by whomever | `<by>:<fields>` | `{by, fields}` | `status` |
+| `task.changed` | the watchers: another registered field changed (urgency, person, topic, resolution) | `<by>:<fields>` | `{by, fields}` | `changed` |
 | `task.mentioned` | a person named as mentioned in a text of the task (`POST /v1/tasks/{task}/mentions`) | `<by>:<event>` | `{by, event}` | `mentioned` |
 
 `<fields>` are the names of the changed task fields of `PUT /v1/tasks/{task}/fields` – codes of the hub, at most 32,
@@ -1177,6 +1178,11 @@ kind (`agent_hub.notifications.work`):
    earlier event of the same entry mentioned already; a task captured with `person.request` tells its person by
    `task.attention` alone; a write that closes a task, by whichever field, tells of the close and not of an
    assignment or another change in the same write.
+
+A status change that is refused (`409 conflict` with `transition` or `condition`, a `400`) or changes nothing tells
+nobody. The moves of a status that goes or of a topic given another workflow ("A status that goes" above: the
+request's share and the job `workflows.moves`) tell no watcher: they are an administrative repoint of up to 2000 tasks per step,
+audited per task, not a status change of a person.
 
 Rows written inside a request are published after its commit (`notification` frames with the recipient's unread
 count, as every other kind); the close of a task tells its watchers after the commit of the close, whichever route,
