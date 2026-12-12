@@ -14,9 +14,11 @@ from datetime import UTC, datetime
 from typing import Any
 
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_guest import bootkey
 from agent_guest import gateway as guest_gateway
 from agent_guest import gateway_credentials, relay_grant
 from agent_guest.control import ControlContext
@@ -32,21 +34,11 @@ OWNER = "01a269d0-0000-7000-8000-000000000006"
 SESSION_GRANT = "01a269d0-0000-7000-8000-000000000005"
 
 
-class Boot:
-    """The guest's boot key as `agent_guest.bootkey.BootKey` is (step P3 part 1): pyca's HPKE suite, `open` and
-    `public_text`; the private key has no accessor."""
-
-    def __init__(self) -> None:
-        self._private = X25519PrivateKey.generate()
-        self._suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
-
-    @property
-    def public_text(self) -> str:
-        return base64.urlsafe_b64encode(self._private.public_key().public_bytes_raw()).rstrip(b"=").decode()
-
-    def open(self, info: bytes, sealed: bytes) -> bytes:
-        opened: bytes = self._suite.decrypt(sealed, self._private, info=info)
-        return opened
+def Boot() -> bootkey.BootKey:  # noqa: N802 - reads like the class it makes
+    """A boot key of the guest's own class (`agent_guest.bootkey.BootKey`, step P3 part 1), with the library of the
+    test environment: the boot key of this start (`ControlContext.boot_key`) is replaced by one the test knows, or
+    stands for the key of an earlier start."""
+    return bootkey.BootKey(hpke, X25519PrivateKey.generate(), InvalidTag)
 
 
 @pytest.fixture
@@ -235,15 +227,17 @@ def test_the_gateway_adds_no_provider_header_to_a_relayed_session() -> None:
     assert ("anthropic-beta", "one-beta") in asked
 
 
-def test_a_guest_without_a_boot_key_refuses_the_relay_form(
+def test_the_boot_key_the_control_process_drew_opens_the_grant(
     context: ControlContext, control_client: ControlClient, session: Any, relay: tuple[books.Book, str]
 ) -> None:
+    """The key of this start of the control process (`bootkey.create`, `ControlContext.boot_key`, named in the session
+    start answer) is the one a grant is sealed to: no key of the test stands in for it."""
     _book, relay_url = relay
-    vars(context).pop("boot_key", None)
-    issued, _token = grant_for(Boot().public_text, relay_url)
+    drawn = context.boot_key
+    assert isinstance(drawn, bootkey.BootKey)
+    issued, _token = grant_for(drawn.public_text, relay_url)
     reply = control_client.request("PUT", f"/v1/sessions/{SESSION_ID}/credential", relay_form(issued))
-    assert reply.status == 400
-    assert reply.json()["detail"]["pointers"] == ["/relay"]
+    assert (reply.status, reply.json()) == (200, {"grant": "opened", "boot_key": drawn.public_text}), reply.body
 
 
 def test_the_relay_form_carrying_a_secret_is_refused_by_the_contract(

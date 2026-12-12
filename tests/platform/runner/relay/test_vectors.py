@@ -15,6 +15,7 @@ from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
+from agent_guest import bootkey
 from agent_runner.crypto import hpke as runner_hpke
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.relay import grants
@@ -45,10 +46,15 @@ def test_the_runner_seals_the_bytes_of_the_file(vectors: dict[str, Any]) -> None
     assert raw(vectors["info"]) == grants.info(vectors["session_id"])
 
 
+def guest_key(vectors: dict[str, Any]) -> bootkey.BootKey:
+    """The guest's own boot key class (`agent_guest.bootkey.BootKey`) holding the private key of the file."""
+    return bootkey.BootKey(hpke, X25519PrivateKey.from_private_bytes(raw(vectors["boot_private"])), InvalidTag)
+
+
 def test_the_guest_opens_the_document(vectors: dict[str, Any]) -> None:
-    boot = X25519PrivateKey.from_private_bytes(raw(vectors["boot_private"]))
-    suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
-    opened = suite.decrypt(raw(vectors["sealed"]), boot, info=grants.info(vectors["session_id"]))
+    boot = guest_key(vectors)
+    assert boot.public_text == vectors["boot_public"]
+    opened = boot.open(grants.info(vectors["session_id"]), raw(vectors["sealed"]))
     assert opened.decode() == vectors["document"]
     assert grants.digest(raw(json.loads(opened)["token"])) == raw(vectors["token_digest"])
 
@@ -72,11 +78,13 @@ def test_the_central_secret_vectors() -> None:
 
 def test_every_refused_case_fails(vectors: dict[str, Any]) -> None:
     boot = X25519PrivateKey.from_private_bytes(raw(vectors["boot_private"]))
-    suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
+    guest = guest_key(vectors)
     for case in vectors["refused"]:
         sealed = raw(case["sealed"])
         with pytest.raises(CryptoError) as refused:
             runner_hpke.open_(boot, grants.info(case["session_id"]), sealed)
         assert refused.value.code == case["error"], case["case"]
-        with pytest.raises((InvalidTag, ValueError)):
-            suite.decrypt(sealed, boot, info=grants.info(case["session_id"]))
+        # the guest's own open answers the same codes (04-crypto.md section 4.15b)
+        with pytest.raises(bootkey.BootKeyError) as guest_refused:
+            guest.open(grants.info(case["session_id"]), sealed)
+        assert guest_refused.value.code == case["error"], case["case"]

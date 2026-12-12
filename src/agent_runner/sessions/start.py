@@ -14,7 +14,9 @@ queue of starts and resumes (`sessions.gate`: no bound, HOT-42):
    changed by the request amenders of `sessions.extensions`; an older guest that refuses the sender line with
    `400 request_invalid` gets the same request once more without it, logged and reported once per VM,
    `prompts.speaker.unsupported`, ADR-083), then
-   `PUT .../credential` (the transition follows both);
+   `PUT .../credential` (the transition follows both); the answer's `boot_key` - the public key of the guest's boot
+   key, absent from a guest of a golden before ADR-538 step P3 - is kept in `runner.session.boot_key`
+   (`sessions.bootkey`);
 5. `agent_starting`: the guest registers the prompt hash and starts the agent once the credential is there.
 
 `tools_ready` (the agent listed the platform tools, journal `session.tools_ready`, HOT-09), `prompt_delivering` (the
@@ -64,12 +66,12 @@ from psycopg_pool import PoolTimeout
 
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
-from agent_runner.guestlink.errors import GuestError, GuestRefused, GuestUnreachable
+from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
 from agent_runner.model import access, ordered, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
-from agent_runner.sessions import failure, harness, profiles, records
+from agent_runner.sessions import bootkey, failure, harness, profiles, records
 from agent_runner.sessions.desired import Desired, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
@@ -134,6 +136,17 @@ class StartFailed(Exception):
         super().__init__(reason)
         self.reason = reason
         self.details = details
+
+
+def boot_key(answer: Mapping[str, Any]) -> str | None:
+    """The boot key the guest named in its session start answer, None for a guest without one (ADR-538 section 4:
+    its session keeps the former path). An answer whose key cannot be read is not the documented answer: the start
+    fails as for every other answer of that kind, `sandbox_failed` with the details of `guest_protocol`."""
+    try:
+        return bootkey.reported(answer)
+    except bootkey.Unreadable:
+        details = failure.guest_details("create_session", GuestProtocolError("sessions"))
+        raise StartFailed("sandbox_failed", details) from None
 
 
 class OrderPending(Exception):
@@ -338,8 +351,8 @@ class Starter:
             self.observe(sid, "model")
             request = await self._request(desired, choice)
             guest_made[0] = True
-            boot_key = await self._create(guest, request, row.id)
-            await self._provision(guest, sid, credential, boot_key)
+            reported = await self._create(guest, request, row.id)
+            await self._provision(guest, sid, credential, reported)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -373,6 +386,9 @@ class Starter:
             env.line(f"start_restart_failed session_id={sid} code={exc.code}")
             return False
         await stop_guest(env, sid, old)
+        # the boot key the guest of the old VM reported is not the one of the guest this start goes to (ADR-538
+        # section 3): none is known until the new guest's answer names one, also when this attempt fails before it
+        await self._set(sid, boot_key=None)
         try:
             async with await self._client(row) as guest:
                 await self._check_guest(guest, desired)
@@ -381,8 +397,8 @@ class Starter:
                 # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
                 # as a first start does, so the next transition names the access the session runs on
                 await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-                boot_key = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-                await self._provision(guest, sid, credential, boot_key)
+                reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
+                await self._provision(guest, sid, credential, reported)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
@@ -583,7 +599,8 @@ class Starter:
         return request
 
     async def _create(self, guest: GuestClient, request: Mapping[str, Any], vm_id: str) -> str | None:
-        """Create the guest session; the boot key its answer names (ADR-538 section 3, step P3), or None."""
+        """Create the guest session; keep the boot key its answer names in `runner.session.boot_key` (`boot_key`,
+        `sessions.bootkey`, ADR-538 section 3) and return it for the relay form's grant (`_provision`), or None."""
         try:
             try:
                 answer = await guest.create_session(request)
@@ -600,22 +617,23 @@ class Starter:
             raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
-        key = answer.get("boot_key")
-        return key if isinstance(key, str) else None
+        reported = boot_key(answer)
+        await self._set(str(request["session_id"]), boot_key=reported)
+        return reported
 
     async def _provision(
-        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], boot_key: str | None = None
+        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], reported: str | None = None
     ) -> None:
         """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
-        hub's grant for the guest's boot key first and fails the start `model_access_unavailable` without one."""
+        hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
+        `model_access_unavailable` without one."""
         if "relay" in credential:
             try:
-                credential = await relay.ready(self.env, session_id, credential, boot_key)
+                credential = await relay.ready(self.env, session_id, credential, reported)
             except relay.NoGrant:
                 raise StartFailed(access.UNAVAILABLE) from None
         try:
-            answer = await guest.put_credential(session_id, credential)
-        except GuestUnreachable:
+            answer = await guest.put_credential(session_id, credential)        except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
             raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None

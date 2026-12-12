@@ -14,7 +14,8 @@ key from the task's key and no new key travels. The guest keeps it in the sessio
 the kernel holds the folder key - across restarts of the control process, gone with the purge, and after a restart of
 the VM until the next resume brings the folder key again.
 
-**Cipher** (standard library only, as every guest module; the kernel's AEAD socket is disabled in the golden image):
+**Cipher** (standard library only, as every guest module but `bootkey`; the kernel's AEAD socket is disabled in the
+golden image):
 the first 32 bytes of the key encrypt, the last 32 authenticate. A random 16-byte nonce; the keystream is SHAKE256 of
 ``STREAM`` || the encryption key || the nonce (a keyed SHAKE256 stream, the construction of KMAC, NIST SP 800-185);
 the tag is HMAC-SHA256(authentication key, ``VERSION`` || len(aad) || aad || nonce || ciphertext), checked before

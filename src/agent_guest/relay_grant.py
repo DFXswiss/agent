@@ -24,7 +24,9 @@ import base64
 import json
 import re
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any
+
+from agent_guest.bootkey import BootKey, BootKeyError
 
 P = b"agent.dfx.swiss/v1/"
 INFO = P + b"relay-grant\0"
@@ -44,10 +46,6 @@ class GrantStale(Exception):
 
 class GrantInvalid(Exception):
     """The grant opened, but its document is not one for this session."""
-
-
-class Opener(Protocol):
-    def open(self, info: bytes, sealed: bytes) -> bytes: ...
 
 
 @dataclass(frozen=True, repr=False)
@@ -75,12 +73,13 @@ def _bytes(text: str) -> bytes:
     return base64.urlsafe_b64decode(text + "=" * (-len(text) % 4))
 
 
-def open_grant(boot_key: Opener, session_id: str, grant_id: str, sealed: str) -> Grant:
-    """The grant of ``session_id`` (module docstring)."""
+def open_grant(boot_key: BootKey, session_id: str, grant_id: str, sealed: str) -> Grant:
+    """The grant of ``session_id`` (module docstring); ``boot_key`` is the key of this start of the control process
+    (``ControlContext.boot_key``), whose ``open(info, sealed)`` answers ``hpke_short`` or ``decrypt_failed``."""
     raw = _bytes(sealed)
     try:
         plaintext = boot_key.open(info(session_id), raw)
-    except Exception:
+    except BootKeyError:
         raise GrantStale from None
     try:
         document = json.loads(plaintext)

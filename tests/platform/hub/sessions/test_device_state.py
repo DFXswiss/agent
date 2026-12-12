@@ -15,6 +15,7 @@ from agent_hub.sessions import prompts
 from agent_hub.sessions.device_state import provide
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.placement.test_placement import grant_operator
 from tests.platform.hub.tasks.support import Desk
 
 
@@ -351,8 +352,14 @@ def test_a_session_of_a_test_workgroup_asks_for_a_vm_of_its_own(world: World, fl
     desk = org_desk(world)
     task, session = desk.started()
     vm = desk.vm(desk.scene.device, "running")
+    # the same VM stored without an operator's choice is no choice (rule E-78, `load.task_pin`)
     desk.execute("UPDATE hub.task SET placement_device_id = %s, placement_vm_id = %s WHERE id = %s",
                  desk.scene.device.id, vm, task)  # fmt: skip
+    item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
+    assert (item.get("vm_dedicated"), item.get("vm_id_pref")) == (None, None)
+    grant_operator(desk, fleet, desk.scene.writer)
+    chosen = {"device_id": desk.scene.device.id, "vm_id": vm}
+    assert desk.scene.writer.browser.put(f"/v1/tasks/{task}/placement", json=chosen).status_code == 200
     item = {entry["session_id"]: entry for entry in state(fleet, desk.scene.device)["sessions"]}[session]
     assert (item.get("vm_dedicated"), item.get("vm_id_pref")) == (None, vm)
     desk.execute(

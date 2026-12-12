@@ -11,10 +11,11 @@ from typing import Any
 
 import psycopg
 import pytest
+from cryptography.exceptions import InvalidTag
 from cryptography.hazmat.primitives import hpke
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
-from agent_guest import relay_grant
+from agent_guest import bootkey, relay_grant
 from agent_runner.relay import grants
 
 SESSION = "01a269d0-0000-7000-8000-000000000001"
@@ -27,23 +28,13 @@ NOW = datetime(2026, 12, 12, 12, 0, 0, 123000, tzinfo=UTC)
 RELAY = "https://relay.example/relay/v1"
 
 
-class Boot:
-    """The guest's boot key as `agent_guest.bootkey.BootKey` uses it: pyca's HPKE suite of 04-crypto.md section 1."""
-
-    def __init__(self) -> None:
-        self.private = X25519PrivateKey.generate()
-        self.suite = hpke.Suite(hpke.KEM.X25519, hpke.KDF.HKDF_SHA256, hpke.AEAD.AES_256_GCM)
-
-    @property
-    def public_text(self) -> str:
-        return base64.urlsafe_b64encode(self.private.public_key().public_bytes_raw()).rstrip(b"=").decode()
-
-    def open(self, info: bytes, sealed: bytes) -> bytes:
-        opened: bytes = self.suite.decrypt(sealed, self.private, info=info)
-        return opened
+def Boot() -> bootkey.BootKey:  # noqa: N802 - reads like the class it makes
+    """The guest's own boot key (`agent_guest.bootkey.BootKey`, ADR-538 step P3 part 1) with the library of the test
+    environment instead of the pinned directory of a golden."""
+    return bootkey.BootKey(hpke, X25519PrivateKey.generate(), InvalidTag)
 
 
-def issued(boot: Boot, session: str = SESSION) -> grants.Issued:
+def issued(boot: bootkey.BootKey, session: str = SESSION) -> grants.Issued:
     return grants.issue(
         session_id=session,
         device_id=DEVICE,
@@ -131,7 +122,7 @@ def test_a_changed_byte_does_not_open() -> None:
         relay_grant.open_grant(boot, SESSION, GRANT, changed)
 
 
-def sealed_document(boot: Boot, session: str, document: Any) -> str:
+def sealed_document(boot: bootkey.BootKey, session: str, document: Any) -> str:
     text = document if isinstance(document, bytes) else json.dumps(document).encode()
     return grants.seal(boot.public_text, session, text)
 

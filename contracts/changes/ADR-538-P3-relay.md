@@ -49,8 +49,8 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   answers `{grant: "opened" | "stale", boot_key}` (`guest/session-credential.response.json`, `anyOf` with the empty
   answer of the former form): `stale` when its boot key does not open the grant (a grant for the key of an earlier
   start of its control process), with the key of the current start; `400 request_invalid` with the pointer
-  `/relay/sealed` for a document that names another session or grant or has another form, `/relay` on a guest
-  without a boot key. Fixtures: `fixtures/guest/session-credential.request/valid/relay.json`,
+  `/relay/sealed` for a document that names another session or grant or has another form. Every guest of this change
+  has a boot key (`ControlContext.boot_key`, guest change `ADR-538-P3-boot-key`, on which this change builds). Fixtures: `fixtures/guest/session-credential.request/valid/relay.json`,
   `invalid/relay-with-secret.json`; `fixtures/guest/session-credential.response/valid/relay-{opened,stale}.json`. Guest change file
   `src/agent_guest/contract_changes/ADR-538-P3-relay.json`; the runner sends the relay form only to a guest with that
   change and a boot key.

@@ -69,17 +69,11 @@ def _active(context: ControlContext) -> set[str]:
     return {session.id for session in context.state.sessions() if session.state not in INACTIVE_STATES}
 
 
-BOOT_KEY = "boot_key"
-"""The attribute of the control context that holds the boot key of this start (step P3 part 1, ``bootkey.BootKey``);
-absent on a guest that has none."""
-
-
 def _relay(context: ControlContext, session_id: str, data: dict[str, Any]) -> dict[str, Any] | Response:
     """The provisioning body of the relay form (``relay_grant``), or the answer ``{grant: "stale", boot_key}`` when
-    the boot key of this start does not open the grant: the runner reports that key and provisions the next grant."""
-    key = getattr(context, BOOT_KEY, None)
-    if key is None:
-        raise HttpError("request_invalid", detail=["/relay"])
+    the boot key of this start (``ControlContext.boot_key``, ``bootkey.BootKey``) does not open the grant: the runner
+    keeps and reports that key and provisions the next grant."""
+    key = context.boot_key
     relay = data["relay"]
     try:
         grant = relay_grant.open_grant(key, session_id, str(relay["grant_id"]), str(relay["sealed"]))
@@ -101,7 +95,7 @@ def provision(context: ControlContext, request: Request) -> Response:
         if isinstance(found, Response):
             return found
         body = found
-        answer = {"grant": "opened", "boot_key": getattr(context, BOOT_KEY).public_text}
+        answer = {"grant": "opened", "boot_key": context.boot_key.public_text}
     try:
         parse_credential(body)
     except CredentialInvalid as error:

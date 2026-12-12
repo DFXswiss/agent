@@ -86,7 +86,7 @@ from agent_runner.sessions.desired import Desired, desired_sessions, vm_choice
 from agent_runner.sessions.env import SessionEnv
 from agent_runner.sessions.events import fail, reports_restore
 from agent_runner.sessions.records import LocalSession
-from agent_runner.sessions.start import OrderPending, Starter, StartFailed
+from agent_runner.sessions.start import OrderPending, Starter, StartFailed, boot_key
 from agent_runner.sessions.stop import stop_guest
 from agent_runner.subagents import instructions
 from agent_runner.vm import records as vm_records
@@ -398,21 +398,26 @@ class Resumer:
                 request["resume_claude_session_id"] = session.claude_session_id
             # the chosen access before the guest session exists, as a start does: every transition from here on names
             # it, so the hub reads the session by its new access - also the one that answers a claim (ADR-775 3)
+            # the boot key of the former start is not the one of this guest any more (ADR-538 section 3): none is known
+            # until this resume's answer names one
             async with env.transaction() as conn:
-                await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
+                await records.update(
+                    conn, session.id, model_access=choice.access, model_id=choice.model_id, boot_key=None
+                )
             made.append(row.id)
-            boot_key = await self._create(guest, session, request)
-            if moved:
-                async with env.transaction() as conn:
-                    await records.update(conn, session.id, vm_id=row.id)
-            await self.starter._provision(guest, session.id, credential, boot_key)
+            reported = await self._create(guest, session, request)
+            fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
+            async with env.transaction() as conn:
+                await records.update(conn, session.id, **fields)
+            await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
 
     @staticmethod
     async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:
-        """`POST /v1/sessions` of the resume; the boot key its answer names (ADR-538 section 3), or None. A session
-        left `resuming` by an earlier attempt whose request the guest already took may be answered `id_conflict` (a
-        name in the context changed meanwhile): the credential that follows still starts it."""
+        """`POST /v1/sessions` of the resume; the boot key its answer names (`sessions.bootkey`, None for a guest
+        without one). A session left `resuming` by an earlier attempt whose request the guest already took may be
+        answered `id_conflict` (a name in the context changed meanwhile): the credential that follows still starts
+        it, and no boot key is known for it (that answer was lost), so it keeps the former path."""
         try:
             answer = await guest.create_session(request)
         except GuestUnreachable:
@@ -427,8 +432,7 @@ class Resumer:
             raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
-        key = answer.get("boot_key")
-        return key if isinstance(key, str) else None
+        return boot_key(answer)
 
     async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> str:
         env = self.env

@@ -103,7 +103,7 @@ export async function startKeeper(origin: string): Promise<{ stop: () => Promise
   }
 }
 
-/** Opens the community from the navigation: the row on wide screens, "More" on phones. */
+/** Opens the community from the navigation: the icon rail or sidebar on wide screens, "More" on phones. */
 export async function openCommunity(page: Page): Promise<void> {
   const more = page.getByTestId('shell.bottom.more');
   if (await more.isVisible()) {

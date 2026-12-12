@@ -37,6 +37,7 @@ from agent_runner.vm.lifecycle import VmManager
 from agent_runner.vm.lima import Lima
 from agent_runner.vm.pool import SELFTEST_RESULT, VmEnv, VmSettings
 from agent_runner.vm.records import TokenStore, VmRow
+from tests.platform.guest import cryptolib
 
 from .conftest import SELFTEST_OK, FakeLimactl
 
@@ -109,6 +110,8 @@ class GuestFarm:
                 "AGENT_GUEST_CLAUDE_INSTALL_FILE": str(home / "install.json"),
                 "AGENT_GUEST_BOOT_ID_FILE": str(home / "boot_id"),
                 "AGENT_GUEST_CONTRACTS": str(self.contracts),
+                # the boot key's library, which a guest takes from its configured directory only (ADR-538 section 3)
+                "AGENT_GUEST_CRYPTO_LIB": cryptolib.shared(),
             }
         )
         service = ControlService(config)

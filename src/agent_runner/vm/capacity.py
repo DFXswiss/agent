@@ -4,7 +4,8 @@ ADR-364: the real host is the only limit).
     budget_mib   = physical RAM - host base need   (4 GiB measured, or MEMORY_RESERVE_MIB when set)
     promised_mib = what the VMs of every kind were given: their memory plus their host share (pool, assigning,
                    running, stopping workgroup VMs, VMs in flight, the VMs other areas report as `Usage`)
-    real room    = physical RAM - memory the host really uses now (`vm_stat`: active + wired + compressor)
+    real room    = physical RAM - memory the host really uses now (`vm_stat`: anonymous - purgeable + wired +
+                   compressor, what macOS counts as used; the file cache is free - ADR-953)
                    - host base need - VMs in flight      (the hard floor: what is really free beyond the reserve)
     promise room = MEMORY_OVERCOMMIT x budget_mib - promised_mib   (the bounded overcommit)
     room_mib     = min(real room, promise room)       the RAM a new VM of any size may take now
@@ -200,8 +201,9 @@ def compute(
 
 
 def parse_vm_stat_mib(text: str) -> int | None:
-    """The memory the host really uses in MiB from `vm_stat`: active + wired + occupied by the compressor (the same
-    reading as the device sample, `metrics.parsers.parse_vm_stat`), None when the output is not readable."""
+    """The memory the host really uses in MiB from `vm_stat`: anonymous less purgeable + wired + occupied by the
+    compressor (the same reading as the device sample, `metrics.parsers.parse_vm_stat`, ADR-953), None when the output
+    is not readable."""
     try:
         return parse_vm_stat(text) // MIB
     except ProbeError:

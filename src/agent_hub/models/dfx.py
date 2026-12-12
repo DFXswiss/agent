@@ -95,9 +95,15 @@ class Plan:
     revoked: tuple[UUID, ...]
 
 
+def revoke(connection: Connection, now: datetime) -> list[UUID]:
+    """Revoke the keys of the devices that no longer serve (module docstring): the org device of every key revoked
+    now, once per key (the first step of `plan`; also the retirement of a device, `agent_hub.platform.retire`)."""
+    return [UUID(str(row[0])) for row in connection.execute(_REVOKE, (now,)).fetchall()]
+
+
 def plan(connection: Connection, now: datetime) -> Plan:
     """Revoke the keys of devices that left and request keys for the serving devices (module docstring)."""
-    revoked = sorted({UUID(str(row[0])) for row in connection.execute(_REVOKE, (now,)).fetchall()})
+    revoked = sorted(set(revoke(connection, now)))
     requested: list[UUID] = []
     if credit.active(connection, now):
         pairs = connection.execute(f"{_SERVING} ORDER BY m.org_id, m.principal_id").fetchall()

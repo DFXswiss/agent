@@ -249,7 +249,7 @@ async def relay_target(
     if kind == "platform":
         found, budget = await access.platform_body(env, session.org_id, None, session.vm_id)
         policy.update(found)
-    key = relay.current_key(env, session.id, getattr(session, "boot_key", None))
+    key = await relay.current_key(env, session.id)
     grant = relay.grant_of(env, session.id, key)
     if grant is None:
         if key is not None:

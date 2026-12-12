@@ -7,6 +7,7 @@ new key; a device of an organization and an older guest keep the direct provisio
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -23,8 +24,8 @@ from .fallback_kit import FKit, fallback_kit, listed, order, state
 from .kit import MARKERS, TOKEN, model_env, store_record, subscription_body
 from .test_operator import pool_dir
 
-KEY = "A" * 43
-NEW_KEY = "B" * 43
+KEY = "A" * 43  # 32 zero bytes, as `sessions.bootkey.reported` reads a key
+NEW_KEY = base64.urlsafe_b64encode(bytes([1]) * 32).rstrip(b"=").decode()
 GRANT = "01a269d0-0000-7000-8000-000000000005"
 SEALED = "S" * 96
 
@@ -346,20 +347,40 @@ class KeyEnv:
         return self.now
 
 
-def test_the_key_is_reported_once_per_session_and_key() -> None:
+@pytest.fixture
+def rows(monkeypatch: pytest.MonkeyPatch) -> dict[str, str | None]:
+    """The sessions' `runner.session.boot_key` for the `KeyEnv` tests: `records.get` and `records.update` on a dict."""
+    from agent_runner.sessions import records  # noqa: PLC0415
+
+    found: dict[str, str | None] = {}
+
+    async def get(_conn: object, session_id: str) -> Any:
+        return SimpleNamespace(boot_key=found[session_id]) if session_id in found else None
+
+    async def update(_conn: object, session_id: str, **fields: Any) -> None:
+        found[session_id] = fields["boot_key"]
+
+    monkeypatch.setattr(records, "get", get)
+    monkeypatch.setattr(records, "update", update)
+    return found
+
+
+def test_the_key_is_reported_once_per_session_and_key(rows: dict[str, str | None]) -> None:
     async def main() -> None:
         env = KeyEnv()
         await relay.report_key(env, "s1", KEY)
         await relay.report_key(env, "s1", KEY)
         await relay.report_key(env, "s1", NEW_KEY)
         assert [body["boot_key"] for _kind, body in env.items] == [KEY, NEW_KEY]
-        assert relay.current_key(env, "s1", KEY) == NEW_KEY
-        assert relay.current_key(env, "s2", KEY) == KEY
+        # the current key is the session's row, never what was reported (`runner.session.boot_key`, #1029)
+        rows["s1"] = KEY
+        assert await relay.current_key(env, "s1") == KEY
+        assert await relay.current_key(env, "s2") is None
 
     asyncio.run(main())
 
 
-def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch, rows: dict[str, str | None]) -> None:
     async def main() -> None:
         env = KeyEnv({"sessions": []})
         # no key at all: nothing is reported, no grant can fit
@@ -378,7 +399,8 @@ def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch) -
         body = await relay.ready(env, "s1", {"access": "platform", "relay": None}, KEY)
         assert body == {"access": "platform", "relay": {"grant_id": GRANT, "sealed": SEALED}}
         assert slept == [relay.POLL_S, relay.POLL_S]
-        # the key the guest named last stands in for a missing key of the answer
+        # the key the session's row holds stands in for a missing key of the answer
+        rows["s1"] = KEY
         assert await relay.ready(env, "s1", {"access": "platform", "relay": None}, None) == body
         # no grant within the wait: NoGrant, logged
         env.desired, env.now = {"sessions": []}, 0.0
@@ -390,18 +412,26 @@ def test_ready_waits_for_the_grant_of_the_key(monkeypatch: pytest.MonkeyPatch) -
     asyncio.run(main())
 
 
-def test_the_answers_of_the_guest() -> None:
+def test_the_answers_of_the_guest(rows: dict[str, str | None]) -> None:
     async def main() -> None:
         env = KeyEnv()
+        rows["s1"] = KEY
         assert await relay.answered(env, "s1", {"grant": "opened", "boot_key": KEY})
         assert env.items == []
-        # an older guest answers nothing: nothing was opened, no key is reported
+        # an older guest answers nothing: nothing was opened, no key is reported or kept
         assert not await relay.answered(env, "s1", None)
-        assert not await relay.answered(env, "s1", {"grant": "stale", "boot_key": 7})
-        assert env.items == []
+        assert not await relay.answered(env, "s1", {"grant": "nope", "boot_key": NEW_KEY})
+        # a key that is no key is read as a start answer's (`sessions.bootkey.reported`): nothing is kept
+        for unreadable in (7, "B" * 43, "short"):
+            assert not await relay.answered(env, "s1", {"grant": "stale", "boot_key": unreadable})
+        assert not await relay.answered(env, "s1", {"grant": "stale"})
+        assert (env.items, rows["s1"]) == ([], KEY)
+        assert env.lines.count("runner.model relay_boot_key_unreadable session_id=s1") == 3
+        # the guest's control process started again: its new key is kept with the session and reported
         assert not await relay.answered(env, "s1", {"grant": "stale", "boot_key": NEW_KEY})
+        assert rows["s1"] == NEW_KEY
         assert [body["boot_key"] for _kind, body in env.items] == [NEW_KEY]
-        assert env.lines.count("runner.model relay_grant_stale session_id=s1") == 3
+        assert env.lines.count("runner.model relay_grant_stale session_id=s1") == 7
 
     asyncio.run(main())
 

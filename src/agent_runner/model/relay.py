@@ -50,7 +50,8 @@ class NoGrant(Exception):
 
 @dataclass
 class Memory:
-    """The boot key last reported per session (`report_key`)."""
+    """The boot key last sent to the hub per session (`report_key`: one `relay_key` per key). Not the source of the
+    current key - that is `runner.session.boot_key` (`current_key`)."""
 
     reported: dict[str, str] = field(default_factory=dict)
 
@@ -123,10 +124,15 @@ def form(placeholder_body: Mapping[str, Any], grant: Mapping[str, Any]) -> dict[
     return body
 
 
-def current_key(env: Any, session_id: str, stored: str | None = None) -> str | None:
-    """The boot key the session's guest named last: the key reported last by this daemon (a start or resume answer, a
-    `stale` answer), else `stored` (`runner.session.boot_key`, step P3 part 1)."""
-    return memory(env.context).reported.get(session_id) or stored
+async def current_key(env: Any, session_id: str) -> str | None:
+    """The boot key the session's guest named last, read now from the session's row (`runner.session.boot_key`,
+    `sessions.bootkey`): every start, resume and `stale` answer keeps it there, so it is the one source - also after a
+    restart of this daemon."""
+    from agent_runner.sessions import records  # noqa: PLC0415 - the session area imports the model area
+
+    async with env.transaction() as conn:
+        row = await records.get(conn, session_id)
+    return None if row is None else row.boot_key
 
 
 async def report_key(env: Any, session_id: str, boot_key: str) -> None:
@@ -143,7 +149,7 @@ async def report_key(env: Any, session_id: str, boot_key: str) -> None:
 async def ready(env: Any, session_id: str, placeholder_body: Mapping[str, Any], boot_key: str | None) -> dict[str, Any]:
     """The relay form for the session's guest (module docstring); without a key of this answer the key the guest
     named last (`current_key`)."""
-    boot_key = boot_key or current_key(env, session_id)
+    boot_key = boot_key or await current_key(env, session_id)
     if boot_key is None:
         raise NoGrant
     await report_key(env, session_id, boot_key)
@@ -159,14 +165,26 @@ async def ready(env: Any, session_id: str, placeholder_body: Mapping[str, Any], 
 
 
 async def answered(env: Any, session_id: str, answer: Mapping[str, Any] | None) -> bool:
-    """Whether the guest took the grant; a stale one reports the guest's current boot key (module docstring). An
-    answer that is no object is an older guest's: nothing was opened."""
+    """Whether the guest took the grant (module docstring). A `stale` answer names the boot key of the guest's
+    current start of its control process: it is read as a start answer's is (`sessions.bootkey.reported`), kept with
+    the session as a start or resume keeps it (`runner.session.boot_key`, so a restarted daemon renews with it) and
+    reported (`relay_key`). An answer that is no object is an older guest's: nothing was opened."""
+    from agent_runner.sessions import bootkey, records  # noqa: PLC0415 - the session area imports the model area
+
     if not isinstance(answer, Mapping):
         answer = {}
     if answer.get("grant") == "opened":
         return True
-    key = answer.get("boot_key")
-    if answer.get("grant") == "stale" and isinstance(key, str):
-        await report_key(env, session_id, key)
     env.log(f"runner.model relay_grant_stale session_id={session_id}")
+    if answer.get("grant") != "stale":
+        return False
+    try:
+        key = bootkey.reported(answer)
+    except bootkey.Unreadable:
+        env.log(f"runner.model relay_boot_key_unreadable session_id={session_id}")
+        return False
+    if key is not None:
+        async with env.transaction() as conn:
+            await records.update(conn, session_id, boot_key=key)
+        await report_key(env, session_id, key)
     return False
