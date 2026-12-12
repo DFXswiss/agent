@@ -179,6 +179,28 @@ def test_poison_items_are_rejected_audited_and_the_sequence_continues(outbox: Ou
     assert _error(outbox.push(outbox.usage(4, session)))[1] == {"error": "origin_seq_conflict"}
 
 
+def test_a_tool_event_of_an_older_runner_is_rejected_and_the_session_goes_on(outbox: Outbox) -> None:
+    """Check 6a of `agent_hub.events.store`: a runner before the owner's decision of 2026-12-12 sends `session.tool`
+    and `session.file` without the mark of a reduced body - with file contents. That one item is rejected
+    (`client_outdated`), its neighbours are stored, and nothing of it is."""
+    _task, session = outbox.session()
+    items = [
+        outbox.output(1, session),
+        outbox.output(2, session, kind="session.tool", ref=""),
+        outbox.output(3, session, kind="session.file", ref=""),
+        outbox.output(4, session, kind="session.tool"),
+    ]
+    assert outbox.statuses(*items) == [
+        (1, "ok", None),
+        (2, "rejected", "client_outdated"),
+        (3, "rejected", "client_outdated"),
+        (4, "ok", None),
+    ]
+    assert outbox.desk.rows(
+        "SELECT origin_seq, kind, ref FROM hub.event WHERE origin_device_id = %s ORDER BY origin_seq", outbox.device.id
+    ) == [(1, "session.output", ""), (4, "session.tool", "content-free:1")]
+
+
 def test_events_of_one_batch_are_stored_together_or_sorted_out_one_by_one(outbox: Outbox) -> None:
     _task, session = outbox.session()
     other_task, other_session = outbox.session(outbox.scene.other_device)

@@ -1,10 +1,9 @@
 // U-WEB-chat-claude (ADR-105 addendum of 2026-12-02): the pure part of Claude Code's look – the head and result of a
-// tool call as Claude Code 2.1.330 writes them, a unified diff as numbered rows, the runs of tool calls its normal view
-// folds into one line with their summary, the end of a turn, model names and durations.
+// tool call as Claude Code 2.1.330 writes them (a result kept as a line count since 2026-12-12), the runs of tool calls
+// its normal view folds into one line with their summary, the end of a turn, model names and durations.
 import { describe, expect, it } from 'vitest';
 import {
   deliveredOrder,
-  diffRows,
   duration,
   editedFiles,
   groupTools,
@@ -12,6 +11,7 @@ import {
   mcpTool,
   modelName,
   parseInput,
+  resultLines,
   RUN_MAX,
   shortPath,
   textLines,
@@ -145,43 +145,35 @@ describe('tool results', () => {
   });
 });
 
-describe('diffs', () => {
-  it('numbers the rows of a unified diff and counts its lines', () => {
-    const patch = [
-      '--- a/app.py',
-      '+++ b/app.py',
-      '@@ -1,3 +1,3 @@',
-      ' def add(a, b):',
-      '-    return a - b',
-      '+    return a + b',
-      '\\ No newline at end of file',
-      '@@ -10,2 +10,3 @@',
-      ' x',
-      '+y',
-      '+z',
-      '-w',
-      '',
-    ].join('\n');
-    expect(diffRows(patch)).toEqual({
-      rows: [
-        { kind: 'context', number: 1, text: 'def add(a, b):' },
-        { kind: 'remove', number: 2, text: '    return a - b' },
-        { kind: 'add', number: 2, text: '    return a + b' },
-        { kind: 'gap', number: null, text: '...' },
-        { kind: 'context', number: 10, text: 'x' },
-        { kind: 'add', number: 11, text: 'y' },
-        { kind: 'add', number: 12, text: 'z' },
-        { kind: 'remove', number: 11, text: 'w' },
-      ],
-      added: 3,
-      removed: 2,
+describe('results kept as a line count (owner decision of 2026-12-12)', () => {
+  it('summarises the count of a result whose text is not kept', () => {
+    expect(toolResult('Read', '', false, 12)).toEqual({
+      summary: { key: 'read', count: 12 },
+      lines: [],
+      error: false,
+      interrupted: false,
     });
-    expect(diffRows('@@ -0,0 +1 @@\n+only')).toEqual({
-      rows: [{ kind: 'add', number: 1, text: 'only' }],
-      added: 1,
-      removed: 0,
-    });
-    expect(diffRows('')).toEqual({ rows: [], added: 0, removed: 0 });
+    for (const name of ['Glob', 'Grep', 'Bash', 'mcp__platform__get_task'])
+      expect(toolResult(name, '', false, 3)).toEqual({
+        summary: { key: 'output', count: 3 },
+        lines: [],
+        error: false,
+        interrupted: false,
+      });
+    expect(toolResult('Bash', '', false, 0)).toMatchObject({ summary: { key: 'empty', count: 0 }, lines: [] });
+    expect(toolResult('Edit', '', false, 4)).toMatchObject({ summary: null, lines: [] });
+    // a failure keeps its first line, whatever the count
+    expect(toolResult('Bash', 'Exit code 1', true, 40)).toMatchObject({ lines: ['Exit code 1'], error: true });
+  });
+
+  it('reads the count of an event, and none of an older event or an invalid value', () => {
+    expect(resultLines({ result_lines: 7 })).toBe(7);
+    expect(resultLines({ result_lines: 0 })).toBe(0);
+    expect(resultLines({ result_summary: 'old text' })).toBeNull();
+    expect(resultLines({ result_lines: -1 })).toBeNull();
+    expect(resultLines({ result_lines: 1.5 })).toBeNull();
+    expect(resultLines({ result_lines: '7' })).toBeNull();
+    expect(resultLines(null)).toBeNull();
   });
 });
 

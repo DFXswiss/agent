@@ -2,13 +2,14 @@
 production layout (``/srv/sessions/<id>`` root-owned 0711, ``work`` the user's 0700).
 
 * a checkout of 3 000 files through ``files.import_tar`` with the guard of the capture (``Capture.import_guard``)
-  writes no ``session.file`` record; the agent's next single edit is reported with its patch
+  writes no ``session.file`` record; the agent's next single edit is reported with its digest (no patch)
 * a mass change of the session (2 000 files written by the session user) becomes one summary record
 """
 
 from __future__ import annotations
 
 import grp
+import hashlib
 import io
 import os
 import pwd
@@ -114,7 +115,8 @@ def test_a_checkout_is_the_baseline_and_a_mass_change_one_summary(session: Sessi
     assert scanner.check("repos/octo-org/big/src/part00/m0007.ts", "edit") is True
     (edit,) = records(journal)
     assert edit["op"] == "edit"
-    assert "-export const value7 = 7;\n+export const value7 = 8;\n" in edit["patch"]
+    assert edit["sha256"] == hashlib.sha256(b"export const value7 = 8;\n").hexdigest()
+    assert "patch" not in edit  # no content (owner decision of 2026-12-12)
 
     as_session(session, "mkdir -p gen && i=0; while [ $i -lt 2000 ]; do echo $i > gen/f$i.txt; i=$((i+1)); done")
     as_session(session, "mkdir -p node_modules/pkg && echo x > node_modules/pkg/index.js")

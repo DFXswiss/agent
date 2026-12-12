@@ -78,7 +78,7 @@ from agent_guest.control import ControlContext
 from agent_guest.control_routes import capture as capture_routes
 from agent_guest.routing import HttpError
 from agent_guest.sandbox.unit import UNIT_PREFIX
-from agent_guest.scanner import TextBudget, WorkspaceScanner
+from agent_guest.scanner import WorkspaceScanner
 from agent_guest.state import INACTIVE_STATES, Session
 
 PROC_ROOT = "/proc"
@@ -635,8 +635,7 @@ class Collector:
         if session.uid >= 0:
             # The session base holds `work`; the same directory the capture's scanner uses (Capture.base).
             base = session.workspace.rpartition("/")[0]
-            # a walk only: it keeps no texts and must not lower the sessions' shares of TEXT_BUDGET (HOT-55)
-            walker = WorkspaceScanner(context.journal, session.id, base, session.uid, budget=TextBudget(0))
+            walker = WorkspaceScanner(context.journal, session.id, base, session.uid)  # a walk only
             walker._walk(visit)
         value = _count(total[0])
         self.workspace[session.id] = (now, value)

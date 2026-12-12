@@ -5,13 +5,16 @@ signal `event.appended` (03-api.md section 4.4, 04-crypto.md sections 4.3, 5.12,
 from __future__ import annotations
 
 import copy
+import json
 import secrets
 import uuid
 from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import pytest
 
+from agent_guest import contentfree
 from agent_hub.attention.derive import RUNNING_OPERATION_STATES
 from agent_hub.attention.store import _INPUTS as ATTENTION_INPUTS
 from agent_hub.billing.outbox import PROMPT_OF_PERSON
@@ -20,7 +23,14 @@ from agent_hub.crypto import signed
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.device.tasks import _TASK_COLUMNS as DEVICE_TASK_COLUMNS
 from agent_hub.errors import HubError
-from agent_hub.events.store import SESSION_KINDS, TASK_KINDS, append_events
+from agent_hub.events.store import (
+    CONTENT_FREE_KINDS,
+    CONTENT_FREE_REF,
+    SESSION_KINDS,
+    TASK_KINDS,
+    append_events,
+    content_free,
+)
 from agent_hub.modes.choice import _created_by
 from agent_hub.notifications.rules import waiting_rule
 from agent_hub.sessions.prompts import task_prompts
@@ -32,6 +42,7 @@ from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import new_id
 
 Json = dict[str, Any]
+CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 
 
 def _error(response: Any) -> tuple[int, Json]:
@@ -149,6 +160,46 @@ def test_a_recording_is_refused_and_never_stored(scene: Scene, published: Memory
     assert refused.value.code == "kind_not_allowed"
     assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
     assert published.items() == []
+
+
+@pytest.mark.parametrize("kind", sorted(CONTENT_FREE_KINDS))
+@pytest.mark.parametrize("ref", ["", "content-free:0", "x"])
+def test_a_tool_or_file_event_without_the_runners_mark_is_refused(
+    scene: Scene, published: MemoryPublisher, kind: str, ref: str
+) -> None:
+    """Check 6a, the owner's decision of 2026-12-12: the hub stores no copy of code or of file contents. It cannot read
+    the sealed body, so an event of a runner that does not state that it reduced the body (header `ref`
+    `content-free:1`) is `409 client_outdated`; nothing is stored or announced."""
+    _task, session = scene.start_session()
+    with pytest.raises(HubError) as refused:
+        scene.append(scene.device, scene.session_event(scene.device, session, kind, ref=ref))
+    assert (refused.value.code, refused.value.status) == ("client_outdated", 409)
+    assert scene.rows("SELECT count(*) FROM hub.event WHERE kind = %s", kind) == [(0,)]
+    assert published.items() == []
+
+
+@pytest.mark.parametrize("kind", sorted(CONTENT_FREE_KINDS))
+def test_a_tool_or_file_event_with_the_runners_mark_is_stored_and_other_kinds_need_none(
+    scene: Scene, kind: str
+) -> None:
+    _task, session = scene.start_session()
+    stored, output = scene.append(
+        scene.device,
+        scene.session_event(scene.device, session, kind),  # the helper sets the mark for these kinds
+        scene.session_event(scene.device, session),
+    )
+    assert scene.rows("SELECT kind, ref FROM hub.event WHERE id = %s", stored.id) == [(kind, CONTENT_FREE_REF)]
+    assert scene.rows("SELECT ref FROM hub.event WHERE id = %s", output.id) == [("",)]
+    content_free({"kind": "session.output", "ref": ""})  # no other kind needs the mark
+
+
+def test_the_mark_is_the_contract_and_the_guest_rule() -> None:
+    """The hub's kinds and mark are those of `contracts/events/kinds.json` (`receipt_ref`) and of the runner's
+    reduction (`agent_guest.contentfree`, which the hub does not import)."""
+    rows = json.loads((CONTRACTS / "events" / "kinds.json").read_text(encoding="utf-8"))["kinds"]
+    marked = {row["kind"]: row["receipt_ref"] for row in rows if "receipt_ref" in row}
+    assert marked == dict.fromkeys(CONTENT_FREE_KINDS, CONTENT_FREE_REF)
+    assert (contentfree.KINDS, contentfree.MARK) == (CONTENT_FREE_KINDS, CONTENT_FREE_REF)
 
 
 def test_a_text_message_of_a_local_session_is_no_longer_taken(scene: Scene, published: MemoryPublisher) -> None:

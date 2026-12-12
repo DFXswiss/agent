@@ -1,8 +1,8 @@
-// HOT-05: a task with 5 000 `session.file` events (each with a patch, ordinary items in between) stays usable, as
+// HOT-05: a task with 5 000 `session.file` events (ordinary items in between) stays usable, as
 // history (the page is opened afterwards) and as a live burst (the page is open), on desktop and on a phone: the
 // composer reacts, the page scrolls, the DOM stays below `MAX_NODES` and the main thread is not kept busy. The same
-// holds for every other chat kind in large numbers (`mixed`: 1 500 long messages, 1 500 tool calls with 8 KB input
-// and output, 1 000 subagent messages). Bounds
+// holds for every other chat kind in large numbers (`mixed`: 1 500 long messages, 1 500 tool calls - their facts and
+// line counts, an event keeps no content since 2026-12-12 -, 1 000 subagent messages). Bounds
 // and measurements: `docs/platform/decisions/HOT-05.md`. Time bounds are multiplied by the slowdown of the tab
 // calibrated in the run (`e2e/volume/speed.ts`, ADR-086 §4), so a busy test device does not fail them; element and row
 // bounds are not, so a real regression still does. Every measurement is printed (`HOT-05 …`) for the report.
@@ -40,13 +40,12 @@ const BATCH_INTERVAL_MS = 1000;
 /** Time until the composer shows typed text. */
 const MAX_INPUT_MS = 2000;
 
-const PATCH = Array.from({ length: 20 }, (_, line) => `+line ${line} of a checked-out file`).join('\n');
-
 function events(offset: number): SessionEvent[] {
   const list: SessionEvent[] = [];
   for (let index = 0; index < FILES; index += 1) {
     const n = offset + index;
-    list.push({ kind: 'session.file', body: { path: `repo/dir${n % 37}/file${n}.txt`, op: 'write', patch: PATCH } });
+    const body = { path: `repo/dir${n % 37}/file${n}.txt`, op: 'write', sha256: '0'.repeat(64), size: 640 };
+    list.push({ kind: 'session.file', body });
     if ((index + 1) % RUN === 0)
       list.push({
         kind: 'session.output',
@@ -245,9 +244,8 @@ const MESSAGES = 1500;
 const TOOLS = 1500;
 const CHILD = 1000;
 const TEXT = `## Step\n\n${'Some **Markdown** text of a long assistant message. '.repeat(40)}`;
-const LARGE = 'x'.repeat(8000);
-/** The contract's maximum of a tool input or result (64 KiB): the last tool call, clipped in the chat. */
-const HUGE = 'z'.repeat(64 * 1024);
+/** The line count of the last tool call's result: an event keeps the count, never the text (2026-12-12). */
+const HUGE_LINES = 65_536;
 
 async function mixed(page: Page, baseURL: string, label: string): Promise<void> {
   const main = await openTask(page, baseURL);
@@ -256,14 +254,15 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
     kind: 'session.output',
     body: { message_id: `m${n}`, role: 'assistant', turn: 1, text: `${TEXT} Msg ${n}` },
   });
-  const tool = (n: number, payload = LARGE): SessionEvent => ({
+  const tool = (n: number, lines = 200): SessionEvent => ({
     kind: 'session.tool',
     body: {
       tool_use_id: `t${n}`,
       name: 'Bash',
       input_summary: `cat ${n}`,
-      input: payload,
-      result_summary: payload,
+      input: JSON.stringify({ command: `cat ${n}`, command_lines: 1 }),
+      result_summary: '',
+      result_lines: lines,
       is_error: false,
       duration_ms: 10,
     },
@@ -282,7 +281,7 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
       );
       if (from < CHILD) await paced(child, range(step, from).map(childOutput));
     }
-    await paced(main, [tool(TOOLS, HUGE)]);
+    await paced(main, [tool(TOOLS, HUGE_LINES)]);
   };
   const done = async (shown: Page) => {
     await expect(shown.getByTestId('chat.tool.summary').filter({ hasText: `cat ${TOOLS}` })).toBeVisible({
@@ -298,13 +297,12 @@ async function mixed(page: Page, baseURL: string, label: string): Promise<void> 
     });
   };
   await burst(page, `${label} mixed`, post, done, newest, false);
-  // the largest tool call opens with its input and output clipped, the rest behind "Show more"
+  // the last tool call opens with the facts of its input and the line count of its result, nothing to clip
   const last = page.getByTestId('chat.tool').last();
   await last.locator('summary').click();
-  await expect(last.getByTestId('chat.tool.input')).toHaveText(HUGE.slice(0, 20_000));
-  await expect(last.getByTestId('chat.more')).toHaveCount(2);
-  await last.getByTestId('chat.more').first().click();
-  await expect(last.getByTestId('chat.tool.input')).toHaveText(HUGE.slice(0, 40_000));
+  await expect(last.getByTestId('chat.tool.input')).toHaveText(`{"command":"cat ${TOOLS}","command_lines":1}`);
+  await expect(last.getByTestId('chat.tool.result')).toHaveText('65,536 lines');
+  await expect(last.getByTestId('chat.more')).toHaveCount(0);
 }
 
 test('stays usable with 5 000 file events on desktop', async ({ page, baseURL }) => {

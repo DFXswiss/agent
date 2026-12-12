@@ -107,18 +107,36 @@ def test_text_and_tool_pairs_of_a_recorded_session() -> None:
         "toolu_double_edit_0",
     }
     add = tools["toolu_double_mcp_0"].body
+    # a tool not on the allow-list keeps no fact of its input and no text of its result (contentfree)
     assert add == {
         "tool_use_id": "toolu_double_mcp_0",
         "name": "mcp__spike__add",
-        "input_summary": '{"a":2,"b":3}',
-        "input": '{"a": 2, "b": 3}',
-        "result_summary": "sum=5",
+        "input_summary": "",
+        "input": "{}",
+        "result_summary": "",
+        "result_lines": 1,
         "is_error": False,
         "duration_ms": add["duration_ms"],
     }
     assert 0 <= add["duration_ms"] < 1000
-    assert tools["toolu_double_read_0"].body["input_summary"] == f"/srv/sessions/{SID}/work/notes.txt"
-    assert tools["toolu_double_write_1"].body["result_summary"].startswith("File created successfully")
+    read = tools["toolu_double_read_0"].body
+    assert read["input_summary"] == f"/srv/sessions/{SID}/work/notes.txt"
+    assert json.loads(read["input"]) == {"file_path": f"/srv/sessions/{SID}/work/notes.txt"}
+    assert (read["result_summary"], read["result_lines"]) == ("", 3)
+    assert tools["toolu_double_write_1"].body["result_summary"] == ""
+    assert json.loads(tools["toolu_double_edit_0"].body["input"]) == {
+        "file_path": f"/srv/sessions/{SID}/work/notes.txt",
+        "replace_all": False,
+        "old_lines": 1,
+        "new_lines": 1,
+    }
+    # what the session wrote and read (the file reads alpha/beta, then alpha/gamma) is in none of the records; only
+    # the Grep keeps its pattern "gamma", and the Grep's matching line is gone
+    for record in tools.values():
+        assert "alpha" not in json.dumps(record.body)
+        assert "beta" not in json.dumps(record.body)
+    assert tools["toolu_double_search_0"].body["input_summary"] == "gamma"
+    assert "notes.txt:2" not in json.dumps(tools["toolu_double_search_0"].body)
 
 
 def test_a_failed_tool_call_is_an_error_and_not_left_to_the_hook() -> None:
@@ -126,7 +144,9 @@ def test_a_failed_tool_call_is_an_error_and_not_left_to_the_hook() -> None:
     (bash,) = [record for record in records if record.kind == "session.tool"]
     assert bash.body["name"] == "Bash"
     assert bash.body["is_error"] is True
+    # an error of Claude Code itself, not the command's output: its first line is kept
     assert bash.body["result_summary"].startswith("<tool_use_error>Error: No such tool available: Bash.")
+    assert "\n" not in bash.body["result_summary"]
     assert bash.hook_owned is False
 
 
@@ -241,29 +261,25 @@ def test_long_texts_are_cut_at_64_kib_on_a_character_boundary() -> None:
     assert body["text"] == "€" * (transcript.MAX_TEXT // 3)
 
 
-def test_large_tool_input_and_output_are_cut_and_the_summary_is_bounded() -> None:
+def test_a_large_tool_input_and_output_leave_only_their_facts() -> None:
     parser = TranscriptParser()
-    parser.feed(assistant("msg_1", tool_use("toolu_big", "Write", {"file_path": "p" * 400, "content": "x" * 70000})))
+    parser.feed(assistant("msg_1", tool_use("toolu_big", "Write", {"file_path": "p" * 400, "content": "x\n" * 35000})))
     (record,) = parser.feed(result("toolu_big", [text("y" * 70000), {"type": "image"}, {"no": "type"}]))
     body = record.body
-    assert len(body["input"]) == transcript.MAX_TEXT
-    assert body["result_summary"] == "y" * transcript.MAX_TEXT
-    assert body["input_summary"] == "p" * transcript.MAX_SUMMARY
+    assert json.loads(body["input"]) == {"file_path": "p" * 400, "content_lines": 35000}
+    assert (body["result_summary"], body["result_lines"]) == ("", 1)  # the result is cut at 64 KiB, then counted
+    assert body["input_summary"] == "p" * 256
+    assert "xx" not in body["input"]
+    assert "yy" not in json.dumps(body)
 
 
-def test_tool_results_of_any_shape_become_text() -> None:
+def test_tool_results_of_any_shape_are_counted_in_lines() -> None:
     parser = TranscriptParser()
     for index, content in enumerate(["plain", [text("a"), {"type": "image"}, {"type": 3}], {"k": 1}, None, 7]):
         parser.feed(assistant(f"msg_{index}", tool_use(f"toolu_{index}", "mcp__platform__get_context", {})))
         (record,) = parser.feed(result(f"toolu_{index}", content))
-        assert record.body["result_summary"] == ["plain", "a\n[image]", '{"k": 1}', "", "7"][index]
-
-
-def test_summaries_prefer_paths_patterns_and_operation_types() -> None:
-    assert transcript.summary({"pattern": "*.py", "path": ""}) == "*.py"
-    assert transcript.summary({"type": "github.create_pull_request", "params": {}}) == "github.create_pull_request"
-    assert transcript.summary(["a", 1]) == '["a",1]'
-    assert transcript.summary({"file_path": 3}) == '{"file_path":3}'
+        assert record.body["result_summary"] == ""
+        assert record.body["result_lines"] == [1, 2, 1, 0, 1][index]
 
 
 def test_durations_come_from_the_entry_timestamps() -> None:
@@ -303,8 +319,9 @@ def test_open_tool_calls_are_written_as_interrupted_when_the_session_ends() -> N
         "tool_use_id": "toolu_b",
         "name": "Grep",
         "input_summary": "x",
-        "input": '{"pattern": "x"}',
+        "input": '{"pattern":"x"}',
         "result_summary": "interrupted",
+        "result_lines": 1,
         "is_error": True,
         "duration_ms": 0,
     }

@@ -689,7 +689,11 @@ the live `runner.operation` rows) and added columns are listed in
 
 Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
 `session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
-Bodies are defined in `03-api.md` §7.2. The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
+Bodies are defined in `03-api.md` §7.2. A `session.tool` or `session.file` body is reduced to metadata before it is
+written (`agent_guest.contentfree`, owner decision of 2026-12-12, ADR-025 addendum): no file content, command output or
+patch ever enters the journal, and the workspace scanner keeps no file contents in memory either (only mtime, size and
+digest per file). On the hub, `hub.event.ref` of such an event is `content-free:1` (§2.3, 03-api.md §10); the events
+stored before keep their `ref` and their sealed bodies (E-66: nothing is deleted). The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
 keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> a main session was
 told of], prs: [<owner/name> with a known pull request], journaled: [<owner/name> with a session.pr_missing record],
 notices: {<session>: text}}`), not in a table of its own.

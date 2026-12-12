@@ -60,6 +60,7 @@ import psycopg
 from psycopg.types.json import Jsonb
 from psycopg_pool import ConnectionPool
 
+from agent_guest import contentfree
 from agent_hub.agents.store import acting_user
 from agent_hub.community import crypto as community_format
 from agent_hub.community import distribution as community_keys
@@ -230,8 +231,12 @@ class Org:
     def seal(
         self, author: Actor, kind: str, body: object, *, scope: str = "wg", at: datetime | None = None, **header: str
     ) -> Json:
-        """A sealed, signed event of `author`; `at`: its time (default: now)."""
+        """A sealed, signed event of `author`; `at`: its time (default: now). A tool call or a file change is reduced to
+        its metadata and marked, as the runner seals it (`agent_guest.contentfree`): the hub refuses it otherwise."""
         scope_id = self.wg if scope == "wg" else self.id
+        if kind in contentfree.KINDS and isinstance(body, dict):
+            body = contentfree.record_body(kind, body)
+            header = {**header, "ref": contentfree.MARK}
         fields = event_format.new_header(
             id=str(uuid7()),
             org=self.id,
@@ -655,7 +660,6 @@ class Seeder:
         device_events: list[Json] = []
         operations: list[tuple[str, int]] = []
         marks: list[int] = []  # device events after each round (prompts are stored between the rounds)
-        patch = "\n".join(f"+line {line} of a checked-out file" for line in range(20))
         for index in range(per_kind):
             prompts.append(
                 org.seal(founder, "prompt", {"text": f"Prompt {index}: continue", "attachments": []}, task=task)
@@ -677,9 +681,10 @@ class Seeder:
                     {
                         "tool_use_id": f"t{index}",
                         "name": "Bash",
-                        "input_summary": f"cat {index}",
-                        "input": f"cat file{index}",
-                        "result_summary": "ok",
+                        "input_summary": f"cat file{index}",
+                        "input": json.dumps({"command": f"cat file{index}", "command_lines": 1}),
+                        "result_summary": "",
+                        "result_lines": 1,
                         "is_error": False,
                         "duration_ms": 10,
                     },
@@ -688,13 +693,7 @@ class Seeder:
                 ),
                 (
                     "session.file",
-                    {
-                        "path": f"repo/dir{index % 37}/file{index}.txt",
-                        "op": "write",
-                        "sha256": "0" * 64,
-                        "size": 3,
-                        "patch": patch,
-                    },
+                    {"path": f"repo/dir{index % 37}/file{index}.txt", "op": "write", "sha256": "0" * 64, "size": 3},
                     session,
                     "",
                 ),
@@ -725,7 +724,7 @@ class Seeder:
                     3,
                     (
                         "session.file",
-                        {"path": f"repo/group{index}.txt", "op": "edit", "sha256": "1" * 64, "size": 4, "patch": patch},
+                        {"path": f"repo/group{index}.txt", "op": "edit", "sha256": "1" * 64, "size": 4},
                         session,
                         "",
                     ),
@@ -837,22 +836,14 @@ class Seeder:
                             "tool_use_id": "big",
                             "name": "Bash",
                             "input_summary": "big",
-                            "input": line,
-                            "result_summary": line,
+                            "input": json.dumps({"command": "big", "command_lines": 1}),
+                            "result_summary": "",
+                            "result_lines": BIG,
                             "is_error": False,
                             "duration_ms": 1,
                         },
                     ),
-                    (
-                        "session.file",
-                        {
-                            "path": "repo/big.txt",
-                            "op": "write",
-                            "sha256": "2" * 64,
-                            "size": BIG,
-                            "patch": "+" + line[1:],
-                        },
-                    ),
+                    ("session.file", {"path": "repo/big.txt", "op": "write", "sha256": "2" * 64, "size": BIG}),
                 )
             )
             largest = str(uuid7())

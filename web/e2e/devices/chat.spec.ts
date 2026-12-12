@@ -29,14 +29,16 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
         name: 'Read',
         input_summary: 'src/app.py',
         input: '{"file_path":"src/app.py"}',
-        result_summary: 'print("hi")',
+        // the facts of the call only (owner decision of 2026-12-12): the file it read is not in the event
+        result_summary: '',
+        result_lines: 1,
         is_error: false,
         duration_ms: 1200,
       },
     },
     {
       kind: 'session.file',
-      body: { path: 'src/app.py', op: 'edit', sha256: 'a'.repeat(64), size: 12, patch: '-old\n+new' },
+      body: { path: 'src/app.py', op: 'edit', sha256: 'a'.repeat(64), size: 12 },
     },
     { kind: 'session.hook', body: { event: 'PreToolUse', tool: 'Bash', decision: 'allow' } },
     { kind: 'session.hook', body: { event: 'PreToolUse', tool: 'Bash', decision: 'deny', reason: 'network' } },
@@ -72,13 +74,13 @@ test('shows every base item of the timeline in order', async ({ page, baseURL })
   await expect(tool.getByTestId('chat.tool.input')).toBeHidden();
   await tool.locator('summary').click();
   await expect(tool.getByTestId('chat.tool.input')).toHaveText('{"file_path":"src/app.py"}');
-  await expect(tool.getByTestId('chat.tool.result')).toHaveText('print("hi")');
+  await expect(tool.getByTestId('chat.tool.result')).toHaveText('1 line');
   await expect(tool).toContainText('1.2 s');
-  // file change with its patch
+  // file change: path and size, no patch (the event carries none since the owner's decision of 2026-12-12)
   await expect(page.getByTestId('chat.file.path')).toHaveText('src/app.py');
+  await expect(page.getByTestId('chat.file.size')).toHaveText('12 bytes');
+  await expect(page.getByTestId('chat.file.toggle')).toHaveCount(0);
   await expect(page.getByTestId('chat.file.patch')).toHaveCount(0);
-  await page.getByTestId('chat.file.toggle').click();
-  await expect(page.getByTestId('chat.file.patch')).toHaveText('-old\n+new');
   await expect(page.getByTestId('chat.hook')).toContainText('Blocked: Bash (network)');
   await expect(page.getByTestId('chat.status')).toHaveAttribute('data-state', 'failed');
   await expect(page.getByTestId('chat.item.time').first()).toHaveText(TIME);

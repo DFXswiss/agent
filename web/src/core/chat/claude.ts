@@ -1,7 +1,8 @@
 // How Claude Code draws a conversation, as text (KONZEPT E-46, ADR-105 addendum of 2026-12-02): the pure part of the
 // tab "Claude Code" – the head of a tool call ("Read(app.py)", "platform - get_operation (MCP)(operation_id: "…")"),
-// the lines of its result (a summary such as "Read 12 lines", or the output and the count of the folded lines), a
-// unified diff as the numbered rows Claude Code shows below "Update(path)", the runs of tool calls that its normal
+// the lines of its result (a summary such as "Read 12 lines", or the output and the count of the folded lines), the
+// pairing of an edit call with its file change (no diff: an event carries no patch, ADR-025 addendum of 2026-12-12),
+// the runs of tool calls that its normal
 // view folds into one line ("Read 1 file, called platform 2 times · 1 failed") and the end of a turn ("Worked for 12s
 // · done 21:22"). The reference is Claude Code 2.1.330 (the version of `images/versions.json`), as the pull request of
 // this addendum compares it item by item; `web/tests/ui/claude-code-look.txt` holds the expected text.
@@ -100,6 +101,14 @@ export function toolHead(name: string, input: string, summary: string): ToolHead
   return { name: shown, args };
 }
 
+/** The line count of the result of a `session.tool` event (`result_lines`; the event keeps no result text since the
+ * owner's decision of 2026-12-12), else null: an event stored before, or no valid count. */
+export function resultLines(body: unknown): number | null {
+  if (!isRecord(body)) return null;
+  const count = body.result_lines;
+  return typeof count === 'number' && Number.isSafeInteger(count) && count >= 0 ? count : null;
+}
+
 /** The result text of a tool call that ended without a result (`agent_guest/transcript.py` `INTERRUPTED`). */
 export const INTERRUPTED = 'interrupted';
 
@@ -111,10 +120,11 @@ export function textLines(text: string): string[] {
 
 const COUNT_LINE = /^(?:Found \d+ |No (?:files|matches) found)/;
 
-export type SummaryKey = 'read' | 'files' | 'lines' | 'empty';
+export type SummaryKey = 'read' | 'files' | 'lines' | 'output' | 'empty';
 
 export interface ToolResult {
-  /** A summary line in Claude Code's words ("Read 12 lines", "Found 3 files", "(No content)"), else null. */
+  /** A summary line in Claude Code's words ("Read 12 lines", "Found 3 files", "12 lines of output", "(No content)"),
+   * else null. */
   readonly summary: { readonly key: SummaryKey; readonly count: number } | null;
   /** The output lines; for a failure the first one is shown as "Error: …" unless it says so already. */
   readonly lines: readonly string[];
@@ -129,10 +139,12 @@ export const EDIT_TOOLS: ReadonlySet<string> = new Set(['Edit', 'MultiEdit', 'Wr
 /**
  * The result below a tool call as Claude Code's detailed transcript shows it: "Read 12 lines" for `Read`, "Found 3
  * files" and the paths of a file search, "Found 4 lines" and the lines of a content search, the output with "Error: …"
- * for a failure, the output, or "(No content)". A successful edit tool shows nothing below its head: its result is
- * the tool's raw response (`agent_guest/hooks.py` `_written`), and its change is the file item.
+ * for a failure, the output, or "(No content)". A successful edit tool shows nothing below its head: its change is
+ * the file item. Since the owner's decision of 2026-12-12 (ADR-025 addendum) an event keeps no result text of a
+ * successful call, only its line count (`result_lines`, `count`): "Read 12 lines" for `Read`, "12 lines of output"
+ * for every other tool. An event stored before (without `result_lines`) still shows its text as before.
  */
-export function toolResult(name: string, result: string, failed: boolean): ToolResult {
+export function toolResult(name: string, result: string, failed: boolean, count: number | null = null): ToolResult {
   const lines = textLines(result);
   const shown = (summary: ToolResult['summary'], out: readonly string[] = lines): ToolResult => ({
     summary,
@@ -147,8 +159,9 @@ export function toolResult(name: string, result: string, failed: boolean): ToolR
       error: true,
       interrupted: result === INTERRUPTED,
     };
-  if (name === 'Read') return shown({ key: 'read', count: lines.length }, []);
+  if (name === 'Read') return shown({ key: 'read', count: count ?? lines.length }, []);
   if (EDIT_TOOLS.has(name)) return shown(null, []);
+  if (count !== null) return shown(count === 0 ? { key: 'empty', count: 0 } : { key: 'output', count }, []);
   const counted = lines.length > 0 && COUNT_LINE.test(lines[0]!);
   if (name === 'Glob' && !counted) return shown({ key: 'files', count: lines.length });
   if (name === 'Grep' && lines.length > 0 && !counted) return shown({ key: 'lines', count: lines.length });
@@ -277,7 +290,7 @@ function editPairs(items: readonly TimelineItem[]): EditPairs {
 
 /**
  * The timeline without the successful edit tool calls that have their file item (`editPairs`): Claude Code draws an
- * edit once, as `● Update(path)` with its diff. A call without one (a path outside the workspace) stays a tool call.
+ * edit once, as `● Update(path)`. A call without one (a path outside the workspace) stays a tool call.
  */
 export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[] {
   const { calls } = editPairs(items);
@@ -286,7 +299,7 @@ export function withoutFileCalls(items: readonly TimelineItem[]): TimelineItem[]
 
 /**
  * The keys of the `session.file` items that are the change of an edit tool call (`editPairs`): Claude Code draws every
- * edit as `● Update(path)` with its diff, so such an item is never folded into a run of file changes (`groupFiles`
+ * edit as `● Update(path)`, so such an item is never folded into a run of file changes (`groupFiles`
  * `alone`), also when two edits follow without text between them. A checkout's or formatter's file item of the same
  * path elsewhere in the conversation stays in its run.
  */
@@ -503,52 +516,4 @@ export function turns(
 /** When the running turn of the timeline `items` began (`deliveredOrder`, `turns`), for the spinner; null: no prompt. */
 export function turnSince(items: readonly TimelineItem[], withdrawn: ReadonlySet<string> = new Set()): number | null {
   return walkTurns(deliveredOrder(items, withdrawn), true, withdrawn).since;
-}
-
-export type DiffKind = 'add' | 'remove' | 'context' | 'gap';
-
-export interface DiffRow {
-  readonly kind: DiffKind;
-  /** The line number in the new file (removed lines: in the old file); null for a gap between hunks. */
-  readonly number: number | null;
-  readonly text: string;
-}
-
-export interface Diff {
-  readonly rows: readonly DiffRow[];
-  readonly added: number;
-  readonly removed: number;
-}
-
-const HUNK = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/;
-
-/** A unified diff (`session.file` `patch`) as the numbered rows Claude Code shows, with the counts of its summary. */
-export function diffRows(patch: string): Diff {
-  const rows: DiffRow[] = [];
-  let added = 0;
-  let removed = 0;
-  let old = 0;
-  let next = 0;
-  let hunks = 0;
-  for (const line of patch.split('\n')) {
-    const hunk = HUNK.exec(line);
-    if (hunk !== null) {
-      if (hunks > 0) rows.push({ kind: 'gap', number: null, text: '...' });
-      hunks += 1;
-      old = Number(hunk[1]);
-      next = Number(hunk[2]);
-    } else if (hunks === 0 || line.startsWith('\\')) {
-      // the file header (--- a/…, +++ b/…) and "\ No newline at end of file"
-    } else if (line.startsWith('+')) {
-      rows.push({ kind: 'add', number: next++, text: line.slice(1) });
-      added += 1;
-    } else if (line.startsWith('-')) {
-      rows.push({ kind: 'remove', number: old++, text: line.slice(1) });
-      removed += 1;
-    } else if (line.startsWith(' ')) {
-      rows.push({ kind: 'context', number: next++, text: line.slice(1) });
-      old += 1;
-    }
-  }
-  return { rows, added, removed };
 }

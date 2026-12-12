@@ -114,12 +114,12 @@ def test_an_import_becomes_the_baseline_and_pending_changes_are_reported_first(
     again = make(context, base)
     again.start()
     assert again.scan() == 0
-    # The agent's next edit of an imported file comes with its patch.
+    # The agent's next edit of an imported file is reported, with its digest and size and no content.
     (work / REPO / "README.md").write_text("hello\nworld\n")
     assert found.check(f"{REPO}/README.md", "edit") is True
     edit = files(context)[-1]
-    assert edit["op"] == "edit"
-    assert edit["patch"] == f"--- a/{REPO}/README.md\n+++ b/{REPO}/README.md\n@@ -1 +1,2 @@\n hello\n+world\n"
+    digest = hashlib.sha256(b"hello\nworld\n").hexdigest()
+    assert edit == {"path": f"{REPO}/README.md", "op": "edit", "sha256": digest, "size": 12}
 
 
 def test_a_new_import_replaces_the_known_tree_without_deletions(
@@ -159,7 +159,7 @@ def test_a_change_after_the_move_is_still_reported(
     assert found.scan() == 2
     edit, new = files(context)
     assert (edit["path"], edit["op"]) == (f"{REPO}/a.txt", "edit")
-    assert "+changed by the session\n" in edit["patch"]
+    assert edit["sha256"] == hashlib.sha256(b"changed by the session\n").hexdigest()
     assert (new["path"], new["op"]) == (f"{REPO}/c.txt", "write")
 
 
@@ -177,20 +177,17 @@ def test_a_failed_move_keeps_the_known_state(
     assert found.scan() == 0
 
 
-def test_the_survey_keeps_texts_only_up_to_the_cache(
+def test_the_survey_hashes_and_keeps_no_text(
     context: ControlContext, base: Path, work: Path, opened: list[int], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(scanner, "TEXT_CACHE_TOTAL", 6)
     monkeypatch.setattr(scanner, "HASH_LIMIT", 10)
     found = make(context, base)
     tree = {"a.txt": "1234\n", "b.txt": "5678\n", "big.txt": "x" * 11, "node_modules/x.js": "skip\n"}
     root = stage(base, tree)
     staged = survey(found, root, opened)
     assert sorted(staged.files) == ["a.txt", "b.txt"]
-    assert staged.files["a.txt"][1] == b"1234\n"
-    assert staged.files["b.txt"][1] is None
-    digest = hashlib.sha256(b"5678\n").hexdigest()
-    assert staged.files["b.txt"][0].sha256 == digest
+    assert staged.files["a.txt"].sha256 == hashlib.sha256(b"1234\n").hexdigest()
+    assert (staged.files["b.txt"].size, staged.files["b.txt"].sha256) == (5, hashlib.sha256(b"5678\n").hexdigest())
 
 
 # -- excluded directories --------------------------------------------------------------------------------------------
@@ -246,11 +243,16 @@ def test_a_bulk_pass_becomes_one_summary(context: ControlContext, base: Path, wo
         "paths": [f"gen/f{index:04}.ts" for index in range(20)],
         "reason": "bulk",
     }
-    # Known afterwards: the next pass reports nothing, a later edit diffs against the bulk content.
+    # Known afterwards: the next pass reports nothing, a later edit is reported against the bulk state.
     assert found.scan() == 0
     (work / "gen" / "f0001.ts").write_text("y" * 10)
     assert found.check("gen/f0001.ts", "edit") is True
-    assert "+yyyyyyyyyy" in files(context)[-1]["patch"]
+    assert files(context)[-1] == {
+        "path": "gen/f0001.ts",
+        "op": "edit",
+        "sha256": hashlib.sha256(b"y" * 10).hexdigest(),
+        "size": 10,
+    }
 
 
 def test_the_summary_path_is_the_common_directory(context: ControlContext, base: Path, work: Path) -> None:
@@ -275,7 +277,7 @@ def test_the_summary_path_is_the_common_directory(context: ControlContext, base:
 
 def test_the_window_bounds_single_records_per_session(context: ControlContext, base: Path, work: Path) -> None:
     clock = Clock()
-    found = make(context, base, Limits(window_seconds=60, window_files=3, window_bytes=10_000), clock)
+    found = make(context, base, Limits(window_seconds=60, window_files=3), clock)
     found.start()
     for index in range(5):
         (work / f"f{index}.txt").write_text(f"{index}\n")
@@ -283,12 +285,11 @@ def test_the_window_bounds_single_records_per_session(context: ControlContext, b
     bodies = files(context)
     assert [body["op"] for body in bodies] == ["write", "write", "write", "summary"]
     assert (bodies[3]["files"], bodies[3]["paths"], bodies[3]["reason"]) == (2, ["f3.txt", "f4.txt"], "limit")
-    # The agent's own edit is reported singly at once even beyond the window, without its patch.
+    # The agent's own edit is reported singly at once even beyond the window.
     (work / "f0.txt").write_text("edited\n")
     assert found.check("f0.txt", "edit") is True
     beyond = files(context)[-1]
     assert (beyond["path"], beyond["op"], beyond["size"]) == ("f0.txt", "edit", 7)
-    assert "patch" not in beyond
     (work / "f1.txt").write_text("again\n")
     os.utime(work / "f1.txt", ns=(9, 9))
     assert found.scan() == 1
@@ -298,18 +299,6 @@ def test_the_window_bounds_single_records_per_session(context: ControlContext, b
     os.utime(work / "f2.txt", ns=(11, 11))
     assert found.scan() == 1
     assert files(context)[-1]["op"] == "edit"
-
-
-def test_the_window_bounds_patch_bytes(context: ControlContext, base: Path, work: Path) -> None:
-    found = make(context, base, Limits(window_files=100, window_bytes=120))
-    found.start()
-    (work / "a.txt").write_text("a" * 40 + "\n")
-    (work / "b.txt").write_text("b" * 40 + "\n")
-    assert found.scan() == 2
-    single, rest = files(context)
-    assert single["path"] == "a.txt"
-    assert "patch" in single
-    assert (rest["op"], rest["paths"]) == ("summary", ["b.txt"])
 
 
 def test_a_failed_journal_write_restores_the_window(
@@ -331,12 +320,20 @@ def test_a_failed_journal_write_restores_the_window(
     assert files(context)[0]["op"] == "write"
 
 
-def test_a_check_within_the_window_keeps_its_patch(context: ControlContext, base: Path, work: Path) -> None:
+def test_a_check_within_the_window_is_counted(context: ControlContext, base: Path, work: Path) -> None:
     found = make(context, base, Limits(window_files=1))
     found.start()
     (work / "a.txt").write_text("a\n")
     assert found.check("a.txt", "write") is True
-    assert files(context)[-1]["patch"].endswith("+a\n")
+    assert files(context)[-1] == {
+        "path": "a.txt",
+        "op": "write",
+        "sha256": hashlib.sha256(b"a\n").hexdigest(),
+        "size": 2,
+    }
+    (work / "b.txt").write_text("b\n")
+    assert found.scan() == 1  # the window of one is spent by the check: the pass becomes a summary
+    assert files(context)[-1]["op"] == "summary"
 
 
 def test_a_repository_named_like_an_excluded_directory_is_scanned(

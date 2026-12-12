@@ -39,8 +39,8 @@ async function openTask(page: Page, baseURL: string) {
   await expect(page.getByTestId('terminal.start')).toHaveCount(0);
   await sessionEvents(session, [
     { kind: 'session.output', body: { text: 'Reading the expiry check.' } },
-    { kind: 'session.tool', body: { name: 'Bash', input_summary: 'npm test' } },
-    { kind: 'session.file', body: { path: 'src/session.ts', op: 'edit' } },
+    { kind: 'session.tool', body: { name: 'Bash', input_summary: 'npm test', input: '{"command":"npm test"}' } },
+    { kind: 'session.file', body: { path: 'src/session.ts', op: 'edit', sha256: 'a'.repeat(64), size: 9 } },
   ]);
   return { user, task, session };
 }

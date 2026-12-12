@@ -806,6 +806,7 @@ covers that.
 | `src/agent_guest/catalog.py` | GU-09, GU-10 |
 | `src/agent_guest/clock.py` | none - time and IDs |
 | `src/agent_guest/config.py` | GU-16, GU-26, GU-29 |
+| `src/agent_guest/contentfree.py` | none - the contract's form of a tool or file record: metadata, no file content (owner decision of 2026-12-12; format) |
 | `src/agent_guest/contexts.py` | GU-21, GU-27, GU-35 |
 | `src/agent_guest/contract_version.py` | none - version from files |
 | `src/agent_guest/control.py` | GU-08, GU-21 |

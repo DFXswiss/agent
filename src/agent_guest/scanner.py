@@ -26,12 +26,9 @@ a ``rel_path``) are skipped.
 The known state changes only together with the journal records: a failed journal write restores it, so nothing is
 lost for good. Names that are no UTF-8 are skipped (they could not be journaled).
 
-A record is ``session.file {path, op, sha256, size, patch?}`` and only written for a change not reported before. The
-patch is a unified diff against the last known content when both versions are UTF-8 text of at most
-``TEXT_CACHE_FILE`` bytes (a new file is diffed against nothing) and the diff has at most ``PATCH_LIMIT`` bytes; the
-known contents of one session are kept in memory up to ``TEXT_CACHE_TOTAL`` bytes, those of all sessions of the process
-up to ``TEXT_CACHE_BUDGET`` (``TextBudget``, HOT-55), each session at most an equal share of it; ``release()`` gives a
-session's share back when its capture ends.
+A record is ``session.file {path, op, sha256, size}`` and only written for a change not reported before. It carries no
+patch and no content (owner decision of 2026-12-12, ADR-025 addendum: the hub stores no copy of code, git does), so
+the scanner keeps no file contents either: what it knows of a file is its mtime, size and digest (``Known``).
 
 Floods (HOT-06, ADR-057):
 
@@ -46,15 +43,13 @@ Floods (HOT-06, ADR-057):
   evaluated (the session writes it).
 * ``Limits``: a scan pass with more than ``bulk_files`` records reports one summary instead
   ``{path, op: "summary", files, deleted, bytes, paths, reason: "bulk"}`` (``path`` the common directory, ``paths``
-  at most ``summary_paths`` of them, no patches); per session and ``window_seconds`` at most ``window_files``
-  records and ``window_bytes`` patch bytes are written singly, the rest of a pass becomes a summary with
-  ``reason: "limit"``. ``check`` (one file the agent wrote) is always reported singly at once; beyond the window
-  without its patch.
+  at most ``summary_paths`` of them); per session and ``window_seconds`` at most ``window_files`` records are written
+  singly, the rest of a pass becomes a summary with ``reason: "limit"``. ``check`` (one file the agent wrote) is
+  always reported singly at once.
 """
 
 from __future__ import annotations
 
-import difflib
 import hashlib
 import json
 import os
@@ -63,7 +58,6 @@ import sys
 import tempfile
 import threading
 import time
-import weakref
 from collections.abc import Callable, Iterator, Sequence
 from contextlib import AbstractContextManager, contextmanager, nullcontext
 from dataclasses import dataclass
@@ -77,14 +71,6 @@ SCAN_SECONDS = 5.0
 RECONCILE_SECONDS = 300.0
 """The default interval of the reconciliation walk of a running session (``AGENT_GUEST_RECONCILE_SECONDS``)."""
 HASH_LIMIT = 10 * 1024 * 1024
-PATCH_LIMIT = 64 * 1024
-TEXT_CACHE_FILE = 256 * 1024
-TEXT_CACHE_TOTAL = 4 * 1024 * 1024
-"""Known contents one session's scanner keeps for patches (HOT-55: was 16 MiB per session without a total, which held
-up to 224 MiB of file contents in the control process with 14 sessions)."""
-TEXT_CACHE_BUDGET = 32 * 1024 * 1024
-"""Known contents all scanners of the control process keep together (``TextBudget``); a file beyond it is reported
-without a patch on its next change, as one beyond ``TEXT_CACHE_FILE`` always was."""
 MAX_ENTRIES = 100_000
 MAX_DEPTH = 64
 MAX_REL_PATH = 4096
@@ -169,17 +155,14 @@ def open_file(dir_fd: int, name: str, uid: int) -> tuple[int, os.stat_result]:
     return fd, status
 
 
-def read_file(fd: int, keep: int) -> tuple[str, int, bytes | None]:
-    """SHA-256, size and - for files of at most ``keep`` bytes - the content of the open file."""
+def read_file(fd: int) -> tuple[str, int]:
+    """SHA-256 and size of the open file; its content is read chunk by chunk and kept nowhere."""
     digest = hashlib.sha256()
     size = 0
-    content: list[bytes] = []
     while chunk := os.read(fd, CHUNK):
         digest.update(chunk)
         size += len(chunk)
-        if size <= keep:
-            content.append(chunk)
-    return digest.hexdigest(), size, b"".join(content) if size <= keep else None
+    return digest.hexdigest(), size
 
 
 def excluded_dir(rel: str) -> bool:
@@ -208,81 +191,6 @@ def valid_rel(rel: str) -> bool:
     return all(segment not in ("", ".", "..") and segment not in SKIP_SEGMENTS for segment in segments)
 
 
-def make_patch(rel: str, old: bytes | None, new: bytes | None, created: bool = False) -> str | None:
-    """Unified diff of two UTF-8 texts (``created``: a new file, ``old`` ``b""``); ``None`` if unknown, binary or
-    too long."""
-    if old is None or new is None:
-        return None
-    try:
-        before, after = old.decode("utf-8").splitlines(keepends=True), new.decode("utf-8").splitlines(keepends=True)
-    except UnicodeDecodeError:
-        return None
-    source = "/dev/null" if created else f"a/{rel}"
-    patch = "".join(
-        line if line.endswith("\n") else f"{line}\n\\ No newline at end of file\n"
-        for line in difflib.unified_diff(before, after, source, f"b/{rel}")
-    )
-    return patch if len(patch.encode("utf-8")) <= PATCH_LIMIT else None
-
-
-class TextBudget:
-    """The bytes of known contents all scanners of a process may keep together (thread-safe).
-
-    Every scanner of a session ``join``s and ``leave``s; one scanner may hold at most an equal share of the limit
-    (``limit // members``), so the sessions that started first cannot take everything and leave the later ones
-    without patches. A scanner that holds more than its share after others joined keeps it until its texts change;
-    it takes nothing more beyond its share."""
-
-    def __init__(self, limit: int = TEXT_CACHE_BUDGET) -> None:
-        self.limit = limit
-        self.used = 0
-        self.members = 0
-        self._lock = threading.Lock()
-
-    def join(self) -> None:
-        with self._lock:
-            self.members += 1
-
-    def leave(self) -> None:
-        with self._lock:
-            self.members = max(0, self.members - 1)
-
-    def _share(self) -> int:
-        """The most one member may hold (the caller holds the lock)."""
-        return self.limit // max(1, self.members)
-
-    def share(self) -> int:
-        """The most one member may hold."""
-        with self._lock:
-            return self._share()
-
-    def take(self, size: int, held: int = 0) -> bool:
-        """Reserve ``size`` bytes for a member that holds ``held`` already; False (nothing reserved) when they do not
-        fit into the limit or the member's share."""
-        with self._lock:
-            if self.used + size > self.limit or held + size > self._share():
-                return False
-            self.used += size
-            return True
-
-    def give(self, size: int) -> None:
-        """Return ``size`` bytes (a negative size takes them back unconditionally: a restored state)."""
-        with self._lock:
-            self.used = max(0, self.used - size)
-
-
-TEXT_BUDGET = TextBudget()
-
-
-def _give_back(budget: TextBudget, held: list[int]) -> None:
-    """``held``: the bytes a scanner holds and whether it is still a member (1) of the budget."""
-    budget.give(held[0])
-    held[0] = 0
-    if held[1]:
-        held[1] = 0
-        budget.leave()
-
-
 @dataclass(frozen=True)
 class Known:
     mtime_ns: int
@@ -292,9 +200,9 @@ class Known:
 
 @dataclass(frozen=True)
 class Survey:
-    """The files of a staged tree (relative to the tree), with their known state and cached text."""
+    """The files of a staged tree (relative to the tree) with their known state."""
 
-    files: dict[str, tuple[Known, bytes | None]]
+    files: dict[str, Known]
 
 
 def summary(records: Sequence[dict[str, Any]], reason: str, limits: Limits) -> dict[str, Any]:
@@ -326,7 +234,6 @@ class WorkspaceScanner:
         *,
         limits: Limits = DEFAULT_LIMITS,
         monotonic: Callable[[], float] = time.monotonic,
-        budget: TextBudget | None = None,
     ) -> None:
         self.journal = journal
         self.session_id = session_id
@@ -334,20 +241,12 @@ class WorkspaceScanner:
         self.uid = uid
         self.limits = limits
         self.monotonic = monotonic
-        self.budget = TEXT_BUDGET if budget is None else budget
         self.known: dict[str, Known] = {}
         self.walked_bytes: int | None = None
         """The summed size of the files the last pass or the baseline walked (``workspace_bytes`` of the metrics,
         HOT-55); None before the first walk (a start from the index file walks nothing)."""
-        self._texts: dict[str, bytes] = {}
-        self._text_bytes = 0
-        # The bytes this scanner holds of the budget; a scanner dropped without ``release`` gives them back.
-        self._held = [0, 1]
-        self.budget.join()
-        weakref.finalize(self, _give_back, self.budget, self._held)
         self._window_start: float | None = None
         self._window_files = 0
-        self._window_bytes = 0
         self._lock = threading.Lock()
 
     @property
@@ -444,7 +343,6 @@ class WorkspaceScanner:
                 hashed = self._hash(fd, rel)
                 if hashed is not None:
                     found[rel] = Known(hashed[1].st_mtime_ns, hashed[1].st_size, hashed[0])
-                    self._remember(rel, hashed[2])
 
             with walking():
                 self._walk(visit)
@@ -492,21 +390,16 @@ class WorkspaceScanner:
     def survey(self, tree: int, directory: str) -> Survey:
         """The files of the staged tree ``tree`` that would be known below ``directory`` (no lock: the staging
         directory is the control process's own)."""
-        found: dict[str, tuple[Known, bytes | None]] = {}
+        found: dict[str, Known] = {}
         prefix = f"{directory}/"
-        kept = [0]
         if excluded(f"{prefix}-"):
             return Survey(found)  # the scan never looks there either
 
         def visit(fd: int, rel: str, status: os.stat_result) -> None:
             hashed = self._hash(fd, rel)
             if hashed is not None:
-                digest, after, content = hashed
-                # Texts beyond what the cache could hold are not kept (a checkout can be 512 MiB).
-                if content is not None and kept[0] + len(content) > TEXT_CACHE_TOTAL:
-                    content = None
-                kept[0] += 0 if content is None else len(content)
-                found[rel.removeprefix(prefix)] = (Known(after.st_mtime_ns, after.st_size, digest), content)
+                digest, after = hashed
+                found[rel.removeprefix(prefix)] = Known(after.st_mtime_ns, after.st_size, digest)
 
         self._walk_dir(tree, prefix, directory.count("/") + 1, visit, [0])
         return Survey(found)
@@ -523,10 +416,8 @@ class WorkspaceScanner:
             prefix = f"{directory}/"
             for rel in [rel for rel in self.known if rel == directory or rel.startswith(prefix)]:
                 del self.known[rel]
-                self._remember(rel, None)
-            for rel, (known, content) in sorted(survey.files.items()):
+            for rel, known in sorted(survey.files.items()):
                 self.known[f"{prefix}{rel}"] = known
-                self._remember(f"{prefix}{rel}", content)
             try:
                 self._save_index()
             except OSError:
@@ -541,19 +432,16 @@ class WorkspaceScanner:
         for rel in deleted:
             if in_place_only and self._entry(f"{prefix}{rel}") is not False:
                 continue
-            if self.known.pop(f"{prefix}{rel}", None) is not None:
-                self._remember(f"{prefix}{rel}", None)
+            self.known.pop(f"{prefix}{rel}", None)
         for rel in sorted({*written, *survey.files}):
-            entry = survey.files.get(rel)
-            if entry is None:
-                if not in_place_only and self.known.pop(f"{prefix}{rel}", None) is not None:
-                    self._remember(f"{prefix}{rel}", None)
+            known = survey.files.get(rel)
+            if known is None:
+                if not in_place_only:
+                    self.known.pop(f"{prefix}{rel}", None)
                 continue
-            known, content = entry
             if in_place_only and not self._in_place(f"{prefix}{rel}", known):
                 continue
             self.known[f"{prefix}{rel}"] = known
-            self._remember(f"{prefix}{rel}", content)
 
     def _entry(self, rel: str) -> os.stat_result | bool | None:
         """The entry at ``rel`` below the work directory, its parents opened without following a link: its stat,
@@ -581,8 +469,7 @@ class WorkspaceScanner:
 
     def survey_paths(self, tree: int, directory: str, paths: Sequence[str]) -> Survey:
         """``survey`` of the staged files ``paths`` only (an import of changes, ``files.import_changes``)."""
-        found: dict[str, tuple[Known, bytes | None]] = {}
-        kept = 0
+        found: dict[str, Known] = {}
         for rel in paths:
             if excluded(f"{directory}/{rel}"):
                 continue
@@ -596,11 +483,8 @@ class WorkspaceScanner:
             finally:
                 os.close(fd)
             if hashed is not None:
-                digest, after, content = hashed
-                if content is not None and kept + len(content) > TEXT_CACHE_TOTAL:
-                    content = None
-                kept += 0 if content is None else len(content)
-                found[rel] = (Known(after.st_mtime_ns, after.st_size, digest), content)
+                digest, after = hashed
+                found[rel] = Known(after.st_mtime_ns, after.st_size, digest)
         return Survey(found)
 
     @contextmanager
@@ -665,15 +549,14 @@ class WorkspaceScanner:
                 record = self._forget(rel)
             if record is None:
                 return False
-            if not self._spend([record]):
-                # Beyond the window the agent's own edit is still reported at once, but without its patch.
-                record.pop("patch", None)
+            # counted while it fits the window; beyond it the agent's own edit is still reported at once
+            self._spend([record])
             self._report([record])
             return True
 
     # -- helpers ------------------------------------------------------------------------------------------------
 
-    def _hash(self, dir_fd: int, rel: str) -> tuple[str, os.stat_result, bytes | None] | None:
+    def _hash(self, dir_fd: int, rel: str) -> tuple[str, os.stat_result] | None:
         try:
             fd, status = open_file(dir_fd, rel.rpartition("/")[2], self.uid)
         except OSError:
@@ -683,92 +566,56 @@ class WorkspaceScanner:
             os.close(fd)
             return None
         try:
-            digest, _, content = read_file(fd, TEXT_CACHE_FILE)
+            digest, _ = read_file(fd)
             # The size actually read can differ from the earlier status while the file is written: keep the status
             # after the read, so the next pass sees a later change.
             status = os.fstat(fd)
         finally:
             os.close(fd)
-        return digest, status, content
+        return digest, status
 
     def _update(self, dir_fd: int, rel: str, op: str | None) -> dict[str, Any] | None:
         hashed = self._hash(dir_fd, rel)
         if hashed is None:
             return None
-        digest, status, content = hashed
+        digest, status = hashed
         known = self.known.get(rel)
         self.known[rel] = Known(status.st_mtime_ns, status.st_size, digest)
         if known is not None and known.sha256 == digest:
             return None
-        old = b"" if known is None else self._texts.get(rel)
-        record: dict[str, Any] = {
+        return {
             "path": rel,
             "op": op or ("write" if known is None else "edit"),
             "sha256": digest,
             "size": status.st_size,
         }
-        patch = make_patch(rel, old, content, created=known is None)
-        if patch is not None:
-            record["patch"] = patch
-        self._remember(rel, content)
-        return record
 
     def _forget(self, rel: str) -> dict[str, Any]:
         del self.known[rel]
-        self._remember(rel, None)
         return {"path": rel, "op": "delete", "sha256": None, "size": None}
-
-    def _remember(self, rel: str, content: bytes | None) -> None:
-        previous = self._texts.pop(rel, None)
-        if previous is not None:
-            self._set_text_bytes(self._text_bytes - len(previous))
-        if (
-            content is not None
-            and self._text_bytes + len(content) <= TEXT_CACHE_TOTAL
-            and self.budget.take(len(content), self._text_bytes)
-        ):
-            self._texts[rel] = content
-            self._text_bytes += len(content)
-            self._held[0] = self._text_bytes
-
-    def _set_text_bytes(self, value: int) -> None:
-        """Set the cached bytes of this scanner and give the difference back to (or take it from) the budget."""
-        self.budget.give(self._text_bytes - value)
-        self._text_bytes = value
-        self._held[0] = value
-
-    def release(self) -> None:
-        """Drop the cached texts (the session's capture ended); their bytes go back to the process budget."""
-        with self._lock:
-            self._texts = {}
-            self._set_text_bytes(0)
-            _give_back(self.budget, self._held)
 
     @contextmanager
     def _staged(self) -> Iterator[None]:
         """Changes of the known state count only if their records were journaled: a failed write restores them, so
         the next pass reports the changes again."""
-        known, texts, text_bytes = dict(self.known), dict(self._texts), self._text_bytes
-        window = (self._window_start, self._window_files, self._window_bytes)
+        known = dict(self.known)
+        window = (self._window_start, self._window_files)
         try:
             yield
         except BaseException:
-            self.known, self._texts = known, texts
-            # The restored texts were held before: their bytes are taken back even beyond the budget (briefly).
-            self._set_text_bytes(text_bytes)
-            self._window_start, self._window_files, self._window_bytes = window
+            self.known = known
+            self._window_start, self._window_files = window
             raise
 
     def _spend(self, records: Sequence[dict[str, Any]]) -> bool:
         """Count ``records`` against the window; ``False`` (nothing counted) if they do not fit."""
         now = self.monotonic()
         if self._window_start is None or now - self._window_start >= self.limits.window_seconds:
-            self._window_start, self._window_files, self._window_bytes = now, 0, 0
-        size = sum(len(record.get("patch", "").encode("utf-8")) for record in records)
+            self._window_start, self._window_files = now, 0
         files = self._window_files + len(records)
-        if files > self.limits.window_files or self._window_bytes + size > self.limits.window_bytes:
+        if files > self.limits.window_files:
             return False
-        self._window_files, self._window_bytes = files, self._window_bytes + size
+        self._window_files = files
         return True
 
     def _bounded(self, records: list[dict[str, Any]]) -> list[dict[str, Any]]:

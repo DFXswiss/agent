@@ -187,7 +187,7 @@ SPEC_JOURNAL = {
     "session.output": "message_id role text turn stop_reason",
     "session.tool": "tool_use_id name input_summary input result_summary is_error duration_ms",
     "session.hook": "event tool decision reason path",
-    "session.file": "path op sha256 size patch",
+    "session.file": "path op sha256 size",  # no patch: contracts/changes/CONTENT-FREE-EVENTS.md
     "session.tools_ready": "tools at",
     # contracts/changes/DRAFT-PR.md: a task changed a repository for ten minutes without a pull request
     "session.pr_missing": "since at",
@@ -210,6 +210,7 @@ SPEC_JOURNAL = {
 JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
+    "session.tool": "result_lines",  # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text)
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",

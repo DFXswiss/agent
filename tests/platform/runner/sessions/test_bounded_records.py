@@ -101,18 +101,18 @@ def test_oversized_records_arrive_clipped_instead_of_skipped(rig: Rig) -> None:
         await consume(found, reader)
         assert reader.skipped == 0
         events = {header["kind"]: body for header, body in await found.pushed_events()}
-        # HOT-37: a tool's fields are capped first, so the body fits without the event bound's clipping
-        for name in ("input", "result_summary"):
-            value = events["session.tool"][name]
-            assert len(value) == FIELD_CAP
-            assert value == ESC[: kept(value)] + MARKER.format(n=65536 - kept(value))
+        # since the owner's decision of 2026-12-12 a tool call keeps its facts only (`agent_guest.contentfree`): an
+        # input that is no JSON object keeps none, a successful result only its line count
+        tool = events["session.tool"]
+        assert (tool["input"], tool["result_summary"], tool["result_lines"]) == ("{}", "", 1)
         assert events["session.output"]["truncated"] is True  # the conversation is only clipped at the event bound
 
     run(rig, scenario)
 
 
-def test_tool_fields_and_file_patches_are_capped() -> None:
-    """HOT-37 (ADR-111 section 3): no full copies of large tool results or patches in the hub."""
+def test_tool_fields_are_capped_and_a_file_has_nothing_to_cap() -> None:
+    """HOT-37 (ADR-111 section 3): no full copies of large tool results in the hub; a file change carries no patch
+    since the owner's decision of 2026-12-12, so `cap` leaves it alone."""
     long = "r" * (FIELD_CAP + 500)
     body = {**TOOL, "result_summary": long, "input": "short"}
     capped = cap("session.tool", body)
@@ -123,21 +123,23 @@ def test_tool_fields_and_file_patches_are_capped() -> None:
     assert body["result_summary"] == long  # the record itself is not changed
     assert cap("session.tool", TOOL) is TOOL
     patch = {"path": "a.py", "op": "edit", "sha256": "0" * 64, "size": 1, "patch": "p" * (FIELD_CAP + 1)}
-    assert len(cap("session.file", patch)["patch"]) == FIELD_CAP
+    assert cap("session.file", patch) is patch  # the reduction before it removes the patch (next test)
     output = {"message_id": "m1", "role": "assistant", "text": long, "turn": 1}
     assert cap("session.output", output) is output  # the conversation is never capped
     assert cap("session.tool", {**TOOL, "input": {"not": "text"}})["input"] == {"not": "text"}
 
 
-def test_capped_records_reach_the_hub(rig: Rig) -> None:
+def test_the_patch_of_an_older_guest_never_reaches_the_hub(rig: Rig) -> None:
     async def scenario(env: Any) -> None:
         found, reader = await started(env)
         sid = session_id()
         patch = {"path": "a.py", "op": "edit", "sha256": "0" * 64, "size": 1, "patch": "p" * 20000}
         found.guest.emit(sid, "session.file", patch)
         await consume(found, reader)
-        events = {header["kind"]: body for header, body in await found.pushed_events()}
-        assert len(events["session.file"]["patch"]) == FIELD_CAP
+        [(header, body)] = await found.pushed_events()
+        assert body == {"path": "a.py", "op": "edit", "sha256": "0" * 64, "size": 1}
+        assert header["ref"] == "content-free:1"
+        assert "ppp" not in str(await found.outbox())
 
     run(rig, scenario)
 

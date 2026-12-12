@@ -59,22 +59,17 @@ def test_baseline_is_not_reported_and_later_changes_are(context: ControlContext,
     (work / "docs" / "new.md").write_text("alpha\nbeta\n")
     assert found.scan() == 1
     (new,) = files(context)
-    assert new == {
-        "path": "docs/new.md",
-        "op": "write",
-        "sha256": sha(b"alpha\nbeta\n"),
-        "size": 11,
-        "patch": "--- /dev/null\n+++ b/docs/new.md\n@@ -0,0 +1,2 @@\n+alpha\n+beta\n",
-    }
+    # path, operation, digest and size: no patch and no content (contentfree)
+    assert new == {"path": "docs/new.md", "op": "write", "sha256": sha(b"alpha\nbeta\n"), "size": 11}
     (work / "docs" / "new.md").write_text("alpha\ngamma\n")
     os.utime(work / "docs" / "new.md", ns=(1, 1))
     (work / "imported.txt").unlink()
     assert found.scan() == 2
     edit, delete = files(context)[1:]
-    assert edit["op"] == "edit"
-    assert edit["patch"] == ("--- a/docs/new.md\n+++ b/docs/new.md\n@@ -1,2 +1,2 @@\n alpha\n-beta\n+gamma\n")
+    assert edit == {"path": "docs/new.md", "op": "edit", "sha256": sha(b"alpha\ngamma\n"), "size": 12}
     assert delete == {"path": "imported.txt", "op": "delete", "sha256": None, "size": None}
     assert found.scan() == 0
+    assert "alpha" not in json.dumps(files(context))
 
 
 def test_a_touched_file_with_the_same_content_is_not_reported(context: ControlContext, base: Path, work: Path) -> None:
@@ -91,41 +86,25 @@ def test_a_touched_file_with_the_same_content_is_not_reported(context: ControlCo
     assert found.known["same.txt"].mtime_ns == 5
 
 
-def test_patches_only_for_known_small_text(
-    context: ControlContext, base: Path, work: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(scanner, "TEXT_CACHE_FILE", 8)
-    (work / "big.txt").write_text("0123456789\n")
+def test_no_record_carries_content_and_the_scanner_keeps_none(context: ControlContext, base: Path, work: Path) -> None:
+    (work / "code.py").write_text("SECRET = 1\n")
     found = make(context, base)
     found.start()
     (work / "binary.bin").write_bytes(b"\xff\xfe\x00")
-    (work / "big.txt").write_text("0123456789abc\n")
-    found.scan()
-    binary, big = sorted(files(context), key=lambda body: body["path"])[::-1]
-    assert "patch" not in binary
-    assert "patch" not in big
-    monkeypatch.setattr(scanner, "PATCH_LIMIT", 10)
-    (work / "small.txt").write_text("a\n")
-    found.scan()
-    assert "patch" not in files(context)[-1]
-
-
-def test_the_text_cache_is_bounded(
-    context: ControlContext, base: Path, work: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    monkeypatch.setattr(scanner, "TEXT_CACHE_TOTAL", 4)
-    (work / "a.txt").write_text("aaa")
-    (work / "b.txt").write_text("bbb")
-    found = make(context, base)
-    found.start()
-    assert set(found._texts) == {"a.txt"}
-    (work / "a.txt").write_text("aaaa")
-    (work / "b.txt").write_text("bbbb")
-    found.scan()
-    a, b = files(context)
-    assert a["patch"].endswith("-aaa\n\\ No newline at end of file\n+aaaa\n\\ No newline at end of file\n")
-    assert "patch" not in b
-    assert found._text_bytes == 4
+    (work / "code.py").write_text("SECRET = 2\n")
+    assert found.scan() == 2
+    assert found.check("code.py", "edit") is False  # unchanged content: nothing new
+    (work / "code.py").write_text("SECRET = 3\n")
+    assert found.check("code.py", "edit") is True
+    assert [set(body) for body in files(context)] == [{"path", "op", "sha256", "size"}] * 3
+    assert "SECRET" not in json.dumps(files(context))
+    # what the scanner knows of a file is its mtime, size and digest
+    assert all(set(vars(known)) == {"mtime_ns", "size", "sha256"} for known in found.known.values())
+    fd = os.open(work / "code.py", os.O_RDONLY)
+    try:
+        assert scanner.read_file(fd) == (sha(b"SECRET = 3\n"), 11)
+    finally:
+        os.close(fd)
 
 
 def test_files_above_10_mib_are_not_hashed_or_reported(
@@ -340,10 +319,6 @@ def test_helpers() -> None:
     assert scanner.valid_rel("a/b.txt")
     for rel in ("", "a/../b", "./a", "a//b", "a/.git/x", "a\x7fb", "x" * 4097):
         assert not scanner.valid_rel(rel)
-    assert scanner.make_patch("f", None, b"x") is None
-    assert scanner.make_patch("f", b"x", None) is None
-    assert scanner.make_patch("f", b"\xff", b"x") is None
-    assert (scanner.make_patch("f", b"", b"x\n") or "").startswith("--- a/f\n")
     assert not scanner.valid_rel("bad\udcffname")
     with pytest.raises(OSError, match="invalid path segment"):
         scanner.open_dir("/", [".."])
@@ -459,10 +434,10 @@ def test_a_failed_import_of_changes_takes_over_only_what_is_already_done(
 
 
 def test_a_survey_of_changes_leaves_out_what_it_cannot_or_must_not_hash(
-    context: ControlContext, base: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    context: ControlContext, base: Path, tmp_path: Path
 ) -> None:
-    """Paths below an excluded directory, below a missing or invalid parent and beyond the text budget: the survey
-    leaves the first ones out and keeps no text beyond its budget."""
+    """Paths below an excluded directory and below a missing or invalid parent are left out; the others are hashed,
+    and no text of them is kept."""
     found = make(context, base)
     stage = tmp_path / "stage"
     (stage / "src").mkdir(parents=True)
@@ -470,7 +445,6 @@ def test_a_survey_of_changes_leaves_out_what_it_cannot_or_must_not_hash(
     (stage / "node_modules" / "x.js").write_text("x\n")
     (stage / "src" / "a.txt").write_text("aaaa\n")
     (stage / "src" / "b.txt").write_text("bbbb\n")
-    monkeypatch.setattr(scanner, "TEXT_CACHE_TOTAL", 6)  # room for one of the two texts
     tree = os.open(stage, os.O_RDONLY | os.O_DIRECTORY)
     try:
         paths = ["node_modules/x.js", "gone/c.txt", "src//d.txt", "src/a.txt", "src/b.txt"]
@@ -478,9 +452,8 @@ def test_a_survey_of_changes_leaves_out_what_it_cannot_or_must_not_hash(
     finally:
         os.close(tree)
     assert sorted(survey.files) == ["src/a.txt", "src/b.txt"]
-    assert survey.files["src/a.txt"][1] == b"aaaa\n"
-    assert survey.files["src/b.txt"][1] is None  # beyond the budget: hashed, no text kept
-    assert survey.files["src/b.txt"][0].sha256 == sha(b"bbbb\n")
+    assert survey.files["src/a.txt"].sha256 == sha(b"aaaa\n")
+    assert survey.files["src/b.txt"] == scanner.Known(survey.files["src/b.txt"].mtime_ns, 5, sha(b"bbbb\n"))
 
 
 def test_a_written_file_never_known_and_not_surveyed_is_no_change_of_the_known_state(
@@ -505,8 +478,8 @@ def test_a_written_file_never_known_and_not_surveyed_is_no_change_of_the_known_s
 def test_a_written_file_over_the_hash_limit_is_forgotten(
     context: ControlContext, base: Path, work: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Review 2 of HOT-52 stage 4: a written file the survey leaves out loses its former known state and text, as
-    `materializing` does, so a later edit is never a patch against the content from before the import."""
+    """Review 2 of HOT-52 stage 4: a written file the survey leaves out loses its former known state, as
+    `materializing` does, so a later edit is never compared with the state from before the import."""
     repo = work / "repo"
     repo.mkdir()
     (repo / "big.txt").write_text("old\n")

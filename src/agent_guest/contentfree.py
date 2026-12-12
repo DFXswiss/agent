@@ -1,0 +1,331 @@
+"""What a ``session.tool`` or ``session.file`` record may carry: what happened, never the content of a file.
+
+Owner decision of 2026-12-12: "agent hub soll keine code kopieren speichern, das macht git". The hub stores no copy of
+code or of file contents in any form, also not encrypted; the transcript in the session and git hold them. A record of
+a tool call or a file change therefore carries metadata only (ADR-025 addendum of 2026-12-12, ADR-111 section 3,
+03-api.md section 7.2). This module is the one definition of that rule. The guest builds its records with it
+(``transcript``, ``hooks``) and reduces every such record once more before it is journaled (``journal.Journal.insert``);
+the runner reduces every record it seals with it as well (``agent_runner.sessions.journal``), so a record of an older
+guest image that still carries content loses it before it leaves the device, and the session goes on.
+
+**session.file** keeps ``path``, ``op``, ``sha256`` and ``size`` (a deletion with ``null`` digest and size), and the
+counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``reason``). Every other key - the
+``patch`` of an older guest above all - is left out.
+
+**session.tool** keeps ``tool_use_id``, ``name``, ``is_error``, ``duration_ms`` and:
+
+* ``input`` - the JSON text of the *facts* of the input, by an allow-list per tool (``FACTS``; ``PLATFORM_FACTS`` for
+  the platform's own tools ``mcp__platform__<tool>``): only the keys named there, each value reduced by its key
+  (``_value``): a path at most ``PATH_CHARS`` characters, a URL ``URL_CHARS``, a shell command its first line at most
+  ``COMMAND_CHARS`` characters (``command_lines`` counts all its lines, so a heredoc body or a script never travels),
+  any other text its first line at most ``TEXT_CHARS``; a number, a flag, a list of at most ``LIST_ITEMS`` short texts.
+  Content an input carries - ``content`` of ``Write``, ``old_string``/``new_string`` of ``Edit``, ``edits``,
+  ``new_source``, ``todos``, a prompt, the ``params`` of an operation - is replaced by a count (``COUNTS``:
+  ``content_lines``, ``old_lines``, ``new_lines``, ``edits``, ``source_lines``, ``todos``, ``questions``). A tool not
+  on the list keeps no fact at all: an unknown tool stores no free content.
+* ``input_summary`` - the first path, pattern, URL, query, type, description or command of the facts
+  (``SUMMARY_KEYS``), at most ``SUMMARY_CHARS`` characters; empty without one.
+* ``result_summary`` - never the output of a successful call (it is the file read, the lines found, the command's
+  output): empty. For a failed call of a listed tool the first line of the error, at most ``ERROR_CHARS``
+  characters; for a shell command (``EXIT_TOOLS``) only ``Exit code <n>``, since its error is the command's output (or
+  the first line of a refusal of Claude Code itself, ``<tool_use_error>...``, when no command ran);
+  ``interrupted`` for a call without result; nothing for an unknown tool.
+* ``result_lines`` - the number of lines of the result, a count instead of the text.
+
+The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
+apply it. A count already in a record is kept when the record no longer has its source (a reduced record), and taken
+anew from the source when it has one.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from collections.abc import Mapping
+from typing import Any
+
+TOOL_KIND = "session.tool"
+FILE_KIND = "session.file"
+KINDS = frozenset({TOOL_KIND, FILE_KIND})
+MARK = "content-free:1"
+"""The ``ref`` of the header of a ``session.tool`` or ``session.file`` event the runner reduced with this module; the
+hub refuses such an event without it (``client_outdated``, ``agent_hub.events.store``)."""
+MAX_COUNT = 9007199254740991
+PATH_CHARS = 4096
+URL_CHARS = 2048
+COMMAND_CHARS = 200
+TEXT_CHARS = 256
+ERROR_CHARS = 200
+SUMMARY_CHARS = 256
+LIST_ITEMS = 20
+INTERRUPTED = "interrupted"
+"""The result of a call that ended without one (``transcript.INTERRUPTED``)."""
+PLATFORM_PREFIX = "mcp__platform__"
+
+FILE_KEYS = ("path", "op", "sha256", "size", "files", "deleted", "bytes", "paths", "reason")
+"""The keys a ``session.file`` record keeps (each variant of ``guest/journal/record.json#/$defs/body_session_file``)."""
+TOOL_KEYS = ("tool_use_id", "name", "is_error", "duration_ms")
+"""The keys of a ``session.tool`` record that are passed through as they are (no content)."""
+
+PATH_KEYS = frozenset({"file_path", "notebook_path", "path", "cwd"})
+URL_KEYS = frozenset({"url"})
+COMMAND_KEYS = frozenset({"command"})
+
+FACTS: Mapping[str, tuple[str, ...]] = {
+    "Read": ("file_path", "offset", "limit", "pages"),
+    "Write": ("file_path",),
+    "Edit": ("file_path", "replace_all"),
+    "MultiEdit": ("file_path",),
+    "NotebookEdit": ("notebook_path", "cell_id", "cell_type", "edit_mode"),
+    "NotebookRead": ("notebook_path", "cell_id"),
+    "Glob": ("pattern", "path"),
+    "Grep": (
+        "pattern",
+        "path",
+        "glob",
+        "type",
+        "output_mode",
+        "-i",
+        "-n",
+        "-A",
+        "-B",
+        "-C",
+        "context",
+        "multiline",
+        "head_limit",
+        "offset",
+    ),
+    "LS": ("path",),
+    "Bash": ("command", "description", "timeout", "run_in_background"),
+    "BashOutput": ("bash_id",),
+    "KillBash": ("shell_id",),
+    "KillShell": ("shell_id",),
+    "WebFetch": ("url",),
+    "WebSearch": ("query", "allowed_domains", "blocked_domains"),
+    "Task": ("description", "subagent_type"),
+    "Agent": ("description", "subagent_type"),
+    "TodoWrite": (),
+    "AskUserQuestion": (),
+    "ExitPlanMode": (),
+    "Skill": ("skill",),
+}
+"""The input keys each tool keeps (module docstring); the counts of ``COUNTS`` come on top."""
+
+PLATFORM_FACTS: Mapping[str, tuple[str, ...]] = {
+    "request_operation": ("type", "idempotency_key"),
+    "get_operation": ("operation_id", "wait_seconds"),
+    "get_subagent_result": ("session_id", "wait_seconds"),
+    "get_context": (),
+    "get_notifications": (),
+    "get_task": ("task_id",),
+    "get_task_messages": ("task_id", "after", "limit"),
+    "get_whiteboard": ("level", "task_id", "workgroup_id"),
+    "get_usage": ("since", "until", "by", "limit", "before", "workgroup_id"),
+    "get_metrics": ("entity_kind", "entity_id", "metric", "since", "until", "step", "workgroup_id"),
+    "list_audit": ("since", "until", "action", "group_by", "task_id", "session_id", "limit", "before", "workgroup_id"),
+    "list_members": ("scope", "workgroup_id"),
+    "list_operations": ("limit",),
+    "list_tasks": ("state", "limit", "before", "workgroup_id"),
+    "list_workgroup_operations": ("since", "until", "type", "state", "group_by", "limit", "before", "workgroup_id"),
+    "list_workgroups": (),
+    "dfx_debug": ("table", "limit", "offset"),
+    "workvm_exec": ("command", "cwd", "target", "wait_seconds", "timeout_seconds", "sync"),
+    "workvm_output": ("job_id", "offset", "limit", "wait_seconds", "target"),
+    "workvm_kill": ("job_id", "signal", "target"),
+    "workvm_status": ("target",),
+    "workvm_sync": ("direction", "path", "target"),
+    "workvm_browse": ("url", "action", "path", "wait_ms"),
+    "browser_navigate": ("url", "history", "wait_until"),
+    "browser_snapshot": (),
+    "browser_click": ("target", "x", "y", "button", "double"),
+    "browser_hover": ("target",),
+    "browser_type": ("target", "clear", "submit"),
+    "browser_select": ("target",),
+    "browser_press": ("key",),
+    "browser_scroll": ("target", "dy"),
+    "browser_wait": ("url", "ms", "timeout_ms"),
+    "browser_evaluate": (),
+    "browser_upload": ("target",),
+    "browser_dialog": ("action",),
+    "browser_tabs": ("action", "index", "url"),
+    "browser_download": ("target", "url", "path"),
+    "browser_screenshot": ("path", "full_page"),
+}
+"""The input keys each platform tool (``mcp__platform__<tool>``) keeps; texts of a person or of a page (a typed text,
+the parameters of an operation, a script, a question) are none of them."""
+
+COUNTS: Mapping[str, Mapping[str, str]] = {
+    "Write": {"content_lines": "content"},
+    "Edit": {"old_lines": "old_string", "new_lines": "new_string"},
+    "MultiEdit": {"edits": "edits"},
+    "NotebookEdit": {"source_lines": "new_source"},
+    "Bash": {"command_lines": "command"},
+    "TodoWrite": {"todos": "todos"},
+    "AskUserQuestion": {"questions": "questions"},
+    f"{PLATFORM_PREFIX}workvm_exec": {"command_lines": "command"},
+}
+"""Per tool: a count key and the input key it counts (lines of a text, items of a list)."""
+
+EXIT_TOOLS = frozenset({"Bash", f"{PLATFORM_PREFIX}workvm_exec"})
+"""Tools whose error is the output of a command: only its exit code is kept, or the first line of a refusal of Claude
+Code itself (``TOOL_ERROR``), which comes before any command ran."""
+TOOL_ERROR = "<tool_use_error>"
+SUMMARY_KEYS = ("file_path", "notebook_path", "path", "pattern", "url", "query", "type", "description", "command")
+_EXIT_RE = re.compile(r"Exit code (-?[0-9]{1,10})")
+
+
+def facts_of(name: str) -> tuple[str, ...] | None:
+    """The input keys ``name`` keeps, None for a tool not on the list."""
+    if name.startswith(PLATFORM_PREFIX):
+        return PLATFORM_FACTS.get(name.removeprefix(PLATFORM_PREFIX))
+    return FACTS.get(name)
+
+
+def first_line(text: str, limit: int) -> str:
+    """The first line of ``text``, at most ``limit`` characters."""
+    return text.split("\n", 1)[0].split("\r", 1)[0][:limit]
+
+
+def lines(value: object) -> int:
+    """Lines of a text without its trailing white space (0 for an empty one), items of a list, else 0."""
+    if isinstance(value, str):
+        text = value.rstrip()
+        return text.count("\n") + 1 if text else 0
+    if isinstance(value, list):
+        return min(len(value), MAX_COUNT)
+    return 0
+
+
+def _count(value: object) -> bool:
+    return type(value) is int and 0 <= value <= MAX_COUNT
+
+
+def _text(key: str, value: str) -> str:
+    if key in PATH_KEYS:
+        return value[:PATH_CHARS]
+    if key in URL_KEYS:
+        return value[:URL_CHARS]
+    if key in COMMAND_KEYS:
+        return first_line(value, COMMAND_CHARS)
+    return first_line(value, TEXT_CHARS)
+
+
+def _value(key: str, value: object) -> object | None:
+    """The fact a kept key carries, None when its value is no fact (an object, a long list, a float)."""
+    if isinstance(value, bool):
+        return value
+    if type(value) is int:
+        return value if -MAX_COUNT <= value <= MAX_COUNT else None
+    if isinstance(value, str):
+        return _text(key, value)
+    if isinstance(value, list) and len(value) <= LIST_ITEMS and all(isinstance(item, str) for item in value):
+        return [first_line(item, TEXT_CHARS) for item in value]
+    return None
+
+
+def input_facts(name: str, tool_input: object) -> dict[str, Any]:
+    """The facts of a tool call's input (module docstring): the allow-listed keys and the counts."""
+    keys = facts_of(name)
+    if keys is None:
+        return {}
+    values = tool_input if isinstance(tool_input, dict) else {}
+    facts: dict[str, Any] = {}
+    for key in keys:
+        if key in values:
+            fact = _value(key, values[key])
+            if fact is not None:
+                facts[key] = fact
+    for count, source in COUNTS.get(name, {}).items():
+        if source in values:
+            facts[count] = lines(values[source])
+        elif _count(values.get(count)):
+            facts[count] = values[count]
+    return facts
+
+
+def input_summary(facts: Mapping[str, Any]) -> str:
+    """The first summary key of the facts with a text (module docstring), else empty."""
+    for key in SUMMARY_KEYS:
+        value = facts.get(key)
+        if isinstance(value, str) and value:
+            return value[:SUMMARY_CHARS]
+    return ""
+
+
+def error_text(name: str, result: str, is_error: bool) -> str:
+    """The ``result_summary`` of a call (module docstring): empty unless it failed."""
+    if not is_error:
+        return ""
+    if result == INTERRUPTED:
+        return INTERRUPTED
+    if name in EXIT_TOOLS:
+        if result.startswith(TOOL_ERROR):  # Claude Code's own refusal (no such tool, a hook's denial), no output
+            return first_line(result, ERROR_CHARS)
+        found = _EXIT_RE.match(result)
+        return found.group(0) if found else ""
+    return first_line(result, ERROR_CHARS) if facts_of(name) is not None else ""
+
+
+def canonical(value: object) -> str:
+    """Compact JSON with sorted keys (the form of ``input``)."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def tool_record(
+    tool_use_id: str, name: str, tool_input: object, result: str, *, is_error: bool, duration_ms: int
+) -> dict[str, Any]:
+    """The ``session.tool`` body of a call from its raw input and result text."""
+    facts = input_facts(name, tool_input)
+    return {
+        "tool_use_id": tool_use_id,
+        "name": name,
+        "input_summary": input_summary(facts),
+        "input": canonical(facts),
+        "result_summary": error_text(name, result, is_error),
+        "result_lines": lines(result),
+        "is_error": is_error,
+        "duration_ms": duration_ms,
+    }
+
+
+def _parsed(text: object) -> object:
+    if not isinstance(text, str):
+        return None
+    try:
+        return json.loads(text)
+    except (ValueError, RecursionError):  # cut at 64 KiB by an older guest, or nested deeper than the parser takes
+        return None
+
+
+def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:
+    """A ``session.tool`` body reduced (module docstring); a reduced body comes back unchanged. A key the body lacks
+    stays missing, so a body that breaks its contract still breaks it."""
+    raw_name = body.get("name")
+    name = raw_name if isinstance(raw_name, str) else ""
+    result = body.get("result_summary")
+    text = result if isinstance(result, str) else ""
+    out = {key: body[key] for key in TOOL_KEYS if key in body}
+    facts = input_facts(name, _parsed(body.get("input")))
+    if "input_summary" in body:
+        out["input_summary"] = input_summary(facts)
+    if "input" in body:
+        out["input"] = canonical(facts)
+    if "result_summary" in body:
+        out["result_summary"] = error_text(name, text, body.get("is_error") is True)
+    known = body.get("result_lines")
+    out["result_lines"] = known if _count(known) else lines(text)
+    return out
+
+
+def file_body(body: Mapping[str, Any]) -> dict[str, Any]:
+    """A ``session.file`` body with the keys of ``FILE_KEYS`` only (no ``patch``)."""
+    return {key: body[key] for key in FILE_KEYS if key in body}
+
+
+def record_body(kind: str, body: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The body of a record of ``kind`` as it may be journaled and sealed: reduced for ``KINDS``, else as it is."""
+    if kind == TOOL_KIND:
+        return tool_body(body)
+    if kind == FILE_KIND:
+        return file_body(body)
+    return body

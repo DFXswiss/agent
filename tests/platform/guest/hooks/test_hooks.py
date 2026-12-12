@@ -400,28 +400,35 @@ def test_post_tool_use_of_write_records_the_tool_and_the_file_hint(
     assert hook_client.post("PostToolUse", body).json() == {}
     assert bodies(context, "session.hook") == [{"event": "PostToolUse", "tool": "Write", "decision": "none"}]
     (tool,) = bodies(context, "session.tool")
+    # the path and the line count of the written text, never the text (contentfree)
     assert tool == {
         "tool_use_id": "toolu_01AbC-x",
         "name": "Write",
         "input_summary": f"{ws_session.workspace}/a.txt",
-        "input": json.dumps(body["tool_input"], sort_keys=True),
-        "result_summary": json.dumps(body["tool_response"], sort_keys=True),
+        "input": json.dumps(
+            {"content_lines": 1, "file_path": f"{ws_session.workspace}/a.txt"}, sort_keys=True, separators=(",", ":")
+        ),
+        "result_summary": "",
+        "result_lines": 1,
         "is_error": False,
         "duration_ms": 12,
     }
+    assert "hello" not in json.dumps(records(context))
     assert control_hooks.FILE_HINTS.take(ws_session.id) == [f"{ws_session.workspace}/a.txt"]
 
 
 def test_post_tool_use_of_edit_with_odd_fields(
     hook_client: HookClient, context: ControlContext, ws_session: Session, no_hints: None
 ) -> None:
-    long_result = "r" * (hooks.MAX_TOOL_TEXT + 10)
-    body = tool_body("PostToolUse", "Edit", {"file_path": "sub/b.txt"}, tool_response=long_result, tool_use_id="t1")
+    edit = {"file_path": "sub/b.txt", "old_string": "secret old\ncode", "new_string": "secret new"}
+    body = tool_body("PostToolUse", "Edit", edit, tool_response="r\n" * 70000, tool_use_id="t1")
     body["duration_ms"] = True
     hook_client.post("PostToolUse", body)
     (tool,) = bodies(context, "session.tool")
     assert tool["duration_ms"] == 0
-    assert tool["result_summary"] == "r" * hooks.MAX_TOOL_TEXT
+    assert (tool["result_summary"], tool["result_lines"]) == ("", 70000)
+    assert json.loads(tool["input"]) == {"file_path": "sub/b.txt", "old_lines": 2, "new_lines": 1}
+    assert "secret" not in json.dumps(records(context))
     assert control_hooks.FILE_HINTS.take(ws_session.id) == [f"{ws_session.workspace}/sub/b.txt"]
 
 

@@ -1,7 +1,8 @@
 """Bounds of the display events a guest writes (ADR-086 section 3, ADR-057; 05-runner.md sections 5.2, 6.4 and 7).
 
 Every kind a busy session can produce in masses is bundled or summarised at the source; the content itself stays
-complete (tools and outputs in the transcript, files in the workspace). The bounds are settings with generous
+complete (tools and outputs in the transcript, files in the workspace and git) and never enters a tool or file record
+(``contentfree``). The bounds are settings with generous
 defaults: each consumer takes its dataclass as a constructor argument (tests pass small values), the defaults below
 are what a guest runs with. The guest records no screen or terminal content (E-46): there is no terminal kind.
 
@@ -9,7 +10,8 @@ are what a guest runs with. The guest records no screen or terminal content (E-4
   session and written as one ``session.hook`` summary at most every ``summary_seconds`` (10 s), before any other
   hook or state record of the session; 0 turns the summaries off.
 * ``FileLimits`` (``scanner.py``, HOT-06, ADR-057): more than ``bulk_files`` changes in one scan pass become one
-  ``op: "summary"`` record; at most ``window_files`` records or ``window_bytes`` of patches per ``window_seconds``.
+  ``op: "summary"`` record; at most ``window_files`` records per ``window_seconds``. A record carries no patch and no
+  content (``contentfree``), so there is no byte bound of patches any more.
 
 ``KIND_BOUNDS`` names the bound of every journal kind (``journal.KINDS``); the event-bounds test fails for a kind
 without one.
@@ -37,7 +39,6 @@ class FileLimits:
     bulk_files: int = 100
     window_seconds: float = 600.0
     window_files: int = 1000
-    window_bytes: int = 8 * 1024 * 1024
     summary_paths: int = 20
 
 
@@ -47,10 +48,10 @@ FILES = FileLimits()
 KIND_BOUNDS: Mapping[str, str] = {
     "session.state": "one per state change of the session (bounded by its turns)",
     "session.output": "one per assistant message of the main transcript (bounded by the model); text <= 64 Ki chars",
-    "session.tool": "one per completed tool call of the main transcript (bounded by the model); fields <= 64 Ki chars",
+    "session.tool": "one per completed tool call of the main transcript (bounded by the model); facts only",
     "session.hook": "allow/none of PreToolUse/PostToolUse: one summary per HookLimits.summary_seconds; others single",
     "session.tools_ready": "one per agent run (its first tools/list, toolsready.py): bounded by starts and resumes",
-    "session.file": "FileLimits: bulk passes summarised, window of files and bytes per session",
+    "session.file": "FileLimits: bulk passes summarised, window of files per session; no patch (contentfree)",
     "session.pr_missing": "at most one per repository a task changes without a pull request (draftpr.py)",
     "usage": "one per model request (<= 32 in flight); the runner merges a session's deltas over 10 s",
     "operation.request": "one per request_operation call (MCP wait per call; hub limits per operation type)",

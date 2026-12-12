@@ -1,5 +1,5 @@
 // U-WEB-ui-chat-volume (HOT-05): a long chat stays small in the DOM – runs of file changes are one group whose list
-// and patches are rendered only when opened (paged, patch length bounded), the timeline renders a window at the end
+// is rendered only when opened (paged; no patches since 2026-12-12), the timeline renders a window at the end
 // with "Show earlier items" and "Jump to the latest item", and unknown kinds are skipped without breaking a run.
 // The browser proof with 5 000 file events is `e2e/devices/chat-volume.spec.ts`.
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
@@ -23,11 +23,13 @@ async function chat() {
 
 const put = (t: TaskWorld, entries: EventEntry[]) => act(() => putEvents(t.store, t.wg, entries));
 
-const fileEvent = (t: TaskWorld, index: number, patch: string | null = `+line ${index}`) =>
+// a file change as the guest reports it since the owner's decision of 2026-12-12: no patch, its size; `patch` makes one
+// of an event stored before that decision, which the viewer still draws (without the patch)
+const fileEvent = (t: TaskWorld, index: number, patch: string | null = null) =>
   verified(
     t,
     'session.file',
-    { path: `src/f${index}.txt`, op: 'write', ...(patch !== null && { patch }) },
+    { path: `src/f${index}.txt`, op: 'write', sha256: 'a'.repeat(64), size: index, ...(patch !== null && { patch }) },
     {
       session: MAIN,
       ts: `2026-11-21T12:00:${String(index % 60).padStart(2, '0')}.000Z`,
@@ -35,15 +37,15 @@ const fileEvent = (t: TaskWorld, index: number, patch: string | null = `+line ${
   );
 
 describe('file groups', () => {
-  it('shows a run of file changes as one row and renders files and patches only when opened', async () => {
+  it('shows a run of file changes as one row and renders the files only when opened, without any patch', async () => {
     const t = await chat();
     const long = 'x'.repeat(PATCH_CHARS + 5);
     put(t, [
-      ...Array.from({ length: FILES_PAGE + 2 }, (_, index) => fileEvent(t, index, index === 0 ? long : undefined)),
+      ...Array.from({ length: FILES_PAGE + 2 }, (_, index) => fileEvent(t, index, index === 0 ? long : null)),
       // a kind this client does not know (a newer guest) neither shows nor splits the run
       verified(t, 'session.files', { count: 9 }, { session: MAIN, ts: '2026-11-21T12:00:59.000Z' }),
     ]);
-    put(t, [fileEvent(t, 59, null)]);
+    put(t, [fileEvent(t, 59)]);
     const rows = screen.getAllByTestId('chat.item');
     expect(rows.map((row) => row.getAttribute('data-kind'))).toEqual(['file-group']);
     const group = screen.getByTestId('chat.files');
@@ -59,21 +61,17 @@ describe('file groups', () => {
     expect(toggle).toHaveTextContent('Hide files');
     expect(document.getElementById(toggle.getAttribute('aria-controls')!)).not.toBeNull();
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE);
-    expect(screen.queryByTestId('chat.file.patch')).toBeNull();
     fireEvent.click(screen.getByTestId('chat.files.more'));
     expect(screen.getAllByTestId('chat.file')).toHaveLength(FILES_PAGE + 3);
     expect(screen.queryByTestId('chat.files.more')).toBeNull();
-    // the last file has no patch: no toggle
-    expect(screen.getAllByTestId('chat.file.toggle')).toHaveLength(FILES_PAGE + 2);
-    const first = screen.getAllByTestId('chat.file.toggle')[0]!;
-    fireEvent.click(first);
-    expect(first).toHaveTextContent('Hide changes');
-    expect(screen.getByTestId('chat.file.patch').textContent).toHaveLength(PATCH_CHARS);
-    fireEvent.click(screen.getByTestId('chat.more'));
-    expect(screen.getByTestId('chat.file.patch').textContent).toHaveLength(PATCH_CHARS + 5);
-    expect(screen.queryByTestId('chat.more')).toBeNull();
-    fireEvent.click(first);
+    // every file shows its path and size; none has a patch or a button for one - also the stored older event with one
+    const sizes = screen.getAllByTestId('chat.file.size').map((size) => size.textContent);
+    expect(sizes).toHaveLength(FILES_PAGE + 3);
+    expect(sizes).toContain('1 byte');
+    expect(sizes).toContain('59 bytes');
+    expect(screen.queryByTestId('chat.file.toggle')).toBeNull();
     expect(screen.queryByTestId('chat.file.patch')).toBeNull();
+    expect(document.body.textContent).not.toContain(long);
     fireEvent.click(toggle);
     expect(screen.queryByTestId('chat.files.list')).toBeNull();
   });

@@ -40,6 +40,7 @@ OTHER_SESSION = "01a1ee56-6000-7003-8f1b-3406910000aa"
 CONTRACTS = Path(__file__).resolve().parents[4] / "contracts"
 AT = "2026-11-21T12:00:05.000Z"
 TERMINAL_TEXT = "frame-of-an-old-terminal-record"
+FILE_TEXT = "secret-line-of-a-file-the-session-read"
 """The output of a terminal record of an older guest: it must never leave the device (KONZEPT E-46)."""
 # the journal loop of a daemon sees the handlers of every area; `usage` belongs to the model area (RUN-12)
 HANDLERS = {**SESSION_HANDLERS, **MODEL_HANDLERS}
@@ -107,6 +108,7 @@ def emit_conversation(guest: Any, sid: str) -> None:
         "session.hook",
         {"event": "PreToolUse", "tool": "Bash", "decision": "deny", "rule": 2, "reason": "no", "path": "/x"},
     )
+    # an older guest image still journals the file it read and the patch it wrote: the runner reduces both
     guest.emit(
         sid,
         "session.tool",
@@ -114,13 +116,14 @@ def emit_conversation(guest: Any, sid: str) -> None:
             "tool_use_id": "t1",
             "name": "Read",
             "input_summary": "a.txt",
-            "input": "{}",
-            "result_summary": "ok",
+            "input": '{"file_path": "a.txt"}',
+            "result_summary": f"1\t{FILE_TEXT}\n2\tmore",
             "is_error": False,
             "duration_ms": 3,
         },
     )
-    guest.emit(sid, "session.file", {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1})
+    file = {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1, "patch": f"+{FILE_TEXT}\n"}
+    guest.emit(sid, "session.file", file)
     # an older guest image still journals its terminal recording (E-46): no handler, the cursor only
     terminal = {"offset_ms_start": 0, "frames": [[0, "o", TERMINAL_TEXT]], "cols": 160, "rows": 48}
     guest.emit(sid, "session.terminal", terminal)
@@ -237,6 +240,20 @@ def test_records_become_transitions_events_audit_and_usage_in_journal_order(rig:
             assert (header["scope"], header["scope_id"], header["wg"]) == ("wg", WG, WG)
             assert (header["task"], header["session"], header["epoch"]) == (TASK, sid, 1)
             assert header["ts"] == "2026-11-21T12:00:01.000Z"
+        # the tool call and the file change are sealed reduced and marked (owner decision of 2026-12-12)
+        assert [header["ref"] for header, _ in events] == ["", "", "", "content-free:1", "content-free:1"]
+        assert events[3][1] == {
+            "tool_use_id": "t1",
+            "name": "Read",
+            "input_summary": "a.txt",
+            "input": '{"file_path":"a.txt"}',
+            "result_summary": "",
+            "result_lines": 2,
+            "is_error": False,
+            "duration_ms": 3,
+        }
+        assert events[4][1] == {"path": "a.txt", "op": "write", "sha256": "b" * 64, "size": 1}
+        assert FILE_TEXT not in str(await found.outbox())
         assert events[1][1] == {"message_id": "m1", "role": "assistant", "text": "4", "turn": 1}
         assert events[2][1]["path"] == "/x"  # inside the ciphertext only
         assert any("guest_error vm_id=vm-00000001 code=gateway_route" in line for line in found.lines)

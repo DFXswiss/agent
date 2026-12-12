@@ -17,7 +17,7 @@ import { putQueue } from '../../src/core/store/slices/queue';
 import { putSession, putTasks } from '../../src/core/store/slices/tasks';
 import { FoldedLines } from '../../src/ui/claude-items/parts/common';
 import { CLIP_CHARS } from '../../src/ui/lists/Clipped';
-import { claudeItems } from '../../src/ui/registries/chat-items';
+import { chatItems, claudeItems } from '../../src/ui/registries/chat-items';
 import { TaskScreen } from '../../src/ui/screens/task/TaskScreen';
 import { ClaudeLine, DetailedContext } from '../../src/ui/task-tabs/terminal/look';
 import { TerminalTab } from '../../src/ui/task-tabs/terminal/TerminalTab';
@@ -708,46 +708,38 @@ describe("the waiting card and the model access notice in Claude Code's manner",
 });
 
 describe('file changes, tool calls and hooks', () => {
-  const patch = (rows: number) =>
-    `--- a/big.ts\n+++ b/big.ts\n@@ -1,${rows} +1,${rows} @@\n${Array.from({ length: rows }, (_, i) => `-old ${i}\n+new ${i}`).join('\n')}\n`;
-
-  it('draws a delete, a change without patch, a removal, folds a long diff and a long new file, and groups a run', async () => {
+  it('draws a delete, a change, a written file, a stored change with a patch without it, and groups a run', async () => {
     const t = await tab();
+    const file = (path: string, op: string, extra: Record<string, unknown> = {}) =>
+      event(t, 'session.file', { path, op, sha256: 'a'.repeat(64), size: 3, ...extra });
     put(
       t,
-      event(t, 'session.file', { path: 'gone.ts', op: 'delete' }),
+      event(t, 'session.file', { path: 'gone.ts', op: 'delete', sha256: null, size: null }),
       event(t, 'session.output', { text: '1' }),
-      event(t, 'session.file', { path: 'blob.bin', op: 'edit' }),
+      file('blob.bin', 'edit'),
       event(t, 'session.output', { text: '2' }),
-      event(t, 'session.file', { path: 'a.ts', op: 'edit', patch: '--- a/a.ts\n+++ b/a.ts\n@@ -3,1 +2,0 @@\n-x\n' }),
+      file('new.md', 'write'),
       event(t, 'session.output', { text: '3' }),
-      event(t, 'session.file', { path: 'big.ts', op: 'edit', patch: patch(30) }),
+      // an event stored before the owner's decision of 2026-12-12 still holds a patch: it is not read
+      file('old.ts', 'edit', { patch: '--- a/old.ts\n+++ b/old.ts\n@@ -1 +1 @@\n-stored secret\n+stored code\n' }),
       event(t, 'session.output', { text: '4' }),
-      event(t, 'session.file', {
-        path: 'new.md',
-        op: 'write',
-        patch: `--- /dev/null\n+++ b/new.md\n@@ -0,0 +1,12 @@\n${Array.from({ length: 12 }, (_, i) => `+l${i}`).join('\n')}\n`,
-      }),
-      event(t, 'session.output', { text: '5' }),
-      event(t, 'session.file', { path: 'mode.sh', op: 'edit', patch: '--- a/mode.sh\n+++ b/mode.sh\n' }),
-      event(t, 'session.output', { text: '6' }),
-      event(t, 'session.file', { path: 'x.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }),
-      event(t, 'session.file', { path: 'y.ts', op: 'edit', patch: '@@ -1 +1 @@\n-a\n+b\n' }),
+      file('x.ts', 'edit'),
+      file('y.ts', 'edit'),
       event(t, 'session.file', { op: 7 }),
     );
     const files = screen.getAllByTestId('chat.file');
     expect(files[0]).toHaveTextContent('Delete(gone.ts)');
     expect(files[0]).toHaveTextContent('Deleted gone.ts');
+    expect(files[1]).toHaveTextContent('Update(blob.bin)');
     expect(files[1]).toHaveTextContent('Updated blob.bin');
-    expect(within(files[2]!).getByTestId('claude.file.summary')).toHaveTextContent('Removed 1 line');
-    // 60 rows fold after 50 into Claude Code's "… +10 lines (ctrl+o to expand)", which opens them
-    expect(within(files[3]!).getAllByTestId('claude.diff.row')).toHaveLength(50);
-    expect(within(files[3]!).getByTestId('claude.file.more')).toHaveTextContent('… +10 lines (ctrl+o to expand)');
-    fireEvent.click(within(files[3]!).getByTestId('claude.file.more'));
-    expect(within(files[3]!).getAllByTestId('claude.diff.row')).toHaveLength(60);
-    expect(files[4]).toHaveTextContent('Write(new.md)');
-    expect(within(files[4]!).getAllByTestId('claude.diff.row')).toHaveLength(10);
-    expect(files[5]).toHaveTextContent('Updated mode.sh');
+    expect(files[2]).toHaveTextContent('Write(new.md)');
+    expect(within(files[2]!).getByTestId('claude.file.summary')).toHaveTextContent('Wrote new.md');
+    expect(files[3]).toHaveTextContent('Updated old.ts');
+    // no diff rows, no fold of them, and nothing of a stored patch
+    expect(screen.queryByTestId('claude.diff.row')).toBeNull();
+    expect(screen.queryByTestId('chat.file.patch')).toBeNull();
+    expect(screen.queryByTestId('claude.file.more')).toBeNull();
+    expect(document.body.textContent).not.toContain('stored secret');
     // a run of file changes is one call over all its files, the files open below it
     const group = screen.getByTestId('chat.files');
     expect(group).toHaveTextContent('Update(3 files)');
@@ -1121,7 +1113,7 @@ describe('every branch of the renderers, rendered on their own', () => {
     expect(screen.queryByTestId('probe.expand')).toBeNull();
   });
 
-  it('draws a diff with a gap between its hunks, an earlier start that did start and the end of an unknown operation', async () => {
+  it('draws a stored change without its patch, an earlier start that did start and the end of an unknown operation', async () => {
     const File = renderer('session.file');
     const Countdown = renderer('countdown');
     const Result = renderer('operation.result');
@@ -1167,12 +1159,31 @@ describe('every branch of the renderers, rendered on their own', () => {
         ]);
       },
     );
-    const rows = screen.getAllByTestId('claude.diff.row');
-    expect(rows.map((row) => row.dataset.kind)).toEqual(['remove', 'add', 'gap', 'context']);
-    expect(rows[2]).toHaveTextContent('...');
+    expect(screen.getByTestId('chat.file')).toHaveTextContent('Updated g.ts');
+    expect(screen.queryByTestId('claude.diff.row')).toBeNull();
     expect(screen.getAllByTestId('claude.header')[0]).not.toHaveTextContent('could not start');
     await waitFor(() => expect(screen.getByTestId('chat.operation-result')).toHaveTextContent('finished: Denied'));
     expect(screen.getByTestId('chat.workvm.resources').style.color).toBe(rgb(CLAUDE.inactive));
+  });
+
+  it('shows the size of a file change of the chat only for a valid size, and never a patch', async () => {
+    const ChatFile = chatItems().get('session.file')!.Component;
+    const file = (body: unknown) => <ChatFile item={timeline('session.file', body)} />;
+    await show(
+      <>
+        {file({ path: 'one.ts', op: 'write', size: 1 })}
+        {file({ path: 'many.ts', op: 'edit', size: 1234, patch: '-stored\n+patch' })}
+        {file({ path: 'half.ts', op: 'edit', size: 1.5 })}
+        {file({ path: 'minus.ts', op: 'edit', size: -1 })}
+        {file({ path: 'text.ts', op: 'edit', size: '3' })}
+        {file({ path: 'gone.ts', op: 'delete', size: 3 })}
+        {file('not an object')}
+      </>,
+    );
+    expect(screen.getAllByTestId('chat.file')).toHaveLength(7);
+    expect(screen.getAllByTestId('chat.file.size').map((size) => size.textContent)).toEqual(['1 byte', '1,234 bytes']);
+    expect(screen.queryByTestId('chat.file.patch')).toBeNull();
+    expect(document.body.textContent).not.toContain('stored');
   });
 
   it('says "Delayed" for a browser past its target, names a failed start without reason and a hook without decision', async () => {

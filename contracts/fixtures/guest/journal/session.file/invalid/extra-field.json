@@ -3,6 +3,5 @@
   "op": "edit",
   "sha256": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
   "size": 120,
-  "patch": "@@ -1 +1 @@",
   "zz_unexpected": "x"
 }

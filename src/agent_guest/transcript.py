@@ -13,9 +13,10 @@ Claude Code writes its transcript to ``<session base>/home/.claude/projects/<cwd
   line; text longer than ``MAX_TEXT`` UTF-8 bytes is cut (``truncated``). ``thinking`` blocks and side chains are
   not shown.
 * a ``tool_use`` block and the ``tool_result`` with its ID -> ``session.tool {tool_use_id, name, input_summary,
-  input, result_summary, is_error, duration_ms}``: input as JSON text and the result text, each cut at ``MAX_TEXT``
-  bytes, the summary the first path or pattern argument (else the compact input) cut at ``MAX_SUMMARY``
-  characters, the duration between the two entries' timestamps. Successful ``Write``/``Edit`` calls are journaled by
+  input, result_summary, result_lines, is_error, duration_ms}``, built by ``contentfree.tool_record``: the facts of
+  the input by the allow-list of its tool and the result's line count, never the content of a file, a command's
+  output or an unknown tool's input (owner decision of 2026-12-12, ADR-025 addendum); the duration between the two
+  entries' timestamps. Successful ``Write``/``Edit`` calls are journaled by
   the PostToolUse hook (GST-03); the parser marks them ``hook_owned`` and the follower writes them only if the hook
   record did not arrive within ``HOOK_GRACE_SECONDS``. A ``tool_use`` without result when the session ends is
   written with ``is_error`` and the result ``interrupted``.
@@ -61,6 +62,7 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
+from agent_guest import contentfree
 from agent_guest.clock import iso_ms
 from agent_guest.journal import Journal
 from agent_guest.scanner import open_dir, open_file
@@ -81,15 +83,13 @@ ACTIVE_SECONDS = 10.0
 QUIET_SECONDS = 1.0
 HOOK_GRACE_SECONDS = 5.0
 MAX_TEXT = 64 * 1024
-MAX_SUMMARY = 256
 MAX_LINE = 32 * 1024 * 1024
 MAX_READ = 8 * 1024 * 1024
 READ_CHUNK = 1024 * 1024
 MAX_COUNT = 9007199254740991
 BASELINE_FILE = "transcript-baseline.json"
 HOOK_TOOLS = frozenset({"Write", "Edit"})
-SUMMARY_KEYS = ("file_path", "path", "pattern", "glob", "type")
-INTERRUPTED = "interrupted"
+INTERRUPTED = contentfree.INTERRUPTED
 # States of the session.state contract in which a session can be while its transcript is written.
 REPEATABLE_STATES = frozenset({"prompt_delivering", "working", "idle", "resuming"})
 _ID_RE = re.compile(r"[A-Za-z0-9_-]{1,128}")
@@ -137,16 +137,6 @@ def _result_text(content: object) -> str:
                 parts.append(f"[{block['type']}]")
         return "\n".join(parts)
     return "" if content is None else json.dumps(content, sort_keys=True, ensure_ascii=False)
-
-
-def summary(tool_input: object) -> str:
-    """Short description of a tool call: its first path/pattern/type argument, else the compact input."""
-    if isinstance(tool_input, dict):
-        for key in SUMMARY_KEYS:
-            value = tool_input.get(key)
-            if isinstance(value, str) and value:
-                return value[:MAX_SUMMARY]
-    return json.dumps(tool_input, sort_keys=True, ensure_ascii=False, separators=(",", ":"))[:MAX_SUMMARY]
 
 
 @dataclass(frozen=True)
@@ -274,15 +264,9 @@ class TranscriptParser:
     def _tool(self, tool_id: str, use: _ToolUse, result: str, is_error: bool, duration: int) -> Record | None:
         if not _NAME_RE.fullmatch(use.name):
             return None
-        body = {
-            "tool_use_id": tool_id,
-            "name": use.name,
-            "input_summary": cut(summary(use.input), MAX_SUMMARY * 4)[0][:MAX_SUMMARY],
-            "input": cut(json.dumps(use.input, sort_keys=True, ensure_ascii=False))[0],
-            "result_summary": cut(result)[0],
-            "is_error": is_error,
-            "duration_ms": duration,
-        }
+        body = contentfree.tool_record(
+            tool_id, use.name, use.input, cut(result)[0], is_error=is_error, duration_ms=duration
+        )
         return Record("session.tool", body, tool_id)
 
     def flush(self) -> list[Record]:
