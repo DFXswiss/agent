@@ -495,7 +495,10 @@ resolves every name through the sealed profiles of the organization and splits t
 workgroup (03-api.md §4.6), with `tz` – the time zone of the machine the tool runs on
 (`agent_platform.querydays.machine_zone`: `TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC)
 or `--tz`, each `UTC` or the name of a zone of a region of the zone database as the hub takes it (03-api.md
-§4.6; another name of the machine's zone counts as UTC, another `--tz` is `tz_invalid`) –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
+§4.6; another name of the machine's zone counts as UTC, another `--tz` is `tz_invalid`; a name the machine lists
+and the hub does not - an old name such as `Asia/Calcutta`, which the zone list of the hub's image does not hold -
+ends the search as `hub_refused` with the reason `tz_invalid`, whose next step is `--tz <zone>` with the current
+name of the zone) –, and the client part is evaluated over the rows the hub answered, with the bounded scan of the lists and
 the same zone. The answer names the zone (`tz`), what went to the hub (`plan.hub`) and whether a part was evaluated
 here; `count` is the hub's count (`source: hub`, with `--group-by` its `groups`) for a query without a client part
 and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `complete`). A text that is no query,
@@ -509,11 +512,21 @@ custom field is `cf["<name>"]` or, for a name of letters, digits, `_`, `.` and `
 stops after its time (`413 quota_exceeded`, scope `query`) ends as `hub_refused` with `query_too_expensive`. The
 tool takes now once per search for the part it evaluates; each request is answered at the hub's instant. A
 task row of the hub whose value is of another kind than its field ends the search as `hub_refused` with
-`response_invalid`; a code the tool does not know is ordered last. Saved filters are
+`response_invalid`; a code the tool does not know (a hub newer than the tool) is a text and no such problem: in
+the part the tool evaluates it passes no comparison of its field - also `!=` and `NOT IN`, which the newer hub
+passes for the same task in a hub part -, counts as a value for `IS EMPTY` and is ordered last. A sealed value is
+read by the type of its field (`agent_platform.queryplan.usable`; ADR-906 §6): a text is a text of at least one
+character, a set (labels, a multiple choice) a list of which the texts count, an integer a number without a
+fraction within ±(2^53 − 1), a date a calendar day, a boolean true or false. One that is not of the type of its
+field is no value, like a missing one: every comparison with it is false, also `!=`, `NOT IN` and `!~`,
+`IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts the task last. A task whose labels and custom field
+values cannot be opened passes no clause over a label or a custom field, not even `IS EMPTY`. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
 organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
 name names the user's own filter before a shared one of another member, and a name of several shared ones only
-is `filter_ambiguous` with their IDs (`filters`). `--group-by` takes a hub field under its name or an alias. The
+is `filter_ambiguous` with their IDs (`filters`); the name of a filter is compared like the names inside a query -
+trimmed, lower case, in the normal form NFC (`agent_platform.queryplan.folded`) -, where it is looked up and where
+a name of the user's own filters must be free (`filter_name_taken`). `--group-by` takes a hub field under its name or an alias. The
 session tool that lists tasks takes no query: nothing is parsed on a device.
 
 A command of work management (ADR-906) asks the hub for its switch once per run, before its first request to a route

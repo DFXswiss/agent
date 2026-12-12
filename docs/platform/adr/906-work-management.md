@@ -486,8 +486,9 @@ their routes, commands and options, tests.
   cursor (its shape is checked before anything of it is used, and its text is at most 256 characters), the zone name,
   a stored filter a client reads back (one that does not fit the contract is no filter; one whose text is no query
   ends a search with the parser's refusal), and the rows a client evaluates (a hub value of another kind than its
-  field ends a search with `response_invalid`; a sealed value of another type passes no clause). Each has a test with
-  a fixed seed that feeds it input of any shape.
+  field ends a search with `response_invalid`; a sealed value that is not of the type of its field is no value,
+  "A sealed value is read by the type of its field" below). Each has a test with a fixed seed that feeds it input
+  of any shape.
 - **A value is checked completely where it enters**: its form, that it names something that exists, and that
   everything later computed from it exists. After that check no step can fail on the value - the statement of the
   hub, the comparison of a client, the writing of a cursor or of a sealed filter. The hub's check of a tree and the
@@ -536,6 +537,36 @@ their routes, commands and options, tests.
 - **Two-valued.** A clause over a field without a value is false, also `!=` and `NOT IN`; `NOT` is the plain negation;
   `IS EMPTY` asks for the missing value. The hub over its tables and a client over the rows therefore agree without a
   third truth value, and the shared vectors hold the cases.
+- **A sealed value is read by the type of its field.** A sealed value is what a member wrote, and the hub cannot
+  check a sealed body. So a client reads every sealed value through one step before any operator or any order sees
+  it (`agent_platform.queryplan.usable`), which answers the value or no value by the type of the field:
+  - a text - the title, the description, the repository, the GitHub organization, a custom field of the type
+    text, and the option of a single choice - is a text of at least one character;
+  - a set - the labels, a multiple choice - is a list, of which the texts of at least one character count and
+    every other element is left out; a list of which nothing is left is no value;
+  - an integer is a number without a fraction of at most 2^53 - 1 in either direction (`5.0` is `5`, as in a
+    browser), never a boolean;
+  - a date is a calendar day `YYYY-MM-DD` of the years 0001 to 9999 - a stored day is not bound to the years a
+    query names;
+  - a boolean is true or false.
+
+  **A sealed value that is not of the type of its field is no value, exactly like a missing one:** every
+  comparison with it is false - also `!=`, `NOT IN` and `!~` -, `IS EMPTY` is true, `IS NOT EMPTY` is false, and an
+  order puts the task after those with a value. Whether a label or an option of an ID exists is not asked: an ID
+  that names none (an option removed from its field) is a value and equals no name of a query. Of a set, `=` and
+  `IN` hold when one of the named values is held, `!=` and `NOT IN` when none of them is. The field `text` holds
+  the title and the description: `~`, `=` and `IN` hold when one of the two matches, `!~`, `!=` and `NOT IN` when
+  neither does, and it has no value when neither is a text. A task whose labels and custom field values cannot be
+  opened (ADR-455: shown as locked, never as empty) passes no clause over a label or a custom field - not even
+  `IS EMPTY`, because what it holds is unknown - and an order by a custom field puts it last. `evaluate.json`
+  holds every pair of a field and an operator with a value that matches, one that does not, a missing one and
+  values of other types (`clauses`), and a test fails when a pair of the field lists has none.
+- **A code a client does not know** - a hub newer than the client added it to a closed list - is a text of the
+  row and no problem of it. In the part a client evaluates it passes no comparison of its field - also `!=` and
+  `NOT IN`, which the newer hub passes for the same task where the clause stands in a hub part -, it is a value
+  for `IS EMPTY` and `IS NOT EMPTY`, and an order by the field puts the task last. A known limit of two
+  versions: the same clause can select such a task in a hub part and not in a client part, until the client
+  knows the code.
 - **A time against a day** is compared with that day of the reader: `=` on it, `<` before its first instant, `<=` up to
   its last, `>` after its last, `>=` from its first. A duration as a value (`created >= -7d`) is now moved by it: days
   and weeks move the wall clock of the zone, hours and minutes the instant.
@@ -556,7 +587,13 @@ their routes, commands and options, tests.
   schemas of the three routes state the form as their pattern, and a test keeps the pattern, the hub's rule and
   the tool's rule equal. The agent
   tool sends the zone of its machine (`TZ`, else where `/etc/localtime` points, else `/etc/timezone`, else UTC) or the
-  one its option names, and every answer names the zone that was used.
+  one its option names, and every answer names the zone that was used. **Known limit:** the old names of
+  the zone database (`Asia/Calcutta`, `Europe/Kiev`, `Asia/Saigon`, `America/Buenos_Aires`) are not in the zone
+  list of the hub's image (`python:3.12-slim`, whose zone database comes without them), so a client whose
+  machine lists such a name and reports its zone under it is refused at `/tz` with every query (a machine that
+  does not list the name itself sends UTC). No table of old names is
+  kept: the agent tool ends such a search with `tz_invalid` and says to name the zone under its current name
+  (`--tz Asia/Kolkata`), and the web client of WM-11 handles the zone a browser reports the same way.
 - **Split.** The top-level `AND` parts whose clauses are all over hub fields are the hub part; the others the client
   part. A client part that holds a list function, or a predicate over a hub field the rows do not carry, is refused by
   the client's splitter with the code `not_evaluable`. The text above says "refused by both parsers": a parser
@@ -566,14 +603,18 @@ their routes, commands and options, tests.
   `number`, `priority`, `created`, `updated`, `closed` on the base -, at most three fields; a task without a value
   comes after those with one in either direction, and the task ID, descending, ends every order. Otherwise the client
   orders the rows it scanned (also by `title` and by a custom field of type integer, date or text). The hub orders by
-  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read.
+  no person, topic or workgroup: their names are sealed, and an order by ID is none a person can read. An
+  `ORDER BY` a field that neither side orders by - `task`, `workgroup`, `topic`, `status`, `assignee`, `reporter`,
+  `state`, `overview`, `situation`, `description`, `text`, `label`, `repository`, `github_org`, a custom field of
+  type single, multi or bool - is refused by the resolver with `order`, as is a field named twice in an order.
 - **Grouped counts.** The counters take `group`, a field registered for grouping - `workgroup`, `topic`, `status`,
   `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
   from the same statement as the counters: at most 200 values, and whether those are all.
 - **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
   fields, 4 arguments; a query text 4000 characters, as written and in its normal form, with 8 nested brackets
   and 2 functions inside one another; a day and an instant in the years 1900 to 2999; a duration five digits;
-  one statement of a request with a query 10 seconds.
+  one statement of a request with a query 10 seconds - each statement on its own, so a request of several
+  statements can take a multiple of it, and the time a statement waits for a lock counts.
 - **No input drives a part deeper than its bounds.** Every descent that input drives is counted before it is
   taken: the brackets and the functions of a text in the parser, the nodes of a tree in the hub's check (the
   JSON reader's own limit of nesting is taken as no JSON). The tokenizer does not descend; the resolver, the
@@ -599,8 +640,11 @@ their routes, commands and options, tests.
   the slowest measured tree, for a workgroup ten times as large). A statement that is stopped is
   `413 quota_exceeded` with `detail.quota {scope: "query", limit, used}` in milliseconds - the code the hub has
   for a bound that was reached, with a new scope beside `object`, `org` and `task`; never a failure, and the
-  refusal rolls the transaction back, so the connection goes back to the pool without the setting. The agent
-  tool ends a search with `hub_refused`, `query_too_expensive`. Nothing is configured: the value is a constant
+  refusal rolls the transaction back, so the connection goes back to the pool without the setting. The bound is
+  the database's bound of one statement: a request runs several (for the list: the rows, their attention, what
+  the reader holds of them), each with its own 10 seconds, and it also ends a statement that waits for a lock - while
+  a migration holds one, a query that costs nothing is refused the same way; no lock timeout is set beside it.
+  The agent tool ends a search with `hub_refused`, `query_too_expensive`. Nothing is configured: the value is a constant
   of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
 - **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
@@ -618,7 +662,9 @@ their routes, commands and options, tests.
   by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
   the filter is run. A filter is named by its ID or its name; a member's own filter of a name wins over a shared
   one of another member (nobody keeps another from a name), and a name that only several shared filters of
-  others have names none: the refusal names their IDs. The ciphertext limit of the kind is the one limit of
+  others have names none: the refusal names their IDs. A name of a filter is compared like the names inside a
+  query - trimmed, lower case, in the normal form NFC - where a filter is looked up and where a name of the
+  user's own filters must be free. The ciphertext limit of the kind is the one limit of
   every event kind (rule E8, 262,144 bytes; the hub has no limit per kind): the largest body the contract
   allows is computed by a test and stays far below it.
 - **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
@@ -630,7 +676,12 @@ their routes, commands and options, tests.
   request: the API has no parameter for the instant, and none is added.
 - **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
   `values.json`, `extension.json`, `letters.json` and `texts.json` (a stored text, a query over it and whether it matches: both sides in the normal form). The rows of `evaluate.json` are created in the hub's tests, and every case
-  over hub fields must select the same rows from the hub's tables as a client selects from the rows.
+  over hub fields must select the same rows from the hub's tables as a client selects from the rows. Its `clauses`
+  hold one clause per pair of a field and an operator of the field lists against single values - one that
+  matches, one that does not, a missing one, values of other types, a locked task, a code of a newer hub - which
+  only a client evaluates; `parse.json` and `split.json` hold every refusal of the parser and of the resolver and
+  splitter with its position or name. Tests derive the pairs and the refusals from the tables and fail when the
+  files lack one, so that a second implementation can be built from the files alone.
   `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
   package registers - a field of every kind of value and a function with an argument of every kind - with the
   texts, the trees a client sends for them, and whether the hub and the contract's schema take each tree: the

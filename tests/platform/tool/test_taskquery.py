@@ -31,9 +31,15 @@ def _refusal(text: str) -> tuple[str, int]:
 
 
 def test_the_vectors_cover_trees_and_every_refusal() -> None:
-    codes = {case["error"]["code"] for case in CASES if "error" in case}
-    # every code a short text can reach; the bounds of length and number are the cases below
-    assert codes == set(taskquery.CODES) - {"too_long"}
+    """Every refusal of the parser's table has a vector with its position - also the bound of the length, for a
+    text over it as written and for one over it only in its normal form: a second parser is built from the file."""
+    refused = [case for case in CASES if "error" in case]
+    assert {case["error"]["code"] for case in refused} == set(taskquery.CODES)
+    assert all(
+        type(case["error"]["position"]) is int and set(case["error"]) == {"code", "position"} for case in refused
+    )
+    longer = [len(case["text"]) > taskquery.MAX_TEXT for case in refused if case["error"]["code"] == "too_long"]
+    assert sorted(longer) == [False, True]
     assert sum("tree" in case for case in CASES) > 50
 
 
@@ -59,7 +65,8 @@ def test_a_text_that_ends_after_in_is_refused_at_its_end() -> None:
 
 def test_every_cut_of_a_vector_is_a_tree_or_a_refusal() -> None:
     """Every text of the vectors cut off after each of its characters parses or is refused by the parser itself, and
-    the refusal names a position inside the text or its end."""
+    the refusal names a position inside the text or its end - of the text in its normal form, in which positions
+    count and which is the longer one for a few characters (the `too_long` case of U+0958)."""
     cuts = 0
     for case in CASES:
         text = case["text"]
@@ -69,7 +76,7 @@ def test_every_cut_of_a_vector_is_a_tree_or_a_refusal() -> None:
                 assert set(tree) == {"where", "order"}
             else:
                 assert refusal[0] in taskquery.CODES
-                assert 0 <= refusal[1] <= end
+                assert 0 <= refusal[1] <= max(end, len(taskquery.normal(text[:end])))
             cuts += 1
     assert cuts > 3000
 

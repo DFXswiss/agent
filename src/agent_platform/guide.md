@@ -505,7 +505,8 @@ followed by `ORDER BY <field> ASC|DESC`:
 ```sh
 agent-platform task search --org <org_id> --query "assignee = currentUser() AND status != completed ORDER BY priority DESC"
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
-# Europe/Zurich (default: this machine's zone, the answer names it as tz); an instant is written
+# Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
+# current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
 # "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
@@ -518,6 +519,9 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 #   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
 #   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
+# a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
+#   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
+#   A task whose labels and custom field values cannot be opened passes no clause over them, not even IS EMPTY
 # plan: what went to the hub (hub: IDs, codes, numbers and days, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
 #   those scanned (source scan, with scanned and complete - never a figure of the hub)
@@ -526,7 +530,8 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 agent-platform task filter save --org <org_id> --name "My open tasks" --query "assignee = currentUser() AND status != completed"
 # --shared lists it for every member; --filter <own filter> saves a new version of that filter under the --name
 # given (--name is always needed; without --query its query is kept, and a shared filter stays shared)
-agent-platform task search --org <org_id> --filter "My open tasks"
+agent-platform task search --org <org_id> --filter "My open tasks"   # a filter's ID, or its name in any case
+#   and in either Unicode writing (trimmed, lower case, normal form NFC - like the names inside a query)
 agent-platform task filter list --org <org_id>
 agent-platform task filter rename --org <org_id> --filter "My open tasks" --name "Mine"
 agent-platform task filter share --org <org_id> --filter Mine    # --private makes it private again

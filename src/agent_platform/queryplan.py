@@ -16,7 +16,8 @@
 3. **Evaluate** (`matches`, `sort_rows`): the client part over the rows of the bounded scan, with the hub's rules -
    a comparison with a missing value is false, also `!=` and `NOT IN`; `NOT` is the plain negation - and, for a time
    compared with a day or a function of the reader's day, the same time zone the client sends to the hub
-   (`agent_platform.querydays`; invariant 15 of ADR-906 section 12).
+   (`agent_platform.querydays`; invariant 15 of ADR-906 section 12). A sealed value is read by the type of its
+   field through one step (`usable`): one that is not of that type is no value, like a missing one.
 
 The field lists are `HUB_FIELDS` - the twin of the hub's registry (`agent_hub.tasks.query`), kept equal through
 `contracts/query/fields.json` - and `CLIENT_FIELDS`, the sealed values only a client opens: `title`, `description`,
@@ -24,8 +25,9 @@ The field lists are `HUB_FIELDS` - the twin of the hub's registry (`agent_hub.ta
 a field to tasks adds it here, to the contract file and to the hub's registry in the same change.
 
 A row the evaluator reads is `{"row": <task_row of the hub>, "sealed": {title, description, labels, repository,
-github_org, values, locked}}`; the shared vectors `contracts/vectors/query/split.json` and `evaluate.json` are in the
-forms of this module; the web client's twin reads them as well (work package WM-11).
+github_org, values, locked}}` (`locked`: the labels and the values could not be opened); the shared vectors
+`contracts/vectors/query/split.json` and `evaluate.json` are in the forms of this module; the web client's twin
+reads them as well (work package WM-11).
 """
 
 from __future__ import annotations
@@ -34,7 +36,7 @@ import re
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import UTC, datetime, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
 
 from agent_platform import querydays
@@ -643,10 +645,64 @@ def _row_time(text: str) -> datetime | None:
         return None
 
 
-def _texts(held: Any) -> list[str]:
-    """The texts of a sealed value that is a set of IDs (labels, options): a list's texts, or the one text. A sealed
-    value is what a member wrote; anything in it that is no text is no ID and is left out."""
-    return [item for item in (held if isinstance(held, list) else [held]) if isinstance(item, str)]
+DAY_FORM = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+"""The form a date field stores a day in (`agent_platform.customfields.DATE_RE`)."""
+
+
+def _a_text(held: Any) -> str | None:
+    return held if isinstance(held, str) and held else None
+
+
+def _texts_of(held: Any) -> list[str] | None:
+    if not isinstance(held, list):
+        return None
+    return [item for item in held if isinstance(item, str) and item] or None
+
+
+def _an_integer(held: Any) -> int | None:
+    if type(held) is float and held.is_integer():
+        held = int(held)  # `5.0` and `5` are one number of JSON, and one number in a browser
+    return held if type(held) is int and abs(held) <= NUMBER_MAX else None
+
+
+def _a_day(held: Any) -> str | None:
+    if not isinstance(held, str) or DAY_FORM.fullmatch(held) is None:
+        return None
+    try:
+        date.fromisoformat(held)
+    except ValueError:
+        return None
+    return held
+
+
+def _a_flag(held: Any) -> bool | None:
+    return held if type(held) is bool else None
+
+
+TYPED: Mapping[str, Callable[[Any], Any]] = {
+    TEXT: _a_text,
+    LABELS: _texts_of,
+    "integer": _an_integer,
+    "date": _a_day,
+    "single": _a_text,
+    "multi": _texts_of,
+    "bool": _a_flag,
+}
+"""What a sealed value is by the type of its field - the kind of a sealed field of `CLIENT_FIELDS`, or the type of a
+custom field; the custom type `text` is the kind `TEXT`. A text (a title, a description, a repository, a text field,
+the option of a single choice): a text of at least one character. A set (labels, a multiple choice): a list, of which
+the texts of at least one character count and everything else is left out. An integer: a number without a fraction
+of at most 2^53 - 1 in either direction, never a boolean. A date: a calendar day `YYYY-MM-DD` of the years 0001 to
+9999. A boolean: true or false."""
+
+
+def usable(kind: str, held: Any) -> Any:
+    """The one step every sealed value passes before a clause or an order reads it: the value as the type of its
+    field reads it (`TYPED`), None for no value. A sealed value is what a member wrote and nobody checked; one that
+    is not of the type of its field - a number where a text stands, a text where a list stands, a list without one
+    text, a text that names no day - is no value, exactly like a missing one: every comparison with it is false,
+    also `!=`, `NOT IN` and `!~`, `IS EMPTY` is true and `IS NOT EMPTY` false, and an order puts it last."""
+    return TYPED[kind](held)
 
 
 def _values(leaf: Mapping[str, Any]) -> list[Any]:
@@ -698,49 +754,57 @@ def _day_of(value: Any, reader: Reader) -> str:
     return value if _is_day(value) else _instant(value, reader).astimezone(reader.zone).date().isoformat()
 
 
-def _custom_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
-    kind, op = leaf["field"]["type"], str(leaf["op"])
-    if sealed.get("locked"):
-        return False  # values that cannot be opened pass no clause, not even the question for an empty value
-    held = sealed.get("values", {}).get(leaf["field"]["cf"])
-    missing = held is None or held == []
-    if op in (EMPTY, NOT_EMPTY):
-        return missing == (op == EMPTY)
-    return bool(not missing and _custom_held_matches(kind, held, leaf, reader))
+def _kind(written: Any) -> str:
+    """The type a sealed field reads its value by (`TYPED`): of a custom field or of a field of `CLIENT_FIELDS`."""
+    return str(written["type"]) if isinstance(written, dict) else FIELDS[written].kind
 
 
-def _custom_held_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reader) -> bool:
-    """A clause of a custom field against the value the task holds."""
+def _locked(written: Any, sealed: Mapping[str, Any]) -> bool:
+    """Whether the task's labels and custom field values could not be opened (ADR-455: they are shown as locked,
+    never as empty): what a locked task holds of a label or a custom field is unknown, so no clause over one passes,
+    not even the question for an empty value, and an order puts the task last."""
+    return bool(sealed.get("locked")) and (isinstance(written, dict) or FIELDS[written].kind == LABELS)
+
+
+def _sealed_value(written: Any, sealed: Mapping[str, Any]) -> Any:
+    """The value a task holds of a sealed field, read through `usable`: None for no value. The field `text` holds
+    the title and the description: those of the two that are a text, None when neither is."""
+    if isinstance(written, dict):
+        values = sealed.get("values")
+        return usable(_kind(written), values.get(written["cf"]) if isinstance(values, dict) else None)
+    entry = FIELDS[written]
+    if entry.row == "text":
+        both = [usable(TEXT, sealed.get(key)) for key in ("title", "description")]
+        return [text for text in both if text is not None] or None
+    return usable(entry.kind, sealed.get(str(entry.row)))
+
+
+def _sealed_matches(kind: str, held: Any, leaf: Mapping[str, Any], reader: Reader) -> bool:
+    """A comparison of a sealed field against the value the task holds, which is of the field's type (`usable`)."""
     op, wanted = str(leaf["op"]), _values(leaf)
-    if kind in ("single", "multi"):
-        return _set_matches(_texts(held), op, wanted)
-    if kind == "text":
-        return isinstance(held, str) and _text_matches([held], op, wanted)
+    if kind in (LABELS, "multi"):
+        return _set_matches(held, op, wanted)
+    if kind == "single":
+        return _set_matches([held], op, wanted)
+    if kind == TEXT:
+        return _text_matches(held if isinstance(held, list) else [held], op, wanted)
     if kind == "date":
         wanted = [_day_of(value, reader) for value in wanted]
-    if type(held) is not type(wanted[0]):
-        return False
     if op in (IN, NOT_IN):
         return (held in wanted) == (op == IN)
     return bool(_COMPARE[op](held, wanted[0]))
 
 
-def _sealed_texts(entry: Field, sealed: Mapping[str, Any]) -> list[str]:
-    keys = ("title", "description") if entry.row == "text" else (str(entry.row),)
-    return [text for text in (sealed.get(key) for key in keys) if isinstance(text, str) and text]
-
-
 def _client_matches(leaf: Mapping[str, Any], sealed: Mapping[str, Any], reader: Reader) -> bool:
-    if isinstance(leaf["field"], dict):
-        return _custom_matches(leaf, sealed, reader)
-    entry, op = FIELDS[leaf["field"]], str(leaf["op"])
-    held: Sequence[Any] = _texts(sealed.get("labels") or []) if entry.kind == LABELS else _sealed_texts(entry, sealed)
-    if op in (EMPTY, NOT_EMPTY):
-        return (not held) == (op == EMPTY)
-    if not held:
+    """A clause over a sealed field. Every operator reads the value through `_sealed_value`, so none can read a
+    value that is not of the field's type."""
+    written, op = leaf["field"], str(leaf["op"])
+    if _locked(written, sealed):
         return False
-    check = _set_matches if entry.kind == LABELS else _text_matches
-    return check(held, op, _values(leaf))
+    held = _sealed_value(written, sealed)
+    if op in (EMPTY, NOT_EMPTY):
+        return (held is None) == (op == EMPTY)
+    return held is not None and _sealed_matches(_kind(written), held, leaf, reader)
 
 
 def matches(node: Mapping[str, Any] | None, item: Mapping[str, Any], reader: Reader) -> bool:
@@ -759,19 +823,13 @@ def matches(node: Mapping[str, Any] | None, item: Mapping[str, Any], reader: Rea
 
 
 def _sort_value(written: Any, item: Mapping[str, Any]) -> Any:
-    """The value a row is ordered by: a number, a time text of the API form, the position of a ranked code, or a
-    text in its name form; None when it has none."""
-    if isinstance(written, dict):
-        held = None if item["sealed"].get("locked") else item["sealed"].get("values", {}).get(written["cf"])
-        if written["type"] == "integer":
-            return held if type(held) is int else None
-        if not isinstance(held, str):
-            return None
-        return folded(held) if written["type"] == "text" else held
+    """The value a row is ordered by: a number, a time text of the API form, the position of a ranked code, a day,
+    or a text in its name form; None when it has none (a sealed value: `_sealed_value`, as a clause reads it)."""
+    if isinstance(written, dict) or FIELDS[written].evaluator == CLIENT:
+        sealed = item["sealed"]
+        held = None if _locked(written, sealed) else _sealed_value(written, sealed)
+        return folded(held) if held is not None and _kind(written) == TEXT else held
     entry = FIELDS[written]
-    if entry.evaluator == CLIENT:
-        held = item["sealed"].get(str(entry.row))
-        return folded(held) if isinstance(held, str) and held else None
     held = _held(item["row"], str(entry.row))
     if entry.kind == CODE:
         # a code this client does not know (a newer hub) has no place in the order of the codes: no value

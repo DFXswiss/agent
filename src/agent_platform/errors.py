@@ -250,6 +250,17 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Several shared filters of other members have this name and none of your own: name the filter by its ID "
         "instead - `filters` lists the IDs of those with the name, and the list of saved filters shows whose each is."
     ),
+    ("invalid_argument", "tz_invalid"): (
+        "`--tz` names no time zone the query language takes: give `UTC` or the name of a region's zone as the zone "
+        "database lists it today, such as `--tz Europe/Zurich` or `--tz Asia/Kolkata` - not an old name "
+        "(`Asia/Calcutta`), an abbreviation (`CET`) or `localtime`."
+    ),
+    ("hub_refused", "tz_invalid"): (
+        "The hub does not list the time zone of this search, although this machine does: it is an old name of a zone "
+        "(`Asia/Calcutta`, `Europe/Kiev`) or a zone newer than the hub's zone database. Nothing was changed. Run the "
+        "search again with `--tz <zone>` and the current name of the zone (`--tz Asia/Kolkata`, `--tz Europe/Kyiv`), "
+        "or with `--tz UTC`."
+    ),
     ("hub_refused", "query_too_expensive"): (
         "The hub stopped the search: over the tasks of this organization the query takes longer than the hub allows "
         "one request. Nothing was changed. Narrow the query - fewer clauses joined with OR, a workgroup with `--wg`, "

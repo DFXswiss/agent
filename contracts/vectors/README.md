@@ -30,7 +30,7 @@ host of its public URL (ADR-758 section 1), against which the runner's and the h
 (`tests/platform/test_environment_twin.py`, `contracts/changes/WM-01.md`). `query/` holds the shared vectors of the
 query language (ADR-906 section 6, `contracts/changes/WM-10.md`): `parse.json` (a text and its tree or refusal),
 `split.json` (resolving and splitting with the names of one organization), `evaluate.json` (rows and the cases that
-select them), `days.json` (the rule of days), `values.json` (the values at their edges, taken or refused) and
+select them, and per pair of a field and an operator one clause against single values of every kind), `days.json` (the rule of days), `values.json` (the values at their edges, taken or refused) and
 `extension.json` (registered fields and functions of every kind, the same at the hub, in the tool and in the schema),
 `letters.json` (which characters are letters of the language and which alone are a field name) and `texts.json`
 (a stored text, a query over it and whether it matches),

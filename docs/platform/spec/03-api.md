@@ -358,7 +358,9 @@ reader's day are those of this zone, UTC without it (ADR-906 §12, invariant 15)
 name out of form or one the hub's zone database does not list (the list of names, not the file system alone). The hub and a client's machine may hold different
 zone lists (different releases of the zone database): a client checks the name against its own list before it sends
 it (the agent tool ends with `tz_invalid`), and a name the client holds but the hub does not is the same
-`400 request_invalid` `/tz` - the hub never falls back to UTC for a name it was given. A test of the hub loads a named
+`400 request_invalid` `/tz` - the hub never falls back to UTC for a name it was given. The old names of the zone
+database (`Asia/Calcutta`, `Europe/Kiev`) are such names: the zone list of the hub's image does not hold them
+(ADR-906 §6, a known limit), and a client names the zone under its current name. A test of the hub loads a named
 zone, so a runtime without the zone database fails the tests, not every request.
 The condition is one more filter beside `state`, `status`, `urgency`, `assignee`, `topic`, `overview` and `situation`,
 on the list and on every counter (the hub has no default filter today; whether the `assignee` default of the
@@ -380,7 +382,10 @@ count first, then the value; at most 200 values, `complete` false when there are
 of a request that carries `query`, `tz` or `group` may take 10 seconds (a statement timeout of the database, local
 to the request; the worst tree of the bounds takes below one second over 40,000 tasks, ADR-906 §6): one that takes
 longer is stopped and the request refused with `413 quota_exceeded`, `detail.quota {scope: "query", limit, used}`
-in milliseconds - never a `5xx`, and a request without those parameters is not bounded. Every request is answered
+in milliseconds - never a `5xx`, and a request without those parameters is not bounded. The bound is per
+statement: a request runs several, so it can take a multiple of the 10 seconds before it is answered. It also ends
+a statement that waits for a lock (while a migration holds one, for example): such a request is refused the same
+way though its query costs nothing, and no lock timeout is set beside it. Every request is answered
 at the hub's own instant: a client that evaluates a part of a query itself takes its own now for that part, and
 no parameter names the instant. While the
 feature is off the three parameters are no parameters of the routes: a route declares the query parameters that

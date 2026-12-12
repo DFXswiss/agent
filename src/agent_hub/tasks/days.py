@@ -69,9 +69,10 @@ def zone_of(name: str | None, pointer: str = "/tz") -> tzinfo:
 
 @functools.cache
 def zone_names() -> frozenset[str]:
-    """The names the zone database lists (`zoneinfo.available_timezones`), read once per process. A name is asked
-    against this list, never against the file system alone: a file system that ignores case would load
-    `Europe/zurich`, and one hub or client would take a name another refuses."""
+    """The names the zone database lists (`zoneinfo.available_timezones`), read once per process - at the build
+    of the app (`agent_hub.app.create_app`), because the first reading walks the directory of the zone database.
+    A name is asked against this list, never against the file system alone: a file system that ignores case would
+    load `Europe/zurich`, and one hub or client would take a name another refuses."""
     return frozenset(available_timezones())
 
 

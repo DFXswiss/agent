@@ -121,8 +121,10 @@ def test_the_tables_are_the_field_lists_of_the_contract() -> None:
 
 
 def test_the_split_vectors_cover_every_refusal() -> None:
-    codes = {case["error"]["code"] for case in SPLIT["cases"] if "error" in case}
-    assert codes == set(queryplan.CODES)
+    """Every refusal of the resolver's and the splitter's table has a vector with the field or function it names."""
+    refused = [case["error"] for case in SPLIT["cases"] if "error" in case]
+    assert {error["code"] for error in refused} == set(queryplan.CODES)
+    assert all(set(error) == {"code", "name"} and isinstance(error["name"], str) and error["name"] for error in refused)
     assert sum("hub" in case for case in SPLIT["cases"]) >= 25
 
 
@@ -168,8 +170,9 @@ def _fuzz_clause(random: Random) -> str:
 
 
 def _planned(text: str) -> tuple[queryplan.Plan | None, str]:
-    """The plan of a text, or the code of the parser's or the resolver's own refusal. Any other exception is not
-    caught here and fails the test that asked."""
+    """The plan of a text, or the code of the refusal of the part that refused it: the parser, the resolver or the
+    splitter (`taskquery.CODES`, `queryplan.CODES`). Any other exception is not caught here and fails the test that
+    asked."""
     try:
         return queryplan.split(queryplan.resolve(taskquery.parse(text), NAMES)), ""
     except (taskquery.QueryError, queryplan.PlanError) as refused:
@@ -179,7 +182,7 @@ def _planned(text: str) -> tuple[queryplan.Plan | None, str]:
 def test_the_resolver_and_the_splitter_answer_a_plan_or_their_own_refusal() -> None:
     """A deterministic fuzz: 4000 queries of known and unknown fields, every operator and values of every form.
     Each is parsed, resolved, split and - when it is a plan - evaluated over the shared rows; the only failures are
-    the parser's and the resolver's own refusals, never another exception."""
+    the own refusals of the parser, the resolver and the splitter, never another exception."""
     random = Random(906)
     reader = _reader("Europe/Zurich")
     plans = refusals = 0
@@ -210,7 +213,7 @@ def test_the_resolver_answers_every_text_of_the_grammar() -> None:
     production - every alternative of every production, with the names of fields and functions the resolver knows
     and names it does not, functions inside one another and brackets to the bounds and beyond. Each is parsed,
     resolved, split and - when it is a plan - evaluated over the shared rows and ordered; the only failures are the
-    parser's and the resolver's own refusals."""
+    own refusals of the parser, the resolver and the splitter."""
     random = Random(906)
     known = [name for name in (*queryplan.FIELDS, "project", "urgency", "owner", "summary", "nosuch") if name != "cf"]
     grammar = Grammar(
@@ -363,30 +366,190 @@ def test_an_order_sorts_the_rows_as_the_shared_vectors_say(order: dict[str, Any]
     assert [ROWS.index(item) for item in found] == order["tasks"]
 
 
-def test_no_condition_passes_every_row_and_values_of_another_type_pass_none() -> None:
+def _pair(leaf: Mapping[str, Any]) -> tuple[str, str]:
+    """The field and the operator of a clause; a custom field stands for its type."""
+    written = leaf["field"]
+    return (written if isinstance(written, str) else f"cf:{written['type']}"), str(leaf["op"])
+
+
+def _pairs() -> list[tuple[str, str]]:
+    """Every pair of a field and an operator the tool's tables allow (equal to `contracts/query/fields.json`,
+    `test_the_tables_are_the_field_lists_of_the_contract`): what a second implementation must answer."""
+    named = [(name, op) for name, entry in queryplan.FIELDS.items() for op in queryplan.operators(entry)]
+    return [*named, *((f"cf:{kind}", op) for kind, found in queryplan.CUSTOM_OPERATORS.items() for op in found)]
+
+
+CLAUSES: list[dict[str, Any]] = EVALUATE["clauses"]
+EMPTINESS = (queryplan.EMPTY, queryplan.NOT_EMPTY)
+HELD_RULE: Mapping[str, tuple[bool | None, bool | None, bool | None]] = {
+    "matching": (True, None, None),
+    "other": (False, None, None),
+    "value": (None, False, True),
+    "missing": (False, True, False),
+    "wrong_type": (False, True, False),
+    "locked": (False, False, False),
+    "unknown_code": (False, False, True),
+}
+"""What an item of `clauses` answers by what it holds (`held`) - to a comparison, to `empty`, to `not_empty`; None:
+no such item. The rule of ADR-906 section 6, written here a second time and not read from the evaluator: a value of
+another type than its field is no value, like a missing one; a locked task passes nothing; a code the client does not
+know passes no comparison and is a value."""
+
+
+def test_the_evaluate_vectors_hold_every_pair_of_a_field_and_an_operator() -> None:
+    """The web client's evaluator (WM-11) is built from the vectors alone, so they lack no pair the field lists
+    allow: every pair is in a case over the shared rows - the hub fields there against the hub's tables as well -
+    and has one clause of `clauses` with a value that matches, one that does not, a missing one and one of another
+    type (for `empty` and `not_empty`: a value, a missing one, one of another type). A field or an operator that a
+    package adds to the tables fails this test until its vectors exist."""
+    pairs = _pairs()
+    assert len(pairs) == len(set(pairs)) == 186
+    in_cases = {_pair(leaf) for case in EVALUATE["cases"] for leaf in queryplan._leaves(case["where"])}
+    assert [pair for pair in pairs if pair not in in_cases] == []
+    held: dict[tuple[str, str], set[str]] = {}
+    for clause in CLAUSES:
+        assert set(clause["where"]) <= {"field", "op", "value", "values"}, clause["text"]  # one clause, no tree
+        assert _pair(clause["where"]) not in held, clause["text"]
+        held[_pair(clause["where"])] = {item["held"] for item in clause["items"]}
+    assert set(held) == set(pairs)
+    for (name, op), kinds in held.items():
+        wanted = {"value"} if op in EMPTINESS else {"matching", "other"}
+        assert kinds >= wanted | {"missing", "wrong_type"}, (name, op)
+        assert kinds <= set(HELD_RULE), (name, op)
+        # a locked task for every field a locked task hides, a code of a newer hub for every field of codes
+        hidden = name.startswith("cf:") or name == "label"
+        assert ("locked" in kinds) is hidden, (name, op)
+        assert ("unknown_code" in kinds) is (name in queryplan.HUB_FIELDS and bool(queryplan.FIELDS[name].codes))
+
+
+@pytest.mark.parametrize("clause", CLAUSES, ids=[clause["text"][:50] for clause in CLAUSES])
+def test_a_clause_answers_every_single_value_as_the_shared_vectors_say(clause: dict[str, Any]) -> None:
+    """`clauses` of `evaluate.json`: one clause against single rows. The answer the file states is the answer of the
+    rule its `held` names (`HELD_RULE`) and the answer of the evaluator; a hub value of another kind than its field
+    is named by `row_problem` and never evaluated."""
+    where = clause["where"]
+    assert queryplan.resolve(taskquery.parse(clause["text"]), _names(EVALUATE["names"]))["where"] == where
+    op = where["op"]
+    reader = _reader()
+    for item in clause["items"]:
+        assert set(item) <= {"held", "row", "sealed", "match", "problem"}, item
+        row = {"row": item.get("row", {}), "sealed": item.get("sealed", {})}
+        assert queryplan.row_problem(row["row"]) == item.get("problem"), item
+        if "problem" in item:
+            assert (item["held"], "match" in item) == ("wrong_type", False), item
+            continue
+        comparison, empty, not_empty = HELD_RULE[item["held"]]
+        ruled = empty if op == queryplan.EMPTY else not_empty if op == queryplan.NOT_EMPTY else comparison
+        assert item["match"] is ruled, item
+        assert queryplan.matches(where, row, reader) is ruled, item
+        # `NOT` is the plain negation, also over no value
+        assert queryplan.matches({"not": where}, row, reader) is not ruled, item
+
+
+JSON_VALUES: tuple[Any, ...] = (
+    None, True, False, 0, 5, -1, 2.5, 5.0, 10**30, 1e30, 2**53, 2**53 - 1, -(2**53), float("inf"), float("nan"), "",
+    " ", "x", "5", "yes", "2026-11-21", "2026-02-30", "0000-01-01", "0001-01-01", "9999-12-31",
+    "2026-11-21T00:00:00.000Z", "20261121", [], {}, [1], ["x"], ["x", 5, None, "", "y"], [[]], [{}], [""],
+    {"a": 1}, {"x": "x"},
+)  # fmt: skip
+"""JSON values of every type, and texts and numbers at the edges of the types of the sealed fields."""
+TYPED_VALUES: Mapping[str, tuple[tuple[Any, Any], ...]] = {
+    queryplan.TEXT: tuple((held, held) for held in JSON_VALUES if isinstance(held, str) and held != ""),
+    queryplan.LABELS: ((["x"], ["x"]), (["x", 5, None, "", "y"], ["x", "y"])),
+    "integer": ((0, 0), (5, 5), (-1, -1), (5.0, 5), (2**53 - 1, 2**53 - 1)),
+    "date": (("2026-11-21", "2026-11-21"), ("0001-01-01", "0001-01-01"), ("9999-12-31", "9999-12-31")),
+    "bool": ((True, True), (False, False)),
+}
+"""Per type of a sealed field: the values of `JSON_VALUES` that are a value of the type, each with the value read
+from it. Every other value of the list is no value of that type."""
+
+
+def _typed(kind: str, held: Any) -> Any:
+    """What `TYPED_VALUES` says a value is for a type; None: no value. Values are told apart with their JSON type:
+    `True`, `1` and `1.0` are three values."""
+    table = TYPED_VALUES[{"single": queryplan.TEXT, "multi": queryplan.LABELS}.get(kind, kind)]
+    found = [read for given, read in table if type(given) is type(held) and repr(given) == repr(held)]
+    return found[0] if found else None
+
+
+def test_a_sealed_value_that_is_not_of_the_type_of_its_field_is_no_value() -> None:
+    """`usable`, the one step every clause and every order reads a sealed value through: per type of a sealed field
+    every JSON value is the value the table says or no value. Then every operator the tables allow, for every
+    sealed field, over every JSON value: a value that is no value of the type passes no comparison - also `!=`,
+    `NOT IN` and `!~` -, passes `IS EMPTY` and fails `IS NOT EMPTY`, and is ordered last."""
+    assert set(queryplan.TYPED) == {queryplan.TEXT, queryplan.LABELS, *queryplan.CUSTOM_OPERATORS}
+    assert {entry.kind for entry in queryplan.CLIENT_FIELDS.values()} == {queryplan.TEXT, queryplan.LABELS}
+    for kind in queryplan.TYPED:
+        for held in JSON_VALUES:
+            found, wanted = queryplan.usable(kind, held), _typed(kind, held)
+            assert found == wanted, (kind, held)
+            assert type(found) is type(wanted), (kind, held)
+        assert sum(_typed(kind, held) is not None for held in JSON_VALUES) >= 2, kind
+    reader = _reader()
+    by_pair = {_pair(clause["where"]): clause["where"] for clause in CLAUSES}
+    checked = 0
+    for (name, op), where in by_pair.items():
+        if name in queryplan.HUB_FIELDS:
+            continue
+        kind = queryplan._kind(where["field"])
+        for held in JSON_VALUES:
+            if _typed(kind, held) is not None:
+                continue
+            if name == "text":
+                sealed: dict[str, Any] = {"title": held, "description": held}
+            elif name.startswith("cf:"):
+                sealed = {"values": {where["field"]["cf"]: held}}
+            else:
+                sealed = {str(queryplan.FIELDS[name].row): held}
+            item = {"row": {"task_id": "x"}, "sealed": sealed}
+            assert queryplan.matches(where, item, reader) is (op == queryplan.EMPTY), (name, op, held)
+            checked += 1
+    assert checked > 2500
+    # the values of a task that are no object hold no value of any field
+    phase = by_pair["cf:single", "!="]
+    for values in (None, 7, "x", [phase["field"]["cf"]], True):
+        assert queryplan.matches(phase, {"row": {}, "sealed": {"values": values}}, reader) is False
+        assert queryplan.matches(by_pair["cf:single", "empty"], {"row": {}, "sealed": {"values": values}}, reader)
+
+
+def test_no_condition_passes_every_row_and_a_row_without_a_usable_value_is_ordered_last() -> None:
     reader = _reader()
     assert all(queryplan.matches(None, item, reader) for item in ROWS)
     score = "0193a000-0000-7000-8000-0000000000e1"
     odd = {"row": {"task_id": "x"}, "sealed": {"values": {score: "five"}, "labels": None}}
     assert queryplan.matches({"field": {"cf": score, "type": "integer"}, "op": ">=", "value": 1}, odd, reader) is False
+    assert queryplan.matches({"field": {"cf": score, "type": "integer"}, "op": "!=", "value": 1}, odd, reader) is False
     assert queryplan.matches({"field": {"cf": score, "type": "text"}, "op": "~", "value": "fiv"}, odd, reader) is True
     assert queryplan.matches({"field": "label", "op": "empty"}, odd, reader) is True
     assert queryplan.matches({"field": "status", "op": "=", "value": "todo"}, odd, reader) is False
     assert queryplan.matches({"field": "situation", "op": "empty"}, odd, reader) is True
-    numbers = {"row": {"task_id": "x"}, "sealed": {"values": {score: 5}}}
-    wrong = {"field": {"cf": score, "type": "text"}, "op": "~", "value": "5"}
-    assert queryplan.matches(wrong, numbers, reader) is False
-    # a row without a usable value is ordered last, whatever the direction
+    # a row without a usable value is ordered last, whatever the direction: a value of another type, a locked task
     rows = [
         odd,
-        {"row": {"task_id": "y"}, "sealed": {"values": {score: 5}}},
+        {"row": {"task_id": "y"}, "sealed": {"values": {score: 5.0}}},
         {"row": {"task_id": "z"}, "sealed": {"values": {score: 7}}},
+        {"row": {"task_id": "w"}, "sealed": {"values": {score: 9}, "locked": True}},
+        {"row": {"task_id": "v"}, "sealed": {"values": {score: 2**53}}},
     ]
-    by_score = [{"field": {"cf": score, "type": "integer"}, "dir": "desc"}]
-    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, by_score)] == ["z", "y", "x"]
-    by_text = [{"field": {"cf": score, "type": "text"}, "dir": "asc"}]
-    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, by_text)] == ["x", "z", "y"]
-    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x"]
+
+    def order(written: Any, direction: str) -> list[str]:
+        found = queryplan.sort_rows(rows, [{"field": written, "dir": direction}])
+        return [item["row"]["task_id"] for item in found]
+
+    assert order({"cf": score, "type": "integer"}, "desc") == ["z", "y", "x", "w", "v"]
+    assert order({"cf": score, "type": "integer"}, "asc") == ["y", "z", "x", "w", "v"]
+    assert order({"cf": score, "type": "text"}, "asc") == ["x", "z", "y", "w", "v"]
+    assert [item["row"]["task_id"] for item in queryplan.sort_rows(rows, [])] == ["z", "y", "x", "w", "v"]
+    days = [
+        {"row": {"task_id": "a"}, "sealed": {"values": {score: "2026-11-21"}, "title": "b"}},
+        {"row": {"task_id": "b"}, "sealed": {"values": {score: "tomorrow"}, "title": 7}},
+        {"row": {"task_id": "c"}, "sealed": {"values": {score: "1850-06-01"}, "title": " A "}},
+        {"row": {"task_id": "d"}, "sealed": {"values": {score: "2026-02-30"}, "title": ""}},
+    ]
+    by_day = queryplan.sort_rows(days, [{"field": {"cf": score, "type": "date"}, "dir": "asc"}])
+    assert [item["row"]["task_id"] for item in by_day] == ["c", "a", "d", "b"]
+    by_title = queryplan.sort_rows(days, [{"field": "title", "dir": "desc"}])
+    assert [item["row"]["task_id"] for item in by_title] == ["a", "c", "d", "b"]
 
 
 def _accepts(text: str) -> bool:

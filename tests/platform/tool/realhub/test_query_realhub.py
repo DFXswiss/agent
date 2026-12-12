@@ -15,6 +15,7 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub import features
+from agent_hub.tasks import days as hub_days
 from agent_hub.tasks import query as hub_query
 from agent_hub.tasks import read as hub_read
 from agent_platform import querydays, queryplan, sessions, tasksearch
@@ -316,6 +317,63 @@ def test_a_search_the_hub_stops_ends_with_its_own_refusal(real: RealHub, monkeyp
     unknown = PlatformError("hub_refused", hub_error="request_invalid", status=400)
     unknown.detail = {"quota": {"scope": "query"}}
     assert tasksearch._costly(unknown) is unknown
+
+
+def test_a_zone_the_hub_does_not_list_ends_with_its_next_step(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The machine of the tool lists a zone name the hub's zone database does not - an old name such as
+    `Asia/Calcutta`, or two releases of the database -: the hub refuses `/tz`, and the search ends with `tz_invalid`
+    of the hub and the step that helps, `--tz` with a current name - for `--tz` and for the zone of the machine
+    alike. A name the tool's own list does not hold is refused before any request; every other refusal of the hub
+    comes as it is."""
+    ada, org, _wg, _tasks = _scene(real)
+    listed = hub_days.zone_names()
+    monkeypatch.setattr(hub_days, "zone_names", lambda: listed - {"Asia/Kolkata"})
+    expected = {
+        "ok": False,
+        "error": "hub_refused",
+        "hub_error": "request_invalid",
+        "status": 400,
+        "reason": "tz_invalid",
+        "next": NEXT_FOR_REASON[("hub_refused", "tz_invalid")],
+    }
+    assert "--tz <zone>" in str(expected["next"])
+    for query in ("status = todo", "title ~ keys"):
+        argv = ("task", "search", "--org", org, "--query", query)
+        assert ada.tool.run(*argv, "--tz", "Asia/Kolkata") == (1, expected)
+        monkeypatch.setenv("TZ", "Asia/Kolkata")
+        assert ada.tool.run(*argv) == (1, expected)
+        monkeypatch.delenv("TZ")
+        assert run_ok(ada.tool, *argv, "--tz", "Europe/Zurich")["tz"] == "Europe/Zurich"
+    own = _refused(ada, "task", "search", "--org", org, "--query", "status = todo", "--tz", "Asia/Nowhere")
+    assert (own["reason"], own["next"]) == ("tz_invalid", NEXT_FOR_REASON[("invalid_argument", "tz_invalid")])
+    assert "--tz" in own["next"]
+    other = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+    assert tasksearch._unlisted(other) is other
+    other.detail = {"pointers": ["/query/where/value"]}
+    assert tasksearch._unlisted(other) is other
+    other.detail = {"pointers": ["/tz", "/query"]}
+    assert tasksearch._unlisted(other) is other
+    quota = PlatformError("hub_refused", hub_error="quota_exceeded", status=413)
+    quota.detail = {"pointers": ["/tz"]}
+    assert tasksearch._unlisted(quota) is quota
+
+
+def test_a_filter_is_named_in_either_unicode_writing(real: RealHub) -> None:
+    """The name of a saved filter is compared like the names inside a query - trimmed, lower case, in the normal
+    form NFC (`queryplan.folded`): a name typed composed finds the filter stored decomposed, and the two writings
+    are one name where a name must be free."""
+    ada, org, _wg, _tasks = _scene(real)
+    composed, decomposed = "J\u00f6rgs Liste", "Jo\u0308rgs LISTE"
+    assert composed.lower() != decomposed.lower()
+    saved = run_ok(ada.tool, "task", "filter", "save", "--org", org, "--name", decomposed, "--query", "status = todo")
+    assert saved["name"] == decomposed  # stored as written
+    found = run_ok(ada.tool, "task", "search", "--org", org, "--filter", composed)
+    assert (found["query"], len(found["tasks"])) == ("status = todo", 4)
+    taken = _refused(ada, "task", "filter", "save", "--org", org, "--name", composed, "--query", "status = todo")
+    assert taken["reason"] == "filter_name_taken"
+    # the other writing of its own name is no other name
+    renamed = run_ok(ada.tool, "task", "filter", "rename", "--org", org, "--filter", composed, "--name", composed)
+    assert (renamed["filter_id"], renamed["name"]) == (saved["filter_id"], composed)
 
 
 def test_a_cut_scan_says_that_it_is_cut(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:

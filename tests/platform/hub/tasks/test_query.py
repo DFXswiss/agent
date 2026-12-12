@@ -31,7 +31,7 @@ from agent_hub.registry import RegistryError
 from agent_hub.tasks import days, query, query_fields, read, routes
 from agent_hub.tasks.query import CODE, DURATION, ID, NUMBER, TASK, TIME, USER, QueryField, QueryFunction, Reader
 from tests.platform.contracts.harness import CONTRACTS
-from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
+from tests.platform.hub.conftest import SWITCHED_OFF, start_hub, switched_off
 from tests.platform.hub.events.support import Scene
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk
@@ -997,6 +997,17 @@ def test_a_zone_name_out_of_form_never_reaches_the_zone_database(monkeypatch: py
     assert asked == ["Europe/Zurich"]
 
 
+def test_the_zone_names_are_read_when_the_app_is_built(hub_config: Any, hub_pool: Any, clock: Any) -> None:
+    """The first reading of the list of zone names walks the directory of the zone database: the build of the app
+    does it, so no request that names `tz` reads it on the event loop."""
+    days.zone_names.cache_clear()
+    assert days.zone_names.cache_info().currsize == 0
+    for _hub in start_hub(hub_config, hub_pool, clock):
+        assert days.zone_names.cache_info().currsize == 1
+        assert "Europe/Zurich" in days.zone_names()
+        assert days.zone_names.cache_info().misses == 1
+
+
 def test_the_runtime_has_the_zone_database() -> None:
     """The runtime holds the zone database the days of a query are read from (the system's zone files or the package
     `tzdata`, whichever it has): a named zone loads and knows its daylight saving time. A runtime without it fails
@@ -1398,6 +1409,28 @@ def test_the_list_of_a_function_names_no_task_of_the_row(desk: Desk) -> None:
     tree = {"where": _leaf("task", "in", list={"fn": "sameWg", "args": []})}
     with pytest.raises(RegistryError, match="refers to the task of the row"):
         query.condition(query.parse(json.dumps(tree)), reader)
+
+
+def test_a_null_among_the_members_of_a_list_is_no_member(desk: Desk) -> None:
+    """A registered list function whose sub-select answers a NULL beside its tasks: the writer of the statement
+    leaves the NULL out of the list, so `not_in` passes the tasks the list does not hold - with the NULL in the list
+    it would pass none - and `in` those it holds."""
+    first, second = _capture(desk), _capture(desk)
+
+    def or_nothing(_reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+        return "SELECT x.id FROM hub.task x WHERE x.id = %s UNION ALL SELECT NULL::uuid", [args[0].id]
+
+    calls = {**query.functions(), "orNothing": QueryFunction(TASK, args=(TASK,), members=or_nothing)}
+    query.configure(query.registered(), calls)
+    listed = {"fn": "orNothing", "args": [second]}
+    assert _ids(_list(desk, {"where": _leaf("task", "in", list=listed)})) == [second]
+    assert _ids(_list(desk, {"where": _leaf("task", "not_in", list=listed)})) == [first]
+    assert _ids(_list(desk, {"where": {"not": _leaf("task", "not_in", list=listed)}})) == [second]
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    for name, args in (("orNothing", [second]), ("linkedTasks", [first])):
+        tree = {"where": _leaf("task", "not_in", list={"fn": name, "args": args})}
+        (clause,), _params = query.condition(query.parse(json.dumps(tree)), reader)
+        assert clause.count("WHERE member IS NOT NULL") == 1, clause
 
 
 def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None:

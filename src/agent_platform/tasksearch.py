@@ -41,11 +41,12 @@ from urllib.parse import urlencode
 from agent_platform import customfields, labels, querydays, queryplan, sessions, taskquery, tickets, work
 from agent_platform.account import Account, unverified
 from agent_platform.commands import Context, Tree
-from agent_platform.customfields import folded, invalid, new_kind_events, posted
+from agent_platform.customfields import invalid, new_kind_events, posted
 from agent_platform.errors import PlatformError
 from agent_platform.eventio import open_item, rows_of, seal, uuid_argument
 from agent_platform.hub import segment
 from agent_platform.orgs import find_org
+from agent_platform.queryplan import folded
 from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import ORG, WG
 
@@ -103,7 +104,7 @@ def tree_text(tree: Mapping[str, Any]) -> str:
 
 def zone_name(given: str | None) -> str:
     """The time zone a query is asked for: `--tz`, else the machine's (`tz_invalid` for a name out of form or one
-    the zone database does not list)."""
+    the zone database of this machine does not list; a name it lists and the hub does not: `_unlisted`)."""
     if given is None:
         return querydays.machine_zone()
     if querydays.zone_of(given) is None:
@@ -214,6 +215,17 @@ def _costly(error: PlatformError) -> PlatformError:
     )
 
 
+def _unlisted(error: PlatformError) -> PlatformError:
+    """A refusal of the hub as it came, except the one for a zone name this machine lists and the hub does not
+    (`400 request_invalid` at `/tz`: two releases of the zone database, or an old name such as `Asia/Calcutta`,
+    which the list of the hub's image does not hold): that is `tz_invalid` of the hub, with its next step."""
+    if error.fields.get("hub_error") != "request_invalid" or error.detail.get("pointers") != ["/tz"]:
+        return error
+    return PlatformError(
+        "hub_refused", hub_error="request_invalid", status=error.fields.get("status"), reason="tz_invalid"
+    )
+
+
 def _group(name: str | None) -> str | None:
     """`--group-by`: a hub field a count is grouped by, under its name or an alias (`group_invalid` otherwise)."""
     if name is None:
@@ -258,7 +270,7 @@ def task_search(account: Account, place: tuple[str | None, str | None], text: st
         else:
             count = {"source": "scan", "matched": len(matched), "scanned": reading.read, "complete": reading.complete}
     except PlatformError as error:
-        raise _costly(error) from None
+        raise _unlisted(_costly(error)) from None
     order = plan.client_order or plan.hub.get("order") or [{"field": "updated", "dir": "desc"}]
     return {
         "org_id": org,
@@ -335,9 +347,12 @@ def listed(found: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def find_filter(found: Mapping[str, dict[str, Any]], ref: str) -> str:
-    """The ID of the listed filter named `ref`: its ID, or its name in any case. The user's own filter of that name
-    wins over a shared one of another member (a member cannot keep another from naming a filter); several shared
-    ones of the name and none of the user's own are `filter_ambiguous`, which names their IDs."""
+    """The ID of the listed filter named `ref`: its ID, or its name - compared like the names inside a query
+    (`queryplan.folded`: trimmed, lower case, in the normal form NFC), so a name typed composed finds the filter
+    stored decomposed; the names of a user's own filters are kept apart by the same rule (`_name_free`). The user's
+    own filter of that name wins over a shared one of another member (a member cannot keep another from naming a
+    filter); several shared ones of the name and none of the user's own are `filter_ambiguous`, which names their
+    IDs."""
     if ref in found:
         return ref
     named = sorted(filter_id for filter_id, entry in found.items() if folded(entry["name"]) == folded(ref))
@@ -381,7 +396,8 @@ def _own(account: Account, org: str, ref: str) -> tuple[str, dict[str, Any]]:
 
 
 def _name_free(account: Account, org: str, name: str, filter_id: str) -> None:
-    """Refuses (`filter_name_taken`) a name another of the user's own listed filters has (any case)."""
+    """Refuses (`filter_name_taken`) a name another of the user's own listed filters has - in any case and in
+    either Unicode writing (`queryplan.folded`), the rule a filter is looked up by (`find_filter`)."""
     with account.fresh_reads():
         found = listed(filters(account, org))
     if any(

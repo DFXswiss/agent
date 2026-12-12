@@ -193,9 +193,11 @@ class QueryFunction:
     value: Callable[[Reader, tuple[Any, ...]], Any] | None = None
     """A function of one value: the value for the reader and the parsed arguments."""
     members: Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]] | None = None
-    """A list function: a sub-select (with its parameters) of the values of its list. It must not refer to the task
-    `t` of the row: a sub-select that does is run again for every task, one that does not is run once per request
-    (`ROW_RE`, asked of every sub-select before it is used)."""
+    """A list function: a sub-select (with its parameters) of the values of its list, one column. It must not refer
+    to the task `t` of the row: a sub-select that does is run again for every task, one that does not is run once
+    per request (`ROW_RE`, asked of every sub-select before it is used). It may answer NULL among its values: the
+    writer of the statement leaves a NULL out of the list (`_leaf_sql`), because `NOT IN` over a list that holds one
+    is true for no row."""
 
     @property
     def is_list(self) -> bool:
@@ -609,7 +611,9 @@ def bounded(connection: Connection, asked: bool) -> Iterator[None]:
     names `query`, `tz` or `group` (`asked`): the bounds of a tree bound its text, not the work of its statement
     over the tasks of a workgroup, and the rate limit counts requests. A stopped one is `413 quota_exceeded` with
     `detail.quota` of the scope `query` (limit and used in milliseconds) - never a failure, and the connection goes
-    back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back."""
+    back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back.
+    The bound is the database's bound of one statement: each statement of the block has its own time, so a request
+    of several can take a multiple of it, and a statement that waits for a lock is stopped like one that works."""
     if not asked:
         yield
         return
@@ -725,7 +729,9 @@ def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
             raise RegistryError(
                 f"query_fields.py FUNCTIONS: the list of {leaf.call.name} refers to the task of the row"
             )
-        return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({sql})", params
+        # a NULL among the members is no member: `x NOT IN (…, NULL)` would be true for no row
+        listed = f"SELECT member FROM ({sql}) AS listed(member) WHERE member IS NOT NULL"
+        return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({listed})", params
     if entry.kind == CODE:
         return _any_code(entry, accepted_codes(entry, leaf.op, cast(Sequence[str], leaf.operands)))
     if entry.kind == TASK:
@@ -844,12 +850,15 @@ def _cursor_parts(data: object, forms: Sequence[str]) -> tuple[list[Any], UUID]:
 def _decode_cursor(text: str, order: Sequence[tuple[str, bool]], forms: Sequence[str]) -> tuple[list[Any], UUID]:
     """The key values and the ID of a cursor of this order; anything else is `400 request_invalid` at `/before`:
     a text over the bound of a cursor or outside base64url, bytes that are no JSON, a value of another shape
-    (`_cursor_parts`), and a cursor of another order or one the hub did not write."""
+    (`_cursor_parts`), and a text that is not the hub's own writing of its values with the mark of this order - a
+    cursor of another order, or the same values written another way. A cursor is not signed: a text in the hub's
+    writing with the mark of the order is taken whoever wrote it, and all it does is name the position the list is
+    paged from - the rows are still those the request selects and the caller may read."""
     try:
         if len(text) > CURSOR_MAX:
             raise ValueError("longer than a cursor")
         values, task = _cursor_parts(json.loads(b64u_decode(text)), forms)
-        # written again with the mark of this order: a cursor of another order, or one the hub did not write, differs
+        # written again with the mark of this order: a cursor of another order, or one in another writing, differs
         if _encode_cursor(order, values, task) != text:
             raise ValueError("not a cursor")
     except (CryptoError, ValueError, OverflowError):

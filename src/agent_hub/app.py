@@ -44,6 +44,7 @@ from agent_hub.http.routing import HubRouter, route_spec, served_routes
 from agent_hub.jobs import Job, JobRunner, check_jobs
 from agent_hub.registry import JOBS, KEY_RESOLVERS, ROUTERS, RegistryError, concat_sequences, discover, merge_mappings
 from agent_hub.stream.service import StreamService
+from agent_hub.tasks import days as task_days
 from agent_hub.tasks import fields as task_fields
 from agent_hub.tasks import query as task_query
 from agent_hub.tasks import reader as task_reader
@@ -100,6 +101,9 @@ def create_app(
     task_fields.configure()
     task_reader.configure()
     task_query.configure()
+    # the list of zone names is read from the zone database once (a walk of its directory): here, so that the
+    # first request that names `tz` does not read it on the event loop
+    task_days.zone_names()
     # the sealed event kinds of a feature that is off in this hub's environment are not taken (ADR-906 section 12)
     event_store.configure(config.features.off_kinds())
     signer = config.signer()
