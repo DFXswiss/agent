@@ -330,6 +330,84 @@ def test_the_tasks_name_only_readable_ones_and_say_when_the_bound_cut_them(
     assert row["mine"]["week"]["sessions"] == 2  # the use still counts
 
 
+def test_many_shared_subscriptions_are_read_at_once_each_with_its_own_reading_use_and_tasks(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The list reads the readings, the caller's use per window and the caller's tasks of every shared subscription
+    at once (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them): no read per
+    subscription, and every row keeps its own figures."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    used, idle, busy = (_record(meter, reader, primary=False) for _ in range(3))
+    for record in (used, idle, busy):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    _later(meter, busy)
+    assert _reading(meter, reader, used, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    assert _reading(meter, reader, busy, window("seven_day", 70, meter.time(2 * 86400))) == ("ok", None)
+    task, session = meter.session("subscription")
+    assert _push(meter, session, used) == ("ok", None)
+    other_task, other = meter.session("subscription")
+    assert _push(meter, other, busy) == ("ok", None)
+    assert _push(meter, other, busy, at=meter.time(-3600)) == ("ok", None)
+
+    def one_by_one(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("read per subscription")
+
+    monkeypatch.setattr(usage, "reading_of", one_by_one)
+    monkeypatch.setattr(usage, "subscription_usage", one_by_one)
+    rows = {row["id"]: row for row in _shared(writer)}
+    assert next(iter(rows)) == busy  # the newest change first
+    assert rows[used]["mine"]["five_hour"]["measured"]["used_percent"] == 40
+    assert (rows[used]["mine"]["five_hour"]["tokens"], rows[used]["mine"]["week"]["tokens"]) == (TOKENS, TOKENS)
+    assert [(item["task_id"], item["sessions"]) for item in rows[used]["tasks"]] == [(task, [session])]
+    assert rows[busy]["mine"]["week"]["measured"]["used_percent"] == 70
+    assert (rows[busy]["mine"]["week"]["tokens"], rows[busy]["mine"]["week"]["sessions"]) == (2 * TOKENS, 1)
+    assert rows[busy]["mine"]["week"]["token_share"] == 1.0
+    assert [(item["task_id"], item["sessions"]) for item in rows[busy]["tasks"]] == [(other_task, [other])]
+    assert rows[idle]["reading"] is None
+    assert (rows[idle]["mine"]["week"]["tokens"], rows[idle]["tasks"]) == (0, [])
+
+
+def test_shared_brief_leaves_out_the_use_and_the_tasks_and_reads_neither(
+    meter: Meter, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`?shared=brief` (SUB-SHARED-BRIEF): every row of `shared` without `mine`, `tasks` and `tasks_truncated` - the
+    hub does not read them -, the rest as without it; without the parameter the rows are the full ones (another value
+    the contract refuses, `subscriptions-list.request/invalid/shared-unknown.json`)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    record = _record(meter, reader, primary=False)
+    _use(meter, record, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, record, window("five_hour", 40, meter.time(3 * 3600))) == ("ok", None)
+    [full] = _shared(writer)
+    assert {"mine", "tasks", "tasks_truncated"} <= set(full)
+
+    def not_read(*_args: object, **_kwargs: object) -> None:
+        raise AssertionError("read although brief")
+
+    monkeypatch.setattr(usage, "_window_uses", not_read)
+    monkeypatch.setattr(usage, "_shared_tasks", not_read)
+    response = writer.browser.get("/v1/me/subscriptions", params={"shared": "brief"})
+    assert response.status_code == 200, response.text
+    [brief] = response.json()["shared"]
+    assert brief == {key: value for key, value in full.items() if key not in {"mine", "tasks", "tasks_truncated"}}
+
+
+def test_another_value_of_shared_is_refused(meter: Meter) -> None:
+    """`shared` knows only `brief` (SUB-SHARED-BRIEF): another value is `400 request_invalid` with the pointer, also
+    when a client sends it against the contract (the test client's request check is off for this request)."""
+    writer = meter.scene.writer
+    hooks = meter.hub.base.event_hooks
+    meter.hub.base.event_hooks = {"request": [], "response": hooks["response"]}
+    try:
+        refused = writer.browser.get("/v1/me/subscriptions", params={"shared": "full"})
+    finally:
+        meter.hub.base.event_hooks = hooks
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["error"] == "request_invalid"
+    assert refused.json()["detail"] == {"pointers": ["/shared"]}
+
+
 def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     writer, reader = meter.scene.writer, meter.scene.reader
     unread = _record(meter, reader, primary=False)
@@ -347,6 +425,45 @@ def test_a_shared_subscription_without_use_or_reading(meter: Meter) -> None:
     assert (second["id"], second["reading"], second["state"], second["fable_state"]) == (unread, None, None, None)
     assert second["mine"]["five_hour"]["measured"] is None
     assert (second["tasks"], first["tasks"]) == ([], [])
+
+
+def test_a_refused_shared_subscription_is_named_apart_in_the_preview(meter: Meter) -> None:
+    """ADR-091 section 3d as of 2026-12-12: a subscription of another owner the caller's sessions may use that the
+    provider refused (a `blocked` limit of the hub, ADR-818 section 6) does not recover by a reset - not even by the
+    future reset of its used-up week. It counts at now as on the page, leaves the line after now and is named per
+    line (`held`)."""
+    writer, reader = meter.scene.writer, meter.scene.reader
+    meter.subscribe(reader)
+    usable, refused = _signed(meter, reader), _signed(meter, reader)
+    for record in (usable, refused):
+        _use(meter, record, reader, orgs=[meter.desk.org])
+    assert _reading(meter, reader, usable, window("five_hour", 30, meter.time(3600))) == ("ok", None)
+    assert _reading(meter, reader, refused, window("seven_day", 100, meter.time(2 * 86_400))) == ("ok", None)
+    clock = meter.hub.clock()
+    meter.execute(
+        "INSERT INTO hub.access_limit (id, access_key, kind, at, until, org_id, session_id, device_id, created_at)"
+        " VALUES (%s, %s, 'blocked', %s, NULL, %s, %s, %s, %s)",
+        new_id(),
+        refused,
+        clock - timedelta(minutes=5),
+        meter.desk.org,
+        new_id(),
+        new_id(),
+        clock,
+    )
+    response = writer.browser.get("/v1/me/subscriptions/summary")
+    assert response.status_code == 200, response.text
+    general = response.json()["general"]
+    states = {item["key"]: (item["source"], item["state"]) for item in general["subscriptions"]}
+    assert states == {usable: ("shared", "usable"), refused: ("shared", "exhausted")}
+    [line] = general["preview"]["lines"]
+    assert line["category"] == "workspace"
+    assert line["held"] == [{"reason": "blocked", "count": 1}]
+    # at now the page's figure (70 % and 0 %), after it the usable one alone: 70 %, 100 % after its 5 hours reset -
+    # the refused one never comes back, also not at the reset of its week in two days
+    assert line["values"][0] == 35.0
+    assert line["values"][1:] == [70.0, 100.0, 100.0]
+    assert [mark["at"] is not None for mark in line["milestones"]] == [True, True, True]
 
 
 def test_the_summary_counts_the_shared_subscriptions(meter: Meter) -> None:

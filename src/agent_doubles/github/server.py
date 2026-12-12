@@ -299,6 +299,7 @@ ROUTES = (
     Route("GET", "/installation/repositories", "api", "token_repositories"),
     Route("GET", "/repos/{owner}/{repo}/installation", "api", "repo_installation"),
     Route("GET", "/repos/{owner}/{repo}", "api", "repository"),
+    Route("GET", "/repos/{owner}/{repo}/collaborators/{login}/permission", "api", "collaborator_permission"),
     Route("GET", "/repos/{owner}/{repo}/rules/branches/{ref}", "api", "branch_rules"),
     Route("GET", "/repos/{owner}/{repo}/forks", "api", "list_forks"),
     Route("POST", "/repos/{owner}/{repo}/forks", "api", "create_fork"),
@@ -1281,6 +1282,28 @@ class _Handler(DoubleHandler):
             raise not_found()
         return 200, render.public_user(self.double.urls, user, self.double.world.base_time), []
 
+    def _r_collaborator_permission(self, call: Call) -> Result:
+        """``GET /repos/{r}/collaborators/{login}/permission`` (ADR-983, the label `ci` after Review 1): the base
+        permission of a seeded account on the repository - ``admin`` for its owner, ``read`` for one of its ``readonly``
+        list, ``write`` for a repository of its ``collaborator`` list or of an installation it is a user of with
+        ``contents: write``, else ``none``; an unknown login is ``404``, as GitHub answers for an account that does not
+        exist."""
+        world = self.double.world
+        user = world.users.get(call.params["login"].lower())
+        if user is None:
+            raise not_found()
+        repo = call.the_repo
+        inst = world.installation_for(user, repo)
+        if repo.owner.lower() == user.login.lower():
+            permission = "admin"
+        elif repo.key in user.readonly:
+            permission = "read"
+        elif repo.key in user.collaborator or (inst is not None and inst.permissions.get("contents") == "write"):
+            permission = "write"
+        else:
+            permission = "none"
+        return 200, {"permission": permission, "role_name": permission, "user": {"login": user.login}}, []
+
     # --- GitHub Apps of organizations (ADR-681) ----------------------------------------------------
 
     def _r_app(self, call: Call) -> Result:
@@ -2120,6 +2143,8 @@ class _Handler(DoubleHandler):
     def _r_list_check_runs(self, call: Call) -> Result:
         repo, sha = call.the_repo, self._commit_of(call)
         found = [item for item in repo.check_runs if item.head_sha == sha]
+        if "check_name" in call.query:  # GitHub's filter by the exact name
+            found = [item for item in found if item.name == call.query["check_name"]]
         if call.query.get("filter", "latest") != "all":  # GitHub's default: the newest run of every name
             newest = {item.name: item for item in found}  # runs are kept in the order of their creation
             found = sorted(newest.values(), key=lambda item: item.id)
@@ -2136,6 +2161,11 @@ class _Handler(DoubleHandler):
             raise invalid("CheckRun", "status")
         world = self.double.world
         created = CheckRun(world.new_id(), name, sha, "completed" if conclusion is not None else status, conclusion)
+        token = call.the_token
+        if token.kind == "installation":  # GitHub records the App whose installation token created the run
+            # only a seeded App mints installation tokens, so its installation and App exist (`World.mint`)
+            app = world.apps[int(world.installations[int(token.installation or 0)].app_id or 0)]
+            created.app, created.app_id = app.slug, app.id
         repo.check_runs.append(created)
         return 201, render.check_run(self.double.urls, repo, created), []
 

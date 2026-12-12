@@ -33,6 +33,9 @@ exactly the names of its tree (`runner.golden.guest_changes`, empty for a golden
 - A guest without `MOVES` (ADR-631) knows no operation error code `device_short` (the work VM start a cut withdrew):
   `without_move_codes(answer)` and `code_for` name it `upstream_error` with the same message (`MOVE_CODES`; a guest
   before `FORKS` gets the same through `older_answer`).
+- A guest without `LABELS` (ADR-983) knows no operation error code `label_forbidden` (the label `ci` before a
+  defect-free Review 1 of the current head): `without_label_codes(answer)` and `code_for` name it `params_invalid`
+  with the same message (`LABEL_CODES`).
 - A guest before `SHA256` knows only 40-digit object IDs in the `sha` fields of operation parameters and results
   (`contracts/ops/objects.json#/$defs/sha`; a SHA-256 repository names every object with 64): `without_sha256(answer)`
   turns an answer that names such an ID in one of those fields (`SHA_FIELDS`) into a failed answer with
@@ -144,7 +147,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
     """An operation answer in the form the guest of `vm_id` accepts (`older_answer` before `FORKS`,
     `without_resources` before `RESOURCES`, `without_verification` before `VERIFICATION`, `without_waiting` before
     `WAITING`, `without_sha256` before `SHA256`, `without_in_use` before `RELEASE_IN_USE`, `without_move_codes` without
-    `MOVES`, `without_host_codes` without `HOSTS`, `without_app_logins` before `APP_LOGINS`)."""
+    `MOVES`, `without_host_codes` without `HOSTS`, `without_label_codes` without `LABELS`, `without_app_logins` before
+    `APP_LOGINS`)."""
     out = dict(answer)
     if not await current_guest(db_or_conn, vm_id, FORKS):
         out = older_answer(out)
@@ -152,6 +156,8 @@ async def answer_for(db_or_conn: Any, vm_id: str | None, answer: Mapping[str, An
         out = without_move_codes(out)
     if not await current_guest(db_or_conn, vm_id, HOSTS):
         out = without_host_codes(out)
+    if not await current_guest(db_or_conn, vm_id, LABELS):
+        out = without_label_codes(out)
     if not await current_guest(db_or_conn, vm_id, RESOURCES):
         out = without_resources(out)
     if not await current_guest(db_or_conn, vm_id, RELEASE_IN_USE):
@@ -240,12 +246,36 @@ def without_host_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
     return out
 
 
-def code_for(code: Any, *, forks: bool, moves: bool, hosts: bool = True) -> Any:
+def code_for(code: Any, *, forks: bool, moves: bool, hosts: bool = True, labels: bool = True) -> Any:
     """An operation error code in the form a guest accepts: `older_code` before `FORKS`, `move_code` without
-    `MOVES`, `host_code` without `HOSTS` (`list_operations`, `list_workgroup_operations`)."""
+    `MOVES`, `host_code` without `HOSTS`, `label_code` without `LABELS` (`list_operations`,
+    `list_workgroup_operations`)."""
     found = code if forks else older_code(code)
     found = found if moves else move_code(found)
-    return found if hosts else host_code(found)
+    found = found if hosts else host_code(found)
+    return found if labels else label_code(found)
+
+
+LABELS = Change("ADR-983")
+"""The guest change that knows the operation error code `label_forbidden` (the label `ci` before a defect-free Review 1
+of the current head, ADR-983)."""
+LABEL_CODES = {"label_forbidden": "params_invalid"}
+"""Operation error codes of ADR-983 -> the code a guest without `LABELS` knows (the message stays)."""
+
+
+def label_code(code: Any) -> Any:
+    """The code a guest without `LABELS` knows; any other value as it is."""
+    return LABEL_CODES.get(code, code) if isinstance(code, str) else code
+
+
+def without_label_codes(answer: Mapping[str, Any]) -> dict[str, Any]:
+    """An operation answer in the form a guest without `LABELS` accepts: `label_forbidden` named `params_invalid`, with
+    its message where it has one (the hub's refusal has none)."""
+    out = dict(answer)
+    error = out.get("error")
+    if isinstance(error, dict):
+        out["error"] = {**error, "code": label_code(error.get("code"))}
+    return out
 
 
 SHA256 = Change("SHA256-REPOS")

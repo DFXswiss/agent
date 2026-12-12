@@ -16,6 +16,11 @@ A pending pairing from another computer (ADR-067, `agent_platform.remote`) keeps
 private keys in the keychain item `agent-platform` / `<pairing id>` where available, else in `pending.key` (`0600`);
 the paired state above stays untouched until the pairing completes.
 
+`titles.json` (`0600`, PR-LIST-OPEN) keeps the task titles this computer verified, by the SHA-256 of the exact stored
+`task.meta` event they came from (`pulls.title_key`), so `pr list` names its tasks without verifying an unchanged title
+again; a changed event is a new key and is verified. It is a cache of what the hub keeps (KONZEPT E-50): losing it
+costs only the next verification. It holds what the keys in this directory can open anyway.
+
 `replacements.jsonl` (`0600`, ADR-082 section 9.14) keeps one line per pairing that replaced the state of this
 computer and per state deleted after `key_revoked` or by `agents revoke` of this agent: when, the agent replaced, the
 new agent (null for a deletion) and the reason - the one of `--replace --reason`, or a fixed one (`*_REASON`). A new
@@ -33,6 +38,7 @@ import os
 import stat
 import subprocess
 import sys
+import tempfile
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -48,6 +54,9 @@ KEY_FILE = "agent.key"
 PENDING_FILE = "pending.json"
 PENDING_KEY_FILE = "pending.key"
 REPLACEMENTS_FILE = "replacements.jsonl"
+TITLES_FILE = "titles.json"
+TITLES_MAX = 20_000
+"""The most verified task titles `titles.json` keeps (the newest ones)."""
 PARALLEL_REASON = "confirmed in the browser while another pairing completed on this computer (without --replace)"
 """The journaled reason of a pairing that replaces one stored here meanwhile (`Home.replace_state`)."""
 REVOKED_REASON = "revoked at the hub (key_revoked): its state and keys were deleted on this computer"
@@ -183,6 +192,45 @@ class Home:
     def save(self, data: Mapping[str, Any]) -> None:
         self.ensure_dir()
         self._write(self.state_file, json.dumps({**data, "v": STATE_VERSION}, sort_keys=True, indent=1) + "\n")
+
+    # --- titles.json (PR-LIST-OPEN) ---
+
+    @property
+    def titles_file(self) -> Path:
+        return self.path / TITLES_FILE
+
+    def load_titles(self) -> dict[str, str]:
+        """The task titles this computer verified, by the key of the exact stored event (`pulls.title_key`); empty
+        without the file or when it is not of that form - it is a cache, the hub keeps the events. A file with another
+        mode or owner, or a symlink, is `state_damaged` like every file here."""
+        try:
+            text = self._read(self.titles_file)
+        except FileNotFoundError:
+            return {}
+        try:
+            data = json.loads(text)
+        except ValueError:
+            return {}
+        found = data.get("titles") if isinstance(data, dict) else None
+        if not isinstance(found, dict):
+            return {}
+        return {key: value for key, value in found.items() if isinstance(key, str) and isinstance(value, str)}
+
+    def save_titles(self, titles: Mapping[str, str]) -> None:
+        """Keep the newest `TITLES_MAX` verified titles (`0600`, written whole). Through a temporary file of its own
+        name (not `_write`'s fixed one), so two `pr list` running at once never remove each other's file; the last
+        one to finish wins, and a write that fails raises `OSError` for the caller, for whom it is only a cache loss."""
+        kept = dict(list(titles.items())[-TITLES_MAX:])
+        self.ensure_dir()
+        fd, temporary = tempfile.mkstemp(prefix=f".{TITLES_FILE}.", suffix=".tmp", dir=self.path)  # mode 0600
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                handle.write(json.dumps({"v": 1, "titles": kept}, sort_keys=True) + "\n")
+            os.replace(temporary, self.titles_file)
+        except BaseException:
+            with contextlib.suppress(FileNotFoundError):
+                os.unlink(temporary)
+            raise
 
     # --- private keys ---
 

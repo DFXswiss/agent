@@ -7,13 +7,16 @@
 // person links it. The part is read only when the person asks for it; a failed read can be repeated.
 //
 // - `Involved`: the part of a pull-request row (`PullRow`), opened with "Who worked on it".
-// - `InvolvedLookup`: "Who worked on a pull request?" of the workgroup's view – the same part for any pasted address
-//   (`owner/repo#n` or the GitHub address), also for a pull request without a link. "Paste a pull-request address"
-//   (`LinkForm`) links one; this only reads.
+// - `InvolvedLookup`: "Who worked on a pull request?" of the workgroup's view – for any pasted address (`owner/repo#n`
+//   or the GitHub address), also for a pull request without a link, one read (`core/pulls/responsible.ts`
+//   `lookupPull`) answers first who is responsible - the task and the person, over every workgroup the user reads
+//   (`Responsible.tsx`, PR-LIST-OPEN) - and then the same part as a row's. "Paste a pull-request address" (`LinkForm`)
+//   links one; this only reads.
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { formatEventTime, localTimeZone } from '../../core/i18n/format';
-import { parsePullAddress } from '../../core/pulls/address';
+import { parsePullAddress, type PullRef } from '../../core/pulls/address';
+import { lookupPull, type PullLookup } from '../../core/pulls/responsible';
 import type { I18n } from '../../core/i18n';
 import {
   type Entry,
@@ -28,6 +31,7 @@ import { useNow } from '../countdown/useNow';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
 import { useTaskTitle } from './hooks';
+import { ResponsibleAnswer } from './Responsible';
 
 type Status =
   { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; found: Involvement } | { kind: 'error'; code: string };
@@ -196,12 +200,27 @@ export function Involved({ org, link }: { readonly org: string; readonly link: P
   return <Reading status={status} org={org} own={link.taskId} />;
 }
 
-/** "Who worked on a pull request?" of the workgroup's view (module comment). */
+type Lookup =
+  { kind: 'closed' } | { kind: 'loading' } | { kind: 'ready'; found: PullLookup } | { kind: 'error'; code: string };
+
+/** "Who worked on a pull request?" of the workgroup's view (module comment): one read answers who is responsible
+ *  first (`ResponsibleAnswer`), then who worked on it in this workgroup. */
 export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg: string }) {
+  const { app } = useAppEnv();
   const { t } = useI18n();
   const [address, setAddress] = useState('');
   const [invalid, setInvalid] = useState(false);
-  const { status, read } = useInvolvement(org, wg);
+  const [lookup, setLookup] = useState<Lookup>({ kind: 'closed' });
+  const read = async (ref: PullRef) => {
+    setLookup({ kind: 'loading' });
+    try {
+      setLookup({ kind: 'ready', found: await lookupPull(app.tasks, org, wg, ref) });
+    } catch (failure) {
+      setLookup({ kind: 'error', code: sendErrorCode(failure) });
+    }
+  };
+  const status: Status =
+    lookup.kind === 'ready' ? { kind: 'ready', found: lookup.found.involvement } : (lookup as Status);
   return (
     <form
       className="flex flex-col gap-2 rounded border border-gray-200 p-3"
@@ -210,7 +229,7 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
         event.preventDefault();
         const ref = parsePullAddress(address);
         setInvalid(ref === null);
-        if (ref !== null) void read({ ref });
+        if (ref !== null) void read(ref);
       }}
       data-testid="pulls.involved.lookup"
     >
@@ -235,6 +254,9 @@ export function InvolvedLookup({ org, wg }: { readonly org: string; readonly wg:
         <p role="alert" className="text-sm text-red-800" data-testid="pulls.involved.lookup.invalid">
           {t('pulls.link.invalid')}
         </p>
+      )}
+      {!invalid && lookup.kind === 'ready' && lookup.found.responsible !== null && (
+        <ResponsibleAnswer org={org} wg={wg} found={lookup.found.responsible} />
       )}
       {!invalid && <Reading status={status} org={org} own={null} />}
     </form>

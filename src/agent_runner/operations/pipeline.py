@@ -137,7 +137,7 @@ from agent_runner.credentials import cache as credential_cache
 from agent_runner.crypto.errors import CryptoError
 from agent_runner.crypto.ids import uuid7
 from agent_runner.github import app as github_app
-from agent_runner.github import identity, ops, quota, reach
+from agent_runner.github import identity, label_ci, ops, quota, reach
 from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
@@ -945,6 +945,7 @@ class Pipeline:
                         params=checked.get("params", op.params),
                         extra=checked.get("dedupe", {}),
                         attribution=checked.get("data", {}),
+                        label_facts=label_ci.hub_takes_facts(self.env.desired),
                     )
                     if built.size_exceeded and error is None:
                         error = {"code": "size_exceeded", "message": "The parameters are too large."}

@@ -183,3 +183,33 @@ class Checkpoints:
 
 def error(response: httpx.Response) -> tuple[int, Json]:
     return response.status_code, dict(response.json())
+
+
+def rounds_within(
+    read: Callable[[], object],
+    budget_ms: float,
+    *,
+    percentile: int = 95,
+    warmup: int = 5,
+    runs: int = 40,
+    rounds: int = 3,
+) -> list[float]:
+    """The `percentile` (50: the median) in ms of `runs` calls of `read` after `warmup`, per round, until a round is
+    within `budget_ms` (at most `rounds`; the last entry is the round that decides). CI runs the platform suites on four
+    workers at once (`-n 4`, `.github/workflows/platform-runner.yml`) and has no serial lane, so a round slowed by the
+    other workers is measured again: a slow route misses the budget in every round, a busy machine not in all of them.
+    The budget of each round is unchanged."""
+    found: list[float] = []
+    for _ in range(rounds):
+        for _ in range(warmup):
+            read()
+        timings = []
+        for _ in range(runs):
+            start = time.perf_counter()
+            read()
+            timings.append((time.perf_counter() - start) * 1000)
+        timings.sort()
+        found.append(timings[-(-len(timings) * percentile // 100) - 1])
+        if found[-1] <= budget_ms:
+            break
+    return found

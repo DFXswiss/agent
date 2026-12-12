@@ -1098,7 +1098,7 @@ def test_the_zone_and_the_day_of_a_text() -> None:
 
 def test_every_member_writes_a_saved_filter(desk: Desk) -> None:
     scene = desk.scene
-    assert KIND_FEATURES == {"filter.profile": WORK_MANAGEMENT}
+    assert KIND_FEATURES["filter.profile"] == WORK_MANAGEMENT
     ref = new_id()
     for author in (scene.writer, scene.reader, scene.admin):
         response = scene.post(author, scene.org_event(author, "filter.profile", ref=ref))
@@ -1115,7 +1115,8 @@ def test_every_member_writes_a_saved_filter(desk: Desk) -> None:
 
 def test_the_switches_name_the_kinds_they_gate() -> None:
     assert Switches("local", frozenset({WORK_MANAGEMENT})).off_kinds() == frozenset()
-    assert SWITCHED_OFF.off_kinds() == frozenset({"filter.profile"})
+    assert SWITCHED_OFF.off_kinds() == frozenset(KIND_FEATURES)
+    assert "filter.profile" in SWITCHED_OFF.off_kinds()
     event_store.configure(frozenset({"filter.profile"}))
     assert event_store.switched_off() == frozenset({"filter.profile"})
     event_store.configure()
@@ -1171,7 +1172,7 @@ def test_switched_off_the_kind_of_a_saved_filter_is_no_kind_of_the_hub(desk: Des
     """Off: a `filter.profile` is refused like a kind the matrix does not have, a read cannot name it, and a filter
     stored while the feature was on stays stored (ADR-906 section 12, invariant 10)."""
     scene = desk.scene
-    assert event_store.switched_off() == frozenset({"filter.profile"})
+    assert event_store.switched_off() == SWITCHED_OFF.off_kinds()
     event_store.configure()  # a filter saved while the feature was on
     kept = scene.org_event(scene.writer, "filter.profile", ref=new_id())
     assert scene.post(scene.writer, kept).status_code == 200
@@ -1571,7 +1572,7 @@ def test_switched_off_a_write_of_the_kind_is_refused_like_an_unknown_kind_for_ev
     and a person of another organization, with and without the notify flag, and in a batch after a valid event. A
     caller who is refused for another reason first is refused for that reason, whatever the kind."""
     scene = desk.scene
-    assert event_store.switched_off() == frozenset({"filter.profile"})
+    assert "filter.profile" in event_store.switched_off()
     answers: set[tuple[int, bytes]] = set()
     free: dict[str, Any] = {"extensions": {"contract": False}}
 

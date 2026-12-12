@@ -67,6 +67,9 @@ MAX_SAFE = 2**53 - 1
 LIST_MAX = 1000
 UUID7_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 CURSOR_RE = re.compile(r"[A-Za-z0-9_-]{1,256}")
+STATE_RE = re.compile("open")
+"""`state` of `GET /v1/workgroups/{wg}/pr-links`: `open` lists only the links the hub keeps as open
+(`store.OPEN_FILTER`); absent lists every link."""
 Uuid7 = Annotated[str, StringConstraints(pattern=f"^{UUID7_RE.pattern}$")]
 Tag = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$")]
 Sealed = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]{378}[AEIMQUYcgkosw048]$")]
@@ -472,12 +475,21 @@ def _query(name: str, value: str | None, pattern: re.Pattern[str]) -> str | None
 
 
 def _pr_links(
-    context: HubContext, user: UUID, wg: UUID, *, task: str | None, cursor: str | None, limit: int
+    context: HubContext,
+    user: UUID,
+    wg: UUID,
+    *,
+    task: str | None,
+    cursor: str | None,
+    limit: int,
+    open_only: bool = False,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
         task_id = None if task is None else UUID(task)
-        return store.list_links(connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock())
+        return store.list_links(
+            connection, wg, task_id=task_id, cursor=cursor, limit=limit, now=context.clock(), open_only=open_only
+        )
 
 
 @router.get("/v1/workgroups/{wg}/pr-links", auth="browser", right="wg:read", read_resource="workgroup.pr_links")
@@ -489,11 +501,15 @@ async def get_pr_links(
     task: str | None = None,
     cursor: str | None = None,
     limit: str | None = None,
+    state: str | None = None,
 ) -> dict[str, Any]:
     user, wg_id = cast(UUID, principal.principal_id), path_id(wg)
     found_task, found_cursor = _query("task", task, UUID7_RE), _query("cursor", cursor, CURSOR_RE)
+    open_only = _query("state", state, STATE_RE) is not None
     count = parse_count(limit, store.LIST_DEFAULT, 1, store.LIST_MAX)
-    work = functools.partial(_pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count)
+    work = functools.partial(
+        _pr_links, context, user, wg_id, task=found_task, cursor=found_cursor, limit=count, open_only=open_only
+    )
     return await asyncio.to_thread(work)
 
 

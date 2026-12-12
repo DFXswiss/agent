@@ -65,6 +65,10 @@
         {
           "type": "browser_live",
           "data": "ws/sse/browser_live.json"
+        },
+        {
+          "type": "pr_watch",
+          "data": "ws/sse/pr_watch.json"
         }
       ],
       "from_client": []

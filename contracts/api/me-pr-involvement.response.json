@@ -95,6 +95,25 @@
               }
             ],
             "description": "the task's newest task.meta event exactly as stored, null without one; the client opens and verifies it"
+          },
+          "assignee_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the task's responsible user (PR-LIST-OPEN), null without one; absent from an older hub"
+          },
+          "opened": {
+            "type": "array",
+            "maxItems": 3,
+            "items": {
+              "$ref": "../common.json#/$defs/stored_event"
+            },
+            "description": "the task's oldest task.meta events exactly as stored, oldest first (PR-LIST-OPEN): the first signed author that is a person or an agent account opened the task; absent from an older hub"
           }
         },
         "required": [

@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ws/sse/pr_watch.json",
+  "title": "stream frame pr_watch",
+  "description": "Data of the stream frame pr_watch of GET /v1/stream (03-api.md section 5, PR-LIST-OPEN): the link's kept merge state after a watch report changed it, for browsers whose user reads the link's workgroup.",
+  "$ref": "objects.json#/$defs/data_pr_watch"
+}
