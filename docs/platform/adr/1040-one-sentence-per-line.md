@@ -50,14 +50,25 @@ Its rules, exactly:
 - `line-length`: a line has more than 400 characters (Unicode code points).
   Exempt are the lines of fenced and indented code blocks, and a line whose content behind its block quote and list markers is a single token without whitespace, such as a long URL.
 - `one-sentence-per-line`: a prose line holds a sentence boundary.
-  A boundary is a `.`, `!` or `?` outside code spans, link destinations (with their title), HTML tags and autolinks, optionally followed by closing quotes, brackets or emphasis markers (`)]"'”’»*_`), then a space or tab, then the start of a new sentence: an upper-case letter or a backtick, optionally behind opening quotes, brackets or emphasis markers (`*_"“„‘'([«`).
-  A `.` is no boundary when the word before it is an abbreviation of the check's list (`e.g`, `i.e`, `vs`, `cf`, `z` and `B` of `z. B.` as single letters, `bzw`, `ggf`, `vgl`, `Nr`, month names and others), a single letter (initials) or a number of one or two digits (German ordinals and dates such as `12. Dezember`); an escaped `\.` never is.
+  A boundary is a `.`, `!` or `?` outside code spans, link destinations (with their title), HTML tags and autolinks, optionally followed by closing quotes, brackets or emphasis markers (`)]"'“”’»*_`, with the German closing quote `“`),
+  then a space or tab, then the start of a new sentence: an upper-case letter or a backtick, optionally behind opening quotes, brackets or emphasis markers (`*_"“„‘'([«`).
+  A `.` is no boundary when the word before it is an abbreviation of the check's list (`e.g`, `i.e`, `vs`, `cf`, `z` and `B` of `z. B.` as single letters, `bzw`, `ggf`, `vgl`, `Nr`, month names and others) or a single letter (initials).
+  Nor is it after a number of one or two digits that a German month name or its abbreviation follows (a date such as `12. Dezember` or `1. Dez.`, the list `MONTHS`), or that opens the text of the line behind emphasis markers only (a numbering such as `**2. Title**`); after every other number it is a boundary (`ADR-027 section 3. Additive only.`).
+  An escaped `\.` never is one.
   A prose line is a line of a paragraph as CommonMark parses it: headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
-  The block scanner of the check follows CommonMark with GitHub tables; it classified every line of the 842 tracked files exactly like `markdown-it-py` (CommonMark preset with tables), apart from the front matter of six skill files, which `markdown-it-py` does not know without a plugin.
+  The block scanner of the check follows CommonMark with GitHub tables.
+  A list item has to be non-empty and, if ordered, start at 1 only where it would interrupt a paragraph of its own container; a line that leaves the container of the open paragraph ends it with any list item, so `2.` after the paragraph of item `1.` is the next item, and a table ends at any list item.
+  It reads every tracked Markdown file (850, the exempt ones included) exactly like `markdown-it-py` (CommonMark preset with tables): the kind of every line, the list items that open on each line and the text of every prose line behind its container markers; the front matter of six skill files, which `markdown-it-py` does not know without a plugin, is compared as blank lines.
 - `table-prose`: a cell of a table has more than 120 characters or holds a sentence boundary.
 - `data-table`: an entry of the list of kept tables (below) names a table the file no longer has.
 
-The heuristic finds the boundaries that matter and almost no false ones; it misses a boundary before a digit or a lower-case word, and the bound is the backstop for what it misses.
+The heuristic finds the boundaries that matter and almost no false ones; the bound is the backstop for what it misses.
+It misses, exactly:
+a boundary whose next sentence starts with anything but an upper-case letter or a backtick behind the opening marks (a digit, a lower-case word);
+a `.` after a word of the abbreviation list, a single letter, a German date or a numbering in emphasis as above;
+a `.`, `!` or `?` behind which, after the listed closing marks, no space or tab follows (`end.Next`, `end.}`);
+and every `.`, `!` or `?` inside a code span, a link destination, an HTML tag or an autolink, or escaped by a backslash.
+A sentence that ends with `:` or `;` has no boundary by design.
 
 Exemptions, each named in the check:
 
