@@ -13,11 +13,9 @@ from typing import Any
 
 import pytest
 
-from agent_hub.config import HubConfig
 from agent_hub.device.features import MODEL_ACCESS_ORDER
 from agent_hub.models.access import SHARED
 from tests.platform.hub.capacity.test_moves import ROOM, Moves, _cut_scene
-from tests.platform.hub.conftest import WITHOUT_TASK_HANDLING
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
@@ -30,11 +28,17 @@ ON_DFX = ("platform", None, None)
 """`(kind, source, key)` of an order for DFX access."""
 
 
-@pytest.fixture
-def hub_config(hub_config: HubConfig) -> HubConfig:
-    """The sessions here run on the owner's default model, which a role model of ADR-1012 would precede: the billing
-    hub of this package without the feature `task_handling`."""
-    return replace(hub_config, features=WITHOUT_TASK_HANDLING)
+def _session_model(keys: Keys, model: str) -> None:
+    """The organization's model of a session that works alone (ADR-1012 section 4): the hub stores it on a new task as
+    its role model, which precedes the owner's default model."""
+    keys.execute(
+        "INSERT INTO hub.org_task_handling (org_id, orchestrator_model, executor_model, session_model,"
+        " default_handling, set_by, set_at) VALUES (%s, 'claude-fable-5-2', 'claude-opus-5-5', %s, 'session', %s,"
+        " now()) ON CONFLICT (org_id) DO UPDATE SET session_model = EXCLUDED.session_model",
+        keys.org,
+        model,
+        keys.bill.scene.writer.id,
+    )
 
 
 def _scene(keys: Keys) -> tuple[Desk, str]:
@@ -52,6 +56,7 @@ def _working_on_dfx(keys: Keys, desk: Desk) -> tuple[str, str]:
     """A task whose main session works on the org device, bound to DFX access and `PRO` by its first order; then the
     owner prefers nothing any more, so a session without a binding takes the free subscription."""
     _settings(keys, "platform", PRO)
+    _session_model(keys, PRO)
     task, session = desk.started()
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     assert _bound(keys, session) == (OPENROUTER, PRO)
@@ -137,6 +142,7 @@ def test_the_next_session_after_a_cut_move_takes_the_binding_over(keys: Keys, mo
     desk, _pooled = _scene(keys)
     moves.room = _further_device(keys, desk, ROOM)
     _settings(keys, "platform", PRO)
+    _session_model(keys, PRO)
     task, session, prompt = _cut_scene(moves)
     assert _bound(keys, session) == (OPENROUTER, PRO)
     _settings(keys)
