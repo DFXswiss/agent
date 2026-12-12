@@ -43,7 +43,8 @@ In
 production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
 two SSH approvals of that commit from two different approver devices (open: no tool for these approvals yet).
 The
-running hub serves until step 4. A step that turns red ends the release (step 5 first decides its way back, below).
+running hub serves until step 4.
+A step that turns red ends the release (step 5 first decides its way back, below).
 In DEV and STG a commit that is at fault is marked on the host and not
 tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.

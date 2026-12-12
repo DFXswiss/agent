@@ -70,7 +70,8 @@ C (32 GB) is always several VM steps behind A and B (hundreds of GB) in free RAM
     Their CPU is in the load average.
 - Signal: Sessions placed that do not work yet
   - A / B / C at 15:39: (hub: `hub.session` states `requested` … `prompt_delivering`, `resuming`)
-  - Verdict: **Used** for what the load does not hold yet: each counts 0.75 cores (`SESSION_LOAD_PCT`, A's measured 0.74 rounded up) over the device's `cpus`: 2.1 points on 36 cores, 6.3 on 12. They are the hub's own rows, so a placement counts at once - within a re-scheduling round as well (`reschedule.booked`).
+  - Verdict: **Used** for what the load does not hold yet: each counts 0.75 cores (`SESSION_LOAD_PCT`, A's measured 0.74 rounded up) over the device's `cpus`: 2.1 points on 36 cores, 6.3 on 12.
+    They are the hub's own rows, so a placement counts at once - within a re-scheduling round as well (`reschedule.booked`).
     A main session that started without a first prompt and waits in `prompt_delivering` for the person ([KONZEPT E-56](../KONZEPT.md#e-56), the watchdog's `at_terminal`) is left out: its start is done, however long the person takes to type; it counts again once a prompt waits for its delivery (`load.starting`).
 - Signal: A longer smoothing (e.g. 5 minutes)
   - A / B / C at 15:39: -

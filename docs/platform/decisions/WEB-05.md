@@ -141,7 +141,8 @@ High, fixed: pulled history events were not checked against the session and
     appeared as chat rows (now hidden like verified ones, 3).
     Medium, kept with reason: the stream reconnect per watch
     change (9, the API has no other way); the edits of foreign files and the spec location are minimal and named in
-    18 and 16. Low, fixed: refit on geometry change, a malformed `created_at` no longer breaks the session tree, the
+    18 and 16.
+    Low, fixed: refit on geometry change, a malformed `created_at` no longer breaks the session tree, the
     no-input spec asserts that the keys reach the terminal's text area.
     Low, kept: frame code `m` is part of the
     contract (`contracts/guest/journal/record.json`, recorder restart marker) and never written; author names come from

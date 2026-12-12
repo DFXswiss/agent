@@ -1,6 +1,7 @@
 # HOT-33 – contract changes
 
-ADR-027 section 3. Additive only.
+ADR-027 section 3.
+Additive only.
 Decisions: `docs/platform/decisions/HOT-33.md`.
 
 - `enums/operation-error-codes.json` (and `common.json#/$defs/operation_error_code`): `repo_read_only` - the GitHub

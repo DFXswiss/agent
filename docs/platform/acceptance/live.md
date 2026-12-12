@@ -1,6 +1,7 @@
 # Live tests LIVE-01..LIVE-04 – acceptance evidence (LVT-01)
 
-Specification: `07-testing.md` sections 2.4 and 6. Decisions: `docs/platform/decisions/LVT-01.md`.
+Specification: `07-testing.md` sections 2.4 and 6.
+Decisions: `docs/platform/decisions/LVT-01.md`.
 Devices by role
 only: the **runner device** (topology T1: hub, browser, orchestrator, runners, VMs, doubles and the live bridge) and
 the **operator's machine** (secrets, the Claude subscription profile, the transport to the runner device).

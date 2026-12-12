@@ -384,7 +384,8 @@ The case of the incident: a turn whose work VM start (a `workvm.request`, an imp
 1. **When.**
    The task's device is short (section 1), its VM start queue (VM-QUEUE) holds a work start of the task
    (kind `work`, its `task_id`) that waits longer than `SLOW_QUEUE_SECONDS`, another device has room for the task, and
-   the hub sees none of the cases of section 5. VM-QUEUE names no session and reports only the oldest `REPORT_MAX`
+   the hub sees none of the cases of section 5.
+   VM-QUEUE names no session and reports only the oldest `REPORT_MAX`
    entries of a device (`agent_runner/admission.py:353-373`): the hub asks by task, the device decides whether the
    waiting start belongs to the main session's running turn, and a start beyond `REPORT_MAX` is seen once it moves up.
    The job `capacity.rebalance` checks this every round.

@@ -34,7 +34,8 @@ Small decisions of the hook package (05-runner.md sections 5.2–5.5, 4.6 nos. 2
    Dangling symlinks are followed to
    their target.
    Every other error (permission, loop, file used as directory, name too long, `readlink` failure)
-   makes the path unresolvable → deny rule 4. `os.path.realpath` itself is not used because its non-strict mode
+   makes the path unresolvable → deny rule 4.
+   `os.path.realpath` itself is not used because its non-strict mode
    ignores such errors and would treat an unreadable symlink as a plain directory.
 5. **Hard links (ATK-35).**
 An existing non-directory with `st_nlink > 1` (checked on both resolved candidates) is
@@ -69,7 +70,8 @@ Besides a leading `/` or `~`, a `..` segment and NUL, brace alternatives that st
    This
    may deny a few harmless patterns such as `a{,/b}`; the rule stays deterministic.
    A non-string pattern is denied by
-   rule 3. Grep's `pattern` is a content regex and not checked.
+   rule 3.
+   Grep's `pattern` is a content regex and not checked.
 10. Deny texts and the block reason are constants in `policy.py`; a test keeps them equal to
     `contracts/mcp/hook-deny-reasons.json` and the schema `mcp/objects.json#/$defs/deny_reason`.
     The platform tool list
@@ -90,7 +92,8 @@ Besides a leading `/` or `~`, a `..` segment and NUL, brace alternatives that st
     `SubagentStart` adds `guest.error subagent_hook_seen`.
 13. PostToolUse `Write`/`Edit` journal `session.tool` (05 section 5.5): input = JSON of `tool_input` (sorted keys),
     result = `tool_response` text, each cut at 64 Ki characters; `input_summary` = `file_path` (≤ 256); `is_error`
-    false (failures arrive as `PostToolUseFailure`); `duration_ms` from the body when it is a valid count, else 0. Only
+    false (failures arrive as `PostToolUseFailure`); `duration_ms` from the body when it is a valid count, else 0.
+    Only
     with a valid `tool_use_id`.
     **Interface for GST-05:** the transcript reader must not journal a second
     `session.tool` for a `Write`/`Edit` `tool_use_id` already recorded by the hook.

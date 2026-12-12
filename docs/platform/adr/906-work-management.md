@@ -353,7 +353,8 @@ the contract changes `contracts/changes/WM-02.md`).
   Every type has one of three levels – epic, standard, sub-task – and an icon: one code of a
   closed list of icon codes.
   The list is part of the hub's codes, set with the built-in types' codes by the package of
-  this section, and the hub refuses any other code; how a code is drawn is section 10. A topic chooses which types it
+  this section, and the hub refuses any other code; how a code is drawn is section 10.
+  A topic chooses which types it
   offers.
   Every existing task is a Task.
 - **Hierarchy in three levels.**
@@ -443,7 +444,8 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
   Dropping a card on
   another column is one status change through the hub with the checks of section 1, together with its new rank; a
   column no transition leads to takes no drop, and what a card shows between the drop and the hub's answer, and after
-  a refusal, is the rule of drag and drop in section 10. A card shows key, title, type icon, priority, assignee,
+  a refusal, is the rule of drag and drop in section 10.
+  A card shows key, title, type icon, priority, assignee,
   labels and the epic badge.
 - **A topic has a board without configuration:** a default board computed from its workflow.
   Configured boards are
@@ -455,7 +457,8 @@ read actions, contracts, database tables and indexes, bounds, pages and their ro
   The count behind the mark is the hub's over all tasks of the column; the
   mark shows no number of unreadable tasks beyond the column's count (invariant 2, the exception of a bound).
 - **Board configuration** holds the mode (Scrum or Kanban, section 4), the columns with their statuses and limits,
-  the swimlane and quick filters, which are queries of section 6. The unit a board counts in is section 4's.
+  the swimlane and quick filters, which are queries of section 6.
+  The unit a board counts in is section 4's.
 - **The situation board stays its own view:** that is the order's name for the existing board, the third mode of the
   task overview (ADR-108; its columns are named in the Context), with its code in saved views.
   Its label changes when
@@ -1298,11 +1301,13 @@ What it settled:
   calling the task overview the dashboard until a package that touches one changes it.
   A dashboard is a sealed object
   of its author, shareable like a view.
-  Sprint health is no report: a gadget links to its place of section 4. A gadget
+  Sprint health is no report: a gadget links to its place of section 4.
+  A gadget
   shows a figure or a short beginning of something whose one place is elsewhere, and links to that place: the results
   of a filter, a pie chart by a field, sprint health, the tasks assigned to me, a report (open decision D-906-3).
 - A gadget's figure is a hub answer; a count per value of a hub field – a pie by status or by assignee – is the
-  grouped count of section 6. A gadget over a sealed value – the results of a query with a client part, a pie
+  grouped count of section 6.
+  A gadget over a sealed value – the results of a query with a client part, a pie
   by a label or a custom field – is counted by the client over the bounded scan and says so (D-906-11).
 
 **Where each datum lives.**
@@ -1363,7 +1368,8 @@ indexes, bounds, pages and their routes, commands and options, tests.
 - **The actor of a trigger** is who caused the change, and a rule may use it in a condition and as the person an
   action assigns.
   It is a value of the trigger's context that WM-14 adds to the conditions of a rule, not a function
-  of the query language of section 6. For a change by a person it is that person.
+  of the query language of section 6.
+  For a change by a person it is that person.
   A change the hub made itself – its
   own status paths, a pull request reported to it, a due day – and a change made by an agent, or by a device carrying
   out an agent's operation, have no person as their actor: a condition that asks for a person is false, and an action
@@ -2152,7 +2158,8 @@ Each has a recommendation; the packages build by it until the owner decides othe
   (section 6).
   Its words, of the filter `assignee`: "When it is absent, the hub applies the default of the caller's
   kind: **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a
-  **session** (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others. **a
+  **session** (point 5): `me`, the acting person of point 1.
+  This keeps orchestrators off the work of others. **a
   browser session** (the web app): the person's stored view (point 8), `all` while there is none."
   A query can state its own assignee clause, and every client sends the same
   query (the agent tool today, the web client with WM-11). (a) A request that carries a query gets no default: the same query selects the same rows in every client,

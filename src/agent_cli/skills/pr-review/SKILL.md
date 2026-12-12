@@ -313,7 +313,8 @@ Choosing that comment ignores the second run.
 The newest
 well-formed second-run comment that covers this head still returns a ready
 pull request to draft when its JSON boolean `blocks_merge` is true and
-`defects` is an integer >= 1. The reason is `Review defects block the merge`.
+`defects` is an integer >= 1.
+The reason is `Review defects block the merge`.
 A write hold does not keep Ready.
 A newer well-formed second-run comment
 with `blocks_merge` false clears that.

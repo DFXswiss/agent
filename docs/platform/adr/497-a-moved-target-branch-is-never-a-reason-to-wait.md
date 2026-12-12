@@ -158,7 +158,8 @@ At most two
 answers in a row per session; after that the case is still counted and reported, so a session that ignores the rule is
 shown to people instead of being woken forever.
 
-Structured signals decide everything but item 2. A reliable check without reading the text would need the session to
+Structured signals decide everything but item 2.
+A reliable check without reading the text would need the session to
 declare why it ends a turn (an operation or a structured end state) - a larger change of the guest and the harness
 that this decision does not make; the text check is kept narrow and is only one of four conditions.
 

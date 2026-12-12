@@ -1,6 +1,7 @@
 # SUB-SUMMARY – contract changes
 
-ADR-027 section 3. Request of 2026-12-04: the figures of "My subscriptions" are computed once, by the hub; the page
+ADR-027 section 3.
+Request of 2026-12-04: the figures of "My subscriptions" are computed once, by the hub; the page
 and the agent tool show the same (ADR-091 section 3e).
 Replaces the route of SUB-HISTORY.
 

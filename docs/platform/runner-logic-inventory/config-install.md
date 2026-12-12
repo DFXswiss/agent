@@ -643,7 +643,8 @@
 - two devices differ: A device that fails a check (clock skew, boundary watcher down, `hardware_only`) keeps receiving work, because nobody but the person at the terminal sees it.
 - verdict: stays
 - why: measuring and reporting the device's own state is the device's part; `MIN_LANDLOCK_ABI` and the credential lists are requirements of the release itself.
-  The verdict thresholds for clock skew, queue age and guest stand were split off as RV-05 by Review 2. `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
+  The verdict thresholds for clock skew, queue age and guest stand were split off as RV-05 by Review 2.
+  `check_login_cli`, `check_operator_subscriptions` and `check_operator_github` go with P6.
 - adr538: P0 added `hardware_only`; P6 removes `login_cli` and lets `hardware_only` fail
 - risk: medium
 
@@ -686,8 +687,10 @@
   MI-01 to MI-09 and MI-12 need one common mechanism: a device settings section the hub sends (in `GET /v1/device/state` or per order) and the device applies, with `runner.env` reduced to MI-13.
   Implement that mechanism once; then each group of settings moves by deleting its `AGENT_RUNNER_*` name (refused with `config_invalid`, as ADR-538 section 6 does for the credential settings).
   Defaults in the code (`_INTEGERS`) are themselves decisions: after the move a missing value should be an error, not a default.
-- **`MAC_OPERATORS` (MI-12) and `MODEL_CATALOG` (MI-09) are missing from ADR-538 section 6.** Both are access or product policy in a device file and are neither refused by the strip nor reported by `hardware_only`.
-- **`GUEST_OPERATOR_ROOT` (MI-10)** is explicitly kept on the device by ADR-538 section 1. Moving its value to the hub contradicts no rule there (it concerns the VMs only) but needs a note in that ADR.
+- **`MAC_OPERATORS` (MI-12) and `MODEL_CATALOG` (MI-09) are missing from ADR-538 section 6.**
+  Both are access or product policy in a device file and are neither refused by the strip nor reported by `hardware_only`.
+- **`GUEST_OPERATOR_ROOT` (MI-10)** is explicitly kept on the device by ADR-538 section 1.
+  Moving its value to the hub contradicts no rule there (it concerns the VMs only) but needs a note in that ADR.
 - **Rights: MI-31, MI-32 and MI-33 belong together.**
   The profile name the device stamps into a verdict (`reviews/executors.py`) comes from MI-31, and the merge criteria compare it.
   MI-33 is the item with the largest functional gap today: verdicts and committers are counted per device, which is wrong as soon as review and development sessions run on different devices.

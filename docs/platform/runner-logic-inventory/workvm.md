@@ -635,7 +635,8 @@
   `workvm.state`, `workvm.run`, `test.run` and `browser.*` are sealed under the workgroup key.
   So "moves" has two targets:
   - Decisions on metadata go to the hub: admission, queue, placement, size cap, credit, idle times, billing attribution, image tag, profiles (WV-01, 02, 04-10, 12, 14-17, 23, 24, 26-28, 30, 32, 36, 40).
-  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 38, 39, 42. Those five should be one package with P7 rather than new hub code.
+  - Decisions on content go, as ADR-538 section 4a / P7 already plans, into the session's guest with facts from the central executor: WV-03, 33, 38, 39, 42.
+    Those five should be one package with P7 rather than new hub code.
     For WV-38 and WV-39 the facts (repository visibility, the Review 1 comment) come from P4.
 - **One work package for the VM order.**
   WV-06, 07, 08, 09, 10, 30 and 37 depend on each other.

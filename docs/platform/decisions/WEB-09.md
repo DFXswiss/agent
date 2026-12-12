@@ -150,7 +150,8 @@ Medium, fixed: duplicate originals in other tasks (11), lost
     label for unverifiable parameters, the purpose check (13).
     Low, kept: device-code countdown on the device clock
     (4); the device picker shows ID prefixes – device names (`device.profile`) belong to the devices screen of WEB-07
-    and can be reused there later; foreign edits are listed in 16. The WEB-05 test `chat.test.tsx` gained a
+    and can be reused there later; foreign edits are listed in 16.
+    The WEB-05 test `chat.test.tsx` gained a
     `platform.read` item, the only kind without a renderer left, so the "no renderer" path stays covered; the WEB-08
     test `invite-org.test.tsx` now unmounts at the first tick that shows the verification (its 50 ms poll often came
     after the verification ended, which left a branch of `OrgInvite.tsx` uncovered at random) and holds a failing lookup

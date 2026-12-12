@@ -270,7 +270,8 @@ Alone the step now holds its budget: 5.85–5.96 s
    With 28 parallel clones it takes 10.7–12.8 s: 28 VMs × 4 vCPU boot at once on 36 cores;
    the runner's serial sections are short.
    Not optimised; the estimate in such a burst stays the residual risk of
-   PFM-01 decision 5. The PERF bounds hold (PERF-02 max 6.70 s in the KOR-13 measurement).
+   PFM-01 decision 5.
+   The PERF bounds hold (PERF-02 max 6.70 s in the KOR-13 measurement).
 
 ## 7. Re-measurement after the hedged outbox push (ACC-FINAL, ADR-050)
 

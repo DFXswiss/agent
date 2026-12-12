@@ -88,7 +88,8 @@ Authorize, copy the shown code and send it on stdin:
    the next 900 s round; 05-runner.md §10.6a); until then it may still show the old
    `check_needed` or `login_needed`.
    If the address is wrong, log it out at once
-   (`subscriptions logout --id <subscription_id>`) and start again at step 1. Then sign out of claude.ai before the
+   (`subscriptions logout --id <subscription_id>`) and start again at step 1.
+   Then sign out of claude.ai before the
    next subscription.
 
 ## 3. Read-only subscriptions (measure only)

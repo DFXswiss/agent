@@ -79,7 +79,8 @@ silent or ambiguous.
 ## Signature gate and pipeline (`auth/gate.py`, `http/pipeline.py`)
 
 11. **Malformed signature headers** (incomplete, repeated, non-ASCII, wrong key-ID form, time, nonce or signature
-    length) are `401 signature_missing`, as in the legacy `KeyGate` check 1. Order: headers → time window 120 s →
+    length) are `401 signature_missing`, as in the legacy `KeyGate` check 1.
+    Order: headers → time window 120 s →
     key (resolver) → signature → nonce (600 s store, rows older than the window deleted on every insert and by the job
     `request_nonce.purge` every 60 s).
     Since rule [E-66](../KONZEPT.md#e-66) (the hub does not delete) both move the

@@ -1,6 +1,7 @@
 # KOR-25 – contract changes
 
-ADR-027 section 3. Additive only: every message that was valid stays valid; new hubs, runners and guests refuse what
+ADR-027 section 3.
+Additive only: every message that was valid stays valid; new hubs, runners and guests refuse what
 an older counterpart cannot know (an unknown operation type is `unknown_type` at the hub, H3, and in the guest).
 
 ## Operation types (`ops/`)

@@ -155,7 +155,8 @@ device can therefore neither cause nor avoid a charge.
   *Since 2026-11-25 the setting stays 0:* there is no
   automatic start credit ([E-14](../KONZEPT.md#e-14)); the operator distributes credit by hand, also before the first
   price list (a credit creates the account at once).
-- **Exhausted** means a price list is in force and the balance is ≤ 0. A booking may take the balance below 0 (a
+- **Exhausted** means a price list is in force and the balance is ≤ 0.
+  A booking may take the balance below 0 (a
   request in flight is booked in full); the overdraft is bounded by the stop rules below.
 
 ### 6. Enforcement

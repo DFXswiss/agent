@@ -34,7 +34,8 @@ Small decisions of the work package; the specification is `05-runner.md` §4.3�
    rights (the kernel refuses directory rights there).
 7. Every failure, including usage errors, exits with 126 (the session then fails with `sandbox_failed`).
 8. Landlock scoping of ABI 6 (abstract UNIX sockets, signals) is not requested: §4.3 does not ask for it and the
-   reference guest kernel (6.8) has ABI 4. A later package may add it behind an ABI check.
+   reference guest kernel (6.8) has ABI 4.
+   A later package may add it behind an ABI check.
 
 ## Unit (`unit.py`)
 9. The environment is passed with `--setenv=KEY=VALUE` (one D-Bus array entry each, no unquoting by systemd)
@@ -151,6 +152,7 @@ The unit name is
 30. Not changed: (L2) ABI 6/7 add no filesystem rights, so `handled_fs` is complete up to ABI 7; scoping see no. 8.
     (L3) DNS to the local resolver is stopped only by the egress rules (Landlock has no UDP control), a spec-level
     property of §4.3.
-    (L6) `probe.py` see no. 1. (L7) `GUEST_CI_PYTEST_ARGS` is operator input on the runner device;
+    (L6) `probe.py` see no. 1.
+    (L7) `GUEST_CI_PYTEST_ARGS` is operator input on the runner device;
     the session token on the `systemd-run` command line is visible only outside the sandboxes (sessions have
     `ProtectProc=invisible`), as the specification passes it as environment.

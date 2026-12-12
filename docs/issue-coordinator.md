@@ -299,7 +299,8 @@ asks.
 `park_poll_seconds` is an integer at least
 zero and defaults to 120.
 `lane_retries` is an integer at least zero and
-defaults to 2. `max_rounds` is an optional positive worker-wide limit.
+defaults to 2.
+`max_rounds` is an optional positive worker-wide limit.
 `max_rounds_by_model` maps model identifiers to positive limits and defaults to
 `{}`.
 `a38_second_review` is `"external"` or `"model"`, only for an A38 worker,
@@ -313,7 +314,8 @@ The other seven
 keys are operating parameters; changing them does not stop an accepted task.
 For an existing issue worker that sets none of them, waiting tasks are observed
 every 120 seconds, incomplete lanes are retried twice, and the round limit is
-10. `"park_poll_seconds": 0` and `"lane_retries": 0` restore the earlier
+10.
+`"park_poll_seconds": 0` and `"lane_retries": 0` restore the earlier
 timing.
 The round limit has no off value; `max_rounds` and
 `max_rounds_by_model` can only raise or lower it.
@@ -765,7 +767,8 @@ pair.
    summaries) stay in that round.
    The limit is pinned when
    the task is created: submitted `--max-rounds`, then the implementer model's
-   `max_rounds_by_model` entry, then worker `max_rounds`, then 10. Its origin is
+   `max_rounds_by_model` entry, then worker `max_rounds`, then 10.
+   Its origin is
    `submit`, `model`, `worker`, or `default`; no value disables it.
    Before the
    next round would exceed it, the script starts one assessment check lane over
@@ -1369,7 +1372,8 @@ of an A38 task, also while blocked or asking, first checks for a merge the same 
 ### Trusted readiness JSON contract
 
 Configured `readiness_argv` must print a single JSON object on stdout and exit
-0. Installation defaults remain unconfigured (`NULL`); operators add the argv
+0.
+Installation defaults remain unconfigured (`NULL`); operators add the argv
 explicitly.
 Required shape (exact HEAD + base binding):
 
@@ -1890,7 +1894,8 @@ checks `no_live_lane` before `implement`, `inner_review`, `pr_gates_first`, and
 Other issue preconditions remain in phase
 handlers.
 
-Every order pull request gets review 1 and review 2. The roles bound to
+Every order pull request gets review 1 and review 2.
+The roles bound to
 `<implementer>:implementer`, where `<implementer>` is the effective implementer,
 and to `<first>:reviewer`, `<first>:pr-reviewer-quality`, and
 `<first>:pr-reviewer-logic` must name one model.

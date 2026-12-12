@@ -91,7 +91,8 @@ Status: Proposed (2026-12-09); amends [ADR-098](098-working-modes.md) §5 (the r
 ### 3. The step machine
 
 Constants of version 1 (settings of a later version, section "Deviations"): `POLL` 180 s, `REVIEW_WAIT` 4 h,
-`FIX_WAIT` 2 h, `CHECKS_WAIT` 6 h, `CLOSED_POLL` 1 h, `ROUNDS` 10. A step that waits requests a fresh
+`FIX_WAIT` 2 h, `CHECKS_WAIT` 6 h, `CLOSED_POLL` 1 h, `ROUNDS` 10.
+A step that waits requests a fresh
 `github.get_pull_request` `brief` (in a review step also a `github.list_reviews`) for the next step.
 A step that wakes
 the session requests the operation it hands over last, so the wake carries it: a fresh read, a fresh
@@ -197,7 +198,8 @@ The owner decides this ADR itself, with its two amendments of ADR-098 (§5, §9)
 
 ### 6. What of ADR-098 steps 2 and 3 the slice needs
 
-ADR-098 §9 lets step 4 follow steps 1 and 3. This slice needs step 1 only:
+ADR-098 §9 lets step 4 follow steps 1 and 3.
+This slice needs step 1 only:
 
 - Not needed: `orchestrator`, `merge_lane`, `mac_checks`, `notifications`, `subscription_login`, the `a38` test report
   (a public repository's checks run on GitHub Actions; a private repository's local CI report stays the session's, as

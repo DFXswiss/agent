@@ -1,6 +1,7 @@
 # DB-TRUTH (pull request 898) – contract changes
 
-ADR-027 section 3. Owner rule of 2026-12-10: "Das Frontend zeigt an, was in der Datenbank steht.
+ADR-027 section 3.
+Owner rule of 2026-12-10: "Das Frontend zeigt an, was in der Datenbank steht.
 Punkt.
 Nichts
 anderes."

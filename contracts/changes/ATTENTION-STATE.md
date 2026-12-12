@@ -1,7 +1,8 @@
 # ATTENTION-STATE – contract changes (the hub serves the agent state, situation and next step of a task)
 
 Decision: owner's decision of 2026-12-04 ("Kann nicht sein, dass irgendwas im Frontend berechnet wird, was ins Backend
-gehört."), ADR-076 section 9. What a client shows of an attention record is computed once, by the hub
+gehört."), ADR-076 section 9.
+What a client shows of an attention record is computed once, by the hub
 (`agent_hub.attention.derive.served`), and the web client and `agent-platform` compute none of it.
 
 ## API (`api/objects.json`)

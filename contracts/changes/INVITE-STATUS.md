@@ -1,6 +1,7 @@
 # INVITE-STATUS – contract changes
 
-ADR-027 section 3. The hub computes what the web client and the agent tool computed each on their own (owner's
+ADR-027 section 3.
+The hub computes what the web client and the agent tool computed each on their own (owner's
 decision of 2026-12-04: a business state is computed once, by the hub).
 
 ## `api/org-invites-list.response.json`: `status`, `accepted_by`

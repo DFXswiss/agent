@@ -1,6 +1,7 @@
 # E-58 (notifications) – contract changes
 
-ADR-027 section 3. Decision of 2026-12-04 (rule E-58 of KONZEPT): a business figure, state or rule is computed once, by
+ADR-027 section 3.
+Decision of 2026-12-04 (rule E-58 of KONZEPT): a business figure, state or rule is computed once, by
 the hub, and served on a route; clients show the hub's value.
 Here: the split of a notification's reference, where
 opening it leads, and the unread count.

@@ -299,7 +299,8 @@ a failed start are rule E-78 point 6 recorded in the addendum of 2026-12-11 of A
 The reasons of today stay (`device_offline`, `placement_offline`, `credit_exhausted`,
 `keys_pending`, `capacity_exhausted`, `placement_full`, `no_device`, `platform_access_required`).
 One is added,
-section 6. (Changed by rule E-78 point 6, pull request #960: `placement_offline` and `placement_full` are no longer
+section 6.
+(Changed by rule E-78 point 6, pull request #960: `placement_offline` and `placement_full` are no longer
 given, a chosen device being a preference; they stay known reasons of stored tasks.)
 
 ### 6. A device without a fresh score
@@ -371,7 +372,8 @@ And the score does not move with the next measurement: a session adds
 CPU only once it works and its work VMs run, one to three minutes after its placement (ADR-626, "Consequences"), which
 is 4 to 12 intervals.
 At that rate 8 to 25 sessions land on the device with the lowest score before its score shows
-the first of them: +17 to +51 points on a device of 36 cores, and a device of 12 cores is at 100 % after 16. The
+the first of them: +17 to +51 points on a device of 36 cores, and a device of 12 cores is at 100 % after 16.
+The
 score cannot exceed 100: two devices at 100 tie, and the device ID decides between them.
 
 What bounds it is the eligibility, not the order: a device without room for the session's VM is no candidate, and the

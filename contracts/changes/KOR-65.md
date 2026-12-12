@@ -1,6 +1,7 @@
 # KOR-65 – contract changes
 
-ADR-027 section 3. Additive only.
+ADR-027 section 3.
+Additive only.
 
 - `requests/github.connect.request.json`: optional `app` (`oauth_app`, `github_app`) - the device flow to run; without
   it the device's preferred one (the OAuth App when set up).

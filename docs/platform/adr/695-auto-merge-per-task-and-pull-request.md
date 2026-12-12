@@ -103,7 +103,8 @@ That status already carries the defect-free Review 1 comment
    For a repository in `a38.guard_removed` of the approval policy (today `DFXswiss/agent`), which runs no guard,
    the condition is the gate's verdict instead: the newest check run `agent/approval` on the head from the App
    `check_app_id` is `success` (ADR-871, second addendum of 2026-12-11).
-3. Stricter than the guard: the newest second-run comment counted on this head reports `defects` 0. The guard lets a
+3. Stricter than the guard: the newest second-run comment counted on this head reports `defects` 0.
+   The guard lets a
    second run with defects that do not block the merge (`blocks_merge` false) pass; auto-merge does not, because no
    person looks at such defects before the merge.
    For an opener in `one_review_authors` without a second run this

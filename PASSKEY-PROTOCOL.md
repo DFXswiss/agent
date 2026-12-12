@@ -250,7 +250,8 @@ No primitive is implemented by hand.
 `client_data_json` is the exact byte string the browser returned.
 The verifier:
 
-1. decodes it as UTF-8 and parses it as one JSON object by the JSON rule of section 2. A key
+1. decodes it as UTF-8 and parses it as one JSON object by the JSON rule of section 2.
+   A key
    written twice, a value that is not JSON (`NaN`, `Infinity` and `-Infinity` count as not JSON),
    or a top-level value that is not an object fails.
 2. requires `type` to be the expected text: `webauthn.create` for a registration,
@@ -337,9 +338,11 @@ POST /api/key/invites
 Needs a signed request (section 7) by a key with the scope `keys:invite`.
 By KEY-PROTOCOL.md
 section 3 only a `staff` entry can hold `keys:invite`, and a `webauthn` key never signs a request
-itself, so only a session key certified by an administrator's passkey passes check 9. An
+itself, so only a session key certified by an administrator's passkey passes check 9.
+An
 `agent` key, a `service` key and a session key whose passkey lacks `keys:invite` get the signed
-`403` `{"error":"scope_missing"}` of check 9. A `webauthn` key used directly, and any key refused
+`403` `{"error":"scope_missing"}` of check 9.
+A `webauthn` key used directly, and any key refused
 at checks 1 to 8 (for example a revoked or expired one), gets the unsigned refusal of that check
 (section 7.1).
 The administrator may invite their own handle for a further passkey.
@@ -1055,7 +1058,8 @@ Both signature encodings are 64 bytes, so check 1 keeps its length rule.
 ### 7.1 The checks
 
 The checks of KEY-PROTOCOL.md section 5 run in the same order, with check 9a added between checks
-9 and 10. They change as follows; a check not named here is unchanged for every key:
+9 and 10.
+They change as follows; a check not named here is unchanged for every key:
 
 - #: 1
   - Check: As before, except that `Agent-Key` follows the `id` rule **or** the session key id form
@@ -1121,7 +1125,8 @@ The checks of KEY-PROTOCOL.md section 5 run in the same order, with check 9a add
   build step; the check is tested through a route that exists only in the test suite.
   Section 8.3
   lists the other places that keep a session key from signing such a statement.
-- Checks 2 to 5 for a session key read the session row once; the read is part of check 2. Ending
+- Checks 2 to 5 for a session key read the session row once; the read is part of check 2.
+  Ending
   a session (section 7.3) makes check 2 refuse it for every request whose check 2 runs after the
   end was committed; a request whose check 2 ran before is completed.
 - A revocation of the passkey takes effect, as every keys-file change, with the next deployment
@@ -1298,7 +1303,8 @@ On success the hub answers `200`:
 `delivered` is `false` in this build step: the hub verifies the command and stores nothing of it
 but the sequence number; the request itself leaves its nonce (check 8) and its log line (section
 7.1).
-Delivery comes with DESIGN.md §25.20 step 4. The website never sends a command again
+Delivery comes with DESIGN.md §25.20 step 4.
+The website never sends a command again
 because of a hub refusal; it sends again with a new number only after a refusal signed by the
 device (DESIGN.md §25.6), which does not exist yet.
 
@@ -1474,7 +1480,8 @@ when the certificate was signed; DESIGN.md §25.6 states the consequence.
 - The next command sequence number is kept in the same record and incremented in one IndexedDB
   transaction before the command is signed, so two tabs never sign two commands with the same
   number.
-  A new sign-in, which is a new sender, starts at 1. A command refused by the hub uses up
+  A new sign-in, which is a new sender, starts at 1.
+  A command refused by the hub uses up
   its number.
 - A new sign-in replaces the record without ending the old session at the hub.
   The old session
@@ -1492,7 +1499,8 @@ request text exactly as KEY-PROTOCOL.md section 5, with the host line taken from
 host is never an IP address, section 3), and the request target from a fixed path and a query
 built only with `encodeURIComponent`.
 A page reached under another host than the public URL's
-therefore signs a host the hub refuses at check 7. Signatures use
+therefore signs a host the hub refuses at check 7.
+Signatures use
 `crypto.subtle.sign({name: "ECDSA", hash: "SHA-256"}, privateKey, text)`.
 
 The website does not verify the hub's signature on answers: it would have to take the hub key from
@@ -1708,7 +1716,8 @@ This is the same as for KEY-PROTOCOL.md (decision 52).
 
 Every hub test of an endpoint runs through the application with a fixed clock, asserts the exact
 status and the exact body, and asserts the hub signature on every answer under `/api/key/` after
-check 8. The tests named "directly" below, the loader and configuration tests and the shared
+check 8.
+The tests named "directly" below, the loader and configuration tests and the shared
 vectors call the production functions without an HTTP request.
 
 ### 13.1 The software authenticator
@@ -2278,7 +2287,8 @@ website has an unrevoked passkey entry in the deployed keys file (decision 36).
    the owner: of the alternatives "L must be 43200" and "a smaller L is allowed and refuses more",
    the stricter second is taken.
    (Section 2, 6.1, 9)
-3. No server-side WebAuthn library; the verification steps are fixed in section 4. The hub and a
+3. No server-side WebAuthn library; the verification steps are fixed in section 4.
+   The hub and a
    device implement them in their own repositories and both run the shared test vectors
    `tests/vectors/passkey.json`, which the client repository copies unchanged.
    (Section 4, 6.4,
@@ -2523,7 +2533,8 @@ A person replacing a revoked
     `cbor2` writes it with `canonical=True`, checked by encoding again; only the types integer,
     byte string, text string, array and map, checked by a walk with `type(value) is …`, with
     `true` and `false` allowed only as values in the extensions map after flag ED; and integers
-    only in the range of CBOR major types 0 and 1. A duplicate map key, a non-canonical encoding,
+    only in the range of CBOR major types 0 and 1.
+    A duplicate map key, a non-canonical encoding,
     a tag, a floating-point value, a simple value, `null` and a boolean elsewhere are refused.
     R13
     also requires `type(value) is int` and `type(value) is bytes` for the credential public key.
@@ -2541,7 +2552,8 @@ A person replacing a revoked
     (R8, V5).
     (Section 4.2, 5.5, 6.4)
 42. The device bundle carries `content` and `content_random` beside the command, both `null`
-    when line 7 is `-`, and the device checks them against line 7. (Section 8.1, 9)
+    when line 7 is `-`, and the device checks them against line 7.
+    (Section 8.1, 9)
 43. The pages and the script contain no value substituted by the hub; the script takes the
     origin and host line from `location`.
     They contain no inline script and no inline style, and
@@ -2612,7 +2624,8 @@ A person replacing a revoked
     A browser clock
     more than 120 seconds off in either direction gets `time_skew` on every signed request.
     This
-    is a limit, consistent with V11 and check 6. (Section 6.3, 10.1, 13.7)
+    is a limit, consistent with V11 and check 6.
+    (Section 6.3, 10.1, 13.7)
 54. Steps that a crash must not separate are one write transaction (section 12): O4 with the
     insert of the registration, R14 with the proposed id and the stored key, S7 with the counter
     and the insert of the session, besides the limits of decision 48 and C6.
@@ -2621,7 +2634,8 @@ A person replacing a revoked
     request later fails, ends with a `500` or is interrupted.
     (Section 4.4, 5.4, 5.5, 6.3, 12)
 55. A DER signature sent by a session key in `Agent-Signature` is refused at check 1 with
-    `signature_missing`, because it is not 64 bytes; it never reaches check 7. Choice for the
+    `signature_missing`, because it is not 64 bytes; it never reaches check 7.
+    Choice for the
     owner: of "move the test to check 1" and "drop it", the stricter first is taken.
     (Section 7,
     13.4)

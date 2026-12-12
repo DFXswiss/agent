@@ -20,7 +20,8 @@ the runs it reads, one canceller run per push)
   Only the bot-opened release pull requests keep their light checks without a Review 1 comment.
   In GitHub Actions the gate is the workflow `ci after review 1`, which dispatches the light workflows for the verified head; in the CI controller every check of a head is held until that head's Review 1 comment exists.
   Two limits hold for every claim of this rule.
-  First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
+  First, a pull request's own changes to workflow files take effect before Review 1.
+  A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
   so the race costs only seconds of a runner while that tip keeps the fail-closed first step.
   Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs.
   Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
@@ -30,7 +31,8 @@ the runs it reads, one canceller run per push)
 
 ## Context
 
-The owner, binding, top priority, without partial implementation: **No CI before Review 1.** On a pull
+The owner, binding, top priority, without partial implementation: **No CI before Review 1.**
+On a pull
 request no run that takes a runner may start before a Review 1 comment for the current head exists on it: no light
 check, no control or signal workflow (`a38 pr event` ran twice per commit on #900 at 10ca76f1 without a Review 1
 comment), `dfx pr guard`, `release source branch`, review bots, notices, and nothing on agent.dfx.swiss (the CI
@@ -111,7 +113,8 @@ and the pull request through the API, check out no code of it and build or test 
    the guard's `workflow_run` branch takes a release head's run only when it ended `success`, so such a head costs only the seconds of the failing first steps and starts no guard job.
    A failed `pull_request` run of a real release pull request reaches the guard through its schedule instead.
    Two limits hold for every claim of this rule.
-   First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
+   First, a pull request's own changes to workflow files take effect before Review 1.
+   A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the workflow file of the new tip,
    so the race costs only seconds of a runner while that tip keeps the fail-closed first step.
    Changes to workflow files therefore need a person's review, as ADR-692 said; the tests of this rule check the workflow files of a head, not what an unreviewed head runs.
    Second, the stale merge commit of an older branch: the `pull_request` runs of a pull request use the workflow files of the merge commit GitHub computed for it, which can still hold the old workflow files for a while after this rule reached `develop`,
@@ -354,7 +357,8 @@ open pull request by head repository, branch and SHA) and change only their two 
 
 - No pull request takes a runner or a platform VM before its Review 1 comment, apart from skipped jobs, the release pull requests, a pull request's own changes to workflow files and the stale merge commit of an older branch's pull request (the limits below).
 - Two limits hold for every claim of this rule.
-  First, a pull request's own changes to workflow files take effect before Review 1. A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a
+  First, a pull request's own changes to workflow files take effect before Review 1.
+  A commit that adds or changes a workflow with a `pull_request` or `push` trigger starts that workflow on a
   runner before any review, and a run dispatched in the race between the gate's check and its dispatch runs the
   workflow file of the new tip, so the race costs only seconds of a runner while that tip keeps the fail-closed first
   step.

@@ -1989,7 +1989,8 @@ or invalid`).
 On the `usage_accounts` path, a missing or empty key file is an
 error of that account (`<driver> key missing`); `agent watch account-usage`
 records the other accounts, prints `usage.snapshot error: ...` per failed
-account and exits 1. On the `windows` and `rpc` paths, `agent watch window-usage` records
+account and exits 1.
+On the `windows` and `rpc` paths, `agent watch window-usage` records
 the other accounts, prints `usage.snapshot skipped <account>: <reason>` for a
 missing or expired login, prints `usage.snapshot error: ...` per failed account,
 and exits 1 on an error.

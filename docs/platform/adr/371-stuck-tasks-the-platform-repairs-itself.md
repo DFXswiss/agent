@@ -43,7 +43,8 @@ HOT-42's.
   festsitzend."
 - Point 2: "`requested`, `vm_assigning`, `vm_ready`, `starting`, `resuming`, `prompt_delivering` und `stopping` haben
   je eine Höchstdauer.
-  Wird sie überschritten, greift Punkt 1. Eine Aufgabe in einem solchen Zustand zählt in der
+  Wird sie überschritten, greift Punkt 1.
+  Eine Aufgabe in einem solchen Zustand zählt in der
   Übersicht nicht als „Läuft“."
 - Point 7 (addendum after the task "PRD-Betrieb der Passkey-Wallet"): "Setzt die Plattform eine Sitzung selbst fort
   (Wiederanlauf, Neustart des Runners, erneute Zustellung, selbsttätiges Wiederanstossen aus Punkt 1), bleibt die

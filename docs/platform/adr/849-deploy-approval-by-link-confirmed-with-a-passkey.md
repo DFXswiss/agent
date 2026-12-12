@@ -487,7 +487,8 @@ needed, on the platform or on an approver device.
 
 **`deploy.status` `{target, commit_sha?, wait_seconds?}`** – class `read`, the same access check, no dedupe: the
 target's signed status (deployed commit, dirty marks, approvals per open request with keys and principals, rollout
-state, status time), verified as in check 3. With `commit_sha` and `wait_seconds` (0–600) it waits, reading every
+state, status time), verified as in check 3.
+With `commit_sha` and `wait_seconds` (0–600) it waits, reading every
 30 s, until the deployed commit is `commit_sha` (`rollout: "rolled_out"`) or the status reports the deploy failed
 (`"failed"` with its reason), and otherwise answers the last state at the end of the wait (`"waiting"` or
 `"waiting_for_approvals"`).
@@ -601,7 +602,8 @@ holds the same request and signature anyway.
   line counts like every other key of the list (T7); which keys a target lists is the team's choice (section 2).
   The
   hub serves the page that shows the line, so this comparison narrows but does not close the enrollment residual of
-  section 2. **The platform never writes a target's allowed-signers list.**
+  section 2.
+  **The platform never writes a target's allowed-signers list.**
 - Retiring the approval credential is possible at any time; the hub keeps it marked retired and never uses it again
   (E-66), and the page says that the line must also be removed from every target, because the platform cannot do it.
 

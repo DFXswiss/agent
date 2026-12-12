@@ -102,7 +102,8 @@ along `develop` -> `staging` -> `main` only through the two **release pull reque
 DEV and STG never use a secret, a key or data of production.
 Each environment has its own:
 
-- `AGENT_HUB_PUBLIC_URL`: the origin of the table in section 1. Its host is the WebAuthn RP ID, so a passkey of one
+- `AGENT_HUB_PUBLIC_URL`: the origin of the table in section 1.
+  Its host is the WebAuthn RP ID, so a passkey of one
   environment is no passkey of another, and an account exists per environment.
 - `AGENT_HUB_SIGNING_KEY` and `AGENT_HUB_HUB_KEY_ID`: a hub key of its own, with a key ID that names the environment.
 - `AGENT_HUB_PLATFORM_ROOT_KEY`: a platform root key of its own, generated for the environment; the operator CLI is

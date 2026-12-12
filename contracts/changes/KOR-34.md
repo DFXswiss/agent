@@ -1,6 +1,7 @@
 # KOR-34 – contract changes
 
-ADR-027 section 3. No schema, entry type, field or wire format changes; only the shared vectors (`vectors/log.json`,
+ADR-027 section 3.
+No schema, entry type, field or wire format changes; only the shared vectors (`vectors/log.json`,
 `log-events.json`, `log-rotation.json`, `log-wraps.json`) change, because the derived rule changed (ADR-058: every
 active admin reads every workgroup of its org, inherited read; R covers it; catch-up gives inheriting admins every
 epoch).

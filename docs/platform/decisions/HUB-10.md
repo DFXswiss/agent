@@ -14,7 +14,8 @@ ADR-030 (receipts, handler chains).
    a resent rejected item is `replayed`, other content under its `origin_seq` is `origin_seq_conflict`.
 2. **Refusals change nothing.**
 `409 origin_seq_gap` and `409 origin_seq_conflict` are decided before the first write
-   and refuse the whole push; `detail.expected` is always the stored position + 1. A gap in the middle of a batch
+   and refuse the whole push; `detail.expected` is always the stored position + 1.
+   A gap in the middle of a batch
    therefore does not store the items before it (the runner resends from `expected`; its outbox is gapless, so the next
    push passes).
    Items out of order (`[4, 3]`) are a gap.

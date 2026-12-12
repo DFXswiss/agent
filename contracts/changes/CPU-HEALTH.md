@@ -1,6 +1,7 @@
 # CPU-HEALTH – contract changes
 
-ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1 and 6. Delivered in the same pull
+ADR-027 section 3 (additive), `docs/platform/spec/08-monitoring.md` sections 1 and 6.
+Delivered in the same pull
 request as JOB-TIMELINE (`JOB-TIMELINE.md`).
 Storage: hub migration `20261210090918_cpu_health.sql` (the CPU columns of
 `metric_sample` and the CPU rollups; additive).

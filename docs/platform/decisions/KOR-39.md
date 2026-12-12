@@ -168,9 +168,11 @@ A phase
   `operation_id`, `local_check:"passed"`, no idempotency key) and denies the tool.
   Nobody waits for the answer of that
   pending call; the runner seals, registers and executes it as usual.
-- **Fallbacks go to rule 2.** A subagent's call, a session whose depth cannot be read and a call whose input holds no
+- **Fallbacks go to rule 2.**
+  A subagent's call, a session whose depth cannot be read and a call whose input holds no
   question text are denied with the unchanged rule-2 sentence; no operation is requested.
-- **The 1a deny is journaled as rule 1.** The journal and event schemas allow rules 1-7, the audit `hook.denied`
+- **The 1a deny is journaled as rule 1.**
+  The journal and event schemas allow rules 1-7, the audit `hook.denied`
   only 2-6; the runner audits denies of rules 2-6 only, so the question leaves no `hook.denied` row (the operation
   is its record).
 - **Contract copy.**

@@ -2,7 +2,8 @@
 
 Decision: rule E-58 of the concept, `KONZEPT.md#e-58` (every business figure, state or rule is computed once by the hub
 and served on a route; the web client and `agent-platform` only show it), area M10 of
-`docs/platform/frontend-logic-inventory.md`, ADR-084 section 2. What became of a linked pull request was stored on the
+`docs/platform/frontend-logic-inventory.md`, ADR-084 section 2.
+What became of a linked pull request was stored on the
 hub since HOT-53 (`hub.pr_link.outcome`, `outcome_at`, migration `0058_task_completion`) but not served, so both
 clients asked a device for the state of a pull request the hub already knew as merged or closed; and the situation
 view read every link of a workgroup to filter out the links of each task.

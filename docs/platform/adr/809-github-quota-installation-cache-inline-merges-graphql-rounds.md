@@ -20,7 +20,8 @@ commit of text files cost two writes, scheduled every request by lane and kept a
 as follow-ups.
 This decision carries out three of them:
 
-- **Follow-up 3.** Kept answers were keyed by the token's digest (ADR-370 section 2).
+- **Follow-up 3.**
+  Kept answers were keyed by the token's digest (ADR-370 section 2).
   The organization's GitHub App
   (ADR-681, ADR-798 section 7) acts through installation tokens narrowed per operation to one repository and a
   permission set; GitHub renews such a token every hour, and the daemon mints a new one after a `401`.
@@ -28,10 +29,12 @@ This decision carries out three of them:
   started with an empty cache: the objects named by their SHA were read again, the fresh windows of ADR-798 section 4
   started empty, reads on their way were not joined across the old and the new token, and every kept archive was
   downloaded again - every hour, for every repository and permission set.
-- **Follow-up 4.** `github.commit` wrote texts inline in `POST /git/trees` since ADR-798 section 2; the keeper's merge
+- **Follow-up 4.**
+  `github.commit` wrote texts inline in `POST /git/trees` since ADR-798 section 2; the keeper's merge
   commit and `github.rebase` still posted every merged text as a blob of its own first - N + 2 writes for a merge of N
   texts.
-- **Follow-up 5.** The keeper and the central conflict watch (ADR-608) read every pull request they hold once per tick,
+- **Follow-up 5.**
+  The keeper and the central conflict watch (ADR-608) read every pull request they hold once per tick,
   each on its own: the pull request (`GET /pulls/{n}`, read again after 1 s and 2 s while GitHub computes `mergeable`)
   and the tips of its base and head (`GET /git/ref/heads/{b}`).
   ADR-370 made reads of unchanged things free (`304`),

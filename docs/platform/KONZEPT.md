@@ -2124,7 +2124,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unter beliebigem Namen, die CI-Prüfungen des Pull Requests) läuft erst, wenn der Kommentar von Review 1 für
   denselben Head veröffentlicht ist und keine Mängel meldet.
   Vorher laufen nur gezielte Tests der geänderten Dateien.
-  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1. Review 2 darf parallel zur
+  Ein neuer Head braucht vor seinem nächsten ganzen Lauf einen neuen mängelfreien Review 1.
+  Review 2 darf parallel zur
   Testsuite oder danach laufen.
   Ein Pull Request, der nur Markdown ändert, braucht keine Testsuite; die Regeln für
   zurückgehaltene Läufe von Forks bleiben.
@@ -2413,7 +2414,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Bezug:** **ersetzt den GitHub-Satz der Auslegung [A15](#a-15)** („GitHub-Aktionen laufen nur mit Identitäten,
   die der Anweisende nutzen darf“) und damit für GitHub die persönliche Verbindung des Anweisenden aus
   [ADR-070](adr/070-personal-connections-follow-the-instruction.md) und [ADR-078](adr/078-github-identities.md)
-  Abschnitt 2. Die Anweisung trägt weiter ihren verifizierten Menschen ([A15](#a-15), „ausgelöst durch“).
+  Abschnitt 2.
+  Die Anweisung trägt weiter ihren verifizierten Menschen ([A15](#a-15), „ausgelöst durch“).
 - **Umsetzung:** gebaut – [ADR-628](adr/628-github-identity-of-the-task-owner.md): `credentials.acting.identity_user`
   (der Eigentümer der Aufgabe), Hub-Prüfung H2a und die Wahl der Aufgaben-Identität gegen den Eigentümer, Zähler
   `agent_runner_github_identity_foreign_total` und Alarm `agent-runner-github-identity-foreign`.
@@ -3059,23 +3061,29 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   concepts, the same places, the same flows, with an agent that can execute any ticket as the extra.
   It must also
   look good: a clean, modern, consistent design that fits the existing design system of the web client, works in
-  light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1. Status board with drag and drop.
+  light and dark mode and on a phone. […] Build on that; do not duplicate it. […] 1.
+  Status board with drag and drop.
   A board whose columns are the workflow statuses of the topic […]; drag and drop between columns changes the status
   (only allowed transitions), reorder within a column (rank), swimlanes (by assignee, epic, priority or none), WIP
   limits per column, quick filters, keyboard support.
   The existing situation board stays available as its own view.
-  2. Custom statuses and workflows.
+  2.
+  Custom statuses and workflows.
   Per topic (or shared): statuses in three categories (to do, in progress, done,
   shown in their colours), transitions between them, optional transition conditions (e.g. assignee required) and the
   resolution on done.
   The three existing statuses become the default workflow; existing tasks migrate without loss.
-  The agent's own state stays separate from the workflow status and both are visible. 3. Issue types and hierarchy.
+  The agent's own state stays separate from the workflow status and both are visible. 3.
+  Issue types and hierarchy.
   Types Epic, Story, Task, Bug, Sub-task (types configurable per topic, with icons). […] Human-readable keys per
-  topic (e.g. `KEY-123`) shown everywhere and usable in search, links and chat. 4. Backlog and sprints. […] story
-  points (estimate field), a Scrum and a Kanban mode per board. 5. Timeline.
+  topic (e.g. `KEY-123`) shown everywhere and usable in search, links and chat. 4.
+  Backlog and sprints. […] story
+  points (estimate field), a Scrum and a Kanban mode per board. 5.
+  Timeline.
   A roadmap view of epics and tasks over
   time (start and due date, both new standard fields), dependencies from the `blocks` links drawn as arrows […]
-  6. Everything else a Jira user expects: a query language like JQL with autocomplete […]; reports […]; dashboards
+  6.
+  Everything else a Jira user expects: a query language like JQL with autocomplete […]; reports […]; dashboards
   with gadgets […]; automation rules without code […], with an audit of each run; watchers and notifications for
   changes, mentions and assignments; due date and time logging […]; bulk edit and a quick "create" from everywhere,
   plus keyboard shortcuts as in Jira […]; CLI (`agent-platform`) and API parity for every new function. […] left
@@ -3340,7 +3348,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   mitschickt (offen).
 - **Bezug:** erweitert [ADR-382](adr/382-comment-gate.md) (Kommentar-Gate) und FIX-02 (`a38_review`);
   [ADR-871](adr/871-agent-dfx-swiss-the-only-approval-authority.md) (die Plattform als einzige Freigabe-Instanz) ist der
-  Ort für Punkt 3. Steht in Spannung zu [E-76](#e-76) nur dort, wo eine Organisationsliste auf dem Gerät nötig wäre:
+  Ort für Punkt 3.
+  Steht in Spannung zu [E-76](#e-76) nur dort, wo eine Organisationsliste auf dem Gerät nötig wäre:
   deshalb entscheidet der Hub den Geltungsbereich.
 - **Umsetzung:** teilweise – Punkt 1 (mit dem echten Modell), 2 und 4 für Kommentare und Pull-Request-Texte
   (`agent_runner.github.text_rules`, `text_gate`, `comments`, `a38`, `a38_report`, `a38_models`, `vendor_names`).

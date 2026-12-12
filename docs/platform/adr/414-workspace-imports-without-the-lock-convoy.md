@@ -8,7 +8,8 @@ Status: Accepted (2026-12-02)
   Measured: the guest's import code needs 0.6 s for it alone, but up to 15.7 ms per file as soon as one busy Python thread runs in the same process - every system call gives the interpreter lock up and waits up to CPython's switch interval of 5 ms to get it back (a lock convoy).
   The guest's control process and the runner's daemon now switch every 0.2 ms; the import opens each directory once instead of every parent for every file; and `github.merge_base` sends only the files the merge changes (`files/import?changes=true`, guest change `HOT-52-import-changes`), checked against what the workspace holds, instead of the whole tree
 
-Implements HOT-52 stage 4. The owner, on 2026-12-02 with the figures of release 44: "Der Import in den Workspace des
+Implements HOT-52 stage 4.
+The owner, on 2026-12-02 with the figures of release 44: "Der Import in den Workspace des
 Gasts braucht 6 bis 9 Minuten für 11 700 Dateien, also 35 bis 50 ms je Datei, auch wenn sich nur 5 Dateien geändert
 haben." and "Miss, was der Import je Datei tut (Aufrufe an den Gast, Journal-Einträge, Platte) und warum unveränderte
 Dateien Zeit kosten.

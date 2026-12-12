@@ -124,7 +124,8 @@ instruction (web `core/pulls/instruction.ts`, the same text in `agent_platform/p
 > for it; 2. if it reports `up_to_date`, say so and stop; 3. resolve every listed conflict in the workspace keeping
 > the intent of both sides, remove every conflict marker, and record a decision for every conflict without markers;
 > 4. if the repository has tests, run them with `test.run` on the resolved workspace and fix what the merge broke
-> before the commit; 5. `github.commit` with `merge: true` on the pull request's branch, then `github.push` of that
+> before the commit; 5.
+> `github.commit` with `merge: true` on the pull request's branch, then `github.push` of that
 > commit to the same branch; 6. never merge, close or force anything; 7. when a resolution needs a decision of a
 > person, ask with `human.question` and wait for the answer.
 

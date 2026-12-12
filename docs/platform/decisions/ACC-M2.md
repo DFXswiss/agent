@@ -10,7 +10,8 @@ The same file exists in `agent-core` and `agent`.
    The
    requirements that only SCN-08 proves (R-6.6; the PERF-03/PERF-04 parts of R-6.2, R-6.9, R-12.6) stay open with
    that reference; `docs/platform/acceptance/M2.md` has an "M2f" section pointing to the M3 acceptance.
-2. **Traceability gate stays at milestone 1.** `test_traceability.py --milestone 2` reports 146 of 147 due
+2. **Traceability gate stays at milestone 1.**
+   `test_traceability.py --milestone 2` reports 146 of 147 due
    requirements green; the one red requirement is R-6.6 (E2E-29, SCN-08).
    Raising the default of `make platform-ci`
    to milestone 2 would make every merge red until SCN-08 lands, so the default stays at 1 and ACC-M3 raises it.

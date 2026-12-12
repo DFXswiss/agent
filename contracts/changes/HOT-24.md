@@ -17,7 +17,8 @@ can never be checkpointed).
   A request by hand moves a session held `checkpoint_impossible` only when the
   device had reported that hold before this time; a repeated `POST /v1/workgroups/{wg}/vms/{vm}/switch` now sets
   `requested_at` to its own time (before: kept when already set), so it confirms the holds shown at that moment.
-- `common.json` `vm_upgrade.holds`: `maxItems` 16 -> 64. A runner sends more than 16 only to a hub of
+- `common.json` `vm_upgrade.holds`: `maxItems` 16 -> 64.
+  A runner sends more than 16 only to a hub of
   `vm_upgrade_version` 2 (a request by hand covers only the holds that were reported, so all of them must fit).
 - Fixtures: `outbox/item/valid/vm_state-upgrade-impossible.json`, `outbox/item/invalid/vm_state-checkpoint-at-null.json`,
   `outbox/item/invalid/vm_state-too-many-holds.json` (now 65 holds), `api/device-state.response/valid/vm-switch-at.json`,

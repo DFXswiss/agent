@@ -115,5 +115,7 @@ Small decisions of the package that completes the session platform API in the gu
     - L4 (the plain `get_whiteboard` schema accepts `level:"org"` with `task_id` in `platform.query`/`platform.read`):
       the guest never forwards such a call; RUN-08 must check the rule itself (handed over in the report and in
       `contracts/changes/GST-07.md`).
-    - L5 (edits to tests of GST-01/GST-04): unavoidable, no. 13. L6: no. 10. L7: the contract copy in `agent` arrives
+    - L5 (edits to tests of GST-01/GST-04): unavoidable, no. 13.
+      L6: no. 10.
+      L7: the contract copy in `agent` arrives
       with the agent-core merge before this branch is merged.

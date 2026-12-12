@@ -1,6 +1,7 @@
 # KOR-45 – contract changes
 
-ADR-027 section 3. Design: ADR-089 (sessions read like their human) and ADR-088 (full subagents and limits as
+ADR-027 section 3.
+Design: ADR-089 (sessions read like their human) and ADR-088 (full subagents and limits as
 settings).
 Every change widens what was valid except where noted ("defect fix": a fixed copy of a limit that is a
 setting now).

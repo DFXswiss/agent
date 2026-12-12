@@ -313,10 +313,12 @@ is a separate change (no issue is opened by this ADR):
 6. **Public-repository hygiene** - a commit, pull request or comment to a public repository is checked for the names
    of private repositories, internal host names and internal URLs of the organization before it leaves the platform.
 
-Not a hub gate, but open: 7. **Claude Code's own skill loading** - allowing the `Skill` tool (with
+Not a hub gate, but open: 7.
+**Claude Code's own skill loading** - allowing the `Skill` tool (with
 `disableSkillShellExecution` kept) and reads of the installed set only, with ATK-07 changed to match, and the set
 mounted read-only so the session user cannot replace the directory either; then the harness block can shrink to the
-names and descriptions. 8. **Settings across a key rotation** - the client that rotates the
+names and descriptions. 8.
+**Settings across a key rotation** - the client that rotates the
 organization's key seals the newest `settings.skills` of every target again under the new epoch, so a device assigned
 later needs no admin to save the source again (today it fails loudly until one does, section 1).
 

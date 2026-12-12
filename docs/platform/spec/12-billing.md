@@ -2,7 +2,8 @@
 
 Status: binding (KOR-31, ADR-062; case 3 and the provider-key booking: KOR-50,
 [ADR-081](../adr/081-model-access-fallback-and-dfx-access-on-own-hardware.md) §7).
-Concept: ideas 45–47 and section 16. Amounts are integers in micro-USD unless a
+Concept: ideas 45–47 and section 16.
+Amounts are integers in micro-USD unless a
 field says USD.
 
 ## 1. Terms

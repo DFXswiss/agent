@@ -231,7 +231,8 @@ the one chosen.
 > `committer` and `signature`, so GitHub signs it as `<slug>[bot]` (author and committer are the bot, `<bot
 > id>+<slug>[bot]@users.noreply.github.com`); `signing:"none"` is `identity_forbidden` for it.
 > The acting person is the
-> first `Co-authored-by` trailer as in ADR-113 section 3. For every other record the sentence above stays: a REST
+> first `Co-authored-by` trailer as in ADR-113 section 3.
+> For every other record the sentence above stays: a REST
 > commit of a user token is never signed by GitHub.
 
 ### 5. Own signing key per identity
@@ -323,7 +324,8 @@ task's branch (`github.commit`, `github.push`, `github.rebase`, `github.create_b
 `github.merge_base`; not the branch keeper's round): when the human's primary record does not sign, an identity
 the human may act with that holds a key and may write the repository itself is taken (one that writes only through
 its fork, HOT-33, is named by the refusals but never taken by itself).
-Every other type keeps the order of section 3. The push names GitHub's verification of each new commit, and
+Every other type keeps the order of section 3.
+The push names GitHub's verification of each new commit, and
 `github.list_commits` lists it per commit of a pull request.
 Decisions:
 [decisions/FIX-03.md](../decisions/FIX-03.md).

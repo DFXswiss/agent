@@ -277,7 +277,8 @@ ended the session.
 A 200-byte append of any host process took 7.14 ms on average and up to 3.1 s. The host ran about
 3 250 `fsync` per second, almost all from the VM processes.
 Counted in the guests (`/sys/block/vd*/stat`, flush
-requests): work VMs together 2 299 per second (nine with test runs, 65 to 449 each), session VMs together 37. With
+requests): work VMs together 2 299 per second (nine with test runs, 65 to 449 each), session VMs together 37.
+With
 `vmType: vz` Lima attaches every disk image with `DiskImageSynchronizationModeFsync`, so each guest flush is an `fsync`
 of the image on the host.
 Switching the running work VMs to `write through` by hand: `fsync` 2 392/s → 44/s, the
@@ -317,7 +318,8 @@ like those of a workgroup VM; a VM that does not answer in time has no values th
 Values are clamped to the
 contract (root inside the VM may forge its `/proc` view; a value outside it would make the hub refuse the item).
 
-**Relation to addendum 1.** Addendum 1 stays: nothing is installed, scanned or logged inside the VM and nothing is
+**Relation to addendum 1.**
+Addendum 1 stays: nothing is installed, scanned or logged inside the VM and nothing is
 prevented there.
 The read is the same kind of operational value the host already measures (CPU, RAM, disk, network),
 no activity of the session: no process list, no command, no file of the workspace, no destination.

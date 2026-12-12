@@ -15,7 +15,8 @@ a person's command `/agent-ci run <head sha>`), and within a rank the head accep
 - Deviates from DESIGN.md: no
 - Summary: On 2026-12-08 the pull request CI of this repository waited up to 23 hours for one of the 20 GitHub-hosted runners the DFX organization's free plan runs at once.
   This decision measures the queue, compares the ways out and builds the one that removes the limit instead of sharing it better: the platform's own CI controller (spec 16 section 18) runs this repository's suites in fresh CI VMs on the platform's hardware, after the same Review 1 hold,
-  and GitHub's workflows hold a head it checks until its `agent/ci` is `success` and then pass without their suites (`delegated`), so after its held push a head takes about nine short GitHub jobs instead of up to 27. A fork's head is never delegated, and a pull request a person opens never runs on the platform's hardware.
+  and GitHub's workflows hold a head it checks until its `agent/ci` is `success` and then pass without their suites (`delegated`), so after its held push a head takes about nine short GitHub jobs instead of up to 27.
+  A fork's head is never delegated, and a pull request a person opens never runs on the platform's hardware.
   The controller starts waiting checks by priority, the release sweep cancels the runs of closed pull requests, and the platform's queue gets an alert.
   Everything is built switched off; switching it on narrows E-54 for this repository and is the owner's decision (section 6).
 

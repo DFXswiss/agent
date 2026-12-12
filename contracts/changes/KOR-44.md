@@ -1,6 +1,7 @@
 # KOR-44 – contract changes
 
-ADR-027 section 3. Additive only (ADR-085, 13-work-vm.md section 13, 04-crypto.md section 4.13).
+ADR-027 section 3.
+Additive only (ADR-085, 13-work-vm.md section 13, 04-crypto.md section 4.13).
 
 - `ops/browser.{open,close}.{params,result}.json`, `ops/INDEX.json` (`dedupe: false`): the operations `browser.open`
   `{url?, idle_seconds?}` and `browser.close` `{}` (`ops/objects.json` `browser_id`, `browser_url`,

@@ -148,7 +148,8 @@ The bound of HOT-05 (50 %) is unchanged; measured
 
 ## 6. `hub/core/test_read_log.py::test_sweeper_writes_expired_windows` (product fault)
 
-Red in gate run 7 under load: 1 stored row instead of 2. `ReadLog.flush` takes the expired windows off the pending
+Red in gate run 7 under load: 1 stored row instead of 2.
+`ReadLog.flush` takes the expired windows off the pending
 list before its transaction commits.
 `stop()` cancels the sweeper task, but the flush thread under it keeps running.
 The final flush of `stop` then found nothing and returned while the write was still in progress.

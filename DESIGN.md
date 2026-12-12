@@ -1730,7 +1730,8 @@ its implementer has no verdict, so a lane retry stays in its round.
 The limit
 is pinned at task
 creation from `--max-rounds`, then `max_rounds_by_model`, then `max_rounds`,
-then 10. Its origin is `submit`, `model`, `worker`, or `default`.
+then 10.
+Its origin is `submit`, `model`, `worker`, or `default`.
 No value turns
 the limit off.
 Before exceeding it, the script starts one assessment check lane
@@ -1747,7 +1748,8 @@ passed to the implementer.
 Without `<first>:check`, an issue-only worker stores
 the opinion as `unavailable`.
 
-Every order pull request has review 1 and review 2. Without a separate
+Every order pull request has review 1 and review 2.
+Without a separate
 implementer, the roles bound to `<first>:implementer`, `<first>:reviewer`,
 `<first>:pr-reviewer-quality`, and `<first>:pr-reviewer-logic` must name the
 same model.
@@ -3239,7 +3241,8 @@ The exceptions are the read conditions and submitting an order, and the signer c
 - A login under §6 is a handle, and a staff member's handle is their code-host login in lowercase at the time their first passkey is added to the keys file.
   `teams.yaml` lists handles, and besides them only logins of origins bound by pairing that are not a staff member's handle; person pings, session-mail parties, `web:<login>` origins and the `github_login` field of a row envelope carry handles (§25.3).
   The handle is a name, not an identity: the hub never asks the code host, and a later rename there does not change it.
-  (Review A, finding 1. Not chosen: handles independent of the code-host login, which would need a mapping of every row, ping and `teams.yaml` entry that carries a code-host login today.)
+  (Review A, finding 1.
+  Not chosen: handles independent of the code-host login, which would need a mapping of every row, ping and `teams.yaml` entry that carries a code-host login today.)
   Limit: the check of the keys file cannot compare a handle with a code-host login; the review of the pull request that adds a staff member's first passkey does.
 - Origins bound by pairing are retired in build step 1: each such device syncs completely before the step is deployed; after it the hub accepts no device token and no push for such an origin under any key; the origin keeps the login it was bound to and stays readable on the website under §6 while `teams.yaml` lists that login; it has no device page;
   and the device is connected again as a new device with a new device key, a new device id and a new device name.

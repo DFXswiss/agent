@@ -147,7 +147,8 @@ exist.
 }
 ```
 
-`max_concurrent` must be an integer of at least 1. `retention_days` is read per
+`max_concurrent` must be an integer of at least 1.
+`retention_days` is read per
 state; an absent state is reported as *not configured* and nothing in it is
 pruned.
 
@@ -667,7 +668,8 @@ docker build -f deploy/runner/Dockerfile -t agent-cli-runner .
 The image contains Python, the installed CLI, git, gh, tmux, procps (`ps`),
 and PostgreSQL for the store's self-managed cluster.
 The base image is pinned
-to Debian trixie, which installs PostgreSQL 17. Moving the pin to another
+to Debian trixie, which installs PostgreSQL 17.
+Moving the pin to another
 release changes the major; an existing cluster under `/agent-home` must then
 be upgraded with PostgreSQL's own tools (`pg_upgrade`, or a dump and restore)
 before the new image starts.

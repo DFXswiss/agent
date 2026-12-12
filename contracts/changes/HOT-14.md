@@ -1,6 +1,7 @@
 # HOT-14 – contract changes
 
-ADR-027 section 3. Additive only: every message that was valid stays valid.
+ADR-027 section 3.
+Additive only: every message that was valid stays valid.
 
 ## `events/session.status`: `for_user` of the `waiting` variant
 

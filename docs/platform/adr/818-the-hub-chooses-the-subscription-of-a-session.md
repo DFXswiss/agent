@@ -215,7 +215,8 @@ entry in `GET /v1/device/state`, announced with the existing hint `reconcile {}`
     is used up, `former {access, why, until}` - the fields the continuation sentences of ADR-081 §5 need (`why`:
     `exhausted`, `removed`, `unusable`, `released`, `model`; `until` only with `exhausted`).
 - **Versions.**
-  `subscriptions.api` is raised to 6. A runner that obeys the order announces the feature
+  `subscriptions.api` is raised to 6.
+  A runner that obeys the order announces the feature
   `model.access_order` (`agent_runner.sync.ws.FEATURES`).
 - **A child starts before the next device state lists it.**
   The hub therefore adds `child_access` to the answer of
@@ -439,7 +440,8 @@ As ADR-788 §5: a hub and a runner of different versions never use more than is 
 - `subagents/controller.py`: the stand-ins of `child_desired`, and `model_refusal`.
 
 The quota polls of the runner keep measuring and reporting until package P2 of ADR-538 moves them; their side
-effects that decide (`limits.apply`, the marks) move to the hub with step 2. The read of an access at once after
+effects that decide (`limits.apply`, the marks) move to the hub with step 2.
+The read of an access at once after
 a `429` is such a measurement and stays as well (`quota/after_limit.py`): it brings the next poll of that access
 forward, with the limits the read had before (one per access per 60 s, the wait the usage endpoint demands after
 its own `429`, repeated until answered or 900 s passed), and the poll sends its `quota` or `operator_quota` item.
@@ -614,8 +616,10 @@ Built: the outbox
    (`access.decide_again`; after the commit of the outbox push, in a transaction of its own that locks the task
    rows before the lock of the audit chain, `occasions.reported`) for the live sessions whose order a runner carried out when an observation limits their access
    and when a reading shows it used up or ends a limit, and for the sessions that wait on an access at every reading
-   of it; the new order is recorded and stays not applied until step 3. The other occasions of section 6 (a release
-   that changes, a setting, a consent, a credential, the periodic job) and `reconcile` come with steps 3 and 4. The
+   of it; the new order is recorded and stays not applied until step 3.
+   The other occasions of section 6 (a release
+   that changes, a setting, a consent, a credential, the periodic job) and `reconcile` come with steps 3 and 4.
+   The
    reason `runner_refused` is read from `hub.access_limit` (per device) and written from step 3 on.
    Stored samples of the course keep the state they were stored with: the figure's formula is unchanged, no central
    limit existed before this step, so both rules give an old sample the same state.
@@ -736,7 +740,8 @@ Built.
    **Runner tables:** `runner.access_limit` is neither read nor written any more; `runner.operator_binding`
    and `runner.model_pause` record what was carried out.
    No row and no table of the runner is deleted in this step:
-   that is the strip of ADR-538 section 6. **Protocol forms:** the runner no longer produces `limited` of the
+   that is the strip of ADR-538 section 6.
+   **Protocol forms:** the runner no longer produces `limited` of the
    `quota` item, the states `exhausted`, `blocked` and `deferred` and the times `limited_at` and `until` of
    `operator_quota`, the model-quota `session_wait` and the audit `session.model_switched`.
    The contracts keep

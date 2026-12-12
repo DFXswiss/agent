@@ -77,15 +77,21 @@ Unknown keys are rejected.
 
 Each run object:
 
-| Key | Rule |
-|---|---|
-| `id` | kebab-case, unique, must match an entry in `required` for that job |
-| `name` | Human job name |
-| `command` | The configured command (executed, or recorded without execution when `not_applicable`) |
-| `result` | `pass` \| `fail` \| `error` \| `timeout` \| `not_applicable` |
-| `exit_code` | Integer |
-| `duration_s` | Number ≥ 0 |
-| `timeout_s` | Number > 0. The job timeout |
+- Key: `id`
+  - Rule: kebab-case, unique, must match an entry in `required` for that job
+- Key: `name`
+  - Rule: Human job name
+- Key: `command`
+  - Rule: The configured command (executed, or recorded without execution when `not_applicable`)
+- Key: `result`
+  - Rule: `pass` | `fail` | `error` | `timeout` | `not_applicable`
+- Key: `exit_code`
+  - Rule: Integer
+- Key: `duration_s`
+  - Rule: Number ≥ 0
+- Key: `timeout_s`
+  - Rule: Number > 0.
+    The job timeout
 
 There is no `verdict` field.
 The script computes it.

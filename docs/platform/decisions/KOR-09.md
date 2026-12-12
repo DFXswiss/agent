@@ -22,7 +22,8 @@ Corrections of AUD-02 NA-01, NA-03, NA-06, NA-11 and NB-14 and the rest of AUD-0
 Before anything is written the delivery captures the pane and clears
    (`C-e C-u` three times per round) until the input box reads empty, at most `CLEAR_ROUNDS` (20) rounds 100 ms apart.
    Text that two rounds of clearing do not change is no input (a hint the TUI may show in an empty box) and is left
-   to the check of item 3. An input whose text keeps changing without becoming empty, or no input box, refuses the
+   to the check of item 3.
+   An input whose text keeps changing without becoming empty, or no input box, refuses the
    prompt before anything is written, so the runner's retry (RUN-05) applies.
    A prompt that is refused in the end is
    emptied from the input as well (unless the hook accepted it meanwhile).

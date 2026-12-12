@@ -27,7 +27,8 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
 
 As built (steps 3, 0, 2 and 4 of section 9): `released.txt` is seeded from the release commits 43 to 49 with the
 first line `# seed 49`, since releases 48 and 49 were cut before step (0) was merged - where sections 4 and 7 say
-`# seed 47`, read 49. The first release cut after step (0) is release 50.
+`# seed 47`, read 49.
+The first release cut after step (0) is release 50.
 The contract keeps a maximum for `version`, the largest 14-digit ID, where section 9 says it loses its maximum.
 In an
 ID series the finding's `free` is null while no ID exists yet or none fits 14 digits (section 9 says it holds a
@@ -429,7 +430,8 @@ order, consecutive IDs unique across series, bytes unchanged) with the existing 
 Within a branch the new IDs never collide; between branches converted in the same second they can, since the keeper
 converts many branches on the same base move at the switch.
 The `duplicate` finding names it, and the keeper restamps
-by the tie-break of section 1. The hold rule of ADR-386 §3 changes: today nothing is renamed when two renames share an
+by the tie-break of section 1.
+The hold rule of ADR-386 §3 changes: today nothing is renamed when two renames share an
 old stem (hub and runner both `0002_quota`) or an old stem names another migration; now the files are converted
 anyway (a new ID is never ambiguous) and only the references to such an old name are left to the session, named in
 the keeper's notice.

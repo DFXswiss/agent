@@ -1,6 +1,7 @@
 # contracts/vectors
 
-Shared crypto test vectors of `docs/platform/spec/04-crypto.md` section 10. Every implementation – the Python
+Shared crypto test vectors of `docs/platform/spec/04-crypto.md` section 10.
+Every implementation – the Python
 reference `agent_hub.crypto` (agent-core), its copy `agent_runner.crypto` (agent) and the TypeScript core
 `web/src/core/crypto` – reproduces the positive vectors byte for byte and refuses every negative vector with exactly
 the stated error code (CON-02).

@@ -27,7 +27,8 @@ No paid GitHub plan and no paid minutes.
 ### Observed
 
 - 2026-12-07, 21:00-21:56 UTC, and 2026-12-08, 08:00-08:57 UTC: the `core` quota of the platform's GitHub account (5 000 per hour),
-  the account every `github.*` type of the DFX organization acts with, was 0. Tasks could not push, open pull requests,
+  the account every `github.*` type of the DFX organization acts with, was 0.
+  Tasks could not push, open pull requests,
   read checks or post review comments for up to an hour.
   On 2026-12-08 at 09:31 UTC `core` was at 412 of 5 000 again
   (reset 09:56), `graphql` untouched at 5 000; this pull request's own first checkout waited from 09:34 to 09:57.

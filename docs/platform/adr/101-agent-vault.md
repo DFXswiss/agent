@@ -449,7 +449,8 @@ on, no host key or alias names in public repositories.
 ## Stage 1 as built (S1e, ADR-904): the vault view of the web client
 
 Decision 5 ("a vault view on agent.dfx.swiss: add, share with workgroups, edit, rotate, revoke; passkey-protected like
-every write; parity in the agent tool and MCP without any plain value in their output"), the "web" of stage 1. It uses
+every write; parity in the agent tool and MCP without any plain value in their output"), the "web" of stage 1.
+It uses
 the routes of S1a-S1d only; no hub route is new.
 
 - **Where (ADR-642).**

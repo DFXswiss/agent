@@ -525,7 +525,8 @@ For this page only, therefore:
    These two alone left the page at 1 421 px with three open rows,
    so "Add subscription" moved onto the row of the closed list as well (nothing is removed).
    C2 held with and
-   without rows that need an action until point 6. Measured 2026-12-11 with the volume data set: 1 116 px
+   without rows that need an action until point 6.
+   Measured 2026-12-11 with the volume data set: 1 116 px
    at 1470 × 923 and 1 446 px at 390 × 844 without such a row (the guard, no finding); with three of them open
    1 361 px and 1 859 px (the page plus the open section with the three tallest real rows of the data set, 65 px and
    121 px each, its heading and gaps).

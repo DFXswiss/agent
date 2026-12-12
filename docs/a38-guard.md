@@ -38,7 +38,8 @@ From this revision on, the input `attribution_patterns` is required as well: set
 
 Install the [event signal](../examples/a38-pr-event.yml) next to the guard workflow.
 GitHub restricts `pull_request_target` on public repositories by default, and an Actions policy that allows it again allows it for every workflow of the repository, each with a write token in pull-request context.
-The guard therefore never uses it: the event signal runs on `pull_request` with `permissions: {}`, checks out nothing and runs no pull-request code, and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the repository's gate dispatches after Review 1. Adapt the event signal's release branch pairs to the repository's release path (trigger,
+The guard therefore never uses it: the event signal runs on `pull_request` with `permissions: {}`, checks out nothing and runs no pull-request code, and the guard workflow lists its name `a38 pr event` under `workflow_run`, next to the light workflows the repository's gate dispatches after Review 1.
+Adapt the event signal's release branch pairs to the repository's release path (trigger,
 job condition and first step alike).
 The guard then runs from the trusted default branch with its write token, resolves the open pull request of the run's head through the API (`workflow_run.pull_requests` is not trusted) and reads every fact live.
 An installation that still names `pull_request_target` moves both files in one reviewed change; the pinned action needs no new revision for it, because the guard revision 3528240c62d72e8f50f8ec5ddda0c4d213f0f04a and every later one already resolves a run's open pull request by its head repository and branch and by its head SHA (`_reconcile_workflow_run`);
@@ -51,7 +52,8 @@ The examples follow it, and an adopter installs them so:
 - **The signal only for the release pull requests.** [examples/a38-pr-event.yml](../examples/a38-pr-event.yml) triggers only on pull requests into the release bases (`staging`, `main`) and its job runs only for a release pull request from the repository's own branch (`develop` -> `staging`, `staging` -> `main`);
   every other pull request gets no run or a skipped job, which takes no runner, and its first step fails a case variant of these branches (such as `Develop`) in bash before anything else.
   Adapt the branch pairs to the repository's release path (for example `develop` -> `main` only), in the trigger, the job condition and the first step alike.
-- **The guard job only for marker comments and the runs after Review 1.** In [examples/a38-guard.yml](../examples/a38-guard.yml) the job runs on a comment only when it carries `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` and its poster is no bot (`user.type` is not `Bot`) with the author association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`,
+- **The guard job only for marker comments and the runs after Review 1.**
+  In [examples/a38-guard.yml](../examples/a38-guard.yml) the job runs on a comment only when it carries `<!-- A38-REVIEW:v1 -->` or `<!-- DFX-LOCAL-CI:v1 -->` and its poster is no bot (`user.type` is not `Bot`) with the author association `OWNER`, `MEMBER`, `COLLABORATOR` or `CONTRIBUTOR`,
   or is an allowlisted platform App (the guard counts reviews by user ID); on `workflow_run` only for a successful run of event `pull_request` whose head is `develop` or `staging` of this repository (a release pull request's; a completed `pull_request` run of a fork or of any other head starts no guard job;
   GitHub compares `head_branch` without case, so branch names must not be a case variant of the long-lived branches) or for a completed run of event `workflow_dispatch` (the light checks the repository's gate dispatched after Review 1), never for a cancelled or skipped run or a push run (a light run that a new commit or the close of its pull request cancelled starts no guard job);
   the schedule and a manual run stay.
@@ -232,7 +234,8 @@ Unknown keys are rejected.
 
 When the value is empty, missing or invalid, the guard never passes silently.
 For every pull request it assesses, the attribution scan is replaced by a hard-fail reason: `AI attribution patterns are not configured: set the dfx pr guard input attribution_patterns`, or `AI attribution patterns are invalid: <detail>`.
-That reason takes the same path as an attribution hit: `enforce` posts a failing status and Ready is never set, `observe` reports it as advisory, and the run exits 1. The comment tells maintainers what to configure, and each run also prints one `::error` annotation.
+That reason takes the same path as an attribution hit: `enforce` posts a failing status and Ready is never set, `observe` reports it as advisory, and the run exits 1.
+The comment tells maintainers what to configure, and each run also prints one `::error` annotation.
 Closed pull requests and excluded target branches are not scanned and stay unchanged.
 An adopter that keeps an older pin is unaffected until the pin moves.
 
@@ -295,7 +298,8 @@ Optional [`.github/pr-guard.json`](../examples/pr-guard.json) on the trusted def
     Omitted, or `[]`, is that standard: Ready requires two review comments.
     A login in this array is the only exception, and only for the pull request opener: one review comment is then enough.
     Logins match case-insensitively and are stored lowercase.
-    At most 64. Each is a GitHub login of 1–39 characters: letters, digits, and hyphens that are not leading, trailing, or doubled.
+    At most 64.
+    Each is a GitHub login of 1–39 characters: letters, digits, and hyphens that are not leading, trailing, or doubled.
     Duplicates fail closed.
     The guard reads the list only from the trusted default-branch revision.
     An entry that exists only on the pull request head does not apply.
@@ -1010,7 +1014,8 @@ A missing file, a missing key, or an empty list keeps two reviews required.
 An entry that exists only on the pull request head does not count.
 A newer second-run comment does not hide an older valid first-run comment.
 Choosing that comment ignores the second run.
-The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1. The reason is `Review defects block the merge`.
+The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1.
+The reason is `Review defects block the merge`.
 A write hold does not keep Ready.
 A newer well-formed second-run comment with `blocks_merge` false clears that.
 A comment that does not parse, whose declaration or human record is invalid (including a missing prompt or a missing record), whose visible sentence does not match `blocks_merge`, whose pass-run titles do not name one shared non-empty model, or whose `blocks_merge` is not that boolean paired with a counted `defects`,
@@ -1052,9 +1057,12 @@ A second-run comment's titles are `Second review with <model>` / `Zweiter Review
 `<model>` is the label of the model the review session ran with (`Claude Fable 5.2`), and it is the model named on every pass lane of that run (`Provider: Anthropic`, `Model: Claude Fable 5.2`, `Model number: claude-fable-5-2`), the same text in both languages; agent.dfx.swiss checks them against the model it recorded for a subagent session of the task ([KONZEPT E-80](platform/KONZEPT.md#e-80)).
 A review comment names no vendor or model of AI anywhere but in these model fields, and there only the model its review session ran with (the platform refuses anything else, ADR-657 as amended by [KONZEPT E-80](platform/KONZEPT.md#e-80)); an older comment that names a review session in that slot stays readable.
 An `n_a` run names no model, and its title stays `Second review` / `Zweiter Review`.
-With no defects the only sentence under each title is `No defects.` / `Keine Mängel.`, and `blocks_merge` is false with `defects` 0. `Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
-Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1. Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
-with `blocks_merge` true and `defects` an integer >= 1. `blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.
+With no defects the only sentence under each title is `No defects.` / `Keine Mängel.`, and `blocks_merge` is false with `defects` 0.
+`Nothing in this review blocks the merge.` and `Nichts aus diesem Review blockiert den Merge.` are not that text, including inside the details.
+Defects that do not block the merge use one sentence, `There are defects that do not block the merge.` / `Es gibt Mängel, die den Merge nicht blockieren.`, with `blocks_merge` false and `defects` an integer >= 1.
+Defects that must be fixed use one sentence, `There are defects that must be fixed.` / `Es gibt Mängel, die behoben werden müssen.`,
+with `blocks_merge` true and `defects` an integer >= 1.
+`blocks_merge` is a JSON boolean on schema `a38-review/v2` and only on the second run.
 The string `"true"` is not that boolean.
 `true` with `defects` 0 is rejected (`review blocking defects must be counted`).
 A missing key on that schema is `review blocks_merge missing`.
@@ -1115,7 +1123,8 @@ Thread-query failures fail closed.
 In enforce mode a failed review gate blocks auto-ready and returns an already-Ready pull request to Draft.
 A write collaborator does not hold Ready through that failure.
 It is the same class as a confirmed merge conflict.
-Second-run defects are that failure when `blocks_merge` is true and `defects` is an integer >= 1. Defects with `blocks_merge` false do not draft.
+Second-run defects are that failure when `blocks_merge` is true and `defects` is an integer >= 1.
+Defects with `blocks_merge` false do not draft.
 Observe mode does not draft because of this gate.
 A draft that is not `hard_fail` publishes no new blocking `A38 / report` status when the declaration is missing and none exists, including a markdown-only or guard-docs draft that would otherwise post waiver success.
 When the review completion is missing or invalid, a leftover success on that context is replaced with failure whose description starts with `review_fail:`.
@@ -1385,7 +1394,8 @@ No implementation can invalidate remote state during a complete API outage.
 An all-open scan orders open pull requests by most recently updated first, isolates errors per PR, and ordinarily continues reconciling later PRs before returning aggregate failure.
 Isolation covers any per-PR exception, including workflow-approval GuardError (fork workflow run cannot be uniquely associated with this pull request), not only inaccessible PRs.
 Its JSON includes an error entry for each failed PR, so one inaccessible PR cannot prevent other statuses from being refreshed.
-Before each pull request it also stops successfully when the latest valid pool headers show less than 30 percent of the limit remaining, records that pull request and every later number in `budget_stop.skipped`, and skips the held-run drain; an earlier pull-request failure still keeps exit 1. Missing or invalid pool headers never cause this budget stop.
+Before each pull request it also stops successfully when the latest valid pool headers show less than 30 percent of the limit remaining, records that pull request and every later number in `budget_stop.skipped`, and skips the held-run drain; an earlier pull-request failure still keeps exit 1.
+Missing or invalid pool headers never cause this budget stop.
 A rate limit is not one of those per-PR failures: the sweep stops, later pull requests are not processed, and the process exits 0, or 1 when an earlier pull request in the sweep failed or the current one had a failing verdict that the limit kept from being published.
 See [API cost and rate limits](#api-cost-and-rate-limits).
 
@@ -1431,9 +1441,12 @@ If it is still limited after that, the run stops the same way.
 
 When a valid reset or retry time is available, the run logs a stderr line containing `rate limited until HH:MM UTC` and includes that time in `retry_at`.
 Without a valid time header it logs `rate limited` and prints result JSON with `"status": "rate_limited"` and `"retry_at": null`.
-The process exits 0. The limit itself is not a failure, but it does not hide one: when an earlier pull request in the same sweep or multi-PR event failed, or the current pull request already had a failing verdict that the limit kept from being published, the run still exits 1. An authorisation 401 or 403 still exits 1 with `GitHub API denied (...)`.
+The process exits 0.
+The limit itself is not a failure, but it does not hide one: when an earlier pull request in the same sweep or multi-PR event failed, or the current pull request already had a failing verdict that the limit kept from being published, the run still exits 1.
+An authorisation 401 or 403 still exits 1 with `GitHub API denied (...)`.
 In an all-open sweep the remaining pull requests are not processed and the held-run drain does not start.
-A rate limit anywhere in the held-run drain ends the sweep with the same top-level status and retry time; the exit code is 1 when an earlier pull request in the sweep failed, otherwise 0. The next scheduled sweep (minutes 17 and 47) or any later event reconciles the pull request again after the reset.
+A rate limit anywhere in the held-run drain ends the sweep with the same top-level status and retry time; the exit code is 1 when an earlier pull request in the sweep failed, otherwise 0.
+The next scheduled sweep (minutes 17 and 47) or any later event reconciles the pull request again after the reset.
 No manual workflow run is required.
 
 Before acceptance has been earned, a rate-limited run does not mark Ready (`markPullRequestReadyForReview`), approve held fork runs, post a `success` status, or post a comment that implies acceptance.

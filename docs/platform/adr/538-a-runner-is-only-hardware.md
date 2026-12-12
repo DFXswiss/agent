@@ -122,7 +122,8 @@ sentence names devices of an organization itself, that sentence holds.
   installed in production before it is.
   It is the only holder of the
   central platform key (section 5), the only holder of any platform key after the strip (P6), and runs every
-  function of section 2. It is enrolled and certified in the platform log exactly as a
+  function of section 2.
+  It is enrolled and certified in the platform log exactly as a
   platform device today (`device_certify`, [04-crypto.md](../spec/04-crypto.md) §4.8), so every existing verifier and
   key holder treats it as one (ADR-471 self-join, wraps of §6.3).
   Its **role** is named in addition by a root-signed
@@ -651,7 +652,8 @@ sentence names devices of an organization itself, that sentence holds.
   - no build rule may name `main` or `master`.
   It ends with package P4: the central executor holds the token and makes the registry calls (section 2, the row of
   the registry token), and the pool device only builds the archive.
-  Its residual is named in section 8. With the strip P6 the file is deleted and the token is
+  Its residual is named in section 8.
+  With the strip P6 the file is deleted and the token is
   re-issued at the registry (section 5).
   The exception is an open deviation in
   [KONZEPT part D](../KONZEPT.md#d-offen).
@@ -927,7 +929,8 @@ path is removed only after every running session moved over by itself.
   customer accepts this for its own hardware with (b).
 - **D-538-2** Where the central executor runs - **decided by the owner on 2026-12-12** ("go" to the recommendation
   (c)): the central executor runs on a host of its own - neither the hub host nor any runner device - that runs the
-  login VMs (Lima) of section 2. Which physical machine becomes that host is not named yet; no central executor is
+  login VMs (Lima) of section 2.
+  Which physical machine becomes that host is not named yet; no central executor is
   installed in production until a concrete host is named.
   The options were: (a) a process under its own account on
   the hub host; (b) a service VM on the hub host, which would need nested virtualization; (c) a host of its own that
@@ -953,7 +956,8 @@ path is removed only after every running session moved over by itself.
   VM jobs, which the runner seals today under `k_log` from the workgroup key (`contexts/logs.py`) - the central
   executor seals them, the runner carries what the VM gives it to the central executor sealed to its key - and the
   workspace mirror between a session VM and its work and test VMs, which have no boot key: until they get one (a step
-  of P7), the runner carries that workspace in plaintext, a residual of section 8. It also places the two groups of
+  of P7), the runner carries that workspace in plaintext, a residual of section 8.
+  It also places the two groups of
   section 4a that read session content in the runner process: the platform read tools, which the central executor
   answers from P7 under the session key (with (a) and with (b)), and the content of the operations the runner
   executes: the parameters and results of `workvm.*`, `test.run`, `browser.*` and `subagent.*`, sealed between the
@@ -969,7 +973,8 @@ path is removed only after every running session moved over by itself.
   prompt's author signature (with (a) the central executor; with (b) this decision names that party as well).
   The checks the runner makes on the sealed
   content today (ADR-390, ADR-552, ADR-655) move into the session's guest (section 4a).
-  Until then the runner reads them, the same residual of section 8. The content of
+  Until then the runner reads them, the same residual of section 8.
+  The content of
   `mac.*` on a dedicated Mac is not placed by this decision: it is the named residual of section 4a with a step of
   its own.
   Recommendation: (a), because it

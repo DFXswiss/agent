@@ -49,7 +49,8 @@ Writer: `SELECT, INSERT` on the eight [AO] tables, `SELECT, INSERT, UPDATE, DELE
    remove an applied migration); later packages must not "repair" it.
    PUBLIC has no right on
    the database, the schema, any table or `hub.refuse_change()`.
-8. **Constraints beyond section 2.** Foreign keys to `principal` where section 2 draws them (`user_identity`,
+8. **Constraints beyond section 2.**
+   Foreign keys to `principal` where section 2 draws them (`user_identity`,
    `device`) plus, added by this package, `user_settings` (settings exist only for a principal); no others, so that
    later packages and DR-01 restore are free in insert order.
    `invite.registered_user` is UNIQUE (added: one
@@ -95,5 +96,6 @@ Text `agent-audit-head-v1\n<key>\n<seq>\n<hash>\n<published_at>` with `published
 `pyproject.toml` ships `agent_hub/db/migrations/*.sql` (separate commit), so a non-editable install
     can migrate.
 15. **Test database URLs** use `sslmode=disable` for loopback hosts and `require` otherwise (legacy rule).
-16. **PostgreSQL 16.** The suite also ran on PostgreSQL 16 on the runner device (`remote.sh … --pg`); the remote copy has
+16. **PostgreSQL 16.**
+    The suite also ran on PostgreSQL 16 on the runner device (`remote.sh … --pg`); the remote copy has
     no `.git`, so only `test_legacy_untouched` cannot run there (it needs `git merge-base`).

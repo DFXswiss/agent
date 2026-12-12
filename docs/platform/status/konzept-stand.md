@@ -1301,7 +1301,8 @@ Reihenfolge nach Abhängigkeit, ohne Termine.
    Teil D von KONZEPT.md, R-16 und
    R-E an den gebauten Stand anpassen (Abschnitt 6).
 2. **Auslieferung (S–M).**
-Runner und Gast stehen auf Release 34. Was danach kam (Analyse-Lesezugriffe für Idee 33,
+Runner und Gast stehen auf Release 34.
+Was danach kam (Analyse-Lesezugriffe für Idee 33,
    Postfach E-37, Wiederaufnahme nach Stromausfall, Golden-Wechsel-Korrektur), wirkt erst nach einem Runner-/Gast-Release
    und einer Hub-Auslieferung nach `9273856bb` (Abschnitt 5).
    Jeder Merge der folgenden Ketten verlängert diese Liste.

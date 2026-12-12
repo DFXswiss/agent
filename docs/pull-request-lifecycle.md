@@ -213,7 +213,8 @@ A missing file, a missing key, or an empty list keeps two reviews required.
 An entry that exists only on the pull request head does not count.
 A newer second-run comment does not hide an older valid first-run comment.
 Choosing that comment ignores the second run.
-The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1. The reason is `Review defects block the merge`.
+The newest well-formed second-run comment that covers this head still returns a ready pull request to draft when its JSON boolean `blocks_merge` is true and `defects` is an integer >= 1.
+The reason is `Review defects block the merge`.
 A write hold does not keep Ready.
 A newer well-formed second-run comment with `blocks_merge` false clears that.
 A comment that does not parse, whose declaration or human record is invalid (including a missing prompt or a missing record), whose visible sentence does not match `blocks_merge`, whose pass-run titles do not name one shared non-empty model, or whose `blocks_merge` is not that boolean paired with a counted `defects`,

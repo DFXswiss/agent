@@ -153,7 +153,8 @@ New reconcile step 56 `agent_start_timeout`
     collector may run it in a thread that holds a lock the finish needs).
     A generator's `finally` never runs when the
     generator was never started (client gone before the status line, handler timeout after the upstream headers),
-    which lost the record; this supersedes the accepted gap of GST-04 decision 27. Both cases drop the response the
+    which lost the record; this supersedes the accepted gap of GST-04 decision 27.
+    Both cases drop the response the
     same way; the test covers the client that disappears before the status line (`usage` with `response_bytes` 0 and
     the upstream's status).
     `routing.py` was unchanged then; it now closes a response body that has `close()` once

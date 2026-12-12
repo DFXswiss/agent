@@ -112,7 +112,8 @@ In this order, so a failure leaves the IDs the next attempt needs (`taskwipe/wip
    The blobs go under the store's exclusive lock, taken before the usage is read: a checkpoint
    or restore holding the shared lock holds the attempt (`blobs`), and a checkpoint that records after the read
    stores its blobs again.
-   The usage rows go in step 4. In the bulk-file pool, never on the event loop.
+   The usage rows go in step 4.
+   In the bulk-file pool, never on the event loop.
 4. In one transaction: every row of every table of the schema `runner` (but `task_wipe`, `schema_version` and
    `outbox_held`) one of whose owner columns holds one of the IDs (`wipe.OWNER_COLUMNS`: the row's own `id`, and
    `task_id`, `dedicated_task_id`, `session_id`, `session_key`, `operation_id`, `object_id`, `event_id`,

@@ -23,7 +23,8 @@ is required (hub and clients are released together, as for E-46).
 
 - `api/org-audit.request/valid/time-window.json`, `api/org-audit.request/invalid/from-not-time.json`,
   `api/me-audit.request/valid/time-window.json`, `api/me-audit.request/invalid/to-without-milliseconds.json`.
-- `api/org-audit.response/valid/agent-handles.json`: a main agent, a subagent and a sub-subagent of task 42. It is the
+- `api/org-audit.response/valid/agent-handles.json`: a main agent, a subagent and a sub-subagent of task 42.
+  It is the
   shared fixture of the move: the hub test checks that the hub produces it
   (`tests/platform/hub/mainagents/test_actors.py`), the web client renders it (`web/tests/ui/audit.test.tsx`) and the
   agent tool prints it (`tests/platform/tool/test_mainagents.py`), both with the same texts.

@@ -41,7 +41,8 @@ The operator CLI signs with the root key and refuses a
    and the runner's verified copy (head equal, `platform_stopped` absent) stay unchanged.
 6. **Billing is switched on only when no price list is in force** (a full run has it from E2E-46), with the start
    credit of E2E-46 (5 USD, a hub restart), so organizations of later specs or of a retry are not exhausted at once;
-   the team organization's credit is then set to 0. Billing stays on afterwards, as after E2E-46.
+   the team organization's credit is then set to 0.
+   Billing stays on afterwards, as after E2E-46.
 7. **The push to `main` uses the device-flow connection of E2E-22** and no repository list (KOR-30: every repository
    the connection reaches).
    The protected list is saved in the workgroup settings form; the refused commit names no

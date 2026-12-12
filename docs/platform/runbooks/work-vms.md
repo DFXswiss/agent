@@ -60,7 +60,8 @@ sudo AGENT_RUNNER=<path>/agent-runner images/workvm/host-rehearsal.sh \
    sudo env <runner settings> \
      agent-runner workvm install --runner-account <runner> --quota-gib <q> --plan
    ```
-   Expected: `main_ruleset=untouched pf_conf=untouched … hook=ok`, exit 0. With `hook=missing` (the running main
+   Expected: `main_ruleset=untouched pf_conf=untouched … hook=ok`, exit 0.
+   With `hook=missing` (the running main
    ruleset has no `anchor "com.apple/*"` as its first anchor line) stop here: the installation is refused.
 2. The same command without `--plan`.
 It creates:

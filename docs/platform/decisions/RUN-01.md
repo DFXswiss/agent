@@ -99,7 +99,8 @@ Small decisions of the runner-core package (05-runner.md §1.1–§1.4, 02-data-
 Dynamic tasks (`guestlink` per VM) use
     `Supervisor.spawn` / `cancel`.
 22. SIGTERM/SIGINT: set `context.stopping`, give the shutdown hooks 80 % of the supervisor's stop budget
-    (sequentially, each with the remaining hook budget), cancel the tasks with the rest, return 0. The daemon gives
+    (sequentially, each with the remaining hook budget), cancel the tasks with the rest, return 0.
+    The daemon gives
     the supervisor 8 s, closing the pool at most 1 s, the fast cluster stop the rest of the 10 s. Only exception type
     names are logged.
 

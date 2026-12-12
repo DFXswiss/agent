@@ -145,7 +145,8 @@ The architecture-level points are ADR-038.
     M6: the two registry assertions of other packages (item 16) had to change, because they listed the registry
     exhaustively; the change keeps their intent (their own entries, first).
 20. L10 per-child memory is pruned; L11 `stopping` children are not runtime-failed; L12 idle times are reset when a
-    child leaves `idle`; L13 item 4. Not changed: L9 (the outbox scan is bounded by the child's lifetime and runs once
+    child leaves `idle`; L13 item 4.
+    Not changed: L9 (the outbox scan is bounded by the child's lifetime and runs once
     per child), L14 (orphan rows only fail a session; the hub's H4 stays binding), L15 (the runner's wait is the
     session's `wait_seconds`; the guest adds 3 s on top), L16 (the guest validates the schema first; the runner
     still refuses non-UUIDs).

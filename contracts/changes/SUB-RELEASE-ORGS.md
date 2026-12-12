@@ -1,6 +1,7 @@
 # SUB-RELEASE-ORGS – contract changes
 
-ADR-027 section 3. ADR-788: the shared subscriptions of the device state follow the one rule of the list
+ADR-027 section 3.
+ADR-788: the shared subscriptions of the device state follow the one rule of the list
 `GET /v1/me/subscriptions` and of the placement, and name the organizations each is released for.
 
 ## API

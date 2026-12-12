@@ -131,5 +131,6 @@ Issues
     Fixed: JSON for the vnd `Accept` in the device flow (12a),
     `tree_mismatch`/`truncated` faults (15a), header checks before faults and rate headers on fault answers (15),
     world reset in place and counters restarted (16), compare without common ancestor and graph-based merge base (6),
-    comments on seeded issues (18), duplicate tokens refused (16), wording of 11. Passed on to the specification owner
+    comments on seeded issues (18), duplicate tokens refused (16), wording of 11.
+    Passed on to the specification owner
     (not changeable here): 422 versus 409 for an existing ref (3) and the codeload redirect host (2).

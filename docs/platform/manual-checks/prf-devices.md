@@ -66,7 +66,8 @@ and a device type, never a person, an account or a code.
 - #: 5
   - Step: Only if PRF: yes – on a **second device** that uses the same provider account (e.g. another Apple device with the same iCloud account, another Chrome with the same Google account), sign in with the same passkey.
     Skip for security keys and when you have no second device.
-  - Expected: As step 4. If it signs in but shows "This passkey cannot open your data on this device", record it – it is a finding – and choose "Sign out" (not "Remember this browser").
+  - Expected: As step 4.
+    If it signs in but shows "This passkey cannot open your data on this device", record it – it is a finding – and choose "Sign out" (not "Remember this browser").
   - Record: Synced login yes/no/skipped
 - #: 6
   - Step: Clean up: if you do not want to keep the passkey, remove it in Settings → "Passkeys and recovery" (never your last one).

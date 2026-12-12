@@ -21,7 +21,8 @@ without it.
 2. **Correction (`vm/pool.py`, `vm/tasks.py`).**
 `VmEnv.stopping` (the daemon's `context.stopping`, set on SIGTERM
    before the shutdown hooks run): no clone is started and no failed clone is retried once it is set; `Pool.missing`
-   is 0. Every `limactl clone/start` of a provisioning and every deletion (`VmEnv.destroy`, used by all cleanups,
+   is 0.
+   Every `limactl clone/start` of a provisioning and every deletion (`VmEnv.destroy`, used by all cleanups,
    also the hot path's) take a per-instance lock in their worker thread: a deletion never overlaps a running call on
    the same instance and completes even when the task is cancelled again (the interpreter joins the worker threads
    before the process exits).

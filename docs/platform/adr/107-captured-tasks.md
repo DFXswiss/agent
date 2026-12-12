@@ -247,7 +247,8 @@ The filter `assignee` of `GET /v1/workgroups/{wg}/tasks`,
    When it is absent, the
    hub applies the default of the caller's kind:
    - **an agent** (the CLI, the hosted orchestrator, the MCP server; a principal of kind `agent`) and a **session**
-     (point 5): `me`, the acting person of point 1. This keeps orchestrators off the work of others.
+     (point 5): `me`, the acting person of point 1.
+     This keeps orchestrators off the work of others.
    - **a browser session** (the web app): the person's stored view (point 8), `all` while there is none.
 
    Both defaults are one hub setting, `list_default` with `agent` and `browser` (`me` or `profile`/`all`), so that a

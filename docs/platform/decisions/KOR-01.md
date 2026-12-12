@@ -108,7 +108,8 @@ The replacement without assertion now needs a used `recovery`
 The replacement without assertion is bound to the caller's
     browser session: its `browser_session.credential_id` must be the passkey that recovery added.
     Any other session
-    of the user, one signed in before the recovery or with another passkey, needs the assertion of item 13. The web
+    of the user, one signed in before the recovery or with another passkey, needs the assertion of item 13.
+    The web
     signs in with the new passkey right after the recovery and replaces the code there, so its flow is unchanged.
 17. **Migration outside the area paths.**
 `0008_ceremony_recovery_rotate.sql` widens the ceremony kind check; new

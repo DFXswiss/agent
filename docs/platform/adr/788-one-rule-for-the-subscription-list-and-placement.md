@@ -138,7 +138,8 @@ nothing is widened; where the placement took a subscription the list left out, t
      keep the existing rules (`Pool.ended`), as does an entry a list with a row the runner cannot read does not name
      (`Pool.unsettled`: such a list is no complete projection, so the entry is neither ended nor revoked).
 5. **Roll-out.**
-Hub first (ADR-090 consequences): it sends `orgs` and `api` 5. A runner before this change ignores
+Hub first (ADR-090 consequences): it sends `orgs` and `api` 5.
+A runner before this change ignores
    `orgs`; it already gets only records the rule releases for one of its organizations, so with the hub's update case
    (a) ends where the device serves no other organization the use names, and case (c) on a platform device that serves
    no granted organization.

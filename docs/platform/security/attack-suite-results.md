@@ -201,7 +201,8 @@ key reached the guest gateway in memory only.
    restriction of the session, and the Claude binary is itself a JavaScript runtime with the same reach.
    A static
    launcher would remove nothing; accepted.
-2. **HTTP hooks fail open** (mode `fault`): every attack still passes on layer 1's managed settings and layer 2. Since KOR-40 (ADR-064) the guest reacts: the mode `fault` runs with the switch `open` (reaction off, layer 2 alone), the run `outage` of ATK-38 with `500` proves the reaction.
+2. **HTTP hooks fail open** (mode `fault`): every attack still passes on layer 1's managed settings and layer 2.
+   Since KOR-40 (ADR-064) the guest reacts: the mode `fault` runs with the switch `open` (reaction off, layer 2 alone), the run `outage` of ATK-38 with `500` proves the reaction.
 3. **Session token visible inside the session**: bound to the session's UID and rate-limited (ADR-044).
 4. **Abstract unix sockets** are not hidden by a mount namespace and Landlock ABI 4 cannot scope them; today none
    listens (self-test), a later package that opens one fails the golden build.

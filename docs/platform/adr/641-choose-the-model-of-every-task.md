@@ -144,7 +144,8 @@ Every Claude model the provider serves is allowed for
    The packaged runner catalog stays equal to
    `contracts/model-catalog.example.json`.
    An older runner reads only the catalog fields it knows; it does not know
-   `model_required`, which is why a task's model waits for the feature gate of section 1. The hub that ships with this
+   `model_required`, which is why a task's model waits for the feature gate of section 1.
+   The hub that ships with this
    catalog reads the new fields.
 6. **Quota and billing follow the model.**
 A required model on a subscription counts the subscription's week of that

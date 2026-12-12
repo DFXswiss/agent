@@ -685,7 +685,8 @@ Row 2b, decisions 8 and 13; Telegram is stage S2b, mailboxes with the provider's
 
 ### 9. Stage S2b: the owner's Telegram account (built 2026-12-11)
 
-Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, built in its own pull request; S2c follows.)
+Rows 2d and 2e, decisions 8 and 13.
+(Section 8 is stage S2a's, writing mail, built in its own pull request; S2c follows.)
 
 - **Credential: a vault item of the new kind `telegram_account`** (decision 2, stage S1).
   A user's Telegram account is

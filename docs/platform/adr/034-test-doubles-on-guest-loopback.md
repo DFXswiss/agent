@@ -36,7 +36,8 @@ Scenario switching and state reads through `limactl shell` into every VM;
    configured with.
 
 ## Decision
-Option 4. The E2E orchestrator runs a watcher on the runner device (`e2e/platform/orchestrator/tunnels.py`) that keeps,
+Option 4.
+The E2E orchestrator runs a watcher on the runner device (`e2e/platform/orchestrator/tunnels.py`) that keeps,
 for every running Lima instance with the run's prefix, one
 
     ssh -F <instance dir>/ssh.config -N -R 127.0.0.1:<port>:127.0.0.1:<port> lima-<name>

@@ -1,6 +1,7 @@
 # SUB-SHARED-ALL – contract changes
 
-ADR-027 section 3. ADR-788 section 2 l (the owner's decision of 2026-12-08): the list of the subscriptions of other
+ADR-027 section 3.
+ADR-788 section 2 l (the owner's decision of 2026-12-08): the list of the subscriptions of other
 owners the caller's sessions may use is never cut - what a session may be placed on is shown.
 
 ## API

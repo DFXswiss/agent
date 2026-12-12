@@ -905,7 +905,8 @@
 - **Gap in ADR-538.**
   `cfpages` runs `cloudflare.pages_deploy` and `cloudflare.pages_rollback` on the runner with a person's sealed token, but ADR-538 never mentions Cloudflare (a search of the file for "cloudflare" and "pages_deploy" finds nothing).
   Its sections 2 and 4 name only `github.*`, `mail.find` and `dfx.debug`.
-  CR-43 to CR-46 therefore have no package; they belong next to `dfx.debug` in P4 and in the removal list of its section 6. Whether the kinds `kas` and `personal_rules` in `crypto.credential.KINDS` have executors in other groups was not checked.
+  CR-43 to CR-46 therefore have no package; they belong next to `dfx.debug` in P4 and in the removal list of its section 6.
+  Whether the kinds `kas` and `personal_rules` in `crypto.credential.KINDS` have executors in other groups was not checked.
 - **Not covered by ADR-538 at all** (it is about credentials and content): CR-01, CR-02 (acting user), CR-36 (runtime attribution), CR-37, CR-38 (credit pause and continuation), CR-47 to CR-49, CR-54, CR-59.
   CR-37 and CR-38 are the clearest case of the rule "a device only does what the hub tells it": the hub computes "exhausted" and the device decides everything that follows.
 - **"Central" has two meanings here.**
@@ -934,4 +935,5 @@
   A work package may split it.
 - **Limits of this reading.**
   Hub files are named from a search of `src/agent_hub` by file name and symbol; the hub modules were not read.
-  The package (P1 to P7) of each item is a reading of ADR-538 sections 2, 6 and 7. Callers in other groups (`quota.further`, `github.*`, `orchestrator.work`, `model.hosted`, `operations.pipeline`) are named but were not read.
+  The package (P1 to P7) of each item is a reading of ADR-538 sections 2, 6 and 7.
+  Callers in other groups (`quota.further`, `github.*`, `orchestrator.work`, `model.hosted`, `operations.pipeline`) are named but were not read.

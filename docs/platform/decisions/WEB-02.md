@@ -66,7 +66,8 @@ The cursor is the last *contiguous* `scope_seq`; frames beyond a gap are deliver
    On `hello` a scope without a cursor starts at the announced head (no history backfill:
    screens pull history with their own filters), a scope behind its head is pulled, and a head *below* the cursor
    (hub restored from a backup) resets the cursor to it.
-   A gap frame of an unseen scope pulls from 0. A scope more
+   A gap frame of an unseen scope pulls from 0.
+   A scope more
    than 5 000 events behind skips to `head − 5000`.
    `404` on a pull drops the scope.
    Cursors go to IndexedDB at most

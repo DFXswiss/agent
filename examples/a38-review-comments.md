@@ -90,7 +90,8 @@ An entry that exists only on the pull request head does not count.
 It does not replace the first-run comment.
 It is not used when choosing the review comment, but it can complete the review rule that held fork CI approval and Ready require.
 The only sentence under the title is `No defects.` / `Keine Mängel.`.
-`blocks_merge` is false and `defects` is 0. Do not add a sentence about the merge.
+`blocks_merge` is false and `defects` is 0.
+Do not add a sentence about the merge.
 The sentence about what the pull request changes stays in the details.
 
 ````
@@ -144,7 +145,8 @@ Set aside: none.
 ## Second review, defects that do not block the merge
 
 One sentence.
-`blocks_merge` is false and `defects` is an integer >= 1. Each defect is named in the details.
+`blocks_merge` is false and `defects` is an integer >= 1.
+Each defect is named in the details.
 The first review stays in place.
 This comment does not return the pull request to draft, and it does not replace the first-run comment.
 
@@ -199,7 +201,8 @@ Set aside: none.
 ## Second review, defects that must be fixed
 
 One sentence.
-`blocks_merge` is true and `defects` is an integer >= 1. The guard returns a ready pull request to draft.
+`blocks_merge` is true and `defects` is an integer >= 1.
+The guard returns a ready pull request to draft.
 The reason is `Review defects block the merge`.
 A write hold does not keep Ready.
 This comment does not replace the first-run comment.

@@ -2,7 +2,8 @@
 
 Small decisions taken while writing `contracts/guest/`, `contracts/mcp/`, `contracts/ops/`, `contracts/audit/` and the
 model catalog from `03-api.md` sections 7–9 and 11, `05-runner.md` sections 5, 8, 9, 10.5, 12 and `02-data-model.md`
-sections 2.9 and 5. Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply unchanged.
+sections 2.9 and 5.
+Conventions of CTR-01 (`contracts/README.md`, `decisions/CTR-01.md`) apply unchanged.
 
 ## Layout and indexes
 1. **Own indexes instead of `api/INDEX.json`.**

@@ -2090,7 +2090,8 @@ owner rule 2026-12-10):
   without numbers that the reserved vCPUs and memory of the USD equivalent - the one place their vCPU-hours and
   GiB-hours stand, the hub's `vcpu` and `memory` quantities, never computed by the web - are a reservation, not use,
   with "not measured" for the use inside test VMs and unmeasured work VMs; "loading" or "could not be read" until the
-  events are known, never 0. A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
+  events are known, never 0.
+  A test run's size shows the cores and memory of the hub's `sizes` (the size's name alone when they do not
   name it; "dedicated Mac" only for a job of a Mac).
   The tab
   reads at most ten pages of these events (`consumption.machines-cut`): when older ones remain, a line says that
@@ -2383,7 +2384,8 @@ memory timeline (JOB-TIMELINE, 08-monitoring.md §4.1) on their chat card, where
 (ADR-642): a button opens it below the card and only then reads it
 (`GET /v1/monitoring/job`, rights of the session's workgroup): the hub's peak, highest pressure and most cores
 (`summary`, E-58), a marker when the OOM killer ended the job, the charts of the job's bytes with the VM's MemAvailable,
-of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0. A job without a
+of the VM's memory pressure (percent) and of the cores the job used; a missed point is a gap, never 0.
+A job without a
 timeline yet (it reaches the hub a few seconds after the end) gets a note and the task tabs' "Reload".
 
 ### 5.4b Platform browser (KOR-44, ADR-085)
@@ -2612,7 +2614,8 @@ The Browser tab of the session detail (§5.5) shows:
   Repository, check name, commit and codes are checked against the contract's patterns and
   closed lists; everything is rendered as text, nothing from a pull request becomes markup or a link.
 - **Volume** (ADR-086): the runs are a windowed list (`task.ci`, 20 rows per move, at most 100 rendered); the checks
-  of one run are at most 20. The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
+  of one run are at most 20.
+  The view type of the UI health report is `task.ci` (`contracts/enums/ui-views.json`); the
   volume gate measures the tab and the list (`e2e/volume/task-tabs.spec.ts`, one run per round of the volume task).
 - Test IDs: `task.ci` (`data-status`), `ci.runs`, `ci.run` (`data-run`, `data-state`), `ci.run.head`, `ci.run.state`,
   `ci.run.open`, `ci.run.replaced`, `ci.run.newest`, `ci.all`, `ci.check` (`data-check`, `data-state`, `data-failed`), `ci.check.state`,
@@ -3568,7 +3571,8 @@ value" has no command (no plain value in the tool's output, ADR-101 decision 5).
   without a listed device", with the same rows, charts and live values (the same overview and `metrics` frames) and a
   link back.
   The monitoring page reaches it through one quiet link with the hub's number of them (`summary.unassigned`,
-  counted before the session cap), "Not assigned (N)", absent while N = 0. View type of the UI health report:
+  counted before the session cap), "Not assigned (N)", absent while N = 0.
+  View type of the UI health report:
   `monitoring.unassigned`.
 - Volume (ADR-086 §1): the tree is flattened into rows.
   On "Devices" the VMs of an open card and their sessions while

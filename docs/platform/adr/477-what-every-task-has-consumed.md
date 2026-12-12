@@ -51,7 +51,8 @@ Nothing summed a task, and nothing survived the retention.
   byte seconds = Σ `mem_used_bytes_avg` × covered seconds, mean = byte seconds / measured seconds, peak =
   max `mem_used_bytes_max`, memory time in GiB-hours = byte seconds / 2³⁰ / 3600.
   A bucket without a value adds
-  nothing and no seconds; an entity without any value is **not measured** (null), never 0. The mean and the peak are
+  nothing and no seconds; an entity without any value is **not measured** (null), never 0.
+  The mean and the peak are
   those of the monitoring series of the same entity (the series' 5-minute points weighted by their samples).
 - **Durable.**
   The rollup pass (`agent_hub.monitoring.rollup.roll_up`) folds in its one transaction every rollup of a

@@ -92,7 +92,8 @@ Parsing is lenient where only a trusted proxy writes the entry (a bad port is
 12. **Outside the listed paths.**
 The generic flag touches `jobs/runner.py` and the lifespan in `app.py` (HUB-02's
     files): the package names "bind in the lifespan before requests" as the fix, and a usage-specific call in the
-    lifespan would break the discovery rule of ADR-027 section 4. Documentation need for DOC-01: ADR-027's job
+    lifespan would break the discovery rule of ADR-027 section 4.
+    Documentation need for DOC-01: ADR-027's job
     extension point gains the optional `at_start` flag.
 13. **Review: "fail closed only" rejected as the sole fix.**
 It would stay inside the listed paths, but every hub

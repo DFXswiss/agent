@@ -2,7 +2,8 @@
 
 Jobs in work VMs ended from outside without the session stopping them: a Vitest run ended after 75 s with `state:
 killed` and no message, a second run started with `nohup` broke off with exit code 1, `workvm_exec` answered "The
-work VM did not answer in time" without a job, and test runs of other tasks broke off after release 43. The class:
+work VM did not answer in time" without a job, and test runs of other tasks broke off after release 43.
+The class:
 the end of a job (of `workvm_exec`, of a test run, of a detached process) must depend on nothing but the job, and
 every other end must say why.
 
@@ -244,7 +245,8 @@ Two review subagents requested
      The time goes before the VM, in the full guest
      export of a fresh VM (no `known`) and its checks on the runner.
      With this change the call says so in time and
-     the mirror goes on (point 5); making the first export faster belongs to the follow-up of point 6. Every call that
+     the mirror goes on (point 5); making the first export faster belongs to the follow-up of point 6.
+     Every call that
      timed out started its command later all the same (four jobs, the old runner) - point 4, observed again.
    - The `apply .` of 05:16:36 deleted every mirrored file (7,965 left, all made in the VM: `__pycache__`, `egg-info`);
      a command that started at once found its sources missing; the next mirror (05:18:39) wrote them again.

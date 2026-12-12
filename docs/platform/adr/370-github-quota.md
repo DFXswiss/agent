@@ -275,7 +275,8 @@ Three things were missing:
 - **"A pre-check of the operation failed."** without more: a pre-check that fails with anything but its own refusal now
   answers what failed - GitHub's answer by kind and HTTP status, or the platform's error class - and the log line
   carries the same (`precheck_failed ... kind= status=`).
-  GitHub failures of the moment are held since stage 3. The
+  GitHub failures of the moment are held since stage 3.
+  The
   eleven minutes in `received` of that night fit the commit's pre-check waiting for a slot of the queue above (its
   workspace export ran inside `heavy.slot(..., "commit_export")` with the guest connection already open); which error
   ended it only the runner's `precheck_failed` line of that time names - the answer did not.

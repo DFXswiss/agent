@@ -280,7 +280,8 @@ Error codes (new, `03-api.md` §11): `pairing_unknown` (404),
 1. Agent (`register`, §8.4): reads the invitation link from stdin or `AGENT_PLATFORM_INVITE` (never the command line),
    checks it with `POST /v1/invites/lookup` (`invite_registered` → `hub_refused`), creates the pairing as in §5.1
    step 1 and opens `<origin>/invite#<code>&p=…&f=…&c=…&a=…&h=…[&t=…]&u=<display name>` (the code stays the first part; the
-   parameters follow after `&`) through a redirect file as in §5.1 step 1. The link carries the invitation code and is
+   parameters follow after `&`) through a redirect file as in §5.1 step 1.
+   The link carries the invitation code and is
    never printed.
 2. Browser `/invite`: the parameters after the code must be exactly a pairing link (§5.1) and at most one `u` of 1–80
    characters after trimming; anything else, a fingerprint that does not match, or a pairing that is not open ends in

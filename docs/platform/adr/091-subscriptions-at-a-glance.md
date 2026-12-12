@@ -384,7 +384,8 @@ Nothing is computed a second time: every share and figure of the page is
      now; the value at now stays the figure the list shows.
      Without further use every window resets within its period,
      so the old rule's "stays 0 % for the whole preview" was the error: a plateau of 92 % means about 8 % of the
-     counted subscriptions stayed at 0 % (or a window kept its use) for ever – about 6 of 74. Reproduced on fixed
+     counted subscriptions stayed at 0 % (or a window kept its use) for ever – about 6 of 74.
+     Reproduced on fixed
      fixtures of that page
      (`tests/platform/hub/models/test_subscription_preview_recovery.py`: the old rule gives 4.8 % → 26.5 % in 24 hours
      and 92.0 % from day 4 on, the new one 4.8 % → 29.6 % and 100 % at day 4).

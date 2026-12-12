@@ -30,7 +30,8 @@ The hub's start estimate (`03-api.md` §4.6.2: 3000 ms with `pool_ready > 0`,
    sends one extra heartbeat 250 ms (the outbox push spacing) after a VM state change; changes in between coalesce
    into one frame, so a pool refill cannot flood the socket.
    `03-api.md` §6.2 names the rule.
-4. **Traceability gate held at milestone 1.** After this acceptance `make platform-ci` runs `test_traceability.py`
+4. **Traceability gate held at milestone 1.**
+   After this acceptance `make platform-ci` runs `test_traceability.py`
    for milestone 1 by default (was 0), so a later change cannot silently drop an M1 requirement's test; ADR-027 §4
    reserves such changes to acceptance packages.
 5. **Golden caches before E2E runs.**

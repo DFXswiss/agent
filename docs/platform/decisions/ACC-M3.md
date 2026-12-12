@@ -19,7 +19,8 @@ Evidence: `docs/platform/acceptance/M3.md`.
    acceptance documents of M0–M2 are named after the milestone (`M0.md` … `M2.md`) and the package names `M3.md`.
    The
    mapping now points at `M3.md` (a correction of the mapping, ADR-027 §4).
-3. **The traceability gate of `make platform-ci` runs for milestone 2.** ACC-M2 kept the default at 1 because R-6.6
+3. **The traceability gate of `make platform-ci` runs for milestone 2.**
+   ACC-M2 kept the default at 1 because R-6.6
    (E2E-29) was missing; with SCN-08 merged `--milestone 2` is 147 of 147.
    Milestone 3 cannot be the default yet:
    `PERF-05` has no spec on the integration branch until PFM-01 is merged (decision 9).

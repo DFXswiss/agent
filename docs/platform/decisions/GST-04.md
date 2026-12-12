@@ -179,7 +179,8 @@ Parse error `-32700` and
     - Other HTTP methods (`PATCH`, `OPTIONS`) under `/model` get `404 {"error":"not_found"}` from `http.server` without
       `guest.error`: adding methods to the shared handler would change GST-01's behaviour for every route.
     - Usage of a response that is never iterated (handler timeout after the headers, client gone before the first
-      byte): superseded by KOR-02 decision 14. The relay is closed by the router (`routing.close_body`: in the
+      byte): superseded by KOR-02 decision 14.
+      The relay is closed by the router (`routing.close_body`: in the
       connection's thread, or in the timed-out handler's thread before it frees its slot), so the record is written
       and a `platform` answer is read to its end for its cost (decision 13).
     - Ownership: `routing.py` (`do_HEAD`) and two lines of GST-01's `test_server.py` are the smallest possible changes

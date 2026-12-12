@@ -1,6 +1,7 @@
 # USAGE-PER-PERSON – contract changes
 
-ADR-027 section 3 (additive), [ADR-103](../../docs/platform/adr/103-subscription-usage-per-person.md) section 7. The
+ADR-027 section 3 (additive), [ADR-103](../../docs/platform/adr/103-subscription-usage-per-person.md) section 7.
+The
 owner's decision of 2026-12-11 on the page "Who used how much": "diese darstellung macht überhaupt keinen sinn, ich will
 wissen welcher mitarbeiter wieviel kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes
 detail".

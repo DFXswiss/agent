@@ -1311,7 +1311,8 @@ its workgroup's lock (a session start waits meanwhile and then chooses the new V
    ancestor must be known, not kept for these reasons and `suspended`, ending or ended: a working grandparent may
    instruct the parent, which may instruct the child).
    A resting child does not keep the VM
-   through steps 1 to 3. As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
+   through steps 1 to 3.
+   As the last step, once the VM is stopped and nothing else keeps it, the switch ends the
    resting children (retire hook `release`, `Turns.release`: the same check again under the child's lock, never
    waited for; then the end of `subagent.stop` and of a parent's end, `stopped` at once on the stopped VM, which is
    not started for it; `vm.golden_released`), judges again and then makes the new VM (step 4).
@@ -6078,7 +6079,8 @@ A new record version
    over 4096 units is cut again, smaller), and depend on the text alone.
    A part whose HTML Telegram refuses with `400`
    "can't parse entities" (`client.unparsable`) goes at once as written, without a parse mode (logged
-   `mirror_unparsable`); every other answer as in item 5. Link previews stay off.
+   `mirror_unparsable`); every other answer as in item 5.
+   Link previews stay off.
    Typing (ADR-706 §11): while the served session works on a turn (`prompt_delivering`, `working`), a pass that got
    past its checks sends `sendChatAction` `typing` to every linked chat after its messages (at once after a pass that
    delivered one: a message ends the indicator), and again when the next

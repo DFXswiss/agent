@@ -1466,7 +1466,8 @@ release pull request `develop` → `main` of a configured repository that a pers
 controller refused as `pull_request_not_from_agent` and would have held for a Review 1 comment): **D-12 (extended)**:
 a repository may name release rules (§18.2); a pull request from the repository's own branch (equal repository IDs,
 no fork) with exactly a rule's head and base branch is checked whoever opened it, belongs to the repository's fixed
-task (D-13 books it there) and is not held for Review 1. Every other pull request keeps D-12 as decided.
+task (D-13 books it there) and is not held for Review 1.
+Every other pull request keeps D-12 as decided.
 The security
 review of the rule is in §18.2.
 
@@ -2059,7 +2060,8 @@ Ordered by the client on 2026-11-27 ("mach du das mit browser use"): no person c
 DFX's app is
 App 6080269, "DFX Agent" (slug `dfx-agent`, bot `dfx-agent[bot]`) since 2026-12-10, before that "DFX agent CI"
 (`dfx-agent-ci`); it is also the platform's one GitHub App of [ADR-871](../adr/871-agent-dfx-swiss-the-only-approval-authority.md)
-section 1. Up to that day the manifest's default name was "agent CI".
+section 1.
+Up to that day the manifest's default name was "agent CI".
 `src/agent_runner/ci/setup.py`, command `agent-ci --config <file> setup`:
 
 1. **Create** in the organisation of the first repository through GitHub's app-manifest flow, in a session of the
