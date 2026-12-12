@@ -1076,10 +1076,11 @@ is, so such a list takes no new row from a live frame and loads again when a row
 its state, status, urgency or person (as a list by situation does). The counters per status ("To do", "Begun",
 "Completed"; a click filters, a second click clears) that count the reader's tasks are the status counters of "More
 filters", where the filter stands: there is no second row of figures on the page, and the order is the shell's "Sort
-by". The choice is kept in the address (`?mine=1`; any other value filters nothing), so a reload and a shared link
-show it, each reader with their own tasks, and it is a chip of the bar ("Whose tasks: My tasks"); a saved view keeps
-it as its filter `mine` (below) and sets it in the address when it is applied, and a view that kept "only mine" of an
-earlier version applies as "My tasks".
+by". The choice is kept in the address (`?mine=1`; any other value filters nothing and leaves the address – but
+`mine=0` beside a saved view the address names without `kept`, which switches "My tasks" off against that view,
+below), so a reload and a shared link show it, each reader with their own tasks, and it is a chip of the bar ("Whose
+tasks: My tasks"); a saved view keeps it as its filter `mine` (below) and sets it in the address when it is applied,
+and a view that kept "only mine" of an earlier version applies as "My tasks".
 
 The state of the full list stands in its address (C4, C5), so a reload or a link shows the same list. In the query,
 one parameter each: `situation`, `mine=1` ("My tasks"), `org` and `wg` (the chosen organizations and workgroups, IDs
@@ -1096,9 +1097,20 @@ types about sealed content stays in the page's state and never reaches the addre
 hub on a reload: the GitHub organisation and repository, the text filters of the table's columns and the range of a
 custom field (its bounds are free input about the sealed values of `task.fields`; such a range in a link filters
 nothing), as does a range while a bound of it is not valid yet (text a person is still typing); the mode, the columns
-with their order and widths, and the grouping are page state as well. A saved view applied sets its filters in the
-address (choosing it is a step of the history); an address that names a view and carries filters keeps those filters
-and takes from the view what the address does not hold, one that names the view alone takes the view's. In a list ordered by a consumption figure a row names that one figure, and "All figures"
+with their order and widths, and the grouping are page state as well.
+
+**A saved view in the address.** A saved view applied sets its filters and its order in the address beside `view`
+(choosing it is a step of the history), together with `kept=1`: the address then keeps the filters and the order of
+the list itself, completely – a filter it does not name is not set, also one the view sets. Every address the page
+writes under a view carries `kept=1`, so a reload, "back" and "forward" restore exactly the list that was shown: a
+filter of the view the reader removed stays removed, and "Reset" under a view (`?view=<id>&kept=1`) stays a list
+without filters. An address that names a view without `kept` – a link, a bookmark, an address of before – is the view
+as it is stored, changed by what the address names itself: a filter or an order it carries wins over the view's, and
+`mine=0` switches "My tasks" off against a view that keeps it while the view's other filters apply; the page then
+writes that state into the address with `kept=1` (it replaces the entry). So `?view=<id>` alone is the stored view.
+"No saved view" and a view just saved from what the dashboard shows keep the filters of the address as they are.
+The mode, the columns, the grouping and the sealed free texts of a view are page state and come from the stored view
+whenever the address names it. In a list ordered by a consumption figure a row names that one figure, and "All figures"
 opens the six of them (C6).
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,

@@ -851,39 +851,133 @@ describe('the dashboard of ADR-455', () => {
       'true',
     );
     // the view's filters stand in the address with the view
-    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: OWN, mine: '1', status: 'todo' }));
+    await waitFor(() =>
+      expect(query(router)).toEqual({ filters: '1', view: OWN, kept: '1', mine: '1', status: 'todo' }),
+    );
     // switched off against the view: the address says so, and a reload of that address shows everyone's tasks
     choose('');
-    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: OWN, status: 'todo' }));
+    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'todo' }));
     await waitFor(() => expect(lists().at(-1)).toBe('order=activity&status=todo'));
     // back on
     choose('1');
     await waitFor(() => expect(query(router).mine).toBe('1'));
-    // the reload of an address with the change against the view: the address keeps the filters it carries
+    // the reload of the address the page wrote (a fresh mount at it): exactly the list that was left, "My tasks" off
+    choose('');
+    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'todo' }));
     cleanup();
-    const reloaded = mount(t, `?view=${OWN}&status=todo`);
+    const reloaded = mount(t, `?view=${OWN}&kept=1&status=todo`);
     await waitFor(() => expect(appliedView()).toBe(OWN));
     expect(mine()).toHaveValue('');
-    expect(query(reloaded)).toEqual({ filters: '1', view: OWN, status: 'todo' });
+    expect(query(reloaded)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'todo' });
+    await waitFor(() => expect(lists().at(-1)).toBe('order=activity&status=todo'));
     // "No saved view" keeps what the dashboard shows (everyone's tasks) and needs no word of the address for it
     chooseView('');
     await waitFor(() => expect(query(reloaded)).toEqual({ filters: '1', status: 'todo' }));
     expect(mine()).toHaveValue('');
     // choosing the view in the bar applies it as stored: "My tasks" is on again
     chooseView(OWN);
-    await waitFor(() => expect(query(reloaded)).toEqual({ filters: '1', view: OWN, mine: '1', status: 'todo' }));
+    await waitFor(() =>
+      expect(query(reloaded)).toEqual({ filters: '1', view: OWN, kept: '1', mine: '1', status: 'todo' }),
+    );
     expect(mine()).toHaveValue('1');
     // "No saved view" keeps what the dashboard shows: "My tasks" stays on, named by the address
     chooseView('');
     await waitFor(() => expect(query(reloaded)).toEqual({ filters: '1', mine: '1', status: 'todo' }));
     expect(mine()).toHaveValue('1');
-    // an address of before (`mine=0` against the view): "My tasks" is off, and the value leaves the address
+    // an address of before the full list kept its state (`mine=0` against the view): the view's other filters
+    // apply, "My tasks" is off, and the page writes that state into the address, which a reload restores
     cleanup();
+    const asked = lists().length;
     const older = mount(t, `?view=${OWN}&mine=0`);
     await waitFor(() => expect(appliedView()).toBe(OWN));
-    await waitFor(() => expect(query(older)).toEqual({ filters: '1', view: OWN }));
+    await waitFor(() => expect(query(older)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'todo' }));
+    expect(older.state.historyAction).toBe('REPLACE');
     expect(mine()).toHaveValue('');
-    expect(screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key)).not.toContain('mine');
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
+    expect(screen.queryAllByTestId('calm.filter.chip').map((node) => node.dataset.key)).toEqual(['status']);
+    // the hub is asked with the view's status and without "My tasks", never without the status
+    await waitFor(() => expect(lists().at(-1)).toBe('order=activity&status=todo'));
+    expect(lists().slice(asked)).not.toContain('order=activity');
+    expect(lists().slice(asked)).not.toContain('mine=1&order=activity&status=todo');
+    cleanup();
+    const again = mount(t, `?view=${OWN}&kept=1&status=todo`);
+    await waitFor(() => expect(appliedView()).toBe(OWN));
+    expect(query(again)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'todo' });
+    expect(mine()).toHaveValue('');
+    // "Reset" under the view: no filter is left, the address says so, and a reload shows the same list
+    fireEvent.click(screen.getByTestId('calm.filter.reset'));
+    await waitFor(() => expect(query(again)).toEqual({ filters: '1', view: OWN, kept: '1' }));
+    await waitFor(() => expect(lists().at(-1)).toBe('order=activity'));
+    cleanup();
+    const cleared = mount(t, `?view=${OWN}&kept=1`);
+    await waitFor(() => expect(appliedView()).toBe(OWN));
+    expect(query(cleared)).toEqual({ filters: '1', view: OWN, kept: '1' });
+    expect(screen.queryAllByTestId('calm.filter.chip')).toEqual([]);
+    expect(mine()).toHaveValue('');
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('');
+    expect(lists().at(-1)).toBe('order=activity');
+    // going back to the address of before the reset shows its list again
+    fireEvent.change(screen.getByTestId('tickets.filter.status'), { target: { value: 'completed' } });
+    await waitFor(() => expect(query(cleared).status).toBe('completed'));
+    chooseView('');
+    await waitFor(() => expect(query(cleared)).toEqual({ filters: '1', status: 'completed' }));
+    await act(async () => cleared.navigate(-1));
+    await waitFor(() => expect(query(cleared)).toEqual({ filters: '1', view: OWN, kept: '1', status: 'completed' }));
+    await waitFor(() => expect(appliedView()).toBe(OWN));
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('completed');
+    expect(mine()).toHaveValue('');
+  });
+
+  it('restores the list of an address the page wrote under a view that keeps only "My tasks"', async () => {
+    const { t } = await world();
+    const ONLY = '0190f000-0000-7000-8000-0000000000d5';
+    putEvents(t.store, t.org, [
+      event(
+        t,
+        t.org,
+        { kind: 'view.profile', ref: ONLY, author: OTHER },
+        { name: 'Mine', shared: true, mode: 'list', filters: { mine: true }, columns: [], sort: DEFAULT_SORT },
+      ),
+    ]);
+    const lists = () =>
+      t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => {
+        const asked = new URLSearchParams(call.target.split('?')[1]);
+        asked.delete('limit');
+        asked.sort();
+        return asked.toString();
+      });
+    const query = (of: ReturnType<typeof mount>) => Object.fromEntries(new URLSearchParams(of.state.location.search));
+    const mine = () =>
+      document.querySelector<HTMLSelectElement>('[data-testid="calm.filter.select"][data-key="mine"]')!;
+    const router = mount(t);
+    await waitFor(() => expect(titles()).toHaveLength(2));
+    chooseView(ONLY);
+    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: ONLY, kept: '1', mine: '1' }));
+    await waitFor(() => expect(lists().at(-1)).toBe('mine=1&order=activity'));
+    // the reader removes the view's one filter by its chip: the address still says that it keeps the state
+    fireEvent.click(screen.getByTestId('calm.filter.chip'));
+    await waitFor(() => expect(query(router)).toEqual({ filters: '1', view: ONLY, kept: '1' }));
+    await waitFor(() => expect(lists().at(-1)).toBe('order=activity'));
+    // a reload of that address: the view is applied, and "My tasks" stays off - the list that was left
+    cleanup();
+    const reloaded = mount(t, `?view=${ONLY}&kept=1`);
+    await waitFor(() => expect(appliedView()).toBe(ONLY));
+    expect(query(reloaded)).toEqual({ filters: '1', view: ONLY, kept: '1' });
+    expect(mine()).toHaveValue('');
+    expect(screen.queryAllByTestId('calm.filter.chip')).toEqual([]);
+    expect(lists().at(-1)).toBe('order=activity');
+    expect(lists().slice(-2)).not.toContain('mine=1&order=activity');
+    // the view alone (a link, a bookmark) is the view as stored: "My tasks" on, written into the address
+    cleanup();
+    const linked = mount(t, `?view=${ONLY}`);
+    await waitFor(() => expect(query(linked)).toEqual({ filters: '1', view: ONLY, kept: '1', mine: '1' }));
+    expect(mine()).toHaveValue('1');
+    await waitFor(() => expect(lists().at(-1)).toBe('mine=1&order=activity'));
+    // an address that names the view and "My tasks" itself without keeping the state: on, as both say
+    cleanup();
+    const both = mount(t, `?view=${ONLY}&mine=1`);
+    await waitFor(() => expect(query(both)).toEqual({ filters: '1', view: ONLY, kept: '1', mine: '1' }));
+    expect(mine()).toHaveValue('1');
   });
 
   it('writes "My tasks" into a view with "Save as" and "Save", and keeps a change after it in the address', async () => {
@@ -1433,6 +1527,7 @@ describe('the dashboard of ADR-455', () => {
     expect(query()).toEqual({
       filters: '1',
       view: FULL,
+      kept: '1',
       state: 'idle',
       overview: 'todo',
       status: 'todo',
@@ -1456,7 +1551,7 @@ describe('the dashboard of ADR-455', () => {
     // the view without filters: nothing of the view of before is left, in the address or in the page's state
     chooseView(BARE);
     await waitFor(() => expect(query().view).toBe(BARE));
-    expect(query()).toEqual({ filters: '1', view: BARE });
+    expect(query()).toEqual({ filters: '1', view: BARE, kept: '1' });
     expect(router.state.location.hash).toBe('');
     expect(chips()).toEqual([]);
     expect(screen.queryByTestId('calm.filter.reset')).toBeNull();
@@ -1546,28 +1641,39 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     // a view chosen: every filter with closed values in the query, its search in the fragment, a step of the history
     chooseView(URGENT);
-    expect(query(router)).toEqual({ filters: '1', ...filters, view: URGENT });
+    expect(query(router)).toEqual({ filters: '1', ...filters, view: URGENT, kept: '1' });
     expect(router.state.location.hash).toBe('#q=keys');
     expect(router.state.historyAction).toBe('PUSH');
     expect(screen.getByTestId('calm.filter.search')).toHaveValue('keys');
     // a filter changed afterwards changes its parameter and leaves the view applied
     fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: '' } });
-    expect(query(router)).toEqual({ filters: '1', ...filters, urgency: undefined, view: URGENT });
+    expect(query(router)).toEqual({ filters: '1', ...filters, urgency: undefined, view: URGENT, kept: '1' });
     expect(router.state.historyAction).toBe('REPLACE');
     cleanup();
-    // a reload of an address that carries filters keeps them: the view gives only what the address does not hold
-    const reloaded = mount(t, `?view=${URGENT}&status=completed`);
+    // a reload of an address the page wrote under the view (it keeps the state itself): exactly these filters,
+    // nothing of the view's is taken again
+    const reloaded = mount(t, `?view=${URGENT}&kept=1&status=completed`);
     await waitFor(() =>
       expect(screen.getByTestId('views.applied').textContent).toBe('Applied view: My urgent (shared with you)'),
     );
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('completed');
     expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
-    expect(query(reloaded)).toEqual({ view: URGENT, status: 'completed', filters: '1' });
+    expect(query(reloaded)).toEqual({ view: URGENT, kept: '1', status: 'completed', filters: '1' });
     expect(reloaded.state.location.hash).toBe('');
+    cleanup();
+    // an address that names the view and a filter without keeping the state (a link written by hand, an address of
+    // before): the view as stored, and the filter the address names wins over the view's
+    const changed = mount(t, `?view=${URGENT}&status=completed`);
+    await waitFor(() =>
+      expect(query(changed)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters, status: 'completed' }),
+    );
+    expect(changed.state.location.hash).toBe('#q=keys');
+    expect(screen.getByTestId('tickets.filter.status')).toHaveValue('completed');
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('urgent');
     cleanup();
     // an address that names the view alone (a link, a bookmark) takes the view's filters
     const linked = mount(t, `?view=${URGENT}`);
-    await waitFor(() => expect(query(linked)).toEqual({ view: URGENT, filters: '1', ...filters }));
+    await waitFor(() => expect(query(linked)).toEqual({ view: URGENT, kept: '1', filters: '1', ...filters }));
     expect(linked.state.location.hash).toBe('#q=keys');
     expect(linked.state.historyAction).toBe('REPLACE');
     expect(screen.getByTestId('tickets.filter.status')).toHaveValue('todo');
@@ -1690,7 +1796,7 @@ describe('the dashboard of ADR-455', () => {
     chooseView(RICH);
     // every filter with closed values is a parameter of the query: the labels and "Only not unique", and one
     // parameter per column – the range of a column the hub knows, yes / no, the chosen options by their IDs
-    expect(query(router)).toEqual({ filters: '1', ...closed, view: RICH });
+    expect(query(router)).toEqual({ filters: '1', ...closed, view: RICH, kept: '1' });
     // the text filter of a column is sealed content: it applies, and never stands in the address
     expect(chipKeys()).toEqual([
       'topic',
@@ -1711,7 +1817,13 @@ describe('the dashboard of ADR-455', () => {
     expect(router.state.location.search).not.toMatch(/37|41/);
     // a removed chip removes its parameter
     fireEvent.click(chip(fieldColumn(FLAG)));
-    expect(query(router)).toEqual({ filters: '1', ...closed, [`f.${fieldColumn(FLAG)}`]: undefined, view: RICH });
+    expect(query(router)).toEqual({
+      filters: '1',
+      ...closed,
+      [`f.${fieldColumn(FLAG)}`]: undefined,
+      view: RICH,
+      kept: '1',
+    });
     expect(chipKeys()).not.toContain(fieldColumn(FLAG));
     // a reload restores the list from its address: the filters as they were left, not the view's again
     const { filters: _open, ...kept } = query(router);
@@ -1746,12 +1858,12 @@ describe('the dashboard of ADR-455', () => {
     expect(chipKeys()).toEqual(['topic', fieldColumn(SIZE)]);
     // "Reset" clears the column filters of the address with every other filter
     fireEvent.click(screen.getByTestId('calm.filter.reset'));
-    expect(query(again)).toEqual({ view: RICH, filters: '1' });
+    expect(query(again)).toEqual({ view: RICH, kept: '1', filters: '1' });
     expect(chipKeys()).toEqual([]);
     cleanup();
     // an address that names the view alone takes the view's filters, the ones of its columns too
     const linked = mount(t, `?view=${RICH}`);
-    await waitFor(() => expect(query(linked)).toEqual({ view: RICH, filters: '1', ...closed }));
+    await waitFor(() => expect(query(linked)).toEqual({ view: RICH, kept: '1', filters: '1', ...closed }));
     expect(chipKeys()).toContain(fieldColumn(FIELD));
     cleanup();
     // values that are no closed values of a column filter nothing

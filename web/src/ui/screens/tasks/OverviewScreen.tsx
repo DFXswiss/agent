@@ -21,7 +21,8 @@
 // The state of the list stands in its address (ADR-796 C4 and C5, `listAddress.ts`), so a reload or a link leads
 // to the same view: every filter with closed values or IDs under its own key in the query (`state`, `status`,
 // `urgency`, `overview`, `assignee`, `topic`, `mine`, `open`, `org`, `wg`, the order as `sort`, the opened capture
-// form as `capture`, the saved view as `view`), the search text in the fragment (`#q=`, which a browser never sends:
+// form as `capture`, the saved view as `view` – with `kept=1` once the address keeps the view's filters itself, which
+// every address the page writes under a view does, `KEPT`), the search text in the fragment (`#q=`, which a browser never sends:
 // D-796-4), and also the labels (`labels`), "Only not unique" (`not_unique`) and the table's column filters with
 // closed values (`f.<column>`: chosen options, yes / no / empty, and valid ranges of the columns the hub knows –
 // number, creation, last activity). What a person types about sealed content – the GitHub organisation and
@@ -82,6 +83,7 @@ import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView'
 import {
   ASSIGNEE,
   changesAddress,
+  COLUMN_PREFIX,
   columnFiltersOf,
   columnParam,
   idsOf,
@@ -128,6 +130,13 @@ const WG = 'wg';
 const CAPTURE = 'capture';
 const VIEW = 'view';
 const GROUP = 'group';
+/**
+ * Beside a saved view (`?view=<id>&kept=1`): the address keeps the filters and the order of the list itself, completely
+ * – a filter it does not name is not set, also one the view sets. Without it the address means the view as it is
+ * stored, changed by the filters the address names (`adoption`). The page writes it with every view it applies, so an
+ * address it wrote restores exactly its list, also after a filter of the view was removed or "Reset".
+ */
+const KEPT = 'kept';
 /** The filters a saved view sets in the address (`viewChanges`). */
 const VIEW_KEYS = [
   ORG,
@@ -144,7 +153,7 @@ const VIEW_KEYS = [
   SORT_KEY,
   SEARCH_KEY,
 ] as const;
-const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP];
+const KEYS: readonly string[] = [...VIEW_KEYS, SITUATION, OPEN, CAPTURE, VIEW, GROUP, KEPT];
 /** The board suspends the situation of the open tasks (its columns show it): no chip names it there. */
 const BOARD_SKIP: ReadonlySet<string> = new Set(['overview']);
 
@@ -193,6 +202,24 @@ function viewChanges(view: SavedView, address: Readonly<Record<string, string>>)
   };
 }
 
+/**
+ * What an address that names a saved view without `kept` becomes (a link, a bookmark, an address of before): the view
+ * as it is stored, changed by what the address names itself – a filter or the order it carries wins over the view's,
+ * and `mine=0` (or any value that is not the choice) switches "My tasks" off against a view that keeps it – and
+ * `kept`, so that the address holds the whole state from then on.
+ */
+function adoption(view: SavedView, stored: Readonly<Record<string, string>>): Readonly<Record<string, string>> {
+  const named = Object.entries(stored).filter(
+    ([key, value]) => value !== '' && ((VIEW_KEYS as readonly string[]).includes(key) || key.startsWith(COLUMN_PREFIX)),
+  );
+  return {
+    ...viewChanges(view, stored),
+    ...Object.fromEntries(named),
+    ...(stored[MINE] !== '' && { [MINE]: stored[MINE] === YES ? YES : '' }),
+    [KEPT]: YES,
+  };
+}
+
 export function OverviewScreen() {
   const { org } = useParams() as { readonly org: string };
   const { app } = useAppEnv();
@@ -212,8 +239,8 @@ export function OverviewScreen() {
   // the applied saved view: the address's `view` (ADR-455 section 6); `appliedId` is the one whose settings are applied
   const activeView = stored[VIEW] === '' ? null : stored[VIEW]!;
   const [appliedId, setAppliedId] = useState<string | null>(null);
-  // the filters of a view the address named alone (a link, a bookmark): they apply at once and are written to the
-  // address after the render, until the address holds them
+  // the filters of a view the address named without keeping the state itself (`KEPT`: a link, a bookmark): they apply
+  // at once and are written to the address after the render, until the address holds them
   const [adopting, setAdopting] = useState<Readonly<Record<string, string>> | null>(null);
   if (adopting !== null && Object.keys(adopting).every((key) => stored[key] === adopting[key])) setAdopting(null);
   useEffect(() => {
@@ -221,9 +248,10 @@ export function OverviewScreen() {
   }, [adopting, write]);
   const address = useMemo(() => (adopting === null ? stored : { ...stored, ...adopting }), [stored, adopting]);
   // a value of `mine` that is not the choice is no filter - a person named there (the hub resolves the reader itself),
-  // or `mine=0` of an address of before the full list had its own ("My tasks" off): it leaves the address, so the bar
-  // names no filter that is none
-  const strayMine = stored[MINE] !== '' && stored[MINE] !== YES;
+  // or `mine=0` ("My tasks" off): it leaves the address, so the bar names no filter that is none. Beside a view the
+  // address names without keeping the state itself, `mine=0` is the change against that view and is taken with the
+  // view (`adoption`), which writes the address
+  const strayMine = (activeView === null || stored[KEPT] === YES) && stored[MINE] !== '' && stored[MINE] !== YES;
   useEffect(() => {
     if (strayMine) write({ [MINE]: null }, 'effect');
   }, [strayMine, write]);
@@ -272,8 +300,9 @@ export function OverviewScreen() {
     // the dashboard's settings are those of `id` now (a view applied or just saved as new); "No saved view": none, so
     // the next view in the address (also the same one, going back) is applied anew
     setAppliedId(id);
-    // a step of its own in the history: going back returns to the view of before
-    if (id !== activeView) write({ [VIEW]: id }, 'push');
+    // a step of its own in the history: going back returns to the view of before. The address holds what the
+    // dashboard shows (a view just saved from it, or "No saved view"): beside a view it says so (`KEPT`)
+    if (id !== activeView) write({ [VIEW]: id, [KEPT]: id === null ? null : YES }, 'push');
   };
   const [dialog, setDialog] = useState(false);
   const labelsBy = useLabelsOf(all);
@@ -389,7 +418,7 @@ export function OverviewScreen() {
    *  and its filters and its ID in the address – a step of its own in the history. */
   const apply = (view: SavedView) => {
     applySettings(view);
-    write({ ...viewChanges(view, address), [VIEW]: view.id }, 'push');
+    write({ ...viewChanges(view, address), [VIEW]: view.id, [KEPT]: YES }, 'push');
   };
   // the applied view lives in the address (`?view=<id>`): a reload, going back or forward applies it again once the
   // views are read (state derived during render: the address names a view whose settings are not applied yet)
@@ -401,10 +430,10 @@ export function OverviewScreen() {
   const pending = activeView === null || activeView === appliedId ? null : views.find((item) => item.id === activeView);
   if (pending !== null && pending !== undefined) {
     applySettings(pending);
-    // the filters of that view: the address keeps the ones it carries (a reload restores the filters as they were,
-    // also ones changed after the view was applied); an address that names the view alone takes the view's
-    if (VIEW_KEYS.every((key) => stored[key] === '') && Object.keys(columnParams).length === 0)
-      setAdopting(viewChanges(pending, stored));
+    // the filters of that view: an address that keeps the state itself (`KEPT`: every address the page wrote under a
+    // view) is the list as it was left – a reload restores it exactly, also a filter of the view that was removed and
+    // "Reset"; any other address is the view as stored, changed by what the address names (`adoption`)
+    if (stored[KEPT] !== YES) setAdopting(adoption(pending, stored));
   }
   // the ticket filters that are set, as chips (the board suspends the situation of the open tasks: no chip for it)
   const ticketChips = useTicketChips(org, tickets, setTickets, mode === 'board' ? BOARD_SKIP : undefined, listOrgs);
