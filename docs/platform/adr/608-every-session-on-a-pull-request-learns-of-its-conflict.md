@@ -329,8 +329,9 @@ The decision is now:
    else `unreported`, `untold` or `unread`. The job `contexts.pr_watch_untold` (every 60 seconds) audits such a link on
    the watching task as `pr.conflict {epoch, event: untold, reason}`, once per reason since the time it counts from.
    This also holds where no device reports any more. The involvement read of ADR-650, which `pr show` reads,
-   carries `untold` in its `link` as well. `untold` names its `basis`, what `since` is: `conflict` (the first report
-   of the current key), `read` (the last report that read the link) or `linked` (no report at all), so a client shows
+   carries `untold` in its `link` as well. `untold` names its `basis`, what `since` is: `conflict` (the time the
+   conflict became untold - its first report, or the first key after one a session of the task was told of),
+   `read` (the last report that read the link) or `linked` (no report at all), so a client shows
    it and decides nothing (KONZEPT E-58). The stream frame `pr_watch` carries `untold` next to `watch`: a report sends
    it when either changes - also a session told or another reason, which leave the kept state as it was - and the job
    sends it for every link it audits, so an open page shows the reason as the bound passes and drops it once the
