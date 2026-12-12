@@ -5,8 +5,8 @@ after a few hours with many sessions (a fresh VM: about 50 MB). The reproduction
 hot-55-guest-memory.md) found two causes, and each test here fails when one of them comes back:
 
 * the workspace scanner kept up to 16 MiB of file contents per session without a total (235 of 258 MB of the control
-  process's Python heap at 14 sessions): the scanners of many sessions stay within ``TEXT_CACHE_BUDGET`` and give
-  everything back when their capture ends;
+  process's Python heap at 14 sessions), for patches: since the owner's decision of 2026-12-12 a record carries no
+  patch, and the scanners of many sessions keep no contents at all;
 * memory the threads freed was never returned to the kernel: after a burst of large bodies parsed in many threads,
   ``memory``'s trim brings the resident size of a process with ``MALLOC_ARENA_MAX=2`` back near its start.
 
@@ -29,9 +29,8 @@ from pathlib import Path
 
 import pytest
 
-from agent_guest import scanner
 from agent_guest.control import ControlContext
-from agent_guest.scanner import TextBudget, WorkspaceScanner
+from agent_guest.scanner import WorkspaceScanner
 from agent_guest.state import Session
 from tests.platform.guest.hooks.conftest import HookClient, tool_body
 
@@ -75,40 +74,26 @@ def workspace(base: Path, index: int) -> Path:
     return work.parent
 
 
-def test_the_scanners_of_many_sessions_stay_within_the_budget(
+def test_the_scanners_of_many_sessions_keep_no_file_contents(
     context: ControlContext, tmp_path: Path, traced: None
 ) -> None:
-    """30 sessions of 1.4 MiB of text each, four times over: the kept contents never pass the budget, and the heap after
-    every round is where it was after the first (no growth with the number of sessions that came and went)."""
-    budget = TextBudget(limit=8 * MIB)
+    """30 sessions of 1.4 MiB of text each, four times over: a scanner keeps only the known state of its files (no
+    contents since the owner's decision of 2026-12-12, which removed the patches they were kept for), and the heap
+    after every round is where it was after the first (no growth with the number of sessions that came and went)."""
     bases = [workspace(tmp_path, index) for index in range(SESSIONS)]
     after: list[int] = []
     for _ in range(ROUNDS):
         running = []
         for index, base in enumerate(bases):
-            found = WorkspaceScanner(
-                context.journal, f"01a1ee56-5e00-7003-8f1b-{index:012d}", str(base), os.getuid(), budget=budget
-            )
+            found = WorkspaceScanner(context.journal, f"01a1ee56-5e00-7003-8f1b-{index:012d}", str(base), os.getuid())
             found.start()
             running.append(found)
-            assert budget.used <= budget.limit
-        assert budget.used == sum(found._text_bytes for found in running)
         held = heap()
-        # the contents kept plus the known state of 3600 files; without the budget it was 30 x 1.4 MiB
-        assert held < budget.limit + 6 * MIB, held
-        for found in running:
-            found.release()
-        assert budget.used == 0
+        # the known state of 3600 files; with the contents it was 30 x 1.4 MiB
+        assert held < 6 * MIB, held
         del running, found
         after.append(heap())
     assert max(after) - after[0] < 1 * MIB, after
-
-
-def test_the_default_limits_bound_fourteen_sessions_to_32_mib() -> None:
-    """The figures behind the first test: 14 sessions at the old 16 MiB each held 224 MiB; now the process keeps at most
-    the budget, and one session at most its share."""
-    assert scanner.TEXT_CACHE_BUDGET == 32 * MIB
-    assert scanner.TEXT_CACHE_TOTAL * 14 > scanner.TEXT_CACHE_BUDGET
 
 
 def test_many_hook_calls_do_not_grow_the_processes(

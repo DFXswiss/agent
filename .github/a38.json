@@ -106,16 +106,6 @@
   ],
   "exclusions": [
     {
-      "workflow": ".github/workflows/a38-guard.yml",
-      "job": "guard",
-      "reason": "The report guard itself: trusted pinned workflow that audits A38 reports; not a pull-request test."
-    },
-    {
-      "workflow": ".github/workflows/a38-pr-event.yml",
-      "job": "event",
-      "reason": "Pull request event signal of the report guard: runs on pull_request without permissions, checks out nothing and only starts the guard through workflow_run; not a pull-request test."
-    },
-    {
       "workflow": ".github/workflows/platform-runner.yml",
       "job": "runner",
       "reason": "Shards of the platform test suite (tests/platform) on GitHub-hosted ubuntu runners; a heavy suite that runs only on an explicit manual start (workflow_dispatch, ADR-863), never on a pull request, a label, a push or a comment (ADR-552). Not part of the author report, whose required jobs are pytest and platform-static."

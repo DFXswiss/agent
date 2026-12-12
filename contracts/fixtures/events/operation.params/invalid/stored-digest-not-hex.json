@@ -1,0 +1,10 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "host.file",
+  "params": {
+    "action": "write",
+    "path": "~/notes.txt",
+    "content_bytes": 5,
+    "content_sha256": "not-a-digest"
+  }
+}

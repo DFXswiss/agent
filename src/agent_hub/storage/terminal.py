@@ -2,8 +2,8 @@
 
 A session's `session.terminal` events were its live screen. Rule E-46: the platform keeps no terminal recording, the
 hub refuses the kind (`kind_not_allowed`), and the stored ones are deleted completely. What a session did is kept
-elsewhere - its conversation (`session.output`), every tool call with its result (`session.tool`) and its file changes
-(`session.file`).
+elsewhere - its conversation (`session.output`), the facts of every tool call (`session.tool`: no result text since
+the owner's decision of 2026-12-12, ADR-025 addendum) and its file changes (`session.file`).
 
 Every stored event of a pruned kind is removed with its database function (`FUNCTIONS`, hub migration 0051), which
 accounts for it in `hub.event_pruned`, so every scope stays verifiable by the restore; every kept event is the signed

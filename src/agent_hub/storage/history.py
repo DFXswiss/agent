@@ -135,6 +135,10 @@ AGENT_WATCHED = (
     "revoked_reason",
     "device_id",
     "device_sig",
+    "vm_claim",
+    "vm_claim_at",
+    "vm_claim_outcome",
+    "vm_claim_missing_since",
 )
 """Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
 DEVICE_WATCHED = (
@@ -343,7 +347,24 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # --- tasks and pull requests ---
         # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
-        "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
+        # the own status and the resolution are also changed by the row's trigger (a repair for a writer that knows
+        # only the status code) and by a change of configuration; every overwrite is kept (ADR-906 section 1)
+        "task": (
+            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("status_id", "resolution_id"),
+                events="UPDATE",
+                suffix="history_workflow",
+            ),
+        ),
+        # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
+        "workflow": (Kept(ORG, ("id",)),),
+        "workflow_status": (Kept(ORG, ("id",)),),
+        "workflow_transition": (Kept(ORG, ("id",)),),
+        "resolution": (Kept(ORG, ("id",)),),
+        "topic_workflow": (Kept(ORG, ("topic_id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
         # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
         "monitor": (
@@ -459,6 +480,7 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("cursor", "the next task number of an org"),
         "usage_daily": ("additive", "an update only adds"),
         "usage_model_counter": ("additive", "an update only adds"),
+        "token_usage": ("additive", "an update only adds (ADR-896 section 8)"),
         "reservation_counter": ("additive", "an update only adds"),
         "metric_total": ("additive", "an update only folds new samples in"),
         "charge_daily": ("additive", "an update only adds; every charge is in charge"),
@@ -485,6 +507,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "task_watcher": (
+            "kept",
+            "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
+            " opened and ended watch is audited (task.watch, task.unwatch; 20261211180947_work_watchers,"
+            " watchers/store.py)",
+        ),
+        "task_mention": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
+            " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
+        ),
         "telegram_bot_use": (
             "kept",
             "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"

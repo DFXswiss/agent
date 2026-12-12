@@ -20,9 +20,9 @@ CONTRACTS = Path(__file__).resolve().parents[2] / "contracts"
 EVENT_BOUNDS = {
     "task.meta": "one per task.set_title operation",
     "session.output": "the guest's session.output records (one per assistant message); clipped at 256 KiB",
-    "session.tool": "the guest's session.tool records (one per tool call); clipped field by field at 256 KiB",
+    "session.tool": "the guest's session.tool records (one per tool call); facts only (agent_guest.contentfree)",
     "session.hook": "the guest's session.hook records: routine calls as one summary per 10 s",
-    "session.file": "the guest's session.file records (FileLimits)",
+    "session.file": "the guest's session.file records (FileLimits); no patch (agent_guest.contentfree)",
     "session.status": "one per failed session or failed prompt delivery",
     "operation.params": "one per request_operation call (the guest's operation.request)",
     "operation.result": "one per finished operation",
@@ -52,6 +52,7 @@ ITEM_BOUNDS = {
     "runtime": "one per session and VM per billing.meter.TICK_S (5 s) on a platform device while the hub bills",
     "session_wait": "one per change of a session's model wait (until, choice); unchanged states are not sent again",
     "job_memory": "one per ended job of a work VM (its memory timeline, at most 4320 points; JOB-TIMELINE)",
+    "orchestrator_claim": "one per change of a handed-over orchestrator's measured claim or restore outcome (ADR-320)",
     "operator_quota": "one per changed operator quota snapshot, at most every quota.operator.REPORT_S",
     "dfx_key_state": "one per change of the device's issuer role (management key present or not)",
     "dfx_key_issued": "one per DFX key the issuer answers (one per org device request)",
@@ -87,5 +88,5 @@ def test_every_device_event_kind_and_outbox_item_kind_has_a_bound() -> None:
 
 def test_the_bounds_are_the_documented_settings() -> None:
     assert limits.HOOKS.summary_seconds == 10.0
-    assert limits.FileLimits(100, 600.0, 1000, 8 * 1024 * 1024, 20) == limits.FILES
+    assert limits.FileLimits(100, 600.0, 1000, 20) == limits.FILES
     assert merge.WINDOW_S == 10.0

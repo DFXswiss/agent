@@ -58,6 +58,8 @@
   "chat.tool.duration": "{seconds} s",
   "chat.tool.input": "Input",
   "chat.tool.result": "Result",
+  "chat.tool.lines.one": "{count} line",
+  "chat.tool.lines.other": "{count} lines",
   "chat.file.write": "Changed",
   "chat.file.edit": "Changed",
   "chat.file.delete": "Deleted",

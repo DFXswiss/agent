@@ -6,6 +6,7 @@
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
+| `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
@@ -44,6 +45,7 @@ from datetime import datetime
 from typing import Annotated, Any
 from uuid import UUID
 
+from fastapi import Response
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
@@ -52,16 +54,19 @@ from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import hours, store, summary, usage
+from agent_hub.subscriptions import hours, store, summary, tokens, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
+from agent_hub.workgroups.routes import path_id
 from agent_hub.wraps.rules import cred_epoch
 
 router = HubRouter()
@@ -107,6 +112,17 @@ async def _in_transaction[T](context: HubContext, work: Callable[[Any], T]) -> T
     return await asyncio.to_thread(run)
 
 
+async def _encoded(body: dict[str, Any]) -> Response:
+    """`body` (plain JSON values only) as the JSON response FastAPI would write for it, encoded off the event loop: the
+    list and the figures of a user with hundreds of subscriptions are answers of hundreds of KB, and their encoding on
+    the loop held every other request of the page (owner rule 2026-12-12: the page loads within 100 ms)."""
+
+    def encode() -> bytes:
+        return json.dumps(body, ensure_ascii=False, allow_nan=False, indent=None, separators=(",", ":")).encode()
+
+    return Response(await asyncio.to_thread(encode), media_type="application/json")
+
+
 def _path(text: str, *, write: bool = False) -> UUID:
     found = parse_id(text)
     if found is None:
@@ -134,18 +150,21 @@ def _primary(connection: Any, record_id: UUID) -> bool:
 
 
 @router.get("/v1/me/subscriptions", auth="browser", right="user", read_resource="me.subscriptions")
-async def get_subscriptions(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+async def get_subscriptions(context: Context, principal: CurrentPrincipal, *, shared: str | None = None) -> Response:
     user = user_id(principal)
     now = context.clock()
+    # SUB-SHARED-BRIEF: the page reads no use and no tasks of the subscriptions of other owners
+    if shared not in (None, "brief"):
+        raise HubError("request_invalid", detail={"pointers": ["/shared"]})
 
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
         return {
             "subscriptions": store.rows_for(connection, user, now),
-            **usage.shared_rows(connection, user, now, platform),
+            **usage.shared_rows(connection, user, now, platform, brief=shared == "brief"),
         }
 
-    return await _in_transaction(context, work)
+    return await _encoded(await _in_transaction(context, work))
 
 
 @router.get("/v1/me/subscriptions/usage", auth="browser", right="user", read_resource="me.subscriptions.usage")
@@ -191,6 +210,34 @@ async def get_subscriptions_usage_hours(
     return await _in_transaction(context, work)
 
 
+@router.get(
+    "/v1/orgs/{org}/usage/hours",
+    auth="browser",
+    right="org:member",
+    read_resource="org.usage.hours",
+    feature=WORKSPACE_USAGE,
+)
+async def get_workspace_usage_hours(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    minute: str | None = None,
+) -> dict[str, Any]:
+    """The token use per hour of the workspace `org` (`tokens.answer`, ADR-896 section 8): every active member reads
+    it; anybody else gets `404 not_found`, as for an unknown organization."""
+    user, found = user_id(principal), path_id(org)
+    query = hours.checked(since, until, minute, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
+        return tokens.answer(connection, found, query)
+
+    return await _in_transaction(context, work)
+
+
 @router.get("/v1/me/subscriptions/summary", auth="browser", right="user", read_resource="me.subscriptions.summary")
 async def get_subscriptions_summary(
     context: Context,
@@ -203,7 +250,7 @@ async def get_subscriptions_summary(
     until: str | None = None,
     step: str | None = None,
     ahead: str | None = None,
-) -> dict[str, Any]:
+) -> Response:
     # `skip` and `unloaded` of older clients stay declared - the pipeline refuses an undeclared parameter, and such a
     # client must keep its page - but are never read (owner rule 2026-12-10: no client verdict changes a figure)
     del skip, unloaded
@@ -221,9 +268,10 @@ async def get_subscriptions_summary(
         platform = platform_state(connection, context.config.platform_root_key)
         return summary.read(connection, user, query, platform, now)
 
-    # the reads in the transaction; the computation (the course of up to 400 steps) after it, off the event loop
+    # the reads in the transaction; the computation (the course of up to 400 steps) and its encoding after it, off the
+    # event loop
     inputs = await _in_transaction(context, work)
-    return await asyncio.to_thread(summary.compute, inputs, query, now)
+    return await _encoded(await asyncio.to_thread(summary.compute, inputs, query, now))
 
 
 @router.get("/v1/subscriptions/{id}", auth="browser", right="user", read_resource="subscription")

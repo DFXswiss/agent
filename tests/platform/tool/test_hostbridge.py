@@ -18,9 +18,11 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
 
 from agent_platform import eventio, hostbridge, hostgate
 from agent_platform.errors import PlatformError
@@ -28,6 +30,10 @@ from agent_platform.hostbridge import Refusal
 from agent_platform.hub import AgentClient
 from agent_platform.state import Home
 from agent_runner.crypto import agent as agent_crypto
+from agent_runner.crypto import event as event_format
+from agent_runner.crypto.encoding import b64u_encode, body_json
+from agent_runner.crypto.ids import uuid7
+from agent_runner.operations import contentfree
 from agent_runner.sync.http import HubRefusal
 
 Json = dict[str, Any]
@@ -119,6 +125,21 @@ def view(enabled: bool = True) -> Json:
     return {"enabled": enabled, "seen_at": None, "online": enabled, "releases": []}
 
 
+WHOLE: dict[str, Json] = {}
+"""The whole parameters the session's device sealed for a request, by operation (`relayed` of the tests); `ls`
+otherwise."""
+
+
+@pytest.fixture(autouse=True)
+def relayed_whole(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The parameters the hub relays with a request, already opened: their sealing and opening is tested on its own
+    (`test_the_relayed_parameters_open_only_as_the_session_devices`)."""
+    WHOLE.clear()
+    monkeypatch.setattr(
+        hostbridge, "relayed", lambda account, request: dict(WHOLE.get(request["operation_id"], {"command": "ls"}))
+    )
+
+
 # --- reading the request ---------------------------------------------------------------------------------------------
 
 
@@ -130,7 +151,7 @@ def test_the_parameters_come_only_from_the_session_devices_sealed_event(
     good: dict[str, Any] = {
         "task": TASK,
         "ts": SIGNED,
-        "body": {"operation_id": OP, "type": "host.exec", "params": {"command": "ls"}},
+        "body": {"operation_id": OP, "type": "host.exec", "params": contentfree.params("host.exec", {"command": "ls"})},
     }
     events: list[Any] = [None, {"task": TASK, "locked": True}, {**good, "task": "other"}, good]
 
@@ -167,6 +188,17 @@ def test_the_parameters_come_only_from_the_session_devices_sealed_event(
         assert refused.value.reason == "unverified"
     events[3] = good
     assert hostbridge.params_of(account, REQUEST)  # this computer's clock by default
+    # the event holds the stored form only (owner decision of 2026-12-12): relayed parameters whose stored form is
+    # not the event's never run
+    WHOLE[OP] = {"command": "ls -la"}
+    with pytest.raises(Refusal) as refused:
+        hostbridge.params_of(account, REQUEST, NOW)
+    assert refused.value.reason == "unverified"
+    events[3] = {**good, "body": {**good["body"], "params": {"command": "ls"}}}  # an event of the older form
+    WHOLE[OP] = {"command": "ls"}
+    with pytest.raises(Refusal):
+        hostbridge.params_of(account, REQUEST, NOW)
+    events[3] = good
     events[3] = {**good, "ts": "2020-01-01T00:00:00.000Z"}
     with pytest.raises(Refusal):
         hostbridge.params_of(account, REQUEST)
@@ -967,12 +999,19 @@ def test_an_operation_handed_over_again_at_the_end_of_its_acceptance_is_refused(
     settings.confirm = False
     hostgate.save(home, settings)
     request, other = fresh(), fresh()
+    WHOLE[request["operation_id"]] = {"command": "echo ran >> count"}
+    WHOLE[other["operation_id"]] = {"command": "true"}
     first = NOW
     signed = (first + hostbridge.MAX_SKEW).strftime("%Y-%m-%dT%H:%M:%S.000Z")
 
     def open_item(account: Any, org: str, scope: Any, item: str, session_device: Any = None) -> Json:
         command = "echo ran >> count" if item == request["operation_id"] else "true"
-        body = {"operation_id": item, "type": "host.exec", "params": {"command": command}}
+        WHOLE[item] = {"command": command}
+        body = {
+            "operation_id": item,
+            "type": "host.exec",
+            "params": contentfree.params("host.exec", {"command": command}),
+        }
         return {"task": TASK, "ts": signed, "body": body}
 
     monkeypatch.setattr(eventio, "pull", lambda account, scope, query, after=0: ([query["ref"]], 1))
@@ -1469,3 +1508,110 @@ def test_a_link_to_a_file_inside_a_store_is_refused(user_home: Path, home: Home)
             hostbridge.file_operation(params, user_home, home.path)
         assert refused.value.reason == "refused_tool", params
     assert key.read_text() == "secret"
+
+
+# --- the parameters the hub relays (owner decision of 2026-12-12) ---------------------------------------------------
+
+
+class Log:
+    """The organization's verified log as `relayed` reads it: its head, its principals now and at an `lh`."""
+
+    def __init__(self, seq: int, now: dict[str, Any], then: dict[str, Any]) -> None:
+        self.head = SimpleNamespace(seq=seq)
+        self.state = SimpleNamespace(principals=now)
+        self.then = then
+
+    def state_at(self, lh: int) -> Any:
+        return SimpleNamespace(principals=self.then)
+
+
+class KeyedAccount:
+    """An account with the organization's log and the workgroup keys (`org_log`, `keys`, `forget`)."""
+
+    def __init__(self, log: Log, keys: dict[Any, bytes], later: Log | None = None) -> None:
+        self.log, self.later, self.ring, self.forgotten = log, later, keys, 0
+
+    def org_log(self, org: str) -> Log:
+        return self.later if self.forgotten and self.later is not None else self.log
+
+    def keys(self, org: str) -> dict[Any, bytes]:
+        return self.ring
+
+    def forget(self, org: str) -> None:
+        self.forgotten += 1
+
+
+def sealed_params(key: bytes, signer: Ed25519PrivateKey, body: Any, **header: Any) -> Json:
+    fields = {
+        "id": uuid7(),
+        "org": ORG,
+        "scope": "wg",
+        "scope_id": WG,
+        "epoch": 1,
+        "author": DEVICE,
+        "kind": hostbridge.PARAMS_KIND,
+        "ts": SIGNED,
+        "lh": 3,
+        "wg": WG,
+        "task": TASK,
+        "session": SESSION,
+        "ref": OP,
+        **header,
+    }
+    fields = {name: value for name, value in fields.items() if value is not None}
+    return event_format.seal_event(key, event_format.new_header(**fields), body_json(body), signer)
+
+
+def test_the_relayed_parameters_open_only_as_the_session_devices(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.undo()  # the real `relayed`, not the module's stand-in
+    signer = Ed25519PrivateKey.generate()
+    public = b64u_encode(signer.public_key().public_bytes(Encoding.Raw, PublicFormat.Raw))
+    device = SimpleNamespace(sig=public)
+    key = os.urandom(32)
+    body = {"operation_id": OP, "type": "host.exec", "params": {"command": "cat > a <<EOF\nx\nEOF"}}
+    log = Log(3, {DEVICE: device}, {DEVICE: device})
+    account: Any = KeyedAccount(log, {("wg", WG, 1): key})
+    good = sealed_params(key, signer, body)
+    assert hostbridge.relayed(account, {**REQUEST, "params": good}) == body["params"]
+    # signed after the log this computer holds: read again, then known
+    ahead = sealed_params(key, signer, body, lh=4)
+    later: Any = KeyedAccount(log, {("wg", WG, 1): key}, Log(4, {DEVICE: device}, {DEVICE: device}))
+    assert hostbridge.relayed(later, {**REQUEST, "params": ahead}) == body["params"]
+    assert later.forgotten == 1
+    stranger = Ed25519PrivateKey.generate()
+    refused = [
+        None,
+        {"header": "x"},
+        sealed_params(key, signer, body, kind="host.answer"),
+        sealed_params(key, signer, body, ref=uuid7()),
+        sealed_params(key, signer, body, author=uuid7()),
+        sealed_params(key, signer, body, epoch=2),  # no key of that epoch
+        ahead,  # still ahead after reading the log again
+        sealed_params(key, stranger, body),  # not the device's signature
+        sealed_params(os.urandom(32), signer, body),  # another workgroup key
+        sealed_params(key, signer, ["not", "an", "object"]),
+        sealed_params(key, signer, {**body, "operation_id": uuid7()}),
+        sealed_params(key, signer, {**body, "type": "host.file"}),
+        sealed_params(key, signer, {**body, "params": "ls"}),
+    ]
+    for envelope in refused:
+        with pytest.raises(Refusal) as found:
+            hostbridge.relayed(account, {**REQUEST, "params": envelope})
+        assert found.value.reason == "unverified"
+    gone: Any = KeyedAccount(Log(3, {}, {DEVICE: device}), {("wg", WG, 1): key})  # removed from the organization since
+    with pytest.raises(Refusal):
+        hostbridge.relayed(gone, {**REQUEST, "params": good})
+
+    class Unreachable(KeyedAccount):
+        def org_log(self, org: str) -> Log:
+            raise PlatformError("hub_unreachable")
+
+    with pytest.raises(Refusal) as found:
+        hostbridge.relayed(cast(Any, Unreachable(log, {})), {**REQUEST, "params": good})
+    assert found.value.reason == "hub_error"
+
+
+def test_the_bridge_polls_as_one_that_takes_the_relayed_parameters(home: Home) -> None:
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): view(False)})
+    hostbridge.serve(account, {}, once=True)
+    assert ("POST", "/v1/me/host/poll", {"relay": True}) in account.calls
