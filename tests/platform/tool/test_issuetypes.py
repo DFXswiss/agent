@@ -98,6 +98,31 @@ def test_a_type_by_its_id_and_a_name_changed_alone(monkeypatch: pytest.MonkeyPat
     assert gone.value.code == "not_found"
 
 
+def test_a_level_changed_alone_keeps_the_name_and_a_prefix_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(issuetypes, "_type_names", lambda _account, _org: {TYPE: "Theme"})
+    stored = {"type_id": TYPE, "level": "epic", "icon": "epic", "color": None}
+    saved = {"type_id": TYPE, "level": "story", "icon": "epic", "color": None}
+    hub: Any = Hub(
+        {f"/v1/orgs/{ORG}/issue-types/": {"type": saved}, f"/v1/orgs/{ORG}/issue-types": {"types": [stored]}}
+    )
+    changed = issuetypes.type_save(hub, ORG, type_id=TYPE, level="story", icon=None, color=None, name=None)
+    assert (changed["type"]["level"], changed["type"]["name"]) == ("story", "Theme")
+    assert hub.calls[-1] == (
+        "PUT",
+        f"/v1/orgs/{ORG}/issue-types/{TYPE}",
+        {"level": "story", "icon": "epic", "color": None},
+    )
+    monkeypatch.setattr(taskkeys, "topic_keys", lambda _account, _org: {TOPIC: {"key": "SEC", "former_keys": ["OPS"]}})
+    work: Any = Hub({f"/v1/orgs/{ORG}/topics/": {"topic": {"keys": {"last": 3}}}})
+    read = issuetypes.topic_key(work, ORG, TOPIC)
+    assert (read["key"], read["former_keys"], read["keys"], [call[0] for call in work.calls]) == (
+        "SEC",
+        ["OPS"],
+        {"last": 3},
+        ["GET"],
+    )
+
+
 def test_a_locked_prefix_is_not_overwritten(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(taskkeys, "topic_keys", lambda _account, _org: {TOPIC: None})
     with pytest.raises(PlatformError) as locked:
