@@ -109,6 +109,9 @@ describe('formats', () => {
     expect(formatNumber(1234.5, 'de')).toBe('1.234,5');
     expect(formatCompact(2_000_000_000, 'en')).toBe('2B');
     expect(formatCompact(1_500_000, 'de').replace(/\s/g, ' ')).toBe('1,5 Mio.');
+    // a tick at a step of 250 M stands at 1.25 B, not 1.3 B
+    expect(formatCompact(1_250_000_000, 'en')).toBe('1.25B');
+    expect(formatCompact(125_000_000, 'en')).toBe('125M');
   });
 
   it('formats money with four decimals below one dollar', () => {
