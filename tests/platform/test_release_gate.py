@@ -4,9 +4,10 @@ The gate's script runs as GitHub runs it (`python3 -I <file>`) with a fake `gh` 
 requests, the workflow runs of a head, their jobs, the comments and the collaborator permissions, logs every call and
 records every commit status the script posts. The recorders come from the environment (the repository variable
 A38_RELEASE_RECORDERS), never from a file. The status `a38/release-gate` is what the ruleset of main requires: it may
-end `success` only when every light workflow and every heavy suite has a green newest run at the exact head and the
-newest counting release-review and Cloudflare security review records of that head say `pass`. The mutation tests at
-the end change one rule of the script each and show that a test of this file then fails.
+end `success` only when every light workflow and every heavy suite has a green newest run at the exact head and, for
+the release review and the Cloudflare security review each, no listed recorder's newest entry is `fail` or `blocked`
+and at least one is `pass` (the record rule). The mutation tests at the end change one rule of the script each and
+show that a test of this file then fails.
 """
 
 from __future__ import annotations
@@ -677,9 +678,9 @@ TAINT_REASONS = {"edited": "edited record", "app": "record posted through an App
 
 
 @pytest.mark.parametrize("taint", sorted(TAINTS))
-def test_an_edited_or_app_record_taints_both_kinds(tmp_path: Path, taint: str) -> None:
-    """A correction is a new comment: a listed recorder's comment that was edited or posted through an App taints the
-    records before it, of both kinds, so an edited newer `fail` never lets an older `pass` count."""
+def test_an_edited_or_app_record_is_a_blocked_entry_for_both_kinds(tmp_path: Path, taint: str) -> None:
+    """A correction is a new comment: a listed recorder's comment that was edited or posted through an App is that
+    recorder's newest entry, `blocked` for both kinds, so an edited newer `fail` never lets their older `pass` count."""
     edited_fail = comment(record_body("release-review", result="fail"), ident=200, **TAINTS[taint])
     output: list[str] = []
     statuses = run_release_gate(tmp_path, comments=[*passing_records(), edited_fail], output=output)
@@ -699,16 +700,18 @@ def test_an_edited_or_app_record_taints_both_kinds(tmp_path: Path, taint: str) -
     ],
 )
 def test_any_tainted_comment_of_a_recorder_blocks_both_kinds(tmp_path: Path, taint: str, body: str) -> None:
-    """The API does not show the body before an edit: an edited or App-posted comment of a listed recorder blocks both
-    kinds whatever it holds now, also when the edit removed or broke the marker of a newer `fail`."""
+    """The API does not show the body before an edit: an edited or App-posted comment of a listed recorder is that
+    recorder's `blocked` entry for both kinds whatever it holds now, also when the edit removed or broke the marker of a
+    newer `fail`."""
     tainted = comment(body, ident=200, **TAINTS[taint])
     assert final(run_release_gate(tmp_path, comments=[*passing_records(), tainted])) == "failure"
 
 
 @pytest.mark.parametrize("taint", sorted(TAINTS))
-def test_a_newer_clean_record_clears_its_kind(tmp_path: Path, taint: str) -> None:
-    """`post a new record comment` works: a newer clean, counting record of a kind after the tainted comment clears that
-    kind; a kind without one stays failed with the same message."""
+def test_the_recorder_s_newer_clean_record_lifts_their_block(tmp_path: Path, taint: str) -> None:
+    """`post a new record comment` works: the same recorder's newer clean record of a kind replaces their `blocked`
+    entry for that kind; a kind without one stays blocked with the same message, and records that are no entry of that
+    recorder (an unlisted poster, a reader without write access) lift nothing."""
     tainted = comment("Looks good.", ident=200, **TAINTS[taint])
     renewed = comment(record_body("release-review"), ident=300)
     output: list[str] = []
@@ -721,7 +724,7 @@ def test_a_newer_clean_record_clears_its_kind(tmp_path: Path, taint: str) -> Non
     )
     both = [*passing_records(), tainted, renewed, comment(record_body("cloudflare-security-review"), ident=301)]
     assert final(run_release_gate(tmp_path / "both", comments=both)) == "success"
-    # a newer record that does not count (an unlisted poster, a reader) does not clear the kind
+    # a newer record that is no entry (an unlisted poster, a reader) does not lift the block
     stranger = comment(record_body("cloudflare-security-review"), ident=302, login="unlisted")
     reader = comment(record_body("cloudflare-security-review"), ident=303, login="reader")
     stays = [*passing_records(), tainted, renewed, stranger, reader]
@@ -739,9 +742,9 @@ def test_a_newer_clean_record_clears_its_kind(tmp_path: Path, taint: str) -> Non
         MARKER + "not json -->",
     ],
 )
-def test_a_malformed_record_of_a_recorder_taints_both_kinds(tmp_path: Path, body: str) -> None:
-    """A listed recorder's comment that holds the marker but does not parse is a broken record (perhaps a `fail`): it
-    taints both kinds until a newer clean record of each."""
+def test_a_malformed_record_of_a_recorder_is_a_blocked_entry_for_both_kinds(tmp_path: Path, body: str) -> None:
+    """A listed recorder's comment that holds the marker but does not parse is a broken record (perhaps a `fail`): it is
+    that recorder's `blocked` entry for both kinds until their newer clean record of each kind."""
     broken = comment(body, ident=200)
     output: list[str] = []
     assert final(run_release_gate(tmp_path, comments=[*passing_records(), broken], output=output)) == "failure"
@@ -769,7 +772,8 @@ def test_a_stray_marker_next_to_a_valid_record_makes_the_comment_malformed(
     tmp_path: Path, stray: str, where: str
 ) -> None:
     """Every occurrence of the record token in a comment must be the one exact record: a valid `pass` with a marker the
-    parser does not match next to it is no record, and a recorder's such comment taints both kinds."""
+    parser does not match next to it is no record, and a recorder's such comment is their `blocked` entry for both
+    kinds."""
     valid = record_body("release-review")
     body = f"{stray}\n{valid}" if where == "before" else f"{valid}\n{stray}"
     comments = [comment(body, ident=101), _cloudflare_pass()]
@@ -814,7 +818,8 @@ def test_the_release_source_check_blocks_what_the_gate_skips() -> None:
 
 
 def test_an_edited_record_of_an_unlisted_poster_blocks_nothing(tmp_path: Path) -> None:
-    """Anyone can comment on a public repository: only a listed recorder's edited comment taints the records."""
+    """Anyone can comment on a public repository: only a listed recorder's edited comment is a `blocked` entry; an
+    unlisted poster has no entry at all."""
     stranger = comment(record_body("release-review", result="fail"), ident=200, login="unlisted", updated=EDITED_AT)
     bot = comment("Looks good.", ident=201, login="renovate[bot]", user_type="Bot", app={"id": 2})
     assert final(run_release_gate(tmp_path, comments=[*passing_records(), stranger, bot])) == "success"
@@ -1352,7 +1357,7 @@ def fail_of_another_recorder(tmp_path: Path, script: str) -> bool:
     return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
 
 
-def test_an_older_clean_fail_is_not_dropped_by_a_taint(tmp_path: Path) -> None:
+def test_an_older_clean_fail_is_not_dropped_by_another_recorder_s_block(tmp_path: Path) -> None:
     """The record rule of all repositories: A's older clean `fail`, an unrelated edited comment of recorder B (B's
     block) and B's newer `pass` (which lifts B's block): A's newest entry is still a `fail`, so the kind fails."""
     output: list[str] = []
@@ -1362,20 +1367,20 @@ def test_an_older_clean_fail_is_not_dropped_by_a_taint(tmp_path: Path) -> None:
 
 
 def test_a_recorder_corrects_their_own_fail(tmp_path: Path) -> None:
-    """A `fail`, then A `pass`: A's newest clean record is the `pass`, so the kind passes."""
+    """A `fail`, then A `pass`: A's newest entry is the `pass`, so the kind passes."""
     assert final(run_release_gate(tmp_path, comments=_fail_then_pass("releaser"))) == "success"
 
 
 def test_another_recorder_s_pass_never_overrides_a_fail(tmp_path: Path) -> None:
-    """A `fail`, then B `pass`: A's newest clean record is still the `fail`, so the kind fails."""
+    """A `fail`, then B `pass`: A's newest entry is still the `fail`, so the kind fails."""
     output: list[str] = []
     assert final(run_release_gate(tmp_path, comments=_fail_then_pass("admin"), output=output)) == "failure"
     assert "the release-review record (comment 150) says fail" in output[0]
 
 
-def test_each_recorder_s_newest_clean_record_counts(tmp_path: Path) -> None:
-    """Two recorders: both newest clean records `pass` -> passes; B corrects a `fail` -> passes; B's newest is a
-    `fail` after its `pass` -> fails."""
+def test_each_recorder_s_newest_entry_counts(tmp_path: Path) -> None:
+    """Two recorders: both newest entries `pass` -> passes; B corrects a `fail` -> passes; B's newest entry is a `fail`
+    after its `pass` -> fails."""
     a_pass = comment(record_body("release-review"), ident=101, login="releaser")
     b_fail = comment(record_body("release-review", result="fail"), ident=200, login="admin")
     b_pass = comment(record_body("release-review"), ident=300, login="admin")
@@ -1455,7 +1460,7 @@ def marker_edited_out(tmp_path: Path, script: str) -> bool:
 
 @scenario
 def renewed_after_taint(tmp_path: Path, script: str) -> bool:
-    """Newer clean records of both kinds after a tainted comment clear the taint."""
+    """The same recorder's newer clean records of both kinds after their blocked comment lift their block."""
     tainted = comment("Looks good.", ident=200, updated=EDITED_AT)
     renewed = [
         comment(record_body(kind), ident=300 + n)

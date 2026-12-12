@@ -64,7 +64,8 @@
 # that head SHA among the runs of event `push` or `workflow_dispatch` of this repository (a `pull_request` run runs the
 # workflow file of another branch and never counts) completed with `success` and every job of its latest attempt ended
 # `success` (no job may be skipped);
-# (3) for each kind the newest counting record of that head says `pass`. A record is a comment on the pull request that
+# (3) for each kind the record rule below holds: no listed recorder's newest entry is `fail` or `blocked`, and at
+# least one is `pass`. A record is a comment on the pull request that
 # holds exactly one `<!-- A38-RELEASE-RECORD:v1 {"kind":"release-review"|"cloudflare-security-review",
 # "head":"<40-char sha>","result":"pass"|"fail"} -->` with exactly these keys. Its poster's login must be listed in the
 # repository variable A38_RELEASE_RECORDERS (a JSON array or a comma-separated list of GitHub logins, which only an
@@ -249,8 +250,8 @@ jobs:
 
 
           def taint(comment):
-              """Why a listed recorder's comment taints the records before it, else None: it was edited (a correction
-              is a new comment) or posted through an App."""
+              """Why a listed recorder's comment is a `blocked` entry of that recorder for both kinds, else None: it
+              was edited (a correction is a new comment) or posted through an App."""
               if comment.get("updated_at") != comment.get("created_at"):
                   return EDITED
               if comment.get("performed_via_github_app") is not None:
