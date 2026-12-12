@@ -1806,7 +1806,8 @@
    "MAX_REPORTS": "rate"
   },
   "src/agent_runner/relay/server.py": {
-   "MAX_BODY": "size"
+   "MAX_BODY": "size",
+   "MAX_CONNECTIONS": "rate"
   },
   "src/agent_hub/vault/hold.py": {
    "MAX_CONFIRMATIONS": "answer"

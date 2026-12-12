@@ -18,6 +18,12 @@ gateway with the session grant the central executor sealed to the guest's boot k
 - `report_key(env, session_id, boot_key)` - the outbox item `relay_key` (once per key and session).
 - `answered(env, session_id, answer)` - the guest's answer to a relay provisioning: `opened` is delivered; `stale`
   reports the guest's current boot key and is not delivered (the next grant follows the hub's next list).
+- `relayed(env, session)` - the session runs in the relay form: its usage records report nothing to the hub
+  (`model.usage`), the relay does.
+
+Waiting for the grant (`GRANT_WAIT_S`, `POLL_S`) is transport: the time a start waits for the hub's answer (its list
+with the grant) and how often it looks at the desired state it already has; when the answer does not come the start
+fails with the hub's own code `model_access_unavailable`, nothing is chosen in its place.
 """
 
 from __future__ import annotations
@@ -66,9 +72,16 @@ def central(desired: Mapping[str, Any] | None) -> bool:
 
 async def applies(env: Any, vm_id: str | None) -> bool:
     """The relay form is used for a session on `vm_id` (module docstring)."""
-    if env.device_kind != "platform" or vm_id is None or not central(env.desired):
+    if getattr(env, "device_kind", None) != "platform" or vm_id is None or not central(getattr(env, "desired", None)):
         return False
     return await guest_features.current_guest(env.db, vm_id, CHANGE)
+
+
+async def relayed(env: Any, session: Any) -> bool:
+    """The session's gateway reaches the central model relay (`applies` for its VM): what its usage records say is the
+    relay's answer as the guest saw it, never a fact this device reports about the owner's access (the relay reports
+    what the provider answered, ADR-538 section 3a step 7)."""
+    return await applies(env, getattr(session, "vm_id", None))
 
 
 def placeholder(kind: str, provisioning: Mapping[str, Any]) -> dict[str, Any]:

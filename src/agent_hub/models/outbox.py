@@ -224,9 +224,24 @@ def relay_key(item: ItemContext, body: RelayKeyBody) -> None:
     relay.record_key(item.connection, item.device, session, body.boot_key, min(moment(body.at), item.now))
 
 
+def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:
+    """The session runs through the central model relay and the pushing device is not the executor that serves it
+    (ADR-538 section 3a, `agent_hub.central.relay.relayed`): what such a device saw is the relay's answer, also the
+    relay's own refusal of an ended grant, never a fact about the owner's access - only the relay reports it."""
+    settings = scheduler_settings.access()
+    if settings is None:
+        return False
+    if relay.session_served(item.connection, item.device, settings.root_key, session_id):
+        return False
+    return relay.relayed(item.connection, settings.root_key, session_id)
+
+
 def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
-    """Keep what a session's gateway observed and the limit it makes (module docstring)."""
+    """Keep what a session's gateway observed and the limit it makes (module docstring); for a session that runs
+    through the central model relay only what its executor reports (`relayed_elsewhere`)."""
     org, _wg, _task, session = session_of(item, body.session_id)
+    if relayed_elsewhere(item, body.session_id):
+        return
     found = limits.ordered(item.connection, session, body.seq)
     if found is None:
         raise HubError("not_found")

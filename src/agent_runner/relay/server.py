@@ -16,6 +16,10 @@
 6. **Report** - every `401`, `403`, `429`, `402` and refused model becomes an observation of the session's order, and
    the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
 
+Connections: at most `MAX_CONNECTIONS` at once, one thread each (`BoundedServer`); one more is answered `503` before
+its request is read and closed. Every read and write on a client's socket ends after `HANDLER_TIMEOUT` seconds, so a
+stalled client frees its slot; the wait for the provider's answer is bounded by `READ_TIMEOUT`.
+
 Secrets: the credential exists in the request to the provider only; the token, the credential and the bodies are never
 logged. A log line names the session, the status and the reason.
 """
@@ -40,6 +44,8 @@ MAX_BODY = 32 * 1024 * 1024
 ERROR_BYTES = 1024 * 1024
 CONNECT_TIMEOUT = 30.0
 READ_TIMEOUT = 600.0
+HANDLER_TIMEOUT = 120.0
+MAX_CONNECTIONS = 256
 FORWARDED_QUERY = frozenset({"beta", "alt"})
 """Query parameters forwarded to the provider: the Messages wire's `beta`, the Gemini wire's `alt=sse` (ADR-1027)."""
 OBSERVED = frozenset({401, 403, 429, 402})
@@ -240,6 +246,7 @@ def handler_class(relay: Relay) -> type[BaseHTTPRequestHandler]:
         protocol_version = "HTTP/1.1"
         server_version = "agent-relay"
         sys_version = ""
+        timeout = HANDLER_TIMEOUT  # every read and write of the client's socket: a stalled client frees its slot
 
         def do_POST(self) -> None:
             relay.handle(self)
@@ -253,12 +260,51 @@ def handler_class(relay: Relay) -> type[BaseHTTPRequestHandler]:
     return Handler
 
 
+BUSY = (
+    b"HTTP/1.1 503 Service Unavailable\r\nContent-Type: application/json\r\nContent-Length: 0\r\n"
+    b"Retry-After: 1\r\nConnection: close\r\n\r\n"
+)
+"""The answer to a connection over `MAX_CONNECTIONS`, written before any byte of the request is read."""
+
+
+class BoundedServer(ThreadingHTTPServer):
+    """A threading HTTP server with at most `limit` connections at once (one thread each): a connection over the
+    limit is answered `503` at once and closed, so an internet-facing socket never grows the threads without bound."""
+
+    daemon_threads = True
+
+    def __init__(self, address: tuple[str, int], handler: type[BaseHTTPRequestHandler], limit: int) -> None:
+        super().__init__(address, handler)
+        self.slots = threading.BoundedSemaphore(limit)
+        self.refused = 0
+
+    def process_request(self, request: Any, client_address: Any) -> None:
+        if not self.slots.acquire(blocking=False):
+            self.refused += 1
+            try:
+                request.sendall(BUSY)
+            except OSError:
+                pass  # the client went away: nothing to answer
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except Exception:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request: Any, client_address: Any) -> None:
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 class Server:
     """The relay's listening socket in a thread of its own (`start`, `stop`)."""
 
-    def __init__(self, relay: Relay, host: str, port: int) -> None:
-        self.http = ThreadingHTTPServer((host, port), handler_class(relay))
-        self.http.daemon_threads = True
+    def __init__(self, relay: Relay, host: str, port: int, *, limit: int = MAX_CONNECTIONS) -> None:
+        self.http = BoundedServer((host, port), handler_class(relay), limit)
         self._thread = threading.Thread(target=self.http.serve_forever, name="agent-relay", daemon=True)
 
     @property

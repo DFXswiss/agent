@@ -27,16 +27,11 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Protocol
 
-MODEL_NOT_IN_PLAN = "model_not_in_plan"
-MODEL_REFUSALS = (
-    "usage credits are required",
-    "not available on your plan",
-    "not included in your plan",
-    "does not have access to this model",
-    "do not have access to this model",
-)
-"""Parts of a provider's error message (lower case) that say the access does not cover the requested model; the same
-list as the guest gateway's (`agent_guest.gateway.MODEL_REFUSALS`), so both sides read the same fact."""
+from agent_guest import gateway as guest_gateway
+
+MODEL_NOT_IN_PLAN = guest_gateway.MODEL_NOT_IN_PLAN
+"""The refusal of a model the access does not cover: the guest gateway's own check (`agent_guest.gateway.refusal_of`
+with its `MODEL_REFUSALS`) is used, not a copy, so the relay and the gateway always read the same fact."""
 MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
 WINDOW_HEADERS = {
     "five_hour": "anthropic-ratelimit-unified-5h",
@@ -83,7 +78,10 @@ def _reset(value: str | None) -> str | None:
     """The time of a Unix-seconds header in the form of 04-crypto.md section 1, None for anything else."""
     if value is None or not value.strip().isdigit() or len(value.strip()) > 12:
         return None
-    moment = datetime.fromtimestamp(int(value.strip()), UTC)
+    try:
+        moment = datetime.fromtimestamp(int(value.strip()), UTC)
+    except (ValueError, OverflowError, OSError):
+        return None  # a time past the calendar the platform writes (year 9999)
     return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
 
 
@@ -107,13 +105,7 @@ class AnthropicMessages:
     def refusal_of(self, status: int, body: bytes) -> str | None:
         if status < 400:
             return None
-        data = _json(body)
-        error = data.get("error") if isinstance(data, dict) and data.get("type") == "error" else None
-        message = error.get("message") if isinstance(error, dict) else None
-        if not isinstance(message, str):
-            return None
-        lowered = message.lower()
-        return MODEL_NOT_IN_PLAN if any(part in lowered for part in MODEL_REFUSALS) else None
+        return guest_gateway.refusal_of(_json(body))
 
     def windows(self, headers: Mapping[str, str], now: datetime) -> list[dict[str, Any]]:
         del now

@@ -174,15 +174,107 @@ def test_the_grant_ends_with_the_session_the_key_or_a_newer_grant(store_dsn: str
         [(second, _s, key, _d)] = await live(store_dsn)
         assert second != first
         assert key == NEW_KEY
-        # the hub lists another grant for the key (another executor's): this one ends and serves nothing
+        # the hub's list names it: it stays the session's grant
+        await rig.relay.run_pass(desired(entry(key=NEW_KEY, grant=second)))
+        assert [row[0] for row in await live(store_dsn)] == [second]
+        # the hub lists a grant of this executor it no longer holds (lost): the held one ends, a new one is issued
         await rig.relay.run_pass(desired(entry(key=NEW_KEY, grant="01a269d0-0000-7000-8000-0000000000ff")))
-        assert await live(store_dsn) == []
-        assert rig.relay.book.sessions() == []
-        # the session ended: nothing listed, nothing served
+        [(third, *_rest)] = await live(store_dsn)
+        assert third not in (first, second)
+        assert len(rig.hub.posted) == 3
+        assert rig.relay.book.sessions() == [SESSION]
+        # the session ended: nothing listed, its grant ends, nothing served
         await rig.relay.run_pass(desired())
+        assert await live(store_dsn) == []
         assert rig.relay.book.sessions() == []
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize("state", [None, {}, {"central": {}}, {"central": {"relay": {}}}, {"central": {"relay": "x"}}])
+def test_without_the_hubs_list_no_grant_ends_and_none_is_issued(store_dsn: str, state: Any) -> None:
+    rig = make(store_dsn)
+
+    async def main() -> None:
+        await rig.relay.run_pass(desired(entry()))
+        [(grant_id, *_rest)] = await live(store_dsn)
+        # the first desired state after a start of the control process, or one without a list for this executor
+        await rig.relay.run_pass(state)
+        assert [row[0] for row in await live(store_dsn)] == [grant_id]
+        assert len(rig.hub.posted) == 1
+        assert rig.relay.book.sessions() == [SESSION]
+        # the list again: the same grant serves on, nothing is issued
+        await rig.relay.run_pass(desired(entry(grant=grant_id)))
+        assert [row[0] for row in await live(store_dsn)] == [grant_id]
+        assert len(rig.hub.posted) == 1
+
+    asyncio.run(main())
+
+
+def test_after_a_restart_of_the_executor_the_held_grants_serve_on(store_dsn: str) -> None:
+    first = make(store_dsn)
+
+    async def main() -> None:
+        await first.relay.run_pass(desired(entry()))
+        [(grant_id, *_rest)] = await live(store_dsn)
+        # a new daemon on the same store: nothing in memory, the hub lists the grant it holds
+        again = make(store_dsn)
+        await again.relay.run_pass(desired(entry(grant=grant_id)))
+        assert again.hub.posted == []
+        assert [row[0] for row in await live(store_dsn)] == [grant_id]
+        assert again.relay.book.sessions() == [SESSION]
+
+    asyncio.run(main())
+
+
+def test_a_session_briefly_out_of_the_list_gets_a_new_grant(store_dsn: str) -> None:
+    rig = make(store_dsn)
+
+    async def main() -> None:
+        await rig.relay.run_pass(desired(entry()))
+        [(first, *_rest)] = await live(store_dsn)
+        await rig.relay.run_pass(desired(entry(grant=first)))
+        await rig.relay.run_pass(desired())  # out of the list: its grant ends
+        assert await live(store_dsn) == []
+        # back in the list with the grant the hub still holds for it: never stranded on the ended grant
+        await rig.relay.run_pass(desired(entry(grant=first)))
+        [(second, *_rest)] = await live(store_dsn)
+        assert second != first
+        assert len(rig.hub.posted) == 2
+        assert rig.relay.book.sessions() == [SESSION]
+
+    asyncio.run(main())
+
+
+def test_the_memories_keep_only_listed_sessions_and_young_readings(store_dsn: str) -> None:
+    rig = make(store_dsn)
+    rig.relay.refused = {SESSION: 1, SECOND: 2}
+    rig.relay.windows = {"old": -loop.WINDOW_S, "young": 0.0}
+
+    async def main() -> None:
+        await rig.relay.run_pass(desired(entry()))
+
+    asyncio.run(main())
+    assert rig.relay.refused == {SESSION: 1}
+    assert rig.relay.windows == {"young": 0.0}
+
+
+def test_dropped_reports_are_logged(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(books, "MAX_REPORTS", 2)
+    rig = make(store_dsn)
+    rig.relay.reports = books.Reports()
+    lines: list[str] = []
+    rig.relay.log = lines.append
+    for at in ("t1", "t2", "t3", "t4", "t5"):
+        rig.relay.reports.add(books.Observation(SESSION, 4, {"status": 401}, at))
+
+    async def main() -> None:
+        await rig.relay.flush()
+        await rig.relay.flush()
+
+    asyncio.run(main())
+    assert lines.count("relay.reports_dropped count=3") == 1
+    assert [body["at"] for kind, body in rig.items if kind == "access_observation"] == ["t4", "t5"]
 
 
 def test_a_boot_key_nothing_can_be_sealed_to_gets_no_grant(store_dsn: str) -> None:
@@ -230,15 +322,21 @@ def test_a_grant_the_hub_did_not_get_is_issued_again(store_dsn: str) -> None:
     asyncio.run(main())
 
 
-def test_a_grant_issued_earlier_and_not_listed_is_not_served(store_dsn: str) -> None:
+def test_a_stored_grant_serves_until_the_list_names_it_and_is_never_issued_twice(store_dsn: str) -> None:
     rig = make(store_dsn)
 
     async def main() -> None:
         await rig.relay.run_pass(desired(entry()))
-        # the hub has not listed it yet and lists the session without a grant again: it is held, not issued twice
+        [(grant_id, *_rest)] = await live(store_dsn)
+        # the desired state with it has not come yet: the hub stored it, so it serves on and nothing is issued
         await rig.relay.run_pass(desired(entry()))
         assert len(rig.hub.posted) == 1
-        assert rig.relay.book.sessions() == []
+        assert rig.relay.book.sessions() == [SESSION]
+        assert rig.relay.pending == {SESSION: grant_id}
+        # the list names it: it is no longer pending
+        await rig.relay.run_pass(desired(entry(grant=grant_id)))
+        assert rig.relay.pending == {}
+        assert [row[0] for row in await live(store_dsn)] == [grant_id]
 
     asyncio.run(main())
 

@@ -1,30 +1,36 @@
 """Daemon task `model_relay` of a central executor (ADR-538 sections 3a and 5; 05-runner.md section 10.2a).
 
-Runs only on an installation with `RELAY_URL` and `RELAY_LISTEN` (a central executor, `CENTRAL_EXECUTOR=on` of step
-P2): it starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S` seconds and whenever the desired
-state changed it reads the operator's secrets sealed to this executor (`secrets.refresh`), writes the pool's tokens
-into their `use: pool` records (`secrets.CentralSecrets.import_pool`) and runs the loop's pass
-(`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S` seconds. Until the
-device is enrolled and its hub names it in a central certificate the hub lists no session and no secret to it, so the
-relay serves nothing. A failing step is logged and the loop goes on; the server stops with the daemon.
+Runs only on a central executor (`executor_named`): an installation with `RELAY_URL` and `RELAY_LISTEN` that is not
+switched off as a central executor (`CENTRAL_EXECUTOR`, step P2, #1028) and that a **central certificate** in the
+desired state names, verified here under `PLATFORM_ROOT_KEY` (04-crypto.md section 4.15a) - never the hub's word
+alone. A plain runner with `RELAY_URL` and `RELAY_LISTEN` therefore never listens, never opens a secret and never
+issues a DFX key. Once named, the task starts the relay's HTTP server on `RELAY_LISTEN`, and every `loop.PASS_S`
+seconds and whenever the desired state changed it reads the operator's secrets sealed to this executor
+(`secrets.refresh`), writes the pool's tokens into their `use: pool` records (`secrets.CentralSecrets.import_pool`)
+and runs the loop's pass (`loop.Relay.run_pass`); in between it writes what the HTTP threads observed every `FLUSH_S`
+seconds. While no certificate names it (any more) the relay serves nothing. A failing step is logged and the loop goes
+on; the server stops with the daemon.
 
-`central_secrets(context)` is the executor's `secrets.CentralSecrets` (None on every other installation): the relay,
-the DFX key issuer (`dfxkeys.issuer`) and the spend of the platform key (`quota.openrouter`) read their keys there,
-never from a file.
+`central_secrets(context)` is the executor's `secrets.CentralSecrets` (None on every other installation and while no
+certificate names the device): the relay, the DFX key issuer (`dfxkeys.issuer`) and the spend of the platform key
+(`quota.openrouter`) read their keys there, never from a file.
 """
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from typing import Any
 
 from agent_runner.credentials import subscriptions
+from agent_runner.crypto import central as central_crypto
 from agent_runner.crypto.encoding import b64u_decode
+from agent_runner.crypto.errors import CryptoError
 from agent_runner.model import operator
 from agent_runner.registry import TaskSpec
 from agent_runner.relay import loop, resolver, secrets, server
 
 FLUSH_S = 2.0
-ATTRIBUTE = "model_relay"
+ATTRIBUTE = "relay_loop"
 SECRETS_ATTRIBUTE = "central_secrets"
 
 
@@ -38,15 +44,46 @@ def configured(context: Any) -> bool:
     return getattr(config, "relay_url", None) is not None and getattr(config, "relay_listen", None) is not None
 
 
+def _desired(context: Any) -> Mapping[str, Any] | None:
+    from agent_runner.model.gateways import running_service  # noqa: PLC0415 - the service imports the areas
+
+    service = running_service(context)
+    return None if service is None else service.env.desired
+
+
+def executor_named(context: Any, desired: Mapping[str, Any] | None) -> bool:
+    """This installation is a central executor (module docstring): configured for the relay, not switched off by
+    `CENTRAL_EXECUTOR` (the setting of #1028; absent before it), enrolled, and named in a central certificate of
+    `desired` that verifies under the platform root key."""
+    config = getattr(context, "config", None)
+    identity = getattr(context, "identity", None)
+    if not configured(context) or identity is None or getattr(config, "central_executor", True) is False:
+        return False
+    section = None if desired is None else desired.get("central")
+    certificates = section.get("certificates") if isinstance(section, Mapping) else None
+    if not isinstance(certificates, list):
+        return False
+    root = b64u_decode(context.config.platform_root_key, 32)
+    own = identity.device.device_id
+    for item in certificates:
+        try:
+            body = central_crypto.verify_certificate(root, item)
+        except CryptoError:
+            continue
+        if body["device"] == own:
+            return True
+    return False
+
+
 def central_secrets(context: Any) -> secrets.CentralSecrets | None:
-    """The executor's central secrets (module docstring), built once per daemon; None on any other installation and
-    before enrollment."""
+    """The executor's central secrets (module docstring), built once per daemon; None on any other installation,
+    before enrollment and while no central certificate names this device."""
+    if not executor_named(context, _desired(context)):
+        return None
     found = getattr(context, SECRETS_ATTRIBUTE, None)
     if isinstance(found, secrets.CentralSecrets):
         return found
-    identity = getattr(context, "identity", None)
-    if not configured(context) or identity is None:
-        return None
+    identity = context.identity
     created = secrets.CentralSecrets(
         root_public=b64u_decode(context.config.platform_root_key, 32),
         device=identity.device.device_id,
@@ -66,7 +103,7 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
     """The relay of this central executor (module docstring)."""
     config = context.config
     held = central_secrets(context)
-    assert held is not None  # a configured, enrolled installation
+    assert held is not None  # `run` builds the relay only once a central certificate names this device
     found = loop.Relay(
         executor=context.identity.device.device_id,
         relay_url=str(config.relay_url),
@@ -85,7 +122,8 @@ def build(context: Any, env: Any, hub: Any) -> loop.Relay:
 
 async def _secrets(context: Any, hub: Any) -> None:
     held = central_secrets(context)
-    assert held is not None
+    if held is None:
+        return  # the certificate went away since the check of this round
 
     async def store(owner: str, record_id: str, fields: Any) -> int:
         return await subscriptions.store_login(context, owner, record_id, fields, None)
@@ -107,10 +145,17 @@ async def run(context: Any) -> None:
     http: server.Server | None = None
     since = float("-inf")
     seen: object = None
+    named = False
     try:
         while not context.stopping.is_set():
             service, sync = running_service(context), runtime(context)
-            if service is not None and sync is not None:
+            now_named = service is not None and executor_named(context, service.env.desired)
+            if now_named != named:
+                named = now_named
+                _line(context, f"central_executor named={str(named).lower()}")
+                if not named and relay is not None:
+                    relay.book.replace({}, {})  # no certificate names this device (any more): nothing is served
+            if service is not None and sync is not None and named:
                 if relay is None:
                     relay = build(context, service.env, sync.client)
                     host, port = context.config.relay_listen

@@ -399,18 +399,139 @@ def test_the_answers_of_the_guest() -> None:
     asyncio.run(main())
 
 
-def test_the_relay_target_of_the_orders() -> None:
-    async def main() -> None:
-        from agent_runner.model.orders import Order, parse  # noqa: PLC0415
+def test_the_relay_target_takes_the_steps_of_the_ordered_target(store_dsn: str, tmp_path: Path) -> None:
+    async def body(found: FKit) -> None:
+        from agent_runner.model.orders import parse  # noqa: PLC0415
 
-        env: Any = SimpleNamespace()
-        main_session = SimpleNamespace(depth=0, model_access="subscription")
-        child = SimpleNamespace(depth=1, model_access="subscription")
+        env = found.kit.session_env
+        main_session = SimpleNamespace(id="s-main", depth=0, model_access="subscription", owner_id="", vm_id=None)
+        child = SimpleNamespace(id="s-child", depth=1, model_access="subscription", owner_id="", vm_id=None)
+        assert await gateways.relay_target(env, main_session, None) == gateways.KEEP  # type: ignore[arg-type]
         without = parse(order(2, None, None, reason="model_access_unavailable"))
-        assert isinstance(without, Order)
         assert await gateways.relay_target(env, main_session, without) == gateways.ORDERED  # type: ignore[arg-type]
         other_kind = parse(order(3, "platform", None))
         assert await gateways.relay_target(env, main_session, other_kind) == gateways.KEEP  # type: ignore[arg-type]
         assert await gateways.relay_target(env, child, other_kind) == gateways.MOVED  # type: ignore[arg-type]
+        # the same steps as the direct path's
+        for session in (main_session, child):
+            for given in (without, other_kind):
+                direct = await gateways.ordered_target(env, session, None, given)  # type: ignore[arg-type]
+                assert await gateways.relay_target(env, session, given) == direct  # type: ignore[arg-type]
 
-    asyncio.run(main())
+    case(store_dsn, tmp_path, body)
+
+
+def test_an_order_that_does_not_serve_the_model_is_refused_on_the_relay_path(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        store_record(found.env, "claude_subscription", subscription_body())
+        await relay_golden(found)
+        found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
+        answer_relay(found, {"grant": "opened", "boot_key": KEY})
+        given = order(1, "subscription", "own")
+        found.set_desired(relay_state(1, given, granted=grant()))
+        assert (await found.start(1, access=None)).started
+        sid = session_id()
+        await found.state(sid, "idle")
+        session = await found.stored(sid)
+        count = len(found.credentials())
+
+        def not_served(_env: Any, _desired: Any, _order: Any) -> Any:
+            raise ordered.Refused("model_not_served")
+
+        monkeypatch.setattr(ordered, "model_of", not_served)
+        newer = "01a269d0-0000-7000-8000-0000000000ee"
+        found.set_desired(relay_state(1, order(2, "subscription", "own"), granted=grant(grant_id=newer)))
+        await gateways.refresh(found.kit.session_env, session)
+        # no relay form with the new grant: the access is taken away and the refusal goes to the hub, as on the
+        # direct path (`REFUSED`)
+        assert len(found.credentials()) == count + 1
+        withdrawn = found.credentials()[-1][1]
+        assert "relay" not in withdrawn
+        assert withdrawn["auth_value"] == "Bearer withdrawn"
+        assert await found.kit.of_kind("access_refused") == [
+            {"session_id": sid, "seq": 2, "reason": "model_not_served"}
+        ]
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_a_subagent_keeps_its_model_on_the_relay_path(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        found.set_desired(relay_state(1, order(1, "subscription", "own"), granted=grant()))
+        from agent_runner.model.orders import parse  # noqa: PLC0415
+
+        child = SimpleNamespace(
+            id=session_id(),
+            depth=1,
+            model_access="subscription",
+            owner_id="",
+            vm_id=None,
+            model_id="other-model",
+            boot_key=KEY,
+        )
+        wanted = SimpleNamespace(depth=1, session_id=session_id())
+        monkeypatch.setattr(ordered, "model_of", lambda *_args: SimpleNamespace(model_id="claude-opus-5-5"))
+
+        async def as_is(_env: Any, desired: Any) -> Any:
+            return desired
+
+        monkeypatch.setattr(gateways, "child_model", as_is)
+        given = parse(order(1, "subscription", "own"))
+        assert await gateways.relay_target(env, child, given, wanted) == gateways.REFUSED  # type: ignore[arg-type]
+        child.model_id = "claude-opus-5-5"
+        target = await gateways.relay_target(env, child, given, wanted)  # type: ignore[arg-type]
+        assert isinstance(target, tuple)
+
+    case(store_dsn, tmp_path, body)
+
+
+def test_the_usage_of_a_relayed_session_reports_nothing_about_the_access(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Defect fixed in review: the relay's own `401` for an ended grant reached the hub from the session's runner as
+    a refusal of the owner's credential. The usage record of a relayed session reports no observation, starts no
+    revocation and no reading after a limit; the record itself (the usage) is kept."""
+    from agent_runner import registry  # noqa: PLC0415
+    from agent_runner.model import merge, revocation  # noqa: PLC0415
+    from agent_runner.quota import after_limit  # noqa: PLC0415
+    from agent_runner.sessions.consume import VmJournal  # noqa: PLC0415
+    from agent_runner.vm import records as vm_records  # noqa: PLC0415
+
+    from .test_usage import consume, record  # noqa: PLC0415
+
+    monkeypatch.setattr(merge, "WINDOW_S", 0.0)
+
+    async def body(found: FKit) -> None:
+        store_record(found.env, "claude_subscription", subscription_body())
+        await relay_golden(found)
+        found.guest.create_answer = {"state": "sandbox_ready", "boot_key": KEY}
+        answer_relay(found, {"grant": "opened", "boot_key": KEY})
+        found.set_desired(relay_state(1, order(1, "subscription", "own"), granted=grant()))
+        assert (await found.start(1, access=None)).started
+        sid = session_id()
+        seen: list[str] = []
+        monkeypatch.setattr(revocation, "observe", lambda *_args: seen.append("revocation"))
+        monkeypatch.setattr(after_limit, "observe", lambda *_args: seen.append("after_limit"))
+        from agent_runner.model import orders  # noqa: PLC0415
+
+        orders.memory(found.context).held[sid] = 1  # even with an order held, nothing is reported
+        session = await found.stored(sid)
+        env = found.kit.session_env
+        assert await relay.relayed(env, session)
+        assert not await relay.relayed(SimpleNamespace(device_kind="org", desired=env.desired, db=None), session)
+        row = await vm_records.get(found.env.pool, str(session.vm_id))
+        assert row is not None
+        reader = VmJournal(env, row, handlers=registry.journal_handlers())
+        # the relay's own refusal of an ended grant, as the guest's gateway journals it
+        found.kit.guest.emit(sid, "usage", record("claude-opus-5-5", status=401))
+        await consume(found.kit, reader)
+        assert len(await found.kit.of_kind("usage")) == 1  # the usage itself is kept
+        assert await found.kit.of_kind("access_observation") == []
+        assert seen == []
+
+    case(store_dsn, tmp_path, body)

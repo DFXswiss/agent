@@ -3,11 +3,16 @@
 One `Relay` per central executor (`CENTRAL_EXECUTOR=on` with `RELAY_URL` and `RELAY_LISTEN`); its `run_pass(desired)`
 runs after every desired state and every `PASS_S` seconds:
 
-1. **The hub's list** (`book.listed`): the live sessions on platform devices the hub lists to this executor.
-2. **End** every grant of this executor whose session is no longer listed, whose boot key is no longer the session's,
-   or for which the hub lists another grant (`grants.end`): its token is refused from then on.
-3. **Issue** a grant for every listed session the hub lists without a grant for its current boot key and for which
-   this executor holds none yet (`grants.issue`), keep its digest (`grants.store`) and post the sealed items
+0. **No list, no change**: while the desired state carries no `central.relay.sessions` (none yet after a start of
+   the control process, or none for this executor) the pass ends no grant and issues none; it only writes reports.
+1. **The hub's list** (`book.listed`): the live sessions on platform devices the hub lists to this executor; a
+   session another valid executor serves is not in it (`agent_hub.central.relay.listed`).
+2. **The grant of each session** (`Relay._targets`): the grant the hub stored in an earlier pass and does not list
+   yet (`pending`), else the listed grant when this executor holds it for the session's current boot key. **End**
+   every other grant of this executor (`grants.end`): its token is refused from then on.
+3. **Issue** a grant for every listed session without one - the hub lists none (`grant_id` null: no grant, or its
+   executor failed), or it lists one this executor no longer holds (lost, or ended while the session was briefly out
+   of the list) - (`grants.issue`), keep its digest (`grants.store`) and post the sealed items
    (`POST /v1/device/relay-grants`); an item the hub refuses is ended at once.
 4. **Resolve** the credential of each session's current order (`resolve`, through the `Resolver` of the executor:
    the owner's record, the further subscription with its sealed use, the operator's pool, the platform key). A
@@ -16,7 +21,8 @@ runs after every desired state and every `PASS_S` seconds:
 5. **Replace** the book the HTTP threads read (`book.Book.replace`).
 6. **Report** what the HTTP threads observed (`book.Reports`): `access_observation` (the body of
    `model.orders.observation`, also with `retry_after`) and, at most once per access per `WINDOW_S`, a `quota`
-   reading of the windows an answer carried.
+   reading of the windows an answer carried; observations dropped at the bound of `book.Reports` are logged. The
+   memories of reported refusals and readings keep only listed sessions and readings younger than `WINDOW_S`.
 
 The loop decides nothing: which access a session runs on is the hub's order, which grant counts is the hub's list.
 """
@@ -133,48 +139,74 @@ class Relay:
     clock: Callable[[], float] = lambda: 0.0
     log: Callable[[str], None] = lambda _text: None
     refused: dict[str, int] = field(default_factory=dict)
-    """The order `seq` whose refusal was reported, by session (once per order)."""
+    """The order `seq` whose refusal was reported, by session (once per order); only for listed sessions."""
     windows: dict[str, float] = field(default_factory=dict)
-    """The clock of the last `quota` reading sent, by access key."""
+    """The clock of the last `quota` reading sent, by access key; only readings younger than `WINDOW_S`."""
+    pending: dict[str, str] = field(default_factory=dict)
+    """The grant the hub stored for a session that its list does not name yet (the desired state with it follows)."""
 
     async def run_pass(self, desired: Mapping[str, Any] | None) -> None:
+        if not books.present(desired):
+            # no list of the hub (no desired state yet, or none for this executor): nothing is ended or issued
+            await self.flush()
+            return
         listed = books.listed(desired)
         now = self.now()
         async with self.store.transaction() as conn:
-            rows = await grants.load(conn)
-            live: dict[str, tuple[str, str, bytes]] = {}
-            for grant_id, session_id, boot_key, token_digest in rows:
-                item = listed.get(session_id)
-                if (
-                    item is None
-                    or item.boot_key != boot_key
-                    or (item.grant_id is not None and item.grant_id != grant_id)
-                ):
+            held = {row[0]: (row[1], row[2], row[3]) for row in await grants.load(conn)}
+            targets = self._targets(listed, held)
+            for grant_id, (session_id, _boot_key, _digest) in held.items():
+                if targets.get(session_id) != grant_id:
                     await grants.end(conn, grant_id, now)
                     self.log(f"relay.grant_ended grant_id={grant_id} session_id={session_id}")
-                    continue
-                live[grant_id] = (session_id, boot_key, token_digest)
-        stored = await self._issue(listed, live, now)
-        served: dict[str, books.Served] = {}
-        for grant_id, (session_id, _boot_key, _digest) in live.items():
-            item = listed[session_id]
-            # the hub's newest grant for the session's key: the one it lists, or the one it stored in this pass
-            if item.grant_id != grant_id and not (item.grant_id is None and grant_id in stored):
-                continue  # issued earlier and not (yet) the one the hub lists
-            served[session_id] = await resolve(item, grant_id, self.resolver)
+        live = {targets[session_id]: held[targets[session_id]] for session_id in targets}
+        for grant in await self._issue(listed, targets, now):
+            targets[grant.session_id] = grant.grant_id
+            self.pending[grant.session_id] = grant.grant_id
+            live[grant.grant_id] = (grant.session_id, grant.boot_key, grant.token_digest)
+        served = {
+            session_id: await resolve(listed[session_id], grant_id, self.resolver)
+            for session_id, grant_id in targets.items()
+        }
         await self._report_refusals(served)
         self.book.replace({value[2]: (grant_id, value[0]) for grant_id, value in live.items()}, served)
+        self.refused = {session_id: seq for session_id, seq in self.refused.items() if session_id in listed}
+        self.windows = {key: at for key, at in self.windows.items() if self.clock() - at < WINDOW_S}
         await self.flush()
 
+    def _targets(
+        self, listed: Mapping[str, books.Listed], held: Mapping[str, tuple[str, str, bytes]]
+    ) -> dict[str, str]:
+        """The grant each listed session is served with: the one the hub stored in an earlier pass and does not list
+        yet (`pending`, the hub's newest), else the one the hub lists when this executor holds it for the session's
+        current key. A session without one gets a new grant (`_issue`): also when the hub lists a grant this executor
+        no longer holds (lost, or ended while the session was briefly out of the list)."""
+
+        def holds(grant_id: str | None, item: books.Listed) -> bool:
+            return grant_id is not None and held.get(grant_id, ("", "", b""))[:2] == (item.session_id, item.boot_key)
+
+        found: dict[str, str] = {}
+        for session_id, item in listed.items():
+            waiting = self.pending.get(session_id)
+            if holds(waiting, item):
+                found[session_id] = str(waiting)
+            elif holds(item.grant_id, item):
+                found[session_id] = str(item.grant_id)
+        self.pending = {
+            session_id: grant_id
+            for session_id, grant_id in self.pending.items()
+            if found.get(session_id) == grant_id and listed[session_id].grant_id != grant_id
+        }
+        return found
+
     async def _issue(
-        self, listed: Mapping[str, books.Listed], live: dict[str, tuple[str, str, bytes]], now: datetime
-    ) -> set[str]:
-        """Issue, keep and post the grants the hub's list asks for (module docstring, step 3); the IDs the hub
-        stored."""
-        held = {(session_id, boot_key) for session_id, boot_key, _digest in live.values()}
+        self, listed: Mapping[str, books.Listed], targets: Mapping[str, str], now: datetime
+    ) -> list[grants.Issued]:
+        """Issue, keep and post a grant for every listed session without one (module docstring, step 3); the grants
+        the hub stored."""
         issued = []
         for item in listed.values():
-            if item.grant_id is not None or (item.session_id, item.boot_key) in held:
+            if item.session_id in targets:
                 continue
             try:
                 grant = grants.issue(
@@ -193,7 +225,7 @@ class Relay:
                 continue
             issued.append(grant)
         if not issued:
-            return set()
+            return []
         async with self.store.transaction() as conn:
             for grant in issued:
                 await grants.store(conn, grant, now)
@@ -205,15 +237,16 @@ class Relay:
             self.log(f"relay.grants_unposted count={len(issued)}")
         listed_stored = answer.get("stored") if isinstance(answer, Mapping) else None
         stored = {str(entry) for entry in listed_stored} if isinstance(listed_stored, list) else set()
+        kept = []
         async with self.store.transaction() as conn:
             for grant in issued:
                 if grant.grant_id not in stored:
                     await grants.end(conn, grant.grant_id, now)
                     self.log(f"relay.grant_refused grant_id={grant.grant_id} session_id={grant.session_id}")
                 else:
-                    live[grant.grant_id] = (grant.session_id, grant.boot_key, grant.token_digest)
+                    kept.append(grant)
                     self.log(f"relay.grant_issued grant_id={grant.grant_id} session_id={grant.session_id}")
-        return stored
+        return kept
 
     async def _report_refusals(self, served: Mapping[str, books.Served]) -> None:
         due = [
@@ -235,6 +268,9 @@ class Relay:
 
     async def flush(self) -> None:
         """Write what the HTTP threads observed (module docstring, step 6)."""
+        dropped = self.reports.dropped()
+        if dropped:
+            self.log(f"relay.reports_dropped count={dropped}")
         taken = self.reports.take()
         if not taken:
             return

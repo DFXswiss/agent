@@ -7,7 +7,8 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
 ## Runner -> hub
 
 - Outbox item `relay_key {session_id, boot_key, at}` (`outbox/relay_key.json`): the boot key the session's guest
-  reported in its newest start or resume answer, or in a `409 grant_stale` answer. Sent by a runner that announces
+  reported in its newest start or resume answer, or in a `200 {grant: "stale", boot_key}` answer to a relay
+  provisioning. Sent by a runner that announces
   `model.relay`. The hub keeps the newest per session (`hub.relay_key`).
 - Runner feature `model.relay` (header `Agent-Features`).
 
@@ -17,7 +18,12 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
 - `central.relay` (optional; only for a valid central executor that announced `central.relay`):
   `{sessions: [{session_id, device_id, org_id, owner_id, boot_key, family, access, grant_id}]}` - the live sessions
   on platform devices whose runner announced `model.relay` and reported a boot key; `access` the object of
-  `sessions[].access`; `grant_id` the newest grant the hub holds for the session's current boot key, or null.
+  `sessions[].access`; `grant_id` the newest grant the hub holds for the session's current boot key when this
+  executor issued it, null when there is none or its executor is no longer a valid central executor announcing
+  `central.relay`. A session whose newest grant another valid executor issued is not listed. The executor issues a
+  grant for a session listed with `grant_id` null or with a grant it does not hold live, and ends its grants of
+  sessions no longer listed to it. Every live session is listed (no cut). While the desired state carries no
+  `central.relay.sessions` the executor ends and issues nothing.
 
 ## Central executor -> hub
 
@@ -27,12 +33,14 @@ rule E-62; ADR-818 section 9 (the relay executes the hub's order). Builds on ste
   not one the hub lists to central executors), `stale_key` (another boot key is the session's current one). Stored
   in `hub.relay_grant`, appended, never changed.
 - `access_observation` and `access_refused` (ADR-818) are accepted from a valid central executor that announced
-  `central.relay` for sessions on platform devices, in the form they have.
+  `central.relay` for the sessions whose newest grant it issued, in the form they have. For such a session the hub
+  takes `access_observation` only from that executor: the same item from the session's own runner is accepted and
+  has no effect (it is the relay's answer as the guest saw it, also the relay's own `401` for an ended grant).
 
 ## Hub -> runner (`GET /v1/device/state`)
 
 - `sessions[].relay` (optional): `{grant_id, boot_key, sealed}` - the newest grant of the session, sealed to its
-  boot key (04-crypto.md section 4.15c). Only for a runner that announced `model.relay`.
+  boot key (04-crypto.md section 4.15c), while its executor is valid. Only for a runner that announced `model.relay`.
 
 ## Runner -> guest (`PUT /v1/sessions/{id}/credential`, 03-api.md section 7.1)
 

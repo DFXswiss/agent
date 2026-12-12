@@ -72,7 +72,7 @@ from psycopg import AsyncConnection
 from agent_runner.billing import state as billing
 from agent_runner.credentials import acting
 from agent_runner.guestlink.client import JournalRecord
-from agent_runner.model import access, limits, merge, operator, orders, retry, revocation, served
+from agent_runner.model import access, limits, merge, operator, orders, relay, retry, revocation, served
 from agent_runner.prompts import hub_queue
 from agent_runner.quota import after_limit
 from agent_runner.sessions.journal import ANSWERED, MAX_COUNT, JournalRecordInvalid, context_fact
@@ -213,14 +213,18 @@ async def handle(journal: Any, conn: AsyncConnection[Any], record: JournalRecord
     if body.get("context_answered") is True:
         # a fact for the hub (ADR-064 section 1a): the conversation fit again; the runner only carries it
         await context_fact(journal, conn, session, ANSWERED, record)
+    # through the central model relay the status is the relay's answer as the guest saw it - also the relay's own
+    # refusal of an ended grant -, never a fact about the owner's access: only the relay reports (ADR-538 section 3a)
+    relayed = await relay.relayed(journal.env, session)
     # the hub keeps the limits (ADR-818 section 6): the fact goes to it, and this device marks nothing
-    await orders.observed(journal.env, conn, session.id, body, record.ts)
+    if not relayed:
+        await orders.observed(journal.env, conn, session.id, body, record.ts)
     # the provider's own time for a request it refused: the turn it ends is not continued before it while the session
     # stays on the access of the order the gateway holds (`model.retry`); an answered request after it shows that the
     # refusal did not end the turn, and its time is forgotten
     retry.note(journal.env, session.id, body.get("retry_after"), _order_of(journal.env, session.id))
     retry.answered(journal.env, session.id, body.get("status"), body.get("retry_after"))
-    if session.model_access == "subscription":
+    if session.model_access == "subscription" and not relayed:
         context = journal.env.context
         stamp = access.provisions(context).stamps.get(session.id) if context is not None else None
         # the binding only names the entry the session's gateway was provisioned from

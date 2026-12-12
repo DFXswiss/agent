@@ -81,11 +81,21 @@ def _item(value: object) -> Listed | None:
     return Listed(session_id, device_id, org_id, owner_id, boot_key, family, access, grant_id)
 
 
-def listed(desired: Mapping[str, Any] | None) -> dict[str, Listed]:
-    """The sessions the hub lists to this central executor (module docstring)."""
+def _sessions(desired: Mapping[str, Any] | None) -> object:
     central = None if desired is None else desired.get("central")
     relay = central.get("relay") if isinstance(central, Mapping) else None
-    sessions = relay.get("sessions") if isinstance(relay, Mapping) else None
+    return relay.get("sessions") if isinstance(relay, Mapping) else None
+
+
+def present(desired: Mapping[str, Any] | None) -> bool:
+    """The desired state carries the hub's list for this executor (`central.relay.sessions`); without it the hub said
+    nothing about any session, so no grant is ended for it."""
+    return isinstance(_sessions(desired), list)
+
+
+def listed(desired: Mapping[str, Any] | None) -> dict[str, Listed]:
+    """The sessions the hub lists to this central executor (module docstring)."""
+    sessions = _sessions(desired)
     found: dict[str, Listed] = {}
     for value in sessions if isinstance(sessions, list) else []:
         item = _item(value)
@@ -171,9 +181,12 @@ class Reports:
     def __init__(self) -> None:
         self._lock = threading.Lock()
         self._items: deque[Observation] = deque(maxlen=MAX_REPORTS)
+        self._dropped = 0
 
     def add(self, item: Observation) -> None:
         with self._lock:
+            if len(self._items) == MAX_REPORTS:
+                self._dropped += 1  # the oldest goes; counted, so the loop logs it
             self._items.append(item)
 
     def take(self) -> list[Observation]:
@@ -181,3 +194,9 @@ class Reports:
             items = list(self._items)
             self._items.clear()
             return items
+
+    def dropped(self) -> int:
+        """How many observations were dropped at the bound since the last call (counted down to zero)."""
+        with self._lock:
+            found, self._dropped = self._dropped, 0
+            return found

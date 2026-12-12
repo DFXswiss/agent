@@ -16,6 +16,8 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from cryptography.hazmat.primitives.asymmetric.x25519 import X25519PrivateKey
 
 from agent_hub.central import secretformat
+from agent_runner.crypto import central as central_crypto
+from agent_runner.crypto.encoding import b64u_encode
 from agent_runner.model import gateways
 from agent_runner.relay import keys, secrets, tasks
 
@@ -214,7 +216,10 @@ def test_refresh_reads_the_hubs_answer(kem: X25519PrivateKey) -> None:
     assert found.platform_key() == "K"
 
 
-def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = None) -> Any:
+CERT_ROOT = Ed25519PrivateKey.from_private_bytes(bytes(range(40, 72)))
+
+
+def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = None, certified: bool = False) -> Any:
     key_file = tmp_path / "key"
     key_file.write_text("FILEKEY\n")
     key_file.chmod(0o600)
@@ -222,7 +227,7 @@ def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = 
         config=SimpleNamespace(
             relay_url="https://relay" if relay else None,
             relay_listen=("127.0.0.1", 1) if relay else None,
-            platform_root_key="A" * 43,
+            platform_root_key=b64u_encode(CERT_ROOT.public_key().public_bytes_raw()),
         ),
         identity=SimpleNamespace(
             device=SimpleNamespace(device_id=DEVICE, kind="platform"),
@@ -230,7 +235,10 @@ def keyed_context(tmp_path: Path, *, relay: bool, functions: list[str] | None = 
         ),
         log=io.StringIO(),
     )
-    desired = None if functions is None else {"central": {"functions": functions}}
+    desired: dict[str, Any] | None = None if functions is None else {"central": {"functions": functions}}
+    if certified:
+        certificate = central_crypto.make_certificate(CERT_ROOT, device=DEVICE, seq=1)
+        desired = {"central": {**((desired or {}).get("central") or {}), "certificates": [certificate]}}
     context._desired = desired
     return context, key_file
 
@@ -246,8 +254,12 @@ def test_the_keys_of_the_issuer_and_the_spend(tmp_path: Path, monkeypatch: pytes
     device, path = keyed_context(tmp_path, relay=False, functions=["secrets"])
     assert keys.management_key(device, path) is None
     assert keys.spend_key(device, path) is None
+    # a plain runner with the relay's settings but no central certificate: the files as before, no secrets
+    plain, path = keyed_context(tmp_path, relay=True)
+    assert tasks.central_secrets(plain) is None
+    assert keys.management_key(plain, path) == "FILEKEY" == keys.spend_key(plain, path)
     # the central executor: from its secrets, never from the file
-    executor, path = keyed_context(tmp_path, relay=True)
+    executor, path = keyed_context(tmp_path, relay=True, certified=True)
     held_secrets = tasks.central_secrets(executor)
     assert held_secrets is not None
     assert keys.management_key(executor, path) is None

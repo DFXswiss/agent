@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import http.client
 import json
+import socket
 import threading
 import time
 from collections.abc import Callable, Iterator
@@ -353,9 +354,7 @@ def test_a_provider_that_breaks_off_ends_the_answer(rig: Rig, provider: tuple[Pr
         rig.post(MESSAGES, BODY)
 
 
-def test_a_provider_that_hangs_up_without_an_answer_is_a_bad_gateway(
-    rig: Rig, provider: tuple[Provider, str]
-) -> None:
+def test_a_provider_that_hangs_up_without_an_answer_is_a_bad_gateway(rig: Rig, provider: tuple[Provider, str]) -> None:
     double, upstream = provider
     rig.book.replace({grants.digest(TOKEN): (GRANT, SESSION)}, {SESSION: served(upstream)})
 
@@ -384,6 +383,97 @@ def test_a_broken_stream_keeps_what_was_sent(rig: Rig, provider: tuple[Provider,
     status, _headers, body = rig.post(MESSAGES, BODY)
     assert (status, body) == (200, b"hello")
     assert reports_of(rig) == []  # a success without windows is no observation
+
+
+def test_connections_over_the_cap_are_refused_at_once() -> None:
+    """Defect fixed in review: the internet-facing socket started a thread per connection without bound."""
+    book, reports = books.Book(), books.Reports()
+    entered, release = threading.Event(), threading.Event()
+
+    class Holding(server.Relay):
+        def handle(self, handler: BaseHTTPRequestHandler) -> None:
+            entered.set()
+            release.wait(10)
+            super().handle(handler)
+
+    found = server.Server(Holding(book, reports), "127.0.0.1", 0, limit=1)
+    found.start()
+    try:
+        first = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
+        first.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
+        assert entered.wait(10)
+        second = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
+        second.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
+        answer = second.getresponse()
+        assert (answer.status, answer.getheader("Retry-After")) == (503, "1")
+        second.close()
+        assert found.http.refused == 1
+        release.set()
+        assert first.getresponse().status == 401  # the held one is answered; its slot is free again
+        first.close()
+        third = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
+        third.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
+        assert third.getresponse().status == 401
+        third.close()
+    finally:
+        release.set()
+        found.stop()
+
+
+def test_a_client_that_goes_away_at_the_cap_costs_nothing() -> None:
+    found = server.BoundedServer(("127.0.0.1", 0), server.handler_class(server.Relay(books.Book(), books.Reports())), 1)
+    try:
+        assert found.slots.acquire(blocking=False)  # the one slot is taken
+
+        class Gone:
+            def sendall(self, _data: bytes) -> None:
+                raise OSError("reset")
+
+        shut: list[object] = []
+        found.shutdown_request = shut.append  # type: ignore[method-assign]
+        gone = Gone()
+        found.process_request(gone, ("127.0.0.1", 1))
+        assert (found.refused, shut) == (1, [gone])
+    finally:
+        found.server_close()
+
+
+def test_a_failure_to_start_a_handler_frees_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    found = server.BoundedServer(("127.0.0.1", 0), server.handler_class(server.Relay(books.Book(), books.Reports())), 1)
+    try:
+
+        def failing(self: Any, request: Any, client_address: Any) -> None:
+            raise RuntimeError("no thread")
+
+        monkeypatch.setattr(server.ThreadingHTTPServer, "process_request", failing)
+        with pytest.raises(RuntimeError):
+            found.process_request(object(), ("127.0.0.1", 1))
+        assert found.slots.acquire(blocking=False)  # released again
+    finally:
+        found.server_close()
+
+
+def test_a_stalled_client_frees_its_slot(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(server, "HANDLER_TIMEOUT", 0.3)
+    found = server.Server(server.Relay(books.Book(), books.Reports()), "127.0.0.1", 0, limit=1)
+    found.start()
+    try:
+        stalled = socket.create_connection(("127.0.0.1", found.port), timeout=10)
+        stalled.sendall(b"POST /relay/v1/")  # a request line that never ends
+        time.sleep(0.1)
+        busy = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
+        busy.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
+        assert busy.getresponse().status == 503  # the stalled client holds the only slot
+        busy.close()
+        assert stalled.recv(1024) == b""  # the handler gave up on it and closed the connection
+        stalled.close()
+        time.sleep(0.1)
+        after = http.client.HTTPConnection("127.0.0.1", found.port, timeout=10)
+        after.request("POST", MESSAGES, body=BODY, headers={"Authorization": BEARER})
+        assert after.getresponse().status == 401
+        after.close()
+    finally:
+        found.stop()
 
 
 def test_an_https_upstream_uses_tls(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:

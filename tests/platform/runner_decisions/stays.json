@@ -265,13 +265,6 @@
       "HEALTH_INTERVAL": "WV-45",
       "INTERVAL": "WV-45"
     },
-    "agent_runner.model.relay": {
-      "GRANT_WAIT_S": "MQ-53",
-      "POLL_S": "MQ-53"
-    },
-    "agent_runner.model.gateways": {
-      "_relay_decision": "MQ-53"
-    },
     "agent_runner.model.access": {
       "platform_budget_of": "MQ-53"
     },

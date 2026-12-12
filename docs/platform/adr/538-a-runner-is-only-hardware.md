@@ -188,8 +188,12 @@ changing the relay). Nothing in it decides an access: the hub's access order of
    `{session_id, device_id, org_id, owner_id, boot_key, family, access, grant_id}` - only sessions on platform devices
    whose runner announced `model.relay` and that have a reported boot key; `access` is the session's current access
    order (ADR-818 §5, the same object as `sessions[].access`), `family` its binding (ADR-791), `grant_id` the newest
-   grant the hub holds for it (null: none for this boot key). Devices of an organization are never listed (D-538-1).
-3. *Issue.* For a listed session without a grant for its current boot key the central executor draws a grant
+   grant the hub holds for its boot key when this executor issued it (null: none, or its executor is no longer valid
+   or no longer announces `central.relay` - any executor answers, §1, so a failed one strands no session). A session
+   whose newest grant another valid executor issued is not listed to this one, so each session has one executor.
+   Every live session is listed. Devices of an organization are never listed (D-538-1).
+3. *Issue.* For a listed session without a grant this executor holds for its current boot key (`grant_id` null, or
+   a grant it lost or ended while the session was briefly out of its list) the central executor draws a grant
    (`grant_id` a UUIDv7, `token` 32 random bytes), keeps only `SHA-256(token)` with the session, the boot key and the
    time in its store (`runner.relay_grant`), seals the grant document to the boot key (04-crypto.md §4.15c) and posts
    it: `POST /v1/device/relay-grants {items: [{session_id, grant_id, boot_key, sealed}]}`. The hub stores an item only
@@ -219,9 +223,11 @@ changing the relay). Nothing in it decides an access: the hub's access order of
    60 s, as the measuring device (P2). So quota measurement sees every request; the polls stay for windows no answer
    carries. The usage of a request for billing stays the guest's `usage` record (05-runner.md §10.4): the relay
    books nothing twice.
-8. *End.* A grant ends when the hub no longer lists its session, lists a newer grant for it, or the session's boot key
-   changed; a request with an ended grant is `401` with the wire's error shape. A grant that leaks gives model access
-   for one session until then, metered to that session.
+8. *End.* A grant ends when the hub no longer lists its session to the executor, lists a newer grant for it, or the
+   session's boot key changed; a request with an ended grant is `401` with the wire's error shape. A desired state
+   without the list ends nothing. A grant that leaks gives model access for one session until then, metered to that
+   session. The relay's own refusals are no observation of the access, and for a relayed session the hub takes
+   `access_observation` only from its executor (the session's runner sees the relay's answers, not the provider's).
 
 **Grant document** (04-crypto.md §4.15c): body JSON
 `{v: 1, grant_id, session_id, device_id, executor, family, wire, relay, token, issued_at}` (04-crypto.md §4.15c) - `relay` the base URL of the

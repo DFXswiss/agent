@@ -11,15 +11,25 @@ as it keeps every other sealed item.
   central executor that announced `central.relay`, the live sessions on platform devices whose runner announced
   `model.relay` and reported a boot key, each with its current access order (`agent_hub.models.access.orders`), its
   family (`hub.session.bound_family`; an unbound session takes the family of its order's kind,
-  `agent_hub.models.access.GATEWAY`), and the newest grant stored for its current key (`grant_id`, null: none).
+  `agent_hub.models.access.GATEWAY`), and `grant_id`: the newest grant stored for its current key when this executor
+  issued it, null when there is none or its executor is no longer a valid central executor that announces
+  `central.relay` (ADR-538 section 1: any executor answers - a session is never stranded at a failed one). A session
+  whose newest grant belongs to **another** valid executor is not listed to this one: each session is served by one
+  executor, and the executor that no longer finds a session in its list ends its grant. The executor issues a new
+  grant for a listed session whose `grant_id` is null or names a grant it does not hold live (it lost it, or ended it
+  while the session was briefly out of its list). Every live session is listed (paged, `PAGE` rows per query).
   Devices of an organization are never listed (D-538-1).
 - **Grants** (`store_grants`, `POST /v1/device/relay-grants`): an item is stored only from a valid central executor
-  that announced `central.relay`, for a session the hub lists (`not_listed` otherwise) and for the session's current
-  boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts.
+  that announced `central.relay`, for a session the hub lists to it (`not_listed` otherwise) and for the session's
+  current boot key (`stale_key` otherwise); appended to `hub.relay_grant`, the newest per session and key counts.
 - **The grant for a runner** (`grants_for`, `sessions[].relay`): the newest grant of each of the device's sessions
-  sealed to the key the device reported last, only for a runner that announced `model.relay`.
-- **Reports of the relay** (`session_served`): `access_observation` and `access_refused` of a central executor that
-  announced `central.relay` are taken for the sessions it serves, as the session's own runner's are.
+  sealed to the key the device reported last, only for a runner that announced `model.relay` and only while the
+  grant's executor is valid.
+- **Reports of the relay** (`session_served`, one session at a time): `access_observation` and `access_refused` of a
+  central executor are taken for a session whose newest grant it issued while it is valid and announces
+  `central.relay`. For such a session (`relayed`) the hub takes `access_observation` **only** from that executor:
+  what the session's own runner reports about it is the relay's answer seen by the guest (also the relay's own `401`
+  for an ended grant), never a fact about the owner's access.
 """
 
 from __future__ import annotations
@@ -49,7 +59,8 @@ ENDED = ("stopped", "failed")
 FAMILY_OF_GATEWAY = {"anthropic": "claude", "openrouter": "openrouter"}
 """The provider family (ADR-791) of a gateway upstream of `agent_hub.models.access.GATEWAY`, for a session the hub has
 not bound yet."""
-PAGE = 10000
+PAGE = 1000
+FIRST = UUID(int=0)
 SEALED_RE = re.compile(r"^[A-Za-z0-9_-]{64,4096}$")
 
 KEY_INSERT = "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)"
@@ -58,18 +69,25 @@ CURRENT_KEYS = (
     " WHERE session_id = ANY(%s::uuid[]) ORDER BY session_id, reported_at DESC, id DESC"
 )
 NEWEST_GRANTS = (
-    "SELECT DISTINCT ON (session_id, boot_key) session_id, boot_key, grant_id, sealed FROM hub.relay_grant"
-    " WHERE session_id = ANY(%s::uuid[]) ORDER BY session_id, boot_key, created_at DESC, grant_id DESC"
+    "SELECT DISTINCT ON (session_id, boot_key) session_id, boot_key, grant_id, sealed, executor_id"
+    " FROM hub.relay_grant WHERE session_id = ANY(%s::uuid[])"
+    " ORDER BY session_id, boot_key, created_at DESC, grant_id DESC"
 )
 GRANT_INSERT = (
     "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (grant_id) DO NOTHING"
 )
-LIVE_SESSIONS = (
-    "SELECT s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access FROM hub.session s"
-    " JOIN hub.device d ON d.id = s.device_id"
-    " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features) ORDER BY s.id LIMIT %s"
+SESSION_COLUMNS = "s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access"
+LIVE_FROM = (
+    " FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features)"
 )
+LIVE_SESSIONS = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id > %s ORDER BY s.id LIMIT %s"
+"""One page of the live sessions the relay may serve, after the session ID `%s` (keyset paging: every row is read)."""
+LIVE_SESSION = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id = %s"
+
+Grant = tuple[UUID, bytes, UUID]
+"""The newest grant of a session and key: its ID, its sealed bytes and the executor that issued it."""
 
 
 def _key(value: bytes) -> str:
@@ -96,10 +114,29 @@ def _current_keys(connection: Connection, sessions: Iterable[UUID]) -> dict[UUID
     return {cast(UUID, row[0]): (cast(UUID, row[1]), bytes(row[2])) for row in rows}
 
 
-def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tuple[UUID, bytes], tuple[UUID, bytes]]:
+def _newest_grants(connection: Connection, sessions: Iterable[UUID]) -> dict[tuple[UUID, bytes], Grant]:
     wanted = sorted({str(session) for session in sessions})
     rows = connection.execute(NEWEST_GRANTS, (wanted,)).fetchall()
-    return {(cast(UUID, row[0]), bytes(row[1])): (cast(UUID, row[2]), bytes(row[3])) for row in rows}
+    return {
+        (cast(UUID, row[0]), bytes(row[1])): (cast(UUID, row[2]), bytes(row[3]), cast(UUID, row[4])) for row in rows
+    }
+
+
+def _serving(connection: Connection, executors: Iterable[UUID], root_key: bytes) -> set[UUID]:
+    """The executors among `executors` that are valid and announce `central.relay` now (each checked once)."""
+    return {executor for executor in set(executors) if serves(connection, executor, root_key)}
+
+
+def _live_rows(connection: Connection) -> list[Any]:
+    """Every live session the relay may serve, page by page (module docstring)."""
+    rows: list[Any] = []
+    after = FIRST
+    while True:
+        page = connection.execute(LIVE_SESSIONS, (list(ENDED), RUNNER_FEATURE, after, PAGE)).fetchall()
+        rows.extend(page)
+        if len(page) < PAGE:
+            return rows
+        after = cast(UUID, page[-1][0])
 
 
 def _family(bound: str | None, model_access: str | None) -> str | None:
@@ -115,10 +152,11 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
     """`central.relay.sessions` for `executor` (module docstring); empty for any other device."""
     if not serves(connection, executor, root_key):
         return []
-    rows = connection.execute(LIVE_SESSIONS, (list(ENDED), RUNNER_FEATURE, PAGE)).fetchall()
-    sessions = {cast(UUID, row[0]): row for row in rows}
+    sessions = {cast(UUID, row[0]): row for row in _live_rows(connection)}
     keys = _current_keys(connection, sessions)
     grants = _newest_grants(connection, sessions)
+    valid = _serving(connection, (grant[2] for grant in grants.values() if grant[2] != executor), root_key)
+    valid.add(executor)
     from agent_hub.models import access  # noqa: PLC0415 - the decision imports this area's store
 
     found_orders = access.orders(connection, list(keys))
@@ -129,6 +167,10 @@ def listed(connection: Connection, executor: UUID, root_key: bytes) -> list[dict
         if device != row[1] or family is None:
             continue  # a key of a former device of the session, or a session without a family yet
         grant = grants.get((session, key))
+        if grant is not None and grant[2] != executor and grant[2] in valid:
+            continue  # served by another valid executor
+        if grant is not None and grant[2] != executor:
+            grant = None  # its executor failed or stopped serving: a new grant is ordered
         out.append(
             {
                 "session_id": str(session),
@@ -180,25 +222,49 @@ def store_grants(
     return {"stored": stored, "refused": refused}
 
 
-def grants_for(connection: Connection, device: UUID, sessions: Iterable[str]) -> dict[str, dict[str, str]]:
+def grants_for(
+    connection: Connection, device: UUID, sessions: Iterable[str], root_key: bytes
+) -> dict[str, dict[str, str]]:
     """`sessions[].relay` of the device's sessions (module docstring); empty for a runner without `model.relay`."""
     if not store._announced(connection, [device], RUNNER_FEATURE):
         return {}
     wanted = [UUID(session) for session in sessions]
     keys = _current_keys(connection, wanted)
     grants = _newest_grants(connection, wanted)
+    valid = _serving(connection, (grant[2] for grant in grants.values()), root_key)
     out: dict[str, dict[str, str]] = {}
     for session, (reporter, key) in keys.items():
         grant = grants.get((session, key))
-        if reporter != device or grant is None:
+        if reporter != device or grant is None or grant[2] not in valid:
             continue
         out[str(session)] = {"grant_id": str(grant[0]), "boot_key": _key(key), "sealed": b64u_encode(grant[1])}
     return out
 
 
+def _current_grant(connection: Connection, session_id: str) -> Grant | None:
+    """The newest grant for the current boot key of one live session the relay may serve; None without one."""
+    try:
+        session = UUID(session_id)
+    except ValueError:
+        return None
+    row = connection.execute(LIVE_SESSION, (list(ENDED), RUNNER_FEATURE, session)).fetchone()
+    if row is None:
+        return None
+    found = _current_keys(connection, [session]).get(session)
+    if found is None or found[0] != row[1]:
+        return None
+    return _newest_grants(connection, [session]).get((session, found[1]))
+
+
 def session_served(connection: Connection, device: UUID, root_key: bytes, session_id: str) -> bool:
-    """`device` serves the session through the relay: a valid central executor that announced `central.relay`, and the
-    session is one the hub lists to it."""
-    if not serves(connection, device, root_key):
-        return False
-    return any(item["session_id"] == session_id for item in listed(connection, device, root_key))
+    """`device` serves the session through the relay (module docstring): it issued the newest grant for the
+    session's current key and is a valid central executor that announces `central.relay`. One session is checked."""
+    grant = _current_grant(connection, session_id)
+    return grant is not None and grant[2] == device and serves(connection, device, root_key)
+
+
+def relayed(connection: Connection, root_key: bytes, session_id: str) -> bool:
+    """The session runs through the relay now (module docstring): the executor of the newest grant for its current
+    key is valid and announces `central.relay`."""
+    grant = _current_grant(connection, session_id)
+    return grant is not None and serves(connection, grant[2], root_key)

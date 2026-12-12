@@ -126,12 +126,12 @@ def test_the_executor_gets_the_sessions_and_the_runner_the_grant(desk: Desk, two
     assert store(desk, executor, [grant]) == {"stored": [grant["grant_id"]], "refused": []}
     assert central_state(desk, executor)["relay"]["sessions"][0]["grant_id"] == grant["grant_id"]
     with desk.hub.pool.connection() as connection:
-        found = relay.grants_for(connection, UUID(runner.id), [session])
+        found = relay.grants_for(connection, UUID(runner.id), [session], root_public())
     assert found == {session: {"grant_id": grant["grant_id"], "boot_key": KEY, "sealed": SEALED}}
     # the grant is the newest for the key; a newer key leaves the runner without one until the executor seals again
     report_key(desk, runner, session, NEW_KEY, later=1)
     with desk.hub.pool.connection() as connection:
-        assert relay.grants_for(connection, UUID(runner.id), [session]) == {}
+        assert relay.grants_for(connection, UUID(runner.id), [session], root_public()) == {}
     assert store(desk, executor, [item(session)])["refused"][0]["reason"] == relay.STALE_KEY
     newer = item(session, NEW_KEY)
     assert store(desk, executor, [newer])["stored"] == [newer["grant_id"]]
@@ -140,6 +140,7 @@ def test_the_executor_gets_the_sessions_and_the_runner_the_grant(desk: Desk, two
 
 def test_the_device_state_carries_the_grant_to_the_sessions_device(desk: Desk) -> None:
     device = desk.scene.device  # a device that serves the scene's workgroup
+    executor, _ = desk.fleet.platform_device()
     session = session_on(desk, device)
     report_key(desk, device, session, KEY)
     grant = uuid7()
@@ -147,7 +148,7 @@ def test_the_device_state_carries_the_grant_to_the_sessions_device(desk: Desk) -
         connection.execute(
             "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
             " VALUES (%s, %s, %s, %s, %s, %s)",
-            (grant, session, uuid7(), bytes(32), base64.urlsafe_b64decode(SEALED + "=="), desk.hub.clock()),
+            (grant, session, executor.id, bytes(32), base64.urlsafe_b64decode(SEALED + "=="), desk.hub.clock()),
         )
 
     def entry() -> Json:
@@ -157,6 +158,9 @@ def test_the_device_state_carries_the_grant_to_the_sessions_device(desk: Desk) -
 
     assert "relay" not in entry()  # a runner without `model.relay` gets none
     features(desk, device, "model.relay")
+    assert "relay" not in entry()  # its executor is no valid central executor that serves the relay
+    post(desk, certificate(desk, executor))
+    features(desk, executor, "central.relay")
     assert entry()["relay"] == {"grant_id": grant, "boot_key": KEY, "sealed": SEALED}
 
 
@@ -196,7 +200,7 @@ def test_a_device_of_an_organization_and_a_runner_without_the_feature_get_nothin
     report_key(desk, runner, mine, KEY)
     assert central_state(desk, executor)["relay"]["sessions"] == []
     with desk.hub.pool.connection() as connection:
-        assert relay.grants_for(connection, UUID(runner.id), [mine]) == {}
+        assert relay.grants_for(connection, UUID(runner.id), [mine], root_public()) == {}
 
 
 def test_a_key_of_a_former_device_is_not_listed(desk: Desk, two: tuple[Actor, Actor]) -> None:
@@ -253,11 +257,31 @@ def test_the_outbox_handlers_of_the_relay(
         # a report of the relay: the session of another device is taken only from the executor that serves it
         owner = handlers.session_of(pushed, session)  # type: ignore[arg-type]
         assert str(owner[3]) == session
+        monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
+        with pytest.raises(HubError):  # listed to it, but no grant of it yet: it serves nothing
+            handlers.session_of(from_executor, session)  # type: ignore[arg-type]
+        assert not handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]
+        connection.execute(
+            "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
+            " VALUES (%s, %s, %s, %s, %s, %s)",
+            (uuid7(), session, executor.id, bytes(32), base64.urlsafe_b64decode(SEALED + "=="), now),
+        )
         monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: None)
         with pytest.raises(HubError):  # the hub's configuration is not bound yet
             handlers.session_of(from_executor, session)  # type: ignore[arg-type]
+        assert not handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]
         monkeypatch.setattr(handlers.scheduler_settings, "access", lambda: SimpleNamespace(root_key=root_public()))
         assert handlers.session_of(from_executor, session) == owner  # type: ignore[arg-type]
+        # the session runs through the relay: only its executor's observations count, never its runner's
+        assert handlers.relayed_elsewhere(pushed, session)  # type: ignore[arg-type]
+        assert not handlers.relayed_elsewhere(from_executor, session)  # type: ignore[arg-type]
+        from agent_hub.outbox.bodies import AccessObservationBody  # noqa: PLC0415
+
+        seen = AccessObservationBody.model_validate({"session_id": session, "seq": 9, "status": "401", "at": ahead})
+        handlers.access_observation(pushed, seen)  # type: ignore[arg-type] # no effect: no order 9 is even looked up
+        with pytest.raises(HubError) as raised:  # the executor's report is taken (and finds no order 9)
+            handlers.access_observation(from_executor, seen)  # type: ignore[arg-type]
+        assert raised.value.code == "not_found"
         other, _ = desk.fleet.platform_device()
         with pytest.raises(HubError) as raised:
             handlers.session_of(SimpleNamespace(connection=connection, device=UUID(other.id)), session)  # type: ignore[arg-type]
@@ -267,13 +291,102 @@ def test_the_outbox_handlers_of_the_relay(
         assert raised.value.code == "not_found"
 
 
-def test_the_relay_serves_only_the_sessions_listed_to_it(desk: Desk, two: tuple[Actor, Actor]) -> None:
+def test_the_relay_serves_only_the_sessions_of_its_grants(desk: Desk, two: tuple[Actor, Actor]) -> None:
     runner, executor = two
     session = session_on(desk, runner)
     executor_ready(desk, executor, runner)
-    with desk.hub.pool.connection() as connection:
-        assert not relay.session_served(connection, UUID(executor.id), root_public(), session)
+
+    def served(device: Actor, wanted: str = session) -> bool:
+        with desk.hub.pool.connection() as connection:
+            return relay.session_served(connection, UUID(device.id), root_public(), wanted)
+
+    def relayed(wanted: str = session) -> bool:
+        with desk.hub.pool.connection() as connection:
+            return relay.relayed(connection, root_public(), wanted)
+
+    assert not served(executor) and not relayed()
     report_key(desk, runner, session, KEY)
+    assert not served(executor) and not relayed()  # listed, but no grant yet
+    store(desk, executor, [item(session)])
+    assert served(executor) and relayed()
+    assert not served(runner)
+    assert not served(executor, "not-a-uuid") and not relayed("not-a-uuid")
+    assert not served(executor, uuid7())
+    # a new key of the session: its grant is for the old one
+    report_key(desk, runner, session, NEW_KEY, later=1)
+    assert not served(executor) and not relayed()
+    # the executor stops announcing the relay: it serves nothing, the session is no longer relayed
+    store(desk, executor, [item(session, NEW_KEY)])
+    assert served(executor)
+    features(desk, executor)
+    assert not served(executor) and not relayed()
+    # a key reported by another device than the session's
+    report_key(desk, executor, session, KEY, later=2)
+    assert not relayed()
+
+
+@pytest.fixture
+def three(desk: Desk) -> tuple[Actor, Actor, Actor]:
+    found = [desk.fleet.platform_device()[0] for _ in range(3)]
+    return found[0], found[1], found[2]
+
+
+def test_each_session_has_one_executor_and_a_failed_one_strands_none(
+    desk: Desk, three: tuple[Actor, Actor, Actor]
+) -> None:
+    runner, first, second = three
+    executor_ready(desk, first, runner)
+    executor_ready(desk, second, runner)
+    session = session_on(desk, runner)
+    report_key(desk, runner, session, KEY)
+
+    def listing(executor: Actor) -> list[Json]:
+        with desk.hub.pool.connection() as connection:
+            return relay.listed(connection, UUID(executor.id), root_public())
+
+    # both may issue while no grant exists
+    assert [entry["grant_id"] for entry in listing(first)] == [None]
+    assert [entry["grant_id"] for entry in listing(second)] == [None]
+    grant = item(session)
+    store(desk, first, [grant])
+    # the session belongs to the first: listed to it with its grant, not listed to the second, which cannot store
+    assert [entry["grant_id"] for entry in listing(first)] == [grant["grant_id"]]
+    assert listing(second) == []
+    assert store(desk, second, [item(session)])["refused"][0]["reason"] == relay.NOT_LISTED
     with desk.hub.pool.connection() as connection:
-        assert relay.session_served(connection, UUID(executor.id), root_public(), session)
-        assert not relay.session_served(connection, UUID(runner.id), root_public(), session)
+        assert set(relay.grants_for(connection, UUID(runner.id), [session], root_public())) == {session}
+        # only the executor of the grant reports for the session, not the other valid one
+        assert relay.session_served(connection, UUID(first.id), root_public(), session)
+        assert not relay.session_served(connection, UUID(second.id), root_public(), session)
+    # the first stops serving (no longer announces the relay): the second gets the session without a grant, the
+    # runner gets no grant of the failed executor any more, and the second's new grant takes over
+    features(desk, first)
+    assert [entry["grant_id"] for entry in listing(second)] == [None]
+    with desk.hub.pool.connection() as connection:
+        assert relay.grants_for(connection, UUID(runner.id), [session], root_public()) == {}
+    taken = item(session)
+    desk.hub.clock.advance(1)  # a later grant: the newest per session and key counts
+    assert store(desk, second, [taken])["stored"] == [taken["grant_id"]]
+    assert [entry["grant_id"] for entry in listing(second)] == [taken["grant_id"]]
+    with desk.hub.pool.connection() as connection:
+        found = relay.grants_for(connection, UUID(runner.id), [session], root_public())
+    assert found[session]["grant_id"] == taken["grant_id"]
+    # the first comes back: the session stays with the second and is not listed to the first
+    features(desk, first, "central.relay")
+    assert listing(first) == []
+
+
+def test_every_live_session_is_listed(desk: Desk, two: tuple[Actor, Actor], monkeypatch: pytest.MonkeyPatch) -> None:
+    runner, executor = two
+    executor_ready(desk, executor, runner)
+    sessions = sorted(session_on(desk, runner) for _ in range(5))
+    for session in sessions:
+        report_key(desk, runner, session, KEY)
+    monkeypatch.setattr(relay, "PAGE", 2)  # three pages, the last one short
+    with desk.hub.pool.connection() as connection:
+        listed = relay.listed(connection, UUID(executor.id), root_public())
+    assert [entry["session_id"] for entry in listed] == sessions
+    monkeypatch.setattr(relay, "PAGE", 5)  # a full last page, then an empty one
+    with desk.hub.pool.connection() as connection:
+        listed = relay.listed(connection, UUID(executor.id), root_public())
+    assert [entry["session_id"] for entry in listed] == sessions

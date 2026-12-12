@@ -2456,19 +2456,29 @@ On a platform device whose hub names `relay` in `central.functions` (a valid cen
 - **Runner** (`agent_runner.model.relay`): reports the boot key of every start and resume answer of a session
   (`relay_key`), provisions a session whose guest reported a boot key with the relay form of `PUT .../credential` from
   `sessions[].relay` (the sealed grant whose `boot_key` is the guest's current one) and builds no body with a secret
-  for it; an answer `{grant: "stale", boot_key}` reports the guest's new key and waits for the grant the hub lists next. A
-  session without a grant for its current key gets no provisioning yet: its start waits as for an order
-  (`ordered.resolve`, at most 90 s, then `model_access_unavailable`); a running session keeps what its gateway holds.
-  A guest without a boot key and every device of an organization keep the provisioning of §10.1 and §10.2 (ADR-538 §4,
-  D-538-1).
+  for it; the guest's answer `200 {grant: "stale", boot_key}` reports the guest's new key and waits for the grant the
+  hub lists next. A session without a grant for its current key gets no provisioning yet: its start waits for the
+  hub's answer (at most 90 s, transport, then `model_access_unavailable`); a running session keeps what its gateway
+  holds. The ordered access must serve the session's model (`ordered.model_of`; `access_refused` with
+  `model_not_served` otherwise, as on the direct path). The usage records of a relayed session report nothing about
+  its access (`model.usage`): only the relay reports what the provider answered. A guest without a boot key and every
+  device of an organization keep the provisioning of §10.1 and §10.2 (ADR-538 §4, D-538-1).
 - **Guest** (`agent_guest.relay_grant`, control process): opens the grant with its boot key and hands the API process
   a credential with the upstream `<relay>/<wire>` and `Authorization: Bearer <token>`; the gateway keeps every check of
-  §10.2 and injects no provider header for it.
-- **Central executor** (`agent_runner.relay`, `CENTRAL_EXECUTOR=on`, settings `RELAY_LISTEN`, `RELAY_URL`):
-  issues the grants the hub lists (`POST /v1/device/relay-grants`), checks the grant of every request, resolves the
-  credential of the session's current access order, injects it per family, streams the answer unchanged, and reports
-  `access_observation`, `access_refused` and the windows of the answers (`quota`) to the hub. The settings
-  `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central executor's.
+  §10.2 and injects no provider header for it. A seal its boot key cannot open is answered `200 {grant: "stale",
+  boot_key}`, a document that is not a grant of this session and grant ID `400 request_invalid` (`/relay/sealed`),
+  the relay form on a guest without a boot key `400 request_invalid` (`/relay`) (04-crypto.md §4.15c).
+- **Central executor** (`agent_runner.relay`, settings `RELAY_LISTEN`, `RELAY_URL`): runs only while a central
+  certificate in the desired state names the device and verifies under `PLATFORM_ROOT_KEY` (and, with #1028,
+  `CENTRAL_EXECUTOR=on`); a runner with only the two settings never listens, opens no secret and issues no DFX key. It
+  issues the grants the hub lists (`POST /v1/device/relay-grants`) - for a session listed without a grant or with one
+  it does not hold -, ends those of sessions no longer listed to it and changes nothing while the desired state
+  carries no list, checks the grant of every request, resolves the credential of the session's current access order,
+  injects it per family, streams the answer unchanged, and reports `access_observation`, `access_refused` and the
+  windows of the answers (`quota`) to the hub; its own refusals (an unknown or ended grant, a route, no access) are no
+  observation. At most 256 connections at once (one more is answered `503`), every socket operation of a client
+  bounded by 120 s. The settings `MODEL_UPSTREAM_ANTHROPIC` and `MODEL_UPSTREAM_OPENROUTER` are the central
+  executor's.
 
 ### 10.3 Session environment (allow-list; nothing inherited)
 

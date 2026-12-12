@@ -58,6 +58,13 @@ def test_a_refusal_of_the_model(status: int, body: bytes, refusal: str | None) -
     assert WIRE.refusal_of(status, body) == refusal
 
 
+def test_the_refusal_check_is_the_guest_gateways_own() -> None:
+    from agent_guest import gateway  # noqa: PLC0415
+
+    for part in gateway.MODEL_REFUSALS:
+        assert WIRE.refusal_of(400, error(f"x {part.upper()} y")) == gateway.MODEL_NOT_IN_PLAN
+
+
 def test_the_windows_an_answer_carries() -> None:
     headers = {
         "Anthropic-Ratelimit-Unified-5h-Utilization": "0.42",
@@ -75,7 +82,8 @@ def test_a_window_out_of_form_is_left_out(value: str) -> None:
     assert WIRE.windows({"anthropic-ratelimit-unified-5h-utilization": value}, NOW) == []
 
 
-@pytest.mark.parametrize("reset", ["soon", "1234567890123", " "])
+@pytest.mark.parametrize("reset", ["soon", "1234567890123", " ", "999999999999", "253402300800"])
+# the last two: twelve digits and the first second after 9999-12-31, past the calendar (a crash before the review)
 def test_a_reset_out_of_form_is_no_time(reset: str) -> None:
     found = WIRE.windows(
         {"anthropic-ratelimit-unified-5h-utilization": "0.1", "anthropic-ratelimit-unified-5h-reset": reset}, NOW

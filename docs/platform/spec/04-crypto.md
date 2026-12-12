@@ -709,11 +709,14 @@ sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner,
   "token", "v": 1, "wire"}`: `grant_id`, `session_id`, `device_id` (the session's runner device) and `executor` (the issuing
   central executor) UUIDv7; `family` and `wire` the session's provider family and its wire (ADR-538 §3a); `relay` the
   relay's base URL (`https`, or `http` to a loopback double in tests); `token` b64u of 32 random bytes; `issued_at` a
-  time of §1. Any other key, version or form is `grant_invalid` at the guest.
+  time of §1. Any other key, version or form is refused at the guest (below).
 - **Sealing.** The single-shot HPKE seal of §1 to the boot key named in the grant order, `enc(32) ‖ ct`, empty AAD,
   `info = P‖"relay-grant\0"‖session_id` (the ASCII of the UUID), so a grant sealed for one session does not open as
-  another session's. The guest answers a failed open as §4.15b (`hpke_short`, `decrypt_failed`) and a document that
-  names another session as `grant_invalid`.
+  another session's. A seal the boot key of this start cannot open (the open fails as §4.15b, `hpke_short`,
+  `decrypt_failed`: a grant for an earlier boot key) is answered `200 {"grant": "stale", "boot_key"}` with the guest's
+  current key, which the runner reports (`relay_key`); a document that opens but is not a grant of this session and
+  grant ID (another session, another grant ID, another key set, version or form) is `400 request_invalid` with the
+  pointer `/relay/sealed` (05-runner.md §10.2a, `agent_guest.control_routes.credential`).
 - **At the relay.** The central executor keeps `SHA-256(token)` only, with the session, the boot key and the times
   (`runner.relay_grant`); a request carries `Authorization: Bearer <b64u(token)>` and is matched by the hash in
   constant time. The token is never logged, journaled or written by the guest (memory of the API process only, as a
