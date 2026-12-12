@@ -78,8 +78,8 @@ WAITING: dict[str, str] = {
     ),
     "device_failed": (
         "Interrupted: the device the task ran on failed. It continues by itself on another device as soon as one is"
-        " free, or there once the device is back. A task tied to that device waits for it; let the platform choose"
-        ' (`agent-platform api PUT /v1/tasks/<task_id>/placement --body \'{"device_id":null,"vm_id":null}\'`).'
+        " free, or there once the device is back. A task a platform operator placed on that device moves as well;"
+        " nothing to do."
     ),
 }
 REASONS |= WAITING

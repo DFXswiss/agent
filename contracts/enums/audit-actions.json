@@ -338,6 +338,10 @@
       "group": "device"
     },
     {
+      "action": "device.retire",
+      "group": "device"
+    },
+    {
       "action": "github_hook.create",
       "group": "github_hook"
     },
@@ -1206,6 +1210,10 @@
       "group": "task"
     },
     {
+      "action": "task.queue_wait",
+      "group": "task"
+    },
+    {
       "action": "task.model_consent",
       "group": "task"
     },
@@ -1270,11 +1278,39 @@
       "group": "task"
     },
     {
+      "action": "monitor.update",
+      "group": "task"
+    },
+    {
+      "action": "monitor.state",
+      "group": "task"
+    },
+    {
+      "action": "monitor.wake",
+      "group": "task"
+    },
+    {
+      "action": "monitor.run",
+      "group": "task"
+    },
+    {
+      "action": "monitor.delivered",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
     {
       "action": "read.modes",
+      "group": "read"
+    },
+    {
+      "action": "read.task.monitor",
+      "group": "read"
+    },
+    {
+      "action": "read.monitors",
       "group": "read"
     },
     {
@@ -1336,6 +1372,22 @@
     {
       "action": "mail.read",
       "group": "runner"
+    },
+    {
+      "action": "mail.write",
+      "group": "runner"
+    },
+    {
+      "action": "mail.settings",
+      "group": "credential"
+    },
+    {
+      "action": "mail.use",
+      "group": "credential"
+    },
+    {
+      "action": "mail.confirm",
+      "group": "credential"
     },
     {
       "action": "vnc.connect",
@@ -1439,6 +1491,22 @@
     },
     {
       "action": "read.vault.item",
+      "group": "read"
+    },
+    {
+      "action": "host.use",
+      "group": "operation"
+    },
+    {
+      "action": "host.switch",
+      "group": "settings"
+    },
+    {
+      "action": "host.release",
+      "group": "settings"
+    },
+    {
+      "action": "read.me.host",
       "group": "read"
     }
   ]

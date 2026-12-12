@@ -16,7 +16,8 @@ plaintext of confidential content to the hub.
 2. **Rights in the UI mirror the hub.** Controls that the user's verified rights do not allow are not rendered
    (not just disabled); the hub enforces again (`03-api.md` §3).
 3. **Push is a hint, pull is the truth.** Every live frame can be lost; the client repairs gaps by pulling with its
-   cursors (`03-api.md` §5).
+   cursors (`03-api.md` §5). The tabs of one browser profile share one live stream per user and query (§12.5): only
+   its frames travel between the tabs, and every tab keeps its own cursors and pulls its own data from the hub.
 4. **Mobile first.** Every screen works on a 360 × 640 CSS-pixel viewport (§12).
 5. **No spinner for VM/session start.** A countdown with real status is shown instead (§4).
 
@@ -428,7 +429,7 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   the chosen tile is named with its number (the hub's count of that organization) as a link to the same tile there.
   The numbers are loaded again after every batch of the shown organization's live frames (at most once a second),
   after a reconnect and every 30 s for the other organizations. The navigation entry Home (sidebar,
-  navigation row, phone bottom bar) carries the count of decisions on the user's own tasks
+  icon rail, phone bottom bar) carries the count of decisions on the user's own tasks
   (`needs_decision_mine`) as a badge.
 - **My subscriptions** (KOR-68, [ADR-091](../adr/091-subscriptions-at-a-glance.md), rule E-30): below the composer the
   link "Go to your AI subscriptions" to the page `/subscriptions`, the one place of the subscriptions in the app
@@ -625,14 +626,25 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   "Preview · without further use": each line dashed and as steps (one step at each reset of a counted window and each
   release of an exhausted subscription), a dot where it reaches 100 % – the page's own total at each later
   time if nothing more is used, following "Fable" and the categories as the list does; its value at "now" is the
-  figure the list shows. One sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
+  figure the list shows. After "now" every subscription counts with what it will have then (2026-12-12, owner: "Die
+  Berechnung der Vorschau, blaue Linie, ist fehlerhaft." – the line stopped at about 92 %): every window free again at
+  its reset (one without a reset at the latest one period after its reading: 5 hours, a week), a used-up one 0 % until
+  its release (a release that has passed, a deferral that ends, or – without a known release – the latest reset of its
+  used-up windows), so without further use the line reaches 100 % within at most 7 days. A subscription that does not
+  recover without an action – refused by the provider (a new login), or not usable without any known end – counts at
+  "now" as in the list and is left out of the line after it; one sentence below the chart, never folded, names per line
+  how many and why ("… – not recovering without an action, so not in the preview after “now”: 3 refused by the
+  provider (log in again), 1 not usable without a known end." – German "nicht nutzbar ohne bekanntes Ende", the page's
+  word for a state that is not usable), so the line never ends below 100 % unexplained. One
+  sentence behind the (i) beside its title explains it; below the chart, per line, when it reaches 50 %,
   75 % and 100 % free within the next 7 days, whatever the range ("from 14:05 (in 1 hr 30 min)" as a release is
   written, "already now", "not within 7 days"). The legend names every line once, without values; the tooltip and the data table mark the foreseen values
   ("· preview", now "· now"); a phone's sparkline draws the preview the same way, labelled with each line's value at
   "now" (the figure the list shows) and the caption. Off, the chart is the course alone, "now" at its right end.
   Computed by the hub (`ahead` – the chart's preview, asked for with `ahead=R` – and `preview` – the milestones' 7 days
-  – of `GET /v1/me/subscriptions/summary`, ADR-091 §3e); the agent tool's `subscriptions history --preview` and
-  `subscriptions summary` give the same rule over the 7 days of the milestones.
+  – of `GET /v1/me/subscriptions/summary` with each line's `held`, ADR-091 §3e); the agent tool's `subscriptions
+  history --preview` and `subscriptions summary` give the same rule over the 7 days of the milestones, with the
+  subscriptions that do not recover.
 - **Who used how much** (KOR-75, [ADR-103](../adr/103-subscription-usage-per-person.md); a calm page since
   [ADR-796](../adr/796-calm-pages.md), §12.3c): the page `/subscriptions/usage` of the category "AI subscriptions"
   (2026-12-02: the section below the categories made the page `/subscriptions` too long), one name everywhere – the
@@ -760,8 +772,8 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   opens the model settings (§8.2); `credit_empty` says that DFX sets the balance and offers "Continue";
   `session_failed`, `guest_error`, `device_unreachable`, `no_capacity` offer "Try again" (a follow-up prompt starts a
   new main session); `device_failed` ("Interrupted – the computer failed" / "Unterbrochen – der Rechner ist
-  ausgefallen", `blocked`, ADR-087) offers "Choose a computer automatically" (`PUT /v1/tasks/{task}/placement` with
-  nulls) only for a task pinned to the failed computer, otherwise nothing (the task moves by itself); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
+  ausgefallen", `blocked`, ADR-087) offers nothing: the task moves by itself, also one pinned to the failed computer (rule E-78
+  point 6); `quota_choice` ("Your subscription is used up until 14:05 – continue with DFX access?") offers
   "Continue with DFX access" (`POST /v1/tasks/{task}/model-consent`) and, to the task's owner only, "Always" (the
   setting `fallback.own_to_dfx` of §8.2), with the note that DFX access is charged and that the task otherwise
   continues by itself; `quota_wait` (category `blocked`: counted under "No agent", never "Running") names the time ("Waiting for model
@@ -835,15 +847,9 @@ with its suggestions open (at the top of the situation view, §4.0; with tasks t
   (e.g. "Summarize the current state of …"), "GitHub pull request: …" (if GitHub is not connected the chip first
   offers "Connect GitHub", §8.1), "Explain this repository: …", "Write a short plan for …".
 - Free-text prompt field (multi-line; send with button; `Ctrl/⌘+Enter` on desktop).
-- **Device choice** (ADR-075 §6): a compact selector "Device: Automatic" listing the devices assigned to the chosen
-  workgroup and, per device, "Any VM" and its live VMs with their sessions ("vm-1a2b3c4d · 3 of 16 sessions");
-  preselected with the workgroup's default as the hub applies it (`effective_placement` of `GET /v1/workgroups/{wg}`;
-  the client never checks a stored default itself, KONZEPT E-58). A device the person chose goes into
-  `POST /v1/tasks` as `placement`; "Automatic" as `placement: "automatic"`, so a workgroup default does not apply (one
-  request). A preselected default device the person left untouched sends no `placement`: the hub applies its default
-  itself, also one on a device closed for new sessions since, which waits as offline (ADR-075 addendum 11) instead of
-  the `409 placement_invalid` of a new choice. The stored default device picked explicitly goes into `placement` and
-  is kept as well: on a closed device the task waits as offline instead of the `409`.
+- **No device choice** (rules E-78 and E-79, ADR-075 §6 as changed): a customer orders compute, never a device. The
+  composer shows no device or VM and sends no `placement`; the platform chooses. Only a platform operator places a
+  single task by hand, with the agent tool.
 - **Model** ([ADR-641](../adr/641-choose-the-model-of-every-task.md) §7, `ui/composer/ModelChoice.tsx`): a select from
   the one list of the hub, `GET /v1/orgs/{org}/models` (`core/tasks/models.ts`; the client holds no list of models of
   its own). The first entry is "Default (settings)" / "Standard (Einstellungen)": no `model_id`, the person's default of
@@ -904,10 +910,10 @@ workgroup uploads nothing again and re-sends the identical prompt.
   – the task starts as soon as it is back"), `no_device` ("No execution device is assigned to this workgroup" with
   the button "Assign a device" for admins, which assigns the first candidate as in §4.3 step 1, else "An admin of the
   organization can assign one"), `platform_access_required` ("This organization has no execution device yet – DFX
-  has been notified"). A chosen device that is busy or offline says so with its name. **Interrupted**
+  has been notified"). A task that still waits for a device chosen before rule E-78 (`placement_full`, `placement_offline`, no longer given) says so with its name. **Interrupted**
   (category `interrupted`, ADR-087) – `device_failed` ("Interrupted: the device failed – the task continues once the
-  device is back or another suitable device can take it over"); "Choose automatically" only while the task is
-  pinned to the failed device.
+  device is back or another suitable device can take it over"); no action: it moves by itself, also when a
+  device was chosen for it (rule E-78 point 6).
 - The task header and the sessions tab name device and VM of the running session ("on <device> · vm-…").
 - `working` reached: panel collapses into a one-line summary "Ready in 4.2 s" (kept in the chat timeline).
 - `failed`: error from the catalog (`state_reason`) and "Retry" (sends the same prompt as a follow-up, §5.2).
@@ -941,7 +947,7 @@ line appears only once the org's job queue has run and is idle (`core/org/unlock
 
 ### 5.1a Task overview (`/o/:org/tasks`, KOR-32)
 
-Navigation entry "Tasks" directly below Home (sidebar, navigation row, phone bottom bar). All tasks of the workgroups
+Navigation entry "Tasks" directly below Home (sidebar, icon rail, phone bottom bar). All tasks of the workgroups
 the user can read (from the verified log; others are never requested), newest activity first: the lists of §5.1 per
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
 has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
@@ -1115,6 +1121,42 @@ a collapsed group renders none, the window moves back when the rows become fewer
 group (`core/tasks/grouping.ts`, `Grouping.tsx`), the table one `<tbody>` per group. A field grouping applies only by a
 single-choice field of the topic filter that is not archived; a view's grouping by another field groups nothing.
 
+**By responsible person (owner order of 2026-12-12; only while the hub has `work_management` on).** "Group by" also
+offers "Responsible person" (`tasks.group.by` value `person`), and the first card "Only open tasks"
+(`tasks.filter.open`: status to do or begun, the hub's query `status in [todo, inProgress]`, so list, counters and
+figures take it alike). The start page links "Open tasks by responsible person" (`home.dashboard.people`,
+`/o/:org/tasks?group=person`; the address is read once when the page opens), which opens the dashboard grouped so with
+only the open tasks - one click. The responsible person of a task is its person when it has one, else the person who
+opened it: the signed author of its first `task.meta`, an agent read as its user through the verified org log - the
+rule of "Only my tasks"; a captured task nobody started has its opener too. There is no group "without a person": a
+row whose opener is not read yet stands in "Loading …" (key `unknown`) until it is. A row whose opener can never be
+known is a defect and stands in no group: verified `task.meta` events of it are read but their first author that is
+no device is no user or agent of the verified log, or only devices wrote them (a task a person request captured) and
+the row's `owner_id` is no user or agent of the log either - otherwise that owner, an agent read as its user, is the
+opener, the person the hub counts it for -, or none is verified although its title
+event is unverifiable, or the row names no title event and every title page of the workgroup was read; an alert above
+the groups names these tasks by number (`tasks.group.person.unresolved`). A row that names a title event the browser
+does not hold yet (its `task.meta` arrives after the row, or a dropped live channel lost it) stays in "Loading …": once
+every title page is read, the dashboard reads that task's `task.meta` itself (`task=`), when the row appears and again
+after every reconnect, so a knowable opener is never reported. Each header names the person, the number of open tasks and how many of them
+are active now (agent state starting or working) - `people` of the hub's counters (`people=1`,
+`agent_hub.tasks.people`: the person else the owner, an agent ID as its user, over the same organizations, workgroups
+and hub filters as the counters, so only readable workgroups count and never a page-capped list) - and, when not all
+of them are shown, how many of the open tasks are shown: the group's open rows (status to do or begun), never its
+completed ones (`tasks.group.header.shown`). The groups follow the hub: most open tasks first, also a person none of
+whose rows is loaded yet; then the people of loaded rows the hub names no open task for, by name; then "Loading …".
+While a filter of the browser narrows the rows ("Only my tasks", the search, GitHub organisation or repository,
+labels, the table's filters, "Only not unique"), the hub's figures stay those of the hub filters: a person without a
+row that passes is no group then, and a line says that the figures are not narrowed by those filters
+(`tasks.group.person.narrowed`). An answer without `people` or with an entry without a person is no
+figure: the dashboard says "The figures per person could not be read." (`tasks.group.person.failed`) and forms no
+group of it; more than 200 people say that the figures name the 200 with the most open tasks. List and table group so;
+the board keeps its four status columns and does not group by person, like every other grouping, and reads no figures
+per person. A saved view keeps
+neither (no `view_group_by` value names it). This is not the start page's
+"By person" (§4.0a): that one counts the open main agents per owner (only tasks with a started agent, by the owner),
+this one every open task by its responsible person.
+
 "Views" beside the switch: the saved views the user sees (own ones and those shared in the organization; sealed
 `view.profile` on the hub, so the same in every browser, E-50) – choosing one applies its filters (every organization
 and workgroup it names; with several the choices read "N chosen"), mode, columns, column names, order and widths; for
@@ -1188,7 +1230,7 @@ main session (`core/sessions/failover.ts`; missing or malformed: nothing is show
 
 | Field | Shown (en / de) |
 |---|---|
-| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", with "Choose automatically" for writers while the task is pinned to the failed device |
+| `interrupted_at` (the hub sends it null once the session ended) | warning box (`role="status"`) "Interrupted – the device has been unreachable since {time}. The task continues once the device is back or another suitable device can take it over." / "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. …", without an action (rule E-78 point 6: it moves by itself, also when pinned to the failed device) |
 | `failover_of` without `cut: true` | muted line "Continued on another device after a device failure (from the last saved checkpoint)" / "Nach einem Geräteausfall auf einem anderen Gerät fortgesetzt (Stand des letzten gesicherten Checkpoints)" |
 | `failover_of` with `cut: true` (ADR-631 §6 step 4) | no device failure line: the session repeats a turn cut on a device short of room, and the move note below shows it |
 
@@ -1196,8 +1238,8 @@ The Sessions tab marks a session `stopped` with `device_failed` "Cancelled becau
 Geräteausfall abgebrochen"; the error catalog has `device_failed` (session end reason, scheduling reason, operation
 error code).
 
-**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`
-and writes the row at its end, also for a session released before the gate went off).
+**A move off a device short of room** (ADR-631 §9; the hub asks for a move only with `AGENT_HUB_CAPACITY_MOVE=1`,
+or without it for a task whose work VM start is stuck (ADR-953 decision 4), and writes the row at its end, also for a session released before the gate went off).
 No step before a move: the person is not asked. Afterwards `TaskMoveNote`, below the device failure notice, shows the
 newest audit row `task.moved {from_device, to_device, reason, cut}` of the task (`core/sessions/moves.ts`, read from
 `GET /v1/orgs/{org}/audit?action=task.moved&task=`: when the page opens, when the
@@ -1248,10 +1290,31 @@ The full Claude Code session as text ([E-46](../KONZEPT.md#e-46); ADR-105 addend
 tab renders the task's text log, the same timeline as the chat (§5.2, `core/chat/timeline.ts` `selectTimeline`), in
 the look of Claude Code started locally.
 
-- **Whole window:** the page is fixed over the window (`data-layout="terminal"`): one slim dark bar ("← Tasks", the
-  title, the tabs), below it the text protocol (`task.terminal.protocol`, class `claude-protocol`), real selectable and
-  searchable text, newest at the bottom, earlier pages on demand. It follows a new main session after a resume or
-  failover and grows live with the events of the stream.
+- **In the page frame, full screen on request** (changed 2026-12-12, pull request #1014, a fix of the owner's report:
+  before, the page was always fixed over the whole window): the page (`data-layout="terminal"`, `data-frame="framed"`)
+  stands in the app's frame like every other tab – the app's header and navigation stay – and fills the height left
+  below its top and above the bottom navigation or on-screen keyboard (`useFillHeight`, at least 320 px), so the
+  protocol scrolls in its own box and the input stays docked at its bottom; the page never grows with the protocol. One
+  slim dark bar ("← Tasks", the title, the tabs, "Full screen" / "Vollbild"), below it the text protocol
+  (`task.terminal.protocol`, class `claude-protocol`), real selectable and searchable text, newest at the bottom,
+  earlier pages on demand. Only the page is dark: it carries `theme-base`, and the frame around it keeps the person's
+  theme. "Full screen" lays the page over the whole window (`fixed inset-0`, `data-frame="full"`); while it is there no
+  theme is applied to the document (`OwnLook`, §12.3a). "Exit full screen" / "Vollbild verlassen" or Esc brings it back
+  into the frame; in full screen Esc only leaves full screen (it is caught before the input's Esc), and a second Esc in
+  the frame interrupts the turn. The page "Orchestrator" opens the orchestrator's task on this tab, so the same holds
+  there.
+- **At the newest line** (pull request #1014): the protocol opens at its newest line and stays there while lines
+  arrive (new events, a folded run opened, a size change; `useFollowEnd`). Scrolled away from the end (more than 24 px)
+  it stays where the person left it and shows "↓ Jump to the latest item" / "↓ Zum neuesten Eintrag springen" over its
+  lower edge (`task.terminal.newest`): it shows the rows the list window holds back, scrolls to the end and follows
+  again, and the newest line takes the focus (the control goes away; without scrolling, as the list's own jump does). While it is away, the first line in view stays in its place: "Load more" and lines above the view that the
+  browser draws only later at their real height move nothing the person sees. The browser's scroll anchoring holds
+  them; for a browser without it (Safari before 27) the windowed list's `ScrollKeeper` holds the first line in view
+  when the rows change (not the session's header above it, below which the older lines come in; KOR-35 point 3,
+  changed by the same pull request), and `useFollowEnd` notes that line and its place on every scroll and scrolls it
+  back when the content changes or changes its size. In full screen the status line says "esc to exit full screen" /
+  "esc beendet Vollbild" instead of "esc to interrupt". It follows a new main session after a resume or failover and
+  grows live with the events of the stream.
 - **Drawn as Claude Code draws a conversation** (ADR-105 addendum of 2026-12-02; reference: Claude Code 2.1.330, the
   version of `images/versions.json`): the colours of its dark theme, its symbols and a terminal font
   (`ui/task-tabs/terminal/theme.ts`), columns in `ch`, one blank line between items; no bubbles, boxes, badges or panels.
@@ -1774,7 +1837,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   repository (a fork) says that "Fix conflicts" is not available. A link the hub knows as merged or closed (its
   `outcome`, reported by the device that registered it; [KONZEPT E-58](../KONZEPT.md#e-58)) is shown as "Merged" /
   "Closed" with the address on GitHub and is never read by itself (`core/pulls/view.ts` `displayOf`, `ended`);
-  "Check again" still reads it.
+  "Check again" still reads it. Every other row shows the merge state the platform keeps (`watch` of the row,
+  ADR-608) at once, before any device answered (`kept`; contracts/changes/PR-LIST-OPEN.md): the row never waits for a
+  device. A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
+  one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
+  `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
+  while a failed read leaves the kept state with the failure's reason. When the platform's own watch reads a pull
+  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
+  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`),
+  also over an older device answer: a kept state of another `checked_at`, from the frame or a reloaded list, wins
+  over the answer (`supersede`), and the row reads anew only as above.
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it
@@ -1814,6 +1886,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   `core/pulls/verdict.ts`); when GitHub reports another head now, the row adds that the verdict does not cover the new
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
+  which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
+  task tab lists all links of its task); its "Who worked on a pull request?" answers a pasted address first with who
+  is responsible (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts` `lookupPull`, PR-LIST-OPEN), from one
+  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads (200 places per request, none
+  left out): the responsible task (number, title, link; the one that created the pull request, else a device's link,
+  else a person's link, the oldest first) and person (the assignee, else who opened the task - an agent account shown
+  as its person; without a name in the directory "a member of the organization" with the ID behind a copy control),
+  then the tasks of other workgroups that took part; then who worked on it in this workgroup from the same read. A
+  person that cannot be resolved is said in words with the request to report it (one catalog text per reason), never
+  as unknown or as a code; no linked task is said so,
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only
@@ -2058,7 +2140,8 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   its sessions and VMs are not repeated, the details above name them). The rows come from the verified log, the presence from the hub's list (pages of
   200, newest enrolment first, §7.1): while older pages exist the list ends with the last device the loaded pages
   name, and "Load more" reads the next page; once the hub's list is complete every device of the log is shown (one
-  the hub did not send with "status unknown"). The presence poll (every 15 s while visible) and a log change read
+  the hub did not send with "status unknown") except one whose hub row carries `retired` (ADR-1006: in no list, count
+  or choice; its admins see the owed removal instead). The presence poll (every 15 s while visible) and a log change read
   the loaded pages again (one request per page) and re-render only rows whose presence changed.
 - **Add org device** (admin): choose workgroups → code + instructions block:
   `agent-runner enroll --hub <origin> --code <code>` (copy button), expiry 24 h default; the device appears live when
@@ -2075,16 +2158,23 @@ lost)": each "from its save of …" (`checkpoint_at`) or "fresh – it reads the
   workgroups created later. To run them it receives the keys of every workgroup: whoever controls the device can read
   their tasks, chats and whiteboards and the access data of their members. To keep a workgroup off the device, assign
   it to single workgroups instead." **Remove from the organization** (`device_unassign_org` + rotation batch; not for a platform device that joined by itself, which would join again: for it "Unpair" alone, ADR-471).
-- **Default device of a workgroup** (`PUT /v1/workgroups/{wg}/placement`, writers): "Automatic" or a device and
-  optionally a VM; shown in the workgroup list as the hub's `effective_placement` (a default whose device is no
-  longer a candidate reads "Automatic", one whose VM is gone the device alone).
+- **Where the tasks of a workgroup run** (`PUT /v1/workgroups/{wg}/placement`, writers): always "Automatic" (rule
+  E-78: a workgroup has no default device); the dialog offers only the test workgroup's "a VM of its own per task"
+  (ADR-112), and saving sends no device, which clears a default stored before.
 - **Unassign** from a workgroup / **Unpair** (remove from org): confirmation ("the device loses access to new
   content; content it already read stays on the device") + automatic rotation batch (§7.1).
+- **Retired devices** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md)): a device of the log whose
+  row in the hub's list carries `retired` is not in the list, in no count and in no device choice (composer, default
+  device, assignment). For an admin, a notice above the list names each retired **org** device that is still a member:
+  its name, "Retired by the platform operator", the time (relative, the exact time on demand) and the operator's
+  reason, with the one action "Remove from the organization" - the "Unpair" above with its confirmation and rotation
+  batch. A retired platform device is only left out (the root's decertification takes it out of the log, and the
+  rotation job unassigns it). Members who are no admins see nothing of it.
 - Rename (admin, `device.profile`).
 - **Names of devices without a label.** The runner proposes a name from the hardware (`name_hint` of the hub's device
   lists, `03-api.md` §6.2: "Mac Studio M5 Ultra", "MacBook Pro M4 Max", a Linux computer's maker and model, else the
   host name). Wherever a hub list names the device – this list (the one card of a device, ADR-760; the monitoring pages name
-  no device), the "Device" choice of the composer and the default device of a workgroup – a device without a label is shown by that proposal; "Device without a name" only
+  no device) – a device without a label is shown by that proposal; "Device without a name" only
   remains while neither is known. An admin's client writes the proposal once as the label of every device without one
   when it opens the organization (no dialog; only after every page of the org's `device.profile` events was read –
   at most 20 pages of 1 000, a longer history writes nothing –, at most once per org and sign-in). A label a person
@@ -2146,6 +2236,19 @@ all still shown, in these places:
   VM") with the copy control of its ID, its state in the words of the monitoring (`monitoring.vm-state.*`, never the
   code; "Another state" for one it does not know), the memory light and the age of its values – and its values
   (size, CPU, memory, uptime, organization, workgroup, sessions, network) open below the line on request.
+- **Retire a device** ([ADR-1006](../adr/1006-retiring-a-device-that-will-not-return.md); only while `features` of
+  `GET /v1/config` has `device_retirement` on, and only for a user whose verified platform log grants the role
+  `operator`): the one place of the action is the page of one device `/platform/fleet/:device`, at its end and apart
+  from every harmless control (§12.3c C13); not on the landing page or the full list. For an online device it is
+  disabled with the sentence that only an offline device can be retired. Its confirmation dialog says in words that the
+  device leaves every list, that its sessions end, that it can never connect again under this identity, that nothing is
+  deleted, and what stays owed for its kind; it asks for the reason (one line of 1-200 characters, the hub's rule) and a
+  confirmation box ("I understand that this cannot be undone"), and only both enable "Retire for good". The request is
+  `POST /v1/platform/devices/{device}/retire` with `confirm` = the ID of the device the page shows. After it the page
+  goes to `/platform/fleet` with a notice that names the hub's `owed`: for a platform device that the platform root
+  must still decertify it (the command in a copyable code block next to that sentence, C11), for an org device that an
+  admin of its organization must still remove it. A refusal is a catalog sentence (`403`, `404`, `409` `device_online`,
+  `400`), its code a detail on request. A retired device is in none of the three pages (the hub lists it no more).
 - No ID is on any of these pages: an organization the admin cannot name is "a private organization of another
   person" or "an organization without a readable name", a workgroup "Workgroup without a readable name", the session
   of a work VM "one session", each with the copy control of its ID. A failed read is a sentence; its code is a detail
@@ -2793,11 +2896,17 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   24 px icon above each label (Home, Orchestrator (the hosted orchestrator, ADR-320), Tasks (the overview of §5.1a, the
   category "Tasks"), Notifications, More); the other top-level items – AI subscriptions, Community, Organization,
   Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
-  header account entry. From `md` to `lg` the main navigation is a white row with icons. From `lg` it is a 240 px
-  full-height white sidebar with a 64 px brand row, 20 px icons, the top level and then the active org's workgroups;
-  the content column has its own exactly 64 px white header with the discovered header items right-aligned and its
-  bottom border directly below the action bar. Notices never sit in that bar: they take a full-width row below it,
-  across the shell below `lg` and across the content column from `lg`. Below `sm`, every header action stays reachable
+  header account entry. From `md` to `lg` the main navigation is a 72 px full-height white icon rail at the left, below
+  the header, that never wraps: one column with one entry per row, each its 20 px icon centred in a target of at least
+  44 × 44 px, the label as the link's accessible name, exactly (visually hidden), and as its tooltip (`title`, as the
+  account entry of the header), a badge as its count on the icon's top-right corner (the number hidden from screen
+  readers, a phrase such as "3 new" the link's description), the current item marked (`aria-current="page"`);
+  the workgroups are left out there. The content column (notices, banners, the sub-navigation of a category and the
+  screen) stands next to the rail. From `lg` the same column is a 240 px full-height white sidebar with a 64 px brand
+  row, 20 px icons with their labels, the top level and then the active org's workgroups; the content column has its
+  own exactly 64 px white header with the discovered header items right-aligned and its bottom border directly below
+  the action bar. Notices never sit in that bar: they take a full-width row below it, across the shell below `md` and
+  across the content column from `md`. Below `sm`, every header action stays reachable
   as a 44 px icon control; its full accessible name remains, while textual labels are hidden to keep the bar bounded.
 - Touch targets ≥ 44 × 44 px; no hover-only functions; composer stays above the on-screen keyboard
   (`visualViewport`).
@@ -2948,13 +3057,15 @@ look of the client on a hub with the feature off.
 - **What keeps its own look** takes no part in the theme: the public landing page (§2.4a, `.landing-page`), the page
   "Claude Code" of a task with its text protocol (KONZEPT E-43; `.claude-protocol` and the page's `theme-base`). These
   parts – and whatever names the class `theme-base` – carry the light set themselves, so every class inside them
-  draws what it drew on the base, in both themes. While one of these two pages is shown, no look is applied to the
-  document at all: the root carries no `data-theme`, so the canvas behind the page, the scheme of the root's scroll
-  bar and the browser's `theme-color` (`#ffffff`) are those of before the theme, whatever the person chose and
-  whatever the device asks for – the landing page is drawn pixel for pixel the same for a light and a dark device.
-  The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a first load, on a
-  navigation inside the app to and from the page, and when the task page changes between its tab "Claude Code" and
-  its other tabs, which take part in the theme.
+  draws what it drew on the base, in both themes. While the landing page, or the page "Claude Code" in full screen, is
+  shown, no look is applied to the document at all: the root carries no `data-theme`, so the canvas behind the page,
+  the scheme of the root's scroll bar and the browser's `theme-color` (`#ffffff`) are those of before the theme,
+  whatever the person chose and whatever the device asks for – the landing page is drawn pixel for pixel the same for a
+  light and a dark device. The page says so itself (it renders `OwnLook` of `ui/theme/ownLook.tsx`), so this holds on a
+  first load, on a navigation inside the app to and from the page, and when the task page changes between its tab
+  "Claude Code" and its other tabs, which take part in the theme. Since 2026-12-12 (pull request #1014) the page
+  "Claude Code" stands in the app's frame by default (§5.2a): the frame keeps the person's theme and only the page with
+  its protocol is dark (`theme-base`); it renders `OwnLook` only while it is in full screen.
 - **The choice** is a setting of the person at the hub (`settings.theme` of `GET /v1/me`, `PUT /v1/me/settings`,
   03-api.md §4.1): `system` – "Like the device", the value of a person who chose nothing –, `light` or `dark`. The
   section "Appearance" of `/settings/preferences` shows the hub's stored value as a group of three buttons and saves
@@ -3080,9 +3191,37 @@ the protocols (`04-crypto.md` §1) are unchanged.
 
 ### 12.5 Connectivity
 
-Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Offline** (`navigator.onLine`
-false). Writes are not queued offline: send buttons show "Offline" and retries re-use the same IDs (idempotent,
-`03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+Banner states: **Live**, **Reconnecting… (n s)** (SSE backoff 1 s → 30 s with jitter), **Too many open windows or
+devices – the live connection waits for a free place (n s left)** (the hub refused the stream request itself with
+`429 rate_limited`: the client waits its `Retry-After`, 15 s when missing or invalid, at most 300 s, and connects
+again by itself; a `429` of a pull, the session key's request limit, is an ordinary "Reconnecting" that waits its
+`Retry-After`, else the backoff), **Offline** (`navigator.onLine` false). Writes are not queued offline: send buttons show "Offline" and retries re-use
+the same IDs (idempotent, `03-api.md` §1). After reconnect the client pulls all cursors before showing "Live".
+
+One live stream per browser profile (`core/net/shared.ts`): the tabs of a browser profile share one `GET /v1/stream`
+per user and query (the query without `cursors`: org, watched browsers with their bandwidth, monitoring). The leader
+is the tab that holds the query's Web Lock (`navigator.locks`); it reads the stream and relays every frame and
+heartbeat over a BroadcastChannel of the same name. The other tabs wait in the lock's queue and read the relayed
+frames. Like a stream of the hub, a relayed stream begins with `hello`: a tab that joins reads no frame before its
+`hello` (frames relayed meanwhile are pulled or reloaded on it; heartbeats and the leader's wait reach it), and gets
+a replay of the leader's newest `hello`: its heads raised by every `event` frame relayed
+since, its `hub_time` moved forward by the time since the leader got it (the joining tab's hub clock offset is the
+leader's). In every tab, a `hello` head below a cursor moves the cursor back only when the hub's own head, read with
+a pull from that cursor, is below it too (a restored hub): a relayed or replayed `hello` can be older than a cursor
+that came from a pull to the hub head (seqs never sent as frames, frames dropped before a `resync`, or another tab's
+pull - the tabs of a profile share the stored cursors). Every tab keeps its own cursors, repairs its own gaps and
+loads its own data from the hub; only frames travel between tabs. The leader's state reaches every tab (a wait to
+reconnect with its time and its kind: a refused stream request, or any other failure), so all tabs show the same
+banner. A channel that stops for good (an expired or revoked session key, a forbidden or unknown org) gives the
+stream up instead of passing its error on: a leader releases the lock, a follower leaves its queue, and the next tab
+streams with its own session key - tabs can hold different keys - and meets its own refusal and renewal prompt if its
+key is no better. When the leader's channel stops (sign-out, org switch, another query), its page unloads, crashes or
+is frozen, the lock goes to the next tab, which reconnects at once as the leader, also when it was waiting to reconnect; only the
+wait after a refused stream request is kept, so the new leader asks the hub again when its `Retry-After` is over, and
+it passes that wait on: every tab, also one that joins meanwhile, shows "Too many open windows or devices" with the
+remaining time and connects when it is over. A frozen tab asks
+for no lock and opens no stream until it resumes. A tab that switches the org stops its stream before it opens the
+next one. Without Web Locks or BroadcastChannel each tab opens its own stream.
 
 ### 12.6 Error pages
 

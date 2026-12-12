@@ -49,6 +49,7 @@ from agent_guest.driver import ClaudeCodeDriver
 from agent_guest.sandbox import unit
 from agent_guest.state import StateError
 from tests.platform import threadcheck
+from tests.platform.guest import cryptolib
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux.conftest import LAUNCHER, SANDBOX_DIR, TEST_ROOT, Guest, ldd_paths
@@ -192,6 +193,7 @@ def make_rig(tmp_path: Path, guest: Guest) -> Iterator[Callable[[str, tuple[str,
                 "AGENT_GUEST_BUILD_FILE": str(tmp_path / "missing-build.json"),
                 "AGENT_GUEST_CLAUDE_INSTALL_FILE": str(tmp_path / "missing-install.json"),
                 "AGENT_GUEST_CONTRACTS": str(REPO / "contracts"),
+                "AGENT_GUEST_CRYPTO_LIB": cryptolib.library(tmp_path / "crypto"),
                 # the rig's tests wait for changes made without Write/Edit: the shortest reconciliation interval
                 "AGENT_GUEST_RECONCILE_SECONDS": "5",
             }
@@ -241,7 +243,7 @@ def make_rig(tmp_path: Path, guest: Guest) -> Iterator[Callable[[str, tuple[str,
 
 def create(rig: Rig, session_id: str, **changes: Any) -> None:
     reply = rig.client.request("POST", "/v1/sessions", request(session_id=session_id, **changes))
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
 
 
 def stop(rig: Rig, session_id: str) -> None:

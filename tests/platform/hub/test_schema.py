@@ -153,6 +153,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # migration 20261210092700_device_load: the copy of the device's newest load measurement (ADR-819 section 3)
         ("load_score", SI),
         ("load_measured_at", TS),
+        # migration 20261212091414_device_retirement: a platform operator retired the device for good (ADR-1006)
+        ("retired_at", TS),
+        ("retired_by", U),
+        ("retire_reason", T),
     ],
     # the append-only history of the load measurements (migration 20261210092700_device_load, 02-data-model.md
     # section 2.8)
@@ -759,6 +763,29 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     # production logs (ADR-775, migration 0106_production_logs): the released workgroups and the record of every query
     # the hub ran for a session (the LogQL text and metadata, never a log line)
     "logs_release": [("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_by", U), ("set_at", TS)],
+    # the laptop bridge (ADR-904 stage S4a, migration 20261212012623_host_bridge): the owner's switch and last poll,
+    # the releases to workgroups and one row per attempt of a host operation (its sealed answer, never content)
+    "host_bridge": [("user_id", U), ("agent_id", U), ("enabled", BOOL), ("switched_at", TS), ("seen_at", TS)],
+    "host_release": [("user_id", U), ("wg_id", U), ("org_id", U), ("enabled", BOOL), ("set_at", TS)],
+    "host_request": [
+        ("operation_id", U),
+        ("attempt", INT),
+        ("type", T),
+        ("org_id", U),
+        ("wg_id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("owner_id", U),
+        ("agent_id", U),
+        ("state", T),
+        ("outcome", T),
+        ("sealed", J),
+        ("created_at", TS),
+        ("take_by", TS),
+        ("taken_at", TS),
+        ("finished_at", TS),
+    ],
     # auto-merge (ADR-695 section 10, migration 20261211124936_auto_merge): the workgroup switch with its merge
     # account, the setting of a pull-request link and the hub's decision state
     "auto_merge_release": [
@@ -789,6 +816,7 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("attempt", U),
         ("refusals", INT),
         ("updated_at", TS),
+        ("restarted", BOOL),  # 20261212055535_auto_merge_restarted
     ],
     "log_query": [
         ("operation_id", U),
@@ -861,6 +889,98 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("reason", T),
         ("driver_state", J),
         ("settings_sealed", J),
+    ],
+    # the working mode monitor (ADR-940, migration 20261211141501_monitor): plaintext figures, digests and the sealed
+    # check versions and run results the hub never opens
+    "monitor": [
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("state", T),
+        ("reason", T),
+        ("interval_s", INT),
+        ("wakes_per_hour", INT),
+        ("daily_cost_cap_micro_usd", BI),
+        ("check_version", INT),
+        ("last_started_at", TS),
+        ("last_ok_at", TS),
+        ("last_reported_at", TS),
+        ("last_hit_at", TS),
+        ("last_error_code", T),
+        ("paused_by", U),
+        ("cap_since", TS),
+        ("cost_day", "date"),
+        ("cost_base_micro_usd", BI),
+        ("state_at", TS),
+        ("created_at", TS),
+        ("updated_at", TS),
+    ],
+    "monitor_check": [
+        ("task_id", U),
+        ("version", INT),
+        ("sealed", B),
+        ("sha256", T),
+        ("size", INT),
+        ("set_by_session", U),
+        ("set_at", TS),
+    ],
+    "monitor_run": [
+        ("id", U),
+        ("task_id", U),
+        ("session_id", U),
+        ("device_id", U),
+        ("check_version", INT),
+        ("state", T),
+        ("error_code", T),
+        ("timeout_s", INT),
+        ("ordered_at", TS),
+        ("started_at", TS),
+        ("ended_at", TS),
+        ("reported_at", TS),
+        ("operations", INT),
+        ("hits", INT),
+        ("woke", BOOL),
+        ("result_sealed", B),
+        ("state_sealed", B),
+    ],
+    "monitor_hit": [
+        ("id", U),
+        ("task_id", U),
+        ("digest", T),
+        ("fingerprint", T),
+        ("severity", T),
+        ("state", T),
+        ("opened_run", U),
+        ("changed_run", U),
+        ("cleared_run", U),
+        ("opened_at", TS),
+        ("changed_at", TS),
+        ("cleared_at", TS),
+        ("acked", BOOL),
+        ("muted_until", TS),
+        ("told_at", TS),
+        ("told_wake", U),
+    ],
+    "monitor_wake": [
+        ("id", U),
+        ("task_id", U),
+        ("run_id", U),
+        ("kind", T),
+        ("new_hits", INT),
+        ("changed_hits", INT),
+        ("cleared_hits", INT),
+        ("ordered_at", TS),
+        ("delivered_at", TS),
+        ("delivered_by", U),
+        ("cancelled_at", TS),
+    ],
+    "monitor_tell": [
+        ("wake_id", U),
+        ("hit_id", U),
+        ("task_id", U),
+        ("before_at", TS),
+        ("before_wake", U),
+        ("told_at", TS),
     ],
     "device_request": [
         ("id", U),
@@ -1020,6 +1140,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
     ],
     # the release of a mailbox as its owner's client tells it (KOR-74, migration 0040, ADR-099 section 3)
     "mailbox_use": [("credential_id", U), ("owner_id", U), ("wgs", J), ("set_at", TS)],
+    # the owner's settings of the writing mail operations (migration 20261211171931_mailbox_write, ADR-904 stage S2a;
+    # a held mail.send is in the one hold, vault_send)
+    "mailbox_write": [("credential_id", U), ("owner_id", U), ("business", BOOL), ("confirm", BOOL), ("set_at", TS)],
     # the workgroup of a personal rules record as its owner's client tells it (migration
     # 0075_personal_rules_per_workgroup, ADR-478 section 3)
     "personal_rules_use": [("credential_id", U), ("owner_id", U), ("wg_id", U), ("set_at", TS)],
@@ -1075,7 +1198,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         # 20261211193612_vault_telegram)
         ("send_confirm_by", U),
     ],
-    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration)
+    # the telegram.send operations the hub was asked about, held or not (ADR-904 stage S2b, same migration), and the
+    # mail.send operations held for a mailbox's owner (stage S2a): the one hold, keyed by operation and subject
+    # (migration 20261212090949_hold_subjects)
     "vault_send": [
         ("operation_id", U),
         ("item_id", U),
@@ -1088,6 +1213,9 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("until", TS),
         ("allow", BOOL),
         ("decided_at", TS),
+        ("subject", T),
+        ("mailbox_id", U),
+        ("subject_id", U),
     ],
     # the hub's push key and the browsers with push notifications (migration 0067, ADR-456)
     "push_key": [("id", SI), ("private_key", B), ("public_key", B), ("created_at", TS)],
@@ -1467,11 +1595,17 @@ APPEND_ONLY = (
     "credit_entry",
     "charge",
     "device_load",  # the load measurements of the devices (ADR-819 section 3, E-66): one row per heartbeat, kept
+    # every version of a monitor's sealed check and every telling of a hit by a wake (ADR-940, migration
+    # 20261211141501_monitor)
+    "monitor_check",
+    "monitor_tell",
 )
 
 PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "identity_bundle": ("user_id", "slot"),
-    "vault_send": ("operation_id", "item_id"),  # ADR-904 stage S2b, migration 20261211193612_vault_telegram
+    # a held send per operation and subject (vault item or mailbox): each subject's user confirms an own hold (ADR-904
+    # stages S2b and S2a, migration 20261212090949_hold_subjects)
+    "vault_send": ("operation_id", "subject_id"),
     "hosted_orchestrator": ("user_id",),
     "hosted_orchestrator_task": ("task_id",),
     "request_nonce": ("key_id", "nonce"),
@@ -1495,9 +1629,13 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "github_default": ("scope", "scope_id"),
     "github_enablement": ("identity_id", "wg_id"),
     "log_query": ("operation_id", "attempt"),  # ADR-775
+    "host_release": ("user_id", "wg_id"),  # ADR-904 stage S4a
+    "host_request": ("operation_id", "attempt"),  # ADR-904 stage S4a
     "github_delivery_count": ("day", "outcome", "reason"),  # ADR-798 addendum 1
     "agent_profile": ("scope", "scope_id", "name"),
     "task_mode": ("task_id", "mode"),
+    "monitor_check": ("task_id", "version"),  # ADR-940, migration 20261211141501_monitor
+    "monitor_tell": ("wake_id", "hit_id"),  # ADR-940, migration 20261211141501_monitor
     "device_load": ("device_id", "measured_at"),  # ADR-819, migration 20261210092700_device_load
     "metric_sample": ("entity_kind", "entity_id", "ts"),
     "metric_rollup": ("entity_kind", "entity_id", "ts"),
@@ -1545,6 +1683,11 @@ PLAINTEXT_ALLOWED = {
     ("operation", "result_event_id"),
     ("operation", "error_code"),
     ("operation_transition", "error_code"),
+    # the error code of a monitor's run, a code of the contract, never the check's output (ADR-940, migration
+    # 20261211141501_monitor)
+    ("monitor", "last_error_code"),
+    ("monitor_run", "error_code"),
+    ("monitor_run", "result_sealed"),  # the run's result sealed under the workgroup key; the hub never opens it
     ("audit", "result"),  # closed list ok/denied/rejected/duplicate/failed
     ("session", "agent_path"),  # ordinals joined by dots, a subagent's place below its main agent (ADR-095)
     # the hub's own HMAC secret of a GitHub webhook, which the hub makes and must hold to verify GitHub's signature
@@ -1607,10 +1750,14 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
     # migration 0051), prepared the same for the browser's pictures (HOT-37, migration 0051), and the guard of the kept
     # presence rows, also against the previous hub code (migration 0095_device_presence_kept), the guard of a
     # session's model binding (ADR-791, migration 0101_session_model_binding), and what keeps the rows the hub deletes
-    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives)
+    # or overwrites (rule E-66, migrations 20261210092540_row_history and 20261210092541_removed_archives), the
+    # subject of the one hold of a send, also for an insert of the previous hub code (ADR-904 stages S2a and S2b,
+    # migration 20261212090949_hold_subjects), and the guard that keeps a retired device retired (ADR-1006, migration
+    # 20261212091414_device_retirement)
     assert functions == sorted(
         [
             ("device_presence_kept",),
+            ("device_retired_final",),
             ("keep_in_place",),
             ("keep_row",),
             ("nonce_owner",),
@@ -1622,6 +1769,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_binding_fixed",),
             ("task_number",),
             ("task_status",),
+            ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
     )
@@ -1683,6 +1831,8 @@ def test_every_other_table_has_a_single_column_primary_key(owner: psycopg.Connec
         ("session", "moved_from) WHERE (moved_from IS NOT NULL"),  # 0103_task_move_marks: one next session (ADR-631)
         ("hosted_orchestrator_task", "user_id"),  # ADR-763, migration 0097_hosted_orchestrator_one_per_user
         ("access_decision", "session_id, seq"),  # one decision per order, ADR-818, 20261210100509_access_decisions
+        # one open hit per digest of a monitor (ADR-940, migration 20261211141501_monitor)
+        ("monitor_hit", "task_id, digest) WHERE (state = 'open'::text"),
     ],
 )
 def test_unique_constraints(owner: psycopg.Connection[Any], table: str, columns: str) -> None:
@@ -1735,9 +1885,16 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("operator_sample", "(bucket)"),
         ("credential", "(owner_id, updated_at DESC, id DESC) WHERE (kind = 'mailbox'::text)"),  # KOR-74, migration 0040
         ("mailbox_use", "USING gin (wgs)"),
+        # the held sends of a user, both subjects (ADR-904 decision 8, migration 20261212090949_hold_subjects)
+        (
+            "vault_send",
+            "(confirm_by, asked_at DESC, operation_id DESC, subject_id DESC) WHERE (confirm_by IS NOT NULL)",
+        ),
         ("push_subscription", "(user_id, created_at)"),  # migration 0067 (ADR-456)
         ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC)'),
         ("pr_link", "(session_id)"),  # spec 16 section 18.6, migration 0079_pr_link_session
+        # the open list of a workgroup (`state=open`), migration 20261212090638_pr_link_open
+        ("pr_link", '(wg_id, created_at DESC, epoch DESC, tag COLLATE "C" DESC) WHERE (outcome IS NULL)'),
         ("pr_link_notice", "(task_id)"),  # ADR-608, migration 0093_pr_watch
         ("pr_involvement", "(wg_id, epoch, tag, at, id)"),  # ADR-650, migration 0081_pr_involvement
         ("pr_involvement", "(task_id)"),
@@ -1809,8 +1966,21 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("log_query", "(owner_id, started_at DESC)"),
         ("log_query", "(task_id, started_at DESC)"),
         ("log_query", "(started_at) WHERE (finished_at IS NULL)"),
+        # the laptop bridge, migration 20261212012623_host_bridge (ADR-904 stage S4a)
+        ("host_release", "(wg_id)"),
+        ("host_request", "(owner_id, created_at) WHERE (finished_at IS NULL)"),
+        ("host_request", "(task_id, created_at DESC)"),
         # 0103_task_move_marks (ADR-631): the open release marks per target, read for the bookings
         ("session", "(release_target) WHERE ((release_requested_at IS NOT NULL) AND (release_closed_at IS NULL))"),
+        # the working mode monitor (ADR-940, migration 20261211141501_monitor): the list of a workgroup, the runs of a
+        # task and of a device, the hits of a task and the wakes of a task and those still to deliver
+        ("monitor", "(wg_id, updated_at DESC, task_id DESC)"),
+        ("monitor_run", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_run", "(device_id, ordered_at) WHERE (state = 'ordered'::text)"),
+        ("monitor_run", "(task_id, ended_at DESC) WHERE (state = 'ok'::text)"),
+        ("monitor_hit", "(task_id, opened_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at DESC, id DESC)"),
+        ("monitor_wake", "(task_id, ordered_at) WHERE ((delivered_at IS NULL) AND (cancelled_at IS NULL))"),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:
@@ -1890,6 +2060,11 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
         ("task_mode", "state", ["on", "off"]),
         ("task_mode", "way", ["web", "tool", "sentence", "inherited"]),
         ("task_mode", "reason", ["person", "session", "chooser_left"]),
+        # the working mode monitor (ADR-940, migration 20261211141501_monitor)
+        ("monitor_run", "state", ["ordered", "ok", "error", "timeout"]),
+        ("monitor_hit", "severity", ["info", "warn", "critical"]),
+        ("monitor_hit", "state", ["open", "cleared"]),
+        ("monitor_wake", "kind", ["hits", "degraded"]),
         ("session_ping", "kind", ["whiteboard.entry", "subagent.finished", "operation.finished"]),
         (
             "notification",
@@ -1913,6 +2088,7 @@ def _check_values(connection: psycopg.Connection[Any], table: str, column: str) 
                 "subscription.attention",
                 "task.reply",  # ADR-351
                 "skills.failed",  # ADR-433, migration 0098_skill_sets
+                "monitor.alert",  # ADR-940, migration 20261211141501_monitor
             ],
         ),
         (
@@ -2053,13 +2229,17 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "host_bridge",
+            "host_release",
+            "host_request",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link): never removed
+            # change (ADR-695; a link's rows go with the link), and the laptop bridge's switch, releases and requests
+            # (ADR-904 stage S4a): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
@@ -2076,11 +2256,26 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
         elif table in ("github_hook", "github_delivery_count"):
             # a hook is retired, never deleted; the daily counters only grow (E-66, ADR-798 A1.2)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
-        elif table in ("task_pin", "session_access", "access_limit", "vault_item", "vault_send"):
+        elif table in (
+            "task_pin",
+            "session_access",
+            "access_limit",
+            "vault_item",
+            "vault_send",
+            "mailbox_write",
+            "monitor",
+            "monitor_run",
+            "monitor_hit",
+            "monitor_wake",
+        ):
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
-            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram)
+            # held telegram.send is decided once, never deleted (ADR-904 S2b, migration 20261211193612_vault_telegram);
+            # a mailbox's writing settings are replaced, never deleted (ADR-904 S2a, migration
+            # 20261211171931_mailbox_write); a held mail.send is a row of vault_send (migration
+            # 20261212090949_hold_subjects); a monitor, its runs, hits and wakes are kept when the mode goes off, its
+            # check versions and tellings are append-only (E-66; ADR-940, migration 20261211141501_monitor)
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table == "central_certificate":
             # every certificate is kept, a newer one is a new row: none is changed or deleted (E-66; ADR-538,
@@ -2144,6 +2339,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "request_nonce_owner",
         *(f"{table}_removed" for table in ARCHIVED),
         "session_binding_fixed",
+        "device_retired_final",
     )
     for function in functions:
         function_acl = owner.execute("SELECT proacl::text FROM pg_proc WHERE proname = %s", (function,)).fetchone()

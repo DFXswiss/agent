@@ -16,7 +16,8 @@ with nothing.
   - The first measurement after the runner starts has no previous reading and gives no CPU figure; so does one whose
     counters cannot be read, went backwards or did not move.
 - **RAM use**: `100 x (total - available) / total` of the host.
-  - macOS: used is active + wired + occupied by the compressor of `vm_stat` - the reading the admission already takes
+  - macOS: used is anonymous less purgeable + wired + occupied by the compressor of `vm_stat` (what macOS counts as
+    used, the file cache not: ADR-953, `metrics.parsers.parse_vm_stat`) - the reading the admission already takes
     for the capacity (`vm.capacity.measured_used_mib`), handed in by the caller only when the newest probe succeeded
     (`vm.capacity.fresh_used_mib`: the stand-in of `VM_STAT_HOLD_S` for a failed probe is no measurement) - over the
     installed RAM. A reading that cannot be true (`vm.capacity.plausible_used_mib`) gives no RAM figure.

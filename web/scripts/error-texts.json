@@ -527,6 +527,18 @@
       "action": "Starte den Task noch einmal."
     }
   },
+  "host_offline": {
+    "en": {
+      "title": "Laptop bridge not connected",
+      "body": "The owner's laptop bridge is switched off or has not reached the platform recently, so the command or file operation did not run.",
+      "action": "Run agent-platform host on on the laptop, then try again."
+    },
+    "de": {
+      "title": "Laptop-Brücke nicht verbunden",
+      "body": "Die Laptop-Brücke der Besitzerin oder des Besitzers ist ausgeschaltet oder hat die Plattform länger nicht erreicht; der Befehl oder die Dateioperation lief nicht.",
+      "action": "Starte auf dem Laptop agent-platform host on und versuche es noch einmal."
+    }
+  },
   "hpke_short": {
     "en": {
       "title": "Damaged data",
@@ -1286,13 +1298,13 @@
   "placement_forbidden": {
     "en": {
       "title": "Device not available",
-      "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
-      "action": "Choose another device or “Automatic”."
+      "body": "Only a platform operator chooses a device for a task, a workgroup has no default device, and only a device assigned to the workgroup that runs tasks (no central executor of the platform) can be chosen.",
+      "action": "Let the platform choose (“Automatic”)."
     },
     "de": {
       "title": "Gerät nicht verfügbar",
-      "body": "Dieses Gerät ist der Workgroup nicht zugewiesen oder führt keine Aufgaben aus (ein zentraler Ausführungsdienst der Plattform), deshalb können Aufgaben der Workgroup nicht darauf laufen.",
-      "action": "Wähle ein anderes Gerät oder „Automatisch“."
+      "body": "Nur ein Betreiber der Plattform wählt ein Gerät für eine Aufgabe, eine Workgroup hat kein Standardgerät, und wählbar ist nur ein Gerät, das der Workgroup zugewiesen ist und Aufgaben ausführt (kein zentraler Ausführungsdienst der Plattform).",
+      "action": "Lass die Plattform wählen („Automatisch“)."
     }
   },
   "placement_full": {
@@ -1863,12 +1875,12 @@
     "en": {
       "title": "Cancelled because the device failed",
       "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
-      "action": "Nothing to do – the task continues by itself. If it is tied to that device, let the platform choose one automatically."
+      "action": "Nothing to do – the task continues by itself."
     },
     "de": {
       "title": "Wegen Geräteausfall abgebrochen",
       "body": "Das Gerät, auf dem dies lief, ist ausgefallen. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter, sobald das Gerät zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
-      "action": "Nichts zu tun – die Aufgabe geht von selbst weiter. Ist sie an dieses Gerät gebunden, lass die Plattform automatisch eines wählen."
+      "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
     }
   },
   "device_short": {
@@ -1881,6 +1893,18 @@
       "title": "Für einen Umzug auf ein Gerät mit Platz beendet",
       "body": "Diese Session wurde beendet, weil ihr Gerät keinen Platz hatte und die Aufgabe auf ein Gerät mit Platz umziehen soll. Die Aufgabe läuft vom letzten gesicherten Stand aus weiter.",
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
+    }
+  },
+  "label_forbidden": {
+    "en": {
+      "title": "The label ci is set only after Review 1",
+      "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+      "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
+    },
+    "de": {
+      "title": "Das Label ci erst nach Review 1",
+      "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+      "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
     }
   },
   "mode_needs": {

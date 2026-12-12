@@ -16,9 +16,10 @@ import httpx
 import pytest
 
 from agent_runner.guestlink.errors import GuestRefused, GuestUnreachable
-from agent_runner.telegram import bridge, client, inbound, media, receipts, store, texts
+from agent_runner.telegram import bot, bridge, client, inbound, media, receipts, store, texts
 from agent_runner.telegram.bot import Account, Bot
 
+from ..credentials.kit import ALICE
 from .support import CHAT, EVENT, MAIN, USER, Rig, guest, message, ok, refusal, run
 from .test_inbound import poll, ready, row, updates
 
@@ -154,7 +155,14 @@ def test_an_album_reaches_the_orchestrator_as_one_prompt_per_file_that_names_it(
     ids=["named_size", "photo_sizes", "get_file_size", "download_length", "too_big", "not_found", "no_path"],
 )
 def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_over(
-    store_dsn: str, monkeypatch: pytest.MonkeyPatch, update: Any, scripted: dict[str, Any], *, text: str, downloads: int
+    store_dsn: str,
+    monkeypatch: pytest.MonkeyPatch,
+    request: pytest.FixtureRequest,
+    update: Any,
+    scripted: dict[str, Any],
+    *,
+    text: str,
+    downloads: int,
 ) -> None:
     """A file over Telegram's download bound (20 MB) - by the size the message names (before anything is downloaded),
     by `getFile`'s size, by the download's length or by Telegram's own refusal - gets the "too large" text of a file;
@@ -174,8 +182,24 @@ def test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_ove
         assert "voice_download_failed" not in rig.env.log()  # a file's failed download is named as one
         if text == texts.ATTACHMENT_NOT_FETCHED:
             assert "file_download_failed owner=" in rig.env.log()
+        # the settle is logged with its reason: by what the message names, else the download's
+        word = "answered" if text == texts.ATTACHMENT_TOO_LARGE else "not_fetched"
+        reason = FILE_REASONS[request.node.callspec.id]
+        assert f"{word} owner={ALICE} update_id=1 session_id={MAIN} attempts=1 reason={reason}\n" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
+
+
+FILE_REASONS = {
+    "named_size": "too_long_or_large",
+    "photo_sizes": "too_long_or_large",
+    "get_file_size": "download_too_large",
+    "download_length": "download_too_large",
+    "too_big": "download_too_large",
+    "not_found": "download_invalid",
+    "no_path": "download_file_unavailable",
+}
+"""The reason of each settle of `test_an_oversize_or_unfetchable_file_gets_its_text_and_nothing_is_handed_over`."""
 
 
 def test_a_file_of_an_account_that_is_not_linked_is_refused_without_a_download(
@@ -269,6 +293,9 @@ def test_an_older_golden_gets_not_yet_and_one_that_may_have_it_may_not_have_arri
         assert await poll(rig) == 0.0
         assert rig.bot.sent[1:] == [(CHAT, texts.FILES_NOT_YET)]
         assert rig.bot.calls.count("download") == 1
+        log = rig.env.log()
+        assert f"uncertain owner={ALICE} update_id=1 session_id={MAIN} attempts=2 reason=older_guest" in log
+        assert f"answered owner={ALICE} update_id=2 session_id={MAIN} attempts=1 reason=older_guest" in log
 
     run(store_dsn, monkeypatch, body)
 
@@ -291,6 +318,22 @@ def test_a_file_of_a_form_telegram_does_not_send_gets_not_fetched(
         assert rig.bot.sent == [(CHAT, texts.ATTACHMENT_NOT_FETCHED)] * 2
         assert delivery.env.files == []
         assert "getFile" not in rig.bot.calls
+        # each settle is logged (the second file of the album without a text of its own), each a reply to its file
+        for update_id in (1, 2, 3):
+            line = f"not_fetched owner={ALICE} update_id={update_id} session_id={MAIN} attempts=1 reason=no_file\n"
+            assert line in rig.env.log()
+        assert [reply["message_id"] for reply in rig.bot.replies if reply] == [1, 3]
+        # in the bot's pause: kept, its hold logged, no settle line until the text went
+        current = await row(rig)
+        nothing = message(4, None, extra={"document": {"file_unique_id": "no-id"}})
+        async with bot.opened(rig.context, ALICE) as (found, telegram):
+            bot.pause_of(rig.context, ALICE, found.bot_id).hold(5)
+            assert await inbound.handle(rig.context, current, found, telegram, nothing) == inbound.WAIT
+            assert f"held owner={ALICE} update_id=4 session_id={MAIN} attempt=1 reason=bot_paused" in rig.env.log()
+            assert "update_id=4 session_id=" + MAIN + " attempts=1 reason=no_file" not in rig.env.log()
+            rig.env.clock.now += 5
+            assert await inbound.handle(rig.context, current, found, telegram, nothing) == inbound.SETTLED
+        assert f"not_fetched owner={ALICE} update_id=4 session_id={MAIN} attempts=2 reason=no_file" in rig.env.log()
 
     run(store_dsn, monkeypatch, body)
 
@@ -347,3 +390,30 @@ def test_classify_names_the_file_and_its_caption() -> None:
     assert found.download == found.file
     assert "mach dafür" not in repr(found)
     assert inbound.classify(message(1, "a text"), LINKED).download is None
+
+
+def test_a_file_whose_download_keeps_failing_ends_not_fetched_as_a_reply_and_logged(
+    store_dsn: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A file whose download fails for now (a server error) is held, each hold logged with the download's kind; after
+    `MAX_HOLDS` passes it gets the "could not be fetched" text of a file as a reply to its message, and the settle is
+    logged `not_fetched` with that reason."""
+    monkeypatch.setattr(inbound, "MAX_HOLDS", 2)
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.bot.files["d1"] = PDF
+        rig.bot.scripted["download"] = [httpx.Response(502, content=b"bad gateway")] * 2
+        rig.bot.updates = [document(7, file_name="plan.pdf", mime_type="application/pdf")]
+        assert await poll(rig) > 0
+        assert f"held owner={ALICE} update_id=7 session_id={MAIN} attempt=1 reason=download_server" in rig.env.log()
+        rig.env.clock.now += inbound.VOICE_HOLD_S
+        assert await poll(rig) == 0.0
+        assert rig.bot.sent == [(CHAT, texts.ATTACHMENT_NOT_FETCHED)]
+        assert rig.bot.replies == [{"message_id": 7, "allow_sending_without_reply": True}]
+        assert delivery.env.files == []
+        line = f"not_fetched owner={ALICE} update_id=7 session_id={MAIN} attempts=2 reason=download_server"
+        assert line in rig.env.log()
+
+    run(store_dsn, monkeypatch, body)

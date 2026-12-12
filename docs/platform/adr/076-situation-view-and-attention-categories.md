@@ -171,8 +171,8 @@ before read with the same values and need no backfill - except a `done/idle` rec
 written before HOT-53, which `attention.recheck` re-derives once as `done/unstarted`, `none`/`todo`, as it has since
 HOT-53), the one state word of the task (`agent_state`, 06-web.md §4.0)
 with the kind of its "since" line (`since_kind`), the overview and the situation of an open task (`overview`,
-`situation`), the next step of §8 (`next_action`; "Choose automatically" only for `device_failed` of a task pinned to
-the failed device, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
+`situation`), the next step of §8 (`next_action`; changed by rule E-78 point 6, pull request #960: `device_failed`
+offers nothing, also for a task pinned to the failed device, which moves by itself, ADR-087 §3) and the person the record waits for (`waits_for`, the filter `mine`). The rows of
 `GET /v1/workgroups/{wg}/tasks` carry their record, and a waiting task's row its `waiting_action`. The web client and
 `agent-platform` show these values in their own words and compute none of them; until then the web client derived the
 state word from the record, the main session and the task row, the lists of a tile and "mine" from category and
