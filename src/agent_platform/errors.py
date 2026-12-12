@@ -179,6 +179,14 @@ NEXT: dict[str, str] = {
         "again with `agent-platform credentials set-kas --login <login>` (password on stdin); `unreachable` means "
         "the provider could not be reached: run the command again later."
     ),
+    "telegram_refused": (
+        "Telegram refused the sign-in (see `reason`), so nothing was stored. `code`: the code was wrong or ran out, "
+        "run `agent-platform vault telegram` again and enter the newest code; `password`: the two-step password was "
+        "wrong; "
+        "`phone`: Telegram knows no account of that number; `app`: check api_id and api_hash at my.telegram.org; "
+        "`flood`: Telegram asks to wait, try again later; `refused`: try again later."
+    ),
+    "telegram_unreachable": "Telegram could not be reached, so nothing was stored; run the command again later.",
     "github_app_refused": (
         "GitHub refused the App or answered in a form this tool does not read (see `reason`), so nothing was stored. "
         "`jwt_refused`: the key file is no key of this App (or `--client-id` names another App); `app_mismatch`: "

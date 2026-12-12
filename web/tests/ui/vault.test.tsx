@@ -255,6 +255,26 @@ describe('VaultSection', () => {
     expect(await screen.findByTestId('vault.reveal.failed')).toHaveAttribute('data-code', 'not_found');
   });
 
+  it('lists and revokes a Telegram account but neither adds nor changes one (only the agent tool signs in)', async () => {
+    const telegram = {
+      name: 'Telegram',
+      fields: { api_id: '123456', api_hash: '0123456789abcdef0123456789abcdef', session: `1${'A'.repeat(351)}=` },
+    };
+    const { hub } = await page({ seed: (h) => h.add(ITEM, { kind: 'telegram_account', body: telegram }) });
+    const card = await screen.findByTestId(`vault.item.${ITEM}`);
+    expect(within(card).getByTestId('vault.item.facts')).toHaveTextContent('Telegram account');
+    expect(within(card).queryByTestId('vault.item.edit')).toBeNull();
+    fireEvent.click(screen.getByTestId('vault.add'));
+    const kinds = [...screen.getByTestId('vault.form.kind').querySelectorAll('option')].map((option) => option.value);
+    expect(kinds).not.toContain('telegram_account');
+    expect(kinds).toContain('secure_note');
+    choose(ITEM, 'revoke');
+    fireEvent.click(screen.getByTestId('vault.revoke.yes'));
+    expect(await screen.findByTestId('vault.item.revoked')).toHaveTextContent('Revoked');
+    expect(hub.rows.get(ITEM)!.revokedAt).not.toBeNull();
+    noSecret();
+  });
+
   it('revokes apart and asked once, and then offers no change', async () => {
     const { hub } = await page({ seed: (h) => h.add(ITEM) });
     await screen.findByTestId(`vault.item.${ITEM}`);

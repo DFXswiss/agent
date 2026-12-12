@@ -61,6 +61,12 @@ the task's owner, while the task's workgroup still has no other writer, `vm_writ
 for a kind outside `tool_kinds`) or `confirm` (the tool `ssh` for a session the owner has not confirmed while the
 release asks for it).
 Every use is audited as `vault.use` with the tool and, for a refusal, its reason - never content.
+
+**Telegram** (ADR-904 stage S2b, `agent_hub.vault.telegram`): the tool `telegram` takes only the kind
+`telegram_account` (`kind`) and names its operation, a `telegram.find` or `telegram.send` of the session executed by the
+asking device (`404 not_found` otherwise); for a send the hub adds its rate bound (`rate`) and the owner's optional
+confirmation per message (`send_confirm_by`; `declined`, `unconfirmed`, or a hold), audited in the same `vault.use`
+row with the operation (a held send once).
 """
 
 from __future__ import annotations
@@ -89,15 +95,17 @@ from agent_hub.errors import HubError
 from agent_hub.events import paging
 from agent_hub.orgs import rights
 from agent_hub.sessions.derive import FINAL
+from agent_hub.vault import telegram
 from agent_hub.wraps.rules import cred_epoch
 
 Connection = psycopg.Connection[Any]
 SCOPES = vault_format.SCOPES
 CRED, WG, ORG = SCOPES
-TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file")
+TOOLS = ("browser", "mail", "web_request", "ssh", "totp", "test_env", "work_env", "vm_file", "telegram")
 """The tools that use an item without showing it (ADR-101 decision 2; `work_env` the amendment of ADR-904 question 3):
 `web_request` (S1b); `work_env` and `test_env` the masked environment of a work VM job and of a test run, `vm_file` the
-plain value as a file in either (S1c). Their operations ask `use` at each use."""
+plain value as a file in either (S1c); `telegram` the owner's Telegram account of `telegram.find` and `telegram.send`
+(S2b). Their operations ask `use` at each use."""
 VM_TOOLS = ("test_env", "work_env", "vm_file", "ssh")
 """The tools that put an item into a work or test VM or forward it into a work VM job (`ssh`, ADR-904 stage S1d): only
 with the owner's release for the task (`set_vm`)."""
@@ -112,6 +120,7 @@ SSH_VALID_SECONDS = 5
 ADR-904 stage S1d): the device asks again before it answers a message of an agent connection after that time, so a
 revocation, the end of the release or a switch to a confirmation takes effect within it, also on an open connection."""
 REASONS = ("revoked", "expired", "workgroup", "task", "tool", "owner", "vm", "kind", "confirm")
+"""The refusals `refusal` finds, in its order; the tool `telegram` adds those of `telegram.REASONS` for a send."""
 MAX_POLICY_WGS = 50
 MAX_POLICY_TASKS = 100
 MAX_VM_MINUTES = 480
@@ -119,10 +128,13 @@ MAX_VM_MINUTES = 480
 MAX_VM_SESSIONS = 16
 """The confirmed sessions one release keeps, the newest (an answer bound of `vault_vm_release.sessions`; ADR-904
 decision 9): an older confirmation drops out and its session asks the owner again."""
+TELEGRAM_TOOL = telegram.TOOL
+"""The tool of `telegram.find` and `telegram.send` (ADR-904 stage S2b): only for the kind `telegram.KIND` (reason
+`kind`), with the operation named (`telegram.operation`) and, for a send, the hub's own decision (`telegram.decide`)."""
 COLUMNS = (
     "id, scope, scope_id, org_id, kind, version, epoch, header_text, ct, sig, expires_at, policy_wgs, policy_tasks,"
     " policy_tools, policy_set_at, policy_set_by, created_at, created_by, updated_at, updated_by, revoked_at,"
-    " revoked_by, vm_task_id, vm_until, vm_set_by, vm_confirm, vm_sessions"
+    " revoked_by, vm_task_id, vm_until, vm_set_by, vm_confirm, vm_sessions, send_confirm_by"
 )
 
 
@@ -213,6 +225,9 @@ class Item:
     revoked_at: datetime | None
     revoked_by: UUID | None
     vm: VmRelease | None = None
+    send_confirm_by: UUID | None = None
+    """The user every `telegram.send` with the item waits for (the owner's confirmation per message, ADR-904 decision 8,
+    stage S2b; None: off)."""
 
     def meta(self) -> dict[str, Any]:
         """The `vault_item` object of the contracts: the metadata and the sealed record."""
@@ -233,8 +248,14 @@ class Item:
             "updated_by": str(self.updated_by),
             "revoked_at": _time(self.revoked_at),
             "vm": None if self.vm is None else self.vm.json(),
+            "send": send_json(self.send_confirm_by),
             "record": record_json(self.header_text, self.ct, self.sig),
         }
+
+
+def send_json(confirm_by: UUID | None) -> dict[str, Any]:
+    """The `vault_send` object of the contracts: the owner's confirmation per message (ADR-904 stage S2b)."""
+    return {"confirm": confirm_by is not None, "set_by": None if confirm_by is None else str(confirm_by)}
 
 
 def _time(moment: datetime | None) -> str | None:
@@ -262,6 +283,7 @@ def _item(row: Sequence[Any]) -> Item:
         revoked_at=row[20],
         revoked_by=row[21],
         vm=None if row[22] is None else VmRelease(row[22], row[23], row[24], bool(row[25]), tuple(row[26])),
+        send_confirm_by=row[27],
     )
 
 
@@ -489,7 +511,7 @@ def _insert(
     connection.execute(
         f"INSERT INTO hub.vault_item ({COLUMNS}) VALUES"
         " (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,"
-        " NULL, NULL, NULL, NULL, NULL, false, '{}')",
+        " NULL, NULL, NULL, NULL, NULL, false, '{}', NULL)",
         (
             item_id,
             found.scope,
@@ -743,8 +765,9 @@ def refusal(
     owner is the only member with write access now (`owner_only`, ADR-904 decision 13). A tool of `VM_TOOLS` needs the
     item's release for the task (`vm`, ADR-904 decision 3): it names the task, has not ended, was set by the task's
     owner, and the task's workgroup still has no other writer (`vm_writer`); and only for a kind of `tool_kinds`
-    (`kind`). The tool `ssh` of a release with the owner's confirmation switched on serves only a session the owner
-    confirmed (`confirm`, ADR-904 decision 9)."""
+    (`kind`); the tool `telegram` only for a `telegram_account` (`kind`, ADR-904 stage S2b). The tool `ssh` of a release
+    with the owner's confirmation switched on serves only a session the owner confirmed (`confirm`, ADR-904 decision
+    9)."""
     policy = item.policy
     checks: tuple[Callable[[], bool], ...] = (
         lambda: item.revoked_at is not None,
@@ -764,7 +787,10 @@ def refusal(
                 or not vm_writer(connection, item.collection, task.wg_id, task.owner_id)
             )
         ),
-        lambda: tool in VM_TOOLS and item.kind not in tool_kinds(tool),
+        lambda: (
+            (tool in VM_TOOLS and item.kind not in tool_kinds(tool))
+            or (tool == TELEGRAM_TOOL and item.kind != telegram.KIND)
+        ),
         lambda: tool == SSH_TOOL and item.vm is not None and not item.vm.confirmed(session_id),
     )
     return next((reason for reason, check in zip(REASONS, checks, strict=True) if check()), None)
@@ -801,6 +827,16 @@ def holds_key(connection: Connection, device: UUID, found: Collection, root_key:
     return rights.org_role(connection, found.scope_id, device) == "device"
 
 
+@dataclass(frozen=True)
+class Use:
+    """The hub's answer to one use: the item, the reason of a refusal (None: allowed) and, for the tool `telegram`,
+    the time the hub holds a `telegram.send` until (None: act now; ADR-904 stage S2b)."""
+
+    item: Item
+    reason: str | None
+    held_until: datetime | None = None
+
+
 def use(
     connection: Connection,
     item_id: UUID,
@@ -811,14 +847,48 @@ def use(
     tool: str,
     now: datetime,
     root_key: bytes,
-) -> tuple[Item, str | None]:
-    """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring)."""
+    operation_id: str | None = None,
+) -> Use:
+    """The item for one use and the reason of a refusal (None: allowed), audited as `vault.use` (module docstring).
+    The tool `telegram` names its operation (`request_invalid` without one; `telegram.operation`) and a send gets the
+    hub's own decision on top (`telegram.decide`): a held send is audited once, when the hub starts to hold it."""
     task = session(connection, view, device, session_id, root_key)
+    op = None
+    if tool == TELEGRAM_TOOL:
+        if operation_id is None:
+            raise HubError("request_invalid", detail={"pointers": ["/operation_id"]})
+        op = telegram.operation(connection, device, session_id, operation_id)
     item = load(connection, item_id)
     if item is None or not holds_key(connection, device, item.collection, root_key):
         raise HubError("not_found")
     reason = refusal(connection, item, task, tool, now, session_id=UUID(session_id))
-    detail = {"tool": tool} if reason is None else {"tool": tool, "reason": reason}
+    held, new = None, True
+    detail: dict[str, Any] = {"tool": tool}
+    if op is not None:
+        detail["operation_id"] = str(op.id)
+        if reason is None:
+            reason, held, new = telegram.decide(connection, item.id, item.send_confirm_by, op, now)
+        if held is not None:
+            detail["held"] = True
+    if reason is not None:
+        detail["reason"] = reason
+    if new:
+        ok = reason is None
+        _audit_use(connection, item, task, device=device, session_id=session_id, now=now, detail=detail, ok=ok)
+    return Use(item, reason, held)
+
+
+def _audit_use(
+    connection: Connection,
+    item: Item,
+    task: Task,
+    *,
+    device: UUID,
+    session_id: str,
+    now: datetime,
+    detail: dict[str, Any],
+    ok: bool,
+) -> None:
     _audit(
         connection,
         "vault.use",
@@ -827,11 +897,10 @@ def use(
         item=item.id,
         found=item.collection,
         detail=detail,
-        result="ok" if reason is None else "denied",
+        result="ok" if ok else "denied",
         org_id=task.org_id,
         wg_id=task.wg_id,
         task_id=task.id,
         session_id=UUID(session_id),
         device_id=device,
     )
-    return item, reason
