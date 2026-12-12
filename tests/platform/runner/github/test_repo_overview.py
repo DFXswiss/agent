@@ -547,6 +547,18 @@ def test_a_large_repository_is_reported_in_parts(world: World, monkeypatch: pyte
     assert all("snapshot" not in body for body in bodies[1:])
 
 
+def test_the_ended_pull_requests_are_read_in_the_hubs_order_each_once(world: World) -> None:
+    """The pull requests the hub holds open but GitHub no longer lists are read in the order the hub sent them, each
+    once: the device puts no order of its own on them."""
+    world.github.pulls = {9: node(9, state="MERGED"), 8: node(8, state="CLOSED")}
+    world.hub.answers[("GET", overview.TARGET)]["entries"] = [
+        entry_item(open=[open_item(9), open_item(1), open_item(8), open_item(9)])
+    ]
+    run(overview.round_once(world.context, b"s", 100.0))
+    (asked,) = [variables for name, variables in world.github.asked if name == "RepoPulls"]
+    assert {key: value for key, value in asked.items() if key[0] == "n" and key[1:].isdigit()} == {"n0": 9, "n1": 8}
+
+
 def test_a_full_read_takes_every_page_github_lists(world: World) -> None:
     """A repository with more open pull requests than 20 pages of 100 (the former cut of the reader): every page is
     read and every pull request reported, none left out silently."""

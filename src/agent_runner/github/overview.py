@@ -537,11 +537,11 @@ async def _opened_keys(context: Any, storage_key: bytes, entry: Entry) -> dict[i
     return found
 
 
-async def held_open(context: Any, storage_key: bytes, entry: Entry) -> set[int]:
-    """The numbers of the pull requests the hub holds open for the entry (their bodies opened with their epoch's
-    key)."""
+async def held_open(context: Any, storage_key: bytes, entry: Entry) -> list[int]:
+    """The numbers of the pull requests the hub holds open for the entry (their bodies opened with their epoch's key),
+    in the hub's order, each once - the device puts no order of its own on them."""
     keys = await _opened_keys(context, storage_key, entry)
-    numbers: set[int] = set()
+    numbers: list[int] = []
     for item in entry.open:
         found = keys.get(item.get("epoch"))  # type: ignore[arg-type]
         if found is None:
@@ -556,8 +556,8 @@ async def held_open(context: Any, storage_key: bytes, entry: Entry) -> set[int]:
             )
         except (CryptoError, KeyError, TypeError, ValueError):
             continue
-        numbers.add(int(body["number"]))
-    return numbers
+        numbers.append(int(body["number"]))
+    return list(dict.fromkeys(numbers))
 
 
 async def full_round(context: Any, storage_key: bytes, state: State, entry: Entry) -> None:
@@ -566,7 +566,7 @@ async def full_round(context: Any, storage_key: bytes, state: State, entry: Entr
     async with entry_client(context, entry) as client:
         facts, nodes = await read_full(client, entry.repo)
         listed = {int(node["number"]) for node in nodes}
-        ended = sorted((await held_open(context, storage_key, entry)) - listed)
+        ended = [number for number in await held_open(context, storage_key, entry) if number not in listed]
         for start in range(0, len(ended), BATCH):
             _facts, more = await read_pulls(client, entry.repo, ended[start : start + BATCH])
             nodes.extend(more)

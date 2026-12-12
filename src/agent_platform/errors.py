@@ -106,7 +106,7 @@ NEXT: dict[str, str] = {
         "This agent runs as an orchestrator inside a platform session: it reaches the hub only through the "
         "session's relay and runs no command that pairs, registers, recovers or logs in here. `guide` names the "
         "commands it runs; `task list --org <org_id>` and `task show --task <task_id>` read the tasks of every "
-        "organization of the user."
+        "organization of the account."
     ),
     # `PlatformError.to_json` adds the commands of `relay.SESSION_ALLOWED` and the refused `relay.PATH_OPTIONS`
     "not_orchestrator": (
