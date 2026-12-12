@@ -3,8 +3,10 @@ through the real operation pipeline of RUN-07 (`Pipeline.wait_answer`)."""
 
 from __future__ import annotations
 
+import asyncio
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -260,3 +262,21 @@ def test_the_older_forms_of_host_offline() -> None:
     assert [
         guest_features.code_for("host_offline", forks=True, moves=True, hosts=hosts) for hosts in (True, False)
     ] == ["host_offline", "upstream_error"]
+
+
+def test_an_answer_takes_every_older_form_its_guest_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    """`answer_for` applies each older form exactly when the guest lacks its gate: a guest with every gate gets the
+    answer as it is, one without any gets every older form (here: `host_offline` as `upstream_error`)."""
+    failed = {"operation_id": "x", "status": "failed", "error": {"code": "host_offline", "message": "m"}}
+
+    def guest(current: bool) -> Any:
+        async def current_guest(db_or_conn: Any, vm_id: str | None, version: Any = None) -> bool:
+            return current
+
+        return current_guest
+
+    monkeypatch.setattr(guest_features, "current_guest", guest(True))
+    assert asyncio.run(guest_features.answer_for(None, "vm", failed)) == failed
+    monkeypatch.setattr(guest_features, "current_guest", guest(False))
+    older = asyncio.run(guest_features.answer_for(None, "vm", failed))
+    assert older == {**failed, "error": {"code": "upstream_error", "message": "m"}}
