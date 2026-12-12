@@ -220,6 +220,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "subscription_duplicate_account",
                         "conflict",
                         "combination_fixed",
+                        "combination_unavailable",
                     ],
                 }
             ],
@@ -1682,6 +1683,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "subscription_duplicate_account",
                         "conflict",
                         "combination_fixed",
+                        "combination_unavailable",
                     ],
                 }
             ],

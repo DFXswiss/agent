@@ -58,7 +58,9 @@ registration runs in one transaction:
    active member of the org, else of nobody; `device_id` the device, ADR-095 section 4; detail with the local check,
    `github_identity` and `triggered_by`). An accepted `person.request` captures the task for the person
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
-   names nobody it may reach) and answers its ID (`request_task_id`). An accepted `subagent.request` creates the child
+   names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
+   combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
+   (`_combination_refusal`): the child runs the task's program, family and access kind. An accepted `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
@@ -96,6 +98,7 @@ from uuid import UUID
 import psycopg
 from pydantic import Field, StringConstraints
 
+from agent_hub.agents import combinations, pinning
 from agent_hub.attention import store as attention
 from agent_hub.audit.agents import agent_kind
 from agent_hub.audit.chain import AUDIT_LOCK
@@ -121,6 +124,7 @@ from agent_hub.outbox.handlers_operation import operation_row
 from agent_hub.profiles import model as profile_model
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.device_state import for_device
+from agent_hub.scheduler import settings
 from agent_hub.sessions.derive import CLOSED, FINAL
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import TaskRow, lock_task
@@ -467,6 +471,20 @@ def _person_refusal(connection: Connection, request: RegistrationRequest, task: 
     return None if refused is None else ("rejected", refused)
 
 
+def _combination_refusal(connection: Connection, request: RegistrationRequest, task: TaskRow) -> tuple[str, str] | None:
+    """H4b: a `subagent.request` of a task pinned to a combination (ADR-1027 section 6) that names a model outside the
+    combination is `rejected` `params_invalid` - the child runs the pinned program, family and access kind, only a
+    model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
+    (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
+    known = settings.access()
+    if request.type != SUBAGENT_REQUEST or request.child_model is None or known is None:
+        return None
+    held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
+    if held is None or combinations.model_allowed(known.catalog, held, str(request.child_model)):
+        return None
+    return "rejected", "params_invalid"
+
+
 def _asker(task: TaskRow) -> UUID:
     """The person a session asks as: the task owner - the agent acts as the agent of its task (KONZEPT E-72, ADR-636);
     the person of the turn (`triggered_by`, for a typed turn a guess) is named in the audit only and owns nothing."""
@@ -495,6 +513,8 @@ def _decide(
     )
     if refused is None:
         refused = _person_refusal(connection, request, task)
+    if refused is None:
+        refused = _combination_refusal(connection, request, task)
     if refused is not None:
         return refused[0], refused[1], None
     if request.dedupe is None:

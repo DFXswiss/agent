@@ -24,7 +24,8 @@ from agent_hub.device.features import MODEL_ACCESS_ORDER, TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.features import MULTI_AGENT, OFF, Switches
 from agent_hub.models.access import SHARED, Order
-from agent_hub.scheduler import reschedule, settings
+from agent_hub.scheduler import load, reschedule, settings
+from agent_hub.sessions import rows
 from tests.platform.hub.failover.test_sweep import fail, mains, sweep
 from tests.platform.hub.models.support import Keys
 from tests.platform.hub.models.test_access import CATALOG, DEEPSEEK, T0, _current, _decide, _further, _log, _settings
@@ -72,6 +73,14 @@ def _order(keys: Keys, session: str) -> tuple[Any, ...]:
     """`(kind, source, key, cause)` of the session's current order."""
     row = _current(keys, session)
     return (row[1], row[2], row[3], row[5])
+
+
+def _row(keys: Keys, session: str) -> dict[str, Any]:
+    """The session row in its API form."""
+    with keys.hub.pool.connection() as connection:
+        found = rows.session_json(connection, session)
+    assert found is not None
+    return found
 
 
 def _obeying(keys: Keys, *features: str) -> None:
@@ -282,8 +291,15 @@ def test_the_pin_holds_for_the_successor_a_subagent_and_the_next_main_session(ke
     desk.walk(session, "vm_assigning", "prompt_delivering", "working")
     # a subagent on the same task
     keys.bill.scene.sessions[session] = (task, desk.wg)
-    child = keys.bill.meter.ops.decide(session, "subagent.request")[1]["child_session_id"]
+    ops = keys.bill.meter.ops
+    child = ops.decide(session, "subagent.request")[1]["child_session_id"]
     assert _order(keys, child)[:3] == ("subscription", SHARED, pooled)
+    # a subagent may name a model of the pinned combination, never one of another family (H4b)
+    for model, answer in ((DEEPSEEK, ("rejected", "params_invalid")), (SUBSCRIPTION_MODEL, ("accepted", None))):
+        body = {**ops.request(session, "subagent.request"), "child_model": model}
+        registered = ops.register(body)
+        assert registered.status_code == 200, registered.text
+        assert ops.operation(body["operation_id"])[:2] == answer, model
     # the successor after a device failure
     fail(desk, keys.device)
     sweep(desk)
@@ -309,13 +325,28 @@ def test_an_access_kind_without_a_record_fails_with_credential(keys: Keys) -> No
     assert _log(keys, session)[-1][6] == "combination_unavailable"
 
 
-def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_could_open(keys: Keys) -> None:
+def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_could_open(
+    keys: Keys, monkeypatch: pytest.MonkeyPatch
+) -> None:
     desk = _desk(keys)
-    _pooled(keys)
+    _pooled(keys)  # a Claude record of the organization and DFX access would serve an unpinned task
     _obeying(keys, "agent.codex-app-server")
     assert _put(keys, CODEX_KEY).status_code == 200
+    asked: list[tuple[str, str]] = []
+
+    def usable(_connection: Any, owner: UUID, kind: str, _root: bytes) -> bool:
+        asked.append((str(owner), kind))
+        return True
+
+    # the owner's record of exactly the pinned kind (its storage and sealing: tests/platform/hub/agents/test_relay.py)
+    monkeypatch.setattr(relay.store, "has_usable", usable)
     _task, session = desk.started()
     assert _order(keys, session) == (None, None, None, RELAY_FAILED)
+    assert set(asked) == {(keys.bill.scene.writer.id, "openai_api_key")}
+    # the session row names the missing part once the runner failed it with the order's reason (task page, CLI)
+    assert "combination_detail" not in _row(keys, session)
+    keys.execute("UPDATE hub.session SET state_reason = 'combination_unavailable' WHERE id = %s", session)
+    assert _row(keys, session)["combination_detail"] == "relay"
     # no step was walked: no candidate was read for it
     assert _log(keys, session)[-1][8] == []
     found = keys.state(keys.device)
@@ -326,6 +357,27 @@ def test_a_relayed_family_fails_with_relay_and_its_order_holds_nothing_a_runner_
         "kind": "relay",
         "relay": {"url": "https://relay.example", "grant": "grant", "family": "openai"},
     }
+
+
+def test_a_relayed_family_without_a_record_of_its_kind_fails_with_credential(keys: Keys) -> None:
+    """No record of the pinned kind: `credential` - never a Claude record, DFX access or the organization's
+    subscription, which an unpinned task of the same owner would get."""
+    desk = _desk(keys)
+    pooled = _pooled(keys)
+    _obeying(keys, "agent.antigravity-cli")
+    google = {"agent_program": "antigravity-cli", "provider_family": "google", "access_kind": "subscription"}
+    assert _put(keys, google).status_code == 200
+    _task, session = desk.started()
+    failed = {"trigger": "start", "reason": "combination_unavailable", "detail": "credential"}
+    assert _order(keys, session) == (None, None, None, failed)
+    assert _log(keys, session)[-1][8] == []  # no step of the walk was read
+    found = keys.state(keys.device)
+    [entry] = [item for item in found["sessions"] if item["session_id"] == session]
+    assert entry["access"] == {"seq": 1, "kind": None, "wait": None, "cause": failed}
+    assert entry.get("binding") is None  # nothing bound, nothing a runner could open
+    # the same owner's unpinned task takes the organization's subscription
+    unpinned = keys.bill.scene.start_session()[1]
+    assert _decide(keys, str(unpinned), T0) == Order("subscription", SHARED, pooled)
 
 
 def test_while_the_feature_is_off_a_pin_to_another_program_fails_and_the_first_program_runs_as_before(
@@ -357,9 +409,9 @@ def test_while_the_feature_is_off_a_pin_to_another_program_fails_and_the_first_p
         assert _decide(keys, other, T0) == Order(reason="combination_unavailable", detail="feature_off")
     finally:
         settings.bind(hub.config)
-    # on again, both pins hold: no API key record, and no relay for the relayed family
+    # on again, both pins hold: no API key record, and no record of the relayed family's kind
     assert _decide(keys, first, T0) == Order(reason="combination_unavailable", detail="credential")
-    assert _decide(keys, other, T0) == Order(reason="combination_unavailable", detail="relay")
+    assert _decide(keys, other, T0) == Order(reason="combination_unavailable", detail="credential")
 
 
 # --- the placement of a program not every runner runs ---
@@ -373,6 +425,9 @@ def test_a_program_waits_for_a_device_that_announces_its_runtime(keys: Keys) -> 
     task, session = desk.started()
     assert desk.task(task)["state_reason"] == "combination_unavailable"
     assert keys.rows("SELECT device_id FROM hub.session WHERE id = %s", session) == [(None,)]
+    keys.execute("UPDATE hub.session SET state_reason = 'combination_unavailable' WHERE id = %s", session)
+    assert _row(keys, session)["combination_detail"] == "device_runtime"  # no order yet: the device is missing
+    keys.execute("UPDATE hub.session SET state_reason = NULL WHERE id = %s", session)
     # the rescheduling keeps it waiting with the same reason while no device runs the program
     assert reschedule.reschedule(desk.hub.app.state.hub, [UUID(desk.wg)]) == 0
     keys.execute(
@@ -386,11 +441,26 @@ def test_a_program_waits_for_a_device_that_announces_its_runtime(keys: Keys) -> 
     with keys.hub.pool.connection() as connection:
         found = access_inputs(connection, desk, task)
     assert [item.device_id for item in found] == [keys.device.id]
+    # while the switch is off no device is asked for the runtime: the task places as any other (its access order
+    # fails it with `feature_off`, test above); before the hub bound its settings neither
+    hub = keys.hub
+    keys.execute("UPDATE hub.device SET features = %s WHERE id = %s", [MODEL_ACCESS_ORDER], keys.device.id)
+    settings.bind(dataclasses.replace(hub.config, features=Switches("stg")))
+    try:
+        with hub.pool.connection() as connection:
+            assert load.runtime_of(connection, task) is None
+            assert keys.device.id in {item.device_id for item in access_inputs(connection, desk, task)}
+        settings.unbind()
+        with hub.pool.connection() as connection:
+            assert load.runtime_of(connection, task) is None
+    finally:
+        settings.bind(hub.config)
+    with hub.pool.connection() as connection:
+        assert load.runtime_of(connection, task) == "agent.codex-app-server"
+        assert load.runtime_of(connection, None) is None
 
 
 def access_inputs(connection: Any, desk: Desk, task: str) -> list[Any]:
-    from agent_hub.scheduler import load  # noqa: PLC0415 - the scheduler's inputs for the assertion only
-
     return load.inputs(connection, desk.wg, desk.hub.clock(), 60, task=task).candidates
 
 

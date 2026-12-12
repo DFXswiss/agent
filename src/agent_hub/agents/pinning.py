@@ -9,8 +9,9 @@
   (`agent_hub.models.access.pooled`), so a request that names a combination for it is refused at `/agent_program`.
   `store` writes the row of `hub.task_combination` in the creating transaction; its trigger refuses every later
   change of program, family or kind.
-- **While the feature is off** the fields are refused (`400 request_invalid` at each named field; `refused_fields`), no
-  row is written and no answer names a combination: everything runs as before. A task without a row - created before
+- **While the feature is off** the fields are refused (`refused_fields`: `409 combination_unavailable` with the reason
+  `feature_off` for another program than the first one, ADR-1027 section 8; else `400 request_invalid` at each named
+  field), no row is written and no answer names a combination: everything runs as before. A task without a row - created before
   the migration or while the feature was off - is no pinned task: it runs on the first agent program with its owner's
   access settings, as it always did (`of_task` None).
 - **What a pin means** (`effective`): every session of a pinned task - its first start, a resume, a restart, a
@@ -64,13 +65,19 @@ NONE = Requested({}, frozenset())
 
 
 def refused_fields(requested: Requested, switches: Switches) -> None:
-    """While the feature is off, a request that names a combination field is `400 request_invalid` with a pointer
-    at each of them (module docstring); `model_id` stays the field it always was."""
+    """While the feature is off, a request that names a combination field is refused (module docstring): one that
+    names another agent program than the first one `409 combination_unavailable` with the reason `feature_off`
+    (ADR-1027 section 8: never silently changed to the first program), every other `400 request_invalid` with a
+    pointer at each named field; `model_id` stays the field it always was."""
     if switches.enabled(MULTI_AGENT):
         return
     named = [f"/{name}" for name in combinations.FIELDS if name in requested.given]
-    if named:
-        raise HubError("request_invalid", detail={"pointers": named})
+    if not named:
+        return
+    program = requested.values.get("agent_program")
+    if program in combinations.PROGRAMS and program != combinations.CLAUDE_CODE:
+        raise HubError(combinations.UNAVAILABLE, detail={"reason": combinations.FEATURE_OFF})
+    raise HubError("request_invalid", detail={"pointers": named})
 
 
 def for_new_task(

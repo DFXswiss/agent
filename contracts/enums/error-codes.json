@@ -813,6 +813,14 @@
       ],
       "origin": "hub",
       "source": "ADR-1027"
+    },
+    {
+      "code": "combination_unavailable",
+      "statuses": [
+        409
+      ],
+      "origin": "hub",
+      "source": "ADR-1027 §8"
     }
   ]
 }

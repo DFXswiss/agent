@@ -63,7 +63,9 @@ SPEC_ERRORS: dict[int, str] = {
     # ADR-455 section 4 (contracts/changes/TICKETS.md): the same link of two tasks under another ID
     " conflict"
     # ADR-1027 (contracts/changes/ADR-1027.md): a model outside the combination a task is pinned to
-    " combination_fixed",
+    " combination_fixed"
+    # ADR-1027 section 8: a combination of another program named while the switch `multi_agent` is off
+    " combination_unavailable",
     410: "invite_expired",
     413: "quota_exceeded",  # KOR-33 (ADR-072 section 6): a context checkpoint over its quota
     429: "rate_limited",

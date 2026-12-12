@@ -2,8 +2,9 @@
 
 While the feature is off (`agent_hub.features.MULTI_AGENT`, off in STG and production) `PUT
 /v1/workgroups/{wg}/agent-default` does not exist (`404 not_found` like any path no route serves), `GET
-/v1/workgroups/{wg}` names neither `agent_default` nor `agent_combinations`, `POST /v1/tasks` refuses the combination
-fields at their pointers, and a new task is stored and answered without a combination: it runs as every task ran
+/v1/workgroups/{wg}` names neither `agent_default` nor `agent_combinations`, `POST /v1/tasks` refuses a combination
+of another program with `409 combination_unavailable` (`feature_off`) and the combination fields otherwise at their
+pointers, and a new task is stored and answered without a combination: it runs as every task ran
 before. While it is on (the test hub's own state) the same requests take the combination.
 """
 
@@ -17,6 +18,7 @@ from tests.platform.hub.tasks.support import Desk
 
 NO_CONTRACT = {"extensions": {"contract": False}}
 CODEX = {"agent_program": "codex-app-server", "provider_family": "openai", "access_kind": "subscription"}
+CLAUDE = {"agent_program": "claude-code", "provider_family": "claude", "access_kind": "api_key"}
 
 
 def _create(desk: Desk, **extra: Any) -> Any:
@@ -33,9 +35,17 @@ def test_off_nothing_of_the_combinations_exists(desk: Desk) -> None:
     found = desk.scene.reader.browser.get(f"/v1/workgroups/{desk.wg}").json()
     assert "agent_default" not in found
     assert "agent_combinations" not in found
+    # another program: never silently changed to the first one (ADR-1027 section 8)
     refused = _create(desk, **CODEX)
-    assert refused.status_code == 400
-    assert refused.json()["detail"]["pointers"] == ["/agent_program", "/provider_family", "/access_kind"]
+    assert (refused.status_code, refused.json()) == (
+        409,
+        {"error": "combination_unavailable", "detail": {"reason": "feature_off"}},
+    )
+    # the first program, or a value that is no program: the fields do not exist
+    for extra in (CLAUDE, {"agent_program": "other"}, {"access_kind": "api_key"}):
+        unknown = _create(desk, **extra)
+        assert unknown.status_code == 400, extra
+        assert unknown.json()["detail"]["pointers"] == [f"/{name}" for name in extra]
     desk.online(desk.scene.device)
     created = _create(desk)
     assert created.status_code == 200, created.text

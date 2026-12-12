@@ -26,6 +26,7 @@ from dataclasses import dataclass
 from typing import Any
 
 from agent_hub.config import ModelCatalog
+from agent_hub.device.features import AGENT_ANTIGRAVITY, AGENT_CODEX
 
 CLAUDE_CODE, CODEX, ANTIGRAVITY = "claude-code", "codex-app-server", "antigravity-cli"
 PROGRAMS = (CLAUDE_CODE, CODEX, ANTIGRAVITY)
@@ -33,7 +34,7 @@ CLAUDE, OPENROUTER, OPENAI, GOOGLE = "claude", "openrouter", "openai", "google"
 FAMILIES = (CLAUDE, OPENROUTER, OPENAI, GOOGLE)
 SUBSCRIPTION, API_KEY, PLATFORM = "subscription", "api_key", "platform"
 ACCESS_KINDS = (SUBSCRIPTION, API_KEY, PLATFORM)
-RUNTIME_FEATURES = {CODEX: "agent.codex-app-server", ANTIGRAVITY: "agent.antigravity-cli"}
+RUNTIME_FEATURES = {CODEX: AGENT_CODEX, ANTIGRAVITY: AGENT_ANTIGRAVITY}
 """The device feature of each program that not every runner runs (`agent_hub.scheduler.load.runtime_of`)."""
 RELAYED_FAMILIES = frozenset({OPENAI, GOOGLE})
 """The families served only through the central model relay (module docstring): never a credential on a runner."""
