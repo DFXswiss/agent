@@ -202,9 +202,10 @@ describe('the token use per hour', () => {
     const now = NOW / 1000;
     await waitFor(() => expect(chart).toHaveAttribute('data-span', `${now - day.seconds} ${now + day.seconds}`));
     expect(chart).toHaveAttribute('data-ahead', `${now} now`);
-    // off: the time of the course alone, from its first to its last step, without the preview's background
+    // off: the time of the course alone, from its first step to the end of its last one (the one that holds now, so
+    // the bar of the current hour stays on the axis), without the preview's background
     fireEvent.click(screen.getByTestId('subscriptions.preview.switch'));
-    expect(chart).toHaveAttribute('data-span', `${times[1]! / 1000} ${times.at(-1)! / 1000}`);
+    expect(chart).toHaveAttribute('data-span', `${times[1]! / 1000} ${times.at(-1)! / 1000 + day.step}`);
     expect(chart).not.toHaveAttribute('data-ahead');
   });
 

@@ -37,8 +37,8 @@ export interface ChartAxis {
 /**
  * A preview on the same time axis (ADR-091 section 3d, "My subscriptions"): the points from `from` on are not measured
  * but foreseen. The chart draws them dashed as steps (a value holds until the next point) on a light background with
- * the caption, a line "now" at `from` and a dot where a series first reaches the top of the axis; the tooltip, the
- * legend and the data table mark them with `mark`, so the dashes are never the only sign of a preview.
+ * the caption, a line "now" at `from` and a dot where a series first reaches the top of the axis; the tooltip and
+ * the data table mark them with `mark` (the legend names a line once, measured and foreseen together), so the dashes are never the only sign of a preview.
  */
 export interface ChartPreview {
   /** Unix seconds of now: the first point of the preview. */

@@ -1,8 +1,8 @@
 // The chart "net free over time" with its preview (ADR-091 section 3d, `FreeChart`): the course and, while the switch
 // "Preview" is on, its continuation on the same time axis (`ChartPreview`: dashed steps on a light background with
 // the caption "Preview · without further use", the line "now" in the middle of the axis – as much of the range before
-// it as of the preview after it, `centred` –, a dot where a line reaches 100 %; tooltip, legend and data table mark
-// the foreseen values) and below the chart the milestones of every line over the next 7 days.
+// it as of the preview after it, `centred` –, a dot where a line reaches 100 %; tooltip and data table mark the
+// foreseen values) and below the chart the milestones of every line over the next 7 days.
 //
 // The milestones (`PreviewMilestones`): per line of the chart (category and provider) when it reaches 50 %, 75 % and
 // 100 % free if nothing more is used from now on – the time as the page writes a release (the time of day, with the date

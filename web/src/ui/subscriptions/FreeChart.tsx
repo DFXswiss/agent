@@ -61,7 +61,7 @@ export interface Course {
 /** The course of `variant` for the charts; `ready`: the summary holds the course of the chosen range; `foresee`: the
  *  switch "Preview" (ADR-091 section 3d). On, the chart continues the course by how every line recovers if nothing
  *  more is used from now on, as far after now as the range reaches before it ("now" in the middle of the axis, the
- *  hub's `ahead`); off, it is the course alone, "now" at its right end. */
+ *  hub's `ahead`); off, it is the course alone up to the end of its last step, the one that holds now. */
 export function useCourse(variant: Variant, ready: boolean, foresee: boolean): Course {
   const { t } = useTexts();
   const chart = ready ? variant.history : null;
@@ -75,9 +75,18 @@ export function useCourse(variant: Variant, ready: boolean, foresee: boolean): C
         ahead,
         axis: { span: centred(ahead), ahead: { from: ahead.from / 1000, now } },
       };
+    // the last step of the course holds now: the axis ends where it ends, so the hours of that step stay on it
     const data = withoutLead(chart);
-    const [start, end] = [data.x[0], data.x.at(-1)];
-    return { data, ahead, axis: start === undefined || end === undefined ? undefined : { span: [start, end] } };
+    const [lead, start, last] = [chart.x[0], data.x[0], data.x.at(-1)];
+    return {
+      data,
+      ahead,
+      // the steps are even: the lead step before the course is one long
+      axis:
+        lead === undefined || start === undefined || last === undefined
+          ? undefined
+          : { span: [start, last + start - lead] },
+    };
   }, [chart, ahead, now]);
 }
 
