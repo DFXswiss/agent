@@ -10,7 +10,8 @@ as it keeps every other sealed item.
 - **The list for a central executor** (`listed`, `central.relay.sessions` of `GET /v1/device/state`): for a valid
   central executor that announced `central.relay`, the live sessions on platform devices whose runner announced
   `model.relay` and reported a boot key, each with its current access order (`agent_hub.models.access.orders`), its
-  family (`hub.session.bound_family`; an unbound session takes the family of its order's kind,
+  family (the pinned family of a task pinned to `openai` or `google`, ADR-1027, whose session the hub binds to no
+  Claude family; else `hub.session.bound_family`; an unbound session takes the family of its order's kind,
   `agent_hub.models.access.GATEWAY`), and `grant_id`: the newest grant stored for its current key when this executor
   issued it, null when there is none or its executor no longer serves the relay - no longer a valid central executor
   that announces `central.relay`, or not online (`serves`, the online check of `agent_hub.central.store.online`;
@@ -44,6 +45,7 @@ from uuid import UUID
 
 import psycopg
 
+from agent_hub.agents.combinations import RELAYED_FAMILIES
 from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.central import store
@@ -79,9 +81,10 @@ GRANT_INSERT = (
     "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
     " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (grant_id) DO NOTHING"
 )
-SESSION_COLUMNS = "s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access"
+SESSION_COLUMNS = "s.id, s.device_id, s.org_id, s.owner_id, s.bound_family, s.model_access, c.provider_family"
 LIVE_FROM = (
     " FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " LEFT JOIN hub.task_combination c ON c.task_id = s.task_id"
     " WHERE s.state <> ALL(%s) AND d.kind = 'platform' AND %s = ANY(d.features)"
 )
 LIVE_SESSIONS = f"SELECT {SESSION_COLUMNS}{LIVE_FROM} AND s.id > %s ORDER BY s.id LIMIT %s"
@@ -167,7 +170,10 @@ def _live_rows(connection: Connection) -> list[Any]:
         after = cast(UUID, page[-1][0])
 
 
-def _family(bound: str | None, model_access: str | None) -> str | None:
+def _family(bound: str | None, model_access: str | None, pinned: str | None = None) -> str | None:
+    if pinned in RELAYED_FAMILIES:
+        # ADR-1027: a task pinned to `openai` or `google` runs that family only - its pin is the session's binding
+        return pinned
     if bound is not None:
         return bound
     from agent_hub.models import access  # noqa: PLC0415 - the decision imports this area's store
@@ -191,7 +197,7 @@ def listed(connection: Connection, executor: UUID, root_key: bytes, online: Onli
     out = []
     for session, (device, key) in sorted(keys.items()):
         row = sessions[session]
-        family = _family(row[4], row[5])
+        family = _family(row[4], row[5], row[6])
         if device != row[1] or family is None:
             continue  # a key of a former device of the session, or a session without a family yet
         grant = grants.get((session, key))

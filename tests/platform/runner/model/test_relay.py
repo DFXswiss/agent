@@ -533,6 +533,62 @@ def test_a_subagent_keeps_its_model_on_the_relay_path(
     case(store_dsn, tmp_path, body)
 
 
+def test_a_further_programs_session_takes_the_hubs_model_and_allow_list_on_the_relay_path(
+    store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rule E-76: for a session of a further agent program (`Desired.program`) `relay_target` puts the hub's allow-list
+    of the family into the relay form - never the first program's catalog -, the model is the hub's (`model_of` reads
+    no catalog), and a subagent whose running model differs from it is still refused."""
+
+    async def body(found: FKit) -> None:
+        env = found.kit.session_env
+        found.set_desired(relay_state(1, order(1, "api_key", "own"), granted=grant()))
+        from agent_runner.model.orders import parse  # noqa: PLC0415
+        from agent_runner.model.provision import models_of  # noqa: PLC0415
+        from agent_runner.sessions.desired import Program  # noqa: PLC0415
+
+        program = Program(
+            "family-model-high",
+            (("family-model-high", 524288), ("family-model-medium", 524288)),
+            ("read", "edit"),
+            ("run_command",),
+        )
+        given = parse(order(1, "api_key", "own"))
+        main = SimpleNamespace(depth=0, session_id=session_id(), program=program)
+        assert ordered.model_of(env, main, given).model_id == "family-model-high"  # type: ignore[arg-type]
+        child = SimpleNamespace(
+            id=session_id(),
+            depth=1,
+            model_access="api_key",
+            owner_id="",
+            vm_id=None,
+            model_id="family-model-medium",
+        )
+        wanted = SimpleNamespace(depth=1, session_id=session_id(), program=program)
+
+        async def stored_key(_env: Any, session_id: str) -> str | None:
+            return KEY
+
+        monkeypatch.setattr(relay, "current_key", stored_key)
+
+        async def as_is(_env: Any, desired: Any) -> Any:
+            return desired
+
+        monkeypatch.setattr(gateways, "child_model", as_is)
+        # a subagent that runs another model than the hub's: refused, as on every relay path
+        assert await gateways.relay_target(env, child, given, wanted) == gateways.REFUSED  # type: ignore[arg-type]
+        child.model_id = "family-model-high"
+        target = await gateways.relay_target(env, child, given, wanted)  # type: ignore[arg-type]
+        assert isinstance(target, tuple)
+        form = target[1]
+        assert form is not None
+        assert form["models_allowed"] == program.models()  # the family's list of the hub
+        assert form["models_allowed"] != models_of(env.catalog, "api_key")  # not the first program's catalog
+        assert form["relay"]["grant_id"] == GRANT
+
+    case(store_dsn, tmp_path, body)
+
+
 def test_a_gateway_that_kept_its_direct_credential_reports_the_providers_answers(
     store_dsn: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
