@@ -1,0 +1,11 @@
+{
+  "monitors": [],
+  "total": 0,
+  "by_state": {
+    "running": 0,
+    "degraded": 0,
+    "stale": 0,
+    "paused": 0,
+    "off": 0
+  }
+}
