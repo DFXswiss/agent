@@ -1,16 +1,15 @@
-// The token use per hour on "My subscriptions", beside the course of "net free" on a wide screen and below it on a
-// phone (SUB-HOURS, ADR-896,
-// `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
+// The token use per hour on "My subscriptions", below the course of "net free" and on its time axis (SUB-HOURS,
+// ADR-896, `core/subscriptions/hours.ts`): per hour of the range of the course's switch one bar per line of the course –
 // "DFX Workspace · Claude", "View only · Claude", in its colours and order – stacked, its height the tokens of
 // everybody's use of that line's subscriptions in that hour as the hub sums them, and the user's own use of
 // subscriptions the page does not list as a line of its own; the hours of the viewer's clock, an hour without use an
 // empty slot. The chart of the monitoring screens (`Chart`: uPlot with legend, tooltip and keyboard on wide screens, a
-// sparkline on a phone, the data table with one column per line and the exact values), its axes named; loading,
+// sparkline on a phone, the data table with one column per line and the exact values), the value axis in short numbers ("2B"); loading,
 // failure with reload and the empty state as the course shows them. Read when shown, when the range changes and every
 // `REFRESH_MS`. A person whose page lists no subscription sees no course, but may have used other people's: then the
 // chart stands alone with the range switch of its own.
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { localTimeZone } from '../../core/i18n';
+import { formatCompact, localTimeZone } from '../../core/i18n';
 import { requestErrorCode } from '../../core/requests/client';
 import { providerName } from '../../core/subscriptions/subscriptions';
 import { HISTORY_RANGES, type HistoryRange } from '../../core/subscriptions/summary';
@@ -26,9 +25,11 @@ import {
 } from '../../core/subscriptions/hours';
 import { Chart } from '../charts/Chart';
 import { RangeSwitch } from '../charts/RangeSwitch';
+import type { ChartAxis } from '../charts/types';
 import { useI18n } from '../i18n';
 import { useUnits } from '../screens/monitoring/units';
 import { useAppEnv } from '../shell/context';
+import { ChartInfo } from './FreeChart';
 import { useTexts } from './texts';
 import { REFRESH_MS } from './useSubscriptions';
 
@@ -78,12 +79,15 @@ export function HoursChart({
   range,
   onRange,
   course = NO_LINES,
+  axis,
 }: {
   readonly range: HistoryRange;
   readonly onRange?: ((id: string) => void) | undefined;
   /** The keys of the lines of the course of "net free" above it, in its order: the bars keep their positions and so
    *  their colours (`hoursChart`); absent (no course), the hub's order. */
   readonly course?: readonly string[] | undefined;
+  /** The time axis of the course above it; absent (no course), the one of the bars. */
+  readonly axis?: ChartAxis | undefined;
 }) {
   const { t } = useTexts();
   const { locale } = useI18n();
@@ -108,9 +112,6 @@ export function HoursChart({
           <RangeSwitch ranges={HISTORY_RANGES} value={range} onChange={onRange} testId="subscriptions.hours.range" />
         </span>
       )}
-      <p className="text-sm text-gray-700" data-testid="subscriptions.hours.note">
-        {t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}
-      </p>
       {error !== null && (
         // the failure and loading texts of the course of "net free" (`FreeChart`)
         <p role="alert" className="text-sm text-red-800" data-testid="subscriptions.hours.failed" data-code={error}>
@@ -135,6 +136,13 @@ export function HoursChart({
         <Chart
           id="subscriptions-hours"
           title={title}
+          info={
+            <ChartInfo
+              title={title}
+              text={t(onRange === undefined ? 'subscriptions.hours.note' : 'subscriptions.hours.note.own')}
+              testId="subscriptions.hours.note"
+            />
+          }
           data={data}
           // one label per series, named as the course names its lines (`FreeChart`): a range without use has none, so
           // its data table lists the hours alone
@@ -148,7 +156,8 @@ export function HoursChart({
           formatTime={(seconds) => hourLabel(seconds * 1000, time)}
           formatTick={units.tick}
           bars={HOUR_MS / 1000}
-          axes={{ x: t('subscriptions.hours.axis.x'), y: t('subscriptions.hours.axis.y') }}
+          formatAxis={(value) => formatCompact(value, locale)}
+          axis={axis}
         />
       )}
     </section>

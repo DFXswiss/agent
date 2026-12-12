@@ -14,12 +14,14 @@ from typing import Any, cast
 
 import pytest
 
+from agent_hub.telegram import routes as hub_routes
 from agent_runner.credentials import cache
 from agent_runner.crypto import credential as credential_format
 from agent_runner.crypto.encoding import parse_json
 from agent_runner.requests.service import service_for
 from agent_runner.sessions.records import time_text
 from agent_runner.sync.backoff import Backoff
+from agent_runner.sync.runtime import runtime
 from agent_runner.telegram import bot, bridge, forms, inbound, linking, store, texts
 
 from ..credentials.kit import ALICE, WALL, ck, make_record, seal_request
@@ -423,6 +425,48 @@ def test_an_owed_notice_goes_also_after_the_bot_got_another_username(
         assert delivery.env.handed == []
         assert (await row(rig)).update_offset == 2
         assert await notices(rig) == [(NEW_USER,)]
+
+    run(store_dsn, monkeypatch, body)
+
+
+def test_a_kept_start_leads_no_group_and_joins_none(store_dsn: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """As above, with a forward and an own text right behind the kept `/start` and the hub's `forwarded_group` set
+    (ADR-911 §2): the kept `/start` reads as a prompt after the rename, yet it neither leads a group nor joins one -
+    its notice goes once, and the forward and the text behind it are one prompt of their own, handed over."""
+    origin = {"type": "hidden_user", "date": 1794996400, "sender_user_name": "Hidden Tester"}
+
+    async def body(rig: Rig) -> None:
+        await ready(rig)
+        delivery = guest(rig, monkeypatch)
+        rig.hub.forwarded_group = dict(hub_routes.FORWARDED_GROUP)
+        request_id = await open_link(rig)
+        rig.bot.scripted["sendMessage"] = [refusal(429, retry_after=3)]
+        rig.bot.updates = [
+            message(1, f"/start@fake_test_bot {CODE}", user=NEW_USER, chat=NEW_USER),
+            message(2, "the report", user=NEW_USER, chat=NEW_USER, extra={"forward_origin": origin}),
+            message(3, "check this", user=NEW_USER, chat=NEW_USER),
+        ]
+        await poll(rig)  # the link ends the batch: the rest waits for the next pass
+        assert rig.hub.bodies(request_id) == [{"step": "done"}]
+        kept = "SELECT update_id, state, owed FROM runner.telegram_update"
+        assert await rig.rows(kept) == [(1, store.HELD, "notice")]
+        accounts = [
+            {"user_id": USER, "chat_id": CHAT, "linked_at": LINKED_AT},
+            {"user_id": NEW_USER, "chat_id": NEW_USER, "linked_at": LINKED_AT},
+        ]
+        await rig.record({**bot_body(accounts=accounts), "bot_username": "renamed_bot"}, version=3)
+        rig.env.clock.now += 3
+        sync = runtime(rig.context)  # after the link, whose request checks the wall clock: no wait of the hub's group
+        assert sync is not None
+        sync.wall = lambda: 1795000000 + 3600.0
+        for _ in range(3):
+            await poll(rig)
+        assert rig.bot.sent == [(NEW_USER, texts.NOTICE)]
+        [(_session, text)] = delivery.env.handed
+        assert "<forwarded_message" in text
+        assert text.endswith("\n\ncheck this")
+        assert "/start" not in text
+        assert (await row(rig)).update_offset == 4  # all three settled (their rows go with the confirmed offset)
 
     run(store_dsn, monkeypatch, body)
 

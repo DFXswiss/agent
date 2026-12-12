@@ -35,6 +35,8 @@ export const OTHER_KINDS: readonly string[] = [
   // one check of a pull request head on the platform's own CI (ADR-691): a few per check, never in masses
   'ci.check',
   'device.profile',
+  // a saved filter (ADR-906 section 6): one per saving, never in masses
+  'filter.profile',
   // a session's dedicated Mac (ADR-325): waiting, assigned, released - a handful per Mac
   'mac.state',
   // an admin-given name of a member (ADR-073): one per naming, never in masses

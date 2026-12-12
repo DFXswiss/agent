@@ -63,7 +63,8 @@ Orchestrator                            /orchestrator
 AI subscriptions ("KI-Abos")            (category `ai`)
   ├─ My subscriptions                   /subscriptions              (the entry said "Overview" until ADR-796)
   │    └─ every subscription             /subscriptions/all          categories, three levels
-  ├─ Who used how much                  /subscriptions/usage
+  ├─ Who used how much                  /subscriptions/usage        one row per person (ADR-103 §7)
+  │    ├─ every person                   /subscriptions/usage/people
   │    ├─ every subscription             /subscriptions/usage/all
   │    └─ one subscription               /subscriptions/usage/:subscription
   ├─ Manage subscriptions               /subscriptions/manage       Claude subscriptions: add, log in, use, remove

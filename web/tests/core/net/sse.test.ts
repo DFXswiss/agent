@@ -78,7 +78,7 @@ function setup(
     cursors?: Record<string, number>;
     monitoring?: boolean;
     now?: boolean;
-    resyncKinds?: string[];
+    resyncKinds?: string[] | (() => string[]);
   } = {},
 ) {
   const client = new FakeLiveClient();
@@ -377,6 +377,21 @@ describe('live channel', () => {
     expect(t.seqs()).toEqual(['a9000']);
     expect(t.cursors.get(SCOPE_A)).toBe(20_000);
     expect(t.status()).toBe('live');
+  });
+
+  it('asks a function for the resync kinds at every resync', async () => {
+    let named = ['task.meta'];
+    const t = setup({ cursors: { [SCOPE_A]: 1 }, resyncKinds: () => named });
+    t.channel.start();
+    await settle();
+    t.client.last.frame('hello', hello({}));
+    await settle();
+    t.client.last.frame('resync', { reason: 'buffer_overflow' });
+    await settle();
+    named = ['task.meta', 'prompt'];
+    t.client.last.frame('resync', { reason: 'buffer_overflow' });
+    await settle();
+    expect(t.client.pulls).toEqual([`${SCOPE_A}:1:task.meta`, `${SCOPE_A}:1:task.meta,prompt`]);
   });
 
   it('passes other frames on and ignores malformed ones', async () => {

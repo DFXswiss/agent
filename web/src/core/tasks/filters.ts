@@ -2,8 +2,8 @@
 // and the ticket fields status, urgency, person (`assignee`: a user ID or `none`) and topic (a topic ID or `none`) of
 // `GET /v1/workgroups/{wg}/tasks`. A list of the `tasks` slice is keyed by one text (`filterKey`): null for every task,
 // the state alone for a state filter (the key of before), else the query of the set filters in a fixed order. Changed
-// rows are placed into the loaded lists whose filter they match (`matchesFilter`). No runtime imports: the store
-// slice uses it.
+// rows are placed into the loaded lists whose filter they match (`matchesFilter`). "Only open tasks" (`open`) is the
+// hub's query of the open statuses (`OPEN_QUERY`). No runtime imports: the store slice uses it.
 import type { TaskRow } from '../store/slices/tasks';
 
 /** The filters the hub applies; null or absent: not filtered. `order` is the list's order (ADR-108 section 2;
@@ -17,10 +17,23 @@ export interface HubFilter {
   /** The situation of the open tasks (HOT-53: `answer`, `person`, `merge`, `decision`, `stuck`, `result`, `todo`,
    * `working`): the start page's tiles, read by the hub from the tasks' attention records (query `situation`). */
   readonly overview?: string | null;
+  /** Only the open tasks (`OPEN`: status `todo` or `inProgress`; the hub's query `OPEN_QUERY`, 06-web.md section 5.1a,
+   * only while the hub has `work_management` on). */
+  readonly open?: string | null;
   readonly order?: string | null;
 }
 
-const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'order'] as const;
+const NAMES = ['state', 'status', 'urgency', 'assignee', 'topic', 'overview', 'open', 'order'] as const;
+
+/** The value of `open` in a filter: only the open tasks. */
+export const OPEN = '1';
+
+/** The hub part of a query (`query`, ADR-906 section 6) of "only open tasks": status `todo` or `inProgress`. */
+export const OPEN_QUERY = JSON.stringify({ where: { field: 'status', op: 'in', values: ['todo', 'inProgress'] } });
+
+/** The list key `key` with "only open tasks" set (`open`) or as it is. */
+export const withOpen = (key: string | null, open: boolean): string | null =>
+  open ? filterKey({ ...parseFilter(key), open: OPEN }) : key;
 
 /** The situations of the open tasks, the tiles of the start page (HOT-53, `agent_hub.attention.derive.SITUATIONS`). */
 export const OVERVIEWS = [
@@ -108,6 +121,7 @@ export function matchesFilter(key: string | null, row: TaskRow): boolean {
   return (
     (filter.state == null || filter.state === row.state) &&
     (filter.status == null || filter.status === rowStatus(row)) &&
+    (filter.open == null || rowStatus(row) !== 'completed') &&
     (filter.urgency == null || filter.urgency === (row.urgency ?? 'normal')) &&
     (filter.assignee == null || id(row.assignee_id, filter.assignee)) &&
     (filter.topic == null || id(row.topic_id, filter.topic))
@@ -123,7 +137,9 @@ export function filterParams(key: string | null, params: URLSearchParams, withOr
     // view may keep (the agent tool's `--overview waiting|no-agent`, `view_filters.overview`) its parameter `overview`
     const hub =
       name !== 'overview' ? name : (COARSE as readonly string[]).includes(value ?? '') ? 'overview' : 'situation';
-    if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
+    // "only open tasks" is the hub's query of the open statuses (no simple parameter of the hub names it)
+    if (value != null && name === 'open') params.set('query', OPEN_QUERY);
+    else if (value != null && (withOrder || name !== 'order')) params.set(hub, value);
   }
 }
 

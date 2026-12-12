@@ -1,0 +1,8 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "owner_id": "0193000a-0000-7000-8000-00000000000a",
+  "action": "send",
+  "recipients": 2,
+  "result": "ok",
+  "subject": "x"
+}

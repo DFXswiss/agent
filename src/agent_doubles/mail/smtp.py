@@ -1,14 +1,19 @@
 """The SMTP side of the mail double: receives messages (RFC 5321 subset) and delivers them into the store.
 
-Commands: ``EHLO``/``HELO``, ``MAIL FROM:<addr> [params]``, ``RCPT TO:<addr>``, ``DATA`` (dot-unstuffed, at most
-`MAX_MESSAGE` bytes), ``RSET``, ``NOOP``, ``VRFY`` (``252``) and ``QUIT``. No authentication and no relaying: a
-recipient without an account is refused with ``550`` (a legitimate test case, not a failure). Commands out of order
+Commands: ``EHLO``/``HELO``, ``AUTH PLAIN`` (with the initial response or after ``334``; the account's password,
+``535`` otherwise - a legitimate test case; the journal never holds the password), ``MAIL FROM:<addr> [params]``,
+``RCPT TO:<addr>``, ``DATA`` (dot-unstuffed, at most `MAX_MESSAGE` bytes), ``RSET``, ``NOOP``, ``VRFY`` (``252``) and
+``QUIT``. Authentication is offered, never required (the plain listener serves the fixtures that send without it; the
+implicit-TLS listener of `MailDouble.smtps` serves clients that sign in), and there is no relaying: a recipient
+without an account is refused with ``550`` (a legitimate test case, not a failure). Commands out of order
 are ``503``, unknown commands ``500`` and invalid arguments ``501``; these three are failures of the double's state,
 because the clients under test (``smtplib`` in fixtures, the auth-page double) never send them.
 """
 
 from __future__ import annotations
 
+import base64
+import binascii
 import re
 import socket
 from typing import TYPE_CHECKING
@@ -35,6 +40,7 @@ class SMTPConnection(Connection):
         self.greeted = False
         self.sender: str | None = None
         self.recipients: list[str] = []
+        self.user: str | None = None
 
     def reply(self, code: int, text: str, command: str, body: object = None, *, failure: str | None = None) -> None:
         lines = text.split("\n")
@@ -64,7 +70,7 @@ class SMTPConnection(Connection):
             handler(argument.strip())
 
     def cmd_ehlo(self, argument: str) -> None:
-        self._greet("EHLO", argument, f"{HOSTNAME}\n8BITMIME\nSIZE {MAX_MESSAGE}")
+        self._greet("EHLO", argument, f"{HOSTNAME}\n8BITMIME\nSIZE {MAX_MESSAGE}\nAUTH PLAIN")
 
     def cmd_helo(self, argument: str) -> None:
         self._greet("HELO", argument, HOSTNAME)
@@ -80,6 +86,25 @@ class SMTPConnection(Connection):
     def _reset(self) -> None:
         self.sender = None
         self.recipients = []
+
+    def cmd_auth(self, argument: str) -> None:
+        mechanism, _, response = argument.partition(" ")
+        if not self.greeted or self.user is not None or mechanism.upper() != "PLAIN":
+            self.reply(503 if mechanism.upper() == "PLAIN" else 504, "AUTH not possible", "AUTH", failure=None)
+            return
+        if not response:
+            self.write(b"334 \r\n")
+            response = self.readline().decode("ascii", "replace").strip()
+        try:
+            _zid, user, password = base64.b64decode(response, validate=True).decode("utf-8").split("\0")
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            self.reply(501, "Cannot decode the response", "AUTH", failure=None)
+            return
+        if self.store.authenticate(user, password) is None:
+            self.reply(535, "5.7.8 Authentication credentials invalid", "AUTH", {"user": user}, failure=None)
+            return
+        self.user = user
+        self.reply(235, "2.7.0 Authentication successful", "AUTH", {"user": user})
 
     def cmd_rset(self, argument: str) -> None:
         self._reset()

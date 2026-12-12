@@ -67,7 +67,10 @@ Routes (`ROUTES`, the REST subset the runner uses, 05-runner.md §11.4 and §12.
   signature only in ``verification``); with a custom author or committer it stays ``unsigned``. A ref update (or a
   new ref) with it to a commit that changes ``.github/workflows/``, and a merge of a pull request whose changes reach
   there, need ``workflows: write`` (``403`` otherwise), and so does ``POST …/git/trees`` with an entry below
-  ``.github/workflows/`` (``403 Resource not accessible by integration`` otherwise, as GitHub answers it).
+  ``.github/workflows/`` (``403 Resource not accessible by integration`` otherwise, as GitHub answers it). On a
+  repository it reaches, its reads need their permission as GitHub enforces it on a private repository
+  (`READ_PERMISSIONS`: ``GET /pulls/{n}`` pull requests, ``GET /issues/{n}`` of a pull request's number pull requests),
+  and the draft mutations of GraphQL also ``contents: write`` (`DRAFT_WRITES`).
   ``GET /users/{login}`` answers the public profile of any seeded account (a bot with ``type: Bot``; an unknown login
   ``404``), also without a credential, as GitHub does (`PUBLIC_ROUTES`: the only route that takes no credential; an
   unknown or revoked credential stays ``401``).
@@ -371,7 +374,7 @@ READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "get_commit": ("contents",),
     "compare": ("contents",),
     "list_pulls": ("pull_requests",),
-    "get_pull": ("pull_requests", "contents"),
+    "get_pull": ("pull_requests",),
     "pull_files": ("pull_requests",),
     "pull_commits": ("pull_requests",),
     "list_reviews": ("pull_requests",),
@@ -382,9 +385,18 @@ READ_PERMISSIONS: dict[str, tuple[str, ...]] = {
     "combined_status": ("statuses",),
     **dict.fromkeys(ACTIONS_READS, ("actions",)),
 }
-"""Which installation permission a read route needs at ``read`` or more, as GitHub's "Permissions required for GitHub
-Apps" lists them (ADR-681): one of them where GitHub takes either (`GET /pulls/{n}`: pull requests or contents; the
-comments of an issue: issues or pull requests); ``metadata`` every installation token holds."""
+"""Which installation permission a read route needs at ``read`` or more, as GitHub enforces it on a private repository
+(ADR-681): one of them where GitHub takes either (the comments of an issue: issues or pull requests); ``metadata``
+every installation token holds. ``GET /pulls/{n}`` needs pull requests: GitHub's list names contents as well, but it
+refused that read to a token with contents alone on a private repository of a second organization. An issue route on
+a pull request's number needs pull requests instead (`PULL_READS`, `_installation_read`)."""
+PULL_READS = frozenset({"get_issue"})
+"""Issue reads GitHub decides by `pull_requests` instead of `issues` for an App's installation token when the number is
+a pull request (`_installation_read`; GitHub refused `GET /issues/{n}` of a pull request to a token with issues
+alone)."""
+DRAFT_WRITES = "contents"
+"""What the draft mutations also need of an App's installation token besides pull requests at ``write``: GitHub answers
+``markPullRequestReadyForReview`` and ``convertPullRequestToDraft`` ``FORBIDDEN`` without ``contents: write``."""
 SIGNING_SCOPES = ("read:ssh_signing_key", "write:ssh_signing_key", "admin:ssh_signing_key")
 """The classic scopes of SSH signing keys, each including the ones before it."""
 JWT_ROUTES = frozenset({"app", "app_installations", "app_installation", "app_access_token", "repo_installation"})
@@ -1063,7 +1075,7 @@ class _Handler(DoubleHandler):
             needed = self._installation_write(call, repo, needed)
             if needed is not None and not token.grants(needed):
                 raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
-            readable = READ_PERMISSIONS.get(call.route.name, ())
+            readable = self._installation_read(call, repo, READ_PERMISSIONS.get(call.route.name, ()))
             if needed is None and readable and not any(token.reads(name) for name in readable):
                 raise Reply(403, render.error_body(403, NOT_BY_INTEGRATION))
             return
@@ -1090,9 +1102,20 @@ class _Handler(DoubleHandler):
         """The write permission an installation token needs for the route: on an issue number that is a pull request,
         GitHub decides `PATCH /issues/{n}` and `POST /issues/{n}/comments` by `pull_requests: write` and refuses
         `issues: write` alone (`403`); on an issue, by `issues: write`."""
-        number = call.params.get("number")
-        on_pull = isinstance(number, str) and number.isdigit() and int(number) in repo.pulls
+        on_pull = _Handler._on_pull(call, repo)
         return "pull_requests" if call.route.name in PULL_WRITES and on_pull else needed
+
+    @staticmethod
+    def _installation_read(call: Call, repo: Repo, readable: tuple[str, ...]) -> tuple[str, ...]:
+        """The read permissions an installation token needs for the route: on an issue number that is a pull request,
+        GitHub decides `GET /issues/{n}` by `pull_requests` and refuses `issues` alone (`PULL_READS`)."""
+        return ("pull_requests",) if call.route.name in PULL_READS and _Handler._on_pull(call, repo) else readable
+
+    @staticmethod
+    def _on_pull(call: Call, repo: Repo) -> bool:
+        """Whether the route's `number` is a pull request of `repo`."""
+        number = call.params.get("number")
+        return isinstance(number, str) and number.isdigit() and int(number) in repo.pulls
 
     def _check_moved(self, call: Call) -> None:
         """The redirect of a former name of a repository the token reaches (HOT-56, `repos` module docstring)."""
@@ -1890,7 +1913,8 @@ class _Handler(DoubleHandler):
         """``POST /graphql`` (HOT-30): the two mutations of a pull request's draft state,
         ``convertPullRequestToDraft`` and ``markPullRequestReadyForReview`` with ``variables.id``, answered like GitHub:
         ``200`` with ``data`` or ``errors`` (``NOT_FOUND`` for a node the token cannot see, ``FORBIDDEN`` without the
-        right to write pull requests, ``UNPROCESSABLE`` for a closed pull request), and the A38 guard's query of a pull
+        right to write pull requests - an App's installation token also without ``contents: write``, `DRAFT_WRITES` -,
+        ``UNPROCESSABLE`` for a closed pull request), and the A38 guard's query of a pull
         request's ``reviewThreads`` (`_review_threads`). Any other query is a failure."""
         body = call.json_body()
         query, variables = body.get("query"), body.get("variables")
@@ -1908,15 +1932,26 @@ class _Handler(DoubleHandler):
             return 200, graphql_error(mutation, "NOT_FOUND", message), []
         repo, pull = found
         call.params.update(owner=repo.owner, repo=repo.name)
-        try:
-            self._check_repo_access(call)
-        except Reply as refused:
-            kind = "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
-            return 200, graphql_error(mutation, kind, "Resource not accessible by integration"), []
+        kind = self._mutation_refusal(call, repo)
+        if kind is not None:
+            return 200, graphql_error(mutation, kind, NOT_BY_INTEGRATION), []
         if pull.state != "open":
             return 200, graphql_error(mutation, "UNPROCESSABLE", "Pull request is closed"), []
         pull.draft, pull.updated = mutation == "convertPullRequestToDraft", self.double.world.stamp()
         return 200, {"data": {mutation: {"pullRequest": {"isDraft": pull.draft}}}}, []
+
+    def _mutation_refusal(self, call: Call, repo: Repo) -> str | None:
+        """The GraphQL error type of a draft mutation the token may not run on `repo` (``NOT_FOUND`` where it does not
+        reach it, ``FORBIDDEN`` without pull requests at ``write`` - an App's installation token also without
+        ``contents: write``, `DRAFT_WRITES`), None when it may."""
+        try:
+            self._check_repo_access(call)
+        except Reply as refused:
+            return "NOT_FOUND" if refused.status == 404 else "FORBIDDEN"
+        token = call.the_token
+        if token.kind == "installation" and token.reaches(repo) and not token.grants(DRAFT_WRITES):
+            return "FORBIDDEN"
+        return None
 
     def _graphql_query(self, call: Call, query: object, variables: object) -> Result | None:
         """The queries `_r_graphql` answers (`_review_threads`, `_background_pulls`); None for any other request."""
@@ -1936,15 +1971,15 @@ class _Handler(DoubleHandler):
         ``GET …/pulls/{n}``: the first read after a move starts it), the refs' ``target`` null for a deleted branch. A
         number without a pull request is ``null`` with a ``NOT_FOUND`` error at its alias, the others are answered; the
         repository is checked as that REST read: ``null`` with ``NOT_FOUND`` where the token does not reach it,
-        ``FORBIDDEN`` where it may not read it (an App's installation token without ``pull_requests`` or ``contents``
-        read). A query of another form is a failure."""
+        ``FORBIDDEN`` where it may not read it (an App's installation token without ``pull_requests`` read). A query
+        of another form is a failure."""
         owner, name = variables.get("owner"), variables.get("name")
         aliases = BACKGROUND_ALIAS_RE.findall(query)
         if not isinstance(owner, str) or not isinstance(name, str) or not aliases or BACKGROUND_FIELDS not in query:
             self.double.fail(f"{call.route.key}: malformed background query")
             return 200, graphql_error(None, "UNSUPPORTED", "The double does not answer this query."), []
         # checked as the REST read of a pull request of the repository (`GET …/pulls/{n}`): `404` where the token does
-        # not reach it, `403` for an App's installation token without `pull_requests` or `contents` read
+        # not reach it, `403` for an App's installation token without `pull_requests` read
         reading = replace(call, route=GET_PULL, params={"owner": owner, "repo": name, "number": "1"})
         try:
             self._check_repo_access(reading)

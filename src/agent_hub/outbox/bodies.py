@@ -97,6 +97,7 @@ OUTBOX_AUDIT_ACTIONS = (
     "session.context_fact",
     "vault.ssh",
     "vault.telegram",
+    "mail.write",
 )
 """A copy of `contracts/enums/outbox-audit-actions.json` (a test compares them)."""
 OPERATION_ERROR_CODES = (
@@ -991,7 +992,20 @@ class MailRead(Strict):
     count: Annotated[int, Field(ge=0, le=20)]
     waited_seconds: Annotated[int, Field(ge=0, le=330)]
     timed_out: bool
-    result: Literal["ok", "not_found", "upstream_error", "timeout"]
+    result: Literal["ok", "not_found", "upstream_error", "timeout", "rights_denied", "hub_unreachable"]
+
+
+class MailWrite(Strict):
+    """`mail.write` (ADR-904 stage S2a): a session drafted, sent or labelled mail in a mailbox - which of the three,
+    the number of recipients and the outcome, never an address, the subject, the body, a flag or a folder."""
+
+    operation_id: Uuid7
+    owner_id: Uuid7
+    action: Literal["draft", "send", "label"]
+    recipients: Annotated[int, Field(ge=0, le=50)]
+    result: Literal[
+        "ok", "params_invalid", "rights_denied", "not_found", "upstream_error", "timeout", "hub_unreachable"
+    ]
 
 
 class DfxRead(Strict):
@@ -1165,6 +1179,7 @@ AUDIT_DETAILS: dict[str, type[Strict]] = {
     "session.model_switched": ModelSwitched,
     "session.prompt_withdrawn": NoDetail,
     "mail.read": MailRead,
+    "mail.write": MailWrite,
     "dfx.read": DfxRead,
     "cloudflare.pages": CloudflarePages,
     "vault.web_request": VaultWebRequest,
@@ -1228,6 +1243,7 @@ class AuditBody(Strict):
         "session.context_fact",
         "vault.ssh",
         "vault.telegram",
+        "mail.write",
     ]
     result: Literal["ok", "denied", "rejected", "duplicate", "failed"]
     task_id: Uuid7 | None = None

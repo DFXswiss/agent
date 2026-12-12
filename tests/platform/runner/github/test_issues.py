@@ -379,15 +379,31 @@ def test_update_issue_closes_reopens_renames_and_relabels(store_dsn: str, gh: Gi
     with_env(store_dsn, gh, body)
 
 
-def test_update_issue_never_changes_a_pull_request(store_dsn: str, gh: GitHub) -> None:
+def test_update_issue_changes_only_the_state_of_a_pull_request(store_dsn: str, gh: GitHub) -> None:
+    """A pull request's number: `state` alone closes or reopens it; a title, text, labels or a state reason are
+    `github.update_pull_request`'s or none GitHub keeps for it, and nothing is changed."""
+
     async def body(env: Env) -> None:
-        changes: list[dict[str, Any]] = [{"state": "closed"}, {"title": "Renamed"}, {"labels": []}]
+        changes: list[dict[str, Any]] = [
+            {"title": "Renamed"},
+            {"labels": []},
+            {"body": "x"},
+            {"state": "closed", "state_reason": "completed"},
+            {"state": "closed", "title": "Renamed"},
+        ]
         for params in changes:
             failed = await fails(env, "github.update_issue", {"repo": REPO, "number": 4, **params})
             assert (failed.code, failed.message, failed.retryable) == ("not_found", issues.PULL_REQUEST, False)
-        assert gh.journal() == [f"GET /repos/{REPO}/issues/4"] * 3
+        assert gh.journal() == [f"GET /repos/{REPO}/issues/4"] * len(changes)
         pull = next(p for p in gh.repo()["pulls"] if p["number"] == 4)
         assert (pull["state"], pull["title"]) == ("open", "Feature")
+        closed = await execute(env, "github.update_issue", {"repo": REPO, "number": 4, "state": "closed"})
+        assert (closed["number"], closed["state"], closed["title"]) == (4, "closed", "Feature")
+        assert next(p for p in gh.repo()["pulls"] if p["number"] == 4)["state"] == "closed"
+        reopened = await execute(env, "github.update_issue", {"repo": REPO, "number": 4, "state": "open"})
+        assert reopened["state"] == "open"
+        assert next(p for p in gh.repo()["pulls"] if p["number"] == 4)["state"] == "open"
+        assert gh.journal()[-4:] == [f"GET /repos/{REPO}/issues/4", f"PATCH /repos/{REPO}/issues/4"] * 2
         disabled = await fails(env, "github.update_issue", {"repo": QUIET, "number": 1, "title": "x"})
         assert (disabled.code, disabled.message) == ("not_found", ops.ISSUES_DISABLED)
 

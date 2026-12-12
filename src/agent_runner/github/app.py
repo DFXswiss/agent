@@ -46,7 +46,9 @@ operation it is opened for (`scope_of`: the operation's type and the `repo` of i
 operation is opened with it (`ops.identity_client`, `ops.actor_client`, `ops.client_of(..., operation=...)`), in the
 pre-check and in the executor alike, and the token is minted when the client is opened. A request of such a client to
 another repository than the scope's is refused by GitHub like any request the token does not reach. Each type asks
-for exactly the permissions of the endpoints its path calls (`WANTED`). Every write of the App that brings a change
+for exactly the permissions of the endpoints its path calls (`WANTED`), as GitHub enforces them on a private repository
+(a public one answers every read to any token, so a missing read permission shows only there); a draft change of
+`github.update_pull_request` also writes `contents` (`writes_of`, `DRAFT`). Every write of the App that brings a change
 below `.github/workflows/` widens the scope by `workflows: write` (`widened`, `EXTRA`, `ops.widened_client`): a push,
 a new branch, `github.merge`, the forced move of `github.rebase` and the keeper's merge, each decided from the commits
 between the ref's old and new tip (`push.workflows_between`), a `github.commit` whose tree entries reach there
@@ -127,35 +129,41 @@ CHECKS = {**META, "checks": "read", "statuses": "read"}
 READ: Mapping[str, str] = {**CONTENTS, "pull_requests": "read"}
 """Contents and pull requests read: the pull status with its migration check (`ops.READ_PULL_STATUS`)."""
 BRANCH = {**META, "contents": "write"}
+ON_BRANCH: Mapping[str, str] = {**BRANCH, "pull_requests": "read"}
+"""A write of a pull request's branch that reads the pull request first (`GET /pulls/{n}`): GitHub refuses that read to
+an installation token without `pull_requests` on a private repository, also when it holds `contents` (the refusal of
+`github.merge_base` on a private repository of a second organization; a public repository answers it to every token)."""
 EITHER: Mapping[str, str] = {**META, "issues": "write", "pull_requests": "write"}
-"""A comment on an issue number, which may name an issue or a pull request: GitHub asks `issues: write` for an issue
+"""A write to an issue number, which may name an issue or a pull request: GitHub asks `issues: write` for an issue
 and `pull_requests: write` for a pull request (`issues: write` alone is refused there). Which one it is would need a
-read before the token, with a permission of its own and a mint more per comment, so both are asked (ADR-681 section
-2). `github.update_issue` reads the number first and never writes to a pull request: `issues` alone."""
+read before the token, with a permission of its own and a mint more per write, so both are asked (ADR-681 section
+2): a comment, and `github.update_issue`, which closes or reopens a pull request's number as well."""
 ON_PULL: Mapping[str, str] = {**META, "pull_requests": "write"}
 """An A38 review comment (`REVIEW`): the A38 guard counts it only on a pull request, so `issues` is not asked."""
 WANTED: Mapping[str, Mapping[str, str]] = {
     # exactly the endpoints the type's path calls, pre-check included (ADR-681 section 2; GitHub's "Permissions
-    # required for GitHub Apps"); a type not named here gets `META`. Git refs, commits, trees, blobs, compare,
-    # contents, tarball, upload-pack: `contents`; `GET /pulls/{n}`: `pull_requests` or `contents`; the list of pull
-    # requests, their files, commits, reviews and review threads: `pull_requests`; issues: `issues`; check runs:
-    # `checks`; the combined status: `statuses`. What parameters or the merge's gates add is read (`scope_of`).
-    **dict.fromkeys(
-        ("github.create_branch", "github.commit", "github.push", "github.rebase", "github.merge_base"), BRANCH
-    ),
+    # required for GitHub Apps", as GitHub enforces them on a private repository); a type not named here gets `META`.
+    # Git refs, commits, trees, blobs, compare, contents, tarball, upload-pack: `contents`; `GET /pulls/{n}`, the list
+    # of pull requests, their files, commits, reviews and review threads: `pull_requests`; issues: `issues` (an issue
+    # number that is a pull request: `pull_requests`); check runs: `checks`; the combined status: `statuses`. What
+    # parameters or the merge's gates add is read (`scope_of`), what a draft change adds is written (`writes_of`).
+    **dict.fromkeys(("github.create_branch", "github.commit", "github.push", "github.rebase"), BRANCH),
+    "github.merge_base": ON_BRANCH,  # the pull request's head and base (`GET /pulls/{n}`), then git objects
     "github.keeper_merge": {**BRANCH, "pull_requests": "read"},  # the open pull requests and a pull request's files
-    # PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`), the migration check's `pull_requests`
-    # from a declaring base (`merge.MIGRATION_READS`, ADR-855)
-    "github.merge": BRANCH,
+    # GET and PUT /pulls/{n}/merge; the gates' reads come from the settings (`reading`); the migration check's
+    # pull request files (`merge.MIGRATION_READS`, ADR-855) need nothing more
+    "github.merge": ON_BRANCH,
     "github.create_pull_request": {**META, "pull_requests": "write"},  # with a body also CONTRIBUTING (`TEXT`)
-    "github.update_pull_request": {**META, "pull_requests": "write"},  # labels: PATCH /issues/{n} of a pull request
+    # labels: PATCH /issues/{n} of a pull request; a draft change also `contents: write` (`DRAFT`)
+    "github.update_pull_request": {**META, "pull_requests": "write"},
     # POST /issues/{n}/comments: GitHub decides by `issues` on an issue and by `pull_requests` on a pull request, so
     # both (`EITHER`); an A38 review comment is always on a pull request (`wanted`)
     "github.comment": EITHER,
     "github.create_issue": {**META, "issues": "write"},
-    "github.update_issue": {**META, "issues": "write"},  # a pull request's number is refused before PATCH /issues/{n}
+    # GET and PATCH /issues/{n}: on a pull request's number GitHub decides by `pull_requests` (its state alone)
+    "github.update_issue": EITHER,
     "github.list_issues": ISSUES,
-    "github.get_issue": ISSUES,
+    "github.get_issue": {**ISSUES, "pull_requests": "read"},  # GET /issues/{n} of a pull request's number
     **dict.fromkeys(("github.get_pull_request", "github.list_pull_requests", "github.list_reviews"), PULLS),
     "github.list_commits": PULLS,
     "github.get_checks": CHECKS,
@@ -167,7 +175,8 @@ WANTED: Mapping[str, Mapping[str, str]] = {
     "github.bundle": CONTENTS,
     "github.read_pull_status": READ,  # the background readers (`ops.READ_*`)
     "github.read_pulls": PULLS,
-    "github.read_contents": CONTENTS,
+    "github.read_contents": {**CONTENTS, "pull_requests": "read"},  # `GET /pulls/{n}` and a git ref of the watches
+    "github.read_refs": CONTENTS,  # a git ref alone: an upstream's tip
     # the approval gate (ADR-871): the pull request, its files, comments, commits and review threads, the trusted
     # `pr-guard.json` and override, the head's checks and status; its own check run and the approval of held runs
     "github.approval_gate": {
@@ -192,6 +201,10 @@ TEXT = frozenset({"contents"})
 REVIEW = frozenset({"contents", "pull_requests"})
 """What an A38 review comment or local CI report also reads: the A38 guard's pull request, review threads, reviews,
 comments, files, commits, compare, `REVIEW.md` and `.github/a38.json` (`scope_of`, `comments.comment`, `a38_report`)."""
+DRAFT = frozenset({"contents"})
+"""What a draft change of `github.update_pull_request` also writes (`writes_of`): GitHub refuses the GraphQL mutations
+`markPullRequestReadyForReview` and `convertPullRequestToDraft` to an installation token without `contents: write`
+(`FORBIDDEN`, "Resource not accessible by integration"), also when it holds `pull_requests: write`."""
 
 
 class NotInstalled(Exception):
@@ -317,17 +330,25 @@ def reads_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
     return frozenset()
 
 
+def writes_of(op_type: object, params: Mapping[str, Any]) -> frozenset[str]:
+    """What the parameters add to write: `DRAFT` for a draft change of `github.update_pull_request`."""
+    if op_type == "github.update_pull_request" and "draft" in params:
+        return DRAFT
+    return frozenset()
+
+
 def scope_of(operation: Any) -> Scope:
     """The scope of the operation a client is opened for: its type and the `repo` of its parameters (None when it
-    names none or none in the form `owner/name`), widened by `EXTRA`, with what its parameters (`reads_of`) and the
-    running block (`READING`) add to read. An operation without type gets `META`."""
+    names none or none in the form `owner/name`), widened by `EXTRA` and what its parameters add to write
+    (`writes_of`), with what its parameters (`reads_of`) and the running block (`READING`) add to read. An operation
+    without type gets `META`."""
     op_type, params = getattr(operation, "type", None), getattr(operation, "params", None)
     found = params if isinstance(params, Mapping) else {}
     repo = found.get("repo")
     return Scope(
         op_type if isinstance(op_type, str) else None,
         repo if isinstance(repo, str) and REPO_RE.fullmatch(repo) else None,
-        EXTRA.get(),
+        EXTRA.get() | writes_of(op_type, found),
         reads_of(op_type, found) | READING.get(),
     )
 

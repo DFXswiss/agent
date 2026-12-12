@@ -830,7 +830,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   oben. Die will ich sehen. Und irgendwelche Listen, die kannst du verstecken.“): Unter den Kennzahlen stehen die zwei
   Diagramme („Netto frei im Verlauf“ und „Tokenverbrauch pro Stunde“) offen oben auf der Seite, darunter nur die (bis
   zu drei) Abos, die eine Anmeldung oder Prüfung brauchen; die Liste der Abos ist hinter einer Zeile „Abos anzeigen
-  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahme von C6 für diese Seite).
+  (n)“ zugeklappt, die volle Liste `/subscriptions/all` bleibt ([ADR-796](adr/796-calm-pages.md) §8, Ausnahmen von C6 und C2 für diese Seite: die beiden Diagramme stehen untereinander in voller Breite, die Seite darf höher sein).
 
 <a id="e-31"></a>
 
@@ -1142,6 +1142,17 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Damit ändert sich die Standardansicht von [§6 Punkt 6](#k-6-b6) erneut; das Aussehen und die Bedienung des Tabs
   „Claude Code“ bleiben, wie oben festgelegt ([ADR-105](adr/105-claude-code-view-as-task-default.md), Nachtrag vom
   2026-12-02).
+- **Änderung 2026-12-12 (Rahmen und Scrollposition, Pull Request #1014):** Auf den Bericht des Auftraggebers vom
+  2026-12-12 hin, als Fehler behoben und ohne Schalter: Der Tab „Claude Code“ steht wie jeder andere Tab im Rahmen der
+  Seite – Kopfzeile und Navigation der App bleiben sichtbar – und füllt die Höhe, die darunter frei ist; sein Aussehen
+  (dunkel, Terminalschrift, schlanke Leiste mit Zurück, Titel und Tabs, die Eingabebox unten) bleibt. Der Rahmen behält
+  dabei das Farbschema der App, nur die Fläche des Protokolls ist dunkel. „Über die ganze Fläche“ und „ohne
+  Web-Rahmen“ gelten nur noch auf Wunsch: Die Schaltfläche „Vollbild“ legt das Protokoll über das ganze Fenster, dieselbe
+  Schaltfläche („Vollbild verlassen“) oder Esc führt zurück; im Vollbild verlässt Esc zuerst das Vollbild und
+  unterbricht erst ein zweites Esc den laufenden Turn. Das Protokoll öffnet an der neuesten Zeile, wie ein Terminal, und
+  bleibt dort, während neue Zeilen kommen; hat die Person nach oben gescrollt, springt es nicht, und „Zum neuesten
+  Eintrag springen“ führt zurück. „Mehr laden“ hält die sichtbare Stelle. Dasselbe gilt für die Seite „Orchestrator“,
+  die den Task des Orchestrators auf diesem Tab öffnet ([spec/06-web.md](spec/06-web.md) §5.2a).
 
 <a id="e-45"></a>
 
@@ -1181,7 +1192,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Bytes gehen live und Ende-zu-Ende verschlüsselt zwischen dem Rechner der Person und der VM und werden nirgends
   gespeichert oder aufgezeichnet.
 - **Umsetzung:** gebaut – Aufzeichnung in Gast, Runner, Hub und Web entfernt; der Tab „Claude Code“ und die
-  Session-Ansicht zeigen das Textprotokoll; vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
+  Session-Ansicht zeigen das Textprotokoll (der Tab seit 2026-12-12 im Rahmen der Seite und an der neuesten Zeile
+  geöffnet, Vollbild auf Wunsch, [E-43](#e-43), Pull Request #1014); vorhandene Aufzeichnungen löscht der Gast beim Start (Journal,
   `terminal.cast`), der Runner vor seinem ersten Push (Outbox) und der Hub mit `agent-hub storage-cleanup --phase
   terminal` aus #329 (HOT-37 Teil 2); lokale Sessions waren nach [E-47](#e-47) Text (Textprotokoll und Texteingabe,
   [ADR-308](adr/308-local-agent-desktop-launcher.md); entfernt nach [E-51](#e-51)); die Prüfung gegen Rückfall ist
@@ -2269,7 +2281,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   [calm-pages-work-packages.md](calm-pages-work-packages.md) und unter [Offene Abweichungen](#d-offen); die offenen
   Entscheide des Auftraggebers (Anrede, Begriffe, Grenzwerte und weitere) nennt ADR-796.
   **Geändert 2026-12-11** für „Meine Abos“ (`/subscriptions`): die zwei Diagramme stehen offen oben, die Liste ist
-  zugeklappt – eine Ausnahme von C6 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
+  zugeklappt, die Diagramme stehen untereinander in voller Breite – Ausnahmen von C6 und C2 für diese Seite ([ADR-796](adr/796-calm-pages.md) §8, [E-30](#e-30)).
 
 <a id="e-71"></a>
 
@@ -2455,7 +2467,12 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 - **Umsetzung:** umgesetzt – [ADR-896](adr/896-workspace-members-see-the-use-of-the-workspace.md)
   (`agent_hub.subscriptions.usage`, `hours`; Seite „Wer hat wie viel genutzt“, Diagramm auf „Meine Abos“,
   `agent-platform subscriptions usage` und `hours`). Die Token-Dateien des Operators haben keine Zeilen des Verbrauchs
-  und zählen nicht mit.
+  und zählen nicht mit. **Geschärft durch die Entscheidung des Owners vom 2026-12-11** zur Seite „Wer hat wie viel
+  genutzt“, Wortlaut: „diese darstellung macht überhaupt keinen sinn, ich will wissen welcher mitarbeiter wieviel
+  kontigent verbraucht hat, von welchem abo er es verbraucht hat ist absolutes detail“: Die Seite zeigt eine Zeile je
+  Person (Mitarbeiter, Kollege, Agent je eigene Zeile), nach Verbrauch geordnet, in Prozent des Kontingents eines Abos
+  (100 % = das volle Fenster eines Abos; der Hub rechnet es); welche Abos eine Person genutzt hat, ist ein Detail auf
+  Nachfrage, die Ansicht je Abo ein Nebenlink ([ADR-103](adr/103-subscription-usage-per-person.md) §7).
 
 <a id="e-76"></a>
 
