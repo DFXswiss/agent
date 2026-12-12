@@ -1,9 +1,9 @@
 """The agent program of a start (``agent_program``, ADR-1027): a session runs exactly its program or fails visibly.
 
-Without the relay upstream of #1030, and always with access kind ``subscription`` (owner point ADR-1027 section 12 b
-and c), a start of a relay-only program is ``409 combination_unavailable`` with cause ``relay``; with the relay it is
-``device_runtime`` until the session manager drives that program. Nothing is created and the first program never runs
-instead (no fallback).
+With access kind ``subscription`` (owner point ADR-1027 section 12 b and c), and on a guest whose gateway had no relay
+upstream, a start of a relay-only program is ``409 combination_unavailable`` with cause ``relay``; with the relay
+(every guest of this release) it is ``device_runtime`` until the session manager drives that program. Nothing is
+created and the first program never runs instead (no fallback).
 """
 
 from __future__ import annotations
@@ -35,8 +35,10 @@ def test_a_relay_only_program_without_the_relay_is_combination_unavailable_relay
     schemas: SchemaSet,
     context: ControlContext,
     fake_system: FakeSystem,
+    monkeypatch: pytest.MonkeyPatch,
     program: str,
 ) -> None:
+    monkeypatch.setattr(relay, "relay_upstream", lambda: False)  # a guest whose gateway had no relay upstream
     body = started(program)
     assert schemas.errors("guest/sessions-create.request.json", body) == []
     reply = control_client.request("POST", "/v1/sessions", body)
@@ -51,10 +53,9 @@ def test_a_relay_only_program_without_the_relay_is_combination_unavailable_relay
 def test_with_the_relay_a_subscription_stays_relay_and_a_key_needs_the_runtime(
     manager: sessions.SessionManager,
     control_client: ControlClient,
-    monkeypatch: pytest.MonkeyPatch,
     program: str,
 ) -> None:
-    monkeypatch.setattr(relay, "relay_upstream", lambda: True)
+    assert relay.relay_upstream()  # the relay of ADR-538 section 3a is this guest's gateway upstream
     login = control_client.request("POST", "/v1/sessions", started(program, "subscription"))
     assert (login.status, login.json()) == (409, {"error": "combination_unavailable", "detail": {"cause": "relay"}})
     key = control_client.request("POST", "/v1/sessions", started(program))

@@ -9,26 +9,41 @@ Each request goes through these steps; the first that fails answers ``{"error": 
    (``x-goog-api-key``), exactly one distinct value, resolved by the control process for the connecting UID: else
    ``401 unauthorized`` (``429 rate_limited`` while the UID's failure limit holds).
 2. **Wire** - the request must fit the family's wire (``wires.py``): else its status and code.
-3. **Relay** - the request is handed to ``FORWARD``, the gateway's relay upstream of pull request #1030 (grant, model
-   allow-list, turn gate, usage and streaming are the relay path's). Until #1030 connects it, ``FORWARD`` answers ``503
-   combination_unavailable`` detail ``relay``: nothing leaves the VM, and there is no other upstream - no provider
-   address and no provider key exist on this path.
+3. **Relay** - the request is handed to ``FORWARD``, the gateway's relay upstream (``through_relay``): the session's
+   provisioning from the runner (the hand-off and store of ``gateway.Gateway``, ``provisioned``) must be the relay
+   form (``relay_grant``: upstream ``<relay>/<wire>``, ``Authorization: Bearer <grant token>``) - anything else, or
+   none, is ``503 combination_unavailable`` detail ``relay``: there is no other upstream, no provider address and no
+   provider key on this path. The model must be one of the provisioning's (``400 model_not_allowed``). The body goes
+   unchanged to ``<relay>/<wire><path>`` with only the wire's forwarded query keys (``alt`` of the Gemini wire), the
+   grant as the one credential header, ``Content-Type`` and ``Accept-Encoding: identity``; the session token never
+   leaves the VM. The relay's answer is streamed back unchanged (status, end-to-end headers, body); the relay checks
+   the grant and the order, injects the provider's key and reports usage and refusals itself (ADR-538 section 3a).
+   An unreachable relay is ``502 unavailable``.
 
 The control process unreachable is ``503 unavailable`` (``api_routes/model.py``).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import http.client
+import ssl
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from email.message import Message
 from typing import Any
+from urllib.parse import urlencode
 
 from agent_guest import peer
 from agent_guest.apisock import ApiClient, AuthLimited
+from agent_guest.gateway import RESPONSE_DROPPED, gateway_for
+from agent_guest.gateway_credentials import Credential
 from agent_guest.relay import DETAIL_RELAY, UNAVAILABLE
 from agent_guest.routing import Request, Response, json_response
 from agent_guest.wires import Wire, WireRefused, WireRequest, wire_for
+
+CHUNK = 64 * 1024
+CONNECT_TIMEOUT = 30.0
+READ_TIMEOUT = 600.0
 
 
 def relay_error(status: int, code: str, message: str, detail: str | None = None) -> Response:
@@ -68,20 +83,88 @@ class RelayCall:
     request: Request
     path: str
     raw: bytes
+    control: ApiClient
+    peer_table: str = ""
 
 
 Forward = Callable[[RelayCall], Response]
 
 
 def not_connected(call: RelayCall) -> Response:
-    """``FORWARD`` until #1030 connects the relay upstream (module docstring, step 3)."""
+    """The answer without a relay provisioning (module docstring, step 3)."""
     del call
     message = "Model access of this program runs only through the central model relay, which is not connected."
     return relay_error(503, UNAVAILABLE, message, DETAIL_RELAY)
 
 
-FORWARD: list[Forward] = [not_connected]
-"""The connection point of #1030: its relay upstream replaces the one entry."""
+class _Body:
+    """The relay's answer body in chunks as they arrive; the connection is closed at its end, on an error or on
+    ``close()`` (``routing.Handler`` closes every body it sent or dropped)."""
+
+    def __init__(self, connection: http.client.HTTPConnection, upstream: http.client.HTTPResponse) -> None:
+        self._connection = connection
+        self._upstream = upstream
+
+    def __iter__(self) -> Iterator[bytes]:
+        try:
+            while chunk := self._upstream.read1(CHUNK):
+                yield chunk
+        finally:
+            self.close()
+
+    def close(self) -> None:
+        self._connection.close()
+
+
+def _connect(credential: Credential) -> http.client.HTTPConnection:
+    connection: http.client.HTTPConnection
+    if credential.scheme == "https":
+        connection = http.client.HTTPSConnection(
+            credential.host, credential.port, timeout=CONNECT_TIMEOUT, context=ssl.create_default_context()
+        )
+    else:
+        connection = http.client.HTTPConnection(credential.host, credential.port, timeout=CONNECT_TIMEOUT)
+    connection.connect()
+    assert connection.sock is not None
+    connection.sock.settimeout(READ_TIMEOUT)
+    return connection
+
+
+def through_relay(call: RelayCall) -> Response:
+    """``FORWARD``: the request to the central model relay (module docstring, step 3)."""
+    found = gateway_for(call.control, call.peer_table).provisioned(call.session_id)
+    if found is None or not found[0].relay:
+        return not_connected(call)
+    credential = found[0]
+    if credential.policy.context_window(call.checked.model) is None:
+        return relay_error(400, "model_not_allowed", "The model is not allowed for this session.")
+    query = {name: value for name, value in call.request.query.items() if name in call.checked.forwarded_query}
+    target = credential.base_path + call.path + (f"?{urlencode(query)}" if query else "")
+    connection: http.client.HTTPConnection | None = None
+    try:
+        connection = _connect(credential)
+        connection.putrequest("POST", target, skip_accept_encoding=True)
+        connection.putheader("Content-Type", call.request.headers.get("Content-Type") or "application/json")
+        connection.putheader(credential.auth_header, credential.auth_value)
+        connection.putheader("Accept-Encoding", "identity")
+        connection.putheader("Content-Length", str(len(call.raw)))
+        connection.endheaders(call.raw)
+        upstream = connection.getresponse()
+    except (OSError, http.client.HTTPException, ValueError):
+        if connection is not None:
+            connection.close()
+        return relay_error(502, "unavailable", "The central model relay could not be reached.")
+    headers: dict[str, str] = {}
+    for name, value in upstream.getheaders():
+        if name.lower() not in RESPONSE_DROPPED:
+            headers[name] = f"{headers[name]}, {value}" if name in headers else value
+    content_type = upstream.getheader("Content-Type") or "application/json"
+    body = _Body(connection, upstream)
+    return Response(status=upstream.status, body=body, content_type=content_type, headers=headers)
+
+
+FORWARD: list[Forward] = [through_relay]
+"""The gateway's relay upstream (module docstring, step 3); a test may replace the one entry."""
 
 
 def forward(control: ApiClient, peer_table: str, request: Request, family: str, path: str) -> Response:
@@ -99,4 +182,4 @@ def forward(control: ApiClient, peer_table: str, request: Request, family: str, 
         checked = wire.request(path, raw)
     except WireRefused as refused:
         return relay_error(refused.status, refused.code, "The request does not fit the program's wire.")
-    return FORWARD[0](RelayCall(str(session["id"]), wire, checked, request, path, raw))
+    return FORWARD[0](RelayCall(str(session["id"]), wire, checked, request, path, raw, control, peer_table))

@@ -9,19 +9,21 @@ none of them. It holds the guest's rules that do not depend on them:
 * ``PROGRAMS`` - program -> ``Program`` (family, relay-only); ``program_of(name)`` raises ``RelayError
   ("request_invalid")`` for an unknown name: a session never runs another program than it was started with (no
   fallback, ADR-1027).
-* ``refuse_plaintext(body)`` - every field of a plaintext provider credential (``PLAINTEXT_FIELDS``) is refused for a
-  relay-only family (``RelayError("plaintext_refused")``): no code path takes a provider key from the runner.
+* ``refuse_plaintext(body)`` - a relay-only family takes only the relay form of the provisioning (``relay``, the
+  session grant sealed to the boot key, ``relay_grant``): every field of a plaintext provider credential
+  (``PLAINTEXT_FIELDS``) and a body without ``relay`` is refused (``RelayError("plaintext_refused")``) - no code path
+  takes a provider key from the runner.
 * ``access_check(program, access)`` - a relay-only program with access kind ``subscription`` is
   ``combination_unavailable`` detail ``relay`` (owner point ADR-1027 section 12 b and c: the login's token must never
   reach the VM, so nothing starts until the owner decides); every relay-only program is the same while the gateway has
-  no relay upstream (``relay_upstream``, connected by #1030).
+  no relay upstream (``relay_upstream``: the relay of #1030 is connected, ``relay_gateway.FORWARD``).
 
 Pure module, standard library only.
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -72,13 +74,16 @@ def program_of(name: object) -> Program:
 
 
 def refuse_plaintext(family: str, body: Mapping[str, Any]) -> None:
-    """``plaintext_refused`` for any plaintext credential field of a relay-only family (module docstring)."""
-    if family in RELAY_FAMILIES and PLAINTEXT_FIELDS & set(body):
+    """``plaintext_refused`` for a provisioning of a relay-only family that is not the relay form (module docstring):
+    any plaintext credential field, and a body without ``relay`` (the session grant of ``relay_grant``)."""
+    if family in RELAY_FAMILIES and (PLAINTEXT_FIELDS & set(body) or "relay" not in body):
         raise RelayError("plaintext_refused")
 
 
-relay_upstream: Callable[[], bool] = lambda: False  # noqa: E731 - the connection point of #1030
-"""Whether the gateway of this guest has the central relay as upstream; #1030 connects it. False in this stand."""
+def relay_upstream() -> bool:
+    """The gateway of this guest has the central relay as upstream (``relay_gateway.FORWARD``, the relay form of
+    ``relay_grant``): always, since the relay of ADR-538 section 3a is part of this guest."""
+    return True
 
 
 def access_check(program: Program, access: str) -> None:
