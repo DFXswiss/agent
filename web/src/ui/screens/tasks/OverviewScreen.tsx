@@ -340,8 +340,8 @@ export function OverviewScreen() {
   const openOnly = open && personOn;
   const key = withOpen(hubKey(filter, activeTickets, listOrder, mine), openOnly);
   // the list applies every browser filter as well – the labels and every filter of the table (custom fields, the
-  // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the list
-  // shows them with a button to clear each (`ActiveFilters`)
+  // ranges of number, creation and last activity), as a view keeps them (ADR-455 section 6); the filter bar
+  // shows each as a chip that clears it
   const listFilters = useMemo(
     () => [...labelFilters(labels), ...table.filters.filter((item) => !HUB_COLUMNS.has(item.column))],
     [labels, table.filters],

@@ -10,8 +10,7 @@
 //   their sum "open") and "Finished today". A tile is a switch
 //   (`?show=answer|person|merge|decision|stuck|paused|result|todo|working|done`,
 //   "Waiting for an answer" while the address names none): right below it the list of exactly its tasks of this org,
-//   a windowed list paged by the hub
-//   (`AttentionGroup.tsx`). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
+//   their first ten entries (`AttentionGroup.tsx`; the windowed list paged by the hub is the sub-page). The switch "By situation | By person" (section 4.0a, ADR-095 section 5; kept in the URL as
 //   `?by=person`) shows the first ten people with their main agents instead of the list (`people/PeopleView.tsx`),
 //   with "Show all {n}" to the sub-page of every person (`/o/:org/people`, `people/PeopleScreen.tsx`).
 // - The list of the tile "Needs a decision" (`decision`) starts with the user's subscriptions that need a login or a check for
@@ -20,13 +19,13 @@
 //   `REQUESTS_LIMIT` of them, the longest waiting first, and a link to all of them at their one place, "My
 //   subscriptions" (ADR-796 section 8 point 3, C3); "Show all {n}" of the list names the tasks alone, which is what
 //   its sub-page lists.
-// - Then a compact composer (section 4.1): the context line with the organization and the workgroup selector
-//   (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
+// - Behind "New task", above the list, the compact composer (section 4.1): the context line with the organization
+//   and the workgroup selector (preselected with the default workgroup; only workgroups with `wg:write`) and the prompt field. The suggestion
 //   chips are shown while the organization has no task yet, otherwise behind "Suggestions". A user without write
 //   access anywhere sees a short note instead (controls the rights do not allow are not rendered, section 1). Next to
 //   it "Optimize processes" (ADR-097 section 6): an analysis of the organization, in the default workgroup unless
 //   chosen otherwise.
-// - Last the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
+// - In the head the link "Go to your AI subscriptions": the subscriptions are shown in one place only, the overview of the
 //   category "AI subscriptions" (rule E-61, ADR-642; until then the card "My subscriptions" repeated it here).
 // Live `attention` frames update the entries and the counters (batched in the store, counters at most once a second).
 import { useEffect, useId, useMemo, useState } from 'react';

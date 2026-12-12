@@ -27,7 +27,8 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
 8. **Approvals are prompts** starting with `Approved.` or `Declined.` (English, the same in every locale), so the agent
    needs no new input channel and the web client and the agent tool send the same text.
 9. **"Try again" only where it can help** (session, guest, computer, capacity); a refused action gets "Open task";
-   an empty balance says that the operator sets it (E-14) and offers "Continue".
+   an empty balance says that the operator sets it (E-14) and offers "Continue". Superseded by ADR-796: a refused
+   action gets no control of its own, the entry's title is the link to the task (06-web.md section 4.0).
 10. **Numbers** on the united tree: ADR 076, hub migration `0021_task_attention`, E2E scenario `E2E-58` (renumbered
     at each rebase as packages merged before this one).
 
@@ -95,7 +96,9 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
 - **Entry** = `TaskItem` with `children`: the row is then not one link; the attention line (reason, main agent state
   once its session is in the store, time in the group, helpers for "Running") follows, then the actions, "Open task"
   and the tree toggle. The task state badge stays the row's state; the main agent's own state is shown when known
-  (from the tree or the task page), because the attention row carries no session state.
+  (from the tree or the task page), because the attention row carries no session state. Superseded by ADR-796: the
+  entry's title is the link to the task (`attention.open`); the other columns, the next step, the pull requests and
+  the tree toggle stand in the entry's detail, and there is no control "Open task" (06-web.md section 4.0).
 - **Unknown task rows** (a frame of a task created elsewhere) are loaded once with `GET /v1/tasks/{task}`; an entry
   whose workgroup the verified log does not let the user read is not rendered (second check after the hub).
 - **Question**: read from the verified `operation.params` of `ref_id` (operation row and event pulled with
@@ -107,7 +110,8 @@ Architecture: [ADR-076](../adr/076-situation-view-and-attention-categories.md). 
   [ADR-642](../adr/642-every-view-in-one-place.md), 2026-12-04, to `/settings/connections` and
   `/subscriptions/access`, the pages of the sections); "Assign a computer" leads
   admins, and every writer of a private organization, to `/o/:org/devices`, others see who can do it. Read-only users
-  see the entry with "Open task" and the tree toggle only (navigation, not controls).
+  see the entry with "Open task" and the tree toggle only (navigation, not controls). Superseded by ADR-796: they see
+  the entry with its title as the link to the task and the tree toggle in its detail (06-web.md section 4.0).
 - **Badge**: `NavEntry` got an optional `Badge` component (Home registers it in its own `nav.ts`); the sidebar/row and
   the bottom bar render it, so no central list changed. The badge shows `needs_decision_mine` (hidden at 0, `99+`).
 - **Notifications**: `task.attention` texts are built from `ref` (`<category>:<reason>:…`) with the reason's plain
