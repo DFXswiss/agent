@@ -1,0 +1,222 @@
+"""Routes of the issue types area (03-api.md section 4.6.8; ADR-906 section 2, work package WM-03). Every route
+belongs to the feature `work_management`: while it is off in the hub's environment the app is built without them
+(`agent_hub.http.routing.served_routes`).
+
+- `GET /v1/orgs/{org}/issue-types` (`org:member`), `PUT /v1/orgs/{org}/issue-types/{type}` and `POST …/archive`,
+  `POST …/unarchive` (`org:admin`): the built-in and the own types of an organization.
+- `GET /v1/orgs/{org}/topics/{topic}/types` (`org:member`), `PUT …` (`org:admin`): the types a topic offers.
+- `POST /v1/orgs/{org}/topics/{topic}/keys/start` (`org:admin`): the start of a topic's keys, with the adoption of an
+  existing number list.
+- `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
+
+A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.issuetypes.task_fields`),
+never here. The writes and reads live in `agent_hub.issuetypes.store`; a write runs in one transaction. Unknown,
+malformed and forbidden IDs of a read answer `404 not_found` alike.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Callable
+from typing import Any, cast
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt
+
+from agent_hub.errors import HubError
+from agent_hub.events.routes import parse_uuid
+from agent_hub.features import WORK_MANAGEMENT
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.issuetypes import store
+from agent_hub.workgroups.routes import path_id
+
+router = HubRouter()
+NUMBER_MAX = 2**53 - 1
+
+
+class TypeRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/issue-types/{type}`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    level: str
+    icon: str
+    color: str | None = None
+
+
+class OfferedBody(BaseModel):
+    """One entry of `PUT /v1/orgs/{org}/topics/{topic}/types`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    issue_type: str
+    type_id: str | None = None
+    hidden: StrictBool = False
+
+
+class TopicTypesRequest(BaseModel):
+    """Body of `PUT /v1/orgs/{org}/topics/{topic}/types`: the full list in its order."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    types: list[OfferedBody] = Field(min_length=1, max_length=store.TOPIC_TYPES_MAX)
+
+
+class StartItem(BaseModel):
+    """One task of an adopted number list."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    task_id: str
+    number: StrictInt = Field(ge=1, le=NUMBER_MAX)
+
+
+class StartRequest(BaseModel):
+    """Body of `POST /v1/orgs/{org}/topics/{topic}/keys/start`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    items: list[StartItem] = Field(default_factory=list, max_length=store.START_ITEMS_MAX)
+
+
+class EmptyRequest(BaseModel):
+    """The empty body of an archive or unarchive request."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+def _body_id(text: str, pointer: str) -> UUID:
+    try:
+        return cast(UUID, parse_uuid(text))
+    except ValueError:
+        raise HubError("request_invalid", detail={"pointers": [pointer]}) from None
+
+
+def _archived(text: str | None) -> bool:
+    if text not in (None, "true"):
+        raise HubError("request_invalid", detail={"pointers": ["/archived"]})
+    return text is not None
+
+
+def _number(text: str) -> int:
+    """A key number of the path: a decimal without sign or leading zeros, 1 to 2^53 - 1 (`404 not_found` otherwise,
+    like a key that names nothing)."""
+    if not (text.isascii() and text.isdigit()) or text != str(int(text)) or not 1 <= int(text) <= NUMBER_MAX:
+        raise HubError("not_found")
+    return int(text)
+
+
+def _read(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return work(connection, *args, **options)
+
+
+def _write(context: HubContext, work: Callable[..., dict[str, Any]], *args: Any, **options: Any) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return work(connection, *args, now=context.clock(), **options)
+
+
+def _user(principal: Any) -> UUID:
+    return cast(UUID, principal.principal_id)
+
+
+@router.get(
+    "/v1/orgs/{org}/issue-types",
+    auth="browser",
+    right="org:member",
+    read_resource="org.issue_types",
+    feature=WORK_MANAGEMENT,
+)
+async def list_types(
+    context: Context, principal: CurrentPrincipal, org: str, *, archived: str | None = None
+) -> dict[str, Any]:
+    shown = _archived(archived)
+    return await asyncio.to_thread(_read, context, store.list_types, _user(principal), path_id(org), archived=shown)
+
+
+@router.put("/v1/orgs/{org}/issue-types/{type_id}", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def put_type(
+    context: Context, principal: CurrentPrincipal, org: str, type_id: str, body: TypeRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _write,
+        context,
+        store.put_type,
+        _user(principal),
+        path_id(org),
+        path_id(type_id),
+        level=body.level,
+        icon=body.icon,
+        color=body.color,
+    )
+
+
+@router.post("/v1/orgs/{org}/issue-types/{type_id}/archive", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def archive_type(
+    context: Context, principal: CurrentPrincipal, org: str, type_id: str, body: EmptyRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _write, context, store.archive_type, _user(principal), path_id(org), path_id(type_id), archived=True
+    )
+
+
+@router.post(
+    "/v1/orgs/{org}/issue-types/{type_id}/unarchive", auth="browser", right="org:admin", feature=WORK_MANAGEMENT
+)
+async def unarchive_type(
+    context: Context, principal: CurrentPrincipal, org: str, type_id: str, body: EmptyRequest
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _write, context, store.archive_type, _user(principal), path_id(org), path_id(type_id), archived=False
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/topics/{topic}/types",
+    auth="browser",
+    right="org:member",
+    read_resource="org.topic.types",
+    feature=WORK_MANAGEMENT,
+)
+async def get_topic_types(context: Context, principal: CurrentPrincipal, org: str, topic: str) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _read, context, store.get_topic_types, _user(principal), path_id(org), path_id(topic)
+    )
+
+
+@router.put("/v1/orgs/{org}/topics/{topic}/types", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def put_topic_types(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, body: TopicTypesRequest
+) -> dict[str, Any]:
+    items = [
+        store.OfferedType(
+            item.issue_type,
+            None if item.type_id is None else _body_id(item.type_id, f"/types/{index}/type_id"),
+            item.hidden,
+        )
+        for index, item in enumerate(body.types)
+    ]
+    return await asyncio.to_thread(
+        _write, context, store.put_topic_types, _user(principal), path_id(org), path_id(topic), items=items
+    )
+
+
+@router.post("/v1/orgs/{org}/topics/{topic}/keys/start", auth="browser", right="org:admin", feature=WORK_MANAGEMENT)
+async def start_keys(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, body: StartRequest
+) -> dict[str, Any]:
+    items = [(_body_id(item.task_id, f"/items/{index}/task_id"), item.number) for index, item in enumerate(body.items)]
+    return await asyncio.to_thread(
+        _write, context, store.start_keys, _user(principal), path_id(org), path_id(topic), items=items
+    )
+
+
+@router.get(
+    "/v1/orgs/{org}/topics/{topic}/keys/{number}",
+    auth="browser",
+    right="org:member",
+    read_resource="org.topic.key",
+    feature=WORK_MANAGEMENT,
+)
+async def resolve_key(
+    context: Context, principal: CurrentPrincipal, org: str, topic: str, number: str
+) -> dict[str, Any]:
+    return await asyncio.to_thread(
+        _read, context, store.resolve_key, _user(principal), path_id(org), path_id(topic), _number(number)
+    )

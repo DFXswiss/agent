@@ -1,0 +1,30 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-issue-type-put.request.json",
+  "title": "PUT /v1/orgs/{org}/issue-types/{type_id} request",
+  "description": "Body of PUT /v1/orgs/{org}/issue-types/{type_id} (03-api.md section 4.6.8, ADR-906 section 2): the level, icon code and colour name of a new own type under the client-chosen UUIDv7 of the path, or the new icon and colour of a stored one (its level never changes).",
+  "type": "object",
+  "properties": {
+    "level": {
+      "$ref": "../common.json#/$defs/issue_level"
+    },
+    "icon": {
+      "$ref": "../common.json#/$defs/issue_icon"
+    },
+    "color": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/label_color"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "level",
+    "icon"
+  ],
+  "additionalProperties": false
+}

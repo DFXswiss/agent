@@ -22,6 +22,9 @@ export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)
   'workflow.profile': WORK_MANAGEMENT,
   'resolution.profile': WORK_MANAGEMENT,
+  // the name of an own issue type and the key prefix of a topic (ADR-906 section 2)
+  'type.profile': WORK_MANAGEMENT,
+  'topic.key': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

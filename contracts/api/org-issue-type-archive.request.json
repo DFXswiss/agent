@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-issue-type-archive.request.json",
+  "title": "POST /v1/orgs/{org}/issue-types/{type_id}/archive request",
+  "description": "Body of POST /v1/orgs/{org}/issue-types/{type_id}/archive (03-api.md section 4.6.8, ADR-906 section 2): empty.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}

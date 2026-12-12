@@ -22,8 +22,8 @@
 --   from it: a sub-task has the topic of its parent, a colour stays only on an epic;
 -- - `task_subtask_topic` (AFTER UPDATE OF topic_id) gives the sub-tasks of a moved task its topic;
 -- - `task_key_assign` (AFTER INSERT OR UPDATE OF topic_id) ends the open key of a task that leaves its topic and gives
---   it the next number of a topic with keys, under the organization's row of `task_counter`, which every insert of a
---   task and every start of keys takes first, so no task of a started topic is left without a key.
+--   it the next number of a topic with keys, under the organization's lock of its keys, which every start of keys
+--   takes first, so no task of a started topic is left without a key.
 -- The previous hub code writes none of the new columns; its inserts take the defaults and its topic moves are
 -- repaired by these triggers. Nothing is deleted (rule E-66): an own type is archived, a type a topic offers is
 -- hidden, a key is ended, and every overwritten value is kept in `hub.row_history`.
@@ -110,6 +110,12 @@ BEGIN
   IF NEW.parent_id IS NOT NULL THEN
     SELECT p.wg_id, p.topic_id, hub.task_level(p.issue_type, p.type_id) AS level INTO above
       FROM hub.task p WHERE p.id = NEW.parent_id;
+    IF NOT FOUND THEN
+      -- a parent inserted later by the same statement (the restore of a backup inserts every task of an organization
+      -- in one statement, in the order of their IDs): its foreign key is checked at the end of the statement, and the
+      -- rows of a backup were valid when they were exported
+      RETURN NEW;
+    END IF;
     IF above.wg_id IS DISTINCT FROM NEW.wg_id THEN
       RAISE EXCEPTION 'a parent lives in the workgroup of its children'
         USING ERRCODE = 'check_violation', CONSTRAINT = 'task_tree_workgroup';
@@ -155,11 +161,13 @@ CREATE FUNCTION hub.task_key_assign() RETURNS trigger LANGUAGE plpgsql AS $$
 DECLARE
   given bigint;
 BEGIN
-  IF TG_OP = 'UPDATE' AND NEW.topic_id IS NOT DISTINCT FROM OLD.topic_id THEN
+  IF (TG_OP = 'UPDATE' AND NEW.topic_id IS NOT DISTINCT FROM OLD.topic_id)
+      OR (TG_OP = 'INSERT' AND NEW.topic_id IS NULL) THEN
     RETURN NULL;
   END IF;
-  -- the lock every insert of a task of the organization and every start of keys takes first (`task_number`)
-  PERFORM 1 FROM hub.task_counter WHERE org_id = NEW.org_id FOR UPDATE;
+  -- the organization's lock of its keys, which every start of keys takes first (`agent_hub.issuetypes.store.KEY_LOCK`):
+  -- a start and an insert or a move run one wholly before the other, so no task of a started topic stays unnumbered
+  PERFORM pg_advisory_xact_lock(906002, hashtext(NEW.org_id::text));
   UPDATE hub.task_key SET ended_at = date_trunc('milliseconds', now())
     WHERE task_id = NEW.id AND ended_at IS NULL AND topic_id IS DISTINCT FROM NEW.topic_id;
   IF NEW.topic_id IS NOT NULL AND NOT EXISTS (

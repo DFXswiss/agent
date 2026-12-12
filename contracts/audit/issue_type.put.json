@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/issue_type.put.json",
+  "title": "audit detail issue_type.put",
+  "description": "detail of audit rows with action issue_type.put: an admin created an own issue type of the organization or changed its icon or colour (ADR-906 section 2); the target is the type; level, icon and colour as stored, created whether the request created it. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "level": {
+      "type": "string",
+      "enum": [
+        "epic",
+        "standard",
+        "subtask"
+      ]
+    },
+    "icon": {
+      "$ref": "../common.json#/$defs/issue_icon"
+    },
+    "color": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/label_color"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "created": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "level",
+    "icon",
+    "color",
+    "created"
+  ],
+  "additionalProperties": false
+}

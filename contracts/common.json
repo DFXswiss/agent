@@ -679,6 +679,63 @@
         "completed"
       ]
     },
+    "issue_type": {
+      "type": "string",
+      "description": "the type of a task (ADR-906 section 2): a built-in type, or custom with type_id naming an own type of the organization; default task (every existing task)",
+      "enum": [
+        "epic",
+        "story",
+        "task",
+        "bug",
+        "subtask",
+        "custom"
+      ]
+    },
+    "issue_level": {
+      "type": "string",
+      "description": "the level of an issue type (ADR-906 section 2): an epic holds standard tasks, a standard task holds sub-tasks",
+      "enum": [
+        "epic",
+        "standard",
+        "subtask"
+      ]
+    },
+    "issue_icon": {
+      "type": "string",
+      "description": "the closed list of icon codes an issue type takes (ADR-906 sections 2 and 10); each built-in type has the icon of its own code; the hub refuses any other code (agent_hub.issuetypes.codes.ICONS)",
+      "enum": [
+        "epic",
+        "story",
+        "task",
+        "bug",
+        "subtask",
+        "feature",
+        "improvement",
+        "spike",
+        "research",
+        "incident",
+        "risk",
+        "question",
+        "chore",
+        "test",
+        "documentation",
+        "design"
+      ]
+    },
+    "label_color": {
+      "type": "string",
+      "description": "the colour names of a label (ADR-455 section 3), of an epic's badge and of an own issue type (ADR-906 section 2)",
+      "enum": [
+        "gray",
+        "red",
+        "orange",
+        "yellow",
+        "green",
+        "blue",
+        "purple",
+        "pink"
+      ]
+    },
     "task_urgency": {
       "type": "string",
       "description": "the urgency of a task (ADR-107 section 1); default normal",
@@ -773,6 +830,8 @@
         "filter.profile",
         "workflow.profile",
         "resolution.profile",
+        "type.profile",
+        "topic.key",
         "whiteboard.entry",
         "whiteboard.edit",
         "whiteboard.delete",
@@ -1503,6 +1562,8 @@
             "filter.profile",
             "workflow.profile",
             "resolution.profile",
+            "type.profile",
+            "topic.key",
             "whiteboard.entry",
             "whiteboard.edit",
             "whiteboard.delete",

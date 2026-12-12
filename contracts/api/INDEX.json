@@ -5584,6 +5584,166 @@
       "read_resource": "task.transitions",
       "streaming": false,
       "owner": "WM-02"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/issue-types",
+      "name": "org-issue-types",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-issue-types.request.json",
+      "response": "api/org-issue-types.response.json",
+      "read_resource": "org.issue_types",
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}",
+      "name": "org-issue-type-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "type_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-issue-type-put.request.json",
+      "response": "api/org-issue-type-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}/archive",
+      "name": "org-issue-type-archive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "type_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-issue-type-archive.request.json",
+      "response": "api/org-issue-type-archive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/issue-types/{type_id}/unarchive",
+      "name": "org-issue-type-unarchive",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "type_id": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-issue-type-unarchive.request.json",
+      "response": "api/org-issue-type-unarchive.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/types",
+      "name": "org-topic-types",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-types.request.json",
+      "response": "api/org-topic-types.response.json",
+      "read_resource": "org.topic.types",
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/orgs/{org}/topics/{topic}/types",
+      "name": "org-topic-types-put",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-types-put.request.json",
+      "response": "api/org-topic-types-put.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/orgs/{org}/topics/{topic}/keys/start",
+      "name": "org-topic-keys-start",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:admin"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/org-topic-keys-start.request.json",
+      "response": "api/org-topic-keys-start.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "WM-03"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/orgs/{org}/topics/{topic}/keys/{number}",
+      "name": "org-topic-key",
+      "section": "4.6",
+      "auth": "browser",
+      "rights": [
+        "org:member"
+      ],
+      "path_params": {
+        "org": "uuid",
+        "topic": "uuid",
+        "number": "count"
+      },
+      "request_kind": "query",
+      "request": "api/org-topic-key.request.json",
+      "response": "api/org-topic-key.response.json",
+      "read_resource": "org.topic.key",
+      "streaming": false,
+      "owner": "WM-03"
     }
   ]
 }

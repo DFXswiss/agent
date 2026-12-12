@@ -1,0 +1,44 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-issue-types.response.json",
+  "title": "GET /v1/orgs/{org}/issue-types response",
+  "description": "The built-in types, the own types of the organization (newest first) and the closed lists of icon codes and colour names a type takes.",
+  "type": "object",
+  "properties": {
+    "built_in": {
+      "type": "array",
+      "maxItems": 5,
+      "items": {
+        "$ref": "objects.json#/$defs/issue_type_built_in"
+      }
+    },
+    "types": {
+      "type": "array",
+      "maxItems": 100,
+      "items": {
+        "$ref": "objects.json#/$defs/issue_type_own"
+      }
+    },
+    "icons": {
+      "type": "array",
+      "maxItems": 16,
+      "items": {
+        "$ref": "../common.json#/$defs/issue_icon"
+      }
+    },
+    "colors": {
+      "type": "array",
+      "maxItems": 8,
+      "items": {
+        "$ref": "../common.json#/$defs/label_color"
+      }
+    }
+  },
+  "required": [
+    "built_in",
+    "types",
+    "icons",
+    "colors"
+  ],
+  "additionalProperties": false
+}

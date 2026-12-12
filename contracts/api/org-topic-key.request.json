@@ -1,0 +1,9 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-key.request.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/keys/{number} request",
+  "description": "Query of GET /v1/orgs/{org}/topics/{topic}/keys/{number} (03-api.md section 4.6.8, ADR-906 section 2): no parameters.",
+  "type": "object",
+  "properties": {},
+  "additionalProperties": false
+}
