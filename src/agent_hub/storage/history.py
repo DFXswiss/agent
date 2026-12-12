@@ -345,6 +345,34 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
         "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
+        # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
+        "monitor": (
+            Kept(
+                TASK,
+                ("task_id",),
+                watched=(
+                    "state",
+                    "reason",
+                    "interval_s",
+                    "wakes_per_hour",
+                    "daily_cost_cap_micro_usd",
+                    "check_version",
+                    "last_error_code",
+                    "paused_by",
+                    "cap_since",
+                    "cost_day",
+                    "cost_base_micro_usd",
+                ),
+            ),
+        ),
+        # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
+        "monitor_hit": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake"),
+            ),
+        ),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
@@ -492,6 +520,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
             " nothing (ON CONFLICT DO NOTHING) and no job prunes a row (20261210090918_cpu_health,"
             " outbox/handlers_job_memory.py)",
+        ),
+        "monitor_run": (
+            "kept",
+            "never deleted; the outcome, the times, the counts and the sealed parts are set once by the report or the"
+            " sweep, `woke` once with the wake (20261211141501_monitor, monitor/store.py)",
+        ),
+        "monitor_wake": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
+            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
+            " monitor/store.py)",
         ),
         "log_query": (
             "kept",
