@@ -1,0 +1,52 @@
+{
+  "description": "Endpoints added by work package WM-16a of ADR-906 (section 9): the watchers of a task and the mentions named to the hub; 03-api.md section 4.6. Each belongs to the feature work_management.",
+  "rights": [
+    "task:read",
+    "task:write"
+  ],
+  "auth": [
+    "browser"
+  ],
+  "endpoints": [
+    {
+      "method": "PUT",
+      "path": "/v1/tasks/{task}/watch",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "DELETE",
+      "path": "/v1/tasks/{task}/watch",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "GET",
+      "path": "/v1/tasks/{task}/watchers",
+      "rights": [
+        "task:read"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/watchers",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/tasks/{task}/mentions",
+      "rights": [
+        "task:write"
+      ],
+      "section": "4.6"
+    }
+  ]
+}

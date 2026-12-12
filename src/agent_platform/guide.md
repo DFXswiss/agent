@@ -446,6 +446,13 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
+agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
+agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
+agent-platform task watchers --task <task_id> --add <user_id>   # another person watches (needs the right to write)
+agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
+# sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
+# and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
@@ -549,8 +556,8 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
@@ -1410,6 +1417,7 @@ whole platform (`limit_exceeded`).
 ```sh
 agent-platform notifications list [--unread]                     # each row with the hub's detail and target
 agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
+agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them

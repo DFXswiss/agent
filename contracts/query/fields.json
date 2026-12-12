@@ -458,6 +458,17 @@
           "duplicates"
         ],
         "reader": false
+      },
+      {
+        "name": "watchedBy",
+        "list": true,
+        "result": "task",
+        "args": [
+          "user"
+        ],
+        "optional": 0,
+        "codes": [],
+        "reader": false
       }
     ]
   },

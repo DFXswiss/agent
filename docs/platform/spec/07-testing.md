@@ -239,8 +239,8 @@ Rules:
 - Enforcement: the CI jobs of §8 fail below 100 % (on a pull request over the platform modules it changed, on `develop`
   over everything); `make platform-ci` fails locally; the A38 local CI report
   (`.github/a38.json` style) lists the platform jobs, so a report without them fails the A38 judgment (in this
-  repository the approval gate's own assessment since ADR-871 phase 3; in the other repositories of the rule the
-  guard's).
+  repository the approval gate's own assessment since ADR-871 phase 3, once the gate runs (see §8); in the other
+  repositories of the rule the guard's).
 
 ### 3.1 Volume gate (KOR-35, ADR-086 §4)
 
@@ -447,7 +447,9 @@ held, so nothing is released: `scripts/review_hold.py` only answers `released=fa
 ADR-863 that still runs its gate.
 
 Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the
-approval gate's `agent/approval` judges A38. Auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
+approval gate's `agent/approval` judges A38. Until the gate has posted `agent/approval` on this repository's pull
+requests into `develop` (not yet on 2026-12-12), nothing judges A38 there: the person who merges checks the review
+comments valid for the head and its light checks by hand (ADR-871, phase-3 addendum). Auto-merge (ADR-695) requires the workflows and checks that `lifecycle` of
 `.github/pr-guard.json` names, `platform-pr-check` alone: it reports a required workflow without a run for the head as
 missing, and the gate dispatches `platform-static` for an ordinary pull request only when the change touches the platform paths its script lists, while a release pull request takes it from the push run of its head on every commit, so it cannot be the
 required one. A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and
