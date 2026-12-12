@@ -1,7 +1,8 @@
 """Reconcile step `orchestrator` (order 55: after the sessions step, so a session the same run started is known;
 05-runner.md section 17.1): the rows of ended sessions go (`work.sweep`), then every item of the desired state's
-`orchestrators` list in order (`work.run_item`), then the orchestrator states kept for a move to another VM
-(`moves.step`, ADR-320 section 4)."""
+`orchestrators` list in order (`work.run_item`; the step `restore` by `moves.restore_ordered`), then the claim of every
+handed-over orchestrator in its session's VM is measured, its state kept and a changed claim reported (`moves.step`,
+ADR-320 section 4)."""
 
 from __future__ import annotations
 
@@ -20,7 +21,11 @@ async def step(run: Run) -> None:
         return
     await sweep(env)
     for item in work_items(run.desired):
-        await run_item(env, item)
+        if item.step == "restore":
+            assert item.pairing_id is not None  # work_items
+            await moves.restore_ordered(env, item.session_id, item.pairing_id)
+        else:
+            await run_item(env, item)
     await moves.step(env)
 
 

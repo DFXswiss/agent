@@ -74,7 +74,14 @@ def test_the_app_discovers_both_registries_when_it_is_built(
     fields._state.clear()
     reader._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert list(fields._state["fields"]) == ["status", "urgency", "assignee_id", "topic_id"]
+        assert list(fields._state["fields"]) == [
+            "status",
+            "urgency",
+            "assignee_id",
+            "topic_id",
+            "status_id",
+            "resolution_id",
+        ]
         assert reader._state["fields"] == DISCOVERED
     # a registration out of form stops the build of the app instead of failing a request
     with pytest.MonkeyPatch.context() as patch:
@@ -84,7 +91,7 @@ def test_the_app_discovers_both_registries_when_it_is_built(
         patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
         with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
             create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
-    assert list(fields.configure()) == ["status", "urgency", "assignee_id", "topic_id"]
+    assert list(fields.configure()) == ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
 
 
 def test_the_areas_register_their_fields() -> None:

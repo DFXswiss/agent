@@ -14,7 +14,8 @@ is skipped by `if: false`). A heavy suite starts only by hand; the deploy workfl
 
 The allowlists below are explicit: a new workflow or job has to be named in one of them before it may start on an
 automatic trigger, and what a light, control, gate or deploy job may run is pinned (a control workflow's triggers and
-jobs exactly, `CONTROL_PINS`; the gate's, the guard's and the light jobs' conditions exactly).
+jobs exactly, `CONTROL_PINS`; the gate's and the light jobs' conditions exactly, and the guard's on its consumer
+examples, since this repository runs no guard any more, ADR-871 phase 3).
 """
 
 from __future__ import annotations
@@ -73,11 +74,15 @@ def canceller_group(workflows: dict[str, dict[Any, Any]], target: str) -> str:
     return str(canceller_job(workflows, target)["concurrency"]["group"])
 
 
-CONTROL = frozenset({"a38-guard.yml", "a38-pr-event.yml", "platform-release-source.yml", "auto-release-pr.yaml"})
-"""Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`)."""
+CONTROL = frozenset({"platform-release-source.yml", "auto-release-pr.yaml"})
+"""Control workflows: no build and no test; their triggers and jobs are pinned exactly (`CONTROL_PINS`). The A38 guard
+(`a38-guard.yml`) and its release signal (`a38-pr-event.yml`) are no workflows of this repository any more: the approval
+gate of agent.dfx.swiss judges A38 itself (ADR-871 section 7, phase 3), so a guard workflow added again starts on an
+automatic trigger without being allowlisted and fails (`GUARD_REMOVED`)."""
+GUARD_REMOVED = ("a38-guard.yml", "a38-pr-event.yml")
+"""The guard's workflow files this repository removed (ADR-871 section 7, phase 3); the consumer examples
+(`examples/a38-guard.yml`, `examples/a38-pr-event.yml`) stay for the repositories that still run the guard."""
 CONTROL_PINS = {
-    "a38-guard.yml": "b047d047c656739aa1164bd05c9f0959105072df290fb2ebe4f1fc5c5a544eaa",
-    "a38-pr-event.yml": "1126c3080e67e9ada7668ab31f258ebfaaff6f55ee535cc30e66cb6f9b692117",
     "auto-release-pr.yaml": "44a69b62c919a7bbe5e2ef67a953429cfe6d420218d121133ebb4bcdcd0c95b0",
     "platform-release-source.yml": "7d54c94d67f83b0db0dcc455dc34aed395ed471d12366631497a88e8229b9d5e",
 }
@@ -98,8 +103,6 @@ CONTROL_FILE_PINS = {
     f"{WF}ci-after-review-1.yml": "1e144bcec28e33863122375e4ce4040aafbdcf09d237097c6b4f3c489c045978",
     f"{WF}ci-cancel.yml": "b7105649227b334c89320ecfa442d0a2c1468a52099d9b2cfc39d9e677e12549",
     f"{WF}ci-cancel-nothing.yml": "c70bc1f7bea3c3df4c007714784e0a458710f66187e114c771ed6b984004e776",
-    f"{WF}a38-guard.yml": "14508ff215ef26f7c896786e2f8d020ea0b21a33f6b2ae8f5138a64f2d449865",
-    f"{WF}a38-pr-event.yml": "93082c67ca73ba5a6a167d873556ade5692cefda814177c1f81bc65ba0a87e36",
     f"{WF}platform-release-source.yml": "05db067163d90303f127c307c6b838dc55beefcf0310860509868cee17d89286",
     "examples/a38-guard.yml": "1b447fbacd6c65908fcbd2cd3111800fa4661ee8aa28a19946f9e54be1aebef6",
     "examples/a38-pr-event.yml": "5fc82bf9d7abc319af7aae11bfa161c58d3bc026ca7f64423048dc64182c979a",
@@ -135,7 +138,6 @@ LIGHT_NEEDS: dict[str, Any] = {}
 LIGHT_RUNS_ON = "ubuntu-latest"
 """The exact `runs-on` of each light job (a string, not a list of labels or a group)."""
 CONTROL_USES = {
-    "a38-guard.yml": ("DFXswiss/agent/.github/actions/a38-guard@",),
     # auto-release-pr.yaml uses no action: it fetches the commit graph with git itself (the release pull request opens
     # within seconds of a merge, owner 2026-12-11)
     # the release ancestry check reads the history of a release pull request's head (git only, no build or test)
@@ -159,16 +161,16 @@ PLATFORM_APP_CLAUSE = (
 that App, which is no collaborator. Any other bot is refused, whatever its association."""
 TRUSTED_POSTER = f"({TRUSTED_ASSOCIATION} || {PLATFORM_APP_CLAUSE})"
 RELEASE_RUN = (
-    "((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push') && "
-    "github.event.workflow_run.conclusion == 'success' && "
+    "(github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion == 'success' && "
     "github.event.workflow_run.head_repository.full_name == github.repository && "
     "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging'))"
 )
-"""A completed `pull_request` or `push` run counts only as a release head's: its head is develop or staging of this
-repository (a pull request from a fork or into another base never starts the guard through it, and a push run of
-develop or staging is the light check of the release pull request, ADR-957), and only when it ended `success`: GitHub
-compares `head_branch` without case, so a case variant (`Develop` into staging) passes the branch check, but its first
-steps fail in bash, and a failed run starts no guard job (the schedule reads a failed release run)."""
+"""In the guard's consumer example (`examples/a38-guard.yml`; this repository runs no guard since ADR-871 phase 3), a
+completed `pull_request` run counts only as a release pull request's: its head is develop or staging of the
+repository (a pull request from a fork or into another base never starts the guard through it), and only when it ended
+`success`: GitHub compares `head_branch` without case, so a case variant (`Develop` into staging) passes the branch
+check, but its first steps fail in bash, and a failed run starts no guard job (the schedule reads a failed release
+run)."""
 GUARD_RUN_EVENTS = f"({RELEASE_RUN} || github.event.workflow_run.event == 'workflow_dispatch')"
 GUARD_CONDITION = (
     "${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || (github.event_name == "
@@ -177,30 +179,11 @@ GUARD_CONDITION = (
     "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
     "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ") }}"
 )
-"""The exact condition of the guard's job: a trusted author's A38 review comment, a successful run of a release head
-(`pull_request`, only release pull requests have such runs, or a light `push` run of develop or staging, ADR-957) or a
-light run dispatched after Review 1 (`workflow_dispatch`), the schedule and a manual run. Never a cancelled or skipped
-run, never a push run of main or of another branch."""
-GUARD_FOLLOWS = ["a38 pr event", "platform-pr-check", "platform-static"]
-"""The workflows whose completion starts the guard (`workflow_run`): the release signal and the light workflows."""
-GUARD_IGNORES = ["main"]
-"""The branches whose completed runs start no guard run at all (`workflow_run` `branches-ignore`, ADR-957): main is the
-head of no release pull request, so the push runs of main would only give skipped guard runs; a back-merge pull request
-from main is reconciled by its comments and the schedule."""
+"""The exact condition of the guard's job in the consumer example: a trusted author's A38 review comment, a successful
+run of a release pull request (`pull_request`, only release pull requests have such runs) or a light run dispatched
+after Review 1 (`workflow_dispatch`), the schedule and a manual run. Never a cancelled or skipped run, never a push
+run."""
 SERIALIZED_GROUPS: dict[str, str | None] = {
-    "a38-guard.yml": (
-        "${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open)) && "
-        "format('a38-pr-guard-sweep-{0}', github.repository) || (github.event_name == 'workflow_dispatch' || "
-        "(github.event_name == 'issue_comment' && (contains(github.event.comment.body, '<!-- A38-REVIEW:v1 -->') || "
-        "contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')) && " + TRUSTED_POSTER + ") || "
-        "(github.event_name == 'workflow_run' && github.event.workflow_run.conclusion != 'cancelled' && "
-        "github.event.workflow_run.conclusion != 'skipped' && " + GUARD_RUN_EVENTS + ")) && "
-        "format('a38-pr-guard-pr-{0}-{1}', "
-        "github.repository, github.event.issue.number || github.event.workflow_run.pull_requests[0].number || "
-        "github.event.inputs.pr || (github.event.workflow_run.head_repository.full_name && format('{0}:{1}', "
-        "github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)) || "
-        "github.run_id) || format('a38-pr-guard-idle-{0}', github.run_id) }}"
-    ),
     # one group per branch: a push to staging neither waits behind a run of develop nor is replaced by one
     "auto-release-pr.yaml": "auto-release-pr-${{ github.ref }}",
     "agent-core-dev.yaml": None,
@@ -210,7 +193,7 @@ SERIALIZED_GROUPS: dict[str, str | None] = {
     GATE_FILE: None,
 }
 """Workflows serialized on purpose and today's group (None: no concurrency at all). A group holds one running and one
-pending run: `cancel-in-progress: false` keeps a guard run or a release step in progress from being cancelled, while a
+pending run: `cancel-in-progress: false` keeps a release step in progress from being cancelled, while a
 newer run of the group replaces the waiting one and the newest run decides; the deploys and the gate have no group. So
 none of them may get `cancel-in-progress: true` or another group."""
 MANUAL = frozenset({"workflow_dispatch", "workflow_call"})
@@ -237,8 +220,8 @@ RELEASE_GATE = (
     "((github.head_ref == 'develop' && github.base_ref == 'staging') || "
     "(github.head_ref == 'staging' && github.base_ref == 'main'))"
 )
-"""The exact job condition of the release signal `a38-pr-event.yml`."""
-RELEASE_GATED = {("a38-pr-event.yml", "event"): RELEASE_GATE}
+"""The exact job condition of the release signal of the consumer example (`examples/a38-pr-event.yml`)."""
+RELEASE_GATED: dict[tuple[str, str], str] = {}
 """Every job that may take a runner on `pull_request`, with its exact condition."""
 REFUSAL = frozenset({("platform-release-source.yml", "source")})
 """Stated deviation: the refusal of a pull request into staging or main that is no release pull request runs on every
@@ -340,17 +323,6 @@ its own (`none-<run id>`), so it never cancels the push run of these branches, w
 release pull request's result (ADR-957)."""
 MANUAL_ONLY: dict[str, dict[str, Any]] = {"workflow_dispatch": {}}
 TRIGGER_SETS: dict[str, dict[str, dict[str, Any]]] = {
-    "a38-guard.yml": {
-        "issue_comment": {"types": ["created", "edited", "deleted"]},
-        "schedule": {"cron": ["17,47 * * * *"]},
-        "workflow_dispatch": {"inputs": ["all_open", "pr"]},
-        "workflow_run": {
-            "branches-ignore": GUARD_IGNORES,
-            "types": ["completed"],
-            "workflows": ["a38 pr event", "platform-pr-check", "platform-static"],
-        },
-    },
-    "a38-pr-event.yml": {"pull_request": {"branches": ["staging", "main"], "types": SIGNAL_TYPES}},
     "agent-core-dev.yaml": {"push": {"branches": ["develop"]}, "workflow_dispatch": {}},
     "agent-core-prd.yaml": {"push": {"branches": ["main"]}, "workflow_dispatch": {}},
     "auto-release-pr.yaml": {"push": {"branches": ["develop", "staging"]}, "workflow_dispatch": {}},
@@ -568,10 +540,7 @@ def _release_trigger_breaches(name: str, filters: Any) -> list[str]:
     return found
 
 
-RELEASE_WORKFLOWS = (
-    "a38-pr-event.yml",
-    "platform-release-source.yml",
-)
+RELEASE_WORKFLOWS = ("platform-release-source.yml",)
 """Every workflow with a `pull_request` trigger for the release pull requests (the canceller's `closed` aside). The
 light workflows have none: a release pull request takes the result of its head's push run (ADR-957)."""
 RELEASE_COMMIT_RULE = (
@@ -706,8 +675,12 @@ TESTING_SENTENCES = (
     "paths its script lists, while a release pull request takes it from the push run of its head on every commit, so "
     "it cannot be the required one.",
     "A draft gets no run of `platform-pr-check` until the gate dispatches it, which needs the label `ci` and then the "
-    "defect-free Review 1 comment of its head, so the lifecycle marks a draft ready only after both (the flow: label "
+    "defect-free Review 1 comment of its head, so its author marks it ready only after both (the flow: label "
     "`ci`, defect-free Review 1 comment, light checks, Ready).",
+    # ADR-871 phase 3: no guard or lifecycle runs here; auto-merge requires platform-pr-check
+    "Since ADR-871 phase 3 no guard and no lifecycle run in this repository: Draft and Ready are the author's, and the "
+    "approval gate's `agent/approval` judges A38.",
+    "A fork's pull request gets no CI from the gate, and no workflow approves a held run of it.",
     "`platform-static`, which the gate dispatches for an ordinary pull request only when the change touches the "
     "platform paths its script lists (a release pull request takes it from the push run of its head on every "
     "commit), and `platform-pr-check`, one job of seconds.",
@@ -732,6 +705,10 @@ TESTING_WRONG = (
     "PR to `develop`, `staging` or `main` that changes",
     "`platform-review-hold.yml` and its signal are gone",
     "a pull request has up to two such groups",
+    # ADR-871 phase 3: no guard sets Ready or approves held runs here any more
+    "so the lifecycle marks a draft ready only after both",
+    "The guard approves the two light workflows for a fork's pull request",
+    "the PR guard cannot mark a PR ready without them",
 )
 
 
@@ -787,21 +764,19 @@ def test_no_two_targets_share_a_canceller_group() -> None:
 
 
 def _comment_and_run_breaches(name: str, jobs: dict[str, Any], on: dict[str, Any]) -> list[str]:
-    """`issue_comment` only for the gate's and the guard's exact condition, `workflow_run` only for the guard's."""
+    """`issue_comment` only for the gate's exact condition; `workflow_run` for no workflow at all: its only user, the
+    A38 guard, is removed (ADR-871 section 7, phase 3), and the approval gate of agent.dfx.swiss judges A38 on the
+    platform, with no runner of this repository."""
     found: list[str] = []
     if "issue_comment" in on:
-        allowed = {(GATE_FILE, GATE_JOB): GATE_CONDITION, ("a38-guard.yml", "guard"): GUARD_CONDITION}
         for job_name, job in jobs.items():
-            want = allowed.get((name, job_name))
-            if want is None or normal(str(job.get("if") or "")) != normal(want):
+            if (name, job_name) != (GATE_FILE, GATE_JOB) or normal(str(job.get("if") or "")) != normal(GATE_CONDITION):
                 found.append(f"{name}/{job_name}: takes a runner on issue_comment of an ordinary pull request")
     if "workflow_run" in on:
         follows = (on.get("workflow_run") or {}).get("workflows")
-        if name != "a38-guard.yml" or follows != GUARD_FOLLOWS:
-            found.append(f"{name}: workflow_run follows {follows}, not the guard's {GUARD_FOLLOWS}")
-        for job_name, job in jobs.items():
-            if name != "a38-guard.yml" or normal(str(job.get("if") or "")) != normal(GUARD_CONDITION):
-                found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
+        found.append(f"{name}: workflow_run follows {follows}; no workflow of this repository follows another")
+        for job_name in jobs:
+            found.append(f"{name}/{job_name}: takes a runner on workflow_run of an ordinary pull request")
     return found
 
 
@@ -1058,8 +1033,6 @@ PADDED_TARGETS: tuple[tuple[str, str | None], ...] = (
     *sorted(LIGHT_JOBS),
     (CANCEL_NOTHING, None),
     (GATE_FILE, "dispatch"),
-    ("a38-guard.yml", "guard"),
-    ("a38-pr-event.yml", "event"),
     ("platform-release-source.yml", "source"),
 )
 """Every pinned job condition (None: the one job of `ci-cancel-nothing.yml`)."""
@@ -1164,6 +1137,8 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found.append(f"{name}: the canceller is missing, so a newer commit cancels nothing")
     if GATE_FILE not in workflows:
         found.append(f"{GATE_FILE}: the gate is missing")
+    for name in sorted(set(GUARD_REMOVED) & set(workflows)):
+        found.append(f"{name}: the A38 guard workflows are removed (ADR-871 phase 3); the approval gate judges A38")
     for name, data in sorted(workflows.items()):
         found += _workflow_breaches(name, data)
         if name in CONTROL:
@@ -1174,8 +1149,6 @@ def violations(workflows: dict[str, dict[Any, Any]], read: Any = read_script) ->
             found += _canceller_breaches(name, data, workflows)
         elif name.startswith("ci-cancel"):
             found.append(f"{name}: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)")
-        if name == "a38-pr-event.yml":
-            found += _event_breaches(name, data)
         # every job condition raw first, before any normalising: a padded template is a string, always true on GitHub
         found += example_breaches(name, data)
         for job_name, job in (data.get("jobs") or {}).items():
@@ -1223,27 +1196,70 @@ def test_the_light_workflows_are_not_pinned_whole() -> None:
 
 
 FILE_PIN_RULE = (
-    "The stable control workflow files - the gate, the canceller and the workflow it calls, the guard, `a38 pr "
-    "event`, `release source branch` and the two consumer examples - are pinned whole by the SHA-256 of their "
-    "normalised text (`CONTROL_FILE_PINS`), so every change of them shows as a visible pin update; the light workflows "
-    "keep their structural checks."
+    "Since phase 3 of ADR-871 this repository has no guard workflow and no `a38 pr event`: the stable control workflow "
+    "files pinned whole are the gate, the canceller and the workflow it calls, `release source branch` and the two "
+    "consumer examples of the guard (`CONTROL_FILE_PINS`)."
 )
+"""ADR-902's addendum for ADR-871 phase 3 (taken over from #978, with the one canceller of ADR-957); the decision's own
+sentence of the pins stays its record of the state before."""
 
 
 def test_the_adr_states_the_file_pins() -> None:
     assert normal(FILE_PIN_RULE) in _doc("docs/platform/adr/902-no-ci-before-review-1.md")
 
 
+GUARD_SCOPE_RULE = (
+    "Since phase 3 of [ADR-871](docs/platform/adr/871-agent-dfx-swiss-the-only-approval-authority.md) this repository "
+    "has no guard workflow and no `a38 pr event`: the platform's approval gate judges A38, and every statement of this "
+    "rule about the guard's job and the signal applies to the repositories of the rule that still install them."
+)
+"""CONTRIBUTING's CI start rule scopes its guard statements to the repositories that still run the guard (ADR-871
+phase 3; the sentence taken over from #978)."""
+
+
+def test_contributing_scopes_the_guard_statements_and_names_no_guard_ready_hold() -> None:
+    text = _doc("CONTRIBUTING.md")
+    rule = text[text.index("**CI start rule: no CI before Review 1**") :]
+    assert rule.index(normal(GUARD_SCOPE_RULE)) < rule.index("(1) on a pull request no run that takes a runner")
+    assert "the guard holds Ready" not in text
+    assert "the guard workflow owns leaving draft" not in text
+
+
 def test_exactly_the_stable_control_files_are_pinned_whole() -> None:
-    """The gate, the canceller and the workflow it calls, the guard, `a38 pr event`, `release source branch` and the
-    two consumer examples: none may drop out of the pins."""
+    """The gate, the canceller and the workflow it calls, `release source branch` and the two consumer examples: none
+    may drop out of the pins. The guard and `a38 pr event` left with ADR-871 section 7 phase 3 (`GUARD_REMOVED`); the
+    examples stay."""
     required = (
         {f"{WF}{GATE_FILE}"}
         | {f"{WF}{name}" for name in CANCELLERS}
-        | {f"{WF}a38-guard.yml", f"{WF}a38-pr-event.yml", f"{WF}platform-release-source.yml"}
+        | {f"{WF}platform-release-source.yml"}
         | {"examples/a38-guard.yml", "examples/a38-pr-event.yml"}
     )
     assert set(CONTROL_FILE_PINS) == required
+
+
+def test_a_stray_canceller_is_named_as_one_and_judged_by_no_signal_rule() -> None:
+    """A canceller file besides `CANCEL_FILE` is refused as such (ADR-957); no check of the removed release signal
+    (`_event_breaches`, ADR-871 phase 3) runs on it."""
+    workflows = committed()
+    workflows["ci-cancel-extra.yml"] = workflows[CANCEL_NOTHING]
+    found = [line for line in violations(workflows) if line.startswith("ci-cancel-extra.yml")]
+    assert f"ci-cancel-extra.yml: a canceller outside {CANCEL_FILE} (one run per push, ADR-957)" in found
+    assert not [line for line in found if "case-sensitive release check" in line]
+
+
+def test_the_guard_workflows_are_removed_and_a_guard_added_again_is_a_breach() -> None:
+    """ADR-871 section 7 phase 3: the approval gate of agent.dfx.swiss judges A38 for this repository, so neither the
+    guard nor its signal is a workflow here any more; a copy of the consumer examples added again is refused, since it
+    would start on comments, schedules and completed runs without being allowlisted."""
+    assert not {name for name in GUARD_REMOVED if (WORKFLOWS / name).exists()}
+    for name in GUARD_REMOVED:
+        workflows = committed()
+        workflows[name] = load(EXAMPLES / name)
+        found = violations(workflows)
+        assert f"{name}: the A38 guard workflows are removed (ADR-871 phase 3); the approval gate judges A38" in found
+        assert any(line.startswith(f"{name}/") and "is not LIGHT, CONTROL, GATE or DEPLOY" in line for line in found)
+        assert any(line == f"{name}: trigger set not allowlisted ({trigger_set(workflows[name])})" for line in found)
 
 
 FILE_EDITS = (
@@ -1270,12 +1286,22 @@ def test_a_change_of_a_pinned_control_file_is_a_breach(path: str, label: str, ed
 
 def test_a_missing_pinned_control_file_is_a_breach() -> None:
     texts = committed_texts()
-    texts[".github/workflows/a38-pr-event.yml"] = None
-    assert file_pin_breaches(texts) == [".github/workflows/a38-pr-event.yml: the pinned control file is missing"]
+    path = f"{WF}platform-release-source.yml"
+    texts[path] = None
+    assert file_pin_breaches(texts) == [f"{path}: the pinned control file is missing"]
 
 
 EXAMPLES = ROOT / "examples"
 EXAMPLE_JOBS = (("a38-guard.yml", "guard"), ("a38-pr-event.yml", "event"))
+
+
+def test_the_consumer_example_keeps_the_guard_condition() -> None:
+    """The guard's exact job condition lives on in the consumer example the adopters copy (this repository removed its
+    own copy, ADR-871 section 7 phase 3)."""
+    job = load(EXAMPLES / "a38-guard.yml")["jobs"]["guard"]
+    assert normal(str(job["if"])) == normal(GUARD_CONDITION)
+    # and the release signal's exact condition (taken over from #978)
+    assert normal(str(load(EXAMPLES / "a38-pr-event.yml")["jobs"]["event"]["if"])) == normal(RELEASE_GATE)
 
 
 def test_the_consumer_examples_have_raw_conditions() -> None:
@@ -1378,12 +1404,6 @@ OLD_GATE = (
     "contains(github.event.pull_request.labels.*.name, 'ci')"
 )
 """The light condition of ADR-889, which let every pull request that is no draft start before Review 1."""
-OLD_GUARD = (
-    "${{ !((github.event_name == 'issue_comment' && github.event.comment.user.type == 'Bot' && "
-    "contains(github.event.comment.body, '<!-- PR-GUARD:')) || (github.event_name == 'workflow_run' && "
-    "(github.event.workflow_run.conclusion == 'cancelled' || github.event.workflow_run.conclusion == 'skipped'))) }}"
-)
-"""The guard condition before ADR-902: every human comment started a guard job."""
 
 CHECKOUT_ACTION = "actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"
 SETUP_PYTHON_ACTION = "actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0"
@@ -1404,48 +1424,6 @@ ACTION_BREACHES = (
     ("checkout-case", "Actions/Checkout@3d3c42e5aac5ba805825da76410c181273ba90b1"),
 )
 """`uses:` values a light job may not take; each would be inserted before and after the first step."""
-
-RELEASE_RUN_BREACHES = (
-    ("any-pull-request-run", RELEASE_RUN, "github.event.workflow_run.event == 'pull_request'"),
-    (
-        "any-event",
-        "(github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push')",
-        "github.event.workflow_run.event != ''",
-    ),
-    (
-        "fork-head",
-        "github.event.workflow_run.head_repository.full_name == github.repository && ",
-        "",
-    ),
-    (
-        "feature-branch-head",
-        "(github.event.workflow_run.head_branch == 'develop' || github.event.workflow_run.head_branch == 'staging')",
-        "github.event.workflow_run.head_branch != 'main'",
-    ),
-    ("head-repository-not-equal", "full_name == github.repository", "full_name != ''"),
-    ("main-as-head", "head_branch == 'staging'", "head_branch == 'main'"),
-    # a failed run - such as a case variant's (`Develop` into staging), whose first steps fail - starts no guard job
-    ("failed-run", "github.event.workflow_run.conclusion == 'success' && ", ""),
-    (
-        "any-conclusion",
-        "conclusion == 'success' && github.event.workflow_run.head_repository",
-        "conclusion != 'cancelled' && github.event.workflow_run.head_repository",
-    ),
-)
-"""Ways to let the guard start for a completed `pull_request` run that is no release pull request's."""
-
-
-def _guard_replace(data: dict[Any, Any], where: str, old: str, new: str) -> None:
-    """Replace `old` by `new` in the guard's job condition or its concurrency group."""
-    if where == "if":
-        job = data["jobs"]["guard"]
-        assert old in job["if"], old
-        job["if"] = job["if"].replace(old, new)
-    else:
-        group = data["concurrency"]["group"]
-        assert old in group, old
-        data["concurrency"]["group"] = group.replace(old, new)
-
 
 GATE_BYPASSES = (
     ("append-to-the-light-list", "\n\ndef strict(pairs):", '\nLIGHT["test.yml"] = None\n\n\ndef strict(pairs):'),
@@ -1603,7 +1581,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         (f"D-{event}-{name}", name, lambda d, event=event: d[True].update({event: None}), f"event {event} refused")
         for event, name in (
             ("status", "platform-pr-check.yml"),
-            ("check_suite", "a38-guard.yml"),
+            ("check_suite", "platform-release-source.yml"),
             ("check_run", "agent-core-dev.yaml"),
             ("merge_group", "platform-static.yml"),
             ("repository_dispatch", "auto-release-pr.yaml"),
@@ -1629,27 +1607,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
-        "D-guard-cron",
-        "a38-guard.yml",
+        "D-schedule-in-a-control-workflow",
+        "auto-release-pr.yaml",
         lambda d: d[True].update({"schedule": [{"cron": "*/5 * * * *"}]}),
-        "trigger set changed",
-    ),
-    (
-        "D-guard-follows-the-gate",
-        "a38-guard.yml",
-        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "ci after review 1"]}),
         "trigger set changed",
     ),
     (
         "D-canceller-not-on-main",
         CANCEL_FILE,
         lambda d: d[True].update({"push": {"branches-ignore": ["main"]}}),
-        "trigger set changed",
-    ),
-    (
-        "D-guard-follows-main",
-        "a38-guard.yml",
-        lambda d: d[True]["workflow_run"].pop("branches-ignore"),
         "trigger set changed",
     ),
     # a release pull request's newer commit starts a newer run of every workflow that ran for the older one, which
@@ -1675,8 +1641,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "trigger set changed",
     ),
     (
-        "D-signal-labeled",
-        "a38-pr-event.yml",
+        "D-release-source-labeled",
+        "platform-release-source.yml",
         lambda d: d[True]["pull_request"].update({"types": [*SIGNAL_TYPES, "labeled"]}),
         "trigger set changed",
     ),
@@ -1692,7 +1658,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         lambda d: d[True]["pull_request"].update({"branches": ["staging", "main", "release/*"]}),
         "trigger set changed",
     ),
-    # e) the gate requires "defects":0; the guard runs for trusted review and local-report comments only
+    # e) the gate requires "defects":0
     (
         "G1-condition-no-defects",
         GATE_FILE,
@@ -1700,14 +1666,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             {"if": GATE_CONDITION.replace(" && contains(github.event.comment.body, '\"defects\":0')", "")}
         ),
         "the gate condition changed",
-    ),
-    (
-        "R-guard-without-local-reports",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace(" || contains(github.event.comment.body, '<!-- DFX-LOCAL-CI:v1 -->')", "")}
-        ),
-        "takes a runner on issue_comment",
     ),
     # R) the owner rule: no runner on an event of an ordinary pull request
     (
@@ -1739,70 +1697,10 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name in sorted(LIGHT_FILES)
     ],
     (
-        "R-signal-for-every-pr",
-        "a38-pr-event.yml",
-        lambda d: d[True]["pull_request"].pop("branches"),
-        "reaches an ordinary pull request",
-    ),
-    (
-        "R-signal-job-ungated",
-        "a38-pr-event.yml",
-        lambda d: d["jobs"]["event"].pop("if"),
-        "takes a runner on pull_request",
-    ),
-    (
-        "R-signal-no-repo-check",
-        "a38-pr-event.yml",
-        lambda d: d["jobs"]["event"].update({"if": RELEASE_GATE.split(" && ", 1)[1]}),
-        "takes a runner on pull_request",
-    ),
-    (
         "R-release-source-into-develop",
         "platform-release-source.yml",
         lambda d: d[True]["pull_request"].update({"branches": ["develop", "staging", "main"]}),
         "reaches an ordinary pull request",
-    ),
-    (
-        "R-guard-every-comment",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update({"if": OLD_GUARD}),
-        "takes a runner on issue_comment",
-    ),
-    (
-        "R-guard-any-author",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {
-                "if": GUARD_CONDITION.replace(
-                    " && " + TRUSTED_POSTER,
-                    "",
-                )
-            }
-        ),
-        "takes a runner on issue_comment",
-    ),
-    (
-        "R-guard-push-runs",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update({"if": GUARD_CONDITION.replace(RELEASE_RUN, "true")}),
-        "takes a runner on workflow_run",
-    ),
-    # a completed pull_request run counts only as a release pull request's (this repository, head develop or staging)
-    *[
-        (
-            f"R-guard-pull-request-run-{label}-{where}",
-            "a38-guard.yml",
-            lambda d, old=old, new=new, where=where: _guard_replace(d, where, old, new),
-            "takes a runner on workflow_run" if where == "if" else "serialized workflow's group changed",
-        )
-        for label, old, new in RELEASE_RUN_BREACHES
-        for where in ("if", "concurrency")
-    ],
-    (
-        "R-guard-follows-a-heavy-suite",
-        "a38-guard.yml",
-        lambda d: d[True]["workflow_run"].update({"workflows": [*GUARD_FOLLOWS, "test"]}),
-        "workflow_run follows",
     ),
     (
         "R-review-trigger",
@@ -1812,13 +1710,13 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "R-review-comment-trigger",
-        "a38-guard.yml",
+        "platform-release-source.yml",
         lambda d: d[True].update({"pull_request_review_comment": None}),
         "pull_request_review_comment starts a run",
     ),
     (
         "R-pull-request-target",
-        "a38-pr-event.yml",
+        "platform-release-source.yml",
         lambda d: _rename_trigger(d, "pull_request", "pull_request_target"),
         "pull_request_target starts a run",
     ),
@@ -1955,7 +1853,7 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "checks out or uses",
     ),
     # a bot's association never counts: dropping the type check lets github-actions[bot], renovate[bot] or
-    # dependabot[bot] (CONTRIBUTOR once one of their commits is on the default branch) start the gate or the guard
+    # dependabot[bot] (CONTRIBUTOR once one of their commits is on the default branch) start the gate
     (
         "A-bot-type-check-dropped-gate",
         GATE_FILE,
@@ -1963,18 +1861,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             {"if": d["jobs"][GATE_JOB]["if"].replace("github.event.comment.user.type != 'Bot' && ", "")}
         ),
         "the gate condition changed",
-    ),
-    (
-        "A-bot-type-check-dropped-guard",
-        "a38-guard.yml",
-        lambda d: _guard_replace(d, "if", "github.event.comment.user.type != 'Bot' && ", ""),
-        "takes a runner on issue_comment",
-    ),
-    (
-        "A-bot-type-check-dropped-guard-group",
-        "a38-guard.yml",
-        lambda d: _guard_replace(d, "group", "github.event.comment.user.type != 'Bot' && ", ""),
-        "serialized workflow's group changed",
     ),
     (
         "A-bot-type-check-inverted-gate",
@@ -2422,22 +2308,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         ),
         "the gate condition changed",
     ),
-    (
-        "A4-guard-without-platform-apps",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace(TRUSTED_POSTER, f"({TRUSTED_ASSOCIATION})")}
-        ),
-        "takes a runner on issue_comment",
-    ),
-    (
-        "A5-guard-any-bot",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace(PLATFORM_APP_CLAUSE, "(github.event.comment.user.type == 'Bot')")}
-        ),
-        "takes a runner on issue_comment",
-    ),
     # nothing outside the first step may neutralise it: no defaults, and exactly the pinned workflow and job env
     *[
         (
@@ -2650,27 +2520,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         for name, job in sorted(LIGHT_JOBS)
         for label, runner in RUNS_ON_BREACHES
     ],
-    # a cancelled dispatched light run (a new commit or the close cancelled it) starts no guard job
-    (
-        "C1-guard-runs-for-a-cancelled-light-run",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace("github.event.workflow_run.conclusion != 'cancelled' && ", "")}
-        ),
-        "takes a runner on workflow_run",
-    ),
-    (
-        "C2-guard-group-keeps-a-cancelled-light-run",
-        "a38-guard.yml",
-        lambda d: d["concurrency"].update(
-            {
-                "group": SERIALIZED_GROUPS["a38-guard.yml"].replace(  # type: ignore[union-attr]
-                    "github.event.workflow_run.conclusion != 'cancelled' && ", ""
-                )
-            }
-        ),
-        "serialized workflow's group changed",
-    ),
     # the former login dfx-agent-ci[bot] is no account any more: re-adding it to an allowlist is a breach
     (
         "A7-gate-condition-readds-the-former-login",
@@ -2679,14 +2528,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
             {"if": GATE_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
         ),
         "the gate condition changed",
-    ),
-    (
-        "A8-guard-condition-readds-the-former-login",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update(
-            {"if": GUARD_CONDITION.replace('["dfx-agent[bot]"]', '["dfx-agent[bot]","dfx-agent-ci[bot]"]')}
-        ),
-        "takes a runner on issue_comment",
     ),
     (
         "A9-gate-script-readds-the-former-login",
@@ -2708,12 +2549,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         GATE_FILE,
         lambda d: d["jobs"][GATE_JOB].update({"if": GATE_CONDITION.replace(',"CONTRIBUTOR"', "")}),
         "the gate condition changed",
-    ),
-    (
-        "D2-guard-without-contributor",
-        "a38-guard.yml",
-        lambda d: d["jobs"]["guard"].update({"if": GUARD_CONDITION.replace(',"CONTRIBUTOR"', "")}),
-        "takes a runner on issue_comment",
     ),
     (
         "D2-gate-any-association",
@@ -2785,12 +2620,6 @@ BREACHES: list[tuple[str, str, Any, str]] = [
         "cancel-in-progress: false",
     ),
     (
-        "E-guard-cancels",
-        "a38-guard.yml",
-        lambda d: d["concurrency"].update({"cancel-in-progress": True}),
-        "cancel-in-progress: false",
-    ),
-    (
         "E-deploy-group",
         "agent-core-dev.yaml",
         lambda d: d.update({"concurrency": {"group": REF_GROUP, "cancel-in-progress": True}}),
@@ -2839,9 +2668,9 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # G) control jobs run no build, test or container
     (
-        "G-pytest-in-signal",
-        "a38-pr-event.yml",
-        lambda d: _step(d["jobs"]["event"], {"run": "python -m pytest tests"}),
+        "G-pytest-in-release-source",
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"run": "python -m pytest tests"}),
         "control job calls",
     ),
     (
@@ -2858,21 +2687,21 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "G-foreign-action",
-        "a38-pr-event.yml",
-        lambda d: _step(d["jobs"]["event"], {"uses": "actions/setup-node@v4"}),
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"uses": "actions/setup-node@v4"}),
         "control job uses",
     ),
     # J) no automatic job but the gate starts a workflow or a heavy suite
     (
-        "J-guard-dispatches",
-        "a38-guard.yml",
-        lambda d: _step(d["jobs"]["guard"], {"run": "gh workflow run platform-runner.yml"}),
+        "J-release-step-dispatches",
+        "auto-release-pr.yaml",
+        lambda d: _step(d["jobs"]["create-release-pr"], {"run": "gh workflow run platform-runner.yml"}),
         "starts another workflow run",
     ),
     (
-        "J-signal-dispatches",
-        "a38-pr-event.yml",
-        lambda d: _step(d["jobs"]["event"], {"run": "gh workflow run platform-runner.yml --ref develop"}),
+        "J-release-source-dispatches",
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"run": "gh workflow run platform-runner.yml --ref develop"}),
         "starts another workflow run",
     ),
     (
@@ -2932,8 +2761,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # K) exact groups
     (
-        "K-signal-group-run-id",
-        "a38-pr-event.yml",
+        "K-release-source-group-run-id",
+        "platform-release-source.yml",
         lambda d: d["concurrency"].update({"group": GROUP + "-${{ github.run_id }}"}),
         "concurrency group is not",
     ),
@@ -2970,15 +2799,15 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     # P) the control workflows are pinned
     (
-        "P-guard-new-trigger",
-        "a38-guard.yml",
+        "P-release-step-new-trigger",
+        "auto-release-pr.yaml",
         lambda d: d[True].update({"pull_request": {"branches": ["main"], "types": ["ready_for_review"]}}),
         "control workflow changed",
     ),
     (
         "P-tool-outside-the-list",
-        "a38-pr-event.yml",
-        lambda d: _step(d["jobs"]["event"], {"run": "cargo test --workspace"}),
+        "platform-release-source.yml",
+        lambda d: _step(d["jobs"]["source"], {"run": "cargo test --workspace"}),
         "control workflow changed",
     ),
     (
@@ -3023,8 +2852,8 @@ BREACHES: list[tuple[str, str, Any, str]] = [
     ),
     (
         "M-larger-runner-control",
-        "a38-pr-event.yml",
-        lambda d: d["jobs"]["event"].update({"runs-on": "ubuntu-latest-16-cores"}),
+        "platform-release-source.yml",
+        lambda d: d["jobs"]["source"].update({"runs-on": "ubuntu-latest-16-cores"}),
         "runs on",
     ),
     # e) schedule outside control; another label in a job condition
@@ -3065,8 +2894,8 @@ def test_a_changed_control_script_is_found() -> None:
 
     assert any("unpinned script scripts/other-check.sh" in line for line in violations(committed(), naming))
     workflows = committed()
-    _step(workflows["a38-pr-event.yml"]["jobs"]["event"], {"run": "bash ./scripts/heavy.sh"})
-    unpinned = "a38-pr-event.yml: control job runs the unpinned script scripts/heavy.sh"
+    _step(workflows["auto-release-pr.yaml"]["jobs"]["create-release-pr"], {"run": "bash ./scripts/heavy.sh"})
+    unpinned = "auto-release-pr.yaml: control job runs the unpinned script scripts/heavy.sh"
     assert unpinned in violations(workflows)
 
 
@@ -3780,9 +3609,10 @@ RELEASE_CASES = [
 
 
 @pytest.mark.parametrize(("env", "passes"), RELEASE_CASES)
-@pytest.mark.parametrize("where", [WF, "examples/"])
-def test_the_release_signal_s_first_step_compares_with_case(where: str, env: dict[str, str], passes: bool) -> None:
-    step = load(ROOT / where / "a38-pr-event.yml")["jobs"]["event"]["steps"][0]
+def test_the_release_signal_s_first_step_compares_with_case(env: dict[str, str], passes: bool) -> None:
+    """The consumer example of the signal, for the repositories that still run the guard (this one removed its copy,
+    ADR-871 section 7 phase 3)."""
+    step = load(EXAMPLES / "a38-pr-event.yml")["jobs"]["event"]["steps"][0]
     assert step == EVENT_STEP
     assert (_event({"HEAD_REPO": "o/r", "REPO": "o/r"} | env, step["run"]) == 0) is passes
 
@@ -3811,9 +3641,10 @@ def test_the_release_source_check_fails_a_case_variant(env: dict[str, str], pass
     ],
 )
 def test_a_weakened_release_signal_step_is_a_breach(label: str, change: Any) -> None:
-    workflows = committed()
-    change(workflows["a38-pr-event.yml"]["jobs"]["event"]["steps"])
-    assert any("case-sensitive release check" in line for line in violations(workflows)), label
+    example = load(EXAMPLES / "a38-pr-event.yml")
+    assert _event_breaches("a38-pr-event.yml", example) == []
+    change(example["jobs"]["event"]["steps"])
+    assert any("case-sensitive release check" in line for line in _event_breaches("a38-pr-event.yml", example)), label
 
 
 EVENT_CASE_RULE_ADOPTERS = (
@@ -4313,13 +4144,23 @@ def test_the_comment_of_the_event_must_itself_be_the_review_1_of_the_head(tmp_pa
 # --- the documented rules (decisions D1 and D2) ------------------------------------------------------
 
 ORDER_RULE = (
-    "On a draft, set the label `ci` first, then post the Review 1 comment. If the label comes after the comment, "
-    "nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f pr=<n>`) "
-    "or posts the Review 1 comment again. The CI controller polls, so for the checks of `.agent/ci.json` either "
-    "order works."
+    "On a draft, a person sets the label `ci` first, then the Review 1 comment is posted. If the label comes after the "
+    "comment, nothing starts on GitHub: a person starts the gate by hand (`gh workflow run ci-after-review-1.yml -f "
+    "pr=<n>`) or posts the Review 1 comment again."
 )
 """D1: the binding order on a draft. No `labeled` trigger (it would take a runner when the label comes before Review 1)
-and no schedule sweep (it would run all day) start the light checks when the label comes later."""
+and no schedule sweep (it would run all day) start the light checks when the label comes later. Since ADR-983 only a
+person sets the label before Review 1 (`LABEL_RULE`)."""
+LABEL_RULE = (
+    "Before a defect-free Review 1 comment names the current head, only a person sets the label `ci`: the platform "
+    "refuses every operation of an agent, task, subagent or bot that would add `ci` (any case, with surrounding "
+    "whitespace) to a pull request before then, and to an issue at all (`label_forbidden`, ADR-983); removing `ci` is "
+    "always allowed. So an agent sets `ci` on a draft only after that comment, and then a person starts the gate by "
+    "hand or the Review 1 comment is posted again."
+)
+"""ADR-983, the owner's decision of 2026-12-11 after DFXswiss/agent#980: the platform refuses the label `ci` from every
+agent and bot until a defect-free Review 1 names the current head."""
+CONTROLLER_RULE = "The CI controller polls, so for the checks of `.agent/ci.json` either order works."
 FALLBACK_RULE = (
     "Before each dispatch the gate reads the light workflow's file at the head SHA and dispatches only a file that "
     "declares the input `head`, with `head` and, where declared, `pr`: its first step then checks the head, and its "
@@ -4357,7 +4198,14 @@ def _doc(relative: str) -> str:
 def test_the_docs_state_the_order_of_the_label_and_the_review_1_comment(relative: str) -> None:
     text = _doc(relative)
     assert normal(ORDER_RULE) in text
+    assert normal(CONTROLLER_RULE) in text
     assert not any(old in text for old in OLD_ORDER)
+    assert normal("On a draft, set the label `ci` first") not in text  # ADR-983: an agent never sets it first
+
+
+@pytest.mark.parametrize("relative", [*ORDER_DOCS, "docs/a38-guard.md"])
+def test_the_docs_state_that_only_a_person_sets_ci_before_review_1(relative: str) -> None:
+    assert normal(LABEL_RULE) in _doc(relative)
 
 
 @pytest.mark.parametrize("relative", FALLBACK_DOCS)
@@ -4464,16 +4312,8 @@ SET_ASIDE_COMMENT = (
     "a cancelled or skipped run; a pull_request run that did not end success (a failed release run reaches the guard "
     "through its schedule); and every completed run that is neither a release pull request's"
 )
-SET_ASIDE_COMMENTS = {
-    f"{WF}a38-guard.yml": (
-        "a cancelled or skipped run; a release head's run that did not end success (a failed release run reaches the "
-        "guard through its schedule); and every completed run that is neither a release head's (pull_request, or a "
-        "push of develop or staging) nor a dispatched light run's (workflow_dispatch)."
-    ),
-    "examples/a38-guard.yml": SET_ASIDE_COMMENT,
-}
-"""This repository's guard also takes the light push runs of develop and staging, the release heads (ADR-957); the
-consumer example keeps its signal-only form."""
+SET_ASIDE_COMMENTS = {"examples/a38-guard.yml": SET_ASIDE_COMMENT}
+"""The consumer example keeps its signal-only form; this repository runs no guard since ADR-871 phase 3."""
 SET_ASIDE_WRONG = "cancelled or skipped run; and every completed run that is neither"
 """Review 1 pass 3 (2): the set-aside runs of the guard name the `pull_request` run that did not end `success`."""
 GUARD_ADR_RULE = (
@@ -4594,15 +4434,6 @@ GUARD_SENTENCES: dict[str, tuple[str, ...]] = {
 }
 """Review 1 pass 5: every sentence about the guard's triggers, groups and runs, checked against the workflows."""
 GUARD_SENTENCE_COMMENTS: dict[str, tuple[str, ...]] = {
-    f"{WF}a38-guard.yml": (
-        "the job runs only for a release head's successful run (the signal, or a light push run of develop or "
-        "staging) and for a completed light run dispatched after Review 1,",
-        "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
-        "whose workflow_run.pull_requests names it: GitHub names there the open pull requests whose head branch is the "
-        "run's, whatever the event, so a dispatched light run joins it as well); only a completed run that names no "
-        "pull request falls back to a group keyed by its head repository and branch, which stay the same across its "
-        "heads. In each group one run works and at most one waits,",
-    ),
     "examples/a38-guard.yml": (
         "one group per pull request, keyed by its number (a comment, a manual run for it, and every completed run "
         "whose workflow_run.pull_requests names it, a dispatched light run included); only a completed run that names "
@@ -4629,7 +4460,6 @@ number group; the branch group is only the fallback for a completed run that nam
         "docs/a38-guard.md",
         "docs/platform/spec/07-testing.md",
         "docs/platform/adr/902-no-ci-before-review-1.md",
-        f"{WF}a38-guard.yml",
         "examples/a38-guard.yml",
     ],
 )
@@ -4659,12 +4489,6 @@ GUARD_SENTENCES_WRONG: dict[str, tuple[str, ...]] = {
     "docs/platform/adr/902-no-ci-before-review-1.md": (
         "completed release runs and dispatched light runs",
         "release and dispatched light runs; schedule",
-    ),
-    f"{WF}a38-guard.yml": (
-        "a completed CI workflow or a manual run",
-        "A completed run of a fork's pull request names no pull request number",
-        "one group per pull request, whatever started the run",
-        "Per pull request one run works and at most one waits",
     ),
     "examples/a38-guard.yml": (
         "completed run of a fork's pull request names no number",
@@ -4713,7 +4537,7 @@ def test_the_guard_docs_name_the_failed_pull_request_run_among_the_set_aside_run
     assert SET_ASIDE_WRONG not in text
 
 
-@pytest.mark.parametrize("relative", [f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+@pytest.mark.parametrize("relative", ["examples/a38-guard.yml"])
 def test_the_guard_s_concurrency_comment_names_the_failed_pull_request_run(relative: str) -> None:
     comments = _comments(relative)
     assert normal(SET_ASIDE_COMMENTS[relative]) in comments
@@ -4810,7 +4634,7 @@ def test_the_new_workflows_and_the_adr_body_carry_no_decision_date() -> None:
         texts[f"{adr_name} body"] = "\n".join(line for line in adr if not line.startswith("Status:"))
     for path in [WORKFLOWS / GATE_FILE, *sorted(WORKFLOWS / name for name in CANCELLERS)]:
         texts[path.name] = path.read_text(encoding="utf-8")
-    for name in ("platform-static.yml", "platform-pr-check.yml", "a38-pr-event.yml", "platform-release-source.yml"):
+    for name in ("platform-static.yml", "platform-pr-check.yml", "platform-release-source.yml"):
         texts[name] = "\n".join(
             line
             for line in (WORKFLOWS / name).read_text(encoding="utf-8").splitlines()
@@ -4882,7 +4706,6 @@ BOT_TEXTS = (
     "docs/a38.md",
     "docs/a38-guard.md",
     f"{WF}{GATE_FILE}",
-    f"{WF}a38-guard.yml",
     "examples/a38-guard.yml",
 )
 BOT_COMMENT = (
@@ -4897,7 +4720,7 @@ def test_no_text_says_that_a_bot_has_no_accepted_association(relative: str) -> N
     assert [wrong for wrong in APP_WRONG if wrong in normal(text)] == []
 
 
-@pytest.mark.parametrize("relative", [f"{WF}{GATE_FILE}", f"{WF}a38-guard.yml", "examples/a38-guard.yml"])
+@pytest.mark.parametrize("relative", [f"{WF}{GATE_FILE}", "examples/a38-guard.yml"])
 def test_the_workflow_comments_state_that_a_bot_s_association_never_counts(relative: str) -> None:
     comments = _comments(relative)
     assert [part for part in BOT_COMMENT if normal(part) not in comments] == []
@@ -5025,8 +4848,10 @@ def test_the_gate_header_states_the_guard_job_of_the_race() -> None:
 
 
 def test_the_race_cost_matches_the_guard_timeout() -> None:
-    """The 4 minutes of the race's guard job are the guard's timeout for a pull request's run."""
-    timeout = str(load(WORKFLOWS / "a38-guard.yml")["jobs"]["guard"]["timeout-minutes"])
+    """The 4 minutes of the race's guard job are the guard's timeout for a pull request's run, as the consumer example
+    has it (this repository removed its guard, ADR-871 section 7 phase 3; the repositories that run it copy the
+    example)."""
+    timeout = str(load(EXAMPLES / "a38-guard.yml")["jobs"]["guard"]["timeout-minutes"])
     assert timeout.endswith("&& 45 || 4 }}")
 
 
@@ -5343,8 +5168,6 @@ TOUCHED_WORKFLOWS = (
     *(f".github/workflows/{name}" for name in sorted(LIGHT_FILES)),
     f".github/workflows/{GATE_FILE}",
     *(f".github/workflows/{name}" for name in sorted(CANCELLERS)),
-    ".github/workflows/a38-guard.yml",
-    ".github/workflows/a38-pr-event.yml",
     ".github/workflows/platform-release-source.yml",
     "examples/a38-guard.yml",
     "examples/a38-pr-event.yml",
@@ -5361,7 +5184,7 @@ def test_the_workflow_files_of_the_rule_are_tidy(relative: str) -> None:
             assert len(line) <= 120, f"{relative}:{number}: comment line of {len(line)} characters"
 
 
-@pytest.mark.parametrize("relative", [".github/workflows/a38-guard.yml", "examples/a38-guard.yml"])
+@pytest.mark.parametrize("relative", ["examples/a38-guard.yml"])
 def test_the_guard_s_concurrency_comment_names_both_markers_and_the_app(relative: str) -> None:
     comment = _comments(relative)
     idle = comment[comment.index("A run with nothing to do") :]
@@ -5458,7 +5281,7 @@ def test_the_docs_state_what_a_concurrency_group_keeps(relative: str, sentence: 
         "docs/a38-guard.md",
         "docs/platform/spec/07-testing.md",
         ".github/a38.json",
-        *(f"{WF}{name}" for name in ("a38-guard.yml", "auto-release-pr.yaml", GATE_FILE)),
+        *(f"{WF}{name}" for name in ("auto-release-pr.yaml", GATE_FILE)),
         "examples/a38-guard.yml",
     ],
 )
@@ -5695,7 +5518,6 @@ CURRENT_DOCS = (
     ".github/workflows/ci-after-review-1.yml",
     ".github/workflows/platform-static.yml",
     ".github/workflows/platform-pr-check.yml",
-    ".github/workflows/a38-guard.yml",
     "examples/a38-guard.yml",
 )
 

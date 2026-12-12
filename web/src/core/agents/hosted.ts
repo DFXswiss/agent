@@ -24,6 +24,10 @@
 //    `RESUME_MS` after the prompt, and any state that lasts longer than `START_MS` (a long start, a stop, a failover)
 //    end the start with `Held`: the page shows why and since when, when it continues by itself, follows it live and
 //    offers "Continue now" where possible.
+// 2a. `reconnect`: `connecting` with the reason `claim_missing` (`reconnecting`; ADR-320 section 4): the agent is
+//    connected and the session moved to another VM, which the hub restores the orchestrator into by itself. The page
+//    never pairs then: it follows the status (every `POLL_MS`) until it is `running` (step 4), `connecting` without that
+//    reason (the hub revoked the agent: step 3 as usual), another phase or `START_MS` passed (`Held`, followed live).
 // 3. `pairing`: unless the status is `running` (its agent `active`), the steps of ADR-082 section 6 without a dialog: the
 //    request (`requestOrchestrator`), the keys the session's device registers (`waitForPairing`), the check of the
 //    private organization, the keys' fingerprint and the device's signature under the device key of the verified
@@ -31,10 +35,20 @@
 //    `confirmPairing`: certificate, one batch per organization that adds the agent next to the user's other agents,
 //    `alongside`, ADR-432 – the user's other orchestrators stay connected), the signed handover (`handOver`) and the
 //    session's claim (the agent list, every `POLL_MS`, at most `CLAIM_MS`).
+//    A confirmation or handover the hub refuses with `id_conflict` was made for the same pairing with other values by
+//    another tab or browser of the user (the hub takes a repeat only with the same values): this start sends nothing
+//    more and waits for that claim like its own, it never shows the refusal.
 // 4. `ready`: the answer names the organization, the task and the session; the page opens it.
 //
+// One start at a time per user across the tabs of the browser (`locks`, the page's Web Locks, `lockName`): a tab that
+// opens the page while another one starts waits for it (step `other`) and then starts itself, which finds the
+// orchestrator running and opens it - one pairing, never two.
+//
 // Without an unlocked identity the step is the normal sign-in (`unauthorized`; the page sends the user to the login
-// and back). Any refusal ends with its code; the page offers to try again.
+// and back). Any refusal ends with its code; the page offers to try again. A wait that ends without what the page waited
+// for ends with `unavailable` and `detail.stop` (`STOPS`, `stopOf`): the hub answered, but the session's keys or its
+// claim did not come in time, the claim failed, or the hub names another orchestrator meanwhile; the page says which
+// (never "the platform is not reachable", which stays for requests that got no answer).
 import { parseTime } from '../encoding/time';
 import { HubError } from '../net/signedFetch';
 import { verifiedPlatform } from '../org/batch';
@@ -61,8 +75,16 @@ export const CLAIM_MS = 3 * 60_000;
 /** How long a paused orchestrator may stay paused after the resume prompt before the page shows it as held. */
 export const RESUME_MS = 60_000;
 
-export const STEPS = ['find', 'create', 'session', 'resume', 'pairing', 'ready'] as const;
+export const STEPS = ['other', 'find', 'create', 'session', 'resume', 'reconnect', 'pairing', 'ready'] as const;
 export type Step = (typeof STEPS)[number];
+
+/** The hub's `reason` of `connecting` while the orchestrator's agent is connected and its session's new VM does not
+ * serve it yet (ADR-320 section 4): the hub restores it there, the page waits and never pairs anew. */
+export const CLAIM_MISSING = 'claim_missing';
+
+/** Whether the hub says the orchestrator reconnects by itself (`CLAIM_MISSING`); the page derives nothing else. */
+export const reconnecting = (status: HostedStatus): boolean =>
+  status.phase === 'connecting' && status.reason === CLAIM_MISSING;
 
 /** The phases of `status` (`contracts/api/me-orchestrator-get.response.json`). */
 export const PHASES = [
@@ -119,6 +141,29 @@ export interface Hosted {
 
 function fail(code: string): never {
   throw new HubError(code, 0);
+}
+
+/** Why a wait ended without what it waited for (module comment): `keys` the session's VM registered no keys within
+ * `WAIT_MS`, `claim` it did not claim within `CLAIM_MS`, `claim_failed` the agent list no longer names the pairing as
+ * confirmed, `changed` the hub names no or another orchestrator meanwhile. */
+export const STOPS = ['keys', 'claim', 'claim_failed', 'changed'] as const;
+export type Stop = (typeof STOPS)[number];
+
+function stop(kind: Stop): never {
+  throw new HubError('unavailable', 0, { stop: kind });
+}
+
+/** The `Stop` of a refusal, null for any other refusal (a real `unavailable` has none). */
+export function stopOf(caught: unknown): Stop | null {
+  if (!(caught instanceof HubError) || caught.code !== 'unavailable' || !isRecord(caught.detail)) return null;
+  const kind = caught.detail.stop;
+  return (STOPS as readonly unknown[]).includes(kind) ? (kind as Stop) : null;
+}
+
+/** Whether `caught` is the hub's refusal of a confirmation or handover made for the same pairing with other values:
+ * another tab or browser of the user got there first (module comment, step 3). */
+export function isTaken(caught: unknown): boolean {
+  return caught instanceof HubError && caught.code === 'id_conflict';
 }
 
 /** A start the page no longer follows (left, or replaced by a newer start) sends nothing more: `unavailable` before
@@ -211,6 +256,8 @@ export interface HostedEnv extends Waiting {
   readonly resume: string;
   readonly title: string;
   readonly label: string;
+  /** One start at a time across the tabs of this browser (`navigator.locks`); absent: each tab on its own. */
+  readonly locks?: HostedLocks | undefined;
 }
 
 export interface Started {
@@ -250,11 +297,11 @@ async function create(env: HostedEnv, progress: Progress): Promise<void> {
   }
 }
 
-/** The user's hosted orchestrator as the hub names it now; `task`: the one this start follows (`unavailable` when the
+/** The user's hosted orchestrator as the hub names it now; `task`: the one this start follows (stop `changed` when the
  * hub names none or another one meanwhile). */
 async function find(env: HostedEnv, task: string): Promise<Hosted> {
   const found = await loadHosted(env.tasks.client);
-  return found !== null && found.taskId === task ? found : fail('unavailable');
+  return found !== null && found.taskId === task ? found : stop('changed');
 }
 
 /** A start that ends without a running orchestrator (step 2 of the module comment): the page shows `status`;
@@ -298,6 +345,24 @@ async function follow(env: HostedEnv, first: Hosted, progress: Progress): Promis
   }
 }
 
+/** Step 2a of the module comment: the orchestrator reconnects by itself (`reconnecting`); the hub's status is read every
+ * `POLL_MS` until it says otherwise - the orchestrator once it is `running` or `connecting` without that reason (its
+ * agent was revoked: the page pairs as usual), `Held` for any other phase or after `START_MS` (the page follows it
+ * live). Nothing is sent. */
+async function reconnect(env: HostedEnv, first: Hosted, progress: Progress): Promise<Hosted | Held> {
+  const until = env.now() + START_MS;
+  let current = first;
+  while (reconnecting(current.status)) {
+    going(env);
+    if (env.now() >= until) return { held: current.status, resumed: false };
+    await env.sleep(POLL_MS);
+    current = await find(env, first.taskId);
+    progress('reconnect', current.taskId, current.status);
+  }
+  const { phase } = current.status;
+  return phase === 'running' || phase === 'connecting' ? current : { held: current.status, resumed: false };
+}
+
 /** Step 3 of the module comment for the running session `sessionId` of `org`. */
 async function pair(env: HostedEnv, org: string, sessionId: string): Promise<void> {
   const { client, store } = env.tasks;
@@ -309,39 +374,79 @@ async function pair(env: HostedEnv, org: string, sessionId: string): Promise<voi
   const gen = await pairingGen(client, found.pairingId);
   const prepared = await preparePairing(found, sessionLabel(null, env.label), env.userId, identity, env.rootKey, gen);
   going(env);
-  await confirmPairing(env.confirm, prepared);
-  going(env);
-  await handOver(client, prepared, found, sessionId, identity, env.rootKey);
+  try {
+    await confirmPairing(env.confirm, prepared);
+    going(env);
+    await handOver(client, prepared, found, sessionId, identity, env.rootKey);
+  } catch (caught) {
+    // another tab or browser confirmed or handed over this pairing first: its claim is awaited like this one's
+    if (!isTaken(caught)) throw caught;
+  }
   const until = env.now() + CLAIM_MS;
   for (;;) {
     await loadAgents(env.tasks);
     const outcome = pairingOutcome(store.getState().agents.entries, found.pairingId);
     if (outcome === 'connected') return;
-    if (outcome === 'failed' || env.now() >= until || env.live?.() === false) fail('unavailable');
+    if (outcome === 'failed') stop('claim_failed');
+    if (env.live?.() === false) fail('unavailable');
+    if (env.now() >= until) stop('claim');
     await env.sleep(POLL_MS);
   }
 }
 
+/** The Web Locks the start takes (`navigator.locks`; absent: each tab starts on its own). */
+export interface HostedLocks {
+  request<T>(name: string, options: { readonly ifAvailable?: boolean }, run: (lock: unknown) => Promise<T>): Promise<T>;
+}
+
+/** The lock of the starts of `userId`'s hosted orchestrator, shared by the tabs of this browser. */
+export const lockName = (userId: string): string => `agent-platform.hosted-orchestrator.${userId}`;
+
+const BUSY = Symbol('busy');
+
 /**
  * Starts the user's hosted orchestrator - found, or created on first use - or holds it with its status (module
  * comment); `progress` names each step as it begins, with the task once it is known and the hub's status. A retry is
- * the same call: whatever an earlier start stored, the hub names the one (get or create, never two).
+ * the same call: whatever an earlier start stored, the hub names the one (get or create, never two). With `env.locks`
+ * one start runs at a time across the tabs: a start that finds another one running reports `other` and waits for it.
  */
 export async function startHosted(env: HostedEnv, progress: Progress = () => undefined): Promise<Started | Held> {
   if (env.tasks.store.getState().me.identity === null) fail('unauthorized');
+  const { locks } = env;
+  if (locks === undefined) return run(env, progress);
+  const name = lockName(env.userId);
+  const first = await locks.request(name, { ifAvailable: true }, async (lock) =>
+    lock === null ? BUSY : run(env, progress),
+  );
+  if (first !== BUSY) return first;
+  // another tab starts the orchestrator: this one goes on once that start ended (and then finds it running)
+  progress('other', null, null);
+  return locks.request(name, {}, async () => {
+    going(env);
+    return run(env, progress);
+  });
+}
+
+async function run(env: HostedEnv, progress: Progress): Promise<Started | Held> {
   progress('find', null, null);
   let hosted = await loadHosted(env.tasks.client);
   if (hosted === null) {
     progress('create', null, null);
     await create(env, progress);
     // the one the hub stored: this start's task, or the one another tab or an earlier try created
-    hosted = (await loadHosted(env.tasks.client)) ?? fail('unavailable');
+    hosted = (await loadHosted(env.tasks.client)) ?? stop('changed');
   }
   const task = hosted.taskId;
   progress('session', task, hosted.status);
   const followed = await follow(env, hosted, progress);
   if ('held' in followed) return followed;
   hosted = followed;
+  if (reconnecting(hosted.status)) {
+    progress('reconnect', task, hosted.status);
+    const back = await reconnect(env, hosted, progress);
+    if ('held' in back) return back;
+    hosted = back;
+  }
   // `running` and `connecting` name a running main session
   const session = hosted.session!;
   if (hosted.status.phase !== 'running') {

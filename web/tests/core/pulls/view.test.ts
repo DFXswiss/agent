@@ -18,8 +18,10 @@ import {
   isMigrationId,
   levelCurrent,
   migrationNumber,
+  readsByItself,
   stateOf,
 } from '../../../src/core/pulls/view';
+import type { PullWatch } from '../../../src/core/store/slices/pulls';
 import type { PullState } from '../../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../../src/core/store/slices/events';
 import type { OperationRow } from '../../../src/core/store/slices/operations';
@@ -37,6 +39,7 @@ import {
 } from '../../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { createStore } from '../../../src/core/store';
+import { applyFrame } from '../../../src/core/net/frames';
 import { taskRow, taskWorld } from '../tasks/world';
 
 const REF = { repo: 'Org/Repo', number: 4 };
@@ -72,6 +75,50 @@ const ready = (extra: Partial<Record<string, unknown>> = {}) => ({
 });
 
 describe('displayOf', () => {
+  it('shows the state the platform keeps until a device read answers (PR-LIST-OPEN)', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const url = 'https://github.com/Org/Repo/pull/4';
+    const kept = (value: PullWatch['state'], current = true): PullWatch => ({ state: value, checkedAt: at, current });
+    expect(displayOf(REF, null, null, kept('clean'))).toEqual({
+      kind: 'kept',
+      state: 'open',
+      conflict: 'clean',
+      current: true,
+      at,
+      url,
+      failed: null,
+    });
+    expect(displayOf(REF, { status: 'checking' }, null, kept('conflict', false))).toMatchObject({
+      kind: 'kept',
+      conflict: 'conflict',
+      current: false,
+    });
+    expect(displayOf(REF, null, null, kept('checking'))).toMatchObject({ state: 'open', conflict: 'checking' });
+    for (const value of ['merged', 'closed'] as const)
+      expect(displayOf(REF, null, null, kept(value))).toMatchObject({ kind: 'kept', state: value, conflict: null });
+    expect(stateOf(displayOf(REF, null, null, kept('merged')))).toBe('merged');
+    // a device read replaces it, a failed one leaves it with its code; the hub's outcome stands above both
+    expect(displayOf(REF, ready(), null, kept('clean'))).toMatchObject({ kind: 'found', conflict: 'conflict' });
+    expect(displayOf(REF, { status: 'failed', code: 'timeout' }, null, kept('clean'))).toMatchObject({
+      kind: 'kept',
+      conflict: 'clean',
+      failed: 'timeout',
+    });
+    expect(displayOf(REF, null, { outcome: 'merged', at }, kept('clean'))).toMatchObject({ kind: 'ended' });
+  });
+
+  it('reads through a device by itself only what the hub does not keep as current, and a kept conflict', () => {
+    const at = '2026-12-12T09:00:00.000Z';
+    const kept = (value: PullWatch['state'], current: boolean): PullWatch => ({ state: value, checkedAt: at, current });
+    expect(readsByItself(null, null)).toBe(true);
+    expect(readsByItself(null, kept('clean', false))).toBe(true);
+    expect(readsByItself(null, kept('conflict', true))).toBe(true);
+    expect(readsByItself(null, kept('clean', true))).toBe(false);
+    expect(readsByItself(null, kept('merged', true))).toBe(false);
+    expect(readsByItself({ outcome: 'closed', at }, null)).toBe(false);
+    expect(readsByItself({ outcome: 'closed', at }, kept('conflict', false))).toBe(false);
+  });
+
   it('shows the states of the status', () => {
     expect(displayOf(REF, null)).toEqual({ kind: 'unchecked' });
     expect(displayOf(REF, { status: 'checking' })).toEqual({ kind: 'checking' });
@@ -438,6 +485,46 @@ describe('slice pulls', () => {
     expect(lastState(ready())).toEqual(state());
     expect(lastState(null)).toBeNull();
     expect(lastState({ status: 'checking' })).toBeNull();
+  });
+
+  it('takes the kept state of a pr_watch frame for a link it holds, and nothing else (PR-LIST-OPEN)', () => {
+    const store = createStore();
+    listPage(store, listKey(WGID, null), [link('a')], null, true);
+    const id = `${WGID} 1 a`;
+    const watch = {
+      state: 'conflict',
+      checked_at: '2026-12-12T10:00:00.000Z',
+      conflict_since: null,
+      told_at: null,
+      current: true,
+    };
+    const frame = { wg_id: WGID, epoch: 1, tag: 'a', watch };
+    expect(applyFrame(store, 'pr_watch', frame, 0)).toBe(1);
+    expect(store.getState().pulls.links[id]!.watch).toEqual({
+      state: 'conflict',
+      checkedAt: '2026-12-12T10:00:00.000Z',
+      current: true,
+    });
+    // malformed frames, and a link the browser does not hold, change nothing
+    const before = store.getState().pulls;
+    for (const bad of [
+      null,
+      { ...frame, wg_id: 5 },
+      { ...frame, tag: 5 },
+      { ...frame, epoch: 1.5 },
+      { ...frame, watch: { ...watch, state: 'dirty' } },
+      { ...frame, watch: { ...watch, checked_at: 5 } },
+      { ...frame, watch: { ...watch, current: 'yes' } },
+      { ...frame, watch: 'x' },
+    ]) {
+      applyFrame(store, 'pr_watch', bad, 0);
+    }
+    expect(store.getState().pulls).toBe(before);
+    applyFrame(store, 'pr_watch', { ...frame, tag: 'b' }, 0);
+    expect(store.getState().pulls).toBe(before);
+    // no report any more: the row has no kept state
+    applyFrame(store, 'pr_watch', { ...frame, watch: null }, 0);
+    expect('watch' in store.getState().pulls.links[id]!).toBe(false);
   });
 });
 

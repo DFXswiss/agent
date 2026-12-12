@@ -25,6 +25,12 @@ check (`parse`), its check against the stored data under the task's row lock (`c
 `notify_kind`; while `work_management` is on, `put_fields` compares the stored values before and after its write and
 hands the difference to `agent_hub.watchers.changes`, ADR-906 section 9), what a move of the task to another topic
 does to it (`topic_move`) and the feature it belongs to (`feature`, `agent_hub.features`).
+An entry may also say that it is written after the status change of its request (`after_status`): the two fields of
+the workflows area, `status_id` and `resolution_id` (ADR-906 section 1, `agent_hub.workflows.task_fields`), which the
+trigger of the task's row judges against its category. With them `status` is the category of a task's status: while
+the feature `work_management` is on, `update` settles the status of a request in the workflow of the task's topic
+first, with its transition and conditions (`agent_hub.workflows.status`); while it is off a status code is written as
+before the feature.
 `requested` checks a request body against the registered fields, `update` applies it. The refusals of `requested` are
 `400 request_invalid` with these pointers: a name that is no registered field points at the body (`""`: the name of
 an unknown field is request text and is never repeated), and so does an empty body; a registered field whose feature
@@ -48,7 +54,7 @@ import psycopg
 from agent_hub.attention import store as attention_store
 from agent_hub.audit.recorder import unchanged
 from agent_hub.errors import HubError
-from agent_hub.features import FEATURES, Switches
+from agent_hub.features import FEATURES, WORK_MANAGEMENT, Switches
 from agent_hub.http.context import HubContext
 from agent_hub.orgs import rights
 from agent_hub.registry import ExtensionPoint, RegistryError, merge_mappings
@@ -65,6 +71,9 @@ NONE = "none"
 """The filter value of a list for a task without a person or without a topic."""
 STATUS, TOPIC = "status", "topic_id"
 """The two fields `update` itself knows: a status closes or reopens the task, a topic moves it."""
+STATUS_ID, STATUS_AT = "status_id", "status_at"
+"""The own status of a task in the workflow of its topic and the time of its last status change (ADR-906 section 1):
+`update` times a change of either the category or the own status with the hub's clock."""
 TASK_FIELDS = ExtensionPoint("task_fields", "FIELDS")
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,62}")
 """A field's name: it is written into the statement as the column of `hub.task`."""
@@ -106,6 +115,10 @@ class TaskField:
     None: a move leaves the field as it is."""
     feature: str | None = None
     """The feature of `agent_hub.features.FEATURES` the field belongs to; None: always taken."""
+    after_status: bool = False
+    """The field is written after the status change of its request, in one statement with the other fields of this
+    kind: a trigger of `hub.task` judges it against the category the row has (ADR-906 section 1: `status_id` and
+    `resolution_id`, `agent_hub.workflows.task_fields`)."""
 
 
 _lock = threading.Lock()
@@ -238,24 +251,33 @@ def update(
     now: datetime,
     actor: Actor,
     effects: Effects,
+    workflows: bool = False,
 ) -> TaskRow:
     """`PUT /v1/tasks/{task}/fields` on a locked, writable task (module docstring); the caller checked the values'
     form (`requested`), this runs each named field's check against the stored data (person and topic against the
     organization), applies what a move to another topic does to the other fields and stops the sessions of a
-    completed task through `stop`."""
+    completed task through `stop`. `workflows` (the feature `work_management` is on): the status of the request is
+    settled in the workflow of the task's topic first, with its transition and conditions
+    (`agent_hub.workflows.status.settle`, ADR-906 section 1); without it a status code is written as before the
+    feature and the row's trigger leaves the task in the default status of its category."""
     known = registered()
     for name, value in changes.items():
         check = known[name].check
         if check is not None:
             check(connection, task, value, f"/{name}")
     current = stored(connection, task.id)
+    if workflows:
+        from agent_hub.workflows.status import settle  # noqa: PLC0415 - the workflows area imports this module
+
+        changes = settle(connection, task, current, changes)
     if TOPIC in changes and changes[TOPIC] != current[TOPIC]:
         changes = _after_move(connection, task, changes)
     changed = {name: value for name, value in changes.items() if current[name] != value}
     if not changed:
         unchanged()
         return task
-    plain = {name: value for name, value in changed.items() if name != STATUS}
+    late = {name: value for name, value in changed.items() if known[name].after_status}
+    plain = {name: value for name, value in changed.items() if name != STATUS and name not in late}
     if plain:
         assignments = ", ".join(f"{name} = %s" for name in plain)
         connection.execute(f"UPDATE hub.task SET {assignments} WHERE id = %s", (*plain.values(), task.id))
@@ -269,7 +291,13 @@ def update(
     elif status is not None:
         if task.state == CLOSED:
             task = write_state(connection, task, IDLE, None, now, actor=actor, effects=effects)
-        connection.execute("UPDATE hub.task SET status = %s WHERE id = %s", (status, task.id))
+        connection.execute("UPDATE hub.task SET status = %s, status_at = %s WHERE id = %s", (status, now, task.id))
+    if late:
+        # after the category is written: the row's trigger judges these against it (`TaskField.after_status`)
+        # and a changed status is timed with the hub's clock, like the category above
+        timed = {**late, STATUS_AT: now} if STATUS_ID in late else late
+        assignments = ", ".join(f"{name} = %s" for name in timed)
+        connection.execute(f"UPDATE hub.task SET {assignments} WHERE id = %s", (*timed.values(), task.id))
     if status != COMPLETED and (status is not None or "assignee_id" in changed):
         # reopened without an agent the record leaves `done/closed` (ADR-108); a `todo` task of another person than
         # its owner waits for that person (`needs_decision/assigned`, ADR-351), status and person decide it
@@ -295,7 +323,8 @@ def put_fields(
     with context.pool.connection() as connection, connection.transaction():
         task = task_for_write(connection, user, task_id)
         before = watched.snapshot(connection, switches, task_id)
-        update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects)
+        on = switches.enabled(WORK_MANAGEMENT)
+        update(connection, task, changes, now=now, actor=Actor("user", user), effects=effects, workflows=on)
         # the watchers hear of the change, and a new assignee watches the task (ADR-906 section 9)
         watched.changed(connection, switches, task, before, user=user, now=now, effects=effects)
         body = {"task": rows.task_json(connection, task_id)}

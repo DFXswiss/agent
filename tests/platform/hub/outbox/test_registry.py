@@ -12,6 +12,7 @@ from uuid import UUID
 
 import pytest
 
+from agent_hub.agents import outbox as agents_handlers
 from agent_hub.billing import outbox as billing_handlers
 from agent_hub.errors import HubError
 from agent_hub.http.limits import RateLimiter
@@ -49,8 +50,9 @@ BASES = [
     ("usage", usage_handlers.HANDLERS),
     ("billing", billing_handlers.HANDLERS),
     ("models", models_handlers.HANDLERS),
+    ("agents", agents_handlers.HANDLERS),
 ]
-MODEL_KINDS = dict.fromkeys(models_handlers.BASE_KINDS, "models")
+MODEL_KINDS = {**dict.fromkeys(models_handlers.BASE_KINDS, "models"), "orchestrator_claim": "agents"}
 
 
 def test_the_outbox_area_registers_a_base_handler_for_every_kind_but_the_delegated_ones() -> None:
@@ -65,6 +67,7 @@ def test_the_outbox_area_registers_a_base_handler_for_every_kind_but_the_delegat
         **usage_handlers.HANDLERS,
         "runtime": billing_handlers.HANDLERS["runtime"],
         **{kind: models_handlers.HANDLERS[kind] for kind in models_handlers.BASE_KINDS},
+        "orchestrator_claim": agents_handlers.HANDLERS["orchestrator_claim"],
     }
     assert {kind: chain[0] for kind, chain in chains.chains().items()} == bases
 

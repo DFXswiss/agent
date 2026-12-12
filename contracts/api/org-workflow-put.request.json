@@ -1,0 +1,106 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflow-put.request.json",
+  "title": "PUT /v1/orgs/{org}/workflows/{workflow} request",
+  "description": "Body of PUT /v1/orgs/{org}/workflows/{workflow} (03-api.md section 4.6.7, ADR-906 section 1): the whole workflow - every status and transition it has, in their order, with client-chosen UUIDv7 IDs; a stored one the body leaves out is refused.",
+  "type": "object",
+  "properties": {
+    "expected_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 2147483647,
+      "description": "0 creates the workflow; otherwise its stored version"
+    },
+    "statuses": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "status_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "category": {
+            "$ref": "../common.json#/$defs/task_status"
+          },
+          "category_default": {
+            "type": "boolean",
+            "description": "set once, in the request that creates the workflow: exactly one status per category"
+          },
+          "archived": {
+            "type": "boolean",
+            "description": "true archives the status, false takes the archive back; a default status is never archived"
+          },
+          "move_to": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "with the request that archives the status: the live status of the same category that takes over its tasks; absent or null: the default status of the category"
+          }
+        },
+        "required": [
+          "status_id",
+          "category"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 3,
+      "maxItems": 100
+    },
+    "transitions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "transition_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "from_status_id": {
+            "anyOf": [
+              {
+                "$ref": "../common.json#/$defs/uuid"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "null or absent: from every status; set once"
+          },
+          "to_status_id": {
+            "$ref": "../common.json#/$defs/uuid",
+            "description": "set once"
+          },
+          "conditions": {
+            "type": "array",
+            "items": {
+              "$ref": "../common.json#/$defs/workflow_condition"
+            },
+            "minItems": 0,
+            "maxItems": 8,
+            "uniqueItems": true
+          },
+          "archived": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "transition_id",
+          "to_status_id"
+        ],
+        "additionalProperties": false
+      },
+      "minItems": 0,
+      "maxItems": 400
+    }
+  },
+  "required": [
+    "expected_version",
+    "statuses",
+    "transitions"
+  ],
+  "additionalProperties": false
+}

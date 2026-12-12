@@ -1,8 +1,9 @@
 """The orchestrator work of the reconcile step (05-runner.md section 17.1; ADR-082 sections 6.2-6.3 and 9.6-9.8).
 
-`GET /v1/device/state` lists `orchestrators: [{session_id, step: "keys" | "handover" | "revoked", pairing_id}]`
-(`work_items`; malformed items are left out, a missing list is no work). The hub is untrusted (00-overview.md section
-3): each item only names a session; the runner decides from its own rows and its verified logs.
+`GET /v1/device/state` lists `orchestrators: [{session_id, step: "keys" | "handover" | "revoked" | "restore",
+pairing_id}]` (`work_items`; malformed items are left out, a missing list is no work). The hub is untrusted
+(00-overview.md section 3): each item only names a session; the runner decides from its own rows and its verified logs.
+The step `restore` (ADR-320 section 4) is carried out by `moves.restore_ordered` (`reconcile.step`).
 
 `fit` - a session may become the main orchestrator here only when it is a local session that runs (`working` or
 `idle`) as a main session (`depth` 0) on a running VM of this **platform** device, in an organization that is acting,
@@ -60,7 +61,7 @@ from agent_runner.sync.http import HubRefusal, HubTransportError
 from agent_runner.vm import records as vm_records
 from agent_runner.vm.records import VmRow
 
-STEPS = ("keys", "handover", "revoked")
+STEPS = ("keys", "handover", "revoked", "restore")
 RUNNING = frozenset({"working", "idle"})
 HUB_KEY_ID = "pinned"
 """The key ID handed to the tool with the hub key: the device pins the key itself, not the hub's name for it."""
@@ -88,7 +89,7 @@ def work_items(desired: Mapping[str, Any]) -> list[Item]:
         if not isinstance(item, Mapping) or not _uuid(item.get("session_id")) or item.get("step") not in STEPS:
             continue
         pairing = item.get("pairing_id")
-        if not (_uuid(pairing) or (pairing is None and item["step"] == "keys")):  # handover, revoked: a pairing
+        if not (_uuid(pairing) or (pairing is None and item["step"] == "keys")):  # the other steps: a pairing
             continue
         items.append(Item(session_id=item["session_id"], step=item["step"], pairing_id=pairing))
     return items
