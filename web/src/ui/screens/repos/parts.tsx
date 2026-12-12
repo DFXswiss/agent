@@ -1,11 +1,12 @@
-// Shared parts of the repository overview's pages (ADR-1035): the CI state of a branch, the figures of the overview,
-// the table of the repositories and the note of a red develop or staging.
+// Shared parts of the repository overview's pages (ADR-1035): the CI state of a branch, the state of an entry's newest
+// read, the table of the repositories and the note of a red develop or staging.
 import { Link } from 'react-router-dom';
 import { formatNumber } from '../../../core/i18n';
 import { BRANCHES, type CiState, type Count, type RepoRow } from '../../../core/repos/overview';
-import type { Figure } from '../../calm/Overview';
 import type { Column } from '../../calm/ResponsiveTable';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { useI18n } from '../../i18n';
+import type { OverviewStatus } from './hooks';
 
 export const CI_TONE: Readonly<Record<CiState, string>> = {
   success: 'text-green-800',
@@ -51,15 +52,30 @@ export function Branches({ row }: { readonly row: RepoRow }) {
   );
 }
 
-const FIGURES: readonly Count[] = ['open', 'draft', 'conflict', 'red', 'ready', 'open_issues'];
+/** The texts of the read errors the executor reports (`agent_runner.github.overview`); any other code reads as a
+ *  failed read whose cause the page does not know. */
+const READ_ERRORS: Readonly<Record<string, string>> = {
+  repo_unreadable: 'repos.read.error.repo_unreadable',
+  github_not_connected: 'repos.read.error.github_not_connected',
+  keys_missing: 'repos.read.error.keys_missing',
+};
 
-/** The hub's totals as the summary figures of the overview. */
-export function useFigures(totals: Readonly<Record<Count, number>>): Figure[] {
-  const { t, locale } = useI18n();
-  return FIGURES.map((name): Figure => {
-    const figure: Figure = { id: name, label: t(`repos.figure.${name}`), value: formatNumber(totals[name], locale) };
-    return (name === 'red' || name === 'conflict') && totals[name] > 0 ? { ...figure, tone: 'bad' } : figure;
-  });
+/** The newest read of an entry: its age (the exact time on demand), "not read yet" or why it failed. */
+export function ReadState({
+  row,
+}: {
+  readonly row: { readonly readAt: string | null; readonly readError: string | null };
+}) {
+  const { t } = useI18n();
+  if (row.readError !== null) {
+    return (
+      <span className="text-red-800" data-testid="repos.read-error" data-code={row.readError}>
+        {t(READ_ERRORS[row.readError] ?? 'repos.read.error.other')}
+      </span>
+    );
+  }
+  if (row.readAt === null) return <span data-testid="repos.read-never">{t('repos.read.never')}</span>;
+  return <TimeLabel at={Date.parse(row.readAt)} testId="repos.read-at" />;
 }
 
 /** The columns of the table of repositories (the hub's figures, a link to each repository's pull requests). */
@@ -89,23 +105,39 @@ export function useColumns(org: string): Column<RepoRow>[] {
     { id: 'red', header: t('repos.column.red'), cell: number('red'), align: 'end' },
     { id: 'ready', header: t('repos.column.ready'), cell: number('ready'), align: 'end', priority: 2 },
     { id: 'issues', header: t('repos.column.issues'), cell: number('open_issues'), align: 'end', priority: 3 },
-    { id: 'ci', header: t('repos.column.ci'), cell: (row) => <Branches row={row} />, priority: 2 },
+    {
+      id: 'ci',
+      header: t('repos.column.ci'),
+      cell: (row) => (row.id === TOTAL_ID ? null : <Branches row={row} />),
+      priority: 2,
+    },
     {
       id: 'read',
       header: t('repos.column.read'),
       priority: 3,
-      cell: (row) =>
-        row.readError !== null ? (
-          <span className="text-red-800" data-testid="repos.read-error">
-            {t('repos.read.error', { code: row.readError })}
-          </span>
-        ) : row.readAt === null ? (
-          t('repos.read.never')
-        ) : (
-          <time dateTime={row.readAt}>{row.readAt.slice(11, 19)}</time>
-        ),
+      cell: (row) => (row.id === TOTAL_ID ? null : <ReadState row={row} />),
     },
   ];
+}
+
+/** The state of a read of the overview: "reading", or why it failed (the error catalog's title of the code). */
+export function Status({ status }: { readonly status: OverviewStatus }) {
+  const { t, error } = useI18n();
+  if (status.kind === 'loading') {
+    return (
+      <p className="text-sm text-gray-600" data-testid="repos.loading">
+        {t('repos.loading')}
+      </p>
+    );
+  }
+  if (status.kind === 'error') {
+    return (
+      <p role="alert" className="text-sm text-red-800" data-testid="repos.error" data-code={status.code}>
+        {t('repos.failed', { error: error(status.code).title })}
+      </p>
+    );
+  }
+  return null;
 }
 
 /** The note of the repositories whose `develop` or `staging` is red: it blocks every merge there. */

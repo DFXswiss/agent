@@ -9,13 +9,14 @@ import { Link, useParams } from 'react-router-dom';
 import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overview';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
+import { TimeLabel } from '../../calm/TimeLabel';
 import { useQueryParam } from '../../calm/useQuery';
 import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
-import { BlockedNote, Branches, CiLabel, repoPath } from './parts';
+import { BlockedNote, Branches, CiLabel, repoPath, Status } from './parts';
 
 type Item = RepoPull & { readonly org: string };
 
@@ -37,7 +38,7 @@ function PullLine({ item }: RowProps<Item>) {
         <span>{t('repos.pull.branches', { head: item.head, base: item.base })}</span>
         <CiLabel state={item.ci} branch="head" />
         <span>{t(`repos.pull.review.${item.review}`)}</span>
-        <time dateTime={item.updatedAt}>{item.updatedAt.slice(0, 16).replace('T', ' ')}</time>
+        <TimeLabel at={Date.parse(item.updatedAt)} testId="repos.pull.updated" />
         {task === null ? (
           <span data-testid="repos.pull.task" data-living="none">
             {t('repos.pull.task.none')}
@@ -128,11 +129,7 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
           >
             {release ? t('repos.repo.feature') : t('repos.repo.release')}
           </button>
-          {status.kind === 'error' && (
-            <p role="alert" className="text-sm text-red-800" data-testid="repos.error">
-              {t('repos.failed', { error: status.code })}
-            </p>
-          )}
+          {status.kind === 'error' && <Status status={status} />}
         </div>
       }
       empty={

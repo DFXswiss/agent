@@ -10,15 +10,17 @@
   filters what the hub sent, the figures stay the hub's); `--release` the release pull requests instead (head branch
   `develop` or `staging`, never counted); `--since <time>` what changed after that time instead
   (`GET ...?since=`: `opened`, `merged`, `closed`, `class` with `from` and `to`, `branch` for the CI of `develop`,
-  `staging` or `main`), oldest first, with `more` when the hub has further ones.
+  `staging` or `main`), oldest first; the tool follows the hub's pages (`after`, at most `CHANGE_PAGES`) and says
+  `more` when it stopped before the end.
 - `repo watch list --org ORG`: the watched repositories with the time and error of their newest read.
 - `repo watch add --org ORG [--wg WG] <owner/name>...` (org admins): each repository the organization does not list
   yet, sealed under the key of the workgroup (default: the organization's default workgroup, whose readers are every
   member; name another for a private repository) with an ID the tool makes (`POST /v1/orgs/{org}/repo-watches`).
 - `repo watch remove --org ORG <owner/name>` (org admins): ends the entry; what was read for it stays.
 
-A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a name or body
-that does not open is left out and counted (`unverified`).
+A row whose key the user does not hold is `locked` (its repository and pull requests are not named); a row whose name
+does not open is `unverified` (named by nobody, its pull requests left out); a body that does not open is left out
+and counted per repository (`unopened`).
 """
 
 from __future__ import annotations
@@ -52,6 +54,8 @@ PULL_FIELDS = (
     "task",
 )
 CLASSES = ("ready", "draft", "conflict", "red", "superseded", "waiting", "release")
+CHANGE_PAGES = 20
+"""Pages of changes one `--since` reads at most (1000 changes each)."""
 
 
 def _since(text: str) -> str:
@@ -71,14 +75,14 @@ def _keys(ring: KeyRing, wg: object, epoch: object) -> dict[str, bytes] | None:
     return None if key is None else crypto.keys(key)
 
 
-def open_name(org: str, row: dict[str, Any], ring: KeyRing) -> str | None:
-    """The repository of a watched entry's row, None when the user holds no key of its epoch (`unverified` when the
-    sealed name does not open)."""
+def open_name(org: str, row: dict[str, Any], ring: KeyRing) -> tuple[str | None, bool]:
+    """The repository of a watched entry's row and whether its sealed name failed to open (`unverified`); the name is
+    None without a key of its epoch (`locked`) or when it does not open."""
     keys = _keys(ring, row.get("wg_id"), row.get("epoch"))
     if keys is None:
-        return None
+        return None, False
     try:
-        return crypto.open_watch(
+        name = crypto.open_watch(
             keys["watch"],
             org=org,
             wg=str(row.get("wg_id")),
@@ -87,7 +91,8 @@ def open_name(org: str, row: dict[str, Any], ring: KeyRing) -> str | None:
             sealed=row.get("sealed"),
         )
     except (CryptoError, KeyError, TypeError, ValueError):
-        raise unverified("sealed_invalid") from None
+        return None, True
+    return name, False
 
 
 def open_body(watch: str, keys: dict[str, bytes] | None, item: dict[str, Any]) -> dict[str, Any] | None:
@@ -140,11 +145,12 @@ def _keep(pull: dict[str, Any], args: Any) -> bool:
 
 
 def _repo_line(org: str, row: dict[str, Any], ring: KeyRing) -> tuple[dict[str, Any], dict[str, bytes] | None]:
-    name = open_name(org, row, ring)
+    name, bad = open_name(org, row, ring)
     keys = None if name is None else _keys(ring, row.get("wg_id"), row.get("epoch"))
     line = {
         "repo": name,
-        "locked": name is None,
+        "locked": name is None and not bad,
+        "unverified": bad,
         "watch_id": row.get("id"),
         "read_at": row.get("read_at"),
         "read_error": row.get("read_error"),
@@ -188,15 +194,16 @@ def overview(account: Account, args: Any) -> dict[str, Any]:
         if wanted is not None and (line["repo"] is None or line["repo"].lower() not in wanted):
             continue
         if not args.summary:
-            pulls = []
+            pulls, unopened = [], 0
             for item in row.get("pulls") or []:
                 body = open_body(str(row.get("id")), keys, item) if isinstance(item, dict) else None
                 if body is None:
+                    unopened += 1 if keys is not None else 0
                     continue
                 pulled = pull_of(body, item)
                 if _keep(pulled, args):
                     pulls.append({name: pulled[name] for name in fields})
-            line["pulls"] = pulls
+            line["pulls"], line["unopened"] = pulls, unopened
         lines.append(line)
     found: dict[str, Any] = {"repos": lines, "blocked": answer.get("blocked")}
     if wanted is None:
@@ -209,15 +216,22 @@ def changes(account: Account, org: str, since: str, wanted: set[str] | None) -> 
     listed = account.call("GET", f"/v1/orgs/{segment(org)}/repo-watches")
     ring = account.keys(org)
     rows = {str(row.get("id")): row for row in listed.get("watches") or [] if isinstance(row, dict)}
-    names = {watch: open_name(org, row, ring) for watch, row in rows.items()}
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/repo-overview?since={since}")
-    items = answer.get("changes")
-    if not isinstance(items, list):
-        raise unverified("response_invalid")
+    names = {watch: open_name(org, row, ring)[0] for watch, row in rows.items()}
+    items: list[Any] = []
+    target, more = f"/v1/orgs/{segment(org)}/repo-overview?since={since}", False
+    for _ in range(CHANGE_PAGES):
+        answer = account.call("GET", target)
+        page = answer.get("changes")
+        if not isinstance(page, list) or not all(isinstance(item, dict) for item in page):
+            raise unverified("response_invalid")
+        items.extend(page)
+        more = answer.get("more") is True and bool(page)
+        if not more:
+            break
+        last = page[-1]
+        target = f"/v1/orgs/{segment(org)}/repo-overview?since={last.get('at')}&after={last.get('id')}"
     found = []
     for item in items:
-        if not isinstance(item, dict):
-            raise unverified("response_invalid")
         watch = str(item.get("watch_id"))
         name = names.get(watch)
         if wanted is not None and (name is None or name.lower() not in wanted):
@@ -244,7 +258,7 @@ def changes(account: Account, org: str, since: str, wanted: set[str] | None) -> 
                 }
             )
         found.append(line)
-    return {"since": since, "changes": found, "more": answer.get("more") is True}
+    return {"since": since, "changes": found, "more": more}
 
 
 def watch_list(account: Account, org: str) -> dict[str, Any]:
@@ -256,11 +270,12 @@ def watch_list(account: Account, org: str) -> dict[str, Any]:
     for row in answer.get("watches") or []:
         if not isinstance(row, dict):
             raise unverified("response_invalid")
-        name = open_name(org, row, ring)
+        name, bad = open_name(org, row, ring)
         found.append(
             {
                 "repo": name,
-                "locked": name is None,
+                "locked": name is None and not bad,
+                "unverified": bad,
                 "watch_id": row.get("id"),
                 "wg_id": row.get("wg_id"),
                 "added_at": row.get("added_at"),

@@ -7,6 +7,9 @@ from __future__ import annotations
 
 from typing import Any
 
+import pytest
+
+from agent_platform import repos as tool_repos
 from agent_platform.account import Account
 from agent_runner.crypto import repos as crypto
 from agent_runner.crypto.ids import uuid7
@@ -183,11 +186,15 @@ def test_a_row_without_a_key_is_locked_and_a_broken_name_refused(tool: Tool, hub
     ]
     code, listed = tool.run("repo", "watch", "list", "--org", org)
     assert [item["locked"] for item in listed["watches"]] == [False, True]
-    repos(hub).watches[1]["epoch"] = 1  # a key now, but the name does not open
-    assert tool.run("repo", "overview", "--org", org)[0] != 0
+    repos(hub).watches[1]["epoch"] = 1  # a key now, but the name does not open: named by nobody, counted
+    code, shown = tool.run("repo", "overview", "--org", org)
+    assert code == 0, shown
+    assert [(repo["repo"], repo["locked"], repo["unverified"]) for repo in shown["repos"]][1] == (None, False, True)
+    code, listed = tool.run("repo", "watch", "list", "--org", org)
+    assert [item["unverified"] for item in listed["watches"]] == [False, True]
 
 
-def test_the_changes_since_a_time(tool: Tool, hub: HubFake, account: User) -> None:
+def test_the_changes_since_a_time(tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch) -> None:
     org, _wg, keys = place(hub, account)
     ids = watched(tool, org, "Example-Org/Backend", "Example-Org/App")
     backend, app = ids["Example-Org/Backend"], ids["Example-Org/App"]
@@ -272,6 +279,13 @@ def test_the_changes_since_a_time(tool: Tool, hub: HubFake, account: User) -> No
         "repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z", "--repo", "Example-Org/App"
     )
     assert [item["kind"] for item in shown["changes"]] == ["branch"]
+    # the hub's pages are followed to the end, and the tool says when it stopped before it
+    repos(hub).page = 1
+    code, shown = tool.run("repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z")
+    assert ([item["kind"] for item in shown["changes"]], shown["more"]) == (["opened", "class", "branch"], False)
+    monkeypatch.setattr(tool_repos, "CHANGE_PAGES", 2)
+    code, shown = tool.run("repo", "overview", "--org", org, "--since", "2026-12-12T11:00:00Z")
+    assert (len(shown["changes"]), shown["more"]) == (2, True)
 
 
 def test_a_locked_row_names_no_pull_request(tool: Tool, hub: HubFake, account: User) -> None:

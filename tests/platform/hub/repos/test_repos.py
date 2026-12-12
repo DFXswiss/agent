@@ -373,6 +373,16 @@ def test_the_changes_are_cut_at_the_bound(desk: Desk, monkeypatch: pytest.Monkey
     monkeypatch.setattr(store, "CHANGES_MAX", 2)
     found = overview(desk, since="2026-01-01T00:00:00.000Z", watch=watch).json()
     assert (len(found["changes"]), found["more"]) == (2, True)
+    # the three changes of the first report share one time: the next page goes on after the last change it got
+    last = found["changes"][-1]
+    rest = overview(desk, since=last["at"], after=last["id"], watch=watch).json()
+    ids = [item["id"] for item in found["changes"] + rest["changes"]]
+    assert len(ids) == 4
+    assert len(set(ids)) == 4
+    assert rest["more"] is False
+    for bad in ({"after": "x", "since": last["at"]}, {"after": last["id"]}):
+        response = overview(desk, contract=False, params=bad)
+        assert response.status_code == 400
     monkeypatch.setattr(store, "CHANGES_MAX", 10)
     branch = [item for item in overview(desk, since="2026-01-01T00:00:00.000Z").json()["changes"] if "branch" in item]
     assert branch == [

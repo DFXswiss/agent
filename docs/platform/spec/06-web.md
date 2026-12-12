@@ -1809,13 +1809,16 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
 ### 5.5b Repositories (`/o/:org/repos`, [ADR-1035](../adr/1035-central-repository-overview.md); feature `repo_overview`)
 
 The central repository overview, a page of the category "Tasks" (hidden while the hub has the feature off). The
-landing page shows the hub's totals as six figures (open, drafts, conflicts, red CI, ready to merge, open issues),
-the note of every repository whose `develop` or `staging` is red (it blocks every merge there), and a table with one
-row per watched repository - open, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the
-time or error of the newest read - and the total row; at most ten rows, "Show all" leads to `/o/:org/repos/all`. A row
-opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to GitHub, author, head → base,
-class, CI, review, time of the last change, the task linking to its page) with the filters class, author and "without
-living task" and the switch to the release pull requests. An org admin manages the list at `/o/:org/repos/manage`.
+landing page shows the note of every repository whose `develop` or `staging` is red (it blocks every merge there),
+and a table with one row per watched repository - open, drafts, conflicts, red CI, ready, open issues, CI of develop /
+staging / main, the age or the error of the newest read (a readable text per error code) - and the total row with the
+hub's totals, their one place (no summary figures repeat them); at most ten rows, "Show all" leads to
+`/o/:org/repos/all`. A row opens `/o/:org/repos/:watch`: the repository's pull requests (number and title linking to
+GitHub, author, head → base, class, CI, review, the age of the last change, the task linking to its page) with the
+filters class, author and "without living task" and the switch to the release pull requests. The watched list is
+`/o/:org/repos/manage`, a full-list sub-page: every entry the user reads with its workgroup and the age or error of its
+newest read; an org admin adds a repository under a workgroup chosen there (the default workgroup first) and removes
+one after a confirmation.
 Names and bodies are opened with the workgroup key; a row without its key reads "Not readable for you". Every frame
 `repo_overview` of the org reads the overview again; the pages compute no figure (owner rule 2026-12-10).
 

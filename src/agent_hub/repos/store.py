@@ -37,6 +37,8 @@ from agent_hub.sessions.derive import ENDING
 
 Connection = psycopg.Connection[Any]
 
+FEATURE = "central.repo_overview"
+"""What a runner announces when it carries out the reads of the overview (`agent_runner.github.overview`)."""
 WATCH_MAX = 50
 """Active watched repositories of one organization at most."""
 REFRESH_S = 60
@@ -202,15 +204,15 @@ def remove_watch(connection: Connection, org: UUID, watch_id: UUID, user: UUID, 
 
 def reader_of(connection: Connection, org: UUID, root_key: bytes, now: datetime, online_seconds: int) -> UUID | None:
     """The device that reads GitHub for the organization (module docstring), None while there is none."""
-    candidates = central.serving(connection, root_key, central.REPO_OVERVIEW)
+    candidates = central.executors(connection, root_key)
     if not candidates:
         return None
     row = connection.execute(
         "SELECT d.id FROM hub.org_member m JOIN hub.device d ON d.id = m.principal_id AND d.state = 'active'"
         " JOIN hub.device_presence p ON p.device_id = d.id"
-        " WHERE m.org_id = %s AND m.removed_seq IS NULL AND d.id = ANY(%s::uuid[])"
+        " WHERE m.org_id = %s AND m.removed_seq IS NULL AND d.id = ANY(%s::uuid[]) AND %s = ANY(d.features)"
         " AND p.disconnected_at IS NULL AND p.last_heartbeat_at > %s ORDER BY d.id LIMIT 1",
-        (org, [str(found) for found in candidates], now - timedelta(seconds=online_seconds)),
+        (org, [str(found) for found in candidates], FEATURE, now - timedelta(seconds=online_seconds)),
     ).fetchone()
     return None if row is None else cast(UUID, row[0])
 
@@ -559,15 +561,23 @@ def overview(
 CHANGES = (
     "SELECT c.id, c.watch_id, c.at, c.kind, c.tag, c.ref, c.from_value, c.to_value, p.epoch, p.sealed"
     " FROM hub.repo_change c LEFT JOIN hub.repo_item p ON p.id = c.item_id"
-    " WHERE c.watch_id = ANY(%s::uuid[]) AND c.at > %s ORDER BY c.at, c.id LIMIT %s"
+    " WHERE c.watch_id = ANY(%s::uuid[]) AND {after} ORDER BY c.at, c.id LIMIT %s"
 )
 
 
 def changes(
-    connection: Connection, org: UUID, user: UUID, since: datetime, *, watch: UUID | None = None
+    connection: Connection,
+    org: UUID,
+    user: UUID,
+    since: datetime,
+    *,
+    watch: UUID | None = None,
+    after: UUID | None = None,
 ) -> dict[str, Any]:
-    """`GET /v1/orgs/{org}/repo-overview?since=`: the changes after `since` of the repositories the reader reads, oldest
-    first, at most `CHANGES_MAX` (`more`), each with the sealed body of the version it was seen on."""
+    """`GET /v1/orgs/{org}/repo-overview?since=&after=`: the changes after `since` of the repositories the reader reads,
+    oldest first (by time, then ID), at most `CHANGES_MAX` (`more`), each with the sealed body of the version it was
+    seen on. The next page names the time and ID of the last change it got (`since`, `after`): one report writes many
+    changes with the same time, so a page that ends inside them goes on with the rest."""
     readable = readable_wgs(connection, org, user)
     rows = connection.execute(
         "SELECT id, wg_id FROM hub.repo_watch WHERE org_id = %s AND removed_at IS NULL", (org,)
@@ -575,16 +585,18 @@ def changes(
     ids = [str(row[0]) for row in rows if row[1] in readable and (watch is None or row[0] == watch)]
     if watch is not None and not ids:
         raise HubError("not_found")
-    found = connection.execute(CHANGES, (ids, since, CHANGES_MAX + 1)).fetchall() if ids else []
+    cursor = ("c.at > %s", (since,)) if after is None else ("(c.at, c.id) > (%s, %s)", (since, after))
+    query = CHANGES.format(after=cursor[0])
+    found = connection.execute(query, (ids, *cursor[1], CHANGES_MAX + 1)).fetchall() if ids else []
     items = []
-    for change_id, watch_id, at, kind, tag, branch, before, after, epoch, sealed in found[:CHANGES_MAX]:
+    for change_id, watch_id, at, kind, tag, branch, old, new, epoch, sealed in found[:CHANGES_MAX]:
         item: dict[str, Any] = {
             "id": str(change_id),
             "watch_id": str(watch_id),
             "at": format_time(at),
             "kind": kind,
-            "from": before,
-            "to": after,
+            "from": old,
+            "to": new,
         }
         if branch is not None:
             item["branch"] = branch

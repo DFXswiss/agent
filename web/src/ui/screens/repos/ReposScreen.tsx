@@ -1,9 +1,10 @@
-// The repository overview of an organization (ADR-1035 section 7): the landing page `/o/:org/repos` - the hub's totals
-// as six figures, the note of a red develop or staging (it blocks every merge there), the table with one row per
-// watched repository (open, drafts, conflicts, red CI, ready, open issues, CI of develop / staging / main, the age of
-// the read) and the total row, at most ten rows with "Show all" to `/o/:org/repos/all` - and that sub-page with every
-// repository. Live without a reload: every frame `repo_overview` of the org reads the overview again (`useOverview`).
-// The page shows the hub's figures as they are and computes none (owner rule 2026-12-10).
+// The repository overview of an organization (ADR-1035 section 7): the landing page `/o/:org/repos` - the note of a
+// red develop or staging (it blocks every merge there), the table with one row per watched repository (open, drafts,
+// conflicts, red CI, ready, open issues, CI of develop / staging / main, the age of the read) and the total row with
+// the hub's totals (the one place of the totals: no summary figures repeat them), at most ten rows with "Show all" to
+// `/o/:org/repos/all` - and that sub-page with every repository. Live without a reload: every frame `repo_overview`
+// of the org reads the overview again (`useOverview`). The page shows the hub's figures as they are and computes none
+// (owner rule 2026-12-10).
 import '../../../core/i18n/lazy/repos';
 import { Link, useParams } from 'react-router-dom';
 import { COUNTS, type RepoOverview, type RepoRow } from '../../../core/repos/overview';
@@ -15,7 +16,7 @@ import type { RowProps } from '../../lists/WindowedList';
 import { Unlocking } from '../../unlock/Unlocking';
 import { useOrgView } from '../tasks/hooks';
 import { useOverview } from './hooks';
-import { BlockedNote, Branches, repoPath, TOTAL_ID, useColumns, useFigures } from './parts';
+import { BlockedNote, Branches, repoPath, Status, TOTAL_ID, useColumns } from './parts';
 
 /** The total row: the hub's totals under the label "Total". */
 export function totalRow(overview: RepoOverview, label: string): RepoRow {
@@ -33,33 +34,11 @@ export function totalRow(overview: RepoOverview, label: string): RepoRow {
   };
 }
 
-function Status({ status }: { readonly status: ReturnType<typeof useOverview> }) {
-  const { t } = useI18n();
-  if (status.kind === 'loading') {
-    return (
-      <p className="text-sm text-gray-600" data-testid="repos.loading">
-        {t('repos.loading')}
-      </p>
-    );
-  }
-  if (status.kind === 'error') {
-    return (
-      <p role="alert" className="text-sm text-red-800" data-testid="repos.error" data-code={status.code}>
-        {t('repos.failed', { error: status.code })}
-      </p>
-    );
-  }
-  return null;
-}
-
 function Landing({ org }: { readonly org: string }) {
   const { t } = useI18n();
   const status = useOverview(org);
   const columns = useColumns(org);
   const overview = status.kind === 'ready' ? status.overview : null;
-  const figures = useFigures(
-    overview?.totals ?? (Object.fromEntries(COUNTS.map((name) => [name, 0])) as RepoRow['counts']),
-  );
   const { state, userId } = useOrgView(org);
   const admin = state !== null && userId !== null && state.isAdmin(userId);
   const shown = overview === null ? [] : overview.repos.slice(0, OVERVIEW_LIMIT);
@@ -91,7 +70,6 @@ function Landing({ org }: { readonly org: string }) {
             </p>
           ) : (
             <Overview
-              figures={figures}
               total={overview.repos.length}
               limit={OVERVIEW_LIMIT}
               allTo={`${repoPath(org)}/all`}

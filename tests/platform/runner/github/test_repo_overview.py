@@ -476,6 +476,37 @@ def test_the_edges_of_a_round(world: World, monkeypatch: pytest.MonkeyPatch) -> 
     assert [link["epoch"] for link in body["pulls"][0]["links"]] == [1]
 
 
+def test_a_large_repository_is_reported_in_parts(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(overview, "REPORT_MAX", 2)
+    world.github.pages = [[node(1), node(2), node(3), node(4), node(5)]]
+    run(overview.round_once(world.context, b"s", 100.0))
+    bodies = reports(world)
+    assert [len(body["pulls"]) for body in bodies] == [2, 2, 1]
+    assert "snapshot" in bodies[0]
+    assert all("snapshot" not in body for body in bodies[1:])
+
+
+def test_every_due_pull_request_is_read_in_batches(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    run(overview.round_once(world.context, b"s", 100.0))
+    world.hub.sent.clear()
+    monkeypatch.setattr(overview, "BATCH", 2)
+    world.github.pulls = {n: node(n) for n in (5, 6, 7)}
+    overview.state_for(world.context).pulls_due[WATCH] = {5, 6, 7}
+    run(overview.round_once(world.context, b"s", 101.0))
+    (body,) = reports(world)
+    assert len(body["pulls"]) == 3
+    assert [name for name, _ in world.github.asked][-2:] == ["RepoPulls", "RepoPulls"]
+
+
+def test_a_body_too_large_is_sealed_short(world: World) -> None:
+    world.github.pages = [[node(1, title="\x01" * 300, headRefName="h" * 255, baseRefName="develop")]]
+    run(overview.round_once(world.context, b"s", 100.0))
+    (body,) = reports(world)
+    (item,) = body["pulls"]
+    opened = crypto.open_pull(KEYS, watch_id=WATCH, epoch=1, pull_tag=item["tag"], sealed=item["sealed"])
+    assert (opened["title"], opened["head"]) == ("\x01" * overview.SHORT, "h" * overview.SHORT)
+
+
 def test_the_daemon_waits_without_a_hub(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(overview, "runtime", lambda _context: None)
 

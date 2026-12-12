@@ -1,7 +1,8 @@
 // U-WEB-ui-repos (ADR-1035, 06-web.md section 5.5b): the repository overview in jsdom against the core test world and a
-// fake hub - the landing page with the hub's figures, the note of a red develop, the table with the total row and the
-// link to a repository; a repository's pull requests with their filters and tasks; the live reload on the frame
-// `repo_overview`; the watched list of an admin; failures.
+// fake hub - the landing page with the note of a red develop, the table with the total row (the one place of the
+// totals) and the link to a repository; a repository's pull requests with their filters and tasks; the live reload on
+// the frame `repo_overview`; the watched list of an admin with the confirmation of a removal and the state of each
+// read; failures as readable texts.
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type { ReactNode } from 'react';
 import { MemoryRouter, Route, Routes } from 'react-router-dom';
@@ -121,21 +122,39 @@ async function serve(t: TaskWorld) {
 }
 
 describe('the repository overview', () => {
-  it('shows the figures, the red develop, the table and reloads on the live frame', async () => {
+  it('shows the red develop, the table with its total row and reloads on the live frame', async () => {
     const t = await taskWorld();
     const state = await serve(t);
     mount(t, `/o/${t.org}/repos`);
     expect(await screen.findByTestId('repos.blocked')).toHaveTextContent('Example-Org/Backend');
     expect(screen.getAllByTestId('repos.row.link')).toHaveLength(1);
     expect(screen.getByTestId('repos.row.link')).toHaveAttribute('href', `/o/${t.org}/repos/${WATCH}`);
-    expect(screen.getByText('Total')).toBeInTheDocument();
+    expect(screen.getByTestId('repos.total')).toHaveTextContent('Total');
+    // the totals stand once: in the total row, no summary figures repeat them
+    expect(screen.queryByTestId('repos.overview.figures')).toBeNull();
+    expect(screen.getAllByTestId('repos.read-at')).toHaveLength(1);
     expect(screen.getByTestId('repos.manage')).toBeInTheDocument();
     const before = state.reads;
     act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
     await waitFor(() => expect(state.reads).toBe(before + 1));
     state.fail = true;
     act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
-    expect(await screen.findByTestId('repos.error')).toBeInTheDocument();
+    const failed = await screen.findByTestId('repos.error');
+    expect(failed).toHaveAttribute('data-code', 'unavailable');
+    expect(failed).toHaveTextContent('The overview could not be read: Service unavailable');
+  });
+
+  it('names why a read failed and the age of a read', async () => {
+    const t = await taskWorld();
+    const listed = [
+      { ...(await watchRow(t)), read_error: 'repo_unreadable' },
+      { ...(await watchRow(t)), id: TASK, read_at: new Date(Date.now() - 120_000).toISOString() },
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
+    mount(t, `/o/${t.org}/repos/manage`);
+    const failed = await screen.findByTestId('repos.read-error');
+    expect(failed).toHaveTextContent('does not reach this repository');
+    expect(screen.getByTestId('repos.read-at')).toHaveTextContent('2 min');
   });
 
   it('lists every repository on its sub-page', async () => {
@@ -186,7 +205,13 @@ describe('the repository overview', () => {
     fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
     fireEvent.submit(screen.getByTestId('repos.manage.form'));
     await waitFor(() => expect(added).toHaveLength(1));
+    // removing asks first: "Cancel" keeps the entry, the confirmation removes it
     fireEvent.click(screen.getByTestId('repos.manage.remove'));
+    fireEvent.click(screen.getByTestId('repos.manage.remove.no'));
+    expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(0);
+    fireEvent.click(screen.getByTestId('repos.manage.remove'));
+    expect(screen.getByTestId('repos.manage.confirm')).toHaveTextContent('Example-Org/Backend');
+    fireEvent.click(screen.getByTestId('repos.manage.remove.yes'));
     await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(1));
   });
 });

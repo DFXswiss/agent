@@ -60,6 +60,10 @@ FEATURE = "central.repo_overview"
 PAGE = 100
 PAGES_MAX = 20
 BATCH = 50
+REPORT_MAX = 500
+"""Pull requests in one report at most (the hub's bound, `agent_hub.repos.routes.MAX_PULLS`)."""
+SHORT = 50
+"""Characters a title or branch name keeps when the whole body does not fit the sealed form (`pull_item`)."""
 RELEASE_HEADS = frozenset({"develop", "staging"})
 BRANCHES = ("develop", "staging", "main")
 ROLLUP = {"SUCCESS": "success", "FAILURE": "failure", "ERROR": "failure", "PENDING": "pending", "EXPECTED": "pending"}
@@ -441,8 +445,15 @@ def pull_item(
     found: dict[str, bytes],
     links: list[tuple[int, bytes]],
 ) -> dict[str, Any]:
-    """The report item of one pull request (module docstring)."""
-    tag, sealed, fp = crypto.seal_pull(found, watch_id=entry.watch_id, epoch=epoch, body=body_of(node, entry.repo))
+    """The report item of one pull request (module docstring). A body larger than the sealed form holds (titles and
+    branch names of many escaped characters) is sealed with its title and branches cut to `SHORT`, so one pull
+    request never keeps its repository from being reported."""
+    body = body_of(node, entry.repo)
+    try:
+        tag, sealed, fp = crypto.seal_pull(found, watch_id=entry.watch_id, epoch=epoch, body=body)
+    except CryptoError:
+        short = {**body, **{name: body[name][:SHORT] for name in ("title", "head", "base")}}
+        tag, sealed, fp = crypto.seal_pull(found, watch_id=entry.watch_id, epoch=epoch, body=short)
     return {
         "tag": tag,
         **classify(node, facts),
@@ -457,7 +468,8 @@ def pull_item(
 
 
 def _time() -> str:
-    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%S.") + f"{datetime.now(UTC).microsecond // 1000:03d}Z"
+    now = datetime.now(UTC)
+    return now.strftime("%Y-%m-%dT%H:%M:%S.") + f"{now.microsecond // 1000:03d}Z"
 
 
 async def report(context: Any, watch_id: str, body: dict[str, Any]) -> bool:
@@ -471,6 +483,14 @@ async def report(context: Any, watch_id: str, body: dict[str, Any]) -> bool:
         _line(context, f"report_failed error={type(failed).__name__}")
         return False
     return True
+
+
+async def report_read(context: Any, watch_id: str, snapshot: dict[str, Any], items: list[dict[str, Any]]) -> None:
+    """The reports of one read: the snapshot with the first `REPORT_MAX` pull requests, the rest in further reports of
+    at most `REPORT_MAX` each (the hub's bound of one report), so a repository of any size is reported."""
+    await report(context, watch_id, {"snapshot": snapshot, "pulls": items[:REPORT_MAX]})
+    for start in range(REPORT_MAX, len(items), REPORT_MAX):
+        await report(context, watch_id, {"pulls": items[start : start + REPORT_MAX]})
 
 
 async def _opened_keys(context: Any, storage_key: bytes, entry: Entry) -> dict[int, dict[str, bytes]]:
@@ -522,21 +542,24 @@ async def full_round(context: Any, storage_key: bytes, state: State, entry: Entr
         str(node.get("headRefOid") or "").lower(): int(node["number"]) for node in nodes if node.get("state") == "OPEN"
     }
     items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
-    await report(context, entry.watch_id, {"snapshot": facts.snapshot(), "pulls": items})
+    await report_read(context, entry.watch_id, facts.snapshot(), items)
 
 
 async def pulls_round(context: Any, storage_key: bytes, state: State, entry: Entry, numbers: list[int]) -> None:
-    """A read of single pull requests of an entry and its report."""
+    """A read of single pull requests of an entry (`BATCH` per query, every one of `numbers`) and its report."""
     epoch, found, links = await _keys_of(context, storage_key, entry)
+    nodes: list[Mapping[str, Any]] = []
     async with entry_client(context, entry) as client:
-        facts, nodes = await read_pulls(client, entry.repo, numbers[:BATCH])
+        for start in range(0, len(numbers), BATCH):
+            facts, more = await read_pulls(client, entry.repo, numbers[start : start + BATCH])
+            nodes.extend(more)
     state.facts[entry.watch_id] = facts
     heads = state.heads.setdefault(entry.watch_id, {})
     for node in nodes:
         if node.get("state") == "OPEN":
             heads[str(node.get("headRefOid") or "").lower()] = int(node["number"])
     items = [pull_item(entry, node, facts=facts, epoch=epoch, found=found, links=links) for node in nodes]
-    await report(context, entry.watch_id, {"snapshot": facts.snapshot(), "pulls": items})
+    await report_read(context, entry.watch_id, facts.snapshot(), items)
 
 
 async def facts_round(context: Any, state: State, entry: Entry) -> None:

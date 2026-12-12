@@ -324,6 +324,10 @@ const SUB_PAGES: Readonly<
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',
     own: "the VMs of one device in the hub's six groups, each a disclosure with its own windowed list",
   },
+  // ADR-1035: every watched repository, the watched list of the manage page and one repository's pull requests
+  '/o/:org/repos/all': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ReposScreen.tsx' },
+  '/o/:org/repos/manage': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/ManageScreen.tsx' },
+  '/o/:org/repos/:watch': { landing: '/o/:org/repos', module: 'src/ui/screens/repos/RepoScreen.tsx' },
 };
 
 function sources(dir: string): string[] {

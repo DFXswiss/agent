@@ -25,9 +25,11 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
 - `operations` (`central.operations`): the credential operations of sessions on platform devices are routed to it
   (`route_operation`);
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
-  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
-- `repo_overview` (`central.repo_overview`): it reads the watched repositories of the organizations whose reader the
-  hub makes it (`agent_hub.repos.store.reader_of`, ADR-1035).
+  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`).
+
+The reader of the repository overview (`central.repo_overview`, ADR-1035) is chosen among the valid central executors
+by `agent_hub.repos.store.reader_of`; it is no function of the flag (every runner announces the feature, the hub
+assigns it only to a valid central executor).
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -67,12 +69,10 @@ from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
 REQUESTS, OPERATIONS, PULL_OUTCOMES = "requests", "operations", "pull_outcomes"
-REPO_OVERVIEW = "repo_overview"
 FEATURES = {
     REQUESTS: "central.requests",
     OPERATIONS: "central.operations",
     PULL_OUTCOMES: "central.pull_outcomes",
-    REPO_OVERVIEW: "central.repo_overview",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"

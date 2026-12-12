@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/repo-overview.response.json",
   "title": "GET /v1/orgs/{org}/repo-overview response",
-  "description": "body of GET /v1/orgs/{org}/repo-overview (03-api.md section 4.19, ADR-1035): the repository overview of the organization (ADR-1035 section 8): counts per repository and in total, one repository's pull requests (`watch`, `pulls`, `release`), or the changes after `since`",
+  "description": "body of GET /v1/orgs/{org}/repo-overview (03-api.md section 4.19, ADR-1035): the repository overview of the organization (ADR-1035 section 8): counts per repository and in total, one repository's pull requests (`watch`, `pulls`, `release`), or the changes after `since` (the next page after the change `after` of that time)",
   "oneOf": [
     {
       "type": "object",

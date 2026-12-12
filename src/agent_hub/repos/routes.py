@@ -243,8 +243,17 @@ async def get_overview(
     pulls: str | None = None,
     release: str | None = None,
     since: str | None = None,
+    after: str | None = None,
 ) -> dict[str, Any]:
     user, org_id = _user(principal), path_id(org)
+    after_id = None
+    if after is not None:
+        try:
+            after_id = path_id(after)
+        except HubError:
+            raise _invalid("after") from None
+        if since is None:
+            raise _invalid("since")
     watch_id = None
     if watch is not None:
         try:
@@ -252,12 +261,12 @@ async def get_overview(
         except HubError:
             raise _invalid("watch") from None
     with_pulls, release_only = _flag("pulls", pulls), _flag("release", release)
-    after = None if since is None else _time("since", since)
+    start = None if since is None else _time("since", since)
 
     def work(connection: Any) -> dict[str, Any]:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org_id)
-        if after is not None:
-            return store.changes(connection, org_id, user, after, watch=watch_id)
+        if start is not None:
+            return store.changes(connection, org_id, user, start, watch=watch_id, after=after_id)
         return store.overview(connection, org_id, user, watch=watch_id, pulls=with_pulls, release=release_only)
 
     return await _run(context, work)

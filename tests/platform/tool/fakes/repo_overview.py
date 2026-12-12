@@ -5,10 +5,10 @@
 - `POST /v1/orgs/{org}/repo-watches` (admins, else `403`; an ID that exists `409 id_conflict`): a new entry as the
   client sealed it.
 - `POST /v1/orgs/{org}/repo-watches/{id}/remove` (admins): ends an active entry (`404` otherwise).
-- `GET /v1/orgs/{org}/repo-overview?watch&pulls&release&since` (members): the repositories of the active entries with
-  the figures and pull requests the test stored for them (`repos(hub).state[watch]`), the totals summed as the hub sums
-  them, or with `since` the stored changes (`repos(hub).changes`) after that time; any other parameter
-  `400 request_invalid`.
+- `GET /v1/orgs/{org}/repo-overview?watch&pulls&release&since&after` (members): the repositories of the active entries
+  with the figures and pull requests the test stored for them (`repos(hub).state[watch]`), the totals summed as the hub
+  sums them, or with `since` the stored changes (`repos(hub).changes`) after that time (and after the change `after` of
+  that time), at most `repos(hub).page` with `more`; any other parameter `400 request_invalid`.
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ class Repos:
     state: dict[str, Json] = field(default_factory=dict)
     """watch -> {private, branches, counts, pulls, read_at, read_error}: what the reader reported."""
     changes: list[Json] = field(default_factory=list)
+    page: int = 1000
+    """Changes in one answer of `since` (the hub's `CHANGES_MAX`)."""
 
 
 def repos(hub: HubFake) -> Repos:
@@ -93,13 +95,18 @@ def install(hub: HubFake) -> None:
         if role(request, org) is None:
             return 404, {"error": "not_found"}
         query = request.query
-        if set(query) - {"watch", "pulls", "release", "since"}:
+        if set(query) - {"watch", "pulls", "release", "since", "after"}:
             return 400, {"error": "request_invalid"}
         listed = [item for item in readable(request, org) if query.get("watch") in (None, item["id"])]
         if "since" in query:
             ids = {item["id"] for item in listed}
-            changed = [item for item in repos(hub).changes if item["watch_id"] in ids and item["at"] > query["since"]]
-            return 200, {"changes": changed, "more": False}
+            start = (query["since"], query.get("after", ""))
+            changed = sorted(
+                (item for item in repos(hub).changes if item["watch_id"] in ids and (item["at"], item["id"]) > start),
+                key=lambda item: (item["at"], item["id"]),
+            )
+            limit = repos(hub).page
+            return 200, {"changes": changed[:limit], "more": len(changed) > limit}
         totals: dict[str, int] = dict.fromkeys(COUNTS, 0)
         rows: list[Json] = []
         for item in listed:
