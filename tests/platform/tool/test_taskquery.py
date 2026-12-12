@@ -4,7 +4,11 @@ bounds of a query text."""
 
 from __future__ import annotations
 
+import inspect
 import json
+import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 from random import Random
 from typing import Any
 
@@ -12,9 +16,11 @@ import pytest
 
 from agent_platform import taskquery
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.tool.query_grammar import PRODUCTIONS, Grammar
 
 VECTORS = json.loads((CONTRACTS / "vectors" / "query" / "parse.json").read_text(encoding="utf-8"))
 CASES: list[dict[str, Any]] = VECTORS["cases"]
+LETTERS = json.loads((CONTRACTS / "vectors" / "query" / "letters.json").read_text(encoding="utf-8"))
 
 
 def _refusal(text: str) -> tuple[str, int]:
@@ -144,6 +150,149 @@ def test_the_bounds_of_a_query() -> None:
     arguments = ", ".join(["1"] * taskquery.MAX_ARGS)
     assert len(taskquery.parse(f"a = f({arguments})")["where"]["value"]["args"]) == taskquery.MAX_ARGS
     assert _refusal(f"a = f({arguments}, 1)")[0] == "too_many"
+    # functions inside one another: `MAX_CALLS` deep, and the next one is refused at its name
+    nested = "f(" * taskquery.MAX_CALLS + ")" * taskquery.MAX_CALLS
+    assert taskquery.parse(f"a = {nested}")["where"]["value"] == {"fn": "f", "args": [{"fn": "f", "args": []}]}
+    assert taskquery.parse(f"a IN {nested}")["where"]["list"] == {"fn": "f", "args": [{"fn": "f", "args": []}]}
+    assert _refusal(f"a = f({nested})") == ("too_deep", 4 + 2 * taskquery.MAX_CALLS)
+    assert _refusal(f"a IN f({nested})") == ("too_deep", 5 + 2 * taskquery.MAX_CALLS)
+    assert _refusal(f"a IN (f({nested}))") == ("too_deep", 6 + 2 * taskquery.MAX_CALLS)
+
+
+@contextmanager
+def _little_stack(room: int) -> Iterator[None]:
+    """Only `room` frames above the caller's: a descent that a text drives deeper than that is a `RecursionError`."""
+    kept, frame, depth = sys.getrecursionlimit(), inspect.currentframe(), 0
+    while frame is not None:
+        frame, depth = frame.f_back, depth + 1
+    sys.setrecursionlimit(depth + room)
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(kept)
+
+
+_M = taskquery.MAX_TEXT
+DEEPEST: dict[str, tuple[str, tuple[str, int]]] = {
+    # every production that leads back to itself, as often as the text bound allows, and what the parser answers
+    "brackets": ("(" * _M, ("too_deep", taskquery.MAX_DEPTH)),
+    "not": ("NOT " * (_M // 4), ("field", 4)),
+    "not and brackets": ("NOT (" * (_M // 5), ("too_deep", 5 * taskquery.MAX_DEPTH + 4)),
+    "functions": ("a = " + "f(" * ((_M - 4) // 2), ("too_deep", 8)),
+    "functions, closed": ("status = " + "f(" * 400 + ")" * 400, ("too_deep", 13)),
+    "a list function of functions": ("a IN " + "f(" * ((_M - 5) // 2), ("too_deep", 9)),
+    "a list of functions": ("a IN (" + "f(" * ((_M - 6) // 2), ("too_deep", 10)),
+    "lists": ("a IN " + "(" * (_M - 5), ("value", 6)),
+    "custom fields": ("cf[" * (_M // 3), ("token", 5)),
+    "arguments": ("a = f(" + "1," * ((_M - 6) // 2), ("too_many", 14)),
+    "values": ("a IN (" + "1," * ((_M - 6) // 2), ("too_many", 6 + 2 * taskquery.MAX_VALUES)),
+    "and": ("a = 1 AND " * (_M // 10), ("too_many", 10 * taskquery.MAX_CLAUSES)),
+    "or not": ("a = 1 OR NOT " * (_M // 13), ("too_many", 13 * taskquery.MAX_CLAUSES)),
+    "quotes": ('"' * _M, ("field", 0)),
+    "order": ("ORDER BY " + "a," * ((_M - 9) // 2), ("too_many", 15)),
+    "commas": ("," * _M, ("field", 0)),
+    "handles": ("a = " + "#1 " * ((_M - 4) // 3), ("token", 7)),
+}
+
+
+@pytest.mark.parametrize("name", DEEPEST)
+def test_no_text_drives_the_parser_deeper_than_its_bounds(name: str) -> None:
+    """Each production of the grammar that leads back to itself - brackets, `NOT`, a function among the arguments of
+    a function, a list - written as often as the bound of a text allows: the parser answers its own refusal at the
+    place where the bound is passed, with a stack so small that a descent per repetition would overflow it (the
+    tool would answer `internal`)."""
+    text, refusal = DEEPEST[name]
+    assert len(text) <= taskquery.MAX_TEXT
+    with _little_stack(120):
+        assert _answer(text) == (None, refusal)
+
+
+def test_the_deepest_text_the_bounds_allow_needs_a_bounded_stack() -> None:
+    """The deepest text the parser takes - `MAX_DEPTH` brackets around a tree as deep as it may be, with functions
+    inside one another as deep as they may be - parses with the same small stack."""
+    clause = "a IN (f(g(1, 2, 3, 4), h()), i(j()))"
+    text = clause
+    for level in range(taskquery.MAX_DEPTH - 1):
+        text = f"NOT ({text})" if level % 2 else f"({text} OR {clause})"
+    with _little_stack(120):
+        tree = taskquery.parse(text)
+    assert taskquery.depth(tree["where"]) == taskquery.MAX_DEPTH
+    bracketed = "(" * taskquery.MAX_DEPTH + clause + ")" * taskquery.MAX_DEPTH
+    with _little_stack(120):
+        assert taskquery.parse(bracketed)["where"]["op"] == "in"
+
+
+def test_the_parser_takes_every_text_of_the_grammar_inside_its_bounds() -> None:
+    """A deterministic fuzz that writes texts production by production of the grammar (`query_grammar.Grammar`),
+    brackets and functions also deeper than the bounds: a text inside the bounds is a tree - the grammar as merged
+    is what the parser reads -, one outside is the parser's refusal of the bound it passes. Every alternative of
+    every production was written."""
+    random = Random(906)
+    grammar = Grammar(random)
+    inside = outside = 0
+    for _round in range(6000):
+        text, within = grammar.query()
+        with _little_stack(160):
+            tree, refusal = _answer(text)
+        if within:
+            # the depth of the finished tree is the one bound the generator does not follow (position 0)
+            assert refusal in (None, ("too_deep", 0)), (text, refusal)
+            inside += refusal is None
+        else:
+            assert tree is None, text
+            assert refusal is not None, text
+            assert refusal[0] in ("too_deep", "too_many", "too_long"), (text, refusal)
+            outside += 1
+    assert grammar.used == set(PRODUCTIONS), sorted(set(PRODUCTIONS) - grammar.used)
+    assert inside > 3000, inside
+    assert outside > 500, outside
+
+
+def _points(ranges: list[list[int]]) -> set[int]:
+    return {point for first, last in ranges for point in range(first, last + 1)}
+
+
+def test_a_letter_is_a_character_of_the_category_l() -> None:
+    """The sweep of `letters.json`: over every code point of the Basic Multilingual Plane that the versions of
+    Unicode agree on, `letter` answers what the file says, and a character alone is a field name exactly where the
+    file says so (a letter whose normal form ends in a mark is none)."""
+    swept, letters, identifiers = (_points(LETTERS[key]) for key in ("swept", "letters", "identifiers"))
+    assert len(swept) > 50000
+    assert letters <= swept
+    assert identifiers <= letters
+    assert {point for point in swept if taskquery.letter(chr(point))} == letters
+    alone = {point for point in swept if _answer(f"{chr(point)} = 1")[1] is None}
+    assert alone == identifiers
+    # digits of other scripts, letter numbers, marks, joiners and symbols are no letters; the digits are 0-9 only
+    for char in "\u0663\uff12\u2177\u00b2\u0301\u0308\u200d\u20ac_":
+        assert not taskquery.letter(char), ascii(char)
+
+
+def test_a_text_is_read_in_its_normal_form() -> None:
+    """NFC first: a composed and a decomposed writing are one text, positions count the normal form, and the bound
+    of a text holds as written and in the normal form."""
+    composed, decomposed = 'J\u00f6rg = "\u00e9"', 'Jo\u0308rg = "e\u0301"'
+    assert taskquery.parse(decomposed) == taskquery.parse(composed)
+    assert taskquery.parse(decomposed)["where"] == {
+        "field": {"name": "j\u00f6rg"},
+        "op": "=",
+        "value": {"string": "\u00e9"},
+    }
+    assert _refusal("Jo\u0308rg = $") == ("character", 7)
+    # names are compared in lower case, not folded: two spellings of a name stay two names
+    assert taskquery.parse("STRASSE = 1")["where"]["field"] != taskquery.parse("stra\u00dfe = 1")["where"]["field"]
+    assert taskquery.parse("Stra\u00dfe = 1")["where"]["field"] == {"name": "stra\u00dfe"}
+    # shorter in the normal form: the bound is the bound of the text as written
+    marks = "e\u0301" * (taskquery.MAX_TEXT // 2 - 2)
+    assert taskquery.parse(f'a = "{marks[:-2]}"')["where"]["value"] == {
+        "string": "\u00e9" * (taskquery.MAX_TEXT // 2 - 3)
+    }
+    assert _refusal(f'a = "{marks}"') == ("too_long", taskquery.MAX_TEXT)
+    # longer in the normal form (U+0958 is two characters there): the bound holds there as well
+    longer = "\u0958" * (taskquery.MAX_TEXT - 6)
+    assert len(taskquery.normal(longer)) == 2 * len(longer)
+    assert _refusal(f'a = "{longer}"') == ("too_long", taskquery.MAX_TEXT)
+    assert taskquery.read("a = 1") == "a = 1"
 
 
 def test_the_depth_of_a_tree() -> None:

@@ -9,9 +9,12 @@ That the hub selects the same rows as a client is `test_query_vectors.py`.
 
 from __future__ import annotations
 
+import inspect
 import json
 import logging
+import sys
 from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import UTC, datetime, timedelta
 from random import Random
 from typing import Any, cast
@@ -25,7 +28,7 @@ from agent_hub.errors import HubError
 from agent_hub.events import store as event_store
 from agent_hub.features import KIND_FEATURES, WORK_MANAGEMENT, Switches
 from agent_hub.registry import RegistryError
-from agent_hub.tasks import days, query, read, routes
+from agent_hub.tasks import days, query, query_fields, read, routes
 from agent_hub.tasks.query import CODE, DURATION, ID, NUMBER, TASK, TIME, USER, QueryField, QueryFunction, Reader
 from tests.platform.contracts.harness import CONTRACTS
 from tests.platform.hub.conftest import SWITCHED_OFF, switched_off
@@ -373,30 +376,40 @@ def _members(_reader: Reader, _args: tuple[Any, ...]) -> tuple[str, list[Any]]:
     return "SELECT NULL::uuid", []
 
 
-def _match(_code: str) -> tuple[str, list[Any]]:
-    return "TRUE", []
+_SOURCE = ("qq", "SELECT 1 AS x")
 
 
 BAD_FIELDS: list[tuple[Any, str]] = [
     ({"Bad Name": QueryField(ID, "t.id")}, "must map field names to QueryField entries"),
     ({"x": "t.id"}, "must map field names to QueryField entries"),
     ({7: QueryField(ID, "t.id")}, "must map field names to QueryField entries"),
-    ({"x": QueryField("text", "t.id")}, "needs a kind and either sql or match"),
-    ({"x": QueryField(ID)}, "needs a kind and either sql or match"),
-    ({"x": QueryField(CODE, "t.x", codes=("a",), match=_match)}, "needs a kind and either sql or match"),
+    ({"x": QueryField("text", "t.id")}, "needs a kind and its expression"),
+    ({"x": QueryField(ID, "")}, "needs a kind and its expression"),
+    ({"x": QueryField(CODE, "t.x", codes=("a",), derived=("t", "SELECT 1"))}, "has a derived source out of form"),
     ({"x": QueryField(CODE, "t.x")}, "needs codes exactly as a code field"),
     ({"x": QueryField(ID, "t.x", codes=("a",))}, "needs codes exactly as a code field"),
     ({"x": QueryField(CODE, "t.x", codes=("a b",))}, "needs codes exactly as a code field"),
-    ({"x": QueryField(NUMBER, "t.x", ranked=True)}, "is ranked or matched but no code field"),
-    ({"x": QueryField(ID, match=_match)}, "is ranked or matched but no code field"),
+    ({"x": QueryField(NUMBER, "t.x", ranked=True)}, "is ranked but no code field"),
+    ({"x": QueryField(ID, "qq.x", derived=("qq", "SELECT %s"))}, "has a derived source out of form"),
     ({"x": QueryField(ID, "t.x", order=True)}, "cannot order the list"),
     ({"x": QueryField(CODE, "t.x", codes=("a",), order=True)}, "cannot order the list"),
-    ({"x": QueryField(CODE, codes=("a",), match=_match, order=True)}, "cannot order the list"),
+    (
+        {"x": QueryField(CODE, "qq.x", codes=("a",), ranked=True, derived=_SOURCE, order=True)},
+        "cannot order the list",
+    ),
     ({"x": QueryField(TIME, "t.x", group=True)}, "cannot group a count"),
-    ({"x": QueryField(CODE, codes=("a",), match=_match, group=True)}, "cannot group a count"),
+    ({"x": QueryField(CODE, "qq.x", codes=("a",), derived=_SOURCE, group=True)}, "cannot group a count"),
     ({"x": QueryField(ID, "t.x", aliases=("Bad",))}, "has an alias out of form"),
     ({"x": QueryField(ID, "t.x", aliases=("y",)), "y": QueryField(ID, "t.y")}, "is defined twice"),
     ({"x": QueryField(ID, "t.x", aliases=("z",)), "y": QueryField(ID, "t.y", aliases=("z",))}, "is defined twice"),
+    ({"x": QueryField(ID, "qq.x", derived=("qq",))}, "has a derived source out of form"),  # type: ignore[arg-type]
+    ({"x": QueryField(ID, "qq.x", derived=["qq", "SELECT 1"])}, "has a derived source out of form"),  # type: ignore[arg-type]
+    ({"x": QueryField(ID, "qq.x", derived=("qq", 1))}, "has a derived source out of form"),  # type: ignore[arg-type]
+    ({"x": QueryField(ID, None)}, "needs a kind and its expression"),  # type: ignore[arg-type]
+    (
+        {"x": QueryField(ID, "qq.x", derived=_SOURCE), "y": QueryField(ID, "qq.y", derived=("qq", "SELECT 2 AS y"))},
+        "names two sub-selects",
+    ),
 ]
 BAD_FUNCTIONS: list[tuple[Any, str]] = [
     ({"Bad": QueryFunction(USER, value=_value)}, "must map function names to QueryFunction entries"),
@@ -1243,3 +1256,329 @@ def test_the_web_clients_resync_pull_names_the_kind_while_the_feature_is_on(desk
     assert pulled == [(seq, kind) for seq, kind in everything if kind in named]
     assert [kind for _seq, kind in pulled].count("filter.profile") == 1
     assert _stored(_resync(scene.writer, desk.org, without)) == [pair for pair in pulled if pair[1] != "filter.profile"]
+
+
+# --- no input drives the check deeper than its bounds ---
+
+
+@contextmanager
+def _little_stack(room: int) -> Iterator[None]:
+    """Only `room` frames above the caller's: a descent that the input drives deeper is a `RecursionError`."""
+    kept, frame, depth = sys.getrecursionlimit(), inspect.currentframe(), 0
+    while frame is not None:
+        frame, depth = frame.f_back, depth + 1
+    sys.setrecursionlimit(depth + room)
+    try:
+        yield
+    finally:
+        sys.setrecursionlimit(kept)
+
+
+def _deepest(opening: str, closing: str, inner: str = '{"field":"status","op":"=","value":"todo"}') -> str:
+    """`inner` wrapped in `opening` ... `closing` as often as the bound of the parameter's text allows."""
+    head, tail = '{"where":', "}"
+    levels = (query.MAX_TEXT - len(head) - len(inner) - len(tail)) // (len(opening) + len(closing))
+    text = head + opening * levels + inner + closing * levels + tail
+    assert query.MAX_TEXT - len(opening) - len(closing) < len(text) <= query.MAX_TEXT
+    return text
+
+
+DEEPEST = {
+    "not": _deepest('{"not":', "}"),
+    "and": _deepest('{"and":[', "]}"),
+    "or": _deepest('{"or":[', "]}"),
+    "lists": _deepest("[", "]"),
+    "values": _deepest('{"field":"number","op":"in","values":[', "]}", "1"),
+    "a value": _deepest('{"field":"created","op":"=","value":', "}", '"2026-12-11"'),
+    "arguments": _deepest('{"field":"task","op":"in","list":{"fn":"linkedTasks","args":[', "]}}", '{"number":1}'),
+    "a function in a function": _deepest('{"field":"assignee","op":"=","value":{"fn":"currentUser","args":[', "]}}"),
+    "open brackets only": "[" * query.MAX_TEXT,
+    "open objects only": '{"where":' * (query.MAX_TEXT // 9),
+    "an order": '{"order":' + "[" * (query.MAX_TEXT - 9),
+}
+
+
+@pytest.mark.parametrize("name", DEEPEST)
+def test_the_deepest_json_of_the_parameter_is_refused_by_the_check(name: str) -> None:
+    """The deepest JSON a parameter of `MAX_TEXT` characters carries, for every key of the tree that holds a tree or
+    a value again: the check answers `request_invalid` with one pointer, with a stack so small that a descent per
+    level would overflow it. (The JSON reader's own limit of nesting is a `RecursionError` the check takes as no
+    JSON.)"""
+    with _little_stack(120):
+        found, refusal = _checked(DEEPEST[name])
+    assert found is None
+    assert refusal is not None
+    assert refusal.code == "request_invalid"
+    pointers = cast(dict[str, list[str]], refusal.detail)["pointers"]
+    assert len(pointers) == 1
+    assert pointers[0].startswith("/query")
+
+
+def test_the_deepest_tree_the_bounds_allow_needs_a_bounded_stack() -> None:
+    """A tree at every bound at once - `MAX_DEPTH` deep, `MAX_LEAVES` clauses, a function in a function - is
+    checked and written as a condition with the same small stack."""
+    person = {"fn": "currentUser", "args": []}
+    leaves = [_leaf("assignee", "in", values=[A_USER, person])] * (query.MAX_LEAVES - 1)
+    node: Any = {"or": [_leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": 3}]}), *leaves]}
+    for level in range(query.MAX_DEPTH - 2):
+        node = {"not": node} if level % 2 else {"and": [node]}
+    with _little_stack(120):
+        parsed = query.parse(json.dumps({"where": node}))
+        clauses, params = query.condition(parsed, Reader(UUID(A_USER), NOW))
+        assert parsed.reads_reader
+    assert (len(clauses), len(params)) == (1, query.MAX_LEAVES + 1)
+    deeper, refusal = _checked(json.dumps({"where": {"not": node}}))
+    assert deeper is None
+    assert refusal is not None
+
+
+def test_the_fuzz_of_the_check_nests_every_key_deep() -> None:
+    """The seeded fuzz of the check again with what it did not generate before: every key of a tree that holds a
+    tree or a value again - `not`, `and`, `or`, `values`, `args`, `list`, `value`, a list - nested up to sixty
+    levels around a random value, at a random place of a valid tree."""
+    random = Random(906)
+    wraps = (
+        lambda inner: {"not": inner},
+        lambda inner: {"and": [inner]},
+        lambda inner: {"or": [_leaf("status", "=", value="todo"), inner]},
+        lambda inner: [inner],
+        lambda inner: _leaf("number", "in", values=[inner]),
+        lambda inner: _leaf("created", ">", value=inner),
+        lambda inner: _leaf("task", "in", list={"fn": "linkedTasks", "args": [inner]}),
+        lambda inner: {"fn": "currentUser", "args": [inner]},
+        lambda inner: {"fn": "startOfDay", "args": [{"fn": "now", "args": [inner]}]},
+    )
+    parsed = refused = 0
+    for _round in range(3000):
+        value = _fuzzed(random)
+        wrap = random.choice(wraps)
+        for _level in range(random.choice((1, 2, 3, 8, 9, 30, 60))):
+            value = wrap(value) if random.random() < 0.8 else random.choice(wraps)(value)
+        seed = random.choice(FUZZ_SEEDS)
+        tree = _replaced(seed, random.choice(_places(seed)), value, drop=False)
+        if random.random() < 0.2:
+            # a tree in form, nested by the three keys of a node to the bound of its depth and beyond
+            tree = {"where": _leaf("task", "in", list={"fn": "linkedTasks", "args": [{"number": 1}]})}
+            for _level in range(random.choice((1, 3, 6, 7, 8, 9))):
+                tree = {"where": random.choice(wraps[:3])(tree["where"])}
+        with _little_stack(160):
+            found, refusal = _checked(json.dumps(tree))
+            if found is not None:
+                query.condition(found, Reader(UUID(A_USER), NOW))
+        parsed += found is not None
+        refused += refusal is not None
+        assert refusal is None or refusal.code == "request_invalid", tree
+    assert parsed > 20, parsed
+    assert refused > 2500, refused
+
+
+# --- the cost of a statement: sub-selects once, never per task and clause ---
+
+
+def test_the_list_of_a_function_names_no_task_of_the_row(desk: Desk) -> None:
+    """A list function's sub-select names no task of the row, so the database runs it once per request: both forms
+    of `linkedTasks`, and a registered function whose sub-select does is refused where it is written."""
+    reader = Reader(UUID(A_USER), NOW, UTC, lambda: [UUID(desk.wg)])
+    for raw in ({"number": 3}, A_USER):
+        for more in ([], ["blocks"]):
+            tree = {"where": _leaf("task", "not_in", list={"fn": "linkedTasks", "args": [raw, *more]})}
+            (clause,), params = query.condition(query.parse(json.dumps(tree)), reader)
+            inner = clause[clause.index("NOT IN (") :]
+            assert query.ROW_RE.search(inner) is None, inner
+            assert "x.org_id" not in inner
+            assert params[1] == [UUID(desk.wg)]
+    assert query.ROW_RE.search("x.wg_id = t.wg_id") is not None
+    assert query.ROW_RE.search("(t.id)") is not None
+    assert query.ROW_RE.search("att.id = x.id AND st.id = 1 AND a_t.x = 2") is None
+
+    def of_the_row(_reader: Reader, _args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+        return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id", []
+
+    query.configure(query.registered(), {**query.functions(), "sameWg": QueryFunction(TASK, members=of_the_row)})
+    tree = {"where": _leaf("task", "in", list={"fn": "sameWg", "args": []})}
+    with pytest.raises(RegistryError, match="refers to the task of the row"):
+        query.condition(query.parse(json.dumps(tree)), reader)
+
+
+def test_a_derived_value_is_joined_once_whatever_the_clauses(desk: Desk) -> None:
+    """`overview` and `situation` read the attention record of a task: one join per task for the whole tree, and
+    the clauses compare its columns - fifty clauses cost fifty comparisons, not fifty sub-selects."""
+    reader = Reader(UUID(A_USER), NOW)
+    leaves = [
+        _leaf("situation", "empty"),
+        _leaf("overview", "=", value="waiting"),
+        {"not": _leaf("situation", "in", values=["answer", "merge"])},
+        _leaf("overview", "not_empty"),
+    ]
+    tree = {"where": {"or": leaves * 12}}
+    (clause,), params = query.condition(query.parse(json.dumps(tree)), reader)
+    assert clause.count("hub.task_attention") == 1
+    assert clause.count("LEFT JOIN LATERAL") == 1
+    assert clause.startswith("(SELECT (")
+    assert clause.endswith("att ON TRUE)")
+    assert len(params) == 24  # one list of codes per clause that names codes
+    # only a code in form is ever written into the text of the source
+    assert query_fields._text("done") == "'done'"
+    with pytest.raises(ValueError, match="not a code"):
+        query_fields._text("x' OR '1")
+    # a tree without such a field is written as before, without the sub-select
+    (plain,), _params = query.condition(query.parse(json.dumps({"where": _leaf("status", "=", value="todo")})), reader)
+    assert "LATERAL" not in plain
+    # and it selects what the clauses say, on the route
+    first, second = _capture(desk), _capture(desk)
+    _set(desk, second, status="completed")
+    open_ones = {"where": {"and": [_leaf("situation", "not_empty"), _leaf("overview", "not_empty")] * 20}}
+    assert _ids(_list(desk, open_ones)) == [first]
+    assert _ids(_list(desk, {"where": {"or": [_leaf("situation", "empty")] * 50}})) == [second]
+
+
+def test_the_tasks_a_clause_names_are_two_arrays() -> None:
+    """A hundred tasks named in a clause are one comparison with their IDs and one with their numbers."""
+    reader = Reader(UUID(A_USER), NOW)
+    numbers = [{"number": index} for index in range(1, 61)]
+    ids = [f"0193a000-0000-7000-8000-{index:012x}" for index in range(40)]
+    (clause,), params = query.condition(
+        query.parse(json.dumps({"where": _leaf("task", "in", values=[*numbers, *ids])})), reader
+    )
+    assert clause == "COALESCE((t.id = ANY(%s::uuid[]) OR t.number = ANY(%s::bigint[])), FALSE)"
+    assert [len(found) for found in params] == [40, 60]
+    (only_numbers,), params = query.condition(
+        query.parse(json.dumps({"where": _leaf("task", "not_in", values=numbers)})), reader
+    )
+    assert only_numbers == "COALESCE((NOT (t.number = ANY(%s::bigint[]))), FALSE)"
+    (one,), params = query.condition(query.parse(json.dumps({"where": _leaf("task", "!=", value=ids[0])})), reader)
+    assert (one, params) == ("COALESCE((NOT (t.id = ANY(%s::uuid[]))), FALSE)", [[UUID(ids[0])]])
+
+
+# --- a statement that takes too long is stopped and refused ---
+
+TOO_EXPENSIVE = {"error": "quota_exceeded", "detail": {"quota": {"scope": "query", "limit": 50, "used": 50}}}
+
+
+def test_a_statement_over_its_time_is_refused_and_the_connection_stays_usable(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A statement of a request with a query that runs longer than `STATEMENT_TIMEOUT_MS` is stopped by the database
+    and answered `413 quota_exceeded` with the quota of the scope `query` - on the list and on both counters, never
+    a failure. The connection goes back to the pool without the setting and answers the next request; a request
+    without a query is not bounded."""
+    task = _capture(desk)
+    writer = desk.scene.writer
+    monkeypatch.setattr(query, "STATEMENT_TIMEOUT_MS", 50)
+    real_count, real_list = read.count_tasks, read.list_tasks
+
+    def slow_count(connection: Any, *args: Any, **options: Any) -> Any:
+        connection.execute("SELECT pg_sleep(0.4)")
+        return real_count(connection, *args, **options)
+
+    def slow_list(connection: Any, *args: Any, **options: Any) -> Any:
+        connection.execute("SELECT pg_sleep(0.4)")
+        return real_list(connection, *args, **options)
+
+    monkeypatch.setattr(read, "count_tasks", slow_count)
+    monkeypatch.setattr(read, "list_tasks", slow_list)
+    tree = json.dumps({"where": _leaf("status", "=", value="todo")})
+    paths = (f"/v1/workgroups/{desk.wg}/tasks", f"/v1/orgs/{desk.org}/tasks/counts", "/v1/me/tasks/counts")
+    for _round in range(4):  # more requests than one connection: every connection of the pool meets it
+        for path in paths:
+            named: list[dict[str, Any]] = [{"query": tree}, {"tz": "Europe/Zurich"}]
+            for asked in (*named, *([{"group": "status"}] if path != paths[0] else [])):
+                response = _get(writer, path, **asked)
+                assert (response.status_code, response.json()) == (413, TOO_EXPENSIVE), (path, asked)
+    # without a query the same slow statement is not bounded: the route answers as before
+    assert _get(writer, paths[1]).json()["total"] == 1
+    assert _ids(_get(writer, paths[0])) == [task]
+    monkeypatch.setattr(read, "count_tasks", real_count)
+    monkeypatch.setattr(read, "list_tasks", real_list)
+    for _round in range(12):
+        assert _ids(_list(desk, tree)) == [task]
+        assert _get(writer, paths[1], query=tree, group="status").json()["total"] == 1
+    held = []
+    for _connection in range(10):
+        with desk.hub.pool.connection() as connection:
+            held.append(connection.execute("SHOW statement_timeout").fetchone())
+    assert set(held) == {("0",)}
+
+
+def test_the_time_of_a_statement_is_set_for_a_request_with_a_query_only(desk: Desk) -> None:
+    """`bounded`: the setting is local to the transaction of the request, and absent without a query."""
+    with desk.hub.pool.connection() as connection:
+        with query.bounded(connection, asked=False):
+            assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
+        with query.bounded(connection, asked=True):
+            assert connection.execute("SHOW statement_timeout").fetchone() == (
+                f"{query.STATEMENT_TIMEOUT_MS // 1000}s",
+            )
+
+        def stopped() -> None:
+            with query.bounded(connection, asked=True):
+                connection.execute("SELECT pg_catalog.set_config('statement_timeout', '20ms', true)")
+                connection.execute("SELECT pg_sleep(2)")
+
+        with pytest.raises(HubError) as refused:
+            stopped()
+        assert refused.value.code == "quota_exceeded"
+        assert cast(dict[str, Any], refused.value.detail)["quota"]["scope"] == "query"
+    with desk.hub.pool.connection() as connection:
+        assert connection.execute("SHOW statement_timeout").fetchone() == ("0",)
+    schema = json.loads((CONTRACTS / "common.json").read_text(encoding="utf-8"))
+    assert '"query"' in json.dumps(schema)  # the scope is one of the contract's (`detail.quota.scope`)
+
+
+# --- switched off: a write of the kind is refused where an unknown kind is refused ---
+
+
+@switched_off
+def test_switched_off_a_write_of_the_kind_is_refused_like_an_unknown_kind_for_every_caller(desk: Desk) -> None:
+    """Off: an event of `filter.profile` meets the checks of a write in the order and with the answers of an event
+    of a kind the matrix does not have - for a member who may write the scope, one who may only read it, the admin
+    and a person of another organization, with and without the notify flag, and in a batch after a valid event. A
+    caller who is refused for another reason first is refused for that reason, whatever the kind."""
+    scene = desk.scene
+    assert event_store.switched_off() == frozenset({"filter.profile"})
+    answers: set[tuple[int, bytes]] = set()
+    free: dict[str, Any] = {"extensions": {"contract": False}}
+
+    def other_scope(who: Actor, kind: str) -> Json:
+        return scene.wg_event(who, kind, ref=new_id())
+
+    def other_author(who: Actor, kind: str) -> Json:
+        return scene.org_event(scene.admin if who is not scene.admin else scene.writer, kind, ref=new_id())
+
+    for author in (scene.writer, scene.reader, scene.admin, scene.stranger):
+        for notify in (None, [True], [False]):
+            named = scene.post(author, scene.org_event(author, "filter.profile", ref=new_id()), notify=notify, **free)
+            unknown = scene.post(author, scene.org_event(author, "nope.kind", ref=new_id()), notify=notify, **free)
+            assert (named.status_code, named.content) == (unknown.status_code, unknown.content), (author.id, notify)
+            assert named.status_code != 200
+            answers.add((named.status_code, named.content))
+        # a scope the kind does not have, and an event that names another author
+        for build in (other_scope, other_author):
+            named, unknown = (
+                scene.post(author, build(author, kind), **free) for kind in ("filter.profile", "nope.kind")
+            )
+            assert (named.status_code, named.content) == (unknown.status_code, unknown.content), author.id
+            answers.add((named.status_code, named.content))
+        valid = scene.org_event(author, "view.profile", ref=new_id())
+        named, unknown = (
+            scene.post(author, valid, scene.org_event(author, kind, ref=new_id()), **free)
+            for kind in ("filter.profile", "nope.kind")
+        )
+        assert (named.status_code, named.content) == (unknown.status_code, unknown.content), author.id
+    # the callers differ among themselves: not every one of them is told about the kind
+    assert len(answers) > 1, answers
+    assert (400, b'{"error":"kind_not_allowed"}') in answers
+    assert desk.rows("SELECT count(*) FROM hub.event WHERE kind IN ('filter.profile', 'nope.kind')")[0][0] == 0
+
+
+def test_the_counters_across_take_a_query_for_the_workgroups_the_caller_reads(desk: Desk) -> None:
+    """`GET /v1/me/tasks/counts` with a query: over a chosen workgroup the caller reads, and `404 not_found` for one
+    the caller cannot read - as without a query."""
+    _capture(desk)
+    writer = desk.scene.writer
+    tree = json.dumps({"where": _leaf("status", "=", value="todo")})
+    assert _get(writer, "/v1/me/tasks/counts", wg=desk.wg, query=tree).json()["total"] == 1
+    elsewhere = Desk(Scene.build(desk.scene.world))
+    for asked in ({"query": tree}, {}):
+        refused = _get(writer, "/v1/me/tasks/counts", wg=elsewhere.wg, **asked)
+        assert (refused.status_code, refused.json()) == (404, {"error": "not_found"})

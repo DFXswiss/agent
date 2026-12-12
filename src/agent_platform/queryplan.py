@@ -134,6 +134,14 @@ _BY_NAME: Mapping[str, str] = {
     **{name: name for name in FIELDS},
     **{alias: name for name, entry in FIELDS.items() for alias in entry.aliases},
 }
+
+
+def field_name(text: str) -> str | None:
+    """The field a text names - its name or an alias, in any case -, None for no field: the one table of names of
+    the query text and of every option that names a field (`--group-by`)."""
+    return _BY_NAME.get(text.strip().lower())
+
+
 TEXT_OPERATORS = (LIKE, UNLIKE, EQ, NE, IN, NOT_IN, EMPTY, NOT_EMPTY)
 SET_OPERATORS = (EQ, NE, IN, NOT_IN, EMPTY, NOT_EMPTY)
 CUSTOM_OPERATORS: Mapping[str, tuple[str, ...]] = {

@@ -251,6 +251,7 @@ P_TIME = (
     "-7d", "+1w", "0d", "-1h", "+30m", "-99999w", "+99999w", "-99999d", "+99999d", "99999h", "-99999m", "100000d",
     "now()", "now(-99999w)", "now(+99999w)", "startOfDay()", "endOfDay()", "startOfWeek()", "endOfWeek()",
     "startOfDay(-1d)", "endOfDay(+99999d)", "startOfWeek(-99999w)", "endOfWeek(+99999w)", "endOfDay(100000d)", "x",
+    "now(now())", "startOfDay(startOfDay(-1d))", "startOfDay(now())", "endOfWeek(endOfWeek(endOfWeek()))",
 )  # fmt: skip
 P_NUMBER = (
     "0", "1", "-1", "3", "8", "2147483647", "2147483648", "-2147483649", "9007199254740991", "9007199254740992",
@@ -274,8 +275,13 @@ P_LINKED = (
     "linkedTasks(#9007199254740991)",
     "linkedTasks(#0)",
     "linkedTasks()",
+    # functions inside one another: to the parser's bound (which the resolver refuses here) and beyond it
+    "linkedTasks(linkedTasks(#1))",
+    "linkedTasks(#1, linkedTasks(#1))",
+    "linkedTasks(currentUser())",
+    "linkedTasks(linkedTasks(linkedTasks(#1)))",
 )
-P_PERSON = ("Ada", "bob", "currentUser()", "nobody", query_scene.U1, "now()")
+P_PERSON = ("Ada", "bob", "currentUser()", "nobody", query_scene.U1, "now()", "currentUser(currentUser())", "f(g(h()))")
 P_TEXT = (
     '"login"',
     "x",
@@ -291,7 +297,7 @@ P_TEXT = (
     "5",
     '"' + "y" * 300 + '"',
 )
-P_CUSTOM = ('cf["Ref"]', 'cf["Phase"]', 'cf["Tags"]', 'cf["Active"]', 'cf["Nope"]')
+P_CUSTOM = ('cf["Ref"]', 'cf["Phase"]', 'cf["Tags"]', 'cf["Active"]', 'cf["Nope"]', "cf[Phase]", "cf[ref]", "cf[Nope]")
 P_FIELDS: tuple[tuple[tuple[str, ...], tuple[str, ...], tuple[str, ...]], ...] = (
     (("created", "updated", "closed", "activity"), ("=", "!=", "<", "<=", ">", ">="), P_TIME),
     (("number",), ("=", "!=", "<", "<=", ">", ">=", "IN", "NOT IN"), P_NUMBER),
@@ -340,6 +346,9 @@ def _random_query(random: Random) -> str:
         text = (
             f"{random.choice(('NOT ', '', ''))}({text}) {random.choice(('AND', 'AND', 'OR'))} {_random_clause(random)}"
         )
+    # brackets and `NOT` around the whole, to the bounds of the parser (eight brackets, a tree eight deep) and beyond
+    for _level in range(random.choice((0, 0, 0, 0, 0, 1, 2, 5, 7, 9))):
+        text = f"{random.choice(('NOT ', '', ''))}({text})"
     if random.random() < 0.25:
         fields = random.sample(P_ORDER, random.randint(1, 2))
         text += " ORDER BY " + ", ".join(f"{name} {random.choice(('ASC', 'DESC', ''))}".strip() for name in fields)
@@ -469,24 +478,24 @@ PROBE_SQL = {
 """The expression over `hub.task t` of each row path a probe field of `extension.json` names."""
 
 
-def _watched_by(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
-    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.assignee_id = %s", [args[0]]
+def _watched_by(reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = ANY(%s) AND x.assignee_id = %s", [reader.readable(), args[0]]
 
 
 def _born_since(reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
     since = days.shifted(reader.now, reader.zone, args[0])
-    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.created_at >= %s", [since]
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = ANY(%s) AND x.created_at >= %s", [reader.readable(), since]
 
 
-def _near(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+def _near(reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
     ref = args[0]
     if ref.id is not None:
-        return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.id = %s", [ref.id]
-    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.number = %s", [ref.number]
+        return "SELECT x.id FROM hub.task x WHERE x.wg_id = ANY(%s) AND x.id = %s", [reader.readable(), ref.id]
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = ANY(%s) AND x.number = %s", [reader.readable(), ref.number]
 
 
-def _in_phase(_reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
-    return "SELECT x.id FROM hub.task x WHERE x.wg_id = t.wg_id AND x.status = %s", [args[0]]
+def _in_phase(reader: query.Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
+    return "SELECT x.id FROM hub.task x WHERE x.wg_id = ANY(%s) AND x.status = %s", [reader.readable(), args[0]]
 
 
 def _after(reader: query.Reader, args: tuple[Any, ...]) -> Any:

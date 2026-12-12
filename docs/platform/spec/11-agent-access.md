@@ -502,11 +502,18 @@ and otherwise the rows matched among those scanned (`source: scan`, `scanned`, `
 or one that cannot be resolved or split, ends as `invalid_argument` with `reason` `query_invalid`, `problem` (a code
 of the parser or of the resolver, `not_evaluable` among them) and `position` or `field` - also for a text cut
 off, for a character that is none of a query (white space other than space, tab, carriage return and line feed;
-half of a surrogate pair), and for a day or an instant that is none of the calendar in the years 1900 to 2999. A
+half of a surrogate pair; a mark or a digit of another script in a word), for a text nested deeper than the
+language (`too_deep`: more than eight brackets, a function inside a function inside a function), and for a day or
+an instant that is none of the calendar in the years 1900 to 2999. The text is read in its normal form NFC; a
+custom field is `cf["<name>"]` or, for a name without spaces, `cf[<name>]`. A search whose statement the hub
+stops after its time (`413 quota_exceeded`, scope `query`) ends as `hub_refused` with `query_too_expensive`. The
+tool takes now once per search for the part it evaluates; each request is answered at the hub's instant. A
 task row of the hub whose value is of another kind than its field ends the search as `hub_refused` with
 `response_invalid`; a code the tool does not know is ordered last. Saved filters are
 `task filter save|list|rename|share|delete` (`agent_platform.tasksearch`): sealed `filter.profile` events of the
-organization, owned by their author, private or shared, removed from the lists by a mark in a newer version. The
+organization, owned by their author, private or shared, removed from the lists by a mark in a newer version; a
+name names the user's own filter before a shared one of another member, and a name of several shared ones only
+is `filter_ambiguous` with their IDs (`filters`). `--group-by` takes a hub field under its name or an alias. The
 session tool that lists tasks takes no query: nothing is parsed on a device.
 
 A command of work management (ADR-906) asks the hub for its switch once per run, before its first request to a route

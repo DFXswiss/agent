@@ -507,16 +507,17 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz); an instant is written
 # "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
-# also the hub's count per value (a query without a client part)
+# also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
 #   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label, repository,
-#   github_org, cf["<custom field>"]
+#   github_org, cf["<custom field>"] (or cf[<name>] for a name without spaces)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
 #   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks
+#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   inside a function; now is taken once per search here, and by the hub at each of its requests
 # plan: what went to the hub (hub: IDs and codes only, never a name or the text) and whether a part was evaluated
 #   here (client); count: the hub's total (source hub), or for a query with a client part the rows matched among
 #   those scanned (source scan, with scanned and complete - never a figure of the hub)

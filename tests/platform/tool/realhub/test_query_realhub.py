@@ -15,6 +15,8 @@ from urllib.parse import urlencode
 import pytest
 
 from agent_hub import features
+from agent_hub.tasks import query as hub_query
+from agent_hub.tasks import read as hub_read
 from agent_platform import querydays, queryplan, sessions, tasksearch
 from agent_platform.account import Account
 from agent_platform.customfields import posted
@@ -28,6 +30,7 @@ from tests.platform.hub.conftest import HubDatabase
 from .support import Person, RealHub, pair, person, real_hub, run_ok
 
 TREE = StrictValidator({"$ref": ID_BASE + "api/objects.json#/$defs/query_tree"}, registry=Contracts.load().registry)
+DEEP_FILTER = "0193a000-0000-7000-8000-000000000305"
 OFF = {
     "ok": False,
     "error": "hub_refused",
@@ -248,6 +251,17 @@ def test_search_refuses_what_is_no_query(real: RealHub, monkeypatch: pytest.Monk
             _refused(ada, "task", "search", "--org", org, "--query", "", "--group-by", group)["reason"]
             == "group_invalid"
         )
+    # a field is grouped by under every name the query text reads it by: one table of names
+    for written, field in (
+        ("project", "topic"),
+        ("Urgency", "priority"),
+        ("owner", "reporter"),
+        (" status ", "status"),
+    ):
+        grouped = _search(ada, org, "", "--group-by", written)["count"]["groups"]
+        assert grouped["field"] == field, written
+    assert queryplan.field_name("PROJECT") == "topic"
+    assert queryplan.field_name("nope") is None
     mixed = _refused(ada, "task", "search", "--org", org, "--query", "title ~ x", "--group-by", "status")
     assert mixed["reason"] == "group_needs_hub"
     monkeypatch.setattr(tasksearch, "TREE_MAX", 60)
@@ -256,6 +270,52 @@ def test_search_refuses_what_is_no_query(real: RealHub, monkeypatch: pytest.Monk
         == "query_too_large"
     )
     assert _search(ada, org, "status = todo")["count"]["total"] == 4
+
+
+def test_a_search_the_hub_stops_ends_with_its_own_refusal(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A statement of the search that the hub stops after its time (`413 quota_exceeded`, scope `query`) ends the
+    search with `query_too_expensive` and its next step - on the list and on the counters; every other refusal of
+    the hub comes as it is."""
+    ada, org, _wg, _tasks = _scene(real)
+    monkeypatch.setattr(hub_query, "STATEMENT_TIMEOUT_MS", 50)
+    real_list, real_count = hub_read.list_tasks, hub_read.count_tasks
+
+    def slow(found: Any) -> Any:
+        def run(connection: Any, *args: Any, **options: Any) -> Any:
+            connection.execute("SELECT pg_sleep(0.5)")
+            return found(connection, *args, **options)
+
+        return run
+
+    expected = {
+        "ok": False,
+        "error": "hub_refused",
+        "hub_error": "quota_exceeded",
+        "status": 413,
+        "reason": "query_too_expensive",
+        "next": NEXT_FOR_REASON[("hub_refused", "query_too_expensive")],
+    }
+    monkeypatch.setattr(hub_read, "list_tasks", slow(real_list))
+    assert ada.tool.run("task", "search", "--org", org, "--query", "status = todo") == (1, expected)
+    monkeypatch.setattr(hub_read, "list_tasks", real_list)
+    monkeypatch.setattr(hub_read, "count_tasks", slow(real_count))
+    assert ada.tool.run("task", "search", "--org", org, "--query", "status = todo", "--group-by", "status") == (
+        1,
+        expected,
+    )
+    # a query with a client part asks no counter
+    assert len(_search(ada, org, "title ~ keys")["tasks"]) == 2
+    monkeypatch.setattr(hub_read, "count_tasks", real_count)
+    assert _search(ada, org, "status = todo")["count"]["total"] == 4
+    other = PlatformError("hub_refused", hub_error="quota_exceeded", status=413)
+    assert tasksearch._costly(other) is other
+    other.detail = {"quota": {"scope": "task", "limit": 1000, "used": 1000}}
+    assert tasksearch._costly(other) is other
+    other.detail = {"quota": "query"}
+    assert tasksearch._costly(other) is other
+    unknown = PlatformError("hub_refused", hub_error="request_invalid", status=400)
+    unknown.detail = {"quota": {"scope": "query"}}
+    assert tasksearch._costly(unknown) is unknown
 
 
 def test_a_cut_scan_says_that_it_is_cut(real: RealHub, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -357,9 +417,9 @@ def test_saved_filters(real: RealHub) -> None:
     )
     private = run_ok(ada.tool, "task", "filter", "share", "--org", org, "--filter", "Third", "--private")
     assert private["shared"] is False
-    # Bob's own filter of the same name as a shared one: for him the name alone names two
-    run_ok(bob.tool, "task", "filter", "save", "--org", org, "--name", "urgent", "--query", "priority = urgent")
-    assert _refused(bob, "task", "search", "--org", org, "--filter", "URGENT")["reason"] == "filter_ambiguous"
+    # Bob's own filter of the same name as a shared one of Ada: his own wins for him
+    run_ok(bob.tool, "task", "filter", "save", "--org", org, "--name", "urgent", "--query", "priority = high")
+    assert run_ok(bob.tool, "task", "search", "--org", org, "--filter", "URGENT")["query"] == "priority = high"
     # refusals of a save: no query for a new filter, a text that is no query, a name out of form
     assert _refused(ada, "task", "filter", "save", "--org", org, "--name", "New")["reason"] == "query_missing"
     no_query = _refused(ada, "task", "filter", "save", "--org", org, "--name", "New", "--query", "status = nope")
@@ -463,6 +523,71 @@ def test_a_filter_that_does_not_fit_is_never_overwritten(real: RealHub) -> None:
     assert run_ok(ada.tool, "task", "search", "--org", org, "--query", "status = todo", "--tz", "Etc/GMT+12")["tz"] == (
         "Etc/GMT+12"
     )
+
+
+def _post(who: Person, org: str, body: dict[str, Any], filter_id: str) -> None:
+    """A `filter.profile` event as another client would write it: any body, sealed and posted."""
+    account = Account.open(Home.from_env(who.tool.env))
+    try:
+        posted(account, seal(account, org, (ORG, org), tasksearch.FILTER_KIND, body, ref=filter_id))
+    finally:
+        account.close()
+
+
+def test_a_name_names_ones_own_filter_before_a_shared_one(real: RealHub) -> None:
+    """`--filter <name>`: the user's own filter of a name wins over a shared one of another member; a name that only
+    shared filters of others have, and several of them, names none - the refusal names their IDs, and each is run
+    by its ID."""
+    ada, org, wg, _tasks = _scene(real)
+    bob = _invite(real, ada, org, wg, "Bob")
+    hers = run_ok(
+        ada.tool, "task", "filter", "save", "--org", org, "--name", "Urgent", "--query", "priority = urgent", "--shared"
+    )
+    ref = hers["filter_id"]
+    own = run_ok(bob.tool, "task", "filter", "save", "--org", org, "--name", "urgent", "--query", "priority = high")
+    assert run_ok(bob.tool, "task", "search", "--org", org, "--filter", "URGENT")["query"] == "priority = high"
+    assert run_ok(ada.tool, "task", "search", "--org", org, "--filter", "URGENT")["query"] == "priority = urgent"
+    assert run_ok(bob.tool, "task", "search", "--org", org, "--filter", ref)["query"] == "priority = urgent"
+    # the owner's commands name the own one as well: Bob renames his, not hers
+    assert (
+        run_ok(bob.tool, "task", "filter", "share", "--org", org, "--filter", "urgent")["filter_id"] == own["filter_id"]
+    )
+    cid = _invite(real, ada, org, wg, "Cid")
+    ambiguous = _refused(cid, "task", "search", "--org", org, "--filter", "urgent")
+    assert (ambiguous["reason"], ambiguous["filters"]) == ("filter_ambiguous", sorted([ref, own["filter_id"]]))
+    assert ambiguous["next"] == NEXT_FOR_REASON[("invalid_argument", "filter_ambiguous")]
+    assert run_ok(cid.tool, "task", "search", "--org", org, "--filter", own["filter_id"])["query"] == "priority = high"
+    assert run_ok(ada.tool, "task", "search", "--org", org, "--filter", "urgent")["query"] == "priority = urgent"
+    assert _refused(cid, "task", "search", "--org", org, "--filter", "nope")["reason"] == "filter_unknown"
+    # one's own two of a name cannot be saved, but another client can write them: then the name names none either
+    _post(cid, org, {"name": "Twin", "shared": False, "query": ""}, "0193a000-0000-7000-8000-000000000311")
+    _post(cid, org, {"name": "twin", "shared": False, "query": ""}, "0193a000-0000-7000-8000-000000000312")
+    twins = _refused(cid, "task", "search", "--org", org, "--filter", "TWIN")
+    assert (twins["reason"], len(twins["filters"])) == ("filter_ambiguous", 2)
+
+
+def test_a_text_nested_deeper_than_the_language_is_refused_wherever_it_comes_from(real: RealHub) -> None:
+    """Functions in functions and brackets beyond the bounds of the language: the parser's refusal at the place
+    where the bound is passed - typed, saved, and in a shared filter another member wrote, for every member who
+    runs it. Never a failure of the tool."""
+    ada, org, wg, _tasks = _scene(real)
+    bob = _invite(real, ada, org, wg, "Bob")
+    for deep, position in (("status = " + "f(" * 400 + ")" * 400, 13), ("(" * 4000, 8), ("a IN f(g(h()))", 9)):
+        typed = _refused(ada, "task", "search", "--org", org, "--query", deep)
+        assert (typed["reason"], typed["problem"], typed["position"]) == ("query_invalid", "too_deep", position)
+        kept = _refused(ada, "task", "filter", "save", "--org", org, "--name", "Never", "--query", deep)
+        assert (kept["reason"], kept["problem"], kept["position"]) == ("query_invalid", "too_deep", position)
+    _post(bob, org, {"name": "Deep", "shared": True, "query": "status = " + "f(" * 400 + ")" * 400}, DEEP_FILTER)
+    assert "Deep" in [row["name"] for row in run_ok(ada.tool, "task", "filter", "list", "--org", org)["filters"]]
+    for who in (ada, bob):
+        held = _refused(who, "task", "search", "--org", org, "--filter", "Deep")
+        assert (held["reason"], held["problem"], held["position"]) == ("query_invalid", "too_deep", 13)
+    # the grammar's own forms that the parser did not take before: a bare name of a custom field
+    assert _titles(_search(ada, org, "cf[Phase] = Fix")) == ["Rotate the keys"]
+    assert _titles(_search(ada, org, 'cf[score] >= 3 ORDER BY cf["Score"] DESC')) == [
+        "Rotate the keys",
+        "Fix the login",
+    ]
 
 
 def test_a_stored_filter_fits_the_contract_or_is_none() -> None:

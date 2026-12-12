@@ -52,6 +52,12 @@ that contract file; a test keeps both equal.
 most `MAX_LEAVES` clauses, a list at most `MAX_VALUES` values, an order at most `MAX_ORDER` fields, a function at most
 `MAX_ARGS` arguments; a grouped count answers at most `GROUPS_MAX` values and says whether those are all.
 
+**Cost.** The statement of a tree costs its clauses plus its sub-selects, never their product with the tasks: a
+list function's sub-select names no task of the row, so the database runs it once per request (`ROW_RE`); a value
+derived from other rows of a task is joined once per task, whatever the number of clauses that read it
+(`QueryField.derived`); the tasks a clause names are compared as two arrays. A statement that still takes longer
+than `STATEMENT_TIMEOUT_MS` is stopped and refused (`bounded`).
+
 Every refusal is `400 request_invalid` with the pointer of the place inside the parameter (`/query/where/and/1/value`).
 """
 
@@ -61,7 +67,8 @@ import hashlib
 import json
 import re
 import threading
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta, tzinfo
 from typing import Any, cast
@@ -96,6 +103,10 @@ MAX_ARGS = 4
 GROUPS_MAX = 200
 """The values one grouped count answers at most (`groups.complete` says whether those are all)."""
 NUMBER_MAX = 2**53 - 1
+STATEMENT_TIMEOUT_MS = 10_000
+"""The time one statement of a request with a query may take (`bounded`). Measured on PostgreSQL 16 over a workgroup
+of 40,000 tasks, the worst tree the bounds allow takes below one second (`tests/platform/hub/tasks/
+test_query_cost.py`); ten seconds leave room for a workgroup ten times as large and stop what no bound foresaw."""
 EQ, NE, LT, LE, GT, GE = "=", "!=", "<", "<=", ">", ">="
 IN, NOT_IN, EMPTY, NOT_EMPTY = "in", "not_in", "empty", "not_empty"
 COMPARE = (EQ, NE, LT, LE, GT, GE)
@@ -103,9 +114,13 @@ ORDERED = (LT, LE, GT, GE)
 ASC, DESC = "asc", "desc"
 NAME_RE = re.compile(r"[a-z][a-z0-9_]{0,31}")
 FUNCTION_RE = re.compile(r"[a-z][A-Za-z0-9]{0,31}")
+ALIAS_RE = re.compile(r"[a-z][a-z0-9_]{1,15}")
+"""The alias of a derived source (`QueryField.derived`): never `t`, the task itself."""
 CODE_RE = re.compile(r"[A-Za-z][A-Za-z0-9_]{0,31}")
 """A code of a field: it is written into the statement of an order by rank."""
 DAY_RE = days.DAY_RE
+ROW_RE = re.compile(r"(?<![A-Za-z0-9_.])t\.")
+"""A reference to the task of the row (`t.`) in the sub-select of a list function (`QueryFunction.members`)."""
 
 
 def _invalid(pointer: str) -> HubError:
@@ -137,8 +152,8 @@ class QueryField:
 
     kind: str
     """`id`, `user`, `task`, `code`, `number` or `time`."""
-    sql: str | None = None
-    """The expression of its value over `hub.task t`; None for a code the hub derives from other rows (`match`)."""
+    sql: str
+    """The expression of its value over `hub.task t` (and over the alias of `derived`)."""
     codes: tuple[str, ...] = ()
     """The closed list of a `code` field, in its order."""
     ranked: bool = False
@@ -152,9 +167,11 @@ class QueryField:
     """A result is counted per value of it (`group` of the counters)."""
     order: bool = False
     """The list is ordered by it (`order` of the tree)."""
-    match: Callable[[str], tuple[str, list[Any]]] | None = None
-    """For a code without a column: the condition over `hub.task t` (with its parameters) of the tasks with that
-    code; a task matches at most one code."""
+    derived: tuple[str, str] | None = None
+    """For a value the task row does not hold: `(alias, sub-select)`. The sub-select reads other rows of the task
+    `t` and answers at most one row; `sql` names its columns under the alias. It is joined once per task, however
+    many clauses of a tree read it (`condition`), so a tree costs its clauses plus its sub-selects, never their
+    product. The sub-select is a constant text without parameters. Such a field orders and groups nothing."""
     aliases: tuple[str, ...] = ()
     """Further names the clients read the field by; the tree names it by its key."""
 
@@ -176,7 +193,9 @@ class QueryFunction:
     value: Callable[[Reader, tuple[Any, ...]], Any] | None = None
     """A function of one value: the value for the reader and the parsed arguments."""
     members: Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]] | None = None
-    """A list function: a sub-select (with its parameters) of the values of its list; it may refer to `t`."""
+    """A list function: a sub-select (with its parameters) of the values of its list. It must not refer to the task
+    `t` of the row: a sub-select that does is run again for every task, one that does not is run once per request
+    (`ROW_RE`, asked of every sub-select before it is used)."""
 
     @property
     def is_list(self) -> bool:
@@ -190,16 +209,25 @@ _state: dict[str, dict[str, Any]] = {}
 def _check_field(name: object, entry: object) -> None:
     if not isinstance(name, str) or NAME_RE.fullmatch(name) is None or not isinstance(entry, QueryField):
         raise RegistryError("query_fields.py FIELDS must map field names to QueryField entries")
-    if entry.kind not in FIELD_KINDS or (entry.sql is None) == (entry.match is None):
-        raise RegistryError(f"query_fields.py FIELDS: {name} needs a kind and either sql or match")
+    if entry.kind not in FIELD_KINDS or not isinstance(entry.sql, str) or not entry.sql:
+        raise RegistryError(f"query_fields.py FIELDS: {name} needs a kind and its expression")
     coded = entry.kind == CODE
     if coded != bool(entry.codes) or not all(CODE_RE.fullmatch(code) for code in entry.codes):
         raise RegistryError(f"query_fields.py FIELDS: {name} needs codes exactly as a code field")
-    if (entry.ranked or entry.match is not None) and not coded:
-        raise RegistryError(f"query_fields.py FIELDS: {name} is ranked or matched but no code field")
-    if entry.order and (entry.sql is None or not (entry.kind in (NUMBER, TIME) or entry.ranked)):
+    if entry.ranked and not coded:
+        raise RegistryError(f"query_fields.py FIELDS: {name} is ranked but no code field")
+    source = entry.derived
+    if source is not None and not (
+        isinstance(source, tuple)
+        and len(source) == 2
+        and all(isinstance(part, str) for part in source)
+        and ALIAS_RE.fullmatch(source[0])
+        and "%" not in source[1]
+    ):
+        raise RegistryError(f"query_fields.py FIELDS: {name} has a derived source out of form")
+    if entry.order and (source is not None or not (entry.kind in (NUMBER, TIME) or entry.ranked)):
         raise RegistryError(f"query_fields.py FIELDS: {name} cannot order the list")
-    if entry.group and (entry.sql is None or entry.kind not in (ID, USER, CODE)):
+    if entry.group and (source is not None or entry.kind not in (ID, USER, CODE)):
         raise RegistryError(f"query_fields.py FIELDS: {name} cannot group a count")
     if not all(isinstance(alias, str) and NAME_RE.fullmatch(alias) for alias in entry.aliases):
         raise RegistryError(f"query_fields.py FIELDS: {name} has an alias out of form")
@@ -232,6 +260,9 @@ def configure(
     folded = [name.lower() for name in calls]
     if len(set(names)) != len(names) or len(set(folded)) != len(folded):
         raise RegistryError("query_fields.py: a field name, an alias or a function name is defined twice")
+    sources = {entry.derived for entry in known.values() if entry.derived is not None}
+    if len({alias for alias, _select in sources}) != len(sources):
+        raise RegistryError("query_fields.py: the alias of a derived source names two sub-selects")
     with _lock:
         _state["fields"] = known
         _state["functions"] = calls
@@ -572,6 +603,24 @@ def parse(text: str, pointer: str = "/query") -> Query:
     return Query(where, _order(tree["order"], f"{pointer}/order") if "order" in tree else ())
 
 
+@contextmanager
+def bounded(connection: Connection, asked: bool) -> Iterator[None]:
+    """The statements inside the block, each stopped by the database after `STATEMENT_TIMEOUT_MS` when the request
+    carries a query (`asked`): the bounds of a tree bound its text, not the work of its statement over the tasks of
+    a workgroup, and the rate limit counts requests. A statement that is stopped is `413 quota_exceeded` with
+    `detail.quota` of the scope `query` (limit and used in milliseconds) - never a failure, and the connection goes
+    back to the pool as after any refusal: the setting is local to the transaction, which the refusal rolls back."""
+    if not asked:
+        yield
+        return
+    connection.execute("SELECT pg_catalog.set_config('statement_timeout', %s, true)", (f"{STATEMENT_TIMEOUT_MS}ms",))
+    try:
+        yield
+    except psycopg.errors.QueryCanceled:
+        quota = {"scope": "query", "limit": STATEMENT_TIMEOUT_MS, "used": STATEMENT_TIMEOUT_MS}
+        raise HubError("quota_exceeded", detail={"quota": quota}) from None
+
+
 # --- the condition over `hub.task t` ---
 
 
@@ -622,16 +671,16 @@ def accepted_codes(entry: QueryField, op: str, named: Sequence[str]) -> list[str
 
 def _any_code(entry: QueryField, codes: Sequence[str]) -> tuple[str, list[Any]]:
     """The tasks whose code is one of `codes`."""
-    if entry.match is None:
-        return f"{entry.sql} = ANY(%s::text[])", [list(codes)]
-    parts = [entry.match(code) for code in codes]
-    if not parts:
-        return "FALSE", []
-    return " OR ".join(f"({sql})" for sql, _params in parts), [value for _sql, params in parts for value in params]
+    return f"{entry.sql} = ANY(%s::text[])", [list(codes)]
 
 
-def _task_sql(ref: TaskRef) -> tuple[str, list[Any]]:
-    return ("t.id = %s", [ref.id]) if ref.id is not None else ("t.number = %s", [ref.number])
+def _task_sql(refs: Sequence[TaskRef]) -> tuple[str, list[Any]]:
+    """The tasks named by ID or by the number of a handle: one comparison with the IDs and one with the numbers,
+    however many are named."""
+    ids = [ref.id for ref in refs if ref.id is not None]
+    numbers = [ref.number for ref in refs if ref.number is not None]
+    parts = [*(["t.id = ANY(%s::uuid[])"] if ids else []), *(["t.number = ANY(%s::bigint[])"] if numbers else [])]
+    return " OR ".join(parts), [*([ids] if ids else []), *([numbers] if numbers else [])]
 
 
 def _plain(operand: Any, reader: Reader) -> Any:
@@ -652,10 +701,7 @@ _CASTS = {ID: "uuid", USER: "uuid", NUMBER: "bigint"}
 
 def _missing_sql(entry: QueryField, op: str) -> tuple[str, list[Any]]:
     """The tasks without a value of the field (`empty`) or with one (`not_empty`)."""
-    if entry.match is None:
-        return f"{entry.sql} IS {'' if op == EMPTY else 'NOT '}NULL", []
-    sql, params = _any_code(entry, entry.codes)
-    return (f"NOT ({sql})" if op == EMPTY else f"({sql})"), params
+    return f"{entry.sql} IS {'' if op == EMPTY else 'NOT '}NULL", []
 
 
 def _plain_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
@@ -675,16 +721,18 @@ def _leaf_sql(leaf: Leaf, reader: Reader) -> tuple[str, list[Any]]:
     if leaf.call is not None:
         members = cast(Callable[[Reader, tuple[Any, ...]], tuple[str, list[Any]]], leaf.call.function.members)
         sql, params = members(reader, _given(leaf.call, reader))
+        if ROW_RE.search(sql) is not None:
+            raise RegistryError(
+                f"query_fields.py FUNCTIONS: the list of {leaf.call.name} refers to the task of the row"
+            )
         return f"{entry.sql} {'IN' if leaf.op == IN else 'NOT IN'} ({sql})", params
     if entry.kind == CODE:
         return _any_code(entry, accepted_codes(entry, leaf.op, cast(Sequence[str], leaf.operands)))
     if entry.kind == TASK:
-        parts = [_task_sql(ref) for ref in leaf.operands]
-        sql = " OR ".join(part for part, _params in parts)
-        params = [value for _part, found in parts for value in found]
+        sql, params = _task_sql(cast(Sequence[TaskRef], leaf.operands))
         return (f"NOT ({sql})" if leaf.op in (NE, NOT_IN) else sql), params
     if entry.kind == TIME:
-        return _time_sql(cast(str, entry.sql), leaf.op, leaf.operands[0], reader)
+        return _time_sql(entry.sql, leaf.op, leaf.operands[0], reader)
     return _plain_sql(leaf, reader)
 
 
@@ -701,11 +749,27 @@ def _sql(node: Leaf | Group | Not, reader: Reader) -> tuple[str, list[Any]]:
     return f"({joined})", [value for _sql_text, params in parts for value in params]
 
 
+def _leaves(node: Leaf | Group | Not) -> list[Leaf]:
+    if isinstance(node, Leaf):
+        return [node]
+    if isinstance(node, Not):
+        return _leaves(node.child)
+    return [leaf for child in node.children for leaf in _leaves(child)]
+
+
 def condition(query: Query | None, reader: Reader) -> tuple[list[str], list[Any]]:
-    """The conditions over `hub.task t` (with their parameters) of a query's `where` for the reader; none without."""
+    """The conditions over `hub.task t` (with their parameters) of a query's `where` for the reader; none without.
+
+    A tree that reads a derived value (`QueryField.derived`) is evaluated inside one sub-select per task that joins
+    each derived source once: the clauses then compare columns, so fifty clauses over the situation of a task read
+    its attention record once, not fifty times."""
     if query is None or query.where is None:
         return [], []
     sql, params = _sql(query.where, reader)
+    sources = dict(sorted({leaf.field.derived for leaf in _leaves(query.where) if leaf.field.derived is not None}))
+    if sources:
+        joins = " ".join(f"LEFT JOIN LATERAL ({select}) {alias} ON TRUE" for alias, select in sources.items())
+        sql = f"(SELECT {sql} FROM (SELECT 1) one {joins})"
     return [sql], params
 
 
@@ -729,7 +793,7 @@ def _order_keys(order: Sequence[tuple[str, bool]]) -> list[tuple[str, bool, str]
             # in the resolution of the API: within one millisecond the task ID orders, as a client orders its rows
             keys.append((f"date_trunc('milliseconds', {entry.sql})", descending, "time"))
         else:
-            keys.append((_rank_sql(entry) if entry.kind == CODE else cast(str, entry.sql), descending, "number"))
+            keys.append((_rank_sql(entry) if entry.kind == CODE else entry.sql, descending, "number"))
     return keys
 
 

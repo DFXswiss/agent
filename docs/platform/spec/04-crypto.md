@@ -1175,7 +1175,7 @@ wraps that violate them (`wrap_unauthorized`).
 
 ### 6.4 Event checks (hub, runner, browser)
 
-E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3);
+E1 exact header key set and value formats; E2 `alg`, `v`; E3 kind allowed for scope and author kind (§4.3; a hub that has a feature switched off takes the kinds of that feature as kinds the matrix does not have, here and for every caller alike, ADR-906 §11);
 E4 author signature; E5 author right at `lh` and at receipt (the hub for every event, the runner for a `prompt`
 against its verified head); E6 epoch equals the current epoch of
 the scope at receipt (hub), with one exception: the previous epoch is accepted for 600 s after the rotation

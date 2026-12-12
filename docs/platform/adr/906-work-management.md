@@ -518,10 +518,17 @@ their routes, commands and options, tests.
   reader before it asks the registered function. In a tree it is written like every function, `{fn, args: []}`
   (`args` may be left out when it is empty): one writing of a function, as a value and as an argument, which the
   clients send, the hub takes and the contract states (`query_call`, `query_person_call`). No function nests
-  deeper than that one step. The list functions of the
+  deeper than that one step - in a query text as in a tree: a function stands among the arguments of a
+  function, and none among the arguments of that inner one. The grammar's `function` would nest without end;
+  no function of the language takes more, so the parser counts the functions around a value before it reads
+  the next one and refuses the third at its name (`too_deep`), and the resolver takes the inner one only
+  without arguments. The list functions of the
   grammar's list need no other kind: those of sprints take none or a code, those of a task's children and links a
   task, and what a person watches a person - so a later package only registers its function.
-- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A relation
+- **The form of a hub field** is one SQL expression over the task row (`hub.task t`): one value per task. A value
+  the task row does not hold but other rows of the task do - its overview and situation, from its attention
+  record - is a field with a derived source (`QueryField.derived`): a sub-select of at most one row per task,
+  joined once per task for the whole tree. A relation
   with many values per task - the watchers of a task, its sprints, its children - is no field; the package of its
   data offers it as a list function that answers the tasks of the relation and stands after `IN` and `NOT IN` of
   `task`, as `linkedTasks` does. Such a function answers nothing of a task the caller cannot read (invariant 2).
@@ -561,10 +568,40 @@ their routes, commands and options, tests.
   `priority`, `assignee`, `reporter`, `state` on the base -, and answer `groups`, the tasks `total` counts per value,
   from the same statement as the counters: at most 200 values, and whether those are all.
 - **Bounds.** The parameter at most 8192 characters; a tree 8 nodes deep, 50 clauses, 100 values of a list, 3 order
-  fields, 4 arguments; a query text 4000 characters; a day and an instant in the years 1900 to 2999; a duration five digits.
+  fields, 4 arguments; a query text 4000 characters, as written and in its normal form, with 8 nested brackets
+  and 2 functions inside one another; a day and an instant in the years 1900 to 2999; a duration five digits;
+  one statement of a request with a query 10 seconds.
+- **No input drives a part deeper than its bounds.** Every descent that input drives is counted before it is
+  taken: the brackets and the functions of a text in the parser, the nodes of a tree in the hub's check (the
+  JSON reader's own limit of nesting is taken as no JSON). The tokenizer does not descend; the resolver, the
+  splitter, the evaluator and the writer of the statement walk a tree that passed those bounds. A test per
+  part feeds every production that leads back to itself as often as the bound of the text allows - 4000
+  characters of `(`, of `NOT`, of `f(`, of lists, of `cf[`; the deepest JSON of 8192 characters per key - with
+  a stack so small that a descent per repetition would overflow it, and expects the part's own refusal.
+- **The cost of a statement.** The bounds of a tree bound its text, not the work of the database; so the
+  statement of a tree costs its clauses plus its sub-selects, never their product with the tasks. (1) The
+  sub-select of a list function names no task of the row, so the database runs it once per request; the
+  writer of the statement refuses one that does. For `linkedTasks(#n)` the handle is the task of that number in
+  a workgroup the caller reads; a link joins two tasks of one organization, so that is the task of the row's
+  organization. (2) A derived source is joined once per task, however many clauses read it. (3) The tasks a
+  clause names are compared as two arrays, their IDs and their numbers. Measured on PostgreSQL 16 over one
+  workgroup of 40,000 tasks, one of them with 999 links: fifty clauses of `linkedTasks(#n)` 0.2 s (before
+  104 s), fifty of `situation` 0.04 s (before 12 s), the slowest of 313 worst trees of the bounds - every field
+  with every operator, the largest lists, `NOT`, groups, an order by three fields - 0.7 s. A test seeds that
+  workgroup, runs those trees and holds each below a budget of 5 s; another asserts from the plan of the
+  statement, without a clock, that no sub-select of it is run once per task.
+- **A statement that still takes too long is stopped.** The hub had no bound of the time of a statement: the
+  rate limit counts requests. The statements of a request that carries `query`, `tz` or `group` run with a
+  statement timeout of the database, local to the transaction of the request (10 seconds: more than ten times
+  the slowest measured tree, for a workgroup ten times as large). A statement that is stopped is
+  `413 quota_exceeded` with `detail.quota {scope: "query", limit, used}` in milliseconds - the code the hub has
+  for a bound that was reached, with a new scope beside `object`, `org` and `task`; never a failure, and the
+  refusal rolls the transaction back, so the connection goes back to the pool without the setting. The agent
+  tool ends a search with `hub_refused`, `query_too_expensive`. Nothing is configured: the value is a constant
+  of the hub (`STATEMENT_TIMEOUT_MS`) like its other bounds.
 - **Refusals.** The hub: `400 request_invalid` with the pointer of the place inside the parameter, `/tz`, `/group`,
   `/order` (an order of the tree beside the parameter `order`), `/query/order` (a counter with an order), `/before` (a
-  cursor of another order). The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
+  cursor of another order); `413 quota_exceeded` of the scope `query` for a statement that was stopped. The parser: `too_long`, `too_deep`, `too_many`, `character`, `string_open`,
   `string_escape`, `end`, `token`, `field`, `operator`, `value`, `keyword`, `date`, each with the position of the
   character. The resolver and splitter: `field_unknown`, `field_ambiguous`, `operator`, `value`, `value_unknown`,
   `value_ambiguous`, `function_unknown`, `function_form`, `function_args`, `order`, `not_evaluable`, each with the
@@ -576,13 +613,20 @@ their routes, commands and options, tests.
   once it is built is the open decision D-906-12; this package decides nothing of it and builds nothing either way.
 - **Saved filters.** The sealed kind `filter.profile` of the organization, `{name, shared, query, deleted?}`, written
   by every member like a saved view and owned by its author. It holds the text, not the tree: names are resolved when
-  the filter is run.
+  the filter is run. A filter is named by its ID or its name; a member's own filter of a name wins over a shared
+  one of another member (nobody keeps another from a name), and a name that only several shared filters of
+  others have names none: the refusal names their IDs. The ciphertext limit of the kind is the one limit of
+  every event kind (rule E8, 262,144 bytes; the hub has no limit per kind): the largest body the contract
+  allows is computed by a test and stays far below it.
 - **The agent tool.** `task search` (one organization or one workgroup; `--query` or `--filter`, `--tz`, `--state`,
   `--group-by`) and `task filter save|list|rename|share|delete`. Its count of a query with a client part is the number
   of rows matched among those scanned and says so (D-906-11, case 1); the list of saved filters is ordered by the
-  client (case 5).
+  client (case 5). `--group-by` takes a field under every name the query text reads it by (`project`,
+  `urgency`): one table of names. The tool takes now once per search for what it evaluates itself, while every
+  request of the search - a page of a list, the counters - is answered at the hub's own instant of that
+  request: the API has no parameter for the instant, and none is added.
 - **Shared vectors.** `contracts/vectors/query/`: `parse.json`, `split.json`, `evaluate.json`, `days.json`,
-  `values.json` and `extension.json`. The rows of `evaluate.json` are created in the hub's tests, and every case
+  `values.json`, `extension.json` and `letters.json`. The rows of `evaluate.json` are created in the hub's tests, and every case
   over hub fields must select the same rows from the hub's tables as a client selects from the rows.
   `values.json` holds the values at their edges with whether they are taken. `extension.json` holds what a later
   package registers - a field of every kind of value and a function with an argument of every kind - with the
@@ -595,10 +639,63 @@ their routes, commands and options, tests.
   a byte order mark) is no character of a query outside a string and is refused as `character` with its
   position, so that the parser of every client reads the same tokens (`parse.json` has a case for each). Inside
   a string every character stands, except half of a surrogate pair.
+- **The characters of a query.** The grammar names `letter`, `digit`, `upper` and `char` and says of none what
+  it is; settled so that the web parser of WM-11 and the agent tool read the same with what their languages
+  bring:
+  - *Normal form.* The text is brought into the Unicode normal form NFC before anything of it is read
+    (`text.normalize("NFC")` in the browser, `unicodedata.normalize` in Python): a composed and a decomposed
+    writing of a letter are one text, in a name and in a string. The position of a refusal counts the code
+    points of the normal form; the bound of 4000 characters holds for the text as written and for its normal
+    form. A saved filter keeps the text as it was written.
+  - *`letter`* is a character of the Unicode general category L (Lu, Ll, Lt, Lm, Lo): `\p{L}` in the browser,
+    `str.isalpha` in Python. A mark is none - one that does not compose with its letter is no character of a
+    word -, nor a letter number, nor a digit of another script. *`digit`* is `0`-`9`, *`upper`* `A`-`Z`.
+  - *`char`*, inside a string, is every character but `"` and `\`, which are written `\"` and `\\`; there is
+    no other escape.
+  - *Without case.* Keywords, field names and function names are compared in lower case by the default
+    mapping of Unicode without a language (`toLowerCase()`, `str.lower()`), after the normal form - not by a
+    case folding: `straße` and `STRASSE` are two names. Every name of the language is ASCII; the rule decides
+    how a name that is none is reported. The names inside values are compared by the rules they had before
+    (ADR-455 section 2).
+  - *The version of Unicode* is the runtime's. `contracts/vectors/query/letters.json` sweeps every code point
+    of the Basic Multilingual Plane that Unicode 3.2 assigned, on which the later versions agree: which are
+    letters, and which alone are a field name. A letter a newer version added is a letter for a client whose
+    runtime knows it; a text with it is refused as `character` by an older client and reaches no hub.
+  `parse.json` holds the cases: `straße`, a decomposed `Jörg`, `İ`, the Kelvin and the Ohm sign, digits of
+  other scripts, marks that compose and marks that do not, an identifier of marks only.
+- **The grammar as built**, production by production (the parser, and the resolver where the meaning sits
+  there). A deviation is recorded here with its reason; everything else is implemented as written, and a
+  seeded test writes texts by walking the productions and asserts that the parser takes every one inside the
+  bounds:
+
+  | Production | Built |
+  |---|---|
+  | `query` | as written; the empty text is a query (every task) |
+  | `or_expr`, `and_expr`, `not_expr`, `primary` | as written (`NOT NOT a = 1` is no text of the grammar); bounds: 8 nested brackets, a tree 8 nodes deep, 50 clauses |
+  | `clause`: `field compare value` | as written |
+  | `clause`: `field [NOT] IN (…) \| list_function` | as written; bound: 100 values |
+  | `clause`: `field IS [NOT] EMPTY` | as written |
+  | `clause`: `field (~ \| !~) string` | as written since the amendment of 2026-12-12: only a `string` stands there (`title ~ 12` is the text `12`; a word with a sign, a handle and a function are refused). Before, any value was read |
+  | `compare`, `order_by` | as written; bound: 3 order fields |
+  | `field` | as written since the same amendment: `cf[Phase]` with a bare name as well as `cf["Phase"]` (before only quoted); `cf` in any case; `cf` without a bracket is an identifier |
+  | `value` | as written; where a word fits several productions the first of handle, date, duration, number, key, function, bare string (the vectors) |
+  | `function` | **deviates**: at most one function inside a function, and 4 arguments (above: the grammar's nesting without end has no use and no bound) |
+  | `list_function` | as written, with the same bounds; only after `IN` and `NOT IN` (the resolver: `function_form` elsewhere) |
+  | `identifier`, `key` | as written, with `letter`, `digit` and `upper` as settled above; `#` and digits is the handle of a task |
+  | `string` | as written; **deviates** in `bare`: a bare word that spells a keyword is refused (`keyword`) and is written in quotes - a text must not change its reading with its place |
+  | `bare` | as written (a sign does not start one) |
+  | `number` | as written; the resolver takes an integer where a field holds one |
+  | `date` | as written; **added**: a text of that form that is no calendar day of the years 1900 to 2999 is refused (`date`), not read as a bare string |
+  | `duration` | as written; the resolver takes at most five digits |
+  | "Keywords and field names are case-insensitive" | as written, and function names as well |
+  | white space | not named by the grammar: settled above |
+
 - **Switched off**, the three parameters are no parameters of the routes: the routes declare them for the feature
   (section 11), and the request pipeline refuses them before the route runs, byte for byte like a name the route
   never had - the same status and body, no audit row, whatever else the request holds. The kind `filter.profile` is
-  refused like a kind the hub does not have - a new event of it, and a read that names it in `kinds` -, so the web
+  refused like a kind the hub does not have - a new event of it, by the rule of the kind matrix itself (E3), so in
+  the same place of the checks and with the same answer for every caller, a writer of the scope or not; and a
+  read that names it in `kinds` -, so the web
   client leaves it out of the kinds it names in a read while the hub publishes the feature as off (section 11), and
   every read a client sent before this package is answered as before. The commands end with the refusal of section
   11.

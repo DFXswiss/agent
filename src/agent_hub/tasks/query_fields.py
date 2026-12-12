@@ -20,29 +20,55 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS
-from agent_hub.attention.read import situation_clause
+from agent_hub.attention.derive import CLOSED, DONE, OVERVIEW, SITUATIONS, situation_reasons
 from agent_hub.sessions.derive import TASK_STATES
 from agent_hub.tasks import days
 from agent_hub.tasks.fields import STATUSES, URGENCIES
 from agent_hub.tasks.links import KINDS
-from agent_hub.tasks.query import CODE, DURATION, ID, NUMBER, TASK, TIME, USER, QueryField, QueryFunction, Reader
+from agent_hub.tasks.query import (
+    CODE,
+    CODE_RE,
+    DURATION,
+    ID,
+    NUMBER,
+    TASK,
+    TIME,
+    USER,
+    QueryField,
+    QueryFunction,
+    Reader,
+)
 
-_OPEN = f"NOT (a.category = '{DONE}' AND a.reason = '{CLOSED}')"
-"""An attention record of an open task: a closed task is in no overview and no situation
-(`agent_hub.attention.derive.overview_of`, `situation_of`)."""
+
+def _text(code: str) -> str:
+    """A code of the attention tables as a text of a statement: only a code in form is written into one."""
+    if CODE_RE.fullmatch(code) is None:
+        raise ValueError(f"not a code: {code!r}")
+    return f"'{code}'"
 
 
-def _attention(condition: str, params: list[Any]) -> tuple[str, list[Any]]:
-    return f"EXISTS (SELECT 1 FROM hub.task_attention a WHERE a.task_id = t.id AND {condition} AND {_OPEN})", params
+def _texts(codes: Any) -> str:
+    return ", ".join(_text(code) for code in codes)
 
 
-def _overview(code: str) -> tuple[str, list[Any]]:
-    return _attention("a.category = ANY(%s)", [list(OVERVIEW[code])])
+def _situation_when(code: str) -> str:
+    category, reasons, negated = situation_reasons(code)
+    reason = f" AND a.reason {'NOT IN' if negated else 'IN'} ({_texts(reasons)})" if reasons else ""
+    return f"WHEN a.category = {_text(category)}{reason} THEN {_text(code)}"
 
 
-def _situation(code: str) -> tuple[str, list[Any]]:
-    return _attention(*situation_clause(code))
+_CLOSED = f"WHEN a.category = {_text(DONE)} AND a.reason = {_text(CLOSED)} THEN NULL"
+ATTENTION = (
+    "att",
+    f"SELECT CASE {_CLOSED} {' '.join(_situation_when(code) for code in SITUATIONS)} END AS situation,"
+    f" CASE {_CLOSED} "
+    + " ".join(f"WHEN a.category IN ({_texts(categories)}) THEN {_text(code)}" for code, categories in OVERVIEW.items())
+    + " END AS overview FROM hub.task_attention a WHERE a.task_id = t.id",
+)
+"""The derived source of `overview` and `situation` (`QueryField.derived`): the attention record of the task as its
+two codes - what `agent_hub.attention.derive.overview_of` and `situation_of` answer for it, null for a closed task
+(it is in no overview and no situation) and for a task without a record. A test keeps the three equal for every
+record."""
 
 
 FIELDS = {
@@ -60,8 +86,12 @@ FIELDS = {
     "updated": QueryField(TIME, "t.last_activity_at", row="last_activity_at", order=True, aliases=("activity",)),
     "closed": QueryField(TIME, "t.closed_at", nullable=True, row="closed_at", order=True),
     "state": QueryField(CODE, "t.state", codes=tuple(TASK_STATES), row="state", group=True),
-    "overview": QueryField(CODE, codes=tuple(OVERVIEW), nullable=True, row="attention.overview", match=_overview),
-    "situation": QueryField(CODE, codes=tuple(SITUATIONS), nullable=True, row="attention.situation", match=_situation),
+    "overview": QueryField(
+        CODE, "att.overview", codes=tuple(OVERVIEW), nullable=True, row="attention.overview", derived=ATTENTION
+    ),
+    "situation": QueryField(
+        CODE, "att.situation", codes=tuple(SITUATIONS), nullable=True, row="attention.situation", derived=ATTENTION
+    ),
 }
 
 
@@ -78,11 +108,14 @@ def _edge(edge: Any, unit: str) -> Any:
 
 
 def _linked(reader: Reader, args: tuple[Any, ...]) -> tuple[str, list[Any]]:
-    """The tasks linked to the named one, in either direction, of one kind when it is named (module docstring)."""
+    """The tasks linked to the named one, in either direction, of one kind when it is named (module docstring).
+
+    The sub-select names no task of the row, so the database runs it once per request. A handle names the task of
+    that number in a workgroup the caller reads; a link joins two tasks of one organization
+    (`agent_hub.tasks.links.create`), so a task of the list is linked to the task of that number in its own
+    organization - the number of a handle is one of the row's organization - also where the caller reads several."""
     ref = args[0]
-    named, value = (
-        ("x.id = %s", ref.id) if ref.id is not None else ("x.org_id = t.org_id AND x.number = %s", ref.number)
-    )
+    named, value = ("x.id = %s", ref.id) if ref.id is not None else ("x.number = %s", ref.number)
     kind = " AND l.kind = %s" if len(args) > 1 else ""
     sql = (
         "SELECT CASE WHEN l.from_task_id = x.id THEN l.to_task_id ELSE l.from_task_id END"

@@ -1,5 +1,5 @@
 {
-  "description": "Shared vectors of the parser of the query language (ADR-906 section 6): the text of a query and the tree every parser reads from it, or the refusal with its code and the position of the offending character, counted in code points from 0. Hand-maintained data, consumed by the agent tool (agent_platform.taskquery, whose module text describes the tree) and by the web client's parser. The cases fix which reading wins where a text fits several productions of the grammar: handle, date, duration, number, key, function, keyword, bare string.",
+  "description": "Shared vectors of the parser of the query language (ADR-906 section 6): the text of a query and the tree every parser reads from it, or the refusal with its code and the position of the offending character, counted in code points from 0 in the normal form NFC of the text, in which a query is read (for half of a surrogate pair: in the text as written). Hand-maintained data, consumed by the agent tool (agent_platform.taskquery, whose module text describes the tree) and by the web client's parser. The cases fix which reading wins where a text fits several productions of the grammar: handle, date, duration, number, key, function, keyword, bare string.",
   "cases": [
     {
       "text": "status = todo",
@@ -726,7 +726,7 @@
       }
     },
     {
-      "text": "a = Jörg",
+      "text": "a = J\u00f6rg",
       "tree": {
         "where": {
           "field": {
@@ -734,18 +734,18 @@
           },
           "op": "=",
           "value": {
-            "string": "Jörg"
+            "string": "J\u00f6rg"
           }
         },
         "order": []
       }
     },
     {
-      "text": "straße = 1",
+      "text": "stra\u00dfe = 1",
       "tree": {
         "where": {
           "field": {
-            "name": "straße"
+            "name": "stra\u00dfe"
           },
           "op": "=",
           "value": {
@@ -1317,9 +1317,17 @@
     },
     {
       "text": "cf[Phase] = 1",
-      "error": {
-        "code": "value",
-        "position": 3
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "Phase"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
       }
     },
     {
@@ -1443,21 +1451,21 @@
       }
     },
     {
-      "text": "a = 😀",
+      "text": "a = \ud83d\ude00",
       "error": {
         "code": "character",
         "position": 4
       }
     },
     {
-      "text": "\"😀\" = 1",
+      "text": "\"\ud83d\ude00\" = 1",
       "error": {
         "code": "field",
         "position": 0
       }
     },
     {
-      "text": "a = \"😀\" AND b = $",
+      "text": "a = \"\ud83d\ude00\" AND b = $",
       "error": {
         "code": "character",
         "position": 16
@@ -2710,7 +2718,7 @@
       }
     },
     {
-      "text": "a = \"😀\"",
+      "text": "a = \"\ud83d\ude00\"",
       "tree": {
         "where": {
           "field": {
@@ -2718,7 +2726,7 @@
           },
           "op": "=",
           "value": {
-            "string": "😀"
+            "string": "\ud83d\ude00"
           }
         },
         "order": []
@@ -2791,21 +2799,21 @@
       }
     },
     {
-      "text": "a = 1",
+      "text": "a\u00a0= 1",
       "error": {
         "code": "character",
         "position": 1
       }
     },
     {
-      "text": "a = 1",
+      "text": "a =\u20281",
       "error": {
         "code": "character",
         "position": 3
       }
     },
     {
-      "text": "a = 1 ",
+      "text": "a = 1\u2029",
       "error": {
         "code": "character",
         "position": 5
@@ -2819,7 +2827,7 @@
       }
     },
     {
-      "text": "﻿a = 1",
+      "text": "\ufeffa = 1",
       "error": {
         "code": "character",
         "position": 0
@@ -2840,35 +2848,35 @@
       }
     },
     {
-      "text": "a= 1",
+      "text": "a\u0085= 1",
       "error": {
         "code": "character",
         "position": 1
       }
     },
     {
-      "text": "a　= 1",
+      "text": "a\u3000= 1",
       "error": {
         "code": "character",
         "position": 1
       }
     },
     {
-      "text": "a = 1",
+      "text": "a\u2003= 1",
       "error": {
         "code": "character",
         "position": 1
       }
     },
     {
-      "text": "a = 1​",
+      "text": "a = 1\u200b",
       "error": {
         "code": "character",
         "position": 5
       }
     },
     {
-      "text": "a = \"x y z\"",
+      "text": "a = \"x\u00a0y\u2028z\"",
       "tree": {
         "where": {
           "field": {
@@ -2876,10 +2884,901 @@
           },
           "op": "=",
           "value": {
-            "string": "x y z"
+            "string": "x\u00a0y\u2028z"
           }
         },
         "order": []
+      }
+    },
+    {
+      "text": "cf[my-field.v2] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "my-field.v2"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[2026-12-01] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "2026-12-01"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[12] IS EMPTY",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "12"
+          },
+          "op": "empty"
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "CF[ABC-12] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "ABC-12"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[] = 1",
+      "error": {
+        "code": "value",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[\"\"] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": ""
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[a b] = 1",
+      "error": {
+        "code": "token",
+        "position": 5
+      }
+    },
+    {
+      "text": "cf[a]b] = 1",
+      "error": {
+        "code": "operator",
+        "position": 5
+      }
+    },
+    {
+      "text": "cf[\"a]b\"] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "a]b"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[Phase = 1",
+      "error": {
+        "code": "token",
+        "position": 9
+      }
+    },
+    {
+      "text": "cf[\"Phase = 1",
+      "error": {
+        "code": "string_open",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[and] = 1",
+      "error": {
+        "code": "keyword",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[-x] = 1",
+      "error": {
+        "code": "character",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[+1] = 1",
+      "error": {
+        "code": "value",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[-1] = 1",
+      "error": {
+        "code": "value",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[#1] = 1",
+      "error": {
+        "code": "value",
+        "position": 3
+      }
+    },
+    {
+      "text": "cf[f()] = 1",
+      "error": {
+        "code": "token",
+        "position": 4
+      }
+    },
+    {
+      "text": "ORDER BY cf[Score] DESC",
+      "tree": {
+        "where": null,
+        "order": [
+          {
+            "field": {
+              "cf": "Score"
+            },
+            "dir": "desc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "cf[Stra\u00dfe] ~ x",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "Stra\u00dfe"
+          },
+          "op": "~",
+          "value": {
+            "string": "x"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[_x] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "_x"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "cf[7d] = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "cf": "7d"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ 12",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "12"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ 2026-12-01",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "2026-12-01"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ 2026-02-30",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "2026-02-30"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ ABC-12",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "ABC-12"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a ~ 7d",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "7d"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a !~ -7d",
+      "error": {
+        "code": "value",
+        "position": 5
+      }
+    },
+    {
+      "text": "a ~ -3",
+      "error": {
+        "code": "value",
+        "position": 4
+      }
+    },
+    {
+      "text": "a ~ #12",
+      "error": {
+        "code": "value",
+        "position": 4
+      }
+    },
+    {
+      "text": "a ~ f()",
+      "error": {
+        "code": "token",
+        "position": 5
+      }
+    },
+    {
+      "text": "a ~ and",
+      "error": {
+        "code": "keyword",
+        "position": 4
+      }
+    },
+    {
+      "text": "a ~ x.y-z",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "~",
+          "value": {
+            "string": "x.y-z"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a !~ \"\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "!~",
+          "value": {
+            "string": ""
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = f(g())",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "fn": "f",
+            "args": [
+              {
+                "fn": "g",
+                "args": []
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = f(g(1, 2), h())",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "fn": "f",
+            "args": [
+              {
+                "fn": "g",
+                "args": [
+                  {
+                    "number": "1"
+                  },
+                  {
+                    "number": "2"
+                  }
+                ]
+              },
+              {
+                "fn": "h",
+                "args": []
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = f(g(h()))",
+      "error": {
+        "code": "too_deep",
+        "position": 8
+      }
+    },
+    {
+      "text": "a = f(1, g(2, h(3)))",
+      "error": {
+        "code": "too_deep",
+        "position": 14
+      }
+    },
+    {
+      "text": "a IN f(g())",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "list": {
+            "fn": "f",
+            "args": [
+              {
+                "fn": "g",
+                "args": []
+              }
+            ]
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN f(g(h()))",
+      "error": {
+        "code": "too_deep",
+        "position": 9
+      }
+    },
+    {
+      "text": "a IN (f(g()))",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "in",
+          "values": [
+            {
+              "fn": "f",
+              "args": [
+                {
+                  "fn": "g",
+                  "args": []
+                }
+              ]
+            }
+          ]
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IN (f(g(h())))",
+      "error": {
+        "code": "too_deep",
+        "position": 10
+      }
+    },
+    {
+      "text": "a IN (1, f(g(2)), h(i(j())))",
+      "error": {
+        "code": "too_deep",
+        "position": 22
+      }
+    },
+    {
+      "text": "a = f(g(), h(i()))",
+      "error": {
+        "code": "too_deep",
+        "position": 13
+      }
+    },
+    {
+      "text": "status = f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f(f())))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "error": {
+        "code": "too_deep",
+        "position": 13
+      }
+    },
+    {
+      "text": "STRASSE = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "strasse"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "Jo\u0308rg = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "j\u00f6rg"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = Jo\u0308rg",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "J\u00f6rg"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \"Jo\u0308rg\"",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "J\u00f6rg"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u0130 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "i\u0307"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u0130N = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "i\u0307n"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a \u0130N (1)",
+      "error": {
+        "code": "operator",
+        "position": 2
+      }
+    },
+    {
+      "text": "a = \u0663",
+      "error": {
+        "code": "character",
+        "position": 4
+      }
+    },
+    {
+      "text": "a\u0663 = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "a = x\u0663",
+      "error": {
+        "code": "character",
+        "position": 5
+      }
+    },
+    {
+      "text": "q\u0308 = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "\u0301 = 1",
+      "error": {
+        "code": "character",
+        "position": 0
+      }
+    },
+    {
+      "text": "a\u0301 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u00e1"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u01c5 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u01c6"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u02b0 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u02b0"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u4e2d\u6587 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u4e2d\u6587"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u2177 = 1",
+      "error": {
+        "code": "character",
+        "position": 0
+      }
+    },
+    {
+      "text": "a_1 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a_1"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "_a = 1",
+      "error": {
+        "code": "field",
+        "position": 0
+      }
+    },
+    {
+      "text": "\u2126 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u03c9"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "\u212a = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "k"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = 1 OR\u212a = 2",
+      "error": {
+        "code": "token",
+        "position": 6
+      }
+    },
+    {
+      "text": "\ufb01 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\ufb01"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \uff12",
+      "error": {
+        "code": "character",
+        "position": 4
+      }
+    },
+    {
+      "text": "a = 1 \u0391ND b = 2",
+      "error": {
+        "code": "token",
+        "position": 6
+      }
+    },
+    {
+      "text": "a = 1 AND b = \u00b2",
+      "error": {
+        "code": "character",
+        "position": 14
+      }
+    },
+    {
+      "text": "\u00aa = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u00aa"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a\u200d = 1",
+      "error": {
+        "code": "character",
+        "position": 1
+      }
+    },
+    {
+      "text": "\u03a3\u03a3 = 1",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "\u03c3\u03c2"
+          },
+          "op": "=",
+          "value": {
+            "number": "1"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a = \u1e9e",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "\u1e9e"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "ORDER BY \u00c9t\u00e9 DESC",
+      "tree": {
+        "where": null,
+        "order": [
+          {
+            "field": {
+              "name": "\u00e9t\u00e9"
+            },
+            "dir": "desc"
+          }
+        ]
+      }
+    },
+    {
+      "text": "a = E\u0301te\u0301",
+      "tree": {
+        "where": {
+          "field": {
+            "name": "a"
+          },
+          "op": "=",
+          "value": {
+            "string": "\u00c9t\u00e9"
+          }
+        },
+        "order": []
+      }
+    },
+    {
+      "text": "a IS \u0415MPTY",
+      "error": {
+        "code": "token",
+        "position": 5
       }
     }
   ]

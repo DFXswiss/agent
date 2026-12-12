@@ -321,11 +321,12 @@ def _list(context: HubContext, user: UUID, wg: UUID, asked: Asked | None, **opti
                 return readable_workgroups(connection, cast(UUID, rights.wg_org(connection, wg)), user)
 
             options = {**options, "where": asked.where(user, options["now"], readable), "sort": asked.sort}
-        body = read.list_tasks(connection, wg, **options)
-        if context.config.features.enabled(WORK_MANAGEMENT):
-            # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`)
-            body["readers"] = reader.readers(connection, user, [UUID(row["task_id"]) for row in body["tasks"]])
-        return body
+        with task_query.bounded(connection, asked is not None):
+            body = read.list_tasks(connection, wg, **options)
+            if context.config.features.enabled(WORK_MANAGEMENT):
+                # what depends on the caller stands beside the rows, never in them (`agent_hub.tasks.reader`)
+                body["readers"] = reader.readers(connection, user, [UUID(row["task_id"]) for row in body["tasks"]])
+            return body
 
 
 def _filter_id(value: str | None, pointer: str) -> UUID | str | None:
@@ -435,7 +436,8 @@ def _counts(
         if wg is not None and wg not in readable:
             raise HubError("not_found")
         more = _asked_counts(context, user, asked, readable)
-        return read.count_tasks(connection, readable if wg is None else [wg], state=state, ticket=ticket, **more)
+        with task_query.bounded(connection, asked is not None):
+            return read.count_tasks(connection, readable if wg is None else [wg], state=state, ticket=ticket, **more)
 
 
 @router.get(
@@ -520,13 +522,12 @@ def _counts_across(
         members = [found.id for found in member_orgs(connection, user) if found.id not in excluded]
         readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
         more = _asked_counts(context, user, asked, readable)
-        if chosen is None:
-            return read.count_tasks(connection, readable, state=state, ticket=ticket, **more)
         # a chosen workgroup the caller cannot read (or of an org it is no member of) is not found, as on the org route
-        if not chosen <= set(readable):
+        if chosen is not None and not chosen <= set(readable):
             raise HubError("not_found")
-        counted = [wg for wg in readable if wg in chosen]
-        return read.count_tasks(connection, counted, state=state, ticket=ticket, **more)
+        counted = readable if chosen is None else [wg for wg in readable if wg in chosen]
+        with task_query.bounded(connection, asked is not None):
+            return read.count_tasks(connection, counted, state=state, ticket=ticket, **more)
 
 
 @router.get(

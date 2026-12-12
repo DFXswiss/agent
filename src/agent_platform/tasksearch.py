@@ -199,14 +199,30 @@ def _hub_count(
     return {"source": "hub", "total": total, **({"groups": answer["groups"]} if group is not None else {})}
 
 
+def _costly(error: PlatformError) -> PlatformError:
+    """A refusal of the hub as it came, except the one for a query whose statement the hub stopped
+    (`413 quota_exceeded`, `detail.quota.scope` `query`): that is `query_too_expensive`, with its next step."""
+    quota = error.detail.get("quota")
+    if (
+        error.fields.get("hub_error") != "quota_exceeded"
+        or not isinstance(quota, dict)
+        or quota.get("scope") != "query"
+    ):
+        return error
+    return PlatformError(
+        "hub_refused", hub_error="quota_exceeded", status=error.fields.get("status"), reason="query_too_expensive"
+    )
+
+
 def _group(name: str | None) -> str | None:
-    """`--group-by`: a hub field a count is grouped by (`group_invalid` otherwise)."""
+    """`--group-by`: a hub field a count is grouped by, under its name or an alias (`group_invalid` otherwise)."""
     if name is None:
         return None
-    found = queryplan.FIELDS.get(name.strip().lower())
-    if found is None or not found.group:
+    # the one table of names: a field is grouped by under every name the query text reads it by (`urgency`)
+    field = queryplan.field_name(name)
+    if field is None or not queryplan.FIELDS[field].group:
         raise invalid("group_invalid")
-    return name.strip().lower()
+    return field
 
 
 def task_search(account: Account, place: tuple[str | None, str | None], text: str, **options: Any) -> dict[str, Any]:
@@ -227,17 +243,23 @@ def task_search(account: Account, place: tuple[str | None, str | None], text: st
     )
     params = _hub_params(plan, zone)
     reading = sessions.Reading()
-    items = [
-        item for found in wgs for item in _items(account, org, found, _wg_rows(account, found, params, state, reading))
-    ]
+    # one instant for the whole search: the client part of every row is evaluated at it. Each request of the
+    # search - a page of a list, the counters - is answered at the hub's own instant of that request (the API has
+    # no parameter for the instant), so a query with `now()` in its hub part may count a task that a page read a
+    # moment earlier did not hold.
     reader = queryplan.Reader(account.user_id, datetime.now(UTC), querydays.zone_of(zone) or UTC)
-    matched = [item for item in items if queryplan.matches(plan.client, item, reader)]
-    order = plan.client_order or plan.hub.get("order") or [{"field": "updated", "dir": "desc"}]
     count: dict[str, Any]
-    if plan.client is None:
-        count = _hub_count(account, org, wg, plan, zone=zone, state=state, group=group)
-    else:
-        count = {"source": "scan", "matched": len(matched), "scanned": reading.read, "complete": reading.complete}
+    try:
+        rows = {found: _wg_rows(account, found, params, state, reading) for found in wgs}
+        items = [item for found in wgs for item in _items(account, org, found, rows[found])]
+        matched = [item for item in items if queryplan.matches(plan.client, item, reader)]
+        if plan.client is None:
+            count = _hub_count(account, org, wg, plan, zone=zone, state=state, group=group)
+        else:
+            count = {"source": "scan", "matched": len(matched), "scanned": reading.read, "complete": reading.complete}
+    except PlatformError as error:
+        raise _costly(error) from None
+    order = plan.client_order or plan.hub.get("order") or [{"field": "updated", "dir": "desc"}]
     return {
         "org_id": org,
         "query": text,
@@ -313,13 +335,20 @@ def listed(found: Mapping[str, dict[str, Any]]) -> dict[str, dict[str, Any]]:
 
 
 def find_filter(found: Mapping[str, dict[str, Any]], ref: str) -> str:
-    """The ID of the listed filter named `ref` (its ID, or its name in any case: one of them)."""
+    """The ID of the listed filter named `ref`: its ID, or its name in any case. The user's own filter of that name
+    wins over a shared one of another member (a member cannot keep another from naming a filter); several shared
+    ones of the name and none of the user's own are `filter_ambiguous`, which names their IDs."""
     if ref in found:
         return ref
-    named = [filter_id for filter_id, entry in found.items() if folded(entry["name"]) == folded(ref)]
-    if len(named) != 1:
-        raise invalid("filter_ambiguous" if named else "filter_unknown")
-    return named[0]
+    named = sorted(filter_id for filter_id, entry in found.items() if folded(entry["name"]) == folded(ref))
+    own = [filter_id for filter_id in named if found[filter_id].get("mine")]
+    if len(own) == 1:
+        return own[0]
+    if len(named) == 1:
+        return named[0]
+    if not named:
+        raise invalid("filter_unknown")
+    raise PlatformError("invalid_argument", reason="filter_ambiguous", filters=named)
 
 
 def _row(filter_id: str, entry: Mapping[str, Any]) -> dict[str, Any]:

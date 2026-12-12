@@ -246,6 +246,15 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "Another of your own saved filters already has this name (any case): choose another name, or save into that "
         "filter with `--filter <name>`; the list of saved filters shows their names."
     ),
+    ("invalid_argument", "filter_ambiguous"): (
+        "Several shared filters of other members have this name and none of your own: name the filter by its ID "
+        "instead - `filters` lists the IDs of those with the name, and the list of saved filters shows whose each is."
+    ),
+    ("hub_refused", "query_too_expensive"): (
+        "The hub stopped the search: over the tasks of this organization the query takes longer than the hub allows "
+        "one request. Nothing was changed. Narrow the query - fewer clauses joined with OR, a workgroup with `--wg`, "
+        "a task state with `--state` - and run it again."
+    ),
     ("invalid_argument", "map_invalid"): (
         "A `--map COLUMN=TARGET` names no standard column or field, or a `--map` or `--ignore-column` names a column "
         "the file does not have, or one column is mapped twice: correct the column names (as in the file's header row, "

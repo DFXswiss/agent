@@ -22,6 +22,7 @@ import pytest
 
 from agent_platform import querydays, queryplan, taskquery
 from tests.platform.contracts.harness import CONTRACTS
+from tests.platform.tool.query_grammar import PRODUCTIONS, Grammar
 
 VECTORS = CONTRACTS / "vectors" / "query"
 
@@ -148,6 +149,10 @@ FUZZ_VALUES = (
     "-7d", "+1w", '"2026-12-11T10:00:00.000Z"', "currentUser()", "now()", "now(-2h)", "startOfDay()", "endOfWeek(+1w)",
     "startOfDay(x)", "linkedTasks(#12)", "linkedTasks(#12, blocks)", "linkedTasks()", "nope()", "currentUser(1)",
     "yes", "red", "Fix", '"x y"', "0193a000-0000-7000-8000-000000000101", "ABC-12",
+    # functions inside one another, to the bound of the parser and beyond it
+    "linkedTasks(linkedTasks(#12))", "linkedTasks(currentUser())", "currentUser(currentUser())", "now(now())",
+    "startOfDay(startOfDay(-1d))", "startOfDay(now(), -1d)", "nope(nope())", "linkedTasks(nope(now()))",
+    "now(now(now()))", "linkedTasks(#12, linkedTasks(#12, linkedTasks(#12)))",
 )  # fmt: skip
 
 
@@ -197,6 +202,41 @@ def test_the_resolver_and_the_splitter_answer_a_plan_or_their_own_refusal() -> N
     assert plans > 150
     assert refusals > 1500
     assert {"field_unknown", "operator", "value", "order"} <= seen <= {*queryplan.CODES, *taskquery.CODES}
+    assert {"too_deep", "function_args"} <= seen  # functions inside one another: the parser's bound, the resolver's
+
+
+def test_the_resolver_answers_every_text_of_the_grammar() -> None:
+    """A deterministic fuzz over the grammar itself (`query_grammar.Grammar`): 4000 texts written production by
+    production - every alternative of every production, with the names of fields and functions the resolver knows
+    and names it does not, functions inside one another and brackets to the bounds and beyond. Each is parsed,
+    resolved, split and - when it is a plan - evaluated over the shared rows and ordered; the only failures are the
+    parser's and the resolver's own refusals."""
+    random = Random(906)
+    known = [name for name in (*queryplan.FIELDS, "project", "urgency", "owner", "summary", "nosuch") if name != "cf"]
+    grammar = Grammar(
+        random,
+        fields=known,
+        functions=(*queryplan.FUNCTIONS, "nope"),
+        words=("todo", "high", "Ada", "Security", "research", "red", "Fix", "yes", "blocks", "x"),
+    )
+    reader = _reader("Europe/Zurich")
+    plans = refusals = 0
+    seen: set[str] = set()
+    for _round in range(4000):
+        text, _inside = grammar.query()
+        plan, code = _planned(text)
+        if plan is None:
+            seen.add(code)
+            refusals += 1
+            continue
+        plans += 1
+        kept = [row for row in ROWS if queryplan.matches(plan.client, row, reader)]
+        assert len(queryplan.sort_rows(kept, plan.client_order)) == len(kept), text
+    assert grammar.used == set(PRODUCTIONS), sorted(set(PRODUCTIONS) - grammar.used)
+    assert plans > 100, plans
+    assert refusals > 1500, refusals
+    assert seen <= {*queryplan.CODES, *taskquery.CODES}
+    assert {"too_deep", "too_many", "function_args", "function_form", "function_unknown", "value"} <= seen, seen
 
 
 def test_the_hub_part_holds_ids_and_codes_only() -> None:
@@ -473,11 +513,14 @@ def test_a_function_takes_a_person(monkeypatch: pytest.MonkeyPatch) -> None:
         "task IN watchedBy(currentUser(1))",
         "task IN watchedBy(watchedBy(Ada))",
         "task IN watchedBy(sameAs(Ada))",
-        "task IN watchedBy(sameAs(currentUser()))",
         "task IN watchedBy(-7d)",
         "task IN watchedBy()",
     ):
         assert _refusal(text) == ("function_args", "watchedBy"), text
+    # a function inside a function inside a function is no text of the language: the parser's refusal, at its name
+    with pytest.raises(taskquery.QueryError) as refused:
+        taskquery.parse("task IN watchedBy(sameAs(currentUser()))")
+    assert (refused.value.code, refused.value.position) == ("too_deep", 25)
 
 
 def test_every_function_of_a_time_has_its_own_row() -> None:

@@ -2273,6 +2273,7 @@
    "/$defs/vault_vm_release/properties/sessions/maxItems": "answer",
    "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
    "/$defs/query_call/properties/args/maxItems": "answer",
+   "/$defs/query_person_call/properties/args/maxItems": "answer",
    "/$defs/query_node/anyOf/0/properties/and/maxItems": "answer",
    "/$defs/query_node/anyOf/1/properties/or/maxItems": "answer",
    "/$defs/query_node/anyOf/4/properties/values/maxItems": "answer",

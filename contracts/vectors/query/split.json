@@ -1193,7 +1193,7 @@
       "client_order": []
     },
     {
-      "text": "title = #12 AND description ~ 2026-12-01 AND text ~ -7d AND repository = ABC-12 AND github_org = 5",
+      "text": "title = #12 AND description ~ 2026-12-01 AND text ~ 7d AND repository = ABC-12 AND github_org = 5",
       "resolved": {
         "where": {
           "and": [
@@ -1210,7 +1210,7 @@
             {
               "field": "text",
               "op": "~",
-              "value": "-7d"
+              "value": "7d"
             },
             {
               "field": "repository",
@@ -1242,7 +1242,7 @@
           {
             "field": "text",
             "op": "~",
-            "value": "-7d"
+            "value": "7d"
           },
           {
             "field": "repository",
@@ -1899,6 +1899,213 @@
         "code": "value",
         "name": "created"
       }
+    },
+    {
+      "text": "cf[Phase] = Fix AND cf[\"Phase\"] != red",
+      "error": {
+        "code": "value_unknown",
+        "name": "Phase"
+      }
+    },
+    {
+      "text": "cf[Nope] = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "Nope"
+      }
+    },
+    {
+      "text": "cf[phase] IS EMPTY ORDER BY cf[Score] DESC",
+      "resolved": {
+        "where": {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e4",
+            "type": "single"
+          },
+          "op": "empty"
+        },
+        "order": [
+          {
+            "field": {
+              "cf": "0193a000-0000-7000-8000-0000000000e1",
+              "type": "integer"
+            },
+            "dir": "desc"
+          }
+        ]
+      },
+      "hub": {},
+      "client": {
+        "field": {
+          "cf": "0193a000-0000-7000-8000-0000000000e4",
+          "type": "single"
+        },
+        "op": "empty"
+      },
+      "client_order": [
+        {
+          "field": {
+            "cf": "0193a000-0000-7000-8000-0000000000e1",
+            "type": "integer"
+          },
+          "dir": "desc"
+        }
+      ]
+    },
+    {
+      "text": "title ~ 12 AND description !~ 2026-12-01",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "title",
+              "op": "~",
+              "value": "12"
+            },
+            {
+              "field": "description",
+              "op": "!~",
+              "value": "2026-12-01"
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "and": [
+          {
+            "field": "title",
+            "op": "~",
+            "value": "12"
+          },
+          {
+            "field": "description",
+            "op": "!~",
+            "value": "2026-12-01"
+          }
+        ]
+      },
+      "client_order": []
+    },
+    {
+      "text": "task IN linkedTasks(linkedTasks(#1))",
+      "error": {
+        "code": "function_args",
+        "name": "linkedTasks"
+      }
+    },
+    {
+      "text": "assignee = currentUser(currentUser())",
+      "error": {
+        "code": "function_args",
+        "name": "currentUser"
+      }
+    },
+    {
+      "text": "created > now(now())",
+      "error": {
+        "code": "function_args",
+        "name": "now"
+      }
+    },
+    {
+      "text": "created > startOfDay(startOfDay(-1d))",
+      "error": {
+        "code": "function_args",
+        "name": "startOfDay"
+      }
+    },
+    {
+      "text": "assignee IN (currentUser(), Ada) AND task IN linkedTasks(#1, blocks)",
+      "resolved": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                {
+                  "fn": "currentUser",
+                  "args": []
+                },
+                "0193a000-0000-7000-8000-0000000000b1"
+              ]
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "linkedTasks",
+                "args": [
+                  {
+                    "number": 1
+                  },
+                  "blocks"
+                ]
+              }
+            }
+          ]
+        },
+        "order": []
+      },
+      "hub": {
+        "where": {
+          "and": [
+            {
+              "field": "assignee",
+              "op": "in",
+              "values": [
+                {
+                  "fn": "currentUser",
+                  "args": []
+                },
+                "0193a000-0000-7000-8000-0000000000b1"
+              ]
+            },
+            {
+              "field": "task",
+              "op": "in",
+              "list": {
+                "fn": "linkedTasks",
+                "args": [
+                  {
+                    "number": 1
+                  },
+                  "blocks"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "client": null,
+      "client_order": []
+    },
+    {
+      "text": "Stra\u00dfe = 1",
+      "error": {
+        "code": "field_unknown",
+        "name": "stra\u00dfe"
+      }
+    },
+    {
+      "text": "title ~ J\u00f6rg",
+      "resolved": {
+        "where": {
+          "field": "title",
+          "op": "~",
+          "value": "J\u00f6rg"
+        },
+        "order": []
+      },
+      "hub": {},
+      "client": {
+        "field": "title",
+        "op": "~",
+        "value": "J\u00f6rg"
+      },
+      "client_order": []
     }
   ]
 }
