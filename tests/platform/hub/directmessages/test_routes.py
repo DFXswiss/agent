@@ -10,6 +10,7 @@ import psycopg
 import pytest
 from psycopg import sql
 
+from agent_hub.community.limits import PostLimiter
 from agent_hub.crypto import directmessage
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.ids import uuid7
@@ -255,6 +256,37 @@ def test_an_identical_repeat_is_replayed_and_other_bytes_conflict(scene: Scene, 
     assert scene.rows("SELECT count(*) FROM hub.notification WHERE kind = 'message.direct'") == [(1,)]
 
 
+def test_the_message_object_is_checked_before_anything_is_stored_or_looked_up(scene: Scene) -> None:
+    """ADR-1050 C4 step 1 (`common.json#/$defs/direct_message`): exactly header, ct and sig; ct base64url of at least
+    the AES-GCM tag (16 bytes); sig base64url of 64 bytes - before a stored message under the ID is looked at."""
+    alice = scene.alice
+
+    def refused(message: Json) -> Any:
+        with unchecked(scene.hub):
+            response = scene.send(alice, message)
+        return response.status_code, response.json()
+
+    request_invalid = 400, "request_invalid"
+    for ct in ("", b64u_encode(bytes(15)), 5, "A" * 21 + "="):
+        message = scene.seal(alice, scene.bob)
+        status, answer = refused({**message, "ct": ct})
+        assert ((status, answer["error"]), answer["detail"]) == (request_invalid, {"pointers": ["/message/ct"]}), ct
+    for sig in (b64u_encode(bytes(63)), None):
+        status, answer = refused({**scene.seal(alice, scene.bob), "sig": sig})
+        assert ((status, answer["error"]), answer["detail"]) == (request_invalid, {"pointers": ["/message/sig"]}), sig
+    assert refused({**scene.seal(alice, scene.bob), "extra": 1})[1] == {
+        "error": "request_invalid",
+        "detail": {"pointers": ["/message"]},
+    }
+    # a stored message, sent again out of form, is refused as out of form: no replay, no id conflict
+    stored = scene.seal(alice, scene.bob, text="einmal")
+    assert scene.send(alice, stored).json()["replayed"] is False
+    assert refused({**stored, "extra": 1})[0] == 400
+    assert refused({**stored, "ct": 5})[1]["detail"] == {"pointers": ["/message/ct"]}
+    assert scene.send(alice, stored).json()["replayed"] is True
+    assert scene.rows("SELECT count(*) FROM hub.direct_message") == [(1,)]
+
+
 def test_a_repeat_after_a_change_of_the_members_is_still_replayed(scene: Scene, published: MemoryPublisher) -> None:
     message = scene.seal(scene.alice, scene.bob, text="vor dem Agenten")
     assert scene.send(scene.alice, message).json()["replayed"] is False
@@ -307,6 +339,11 @@ def test_the_rate_limit_counts_per_person(scene: Scene) -> None:
         {"error": "rate_limited"},
         "3",
     )
+    # the refused send left nothing: the token is taken after the insert, whose transaction the refusal rolls back
+    assert scene.rows("SELECT count(*) FROM hub.direct_message WHERE sender_id = %s", scene.alice.id) == [
+        (routes.BURST,)
+    ]
+    assert scene.rows("SELECT count(*) FROM hub.notification WHERE kind = 'message.direct'") == [(routes.BURST,)]
     assert scene.send(scene.carol, scene.seal(scene.carol, scene.bob)).status_code == 200
 
 
@@ -390,9 +427,18 @@ def test_a_send_that_loses_the_race_answers_the_repeat(scene: Scene, monkeypatch
         calls.append(1)
         return None  # the route's look misses the concurrent row; the insert finds it
 
+    tokens: list[str] = []
+    real_acquire = PostLimiter.acquire
+
+    def counted(self: PostLimiter, key: str) -> int | None:
+        tokens.append(key)
+        return real_acquire(self, key)
+
     monkeypatch.setattr(store, "repeat", late)
+    monkeypatch.setattr(PostLimiter, "acquire", counted)
     again = scene.send(scene.alice, message)
     assert (again.status_code, again.json()["replayed"], len(calls)) == (200, True, 1)
+    assert tokens == []  # a repeat found by the insert takes no token (ADR-1050 C4 step 11)
 
 
 def test_a_failing_frame_never_fails_the_send(scene: Scene, monkeypatch: pytest.MonkeyPatch) -> None:

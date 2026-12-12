@@ -102,12 +102,14 @@ async def post_message(
             unchanged()
             return repeat
         checked = store.check(connection, signer, body.message, root_key)
+        sent = store.store(connection, checked, now)
+        if sent.replayed:  # a concurrent identical send won the insert: a repeat, which takes no token either
+            unchanged()
+            return sent
+        # the token is taken for a new row only; a refusal rolls the whole transaction back (row, audit, notification)
         wait = limiter.acquire(str(checked.sender))  # per person: an agent shares its user's limit
         if wait is not None:
             raise HubError("rate_limited", headers={"Retry-After": str(wait)})
-        sent = store.store(connection, checked, now)
-        if sent.replayed:  # a concurrent identical send won the insert
-            unchanged()
         return sent
 
     sent = await in_transaction(context, work)

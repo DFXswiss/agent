@@ -28,7 +28,7 @@ from psycopg.types.json import Jsonb
 
 from agent_hub.audit.chain import AuditRow, append_audit
 from agent_hub.crypto import directmessage
-from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
+from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time, is_b64u
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.errors import HubError
 from agent_hub.log.state import USER, OrgState
@@ -40,6 +40,10 @@ from agent_hub.orgs.rights import org_role
 Connection = psycopg.Connection[Any]
 MAX_CT_CHARS = (directmessage.MAX_CT_BYTES * 4 + 2) // 3
 """b64u length of the largest ciphertext: a longer text is `413 size_exceeded` before it is decoded."""
+MIN_CT_BYTES = 16
+"""The smallest ciphertext: the AES-GCM tag alone (an empty body; `common.json` `ct` minLength 22)."""
+SIG_BYTES = 64
+MESSAGE_KEYS = frozenset({"header", "ct", "sig"})
 READERS_CHANGED = "readers_changed"
 SEND_ACTION = "direct_message.send"
 TARGET = "direct_message"
@@ -127,11 +131,26 @@ def _pair(connection: Connection, message: UUID) -> tuple[UUID, UUID, UUID, UUID
     return None if row is None else (row[0], row[1], row[2], row[3])
 
 
-def _form(actor: Appender, message: Mapping[str, Any]) -> dict[str, object]:
-    """Steps 1-3 of ADR-1050 C4: the size bound, the header's form and the author being the request's actor."""
-    ct_text = message.get("ct")
+def _body_form(message: Mapping[str, Any]) -> None:
+    """Step 1 of ADR-1050 C4, the form of the message object as `common.json#/$defs/direct_message` has it: exactly
+    `MESSAGE_KEYS`; `ct` base64url of `MIN_CT_BYTES` to `directmessage.MAX_CT_BYTES` bytes (longer: `413
+    size_exceeded`); `sig` base64url of 64 bytes. Anything else is `400 request_invalid` with the pointer of the
+    field, before any stored message is looked at."""
+    if set(message) != MESSAGE_KEYS:
+        raise HubError("request_invalid", detail={"pointers": ["/message"]})
+    ct_text, sig_text = message["ct"], message["sig"]
     if isinstance(ct_text, str) and len(ct_text) > MAX_CT_CHARS:
         raise HubError("size_exceeded", status=413)
+    if not (isinstance(ct_text, str) and is_b64u(ct_text) and len(b64u_decode(ct_text)) >= MIN_CT_BYTES):
+        raise HubError("request_invalid", detail={"pointers": ["/message/ct"]})
+    if not (isinstance(sig_text, str) and is_b64u(sig_text) and len(b64u_decode(sig_text)) == SIG_BYTES):
+        raise HubError("request_invalid", detail={"pointers": ["/message/sig"]})
+
+
+def _form(actor: Appender, message: Mapping[str, Any]) -> dict[str, object]:
+    """Steps 1-3 of ADR-1050 C4: the form of the message object (`_body_form`), the header's form and the author
+    being the request's actor."""
+    _body_form(message)
     try:
         header = directmessage.check_header(message.get("header"))
     except CryptoError as error:

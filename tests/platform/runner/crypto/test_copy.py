@@ -44,6 +44,7 @@ RUNNER_ONLY_TESTS = {
         "test_repos_seal.py",
         "test_runner_vectors.py",
         "test_agent_vectors.py",
+        "test_direct_message_vectors.py",
         "data/storage.json",
         "data/prnotice.json",
     )

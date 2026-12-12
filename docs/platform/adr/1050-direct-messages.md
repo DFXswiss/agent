@@ -178,7 +178,10 @@ Request: `{"message": {"header": {…}, "ct": "…", "sig": "…"}}`.
 
 Checks, in this order (the first that fails answers):
 
-1. Body out of form: `400 request_invalid`; `ct` longer than the 16 KiB bound: `413 size_exceeded`.
+1. Body out of form: `400 request_invalid` - also a message object with another key set than `header`, `ct` and
+   `sig`, a `ct` that is no base64url of at least 16 bytes (the AES-GCM tag) or a `sig` that is no base64url of 64
+   bytes (`common.json#/$defs/direct_message`), each with the pointer of the field, checked before a stored message is
+   looked at (step 4); `ct` longer than the 16 KiB bound: `413 size_exceeded`.
 2. Header (C2): `400 header_invalid`.
 3. `header.author` is not the request's actor: `403 forbidden`.
 4. Idempotency by `header.id`: a message stored under that ID with the same bytes (header, `ct`, `sig`) answers `200`
@@ -194,8 +197,10 @@ Checks, in this order (the first that fails answers):
    `detail: {"reason": "readers_changed", "readers": [<principal>, …]}` (sorted).
 10. Signature under the author's key from the verified log: `401 signature_invalid`.
 11. Rate limit of the sender person (burst 20, one more every 3 s; the community's `PostLimiter`): `429 rate_limited`
-    with `Retry-After`. An identical repeat takes no token. A concurrent send of the same ID that commits first makes
-    this one a repeat or an `id_conflict` as in step 4.
+    with `Retry-After`. A concurrent send of the same ID that commits first makes this one a repeat or an
+    `id_conflict` as in step 4. The token is taken once the row is inserted, in the same transaction, so a repeat -
+    found in step 4 or by the insert - takes none, and a refusal for the rate rolls the inserted row, its audit row and
+    its notification row back.
 
 Effects (one transaction): the row (C3); the audit row `direct_message.send` (actor the sender person, `org_id`,
 target `direct_message` = the ID, detail `{ct_bytes, reply}`); the notification row `message.direct` to the recipient
