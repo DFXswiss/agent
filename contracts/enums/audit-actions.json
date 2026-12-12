@@ -1420,6 +1420,22 @@
     {
       "action": "read.vault.item",
       "group": "read"
+    },
+    {
+      "action": "host.use",
+      "group": "operation"
+    },
+    {
+      "action": "host.switch",
+      "group": "settings"
+    },
+    {
+      "action": "host.release",
+      "group": "settings"
+    },
+    {
+      "action": "read.me.host",
+      "group": "read"
     }
   ]
 }

@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/me-host-answer.request.json",
+  "title": "POST /v1/me/host/answer request",
+  "description": "Body of POST /v1/me/host/answer (03-api.md section 4.1, ADR-904 section 4): the bridge's answer to a request it took: exactly one of the sealed answer and a reason of the closed list (no text of the laptop passes the hub).",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "attempt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 4
+    },
+    "answer": {
+      "type": "object",
+      "description": "the bridge's sealed answer: an envelope in the event format of 04-crypto.md section 4.3 (kind host.answer, workgroup scope, the request's task, session and operation as ref) under the workgroup key, signed by the owner's agent; never stored as an event, opened only by the session's device",
+      "properties": {
+        "header": {
+          "type": "object"
+        },
+        "ct": {
+          "type": "string",
+          "pattern": "^[A-Za-z0-9_-]{1,360000}$"
+        },
+        "sig": {
+          "$ref": "../common.json#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "denied",
+        "refused_tool",
+        "unverified",
+        "invalid",
+        "not_found",
+        "no_permission",
+        "too_large",
+        "failed"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "attempt"
+  ],
+  "oneOf": [
+    {
+      "required": [
+        "answer"
+      ]
+    },
+    {
+      "required": [
+        "reason"
+      ]
+    }
+  ],
+  "additionalProperties": false
+}

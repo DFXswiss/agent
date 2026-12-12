@@ -1,0 +1,196 @@
+"""Routes of the laptop bridge (ADR-904 section 4, stage S4a; 03-api.md sections 4.1, 4.5 and 6.1; `service`).
+
+- `POST /v1/device/host/request` (`device:session`): the runner asks the hub to carry out one attempt of a `host.exec`
+  or `host.file` of a session on the device. The hub admits it (`service.admit`) and then holds the request up to
+  `HOLD` seconds for the bridge's answer: `{outcome: "ok", answer}` (the bridge's sealed envelope, which the device
+  verifies and opens), `{outcome: "failed", code, message}`, or `{outcome: "pending"}` - the device asks again with the
+  same body (the hub, not the device, decides how long the request lives: `service.TAKE`, `service.ANSWER` and the
+  session's `wait_seconds`).
+- `GET /v1/me/host` (`user`): the caller's bridge (switch, last poll, connected, releases).
+- `PUT /v1/me/host` (`user`, an agent of the user): `agent-platform host on|off`.
+- `POST /v1/me/host/poll` (`user`, an agent of the user): the bridge's long poll; it holds up to `HOLD` seconds until a
+  request of the user waits and hands it over (`service.poll`).
+- `POST /v1/me/host/answer` (`user`, an agent of the user): the bridge's answer to a request it took.
+- `PUT /v1/workgroups/{wg}/host` (`wg:write`): the owner releases the bridge to a workgroup or takes it back.
+
+The waits run on the event loop with short transactions in worker threads; no transaction is held while waiting.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from typing import Any, Literal, cast
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from agent_hub.auth.fields import Uuid7
+from agent_hub.device.keys import ActiveDevice, device_id
+from agent_hub.errors import HubError
+from agent_hub.hostbridge import service
+from agent_hub.http.context import Context, CurrentPrincipal, HubContext
+from agent_hub.http.routing import HubRouter
+from agent_hub.orgs import rights
+from agent_hub.workgroups.routes import path_id
+
+router = HubRouter()
+HOLD = 20.0
+"""Seconds one request of the device or of the bridge is held at most (below the device's request timeout of 30 s)."""
+STEP = 0.5
+"""Seconds between two looks at the stored state while a request is held."""
+MAX_ANSWER_BODY = 1024 * 1024
+"""Bytes of the bridge's answer: one sealed envelope of at most 256 KiB of ciphertext (04-crypto.md section 4.3)."""
+
+
+class DeviceRequest(BaseModel):
+    """Body of `POST /v1/device/host/request`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: Uuid7
+    session_id: Uuid7
+    attempt: int = Field(ge=1, le=4)
+    wait_seconds: int = Field(ge=0, le=service.MAX_WAIT_SECONDS)
+
+
+class SwitchRequest(BaseModel):
+    """Body of `PUT /v1/me/host`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+
+
+class PollRequest(BaseModel):
+    """Body of `POST /v1/me/host/poll`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+
+class AnswerRequest(BaseModel):
+    """Body of `POST /v1/me/host/answer`: exactly one of `answer` (the sealed envelope) and `reason`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    operation_id: Uuid7
+    attempt: int = Field(ge=1, le=4)
+    answer: dict[str, Any] | None = None
+    reason: (
+        Literal["denied", "refused_tool", "unverified", "invalid", "not_found", "no_permission", "too_large", "failed"]
+        | None
+    ) = None
+
+
+class ReleaseRequest(BaseModel):
+    """Body of `PUT /v1/workgroups/{wg}/host`."""
+
+    model_config = ConfigDict(extra="forbid", strict=True)
+    enabled: bool
+
+
+def _agent(principal: CurrentPrincipal) -> tuple[UUID, UUID]:
+    """The user and agent of a request of the user's agent tool; `403 forbidden` for a browser session (the bridge is
+    a part of the agent tool, ADR-904 section 4)."""
+    agent = principal.attributes.get("agent_id") if principal.kind == "agent" else None
+    if not isinstance(agent, UUID):
+        raise HubError("forbidden", detail={"reason": "agent_only"})
+    return cast(UUID, principal.principal_id), agent
+
+
+def _admit(context: HubContext, device: UUID, request: service.Request) -> dict[str, Any] | None:
+    with context.pool.connection() as connection, connection.transaction():
+        try:
+            service.admit(connection, device, request, context.clock())
+        except service.Refused as refused:
+            return service.failed(refused.code, refused.message)
+    return None
+
+
+def _settle(context: HubContext, request: service.Request) -> dict[str, Any] | None:
+    with context.pool.connection() as connection, connection.transaction():
+        return service.settle(connection, request, context.clock())
+
+
+@router.post("/v1/device/host/request", auth="device", right="device:session")
+async def post_request(context: Context, principal: ActiveDevice, body: DeviceRequest) -> dict[str, Any]:
+    request = service.Request(UUID(body.operation_id), UUID(body.session_id), body.attempt, body.wait_seconds)
+    refused = await asyncio.to_thread(_admit, context, device_id(principal), request)
+    if refused is not None:
+        return refused
+    until = time.monotonic() + HOLD
+    while True:
+        found = await asyncio.to_thread(_settle, context, request)
+        if found is not None:
+            return found
+        if time.monotonic() >= until:
+            return {"outcome": "pending"}
+        await asyncio.sleep(STEP)
+
+
+def _view(context: HubContext, user: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection:
+        return service.view(connection, user, context.clock())
+
+
+@router.get("/v1/me/host", auth="browser", right="user", read_resource="me.host")
+async def get_host(context: Context, principal: CurrentPrincipal) -> dict[str, Any]:
+    return await asyncio.to_thread(_view, context, cast(UUID, principal.principal_id))
+
+
+def _switch(context: HubContext, user: UUID, agent: UUID, enabled: bool) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return service.switch(connection, user, agent, enabled, context.clock())
+
+
+@router.put("/v1/me/host", auth="browser", right="user")
+async def put_host(context: Context, principal: CurrentPrincipal, body: SwitchRequest) -> dict[str, Any]:
+    user, agent = _agent(principal)
+    return await asyncio.to_thread(_switch, context, user, agent, body.enabled)
+
+
+def _poll(context: HubContext, user: UUID, agent: UUID) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return service.poll(connection, user, agent, context.clock())
+
+
+@router.post("/v1/me/host/poll", auth="browser", right="user")
+async def post_poll(context: Context, principal: CurrentPrincipal, body: PollRequest) -> dict[str, Any]:
+    user, agent = _agent(principal)
+    until = time.monotonic() + HOLD
+    while True:
+        found = await asyncio.to_thread(_poll, context, user, agent)
+        if found["request"] is not None or not found["enabled"] or time.monotonic() >= until:
+            return found
+        await asyncio.sleep(STEP)
+
+
+def _answer(context: HubContext, user: UUID, agent: UUID, body: AnswerRequest) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        return service.answer(
+            connection,
+            user,
+            agent,
+            UUID(body.operation_id),
+            body.attempt,
+            sealed=body.answer,
+            reason=body.reason,
+            now=context.clock(),
+        )
+
+
+@router.post("/v1/me/host/answer", auth="browser", right="user", max_body=MAX_ANSWER_BODY)
+async def post_answer(context: Context, principal: CurrentPrincipal, body: AnswerRequest) -> dict[str, Any]:
+    user, agent = _agent(principal)
+    if (body.answer is None) == (body.reason is None):
+        raise HubError("request_invalid", detail={"pointers": ["/answer", "/reason"]})
+    return await asyncio.to_thread(_answer, context, user, agent, body)
+
+
+def _release(context: HubContext, user: UUID, wg: UUID, enabled: bool) -> dict[str, Any]:
+    with context.pool.connection() as connection, connection.transaction():
+        rights.require(connection, user, rights.WG_WRITE, wg_id=wg)
+        return service.set_release(connection, user, wg, enabled, context.clock())
+
+
+@router.put("/v1/workgroups/{wg}/host", auth="browser", right="wg:write")
+async def put_release(context: Context, principal: CurrentPrincipal, wg: str, body: ReleaseRequest) -> dict[str, Any]:
+    user = cast(UUID, principal.principal_id)
+    return await asyncio.to_thread(_release, context, user, path_id(wg), body.enabled)

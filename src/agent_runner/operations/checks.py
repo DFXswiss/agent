@@ -213,6 +213,9 @@ _MAILBOX_RE = re.compile(r"[A-Za-z0-9._-]{1,64}")
 _MAIL_TEXT_RE = re.compile(r"[ !#-\[\]-~]{1,200}")
 _MAIL_ID_RE = re.compile(r"(inbox|spam):[1-9][0-9]{0,9}")
 _LOGQL_RE = re.compile(r"[ -~]{1,2048}")
+_HOST_PATH_RE = re.compile(r"(/|~/)[^\x00-\x1f]{0,1022}")
+"""`contracts/ops/objects.json#/$defs/params_host_exec/properties/cwd` (and the `path` of `host.file`)."""
+_HOST_COMMAND_RE = re.compile(r"[^\x00]{1,8192}")
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
@@ -612,6 +615,27 @@ TYPES: Mapping[str, TypeRules] = {
         },
         ("item", "url"),
     ),
+    # ADR-904 stage S4a (the laptop bridge checks the paths again on the laptop; the hub decides the use)
+    "host.exec": TypeRules(
+        {
+            "command": _matches(_HOST_COMMAND_RE),
+            "cwd": _matches(_HOST_PATH_RE),
+            "timeout_seconds": _range(1, 600),
+            "stdin": _text(0, 65536),
+            "wait_seconds": _range(0, 300),
+        },
+        ("command",),
+    ),
+    "host.file": TypeRules(
+        {
+            "action": _one_of("read", "write"),
+            "path": _matches(_HOST_PATH_RE),
+            "content": _text(0, 174764),
+            "encoding": _one_of("utf8", "base64"),
+            "wait_seconds": _range(0, 300),
+        },
+        ("action", "path"),
+    ),
 }
 """Parameter rules per type (`contracts/ops/<type>.params.json`; a test compares the key sets with the contracts)."""
 
@@ -743,11 +767,22 @@ def _job_logs_check(params: Mapping[str, Any]) -> None:
         )
 
 
+def _host_file_check(params: Mapping[str, Any]) -> None:
+    """`host.file` writes with `content` and reads without it (ADR-904 stage S4a)."""
+    if ("content" in params) != (params["action"] == "write"):
+        raise CheckFailed(
+            "params_invalid",
+            pointers=[_pointer("content")],
+            message="A write names the content; a read names none.",
+        )
+
+
 BETWEEN: Mapping[str, Callable[[Mapping[str, Any]], None]] = {
     "github.update_issue": _update_check,
     "github.update_pull_request": _pull_update_check,
     "github.get_job_logs": _job_logs_check,
     "web.request": web.check,
+    "host.file": _host_file_check,
 }
 """The rules between the fields of a type that its schema cannot express (step 1)."""
 

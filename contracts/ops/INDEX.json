@@ -295,6 +295,18 @@
       "params": "ops/web.request.params.json",
       "result": "ops/web.request.result.json",
       "dedupe": false
+    },
+    {
+      "type": "host.exec",
+      "params": "ops/host.exec.params.json",
+      "result": "ops/host.exec.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.file",
+      "params": "ops/host.file.params.json",
+      "result": "ops/host.file.result.json",
+      "dedupe": false
     }
   ]
 }

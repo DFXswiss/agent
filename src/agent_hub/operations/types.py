@@ -64,6 +64,8 @@ OPERATION_TYPES = frozenset(
         "cloudflare.pages_rollback",
         "loki.query",
         "web.request",
+        "host.exec",
+        "host.file",
     }
 )
 SUBAGENT_REQUEST = "subagent.request"

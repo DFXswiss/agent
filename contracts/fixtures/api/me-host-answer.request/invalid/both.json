@@ -1,0 +1,13 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "attempt": 1,
+  "reason": "denied",
+  "answer": {
+    "header": {
+      "kind": "host.answer",
+      "ref": "0193002d-0000-7000-8000-0000000000d1"
+    },
+    "ct": "c2VhbGVk",
+    "sig": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+  }
+}
