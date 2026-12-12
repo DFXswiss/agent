@@ -172,8 +172,9 @@ def features(context: Any) -> tuple[str, ...]:
     App or the GitHub App) has its client ID; `github.oauth_app` - the OAuth App's (its token reaches every
     repository of the account; the web sends the step "connect" of a held operation only to such a device);
     `github.operator` - the operator's GitHub account is configured (users approved for it connect without a device
-    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (ADR-631 section 8: the hub hands CI checks
-    of a device short of room only to such a device, `agent_hub.handover.target`). While the login program is missing
+    flow, ADR-053); `ci.checks` - the device has a CI area that runs checks (a fact of the device; since the ADR-631
+    addendum of 2026-12-12 no check is handed to another device, so no choice of the hub reads it). While the login
+    program is missing
     (`login_ready`) `LOGIN_FEATURES` give way to `LOGIN_CLI_MISSING`; the check runs at every connection and after
     every heartbeat (`WsClient._heartbeats`), so a device announces the logins again within one heartbeat after the
     program was installed."""

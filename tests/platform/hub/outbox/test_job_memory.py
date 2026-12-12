@@ -89,10 +89,10 @@ def test_job_memory_rights(outbox: Outbox) -> None:
     ]
 
 
-def test_job_memory_of_a_handed_run_or_check(outbox: Outbox) -> None:
-    """A `test.run` or CI check the hub handed to the pushing device runs there under the source session's ID; its
-    timeline is read after the run ended and is stored from that device (`handover.runs.handled_for`). A run handed to
-    another device gives this one no right."""
+def test_a_run_or_check_handed_over_before_gives_no_right_to_a_timeline(outbox: Outbox) -> None:
+    """Since the ADR-631 addendum of 2026-12-12 no `test.run` or CI check is handed to another device: a run or check
+    the hub booked on the pushing device before (the rows stay, E-66) gives it no right to a session of another device -
+    its timeline is refused like any other device's."""
     scene = outbox.scene
     _task, run_session = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
     _task, check_session = scene.start_session(scene.other_device, wg=scene.draft.default_wg)
@@ -123,10 +123,8 @@ def test_job_memory_of_a_handed_run_or_check(outbox: Outbox) -> None:
         check_session,
     )
     statuses = outbox.statuses(*[item(seq, "job_memory", body) for seq, body in enumerate(bodies, 4)])
-    assert statuses == [(4, "ok", None), (5, "ok", None), (6, "rejected", "forbidden")]
-    assert sorted(outbox.desk.rows("SELECT session_id::text FROM hub.job_memory")) == sorted(
-        [(run_session,), (check_session,)]
-    )
+    assert statuses == [(4, "rejected", "forbidden"), (5, "rejected", "forbidden"), (6, "rejected", "forbidden")]
+    assert outbox.desk.rows("SELECT session_id::text FROM hub.job_memory") == []
 
 
 def test_job_memory_shape(outbox: Outbox) -> None:

@@ -363,8 +363,10 @@ account owns.
 Every check of a head the controller accepts is reported on agent.dfx.swiss: the task's tab **CI** lists the heads
 (runs) of its pull requests, and `<task_url>?tab=ci&run=<run>` shows one head alone - per check of `.agent/ci.json`
 its name, state ("Waiting for Review 1", queued, running, passed, failed, timed out, cancelled, error, superseded),
-start, duration, exit code and test counts, and "Open log" once it ended. The log comes only after the end; there is
-no live log. Who may read the task reads the page; nobody else.
+start, duration, exit code, test counts and the size of the output once it ended. The hub stores no full log (ADR-080,
+addendum of 2026-12-12): the page says "Full log not kept by the hub" for a check since then; the complete output goes
+with the check's VM. A log stored before still opens with "Open log"; there is no live log. Who may read the task
+reads the page; nobody else.
 
 - **Deploy order: the hub before the runners**, as for every contract change. A runner of this version against an older
   hub has each report refused (`runner.sync item_rejected ... item_kind=event error=kind_not_allowed` and the alert
@@ -373,9 +375,10 @@ no live log. Who may read the task reads the page; nobody else.
   until it restarts, everything else goes on.
 - **Verify:** for an accepted head the runner's log shows `runner.ci reported run=<run> state=held` (or `queued`), then
   `state=running` and the final state per check, each followed by an outbox push; the task's tab **CI** shows the head
-  within a few seconds. An ended check with output shows "Open log".
-- **No log on the page:** the runner's log shows `runner.ci capture_failed check_id=<id>` (the log could not be
-  stored) or the hub refused the upload; the state, duration and exit code are still shown.
+  within a few seconds. An ended check with output shows the size of its output and "Full log not kept by the hub".
+- **No full log on the page:** expected since the ADR-080 addendum of 2026-12-12 - no output of a check is kept. To see
+  a failure in full, run the command of the check again in a work VM of the task (`workvm_exec`) or as a `test.run`,
+  whose tail the result keeps.
 - **Refused by the hub** (`author_not_writer` for `item_kind=event`): the device writes checks only for a session
   that runs on it or that registered its pull request's link at the hub (the same binding as the check's log, CI-02),
   and only into a run it wrote first. A pull request of a release rule is attributed to the repository's fixed task:
@@ -514,8 +517,8 @@ Preconditions before any repository is switched to `aggregate`:
   repository (a runner must answer `report`; an older one answers `unknown_op`, and the statuses then link to the
   task, not to the page; this is the order of that release - the release of the opaque audit target updates the
   controller before the hub, "Update to the next release" above). Verify on one head: the link of `agent/ci` opens `?tab=ci&run=<run>` and the page shows its
-  checks and, after the end, "Open log". Until then a failed check shows only its name in the description of
-  `agent/ci`, with no log behind it.
+  checks and, after the end, their counts and the size of their output (no full log, ADR-080 addendum of
+  2026-12-12). Until then a failed check shows only its name in the description of `agent/ci`.
 - The merge gate accepts `agent/ci`: for every light check of `.agent/ci.json` on the base branch and every heavy one
   that ran for the head (ADR-889) it needs the app's newest `agent/<name>` `success` under the digest of that file, or
   the app's `agent/ci` `success` under that digest, which stands for every required check (spec 16 §18.1 step 7). A

@@ -16,10 +16,9 @@ hub process judges alike.
   within `FRESH_SAMPLE`, plus the task's starts waiting in a fresh VM start queue - or, while a move books it, at
   least the need stored at the release request, `release_need_mib`) plus everything already **booked** on it
   (`booked_mib`): the task of every open release mark whose target it is and of every main session a move created
-  there that has no VM yet (`agent_hub.capacity.marks`), and every start handed to it that is in no capacity sample of
-  it yet - a child placed there, a handed test run or CI check (`unstarted_mib`). The child placement
-  (`agent_hub.operations.placement.room`) and the handover (`agent_hub.handover.target.pick`) read the same
-  `booked_mib`, so a move, a child and a handed run never count the same room twice.
+  there that has no VM yet (`agent_hub.capacity.marks`), and every child placed there that is in no capacity sample of
+  it yet (`unstarted_mib`). The child placement (`agent_hub.operations.placement.room`) reads the same `booked_mib`, so
+  a move and a child never count the same room twice.
 
 "Free RAM" is `Capacity.host_free_mib` (`memory_free_mib` less the work VMs waiting in the device's queue). A device
 without a fresh load score is not eligible and so never has room, whatever its RAM (ADR-819 section 6); the terms of
@@ -55,8 +54,7 @@ SLOW_QUEUE_SECONDS = 60
 WORK = "work"
 """The VM-QUEUE kind of a work VM start."""
 WORK_KINDS = frozenset({WORK})
-"""The starts that make a device short for a task or a test run: work starts only (a CI check also waits behind CI
-starts, `agent_hub.handover.target.CI_KINDS`)."""
+"""The starts that make a device short for a task: work starts only."""
 Queue = tuple[datetime, object]
 """The sample time and the entries of a device's fresh VM start queue, as stored (`fresh_queues`)."""
 
@@ -259,15 +257,13 @@ def booked_mib(connection: Connection, device_id: str, now: datetime, *, without
 
 def unstarted_mib(connection: Connection, device_id: str, now: datetime) -> int:
     """The starts the hub hands to a device that are in no capacity sample of it yet (ADR-631 section 1): every child
-    placed there (section 7, `agent_hub.operations.placement.booked_mib`) and every test run and CI check handed to it
-    (section 8, `agent_hub.handover.target.booked_mib`); `booked_mib` adds them under the audit lock like every
-    booking."""
-    # both modules ask `booked_mib` for the whole booking of a device (`placement.room`, `target.pick`): imported here
-    from agent_hub.handover import target  # noqa: PLC0415
+    placed there (section 7, `agent_hub.operations.placement.booked_mib`); `booked_mib` adds them under the audit lock
+    like every booking. No test run or CI check is handed to a device any more (ADR-631, addendum of 2026-12-12)."""
+    # the placement asks `booked_mib` for the whole booking of a device (`placement.room`): imported here
     from agent_hub.operations import placement  # noqa: PLC0415
 
     del now
-    return placement.booked_mib(connection, device_id) + target.booked_mib(connection, device_id)
+    return placement.booked_mib(connection, device_id)
 
 
 @dataclass(frozen=True)

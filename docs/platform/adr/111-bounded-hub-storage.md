@@ -462,5 +462,16 @@ confirmed. The count of the `uploading` objects per creation hour would settle i
 counters is not known, so the share of each source in them is an estimate. (4) What a closed task keeps (30 days,
 section 1) stays the owner's decision under rule E-66.
 
+## Addendum (2026-12-12): no logs and no workspace copies at the hub
+
+Owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". From then on
+`hub.context_object` and `hub.context_chunk` grow by checkpoints only: the hub takes no object of kind `log` (the full
+output of a test run, a work VM job, a job on a Mac or a CI check; ADR-080, addendum) and none of kind `workspace` (the
+copy of a workspace or head archive a handed test run or CI check carried; ADR-631, addendum). A `workvm.run` event
+keeps the head and tail of its output as before (section on events above); a longer output is no longer captured, its
+event names only the size and that the output stays on the job's machine. The logs and workspace copies stored before
+stay (E-66) and are counted in the figures above; the log quota and the log limit of section B (`AGENT_HUB_LOG_*`)
+bound nothing any more.
+
 ## Deviation from DESIGN.md
 None beyond ADR-001.

@@ -4,8 +4,8 @@
 a device without boxes simply answers `workvm_unavailable`. The runner's SSH key and the pinned host keys are in
 `<home>/mac/`; the erasers are the MDM erase over the operator's MDM connector (`MAC_MDM_COMMAND`) and the DFU
 restore from this controller (`build_erasers`). Events are written like
-the work VM's (`session_event` of the session that the Mac belongs to); long outputs are kept as encrypted logs
-(`agent_runner.contexts.logs`), like a work VM job's.
+the work VM's (`session_event` of the session that the Mac belongs to); a long output stays on the Mac, like a work VM
+job's (the hub stores no full log, ADR-080 addendum of 2026-12-12).
 """
 
 from __future__ import annotations
@@ -20,17 +20,14 @@ from agent_runner.mac.box import BoxShell, SshControl, run_command, spawn_proces
 from agent_runner.mac.erase import Eraser
 from agent_runner.mac.manager import Deps, Macs, Settings
 from agent_runner.mac.mdm import CommandMdm, MdmEraser, StoreState
-from agent_runner.mac.records import Box, Mac
+from agent_runner.mac.records import Box
 from agent_runner.mac.restore import DfuRestore, spawn_quiet
 from agent_runner.mac.screen import MacScreen
 from agent_runner.sessions.events import session_event
 from agent_runner.sessions.records import LocalSession
-from agent_runner.workvm.jobs import Shell
 from agent_runner.workvm.manager import Identity
-from agent_runner.workvm.testrun import read_output
 
 ATTRIBUTE = "_macs"
-MIB = 1024 * 1024
 
 
 def existing(context: Any) -> Macs | None:
@@ -62,26 +59,6 @@ def _logger(context: Any) -> Any:
         context.log.flush()
 
     return line
-
-
-class Capturer:
-    """Stores the output of a job on a Mac as an encrypted log (`agent_runner.contexts.logs.store_log`)."""
-
-    def __init__(self, context: Any) -> None:
-        self.context = context
-
-    async def __call__(
-        self, _mac: Mac, shell: Shell, identity: Identity, job_id: str, output_bytes: int
-    ) -> dict[str, Any] | None:
-        from agent_runner.contexts.env import contexts_for  # noqa: PLC0415 - the context area imports the sessions
-        from agent_runner.contexts.logs import Owner, store_log  # noqa: PLC0415
-
-        env = contexts_for(self.context)
-        if env is None:
-            return None
-        owner = Owner(identity.org_id, identity.wg_id, identity.task_id, identity.session_id)
-        pieces = read_output(shell, job_id, total=output_bytes, keep=int(self.context.config.log_max_mib) * MIB)
-        return await store_log(env, owner, ref=job_id, total=output_bytes, pieces=pieces)
 
 
 def macs_for(context: Any) -> Macs | None:
@@ -147,7 +124,6 @@ def macs_for(context: Any) -> Macs | None:
         exhausted=lambda org_id: (
             service.env.device_kind == "platform" and billing_state.exhausted(service.env.desired, org_id)
         ),
-        capture=Capturer(context),
         screen_for=screen_for,
     )
     return install(context, Macs(deps))

@@ -5,20 +5,15 @@
   author device assigned to the workgroup at `lh`) to this store. The header's `ref` must name the operation of the
   body and the body must be a final result (`succeeded` with `result`, or `failed`/`rejected`/`denied`/`expired` with
   an `error`, optionally `dedupe_tag`), else it is refused (`result_invalid`). Every such event is kept, keyed by its
-  event ID (migration `0080_operation_result_per_event`): a result another device of the workgroup forged first for an
-  operation never withholds the one its author or the hub attests (`attested_outcome`, `authored_outcome`). Where no
-  author or event is named, the first one received counts. Per operation only the first event of each author is kept
-  (a device writes one final result per operation), so the rows of an operation stay bounded by the devices of its
-  workgroup.
+  event ID (migration `0080_operation_result_per_event`); the first one received counts. Per operation only the first
+  event of each author is kept (a device writes one final result per operation), so the rows of an operation stay
+  bounded by the devices of its workgroup.
 - `original_outcome(conn, storage_key, operation_id, wg_id=..., tag=...)`: the final outcome of an operation of the
   same workgroup with the requesting operation's dedupe tag (`tag`), from the local row when it ran on this device
   (`succeeded`/`failed`), else from its first stored `operation.result` event of that workgroup, when its `dedupe_tag`
   is `tag` (opened into memory); None while neither is final or known, and for a request without a tag. The tag is
   keyed with the workgroup key and covers the type and the type's dedupe fields (04-crypto.md section 4.10), so the
   original is the request the hub matched, never another one it names.
-- `authored_outcome(conn, storage_key, operation_id, wg_id=..., author=...)`: the outcome of the first stored
-  `operation.result` event of the operation that the device `author` signed (a `test.run` handed to it, ADR-631
-  section 8); None while none has arrived.
 - `task_commits(...)` / `own_commits(...)`: the commits a task created on any device of its workgroup - this device's
   rows, and the results of the operations the hub registered for the task on another device (a session that moved
   devices), opened from the same stored events (`github.push`, `github.rebase`).
@@ -134,62 +129,25 @@ async def original_outcome(
         found = _local(row)
         if found is not None:
             return found
-    body = await _first_stored(conn, storage_key, operation_id, wg_id=wg_id, author=None)
+    body = await _first_stored(conn, storage_key, operation_id, wg_id=wg_id)
     if body is None or body.get("dedupe_tag") != tag:
         return None
     return outcome_of(body)
 
 
-async def authored_outcome(
-    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, author: str
-) -> Outcome | None:
-    """The result of a `test.run` handed to the device `author` (ADR-631 section 8): only an event that device signed
-    counts, since no other device of the workgroup can answer for it. The target's result carries no dedupe tag (the
-    run it took has none), so it is bound by its author, not by a tag (`original_outcome`)."""
-    body = await _first_stored(conn, storage_key, operation_id, wg_id=wg_id, author=author)
-    return None if body is None else outcome_of(body)
-
-
 async def _first_stored(
-    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str, author: str | None
+    conn: AsyncConnection[Any], storage_key: bytes, operation_id: str, *, wg_id: str
 ) -> dict[str, Any] | None:
     """The body of the first stored `operation.result` event of the operation in the workgroup, opened into memory."""
-    # the first event received for the operation, or with `author` the first one that device signed: a result of
-    # another device kept before it does not hide it
     cur = await conn.execute(
         "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE operation_id = %s AND wg_id = %s"
-        " AND (%s::text IS NULL OR sealed->'header'->>'author' = %s) ORDER BY received_at, event_id LIMIT 1",
-        (operation_id, wg_id, author, author),
+        " ORDER BY received_at, event_id LIMIT 1",
+        (operation_id, wg_id),
     )
     stored = await cur.fetchone()
     if stored is None:
         return None
     return await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
-
-
-async def attested_outcome(
-    conn: AsyncConnection[Any],
-    storage_key: bytes,
-    event_id: str,
-    *,
-    operation_id: str,
-    wg_id: str,
-    author: str | None,
-) -> Outcome | None:
-    """The outcome of exactly the `operation.result` event the hub attested for an operation (`result_event_id`), when
-    this device keeps it: of the workgroup, signed by `author` (the device a run was handed to, ADR-631 section 8),
-    for that operation. None while it has not arrived."""
-    cur = await conn.execute(
-        "SELECT wg_id::text, author_sig, sealed FROM runner.operation_result WHERE event_id = %s AND wg_id = %s"
-        " AND operation_id = %s",
-        (event_id, wg_id, operation_id),
-    )
-    stored = await cur.fetchone()
-    header = None if stored is None or not isinstance(stored[2], dict) else stored[2].get("header")
-    if stored is None or not isinstance(header, dict) or header.get("author") != author:
-        return None
-    body = await open_stored(conn, storage_key, str(stored[0]), stored[2], str(stored[1]))
-    return None if body is None else outcome_of(body)
 
 
 async def task_commits(

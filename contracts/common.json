@@ -403,46 +403,6 @@
         }
       ]
     },
-    "handed_run": {
-      "type": "object",
-      "description": "a test.run the hub handed from the session's device to another device with room (ADR-631 section 8): the operation, its session, task and workgroup, the object that holds the encrypted copy of the workspace the run uses, decided_at - the hub time of the operation's acceptance (the hub expires it 30 minutes later while it has not started; absent from a hub before this field), and cancel - this operation's run must end (another run of the same session goes on): task_closed (its task closed), session_ended (the session it runs for ended) or operation_ended (the hub or the session's device ended the operation while its session and task live on); absent: it may run",
-      "properties": {
-        "operation_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "session_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "task_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "wg_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "object_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "decided_at": {
-          "$ref": "#/$defs/time"
-        },
-        "cancel": {
-          "type": "string",
-          "enum": [
-            "task_closed",
-            "session_ended",
-            "operation_ended"
-          ]
-        }
-      },
-      "required": [
-        "operation_id",
-        "session_id",
-        "task_id",
-        "wg_id",
-        "object_id"
-      ],
-      "additionalProperties": false
-    },
     "prf_input": {
       "type": "string",
       "description": "prf.eval.first = SHA-256('agent.dfx.swiss/prf/v1') (04-crypto.md section 3)",
@@ -502,7 +462,7 @@
     "placement_pause_reason": {
       "type": "string",
       "description": "why a platform operator closed a device for new sessions (PUT /v1/platform/devices/{device}/pause): one line of 1-200 code points with at least one character that is not a space; stored on the device row, never in an audit detail",
-      "pattern": "^[^\u0000-\u001f\u007f]*[^\u0000- \u007f][^\u0000-\u001f\u007f]*$",
+      "pattern": "^[^\u0000-\u001f]*[^\u0000- ][^\u0000-\u001f]*$",
       "minLength": 1,
       "maxLength": 200
     },
@@ -4863,50 +4823,6 @@
       ],
       "description": "why the CI controller cancels a check (spec 16 section 18.1): superseded by a newer head, the pull request closed, the controller stopped"
     },
-    "ci_handover": {
-      "type": "object",
-      "description": "a CI check another device handed to this device (ci.handover, ADR-631 section 8): the owner's session, task, workgroup and organization, the workspace object with the controller's head archive and the check, the state (booked: not started, running) and the controller's cancel once the source asked for it",
-      "properties": {
-        "handover_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "session_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "task_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "wg_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "org_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "object_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "booked",
-            "running"
-          ]
-        },
-        "cancel": {
-          "$ref": "#/$defs/ci_cancel_reason"
-        }
-      },
-      "required": [
-        "handover_id",
-        "session_id",
-        "task_id",
-        "wg_id",
-        "org_id",
-        "object_id",
-        "state"
-      ],
-      "additionalProperties": false
-    },
     "ci_check_result": {
       "type": "object",
       "description": "the final answer of a handed CI check, as the controller's result of a local check (agent_runner.ci.area): state, exit code, times, the test counts, the log of the owner's task, the reason and the work VM",
@@ -5010,37 +4926,7 @@
           ]
         },
         "log": {
-          "anyOf": [
-            {
-              "type": "object",
-              "properties": {
-                "object_id": {
-                  "$ref": "#/$defs/uuid"
-                },
-                "bytes": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "stored_bytes": {
-                  "type": "integer",
-                  "minimum": 0
-                },
-                "truncated": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "object_id",
-                "bytes",
-                "stored_bytes",
-                "truncated"
-              ],
-              "additionalProperties": false
-            },
-            {
-              "type": "null"
-            }
-          ]
+          "$ref": "ops/objects.json#/$defs/log_ref"
         },
         "reason": {
           "anyOf": [
@@ -5074,47 +4960,6 @@
         "log",
         "reason",
         "workvm_id"
-      ],
-      "additionalProperties": false
-    },
-    "ci_handover_out": {
-      "type": "object",
-      "description": "a CI check this device handed to another device (ci.handover, ADR-631 section 8), for the controller's result: the target, the state (booked, running, ended with the result, gone - the target lost it in a restart, or before a start cannot read its copy now (restore_failed, context_unavailable), so the source answers the controller not_found) and the result once ended; started_at: the hub time the target reported running (absent: it never started there, so the source may run a check that is gone itself)",
-      "properties": {
-        "handover_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "target_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "booked",
-            "running",
-            "ended",
-            "gone"
-          ]
-        },
-        "result": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/ci_check_result"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "started_at": {
-          "$ref": "#/$defs/time"
-        }
-      },
-      "required": [
-        "handover_id",
-        "target_id",
-        "state",
-        "result"
       ],
       "additionalProperties": false
     },
@@ -5154,50 +4999,6 @@
         "refused"
       ],
       "description": "the step of the outbox item child_prompt (ADR-631 section 7): routed - the parent's device asks the hub to route its subagent.instruct or subagent.stop to the child on another device; accepted - the child's device handed the instruction over (or started the child with its subagent.request); refused - the child's device cannot hand the instruction over for good (code: why); the parent's device fails the operation with that code"
-    },
-    "handed_run_out": {
-      "type": "object",
-      "description": "a test.run this device handed to another device that ended (ADR-631 section 8), listed for an hour after its end: the hub's final state, its error code and the operation.result event the target named; the device ends a run the hub ended itself and takes only the attested result",
-      "properties": {
-        "operation_id": {
-          "$ref": "#/$defs/uuid"
-        },
-        "state": {
-          "type": "string",
-          "enum": [
-            "succeeded",
-            "failed",
-            "expired"
-          ]
-        },
-        "error_code": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/operation_error_code"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        },
-        "result_event_id": {
-          "anyOf": [
-            {
-              "$ref": "#/$defs/uuid"
-            },
-            {
-              "type": "null"
-            }
-          ]
-        }
-      },
-      "required": [
-        "operation_id",
-        "state",
-        "error_code",
-        "result_event_id"
-      ],
-      "additionalProperties": false
     },
     "access_order": {
       "description": "the access order of a session (ADR-818 section 5): the model access the hub decided for it, which the runner carries out and never replaces by a choice of its own. seq grows with every new order of the session. The forms: no access (kind null; cause.reason says why); the owner's own record of the kind (source own); a further subscription (source shared, the record subscription_id); a token file of this device (source file, its name file); DFX platform access (kind platform, no source). wait is set while nothing the session may use is free: a main session with a kind starts on that access and waits until wait.until",

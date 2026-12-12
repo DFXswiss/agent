@@ -573,7 +573,6 @@
   "runner/contexts/test_gitpart.py": 0.6,
   "runner/contexts/test_golden_switch_checkpoints.py": 11.7,
   "runner/contexts/test_involvement.py": 6.5,
-  "runner/contexts/test_logs.py": 7.0,
   "runner/contexts/test_loop_responsive.py": 11.5,
   "runner/contexts/test_offload.py": 3.1,
   "runner/contexts/test_orchestrator_session.py": 1.4,

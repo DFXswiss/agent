@@ -1153,19 +1153,9 @@ def test_sync_failures(world: MacWorld) -> None:
         call(world, "workvm_sync", {"direction": "from_vm", "path": "x"})
 
 
-def test_a_long_output_is_kept_as_a_log_and_runs_are_settled_at_release(world: MacWorld) -> None:
-    captured: list[tuple[str, int]] = []
-
-    async def capture(mac: Any, shell: Any, identity: Any, job_id: str, size: int) -> dict[str, Any]:
-        captured.append((job_id, size))
-        return {
-            "object_id": "0193000a-0000-7000-8000-00000000aaaa",
-            "bytes": size,
-            "stored_bytes": size,
-            "truncated": False,
-        }
-
-    world.capture = capture
+def test_a_long_output_stays_on_the_mac_and_runs_are_settled_at_release(world: MacWorld) -> None:
+    """The final record of a long output names its size and that it stays on the Mac; nothing of it is uploaded (the
+    hub stores no full log, ADR-080 addendum of 2026-12-12). A short output names no log."""
     world.add("mini-01")
     world.scripts["make all"] = (b"x" * 70000, "exited", 0)
     world.scripts["sleep 999"] = (b"", "running", None)
@@ -1180,16 +1170,12 @@ def test_a_long_output_is_kept_as_a_log_and_runs_are_settled_at_release(world: M
     runs = world.states("workvm.run")
     assert [run["state"] for run in runs][-1] in ("lost", "exited")
     assert {run["state"] for run in runs} >= {"running", "exited", "lost"}
-    assert [run.get("log") is not None for run in runs if run["state"] == "exited"] == [True]
-    assert captured[0][1] == 70000
+    assert [run.get("log") for run in runs if run["state"] == "exited"] == [{"bytes": 70000, "kept": "machine"}]
+    assert all("log" not in run for run in runs if run["state"] != "exited")
 
 
-def test_a_capture_that_fails_records_the_run_without_log(world: MacWorld) -> None:
-    async def capture(*_args: Any) -> dict[str, Any]:
-        raise RuntimeError("cache full")
-
-    world.capture = capture
-    world.scripts["make all"] = (b"y" * 70000, "exited", 0)
+def test_a_short_output_names_no_log(world: MacWorld) -> None:
+    world.scripts["make all"] = (b"y" * 100, "exited", 0)
     world.add("mini-01")
 
     async def body(macs: Macs) -> None:
@@ -1201,7 +1187,6 @@ def test_a_capture_that_fails_records_the_run_without_log(world: MacWorld) -> No
     final = [run for run in world.states("workvm.run") if run["state"] == "exited"]
     assert final
     assert "log" not in final[0]
-    assert any("capture_failed" in line for line in world.logs)
 
 
 def test_job_helper_answers_are_untrusted(world: MacWorld) -> None:
@@ -1252,26 +1237,6 @@ def test_runs_are_settled_by_the_idle_pass_and_lost_with_a_dead_box(world: MacWo
     states = [run["state"] for run in world.states("workvm.run")]
     assert states == ["running", "running", "exited", "lost"]
     assert [row["reason"] for row in world.mac_rows()] == ["released"]
-
-
-def test_a_release_waits_for_a_slow_log_capture(world: MacWorld) -> None:
-    async def capture(*_args: Any) -> dict[str, Any]:
-        await asyncio.sleep(0.05)
-        return {"object_id": "0193000a-0000-7000-8000-00000000aaab", "bytes": 1, "stored_bytes": 1, "truncated": False}
-
-    world.capture = capture
-    world.add("mini-01")
-    world.scripts["make all"] = (b"z" * 70000, "exited", 0)
-
-    async def body(macs: Macs) -> None:
-        await ask(macs)
-        await macs.call("env", session(), "workvm_exec", {"command": "make all", "sync": "none"})
-        assert macs.captures
-        await macs.release(session(), {})
-
-    world.run(body)
-    final = [run for run in world.states("workvm.run") if run["state"] == "exited"]
-    assert final[0]["log"]["object_id"].endswith("aaab")
 
 
 def test_a_label_among_several_jobs_and_a_mirror_without_changes(world: MacWorld) -> None:

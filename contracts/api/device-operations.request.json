@@ -99,25 +99,6 @@
           ],
           "additionalProperties": false
         },
-        "workspace_copy": {
-          "type": "object",
-          "description": "for test.run, only to a hub that sends capacity_move (ADR-631 section 8): the device is short of room for the run's VM and uploaded the sealed copy of the workspace the run uses as an object of kind workspace; the hub hands the operation to a device with room (handed_runs of its device state). Absent: the run starts on the session's device as today; memory_mib is the RAM of the run's VM (its size after the resource declaration, ADR-390), which the hub books on the device it hands the run to",
-          "properties": {
-            "object_id": {
-              "$ref": "../common.json#/$defs/uuid"
-            },
-            "memory_mib": {
-              "type": "integer",
-              "minimum": 1,
-              "maximum": 1048576
-            }
-          },
-          "required": [
-            "object_id",
-            "memory_mib"
-          ],
-          "additionalProperties": false
-        },
         "child_model": {
           "$ref": "../common.json#/$defs/model_id",
           "description": "for subagent.request: the model the request asked for (its parameter model_id, which the runner allowed; plaintext, the ID only), only to a hub with subscriptions.api >= 6: the hub decides the access of the child for that model as a required model (ADR-818 section 5); absent: the task's or the owner's model"

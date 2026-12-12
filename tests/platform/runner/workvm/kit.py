@@ -583,8 +583,6 @@ class World:
     on_sleep: Callable[[World], None] | None = None
     exhausted: set[str] = field(default_factory=set)
     """Organizations whose credit is used up (`Deps.exhausted`)."""
-    capture: Any = None
-    """`Deps.capture` (None: long job output is not kept as a log)."""
     dead: set[str] = field(default_factory=set)
     """Work VMs that answer no shell call (a killed VM)."""
     packed: list[str] = field(default_factory=list)
@@ -766,7 +764,6 @@ class World:
             sleep=sleep,
             scratch=self.tmp,
             exhausted=lambda org_id: org_id in world.exhausted,
-            capture=world.capture,
             report_memory=world.report_memory,
             image_tag=world.image_tag,
         )

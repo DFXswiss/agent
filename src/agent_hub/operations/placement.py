@@ -25,8 +25,8 @@ off, and its free RAM (`Capacity.host_free_mib`, which already subtracts the wor
 the child's size `CHILD_MIB` plus everything already **booked** on it (`agent_hub.capacity.room.booked_mib`, ADR-631
 section 1): every child placed there that has not ended (`booked_mib`) - one kept with its parent as well as one whose
 parent runs on another device -, until that device reported the child's VM and then a capacity report newer than that
-(ADR-631 section 7.1: a start in flight is booked on its device), the moves booked there (open release marks and moved
-sessions without a VM) and the test runs and CI checks handed to it (`agent_hub.handover.target.booked_mib`).
+(ADR-631 section 7.1: a start in flight is booked on its device) and the moves booked there (open release marks and
+moved sessions without a VM).
 """
 
 from __future__ import annotations

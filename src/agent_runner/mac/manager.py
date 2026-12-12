@@ -9,7 +9,7 @@
   runner then creates the allocation's own administrator account on the box (`agent-<8 hex>`) and writes `mac.state`
   `assigned`.
 - **release** (`mac.release`, idle, expiry, session end, task close, credit, an unreachable box): the open runs are
-  recorded (`lost` while running), their logs kept, `mac.state` `released` with the runtime written, and the box
+  recorded (`lost` while running), `mac.state` `released` with the runtime written, and the box
   goes to **erasing** at once.
 - **erase pass**: asks the box's eraser (`erase.Eraser`) how far it is; a box whose erase is done is **verified**
   (`verify`: new host key, new generation, no account but the controller's, no `/workspace`, the helper answers) and
@@ -55,8 +55,8 @@ from agent_runner.workvm.jobs import JobView, Shell, WorkVmError
 from agent_runner.workvm.manager import (
     ANSWER_RESERVE,
     CALL_MARGIN,
-    CAPTURE_TIMEOUT,
     NO_CREDIT,
+    ON_MACHINE,
     RUN_COMMAND_LIMIT,
     RUN_OUTPUT_LIMIT,
     SYNC_LIMIT,
@@ -124,9 +124,6 @@ async def _no_offer(_box: Box, _problem: str) -> None:
     return None
 
 
-Capture = Callable[[Mac, Shell, Identity, str, int], Awaitable[dict[str, Any] | None]]
-
-
 @dataclass
 class Deps:
     """Collaborators (injected; production wiring in `service.py`)."""
@@ -142,8 +139,6 @@ class Deps:
     sleep: Callable[[float], Awaitable[None]] = asyncio.sleep
     scratch: Path = field(default_factory=lambda: Path(tempfile.gettempdir()))
     exhausted: Callable[[str], bool] = field(default_factory=lambda: _never)
-    capture: Capture | None = None
-    """Stores the output of a final job (`mac, shell, identity, job_id, output_bytes`) as a log; returns its ref."""
     offer_screen: Callable[[Box, str], Awaitable[None]] = field(default_factory=lambda: _no_offer)
     """Offers the screen of a box that waits for a click in Setup Assistant (ADR-325 section 6a); default: none."""
     screen_for: Callable[[Box], Any] | None = None
@@ -166,7 +161,6 @@ class Macs:
         self.lost: dict[str, datetime] = {}
         self.runs: dict[str, Run] = {}
         self.locks: dict[str, asyncio.Lock] = {}
-        self.captures: dict[str, set[asyncio.Task[None]]] = {}
 
     def _lock(self, mac_id: str) -> asyncio.Lock:
         return self.locks.setdefault(mac_id, asyncio.Lock())
@@ -331,9 +325,6 @@ class Macs:
             box = await records.box(self.deps.db, current.box_id)
             assert box is not None  # the foreign key
             await self._settle_runs(box, current, at_teardown=True)
-            pending = self.captures.get(mac.id, set())
-            if pending:
-                await asyncio.wait(set(pending), timeout=CAPTURE_TIMEOUT)
             await records.set_mac(
                 self.deps.db, mac.id, state="released", released_at=self.deps.now(), release_reason=reason
             )
@@ -699,32 +690,19 @@ class Macs:
     async def _record(
         self, box: Box, job_id: str, view: JobView, *, state: str | None = None, initial: bool = False
     ) -> None:
-        """The `workvm.run` record of a job (the work VM's rule: at its start and once final; a long output is kept
-        as a log first, in the background)."""
+        """The `workvm.run` record of a job (the work VM's rule: at its start and once final; the final record of a
+        long output names its log, kept on the Mac while it is assigned - the hub stores no full log, ADR-080 addendum
+        of 2026-12-12)."""
         run = self.runs.get(job_id)
         final = (state or view.state) != "running"
         if run is None or (not final and not initial):
             return
+        log = None
         if final:
             del self.runs[job_id]
-            if view.output_bytes > RUN_OUTPUT_LIMIT and self.deps.capture is not None:
-                task = asyncio.ensure_future(self._captured(box, run, job_id, view, state=state))
-                self.captures.setdefault(run.workvm_id, set()).add(task)
-                task.add_done_callback(lambda done: self.captures.get(run.workvm_id, set()).discard(done))
-                return
-        await self._write_run(run, job_id, view, state=state, final=final)
-
-    async def _captured(self, box: Box, run: Run, job_id: str, view: JobView, *, state: str | None) -> None:
-        log: dict[str, Any] | None = None
-        mac = await records.mac(self.deps.db, run.workvm_id)
-        capture = self.deps.capture
-        assert mac is not None  # rows of dedicated Macs are never deleted
-        assert capture is not None  # `_record` captures only with a capture
-        try:
-            log = await capture(mac, self.deps.shell_for(box), run.identity, job_id, view.output_bytes)
-        except Exception as error:  # the run is recorded without its log; the log line keeps the fact
-            self.deps.log(f"runner.mac capture_failed job_id={job_id} error={type(error).__name__}")
-        await self._write_run(run, job_id, view, state=state, final=True, log=log)
+            if view.output_bytes > RUN_OUTPUT_LIMIT:
+                log = {"bytes": view.output_bytes, "kept": ON_MACHINE}
+        await self._write_run(run, job_id, view, state=state, final=final, log=log)
 
     async def _write_run(
         self,

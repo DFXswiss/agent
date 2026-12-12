@@ -50,25 +50,14 @@ device state and decides what the pruning keeps.
 workgroup the device is assigned to - a restore may run on any device of the workgroup; anything else (a log too) is
 `404`.
 
-**Logs** (KOR-43, ADR-080 section 3): an object whose first chunk names `kind: "log"` is the output of a test run or
-of a long work VM job of a session (a subagent's too), sealed like a checkpoint. It is never listed as a checkpoint,
-never chosen as the `context` of the device state, and pruned on its own: complete logs of the task beyond the newest
-`AGENT_HUB_LOG_KEEP` (by creation time, then ID) go at the commit. A later chunk of another kind than the object's is
-`409 id_conflict`. Members with `task:read` read a complete log of the task (`task_log`, `task_log_chunk`); the hub
-holds no key. A log may name a session of an assigned workgroup that runs on another device when that session
-registered a pull-request link: a CI check runs on the controller's device under the session that created its pull
-request, wherever that session runs (spec 16 section 18.6); the object still belongs to the uploading device, which
-signs its manifest as author.
-
-**Workspace copies** (ADR-631 section 8, `agent_hub.handover`): an object whose first chunk names `kind: "workspace"`
-is the sealed copy of the workspace a `test.run` is handed over with, or the head archive and check of a handed CI
-check. The session's device uploads it for any session of its own (a subagent's too) and commits it with a context
-manifest; its chunks count against the log quota of the organisation, in a sum of their own, until it is released.
-It is never listed, never pruned at a commit and never a `context` of the device state; only the device the run or
-check that names it is handed to downloads it, while that run or check is open. When the run or check ends (or no open
-one names it) it is released (`released_at`, `agent_hub.handover.runs.release`) and stays stored: the hub never deletes
-it (KONZEPT E-66), so neither `expire` nor the retention of closed tasks (`agent_hub.storage.contexts.closed`) takes
-it. That device also stores the log of the run or check for the session (`own_session` with `handed`).
+**No logs and no workspace copies** (owner decision of 2026-12-12: the hub stores no copy of code, also not encrypted;
+ADR-080 and ADR-631, addenda of 2026-12-12): a chunk names no kind but `context` (`kind: "log"` and `kind: "workspace"`
+are refused `400 request_invalid` by the route), a chunk for an object of another kind is `409 id_conflict`, and the
+commit of an object of another kind (an upload a runner began before) is `400 request_invalid` at `/kind`, so no log and
+no workspace copy is completed. What the hub stored before stays (rule E-66): members with `task:read` still read a
+complete log of the task stored before (`task_log`, `task_log_chunk`; the hub holds no key), a workspace copy stays
+unread, and neither `expire` nor the retention of closed tasks (`agent_hub.storage.contexts.closed`) takes a workspace
+copy.
 
 **Pull-request links** (`POST /v1/device/pr-links` `{session_id, epoch, tag, sealed?}`, `device:session` as above,
 but also from a subagent session - the runner registers every pull request with the session that opened it, and before
@@ -129,13 +118,12 @@ from agent_hub.audit import recorder
 from agent_hub.audit.chain import AuditRow, DetailValue, append_audit
 from agent_hub.automerge import store as automerge
 from agent_hub.contexts import watch
-from agent_hub.crypto import context, runlog
+from agent_hub.crypto import context
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, format_time
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
 from agent_hub.events.read import stored_json
-from agent_hub.handover import runs
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 
@@ -172,13 +160,10 @@ _OBJECT = (
     "SELECT org_id, wg_id, task_id, session_id, author_id, state, chunks, size, manifest_text, sig, created_at,"
     " completed_at, epoch, digest, kind FROM hub.context_object WHERE id = %s"
 )
-_LOGS_NEWEST_FIRST = (
-    " FROM hub.context_object WHERE task_id = %s AND state = 'complete' AND kind = 'log'"
-    " ORDER BY created_at DESC, id DESC"
-)
-LOG = "log"
+CONTEXT = "context"
+"""The one kind the hub takes (module docstring)."""
 WORKSPACE = "workspace"
-KINDS = frozenset({"context", LOG, WORKSPACE})
+"""The kind of a workspace copy stored before 2026-12-12 (kept, never read; module docstring)."""
 
 
 @dataclass(frozen=True)
@@ -188,12 +173,6 @@ class Limits:
     max_object_bytes: int
     org_bytes: int
     keep: int
-    log_org_bytes: int = 0
-    """The sealed bytes of every log of the organisation (`AGENT_HUB_LOG_ORG_BYTES`, ADR-080 section 3): logs have a
-    quota of their own, so they never crowd out the checkpoints a resume needs."""
-    log_max_object_bytes: int = 0
-    """The sealed bytes of one log (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, ADR-080 section 3): `max_object_bytes` bounds a
-    checkpoint only, so its 32 MiB never cut a log."""
 
 
 @dataclass(frozen=True)
@@ -217,27 +196,15 @@ def own_session(
     session_id: str,
     *,
     main: bool = True,
-    handed: bool = False,
-    elsewhere: bool = False,
 ) -> SessionRow:
     """The session `session_id` of the calling device in an assigned workgroup, a main session unless `main` is False
-    (a log may belong to a subagent; module docstring). With `handed` the session may also run on another device
-    that handed an open test run or CI check of it to the calling device (a log, ADR-631 section 8). With `elsewhere`
-    the session may run on another device when it registered a pull-request link (the log of a CI check whose pull
-    request a session of another device created, spec 16 section 18.6)."""
+    (the callers of other areas that take a subagent's session too)."""
     row = connection.execute(
-        "SELECT org_id, wg_id, task_id, id, device_id, depth,"
-        " EXISTS (SELECT 1 FROM hub.pr_link l WHERE l.session_id = s.id) FROM hub.session s WHERE s.id = %s",
-        (session_id,),
+        "SELECT org_id, wg_id, task_id, id, device_id, depth FROM hub.session s WHERE s.id = %s", (session_id,)
     ).fetchone()
     if row is None:
         raise HubError("not_found")
-    mine = (
-        row[4] == device
-        or (elsewhere and row[6])
-        or (handed and runs.handed_session(connection, row[3], device, checks=True))
-    )
-    if not mine or not view.reads_wg(row[1]):
+    if row[4] != device or not view.reads_wg(row[1]):
         raise HubError("forbidden")
     if main and row[5] != 0:
         raise _invalid("/session_id")
@@ -306,30 +273,27 @@ def put_chunk(
     ct: bytes,
     now: datetime,
     limits: Limits,
-    kind: str = "context",
     size: int | None = None,
 ) -> bool:
-    """Store one sealed chunk (module docstring); True when the identical chunk was stored before. `size` is the sealed
-    size of the whole object the device declares (None: not declared)."""
+    """Store one sealed chunk of a checkpoint (module docstring); True when the identical chunk was stored before.
+    `size` is the sealed size of the whole object the device declares (None: not declared)."""
     if len(ct) < context.MIN_CT_BYTES:
         raise _invalid("/ct")
-    if len(ct) > (runlog.CHUNK_CT_BYTES if kind == LOG else context.CHUNK_CT_BYTES):
+    if len(ct) > context.CHUNK_CT_BYTES:
         raise HubError("size_exceeded", status=413)
-    session = own_session(
-        connection, view, device, session_id, main=kind == "context", handed=kind == LOG, elsewhere=kind == LOG
-    )
+    session = own_session(connection, view, device, session_id)
     # The no-op update locks an existing row and returns it in the same statement (it cannot vanish in between).
     row = cast(
         tuple[Any, ...],
         connection.execute(
             "INSERT INTO hub.context_object AS o (id, org_id, wg_id, task_id, session_id, author_id, state, created_at,"
             " updated_at, kind) VALUES (%s, %s, %s, %s, %s, %s, 'uploading', %s, %s, %s) ON CONFLICT (id) DO UPDATE"
-            " SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind,"
-            " released_at IS NOT NULL",
-            (object_id, session.org_id, session.wg_id, session.task_id, session.session_id, device, now, now, kind),
+            " SET updated_at = o.updated_at RETURNING session_id, author_id, state, size, kind",
+            (object_id, session.org_id, session.wg_id, session.task_id, session.session_id, device, now, now, CONTEXT),
         ).fetchone(),
     )
-    if row[0] != session.session_id or row[1] != device or row[4] != kind:
+    # an object of another kind (a log or a workspace copy a runner began before 2026-12-12) takes no chunk
+    if row[0] != session.session_id or row[1] != device or row[4] != CONTEXT:
         raise HubError("id_conflict")
     stored = connection.execute(
         "SELECT ct FROM hub.context_chunk WHERE object_id = %s AND chunk_index = %s", (object_id, index)
@@ -338,10 +302,9 @@ def put_chunk(
         if bytes(stored[0]) != ct:
             raise HubError("id_conflict")
         return True
-    if row[2] != "uploading" or row[5]:  # a released workspace copy takes no new chunk (`agent_hub.handover.runs`)
+    if row[2] != "uploading":
         raise HubError("id_conflict")
-    # A log and a workspace copy are held to the log limit; the checkpoint limit bounds a checkpoint only.
-    object_limit = limits.max_object_bytes if kind == "context" else limits.log_max_object_bytes
+    object_limit = limits.max_object_bytes
     # a declared size above the limit is refused at the first chunk sent, so nothing of the object is stored
     if row[3] + len(ct) > object_limit or (size is not None and size > object_limit):
         raise QuotaRefused(
@@ -358,13 +321,12 @@ def put_chunk(
         cast(
             tuple[int],
             connection.execute(
-                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s"
-                " AND released_at IS NULL",
-                (session.org_id, kind),
+                "SELECT COALESCE(SUM(size), 0) FROM hub.context_object WHERE org_id = %s AND kind = %s",
+                (session.org_id, CONTEXT),
             ).fetchone(),
         )[0]
     )
-    org_limit = limits.org_bytes if kind == "context" else limits.log_org_bytes
+    org_limit = limits.org_bytes
     if used + len(ct) > org_limit:
         raise QuotaRefused(
             session, object_id, scope="org", limit=org_limit, used=used, requested=len(ct), declared=size
@@ -380,9 +342,9 @@ def put_chunk(
     return False
 
 
-def _manifest(value: object, kind: str) -> dict[str, object]:
+def _manifest(value: object) -> dict[str, object]:
     try:
-        return runlog.check_manifest(value) if kind == LOG else context.check_manifest(value)
+        return context.check_manifest(value)
     except CryptoError as refused:
         raise HubError(refused.code) from None
 
@@ -423,16 +385,17 @@ def commit(
     sig: str,
     now: datetime,
     keep: int,
-    log_keep: int = 0,
 ) -> dict[str, Any]:
-    """Verify and seal an upload (module docstring); `{completed_at, replayed}`. `keep` complete checkpoints and
-    `log_keep` complete logs of the task stay."""
+    """Verify and seal the upload of a checkpoint (module docstring); `{completed_at, replayed}`. `keep` complete
+    checkpoints of the task stay. An object of another kind is never completed (`400 request_invalid` at `/kind`)."""
     row = connection.execute(_OBJECT + " FOR UPDATE", (object_id,)).fetchone()
     if row is None:
         raise HubError("not_found")
     if row[4] != device or not view.reads_wg(row[1]):
         raise HubError("forbidden")
-    manifest = _manifest(manifest_value, row[14])
+    if row[14] != CONTEXT:
+        raise _invalid("/kind")  # a log or a workspace copy a runner began before 2026-12-12 (module docstring)
+    manifest = _manifest(manifest_value)
     if row[5] == "complete":
         if row[8] != canonical(manifest).decode("ascii") or b64u_encode(bytes(row[9])) != sig:
             raise HubError("id_conflict")
@@ -446,7 +409,7 @@ def commit(
         raise _invalid("/manifest/epoch")
     key = cast(tuple[bytes], connection.execute("SELECT sig_pub FROM hub.device WHERE id = %s", (device,)).fetchone())
     try:
-        (runlog.verify_manifest if row[14] == LOG else context.verify_manifest)(manifest, sig, bytes(key[0]))
+        context.verify_manifest(manifest, sig, bytes(key[0]))
     except CryptoError as refused:
         raise HubError(refused.code) from None
     _check_chunks(connection, object_id, manifest, row)
@@ -463,22 +426,13 @@ def commit(
             object_id,
         ),
     )
-    # One commit of the task at a time: each prunes with every other completed object of its kind in view.
+    # One commit of the task at a time: each prunes with every other completed checkpoint in view.
     connection.execute("SELECT pg_catalog.pg_advisory_xact_lock(%s, hashtext(%s))", (COMMIT_LOCK, str(row[2])))
-    if row[14] == "context":
-        pruned = connection.execute(
-            "DELETE FROM hub.context_object o WHERE o.id IN (SELECT o.id" + _NEWEST_FIRST + " OFFSET %s)"
-            " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
-            (row[2], keep, object_id),
-        ).fetchall()
-    elif row[14] == WORKSPACE:
-        pruned = []  # a copy is only released with its run or check (`agent_hub.handover`), never deleted (E-66)
-    else:
-        pruned = connection.execute(
-            "DELETE FROM hub.context_object WHERE id IN (SELECT id" + _LOGS_NEWEST_FIRST + " OFFSET %s) AND id <> %s"
-            " RETURNING id",
-            (row[2], log_keep, object_id),
-        ).fetchall()
+    pruned = connection.execute(
+        "DELETE FROM hub.context_object o WHERE o.id IN (SELECT o.id" + _NEWEST_FIRST + " OFFSET %s)"
+        " AND o.id <> %s AND " + UNPINNED + " RETURNING o.id",
+        (row[2], keep, object_id),
+    ).fetchall()
     append_audit(
         connection,
         AuditRow(
@@ -500,12 +454,9 @@ def commit(
     return {"completed_at": format_time(now), "replayed": False}
 
 
-def _complete(connection: Connection, view: DeviceView, object_id: UUID, device: UUID | None) -> tuple[Any, ...]:
+def _complete(connection: Connection, view: DeviceView, object_id: UUID) -> tuple[Any, ...]:
     row = connection.execute(_OBJECT, (object_id,)).fetchone()
-    if row is None or row[5] != "complete" or not view.reads_wg(row[1]):
-        raise HubError("not_found")
-    handed = row[14] == WORKSPACE and device is not None and runs.readable(connection, object_id, device)
-    if row[14] != "context" and not handed:
+    if row is None or row[5] != "complete" or not view.reads_wg(row[1]) or row[14] != CONTEXT:
         raise HubError("not_found")
     return cast(tuple[Any, ...], row)
 
@@ -519,10 +470,10 @@ def _described(row: tuple[Any, ...]) -> dict[str, Any]:
     }
 
 
-def get_object(connection: Connection, view: DeviceView, object_id: UUID, device: UUID | None = None) -> dict[str, Any]:
-    """`{manifest, sig, created_at, completed_at}` of a complete checkpoint of an assigned workgroup, or of a workspace
-    copy handed to `device` (module docstring)."""
-    return _described(_complete(connection, view, object_id, device))
+def get_object(connection: Connection, view: DeviceView, object_id: UUID) -> dict[str, Any]:
+    """`{manifest, sig, created_at, completed_at}` of a complete checkpoint of an assigned workgroup (module
+    docstring)."""
+    return _described(_complete(connection, view, object_id))
 
 
 def _chunk(connection: Connection, object_id: UUID, index: int) -> dict[str, Any]:
@@ -534,12 +485,9 @@ def _chunk(connection: Connection, object_id: UUID, index: int) -> dict[str, Any
     return {"ct": b64u_encode(bytes(found[0]))}
 
 
-def get_chunk(
-    connection: Connection, view: DeviceView, object_id: UUID, index: int, device: UUID | None = None
-) -> dict[str, Any]:
-    """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup, or of a workspace copy handed to
-    `device`."""
-    _complete(connection, view, object_id, device)
+def get_chunk(connection: Connection, view: DeviceView, object_id: UUID, index: int) -> dict[str, Any]:
+    """`{ct}` of one chunk of a complete checkpoint of an assigned workgroup."""
+    _complete(connection, view, object_id)
     return _chunk(connection, object_id, index)
 
 
@@ -951,8 +899,7 @@ def unlink(
 
 def expire(connection: Connection, now: datetime) -> int:
     """Delete the uploads without a chunk for `STALE_UPLOAD`; the number of objects removed. They move with their
-    chunks to the archives (rule E-66). A workspace copy stays (KONZEPT E-66): `handover.expire` releases a stale
-    one (`agent_hub.handover.runs.release_orphans`)."""
+    chunks to the archives (rule E-66). A workspace copy stored before 2026-12-12 stays where it is (KONZEPT E-66)."""
     removed = connection.execute(
         "DELETE FROM hub.context_object WHERE state = 'uploading' AND updated_at < %s AND kind <> %s RETURNING id",
         (now - STALE_UPLOAD, WORKSPACE),

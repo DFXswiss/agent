@@ -46,7 +46,6 @@ from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.capacity import room
 from agent_hub.crypto.encoding import format_time
 from agent_hub.db.pool import transaction
-from agent_hub.handover import runs
 from agent_hub.operations import dedupe
 from agent_hub.operations.steps import FINISHED_SIGNAL, OperationRef, add_transition, audit_step
 from agent_hub.outbox.handlers_operation import operation_row
@@ -204,7 +203,6 @@ def end_operations(connection: Connection, session_ids: list[UUID], now: datetim
         )
         add_transition(connection, ref.id, "failed", DEVICE_FAILED, at=now, by_id=None)
         dedupe.release(connection, ref.id)
-        runs.ended(connection, ref.id, now)  # ADR-631 section 8: the workspace copy of a handed run is released
         audit_step(connection, ref, "failed", now, actor_kind="hub", actor_id=None, error_code=DEVICE_FAILED)
         effects.org_frame(ref.org_id, "operation", operation_row(connection, ref.id))
         effects.signal(

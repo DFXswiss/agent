@@ -115,10 +115,9 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
   this head" and it stays queued (`agent_ci_checks_held_total`); a runner or GitHub that does not answer holds it as
   well. A new head needs its own Review 1. The head of a release rule's pull request is not held (step 2): its
   commits were each reviewed in their own pull request.
-- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission) or the hub
-  hints that another device would take it now (`handover_room`, ADR-631 section 8): the controller takes a check
-  only for capacity there is (spec 16 section 6.6); otherwise it waits (`agent_ci_checks_deferred_total`). A check
-  the runner refuses with `handover_deferred` (the hub took no handover after all) stays queued the same way.
+- **queued**: started only while a CI VM of its size would start now (`capacity`, the device's admission): the
+  controller takes a check only for capacity there is (spec 16 section 6.6); otherwise it waits
+  (`agent_ci_checks_deferred_total`). A check is never handed to another device (ADR-631, addendum of 2026-12-12).
   Started (`check`, with a key of repository, pull request, head, digest of the definition and name, so a restarted
   controller joins a check that still runs, and with the head it checks -
   repository, pull request number, head SHA and base branch - which the runner gives the check's command as the
@@ -132,13 +131,15 @@ read once with `GET /app`), so the merge gate counts only the statuses of `<slug
 - **running**: `result`; once final, the status becomes `success` (`passed`), `failure` (`failed`, `timed_out`) or
   `error` (`cancelled`, `error`) with a short description (state, duration, counts of the summary) and the link of
   the head's page (`target`, below); the check is audited `ended` with the state, the reason, the size, the duration
-  and the VM. The output stays in the encrypted log of the task; GitHub gets no line of it. A check the runner no
-  longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never repeated silently.
+  and the VM. GitHub gets no line of the output, and nobody keeps the complete output (the hub stores no full log,
+  ADR-080 addendum of 2026-12-12): the head's page shows the state, the counts and the size of the output. A check
+  the runner no longer knows (`not_found`: the runner restarted) ends `error` (`runner_restarted`) and is never
+  repeated silently.
 
 **An outdated head keeps nothing** (owner rule of 2026-12-10: only the current head of a pull request is checked): a
 head that is superseded or whose pull request closed releases every check at once - a queued one never reaches the
 runner, a started one is cancelled in the runner (`cancel`; the runner takes a check waiting for its VM out of the
-device's queue, kills a running one's job and deletes its VM, and hands a handed-over one's cancel to the hub). A
+device's queue, kills a running one's job and deletes its VM). A
 cancel the runner does not take (`LinkDown`: it is away or restarts) is sent again every tick until it is taken or the
 runner answers `not_found` (`cancels`, `_send_cancels`); it never counts as done before.
 
@@ -252,7 +253,6 @@ from agent_runner.ci import aggregate
 from agent_runner.ci.area import (
     CANCEL_REASONS,
     CHECK_ID,
-    DEFERRED,
     IMAGE_FILE,
     IMAGE_MISSING,
     NOT_READY,
@@ -2002,9 +2002,6 @@ class Controller:
         except LinkDown:
             return True  # the runner is away: try again on the next tick (it answers no later head either)
         except LinkRefused as refused:
-            if refused.code == DEFERRED:  # the hub would not take it now (ADR-631 section 8): still queued
-                self.metrics.deferred += 1
-                return False  # it waits for room like a check without capacity
             self.metrics.failures[refused.code] += 1
             self.log(f"ci.check_refused number={head.number} check={check.name} code={refused.code}")
             await self._ended(head, run, {"state": "error", "reason": refused.code})

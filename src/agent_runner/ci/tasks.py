@@ -44,7 +44,7 @@ from agent_runner.ci.links import HubPulls
 from agent_runner.ci.repos import repo_name
 from agent_runner.registry import TaskSpec
 from agent_runner.sessions.events import session_event
-from agent_runner.workvm.service import Capturer, browsers_of, workvms_for
+from agent_runner.workvm.service import browsers_of, workvms_for
 
 AREA_FILE = Path("ci") / "area.json"
 AREA_ATTRIBUTE = "ci_area"
@@ -176,14 +176,12 @@ async def run_ci(context: Any) -> None:
         lambda text: _line(context, text),
         spool=found.spool,
         images=found.images,
-        capture=Capturer(context, workvms.deps.shell_for),
         browsers=browsers_of(context, workvms),
         env=env,
         pulls=pulls_for(context, env),
         emit=emit,
     )
     server = await serve(found.socket, area.handle, gid=found.gid, failed=failed)
-    # the reconcile step `handover` gives the area its handover and runs the checks handed to this device (ADR-631)
     setattr(context, AREA_ATTRIBUTE, area)
     _line(context, "runner.ci listening")
     try:

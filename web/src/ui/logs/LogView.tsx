@@ -1,4 +1,6 @@
-// The log of a test run or a work VM job (ADR-080 section 3): a button opens the log panel below it. The panel shows
+// The log of a test run or a work VM job (ADR-080 section 3). Since the ADR-080 addendum of 2026-12-12 the hub stores no
+// full log: a log reference without an object shows "Full log not kept by the hub" with the size of the output and
+// where it stays (`UnkeptLog`). A log the hub stored before: a button opens the log panel below it. The panel shows
 // one page (one chunk of at most 256 KiB of output) at a time – never the whole log in the DOM – with "Start",
 // "Previous part", "Next part" and "Jump to end", the note when only the last part was kept, and "Download", which
 // reads every chunk and saves a `.log` file. Reading, checking and decrypting is `core/logs`.
@@ -6,7 +8,7 @@ import '../../core/i18n/lazy/logs';
 import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
 import { type LogSource, locateEvent } from '../../core/logs/reader';
 import { LogViewer } from '../../core/logs/viewer';
-import type { LogRef } from '../../core/chat/shape';
+import { isStoredLog, type LogRef, type UnkeptLogRef } from '../../core/chat/shape';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -141,8 +143,37 @@ function LogPanel({ source, onClose }: { readonly source: LogSource; readonly on
   );
 }
 
-/** A button that opens the log of `source` below it (and closes it again). */
-export function OpenLog({ source, label }: { readonly source: LogSource; readonly label: string }) {
+/** The size of an output in KiB or MiB, formatted for the locale. */
+export function outputSize(bytes: number, locale: string): string {
+  const number = new Intl.NumberFormat(locale, { maximumFractionDigits: 1 });
+  return bytes < MIB ? `${number.format(bytes / 1024)} KiB` : `${number.format(bytes / MIB)} MiB`;
+}
+
+/**
+ * A log the hub does not keep (ADR-080, addendum of 2026-12-12): no viewer, a note with the size of the output and
+ * where the complete output stays - never an error.
+ */
+export function UnkeptLog({ log }: { readonly log: UnkeptLogRef }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className="text-sm text-gray-700" data-testid="log.not-kept" data-kept={log.kept}>
+      {t(log.kept === 'machine' ? 'logs.not-kept-machine' : 'logs.not-kept-nowhere', {
+        size: outputSize(log.bytes, locale),
+      })}
+    </p>
+  );
+}
+
+/** Where a log is named, with any log reference: a stored log opens, one the hub does not keep says so. */
+export type AnyLogSource = Omit<LogSource, 'log'> & { readonly log: LogRef };
+
+/** A button that opens the log of `source` below it (and closes it again); the note of a log the hub does not keep. */
+export function OpenLog({ source, label }: { readonly source: AnyLogSource; readonly label: string }) {
+  const { log } = source;
+  return isStoredLog(log) ? <StoredLog source={{ ...source, log }} label={label} /> : <UnkeptLog log={log} />;
+}
+
+function StoredLog({ source, label }: { readonly source: LogSource; readonly label: string }) {
   // the source is fixed while the panel is open (a new object per render would restart the viewer)
   const [shown, setShown] = useState<LogSource | null>(null);
   return (
@@ -184,6 +215,7 @@ export function EventLog({
     const found = locateEvent(state, seq, body);
     return found === null ? '' : `${found.wg} ${found.task}`;
   }, app.store);
+  if (!isStoredLog(log)) return <UnkeptLog log={log} />; // nothing to read: no place needed
   if (place === '') return null;
   const [wg, task] = place.split(' ') as [string, string];
   return <OpenLog source={{ wg, task, ref: runId, log }} label={label} />;
