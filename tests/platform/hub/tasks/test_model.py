@@ -17,7 +17,7 @@ from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet
 from tests.platform.hub.orgs.support import Actor, World, new_id
 from tests.platform.hub.sessions.test_device_state import org_desk, state
-from tests.platform.hub.tasks.support import Desk, audit_rows, frames
+from tests.platform.hub.tasks.support import Desk, audit_rows, frames, hints
 
 OPUS_48 = "claude-opus-4-8"
 FABLE = "claude-fable-5-2"
@@ -265,6 +265,56 @@ def test_a_task_with_a_model_moves_only_to_a_device_that_runs_it(desk: Desk) -> 
     assert candidates == [(other.id, True)]
     assert isinstance(decision, Placement)
     assert decision.device_id == other.id
+
+
+def test_choosing_a_model_takes_a_start_back_from_an_outdated_device(desk: Desk, published: MemoryPublisher) -> None:
+    """The risk the old gate covered: a main session placed on a device without `task.model` that has not started
+    (`requested`) when the task's model is chosen would start there on the access default. The hub takes it back -
+    `reconcile` to that device - and places it again: on a device that runs the model (`session.start` there), else it
+    waits `device_outdated`. A session that started keeps its device; clearing a model moves nothing."""
+    writer, current, old = desk.scene.writer, desk.scene.device, desk.scene.other_device
+    _announce(desk, current)
+    desk.online(old, load=(1, 1))
+    desk.online(current, load=(90, 20))
+
+    def reconciles(device: Any) -> int:
+        return sum(1 for item in published.items() if item.frame == "reconcile" and str(item.audience.id) == device.id)
+
+    # placed on the outdated device, not started: moved to the device that runs the model
+    task, session = desk.started()
+    assert desk.session(session)["device_id"] == old.id
+    published.clear()
+    assert _put(writer, task, OPUS_48).status_code == 200
+    assert desk.session(session)["device_id"] == current.id
+    assert desk.task(task)["state"] == "starting"
+    assert reconciles(old) == 1
+    assert [hint["session_id"] for hint in hints(published, current, "session.start")] == [session]
+    # a start on a device that runs the model stays where it is
+    published.clear()
+    assert _put(writer, task, FABLE).status_code == 200
+    assert desk.session(session)["device_id"] == current.id
+    assert hints(published, kind="session.start") == []
+    # a session that started keeps its device and its model; its next session goes to a device that runs the model
+    running, started = desk.started()
+    desk.walk(started, "prompt_delivering", "working", device=old)
+    published.clear()
+    assert _put(writer, running, OPUS_48).status_code == 200
+    assert (desk.session(started)["device_id"], desk.session(started)["state"]) == (old.id, "working")
+    assert hints(published, kind="session.start") == []
+    # no device runs the model: the start is taken back and waits `device_outdated`
+    desk.execute("UPDATE hub.device SET features = '{}' WHERE id = %s", current.id)
+    waiting, queued = desk.started()
+    assert desk.session(queued)["device_id"] == old.id
+    published.clear()
+    assert _put(writer, waiting, FABLE).status_code == 200
+    assert desk.session(queued)["device_id"] is None
+    detail = desk.task(waiting)
+    assert (detail["state"], detail["state_reason"]) == ("scheduling", "device_outdated")
+    assert reconciles(old) == 1
+    # clearing a model moves nothing
+    plain, kept = desk.started()
+    assert _put(writer, plain, None).status_code == 200
+    assert desk.session(kept)["device_id"] == old.id
 
 
 def test_the_task_model_of_a_task(desk: Desk) -> None:

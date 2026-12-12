@@ -5,7 +5,8 @@
   writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
   (`agent_hub.models.allowed.check`; clearing always passes; a device without the feature `task.model` refuses
   nothing: the task's sessions go only to a device that announced it, `agent_hub.scheduler.load.with_model`),
-  the audit row `task.model {model_id}` (none for an unchanged value),
+  the audit row `task.model {model_id}` (none for an unchanged value), for a chosen model the main sessions placed on
+  a device without `task.model` that have not started yet taken back and placed again (`replace_outdated`),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
   task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
@@ -61,17 +62,21 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
 from agent_hub.models.allowed import check
+from agent_hub.scheduler import load
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.sessions.lifecycle import place
+from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
 ACCESSES = ("subscription", "operator", "api_key", "platform")
@@ -111,6 +116,8 @@ def set_task_model(
         return effects
     connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
     audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    if model_id is not None:
+        replace_outdated(connection, task, now, actor=Actor("user", user), effects=effects)
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
@@ -119,6 +126,39 @@ def set_task_model(
     ):
         effects.hint(device, "reconcile", {})
     return effects
+
+
+OUTDATED_STARTS = (
+    "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.task_id = %s AND s.depth = 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
+    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+)
+"""The task's main sessions placed on a device that has not announced `task.model` and not started there yet."""
+
+
+def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, actor: Actor, effects: Effects) -> None:
+    """The task's model was just chosen (module docstring): a main session placed on a device without `task.model`
+    that has not started (`requested`: the device has not begun its start) is taken back - its device gets the hint
+    `reconcile` and no longer finds it in its desired state - and placed again by the scheduler for the task's model
+    (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. An older runner would read
+    past `model_required` and start it on the access default. A session that started keeps running on the model it is
+    bound to (ADR-791); the model serves the task's next session, which the placement sends to a device that runs it.
+    The caller holds the task row (`lock_task`)."""
+    for session_id, device in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
+        connection.execute(
+            "UPDATE hub.session SET device_id = NULL, estimate_ms = NULL, placed_at = NULL WHERE id = %s", (session_id,)
+        )
+        effects.hint(device, "reconcile", {})
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            now,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            model=True,
+        )
+        task = place(connection, task, session_id, decision, now, actor=actor, effects=effects)
 
 
 def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:

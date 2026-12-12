@@ -151,6 +151,13 @@ everyone). The owner ordered the fix: one outdated device must not block the cho
 - While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
   (category `waiting_for_device`); it starts by itself once a device announces the feature on its next connection, or
   once its model is cleared. The hub decides; the device decides nothing (KONZEPT E-76).
+- When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
+  device without `task.model` and has not started there (`requested`) is taken back by the hub: its device gets the
+  hint `reconcile` and no longer finds it in its desired state, and the scheduler places it again for the model - on
+  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`). This is the
+  case the gate protected against: an older runner would start it on the access default. A session that started keeps
+  running on the model it is bound to (ADR-791); the model serves the task's next session. A new task is placed with
+  its model from the start.
 
 ## Alternatives
 - **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,
