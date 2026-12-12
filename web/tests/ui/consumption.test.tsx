@@ -715,7 +715,7 @@ describe('a task list row and the entry of a task outside a list', () => {
   const MARKED = '2026-11-21T11:50:00.000Z';
   const exact = (time: string) => exactTime(Date.parse(time), { locale: 'en', timeZone: localTimeZone() });
 
-  it('shows an unverifiable title, the workgroup, "No PR" from its time on and a relative time in the link', async () => {
+  it('shows an unverifiable title, the workgroup, "No PR" from its time on and the last activity beside the link', async () => {
     const t = await taskWorld();
     const row = taskRow(t, { task_id: TASK, last_activity_at: ACTIVITY, no_pr_at: MARKED }) as TaskRow;
     const item = (overrides: Partial<TaskItemData> = {}): TaskItemData => ({
@@ -745,23 +745,34 @@ describe('a task list row and the entry of a task outside a list', () => {
     // the ticket fields share the one wrapping line of the row's facts
     expect(screen.getByTestId('tasks.row.ticket')).toHaveClass('contents');
     expect(screen.getByTestId('tasks.row.ticket').parentElement).toHaveClass('flex-wrap');
-    // the last activity: a relative label without milliseconds, no control inside the link, the exact time as title
+    // the last activity (C7): a relative label without milliseconds whose button shows the exact local time, by
+    // keyboard and by touch – beside the row's link, never inside it, and no tooltip
     const activity = screen.getByTestId('tasks.row.activity');
-    expect(activity.tagName).toBe('TIME');
-    expect(activity).toHaveAttribute('datetime', ACTIVITY);
-    expect(activity.textContent).toBe('5 min. ago');
-    expect(activity.closest('a')).toBe(screen.getByRole('link'));
-    expect(screen.queryByTestId('tasks.row.activity.toggle')).toBeNull();
-    expect(activity.parentElement).toHaveAttribute('title', `Last activity: ${exact(ACTIVITY)}`);
+    expect(activity.closest('a')).toBeNull();
+    expect(screen.getByRole('link').querySelector('button, time')).toBeNull();
+    expect(screen.getByRole('link').parentElement).toBe(activity.parentElement!.parentElement);
+    expect(activity.querySelector('time')).toHaveAttribute('datetime', ACTIVITY);
+    const toggle = screen.getByTestId('tasks.row.activity.toggle');
+    expect(toggle.tagName).toBe('BUTTON');
+    expect(toggle.textContent).toBe('5 min. ago');
+    expect(toggle).toHaveAccessibleName('5 min. ago – show the exact time');
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    // a full touch target
+    expect(toggle).toHaveClass('min-h-11', 'min-w-11');
+    expect(screen.getByTestId('tasks.row.activity.exact')).toBeEmptyDOMElement();
+    fireEvent.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));
+    expect(activity.parentElement).not.toHaveAttribute('title');
     expect(activity.parentElement).not.toHaveAttribute('aria-label');
     expect(activity.parentElement).not.toHaveAttribute('data-label');
     cleanup();
     // before that time the row carries no badge; a time ahead reads the same way
     mount(t, [{ path: '/', element: <TaskItem item={item({ now: Date.parse('2026-11-21T11:45:00.000Z') })} /> }], '/');
-    expect((await screen.findByTestId('tasks.row.activity')).textContent).toBe('in 10 min.');
+    expect((await screen.findByTestId('tasks.row.activity.toggle')).textContent).toBe('in 10 min.');
     expect(screen.queryByTestId('tasks.row.no_pr')).toBeNull();
     cleanup();
-    // the overview's row names the cell for a screen reader as well
+    // the overview's row: the time is its last cell, labelled on a phone, outside the link that spans the other cells
     mount(
       t,
       [
@@ -773,9 +784,15 @@ describe('a task list row and the entry of a task outside a list', () => {
       '/',
     );
     const cell = (await screen.findByTestId('tasks.row.activity')).parentElement!;
-    expect(cell).toHaveAttribute('aria-label', `Last activity: ${exact(ACTIVITY)}`);
-    expect(cell).toHaveAttribute('title', `Last activity: ${exact(ACTIVITY)}`);
+    expect(cell).not.toHaveAttribute('aria-label');
+    expect(cell).not.toHaveAttribute('title');
     expect(cell).toHaveAttribute('data-label', 'Last activity');
+    expect(cell.closest('a')).toBeNull();
+    expect(cell.previousElementSibling).toBe(screen.getByRole('link'));
+    expect(screen.getByRole('link')).toHaveClass('md:col-span-4', 'md:[grid-template-columns:subgrid]');
+    expect(screen.getByRole('link').children).toHaveLength(4);
+    fireEvent.click(screen.getByTestId('tasks.row.activity.toggle'));
+    expect(screen.getByTestId('tasks.row.activity.exact').textContent).toBe(exact(ACTIVITY));
     expect(screen.getByTestId('tasks.row.title').textContent).toBe('Task');
     expect(screen.getByTestId('tasks.row.wg')).toHaveAttribute('aria-label', 'Workgroup: Default');
   });

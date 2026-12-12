@@ -667,18 +667,19 @@ describe('task list and home', () => {
     expect(screen.getAllByTestId('tasks.row.owner')[0]).toHaveTextContent('Ada');
     expect(screen.getAllByTestId('tasks.row.owner')[1]).toHaveTextContent('Member');
     expect(screen.getAllByTestId('tasks.row.title')[1]).toHaveAttribute('data-status', 'missing');
-    // the last activity is a relative time without milliseconds, never a control inside the row's link
+    // the last activity is a relative time without milliseconds; its button shows the exact time (C7) and stands
+    // beside the row's link, never inside it
     const activity = screen.getAllByTestId('tasks.row.activity')[0]!;
-    expect(activity.tagName).toBe('TIME');
-    expect(activity).toHaveAttribute('datetime', '2026-11-21T12:00:00.000Z');
-    expect(activity).toHaveTextContent(
+    expect(activity.querySelector('time')).toHaveAttribute('datetime', '2026-11-21T12:00:00.000Z');
+    expect(within(activity).getByTestId('tasks.row.activity.toggle')).toHaveTextContent(
       relativeTime(Date.parse('2026-11-21T12:00:00.000Z'), {
         locale: 'en',
         timeZone: localTimeZone(),
         now: Date.now(),
       }),
     );
-    expect(activity.querySelector('button')).toBeNull();
+    expect(activity.closest('a')).toBeNull();
+    expect(screen.getAllByTestId('tasks.row')[0]!.querySelector('a button')).toBeNull();
     // the landing page shows the first rows only, without paging and without filters: those are the sub-page's
     expect(within(screen.getByTestId('tasks.list')).getAllByTestId('tasks.row')).toHaveLength(2);
     expect(screen.getByTestId('tasks.list')).toHaveAttribute('data-calm-list');

@@ -3,8 +3,8 @@
 // one (the automatic name is the title again, section 4.0a; rule E-70) –, the workgroup in lists of
 // several workgroups (KOR-32), the hub situation's status mark, the owner's display name (the signed author of the
 // task's first user-written `task.meta`; the hub's `owner_id` is ignored, KOR-04), and the last activity as a relative
-// time without milliseconds (the calm time label, ADR-796 C7; the exact local time is the cell's accessible name and
-// its title, and stands on the task page). An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
+// time without milliseconds (the calm time label, ADR-796 C7: a button that shows the exact local time on a press, by
+// keyboard and by touch; it stands beside the row's link, never inside it). An analysis task carries the badge "Analysis" (ADR-097 section 6). A task the hub
 // names `no_pr_at` for carries the badge "No PR" ("kein PR") once the row's clock reaches that time, with the time as
 // tooltip: ten minutes after its first change of a repository without a pull request (contracts/changes/DRAFT-PR.md).
 // The working modes of a task follow the agent label as small chips, only when it has any (`ModeChips`, ADR-098
@@ -181,6 +181,22 @@ export const ROW_AGENT: AgentNameIds = {
 };
 
 /**
+ * The last activity of a row: the relative time as the calm time label, whose button shows the exact local time (C7).
+ * In the overview it is the row's last cell (labelled on a phone, where the cells stand one below the other).
+ */
+function Activity({ item }: { readonly item: TaskItemData }) {
+  const { t } = useI18n();
+  return (
+    <span
+      className={`${item.overview === true ? OVERVIEW_CELL : 'shrink-0'} text-xs text-gray-600`}
+      data-label={item.overview === true ? t('tasks.column.activity') : undefined}
+    >
+      <TimeLabel at={parseTime(item.row.last_activity_at)} now={item.now} testId="tasks.row.activity" />
+    </span>
+  );
+}
+
+/**
  * The columns of a row (`agentIds`: the test IDs of the agent label). A card of the start page (`card`) leaves out the
  * ticket status and the status mark: it shows its one state itself (`AgentStateLine`, 06-web.md section 4.0).
  */
@@ -194,14 +210,14 @@ function Columns({
   readonly item: TaskItemData;
   readonly agentIds?: AgentNameIds;
   readonly card?: boolean;
-  /** The columns stand inside the row's link: the time is a plain label then, never a control of its own. */
+  /** The columns stand inside the row's link: the last activity, a control of its own, stands beside the link then
+   *  (`Activity`), never inside it. */
   readonly link?: boolean;
   /** The caller shows the title itself (the entry of the situation view): the title is never shown twice. */
   readonly untitled?: boolean;
 }) {
   const { t, locale } = useI18n();
   const { row, title, owner, workgroup, now, assignee = null, topic = null } = item;
-  const activity = parseTime(row.last_activity_at);
   const zone = { locale, timeZone: localTimeZone() };
   // The hub situation and its status mark from the task's attention record; loading while the hub has no record.
   const attention = item.attention;
@@ -240,19 +256,7 @@ function Columns({
       </span>
     </span>
   );
-  const activityLabel = `${t('tasks.column.activity')}: ${exactTime(activity, zone)}`;
-  const activityCell = (
-    <span
-      className={`${item.overview === true ? OVERVIEW_CELL : ''} text-xs text-gray-600`}
-      data-label={item.overview === true ? t('tasks.column.activity') : undefined}
-      // the exact local time of a row that is one link (no control inside a link): the cell's title, and in the
-      // overview its accessible name as before; the task page shows it too
-      aria-label={item.overview === true ? activityLabel : undefined}
-      title={link ? activityLabel : undefined}
-    >
-      <TimeLabel at={activity} now={now} plain={link} testId="tasks.row.activity" />
-    </span>
-  );
+  const activityCell = link ? null : <Activity item={item} />;
   if (item.overview === true) {
     const workgroupLabel = t('tasks.column.workgroup');
     const ownerLabel = t('tasks.column.owner');
@@ -305,27 +309,45 @@ function Columns({
   );
 }
 
+const FOCUS = 'focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700';
+/** The columns of an overview row from `md` (the header of `TaskTable` has the same ones). */
+const OVERVIEW_COLUMNS =
+  'md:grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)]';
+
 /**
- * The row of a task list: one link to the task's tab "Details" (06-web.md section 5.2b) and, in a list ordered by a
- * consumption figure, that figure below it with the other five on request (`RowFigures`).
+ * The row of a task list: the link to the task's tab "Details" (06-web.md section 5.2b) over every column but the
+ * last activity, which stands beside it as a control of its own (the exact time on a press, C7: no control inside a
+ * link) and, in a list ordered by a consumption figure, that figure below with the other five on request
+ * (`RowFigures`). In the overview the row is a card on a phone and the columns of the table from `md`: the link spans
+ * the first four of them and takes their widths from the row (a subgrid).
  */
 export function TaskItem({ item }: RowProps<TaskItemData>) {
-  const link = (
-    <Link
-      className={
-        item.overview === true
-          ? 'grid min-h-11 grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700 md:grid-cols-[minmax(0,3fr)_minmax(7rem,1fr)_minmax(10rem,1.35fr)_minmax(7rem,1fr)_minmax(10rem,1.2fr)] md:items-center md:gap-4 md:rounded-none md:border-0'
-          : ROW
-      }
-      to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
-    >
-      <Columns item={item} link />
-    </Link>
-  );
-  if (item.figures === undefined || item.figures === null) return link;
+  const to = `/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`;
+  const row =
+    item.overview === true ? (
+      <div
+        className={`grid grid-cols-1 gap-2 rounded-lg border border-gray-200 bg-white px-4 py-3 ${OVERVIEW_COLUMNS} md:items-center md:gap-4 md:rounded-none md:border-0`}
+      >
+        <Link
+          className={`grid min-h-11 min-w-0 grid-cols-1 gap-2 rounded ${FOCUS} md:col-span-4 md:items-center md:gap-4 md:[grid-template-columns:subgrid]`}
+          to={to}
+        >
+          <Columns item={item} link />
+        </Link>
+        <Activity item={item} />
+      </div>
+    ) : (
+      <div className="flex min-w-0 items-center gap-x-3 pr-2">
+        <Link className={`${ROW} min-w-0 flex-1`} to={to}>
+          <Columns item={item} link />
+        </Link>
+        <Activity item={item} />
+      </div>
+    );
+  if (item.figures === undefined || item.figures === null) return row;
   return (
     <div className="flex min-w-0 flex-col">
-      {link}
+      {row}
       <RowFigures row={item.row} order={item.figures} />
     </div>
   );
@@ -337,13 +359,14 @@ interface BoardCardProps {
   readonly setsize: number;
 }
 
-/** One board card: the same loaded row, reduced to the facts the board needs. */
+/** One board card: the same loaded row, reduced to the facts the board needs. The card's link holds the title, the
+ *  workgroup, the state and the owner; the last activity stands below it, a control of its own (C7). */
 function BoardCard({ item, position, setsize }: BoardCardProps) {
   const { t } = useI18n();
   const activity = parseTime(item.row.last_activity_at);
   return (
     <div
-      className="min-w-0 rounded-lg focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+      className={`flex min-w-0 flex-col rounded-lg border border-gray-200 bg-white ${FOCUS}`}
       data-key={item.row.task_id}
       role="listitem"
       tabIndex={-1}
@@ -351,7 +374,7 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
       aria-posinset={position}
     >
       <Link
-        className="flex min-h-11 min-w-0 flex-col gap-2 rounded-lg border border-gray-200 bg-white p-3 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-700"
+        className={`flex min-h-11 min-w-0 flex-col gap-2 rounded-lg px-3 pt-3 ${FOCUS}`}
         to={`/o/${encodeURIComponent(item.org)}/t/${encodeURIComponent(item.row.task_id)}?tab=details`}
         data-testid="tasks.board.card"
         data-task={item.row.task_id}
@@ -359,13 +382,13 @@ function BoardCard({ item, position, setsize }: BoardCardProps) {
         <TaskTitle title={item.title} overview />
         <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">{item.workgroup}</span>
         <StatusMark row={item.row} attention={item.attention} />
-        <span className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1 text-xs text-gray-600">
-          <span className="min-w-0 [overflow-wrap:anywhere]">{item.owner ?? t('tasks.owner.unknown')}</span>
-          <span className="ml-auto shrink-0">
-            <TimeLabel at={activity} now={item.now} plain testId="tasks.board.card.activity" />
-          </span>
+        <span className="min-w-0 text-xs text-gray-600 [overflow-wrap:anywhere]">
+          {item.owner ?? t('tasks.owner.unknown')}
         </span>
       </Link>
+      <span className="flex min-w-0 justify-end px-3 pb-2 text-xs text-gray-600">
+        <TimeLabel at={activity} now={item.now} testId="tasks.board.card.activity" />
+      </span>
     </div>
   );
 }

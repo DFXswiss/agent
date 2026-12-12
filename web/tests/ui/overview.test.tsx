@@ -174,9 +174,19 @@ describe('task overview', () => {
       'min-w-0',
       '[overflow-wrap:anywhere]',
     );
-    expect(
-      screen.getAllByTestId('tasks.board.card')[0]!.querySelector('time')?.parentElement?.parentElement,
-    ).toHaveClass('flex-wrap', 'min-w-0');
+    // the last activity of a card (C7): its exact time on a press, below the card's link and never inside it
+    const firstCard = screen.getAllByTestId('tasks.board.card')[0]!;
+    expect(firstCard.querySelector('time, button')).toBeNull();
+    const cardTime = within(firstCard.parentElement!).getByTestId('tasks.board.card.activity');
+    expect(firstCard.parentElement).toHaveAttribute('role', 'listitem');
+    expect(firstCard.parentElement).toHaveClass('rounded-lg', 'border', 'bg-white');
+    expect(cardTime.closest('a')).toBeNull();
+    const cardToggle = within(cardTime).getByTestId('tasks.board.card.activity.toggle');
+    expect(cardToggle).toHaveClass('min-h-11', 'min-w-11');
+    expect(within(cardTime).getByTestId('tasks.board.card.activity.exact')).toBeEmptyDOMElement();
+    fireEvent.click(cardToggle);
+    expect(within(cardTime).getByTestId('tasks.board.card.activity.exact')).not.toBeEmptyDOMElement();
+    fireEvent.click(cardToggle);
     expect(screen.getAllByTestId('tasks.board.card')[0]!.getAttribute('href')).toContain('?tab=details');
     fireEvent.focus(screen.getAllByTestId('tasks.board.card')[0]!);
     fireEvent.focus(screen.getByRole('group', { name: 'Board column' }).getElementsByTagName('button')[0]!);
@@ -197,7 +207,12 @@ describe('task overview', () => {
     expect(within(first).getByLabelText(/^Workgroup:/)).toBeInTheDocument();
     expect(within(first).getByLabelText(/^Status:/)).toBeInTheDocument();
     expect(within(first).getByLabelText(/^Owner:/)).toBeInTheDocument();
-    expect(within(first).getByLabelText(/^Last activity:/)).toBeInTheDocument();
+    // the last activity is a control of its own: its cell carries the label of its column, its button the time
+    expect(within(first).getByTestId('tasks.row.activity').parentElement).toHaveAttribute(
+      'data-label',
+      'Last activity',
+    );
+    expect(within(first).getByRole('button', { name: /show the exact time$/ })).toBeInTheDocument();
     for (const heading of ['Title', 'Workgroup', 'Status', 'Owner', 'Last activity']) {
       expect(screen.getAllByText(heading).length).toBeGreaterThan(0);
     }
@@ -422,7 +437,10 @@ describe('task overview', () => {
     const firstRow = screen.getAllByTestId('tasks.row')[0]!;
     expect(firstRow).toHaveClass('md:border-b', 'md:border-gray-100');
     expect(firstRow).not.toHaveClass('border-b', 'border-gray-100');
-    expect(within(firstRow).getByRole('link')).toHaveClass(
+    // the card of a phone and the columns of the table from `md` are the row's; its link spans every cell but the
+    // last activity, which is a control of its own beside it
+    const rowLink = within(firstRow).getByRole('link');
+    expect(rowLink.parentElement).toHaveClass(
       'rounded-lg',
       'border',
       'border-gray-200',
@@ -430,6 +448,9 @@ describe('task overview', () => {
       'md:rounded-none',
       'md:border-0',
     );
+    expect(rowLink).toHaveClass('md:col-span-4');
+    expect(within(firstRow).getByTestId('tasks.row.activity').closest('a')).toBeNull();
+    expect(within(firstRow).getByTestId('tasks.row.activity.toggle').tagName).toBe('BUTTON');
     const requested = listed(t);
     for (const wg of [t.wg, research, old]) expect(requested).toContain(`/v1/workgroups/${wg}/tasks`);
     expect([...requested].some((target) => target.includes(secret))).toBe(false);
