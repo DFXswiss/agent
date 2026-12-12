@@ -151,10 +151,12 @@ job `capacity.rebalance` runs a rule of its own in every round, with the gate of
    device, a turn that cannot be cut, an unanswered request, or the job's bound). The move itself shows on the task
    page as every move does (`task.moved`, the move note of ADR-631 section 9).
 7. **Limit: the hub sees a request only while it waits in the reported queue.** The rule judges the request in every
-   round from 600 s until the runner's time-out at 900 s, when it leaves the queue (`timeout`, `retry_after` 961 s); it
-   enters again only with the session's next request for that work VM, up to about 1861 s after the first. When the
-   rule judged `no_room`, `held` or `moved_lately` between 600 s and 900 s and nothing changed before 900 s, its next
-   look is therefore after about 31 minutes, also when room appeared meanwhile. **Open owner decision**: whether the
+   round from 600 s until the runner's time-out at 900 s, when it leaves the queue (`timeout`, `retry_after` 961 s =
+   `WORKVM_QUEUE_SECONDS` + `ASK_AGAIN_S`); it enters again only with the session's next request for that work VM:
+   about 1861 s after the first when the session waits exactly the `retry_after`, and up to about 2761 s while its
+   kept place lasts (`WorkVms._kept_seconds`, 2 x 900 + 61 = 1861 s from the time-out). When the rule judged
+   `no_room`, `held` or `moved_lately` between 600 s and 900 s and nothing changed before 900 s, its next look is
+   therefore after about 31 minutes at the earliest and up to about 46 minutes, also when room appeared meanwhile. **Open owner decision**: whether the
    hub looks a second time while the request is out of the queue (for example from the task's newest `timeout`, which
    the device does not report today); this ADR does not decide it.
 
