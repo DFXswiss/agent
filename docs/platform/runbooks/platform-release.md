@@ -2,13 +2,21 @@
 
 Scope: how a commit reaches the hub and the platform runner devices of one environment
 ([ADR-758](../adr/758-three-environments-each-follows-its-branch.md), [ADR-618](../adr/618-platform-release-in-minutes.md)).
-There are three environments, and each follows one branch by itself: `develop` → DEV (`dev-agent.dfx.swiss`),
-`staging` → STG (`stg-agent.dfx.swiss`), `main` → production (`agent.dfx.swiss`). An environment runs commits of its
-branch only. The hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
+There are three environments, one branch each: `develop` → DEV (`dev-agent.dfx.swiss`), `staging` → STG
+(`stg-agent.dfx.swiss`), `main` → production (`agent.dfx.swiss`). An environment runs commits of its branch only. The
+hub comes first ([hub-operation.md §1](hub-operation.md#1-operating-rules)).
 
-**A merge is the release.** Nobody starts one: on the host of each environment a timer reads the head of the
-environment's branch and, when the hub runs another commit, builds the hub image of that commit and switches to it
-(§0). Nothing waits for a person or an approval after the merge. A commit reaches `staging` and `main` only through
+**In DEV and STG a merge is the release.** Nobody starts one: on the host of each of the two a timer reads the head of
+the environment's branch and, when the hub runs another commit, builds the hub image of that commit and switches to it
+(§0). Nothing waits for a person or an approval after the merge.
+
+**Production is released only after two SSH approvals** from two different approver devices (owner decision of
+2026-12-12, [ADR-758 amendment](../adr/758-three-environments-each-follows-its-branch.md#amendment-2026-12-12-production-only-after-two-device-approvals)).
+A merge into `main` is not the release of production. The release timer of the production host is off; an operator
+releases a commit of `main` by hand with the steps of §0, and only after the two approvals of that commit. Open: no
+tool for the two device approvals exists yet.
+
+A commit reaches `staging` and `main` only through
 the release pull requests `develop` -> `staging` and `staging` -> `main`, which only the release automation opens
 (`.github/workflows/auto-release-pr.yaml`); never open one by hand or from a session.
 
@@ -20,8 +28,10 @@ runs, to the devices of that environment.
 
 ## 0. The hub's automatic release, step by step
 
-The host's timer runs these steps in this order for the head commit of the environment's branch; the running hub
-serves until step 4. A step that turns red ends the release (step 5 first decides its way back, below). A commit that is at fault is marked on the host and not
+In DEV and STG the host's timer runs these steps in this order for the head commit of the environment's branch. In
+production the timer is off: an operator runs the same steps by hand for the release commit, and starts only after
+two SSH approvals of that commit from two different approver devices (open: no tool for these approvals yet). The
+running hub serves until step 4. A step that turns red ends the release (step 5 first decides its way back, below). A commit that is at fault is marked on the host and not
 tried again - the next head of the branch is the next attempt; a red plan (step 2) is marked only when it repeats,
 and a failure of the host (step 3) marks nothing: the timer tries the same commit again on its next run.
 

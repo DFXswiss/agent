@@ -6,6 +6,8 @@ request is the release pull request that is not held) and ADR-061 (one release p
 Amended by [ADR-854](854-only-lean-checks-run-automatically.md) (2026-12-09): a release pull request waits for the
 label `CI` before its heavy suites run, and a push to `develop`, `staging` or `main` runs only the
 light checks (`platform-static`, `platform-web`), not `test.yml` or `platform-runner.yml` (section 3).
+Amended on 2026-12-12 (decision of the owner, [Amendment](#amendment-2026-12-12-production-only-after-two-device-approvals)):
+production is released only after two SSH approvals from two different approver devices; DEV and STG stay as decided.
 
 - [KONZEPT](../KONZEPT.md): [E-50](../KONZEPT.md#e-50), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -209,3 +211,21 @@ hub. Which devices belong to DEV and to STG is a decision of the owner, taken ou
 - The release pull requests are merged with a merge commit, never squashed: the automation compares the branches by
   their commits, and a squashed release would leave the base without the head's commits, so a release pull request
   would open again after every push. That is a setting of the repository as well.
+
+## Amendment 2026-12-12: production only after two device approvals
+
+The owner, 2026-12-12 (in translation): production may only be rolled out after two SSH approvals from two different
+approver devices. This replaces, for production only, the parts of this decision that make a merge into `main` the
+release of production (the summary, sections 2 and 3 and the Consequences, as far as they speak of production). DEV
+(`develop`) and STG (`staging`) keep following their branch by themselves, without approval.
+
+- A merge into `main` by a person is not the release of production. `main` stays the branch of production: production
+  runs commits of `main` only, and they reach `main` only through the release pull request `staging` -> `main`.
+- The host of production runs no release timer: it is switched off, and production does not follow the head of `main`
+  by itself.
+- An operator releases a commit of `main` to production by hand, with the steps of section 5, and starts only after
+  two SSH approvals of that commit from two different approver devices. A release back to an older commit is a
+  release as well.
+- The workflow `agent-core-prd.yaml` stays disabled.
+- Open: no tool for the two device approvals exists yet. Until it does, a production release is a manual step of an
+  operator after the two approvals.
