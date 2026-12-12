@@ -23,13 +23,20 @@
 // is not read (or a hub of an older release has none) the field is not shown and the task takes the default.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
+// How the task is handled (ADR-1012, `HandlingChoice`, only while the hub has the feature on): above the prompt field;
+// "One session" and "Orchestrator session" send the task with its prompt and `handling`; "To-do only" captures the task
+// instead (`POST /v1/tasks` with the sealed `task.meta` only, `handling.ts` `todoMeta`: no agent starts, no device, no
+// files) and opens its page – the fields that only an agent's start takes are not shown meanwhile.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
+import { todoMeta } from '../../core/tasks/handling';
 import { AUTOMATIC_PLACEMENT, samePlacement } from '../../core/tasks/placement';
 import { selectable } from '../../core/tasks/models';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
+import { type PreparedCapture, prepareCapture, sendCapture } from '../../core/tasks/tickets';
+import { HandlingChoice, useHandling } from './HandlingChoice';
 import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
@@ -91,6 +98,11 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
       : DEFAULT_MODEL;
   const directory = useDirectory(org, false);
   const prepared = useRef<PreparedTask | null>(null);
+  const handling = useHandling(org);
+  // "To-do only": the task is captured, nothing starts (module comment)
+  const todo = handling.on && handling.value === 'todo';
+  const sentHandling = handling.on && handling.value !== 'todo' ? handling.value : undefined;
+  const capture = useRef<{ readonly key: string; readonly prepared: PreparedCapture } | null>(null);
   const { devices, choice, picked, setChoice } = useDeviceChoice(wg);
   // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
   // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent. A device
@@ -104,8 +116,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   useAboveKeyboard(form);
   const label = useId();
   const sending = status.kind === 'sending';
-  const disabled = sending || !online || !sendable(text);
   const attachments = useAttachments();
+  // a captured task takes no files: they go with a prompt
+  const filesInTodo = todo && attachments.items.length > 0;
+  const disabled = sending || !online || !sendable(text) || filesInTodo;
   const handlers = attachHandlers(attachments, sending);
   const mention = mentionsGithub(text);
   const offerGithub = githubStatus !== 'connected' && (github || (mention && githubStatus !== 'unknown'));
@@ -121,6 +135,25 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
     if (disabled) return;
     const startedAt = Date.now();
     setStatus({ kind: 'sending', startedAt, assigning: false });
+    if (todo) {
+      // "To-do only": the task is captured (the same request again after a failure that can pass, as below)
+      const key = JSON.stringify([org, wg, text]);
+      try {
+        const known = capture.current;
+        const ready =
+          known?.key === key ? known.prepared : await prepareCapture(app.tasks, { org, wg, meta: todoMeta(text) });
+        capture.current = { key, prepared: ready };
+        const row = await sendCapture(app.tasks, ready);
+        capture.current = null;
+        // nothing started: the task opens on "Details"
+        navigate(`/o/${encodeURIComponent(org)}/t/${encodeURIComponent(row.task_id)}`);
+      } catch (failure) {
+        const code = sendErrorCode(failure);
+        if (!RETRYABLE.has(code)) capture.current = null;
+        setStatus({ kind: 'error', code });
+      }
+      return;
+    }
     try {
       // the files first: the prompt names only objects the hub holds complete (ADR-109)
       const refs = await attachments.upload(app.tasks, org, wg);
@@ -134,7 +167,8 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
         samePlacement(known.placement, placement) &&
         (known.body.github_identity ?? AUTOMATIC) === identity &&
         sameModes(known.body.modes ?? [], modes) &&
-        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel
+        (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
+        known.body.handling === sentHandling
           ? known
           : await prepareTask(app.tasks, {
               org,
@@ -145,6 +179,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
               ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
+              ...(sentHandling !== undefined && { handling: sentHandling }),
             });
       prepared.current = task;
       const sent = await sendTask(app.tasks, task, {
@@ -205,6 +240,14 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             ))}
           </ul>
         )}
+        {handling.on && (
+          <HandlingChoice
+            value={handling.value}
+            onChange={handling.choose}
+            disabled={sending}
+            testId="composer.handling"
+          />
+        )}
         <label htmlFor={label} className="sr-only">
           {t('home.prompt.label')}
         </label>
@@ -221,7 +264,13 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           data-testid="composer.prompt"
         />
         <AttachmentList attachments={attachments} disabled={sending} testId="composer.attachments" />
-        {offered && (
+        {filesInTodo && (
+          <p className="text-sm text-gray-700" role="status" data-testid="composer.handling.files">
+            {t('handling.todo.files')}
+          </p>
+        )}
+        {/* the fields only an agent's start takes: not shown while "To-do only" is chosen */}
+        {!todo && offered && (
           <PlacementSelect
             org={org}
             devices={devices}
@@ -231,25 +280,29 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             disabled={sending}
           />
         )}
-        <IdentityChoice
-          org={org}
-          wg={wg}
-          orgName={directory.orgName}
-          value={identity}
-          onChange={setIdentity}
-          disabled={sending}
-          testId="composer.identity"
-        />
-        {models.status === 'ready' && (
-          <ModelChoice
-            list={models.list}
-            value={chosenModel}
-            onChange={setModel}
-            disabled={sending}
-            testId="composer.model"
-          />
+        {!todo && (
+          <>
+            <IdentityChoice
+              org={org}
+              wg={wg}
+              orgName={directory.orgName}
+              value={identity}
+              onChange={setIdentity}
+              disabled={sending}
+              testId="composer.identity"
+            />
+            {models.status === 'ready' && (
+              <ModelChoice
+                list={models.list}
+                value={chosenModel}
+                onChange={setModel}
+                disabled={sending}
+                testId="composer.model"
+              />
+            )}
+            <ModeChoice value={modes} onChange={setModes} disabled={sending} />
+          </>
         )}
-        <ModeChoice value={modes} onChange={setModes} disabled={sending} />
         <div className="flex items-center gap-3">
           <button
             type="submit"
@@ -259,7 +312,7 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           >
             {online ? t('home.send') : t('home.offline')}
           </button>
-          <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />
+          {!todo && <AttachButton attachments={attachments} disabled={sending} testId="composer.attach" />}
           <span className="hidden text-xs text-gray-600 md:inline">{t('home.send.shortcut')}</span>
         </div>
         {status.kind === 'error' && (
@@ -273,7 +326,10 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             <p>{error(status.code).body}</p>
           </div>
         )}
-        {status.kind === 'sending' && <PreparingPanel startedAt={status.startedAt} assigning={status.assigning} />}
+        {/* the countdown of an agent's start: none for a captured task */}
+        {status.kind === 'sending' && !todo && (
+          <PreparingPanel startedAt={status.startedAt} assigning={status.assigning} />
+        )}
       </form>
       {offerGithub && (
         <div className="flex flex-col gap-2 rounded border border-gray-300 p-3" data-testid="composer.github-hint">

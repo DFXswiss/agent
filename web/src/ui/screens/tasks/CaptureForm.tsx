@@ -5,6 +5,10 @@
 // same request (same task ID). After the capture the form closes and links the new task. Once a topic is chosen the
 // form shows the topic's custom fields, and the organization's labels (ADR-455): set ones follow the capture as the
 // task's first `task.fields` (a unique text another task of the topic holds is refused before the capture).
+// While the hub has the feature `task_handling` on (ADR-1012, `HandlingChoice`), the form offers how the task is
+// handled, preselected with the organization's choice: "To-do only" captures it as before; "One session" and
+// "Orchestrator session" send it with its first prompt (title and description) and `handling`, so its agent starts at
+// once (`handling.ts` `prepareStarted`, `sendTask`; the same request again after a lost answer).
 import { useId, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
@@ -19,8 +23,10 @@ import {
 } from '../../../core/tasks/fields';
 import type { TaskRow } from '../../../core/store/slices/tasks';
 import { readableWorkgroups } from '../../../core/tasks/overview';
-import { SendError, sendErrorCode } from '../../../core/tasks/send';
+import { prepareStarted } from '../../../core/tasks/handling';
+import { type PreparedTask, SendError, sendErrorCode, sendTask } from '../../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../../core/tasks/tickets';
+import { HandlingChoice, useHandling } from '../../composer/HandlingChoice';
 import { useI18n } from '../../i18n';
 import { useAppEnv } from '../../shell/context';
 import { FieldInput, FieldLabel, type RawValue, rawOf, useFieldDefs, useLabels, valueError } from './fieldkit';
@@ -32,7 +38,7 @@ import '../../../core/i18n/lazy/tickets';
 
 interface Kept {
   readonly input: string;
-  readonly prepared: PreparedCapture;
+  readonly prepared: PreparedCapture | PreparedTask;
 }
 
 export function CaptureForm({
@@ -77,6 +83,9 @@ export function CaptureForm({
   const defs = useFieldDefs(org, values.topic === '' ? null : values.topic);
   const known = useLabels(org);
   const { state, userId } = useOrgView(org);
+  const handling = useHandling(org);
+  // "One session" or "Orchestrator session": the task starts with its first prompt (module comment)
+  const started = handling.on && handling.value !== 'todo' ? handling.value : null;
   if (wgs.length === 0) return null;
   // the captured task keeps the workgroup, title, topic and the other ticket fields it was captured with: once captured
   // (its values failed), only the custom values and labels can change before "Save" writes them again
@@ -96,7 +105,7 @@ export function CaptureForm({
     setBusy(true);
     setCode(null);
     setLater(null);
-    const input = JSON.stringify([wg, values]);
+    const input = JSON.stringify([wg, values, started]);
     try {
       const set = customSet();
       // a unique text another task of the topic holds is refused before the task is captured
@@ -118,19 +127,24 @@ export function CaptureForm({
       // a task captured already (its values failed before) is not captured a second time
       let row = captured;
       if (row === null) {
+        const ticket = {
+          org,
+          wg,
+          meta: values,
+          urgency: values.urgency,
+          assigneeId: values.assignee === '' ? null : values.assignee,
+          topicId: values.topic === '' ? null : values.topic,
+        };
         const prepared =
           kept?.input === input
             ? kept.prepared
-            : await prepareCapture(app.tasks, {
-                org,
-                wg,
-                meta: values,
-                urgency: values.urgency,
-                assigneeId: values.assignee === '' ? null : values.assignee,
-                topicId: values.topic === '' ? null : values.topic,
-              });
+            : started === null
+              ? await prepareCapture(app.tasks, ticket)
+              : await prepareStarted(app.tasks, { ...ticket, handling: started });
         setKept({ input, prepared });
-        row = await sendCapture(app.tasks, prepared);
+        // a task with its first prompt is sent like the composer's (the device step first); a to-do is captured
+        row =
+          'prompt' in prepared ? (await sendTask(app.tasks, prepared)).task : await sendCapture(app.tasks, prepared);
         setKept(null);
         setCaptured(row);
       }
@@ -206,6 +220,14 @@ export function CaptureForm({
           {t('tickets.capture.heading')}
         </h2>
         <p className="text-sm text-gray-700">{t('tickets.capture.intro')}</p>
+        {handling.on && (
+          <HandlingChoice
+            value={handling.value}
+            onChange={handling.choose}
+            disabled={fixed}
+            testId="tickets.capture.handling"
+          />
+        )}
         {wgs.length > 1 && (
           <div className="flex flex-col gap-1">
             <label htmlFor={wgId} className="text-sm font-medium">

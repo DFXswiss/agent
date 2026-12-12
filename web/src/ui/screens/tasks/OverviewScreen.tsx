@@ -7,7 +7,8 @@
 // search and the GitHub organisation and repository (in the browser: sealed; bounded per request, `scan.ts`). Order:
 // latest activity, newest, or most urgent first. The closed "More filters and figures" card contains the counters per
 // situation, status and urgency (`TaskCounters.tsx`); a click on one filters. "Capture task"
-// records a task without an agent in a writable workgroup of the route's organization (E-41).
+// records a task without an agent in a writable workgroup of the route's organization (E-41). While the hub has the
+// feature `task_handling` on, "More filters" also filters by how a task is handled (`HandlingFilter.tsx`, ADR-1012).
 // Filters live in the screen's state, not in the URL: a search text in the address would reach the hub on a reload.
 // The one exception is the situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen,
 // the list shows exactly the tasks of that situation, as the hub's
@@ -21,6 +22,7 @@ import { countsScope } from '../../../core/tasks/counts';
 import { stripped } from '../../../core/tasks/fields';
 import { NONE, ORDERS, type Order } from '../../../core/tasks/filters';
 import { groupingFor, toggleCollapsed } from '../../../core/tasks/grouping';
+import { HANDLING_COLUMN, taskHandlingOn, viewColumns } from '../../../core/tasks/handling';
 import { readableWorkgroups } from '../../../core/tasks/overview';
 import { writableWorkgroups } from '../../../core/tasks/send';
 import {
@@ -61,6 +63,7 @@ import {
 import { selectLogs, useTopicsOf } from './tickets';
 import { useFieldDefs, useFieldNamesOf, useLabelsOf } from './fieldkit';
 import { GroupControl, type GroupProps, type Grouping, NO_GROUPING, useGroupName } from './Grouping';
+import { HandlingFilter } from './HandlingFilter';
 import { LabelsDialog } from './LabelsDialog';
 import { LabelFilter, labelFilters, shownColumns, TableView } from './TableView';
 import { useViews, ViewsBar } from './ViewsBar';
@@ -205,6 +208,7 @@ export function OverviewScreen() {
   const captureId = useId();
   const { state, userId } = useOrgView(org);
   const profile = useStore((store) => store.me.profile, app.store);
+  const handlingOn = useStore(taskHandlingOn, app.store);
   const allKey = [org, ...meOrgs(profile).flatMap((item) => (item.org_id === org ? [] : [item.org_id]))].join(',');
   const all = useMemo(() => allKey.split(','), [allKey]);
   const selectAll = useMemo(() => selectLogs(allKey), [allKey]);
@@ -432,12 +436,11 @@ export function OverviewScreen() {
       title: '',
       notUnique: table.notUnique,
     },
-    columns: table.columns,
+    // without the column of the handling (ADR-1012: no column of a view, `viewColumns`)
+    ...viewColumns(table),
     // a list order that is no column of the contract (`view_column`: an order by consumption) is not kept: the view
     // takes the default order, and the views bar says so (`orderKept`)
     sort: mode === 'table' ? table.sort : isColumn(order) ? { column: order, direction: 'desc' } : null,
-    widths: table.widths,
-    titles: table.titles,
     // the chosen grouping, also while it does not apply (definitions not loaded yet): saving keeps a stored `group_by`
     groupBy: grouping.by,
     collapsed: grouping.collapsed,
@@ -710,6 +713,13 @@ export function OverviewScreen() {
             includeOverview={mode !== 'board'}
             overviewCounts={loaded.counts?.byOverview}
           />
+          {/* how the tasks are handled (ADR-1012; while the table shows its column, in that column's header) */}
+          {handlingOn && !headerColumns.has(HANDLING_COLUMN) && (
+            <HandlingFilter
+              filters={table.filters}
+              onFilters={(filters) => setTable({ ...table, filters: [...filters] })}
+            />
+          )}
         </div>
       </details>
       <div className="flex flex-wrap items-end gap-x-4 gap-y-2" data-testid="tasks.views">

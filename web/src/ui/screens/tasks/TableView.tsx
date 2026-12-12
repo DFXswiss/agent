@@ -20,6 +20,9 @@
 //   scrolls sideways inside its frame, never the page.
 // - Grouped (ADR-455 section 5a, `Grouping.tsx`): one `<tbody>` per group with its header (name, count; a click
 //   collapses or expands it); the rows keep the table's order inside their group.
+// - The column "Handling" (ADR-1012) while the hub has the feature `task_handling` on: the hub's handling of each row,
+//   filtered in its header by the overview's handling filter (`HandlingFilter.tsx`); read-only (the task page changes
+//   it) and never part of a saved view (`handling.ts` `viewColumns`).
 import { type ReactNode, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { parseTime } from '../../../core/encoding/time';
@@ -41,6 +44,7 @@ import {
   withValue,
 } from '../../../core/tasks/fields';
 import { groupRows, selectGroupKeys } from '../../../core/tasks/grouping';
+import { HANDLING_COLUMN, taskHandlingOn } from '../../../core/tasks/handling';
 import type { Label } from '../../../core/tasks/labels';
 import { PAGE_SIZE, titles } from '../../../core/tasks/list';
 import {
@@ -109,6 +113,7 @@ import { Picker } from '../../lists/Picker';
 import type { RowProps } from '../../lists/WindowedList';
 import { scanPages, useSearchScan } from './scan';
 import { type GroupProps, GroupHeader } from './Grouping';
+import { HandlingSelect } from './HandlingFilter';
 import { RowWindowNav, useRowWindow } from './RowWindow';
 import { ScanStatus } from './TaskTable';
 import { type Person, selectLogs, topicLabel, useTopicsOf, usePeopleOf } from './tickets';
@@ -264,6 +269,8 @@ function cellText(t: (key: string) => string, names: Names, row: TaskRow, column
     case 'created':
     case 'activity':
       return names.time(value as string);
+    case HANDLING_COLUMN:
+      return t(`handling.value.${value as string}`);
     default:
       return String(value);
   }
@@ -630,6 +637,18 @@ function ColumnFilterInput({
     );
   }
   const field = names.field(column);
+  if (column === HANDLING_COLUMN) {
+    // the overview's filter of the handling (ADR-1012), the same one as in its "More filters"
+    return (
+      <HandlingSelect
+        filters={config.filters}
+        onFilters={(filters) => onConfig({ ...config, filters: [...filters] })}
+        className={INPUT}
+        label={t('ticketing.table.filter-named', { name })}
+        testId={testId}
+      />
+    );
+  }
   if (column === 'labels') {
     // the dashboard's label filter (every chosen label), shared with the list
     return <LabelFilter label={name} labels={labels} values={labelFilter} onChange={onLabelFilter} testId={testId} />;
@@ -977,6 +996,7 @@ export function TableView(props: TableViewProps) {
     app.store,
   );
   const userId = useStore((state) => state.me.userId, app.store);
+  const handlingOn = useStore(taskHandlingOn, app.store);
   const now = useNow(true, 30_000);
   const [editing, setEditing] = useState<{ readonly task: string; readonly column: string } | null>(null);
   // the dashboard's own filters stand in their headers (hub filters, the search of the title column, the chosen
@@ -1137,6 +1157,8 @@ export function TableView(props: TableViewProps) {
   const available = [
     ...new Set([
       ...BUILTIN_COLUMNS,
+      // the handling (ADR-1012) while the hub has the feature on: a column of the overview, never of a saved view
+      ...(handlingOn ? [HANDLING_COLUMN] : []),
       ...fields.filter((f) => f.archived !== true).map((f) => fieldColumn(f.id)),
       ...config.columns,
     ]),
