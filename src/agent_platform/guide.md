@@ -1259,7 +1259,11 @@ drives or reads your other tabs. That tab has your sign-ins - it acts as you, wh
 operation (or a standing permission of the category `browser`) is your gate. The bridge never reads Chrome's cookie or
 password store; `evaluate` runs as the page's own script and reads what that script reads (cookies without
 `HttpOnly`, the values of its fields), and the question shows the whole expression. A snapshot never shows a password
-field's value.
+field's value. The tab never reaches this computer: an address of it (also a name that resolves to one, or Chrome's
+own developer port) is refused and its requests are failed while an operation runs; a response that comes from this
+computer all the same ends the operation and closes the tab. Between operations the tab is frozen - nothing of its page
+runs -, every popup it opened is closed after each operation, and `host off` (also the bridge's start and end) closes
+the tab and its popups.
 
 One-time setup of Chrome: open `chrome://inspect/#remote-debugging` and switch on "Allow remote debugging for this
 browser instance" (Chrome writes its port into `DevToolsActivePort` of your profile, where the bridge finds it; Chrome

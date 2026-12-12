@@ -18,23 +18,37 @@ that names another host or port is refused (`no_browser`). Without such a Chrome
 sign-ins (one profile), which is the purpose: a signed-in browser acts as the owner (the owner's confirmation per
 operation is the gate, ADR-904 section 4).
 
-**What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input` and `Fetch` domains
-- never `Network`, `Storage` or `Browser` calls that read cookies, and never the password store.
+**What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch` and
+`Network` domains - `Network` only for the remote address of a response and the address of a WebSocket (`event`; its
+events also carry headers, which the bridge reads past and keeps nothing of) - never a `Network`, `Storage` or
+`Browser` call that reads cookies, and never the password store.
 
-**Never the browser's own endpoint (Review 1 of #1044 at c68142f, defect 1).** A page at the developer endpoint's own
-origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab. So the bridge never lets its
-tab reach this computer: `check` refuses a `navigate` to a loopback address (`local_host`: `localhost`, `127.0.0.0/8`,
-`::1`, `0.0.0.0`, in every spelling Chrome accepts), `Operation.navigate` refuses the endpoint's port on any host, and
-while an operation runs the tab's requests to the endpoint's port or a loopback host are failed by the browser itself
-(`Fetch.enable` with `blocked_patterns`, `Browser.event` answers `Fetch.requestPaused` with `Fetch.failRequest`), so a
-redirect, a `location` set by `evaluate`, a `fetch` or a frame cannot reach it either; a kept tab found at such an
-address between operations is closed (`tab`). A WebSocket of a page of another origin is refused by Chrome's own origin
-check. Every popup the tab opened (`openerId`, `popups`) is closed after each operation and with the tab, and
-`evaluate` runs without a user gesture, so it opens none. The connections to the endpoint never use a proxy
-(`trust_env=False`, `proxy=None`, defect 3). `evaluate` runs the session's
-expression as the page's own script: it reads what the page's script reads (cookies without `HttpOnly`, the values of
-its fields), nothing more; the snapshot never shows the value of a password field. That residual is the owner's to
-weigh in the question, which shows the whole expression.
+**Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
+endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
+this computer is the owner's local services. So the bridge never lets its tab reach this computer: `check` refuses a
+`navigate` to a host of this computer (`local_host`: `localhost`, loopback, unspecified, link-local and this computer's
+own addresses, in every spelling Chrome accepts), `Operation.navigate` refuses the endpoint's port on any host, and
+while an operation runs every request of the tab is paused (`PATTERNS`) and continued only when it does not reach this
+computer (`Browser.reaches_here`: the endpoint's port, a host of this computer, or a name that resolves - as the
+browser resolves it, through the system - to an address of this computer or not at all are failed with
+`Fetch.failRequest`), so a redirect, a `location` set by `evaluate`, a `fetch`, a frame or a DNS name of this computer
+cannot reach it. A response that arrives from an address of this computer all the same (a name the browser resolved
+otherwise, `Network.responseReceived`'s `remoteIPAddress`) or a WebSocket to this computer (`Network.webSocketCreated`,
+which `Fetch` does not pause) ends the operation and closes the tab (`violation`); such a request may have reached the
+service once. A tab found at such an address before an operation is closed (`tab`, after its requests are paused). A
+WebSocket of a page of another origin to the endpoint is refused by Chrome's own origin check. Every popup the tab
+opened (`openerId`, `popups`) is closed after each operation and with the tab, and `evaluate` runs without a user
+gesture. The connections to the endpoint never use a proxy (`trust_env=False`, `proxy=None`, defect 3).
+
+**Nothing runs between operations (pass 2 at eb18f64, defect A).** After every operation the tab is frozen
+(`Page.setWebLifecycleState`, which holds after the connection ends): no timer, request or delayed popup of its page
+runs until the next operation wakes it - code an earlier operation started resumes only while a later operation,
+confirmed by the owner, runs, and its popups are closed with that operation. `host off` and the bridge's start and end
+close the tab and its popups (`close_all`).
+
+**What `evaluate` reads.** It runs the session's expression as the page's own script: it reads what the page's script
+reads (cookies without `HttpOnly`, the values of its fields), nothing more; the snapshot never shows the value of a
+password field. That residual is the owner's to weigh in the question, which shows the whole expression.
 
 **Bounds.** One operation takes at most `OPERATION_SECONDS`, one protocol call at most `CALL_SECONDS`; a snapshot keeps
 `MAX_SNAPSHOT` characters, an evaluated value `MAX_VALUE`, a picture `MAX_IMAGE` characters of base64 (the JPEG of
@@ -217,9 +231,10 @@ def _browser_path(path: str) -> bool:
 
 
 def local_host(host: str) -> bool:
-    """The host names this computer (module docstring): `localhost` and its subdomains, a loopback or unspecified
-    address in every spelling Chrome accepts (`127.1`, `0x7f000001`, `2130706433`, `[::1]`, `[::ffff:127.0.0.1]`,
-    `0`), or no host at all."""
+    """The host names this computer (module docstring): `localhost` and its subdomains, an address of this computer
+    (`local_address`) in every spelling Chrome accepts (`127.1`, `0x7f000001`, `2130706433`, `[::1]`,
+    `[::ffff:127.0.0.1]`, `0`), or no host at all. A name that is no address is resolved per request
+    (`reaches_here`)."""
     name = host.strip("[]").rstrip(".").casefold()
     if name in ("", "localhost") or name.endswith(".localhost"):
         return True
@@ -230,18 +245,58 @@ def local_host(host: str) -> bool:
             address = ipaddress.IPv4Address(socket.inet_aton(name))
         except OSError:
             return False
+    return local_address(str(address))
+
+
+OWN_SECONDS = 30.0
+"""How long `own_addresses` keeps what it found (a laptop changes networks)."""
+_own: dict[str, Any] = {"at": -OWN_SECONDS, "found": frozenset()}
+
+
+def own_addresses() -> frozenset[str]:
+    """This computer's own addresses (best effort, kept `OWN_SECONDS`): those its name resolves to and those it would
+    send from towards the internet (IPv4 and IPv6, no packet is sent)."""
+    if time.monotonic() - _own["at"] < OWN_SECONDS:
+        return frozenset(_own["found"])
+    found: set[str] = set()
+    with contextlib.suppress(OSError):
+        for name in {socket.gethostname(), socket.getfqdn()}:
+            found.update(str(info[4][0]) for info in socket.getaddrinfo(name, None))
+    for family, target in ((socket.AF_INET, "192.0.2.1"), (socket.AF_INET6, "2001:db8::1")):
+        with contextlib.suppress(OSError), socket.socket(family, socket.SOCK_DGRAM) as probe:
+            probe.connect((target, 9))
+            found.add(str(probe.getsockname()[0]))
+    _own.update(at=time.monotonic(), found=frozenset(address.split("%")[0] for address in found))
+    return frozenset(_own["found"])
+
+
+def local_address(text: str) -> bool:
+    """The address is this computer (module docstring): loopback, unspecified, link-local, an IPv4 address mapped into
+    IPv6 that is one of those, or one of `own_addresses`; an address that does not parse counts as this computer."""
+    try:
+        address: ipaddress.IPv4Address | ipaddress.IPv6Address = ipaddress.ip_address(text.strip("[]").split("%")[0])
+    except ValueError:
+        return True
     if isinstance(address, ipaddress.IPv6Address) and address.ipv4_mapped is not None:
         address = address.ipv4_mapped
-    return address.is_loopback or address.is_unspecified
+    return address.is_loopback or address.is_unspecified or address.is_link_local or str(address) in own_addresses()
 
 
-def blocked_patterns(port: int) -> list[dict[str, str]]:
-    """The request patterns the browser fails while an operation runs (module docstring): the endpoint's port on any
-    host, and every loopback host."""
-    hosts = ("localhost", "*.localhost", "127.*", "[::1]", "[::ffff:127.*", "0.0.0.0", "[::]")
-    patterns = [f"*://*:{port}/*", f"*://*:{port}"]
-    patterns += [f"*://{host}{rest}" for host in hosts for rest in ("/*", ":*")]
-    return [{"urlPattern": pattern} for pattern in patterns]
+def resolve(host: str) -> list[str]:
+    """The addresses `host` resolves to on this computer, as the browser resolves it (the system's resolver); none when
+    it does not resolve."""
+    try:
+        return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except (OSError, UnicodeError):
+        return []
+
+
+EXEMPT: frozenset[tuple[str, int]] = frozenset()
+"""Addresses and ports of this computer the bridge may reach after all: none (the real-browser tests name the local
+server of their test pages here)."""
+PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}]
+"""Every request of the bridge's tab is paused while an operation runs and continued only when it does not reach this
+computer (`Browser.reaches_here`)."""
 
 
 class Browser:
@@ -262,7 +317,11 @@ class Browser:
         self.answered = FAILED_REQUEST
         self.events: list[str] = []
         self.failed: list[str] = []
-        """The addresses of the requests the bridge failed (`blocked_patterns`)."""
+        """The addresses of the requests the bridge failed (`reaches_here`)."""
+        self.violation: str | None = None
+        """The address of a response or WebSocket that reached this computer although its request passed (a name
+        that resolved differently for the browser): the operation ends and the tab is closed (`look`)."""
+        self.resolved: dict[str, list[str]] = {}
         self.port = urlsplit(url).port or 0
         self.stack = contextlib.ExitStack()
         try:
@@ -311,9 +370,31 @@ class Browser:
         return result if isinstance(result, dict) else {}
 
     def look(self) -> None:
-        """`Stopped` with `off` when the bridge was switched off (no watch: the closing of the tab, `close_tab`)."""
+        """`Stopped` with `off` when the bridge was switched off (no watch: the closing of the tab, `close_tab`), with
+        `failed` when a response reached this computer (`violation`)."""
         if self.watch is not None and self.watch.off():
             raise Stopped(hostgate.OFF)
+        if self.violation is not None:
+            raise Stopped("failed")
+
+    def reaches_here(self, url: str) -> bool:
+        """The request goes to this computer (module docstring): no web address (`http`, `https`, `ws`, `wss`), the
+        endpoint's port, a host of this computer (`local_host`), or a name that resolves to an address of this computer
+        or not at all - unless the address and port are `EXEMPT`."""
+        try:
+            parts = urlsplit(url)
+            port = parts.port or {"http": 80, "https": 443, "ws": 80, "wss": 443}.get(parts.scheme, 0)
+        except ValueError:
+            return True
+        host = parts.hostname or ""
+        if parts.scheme not in ("http", "https", "ws", "wss") or port == self.port:
+            return True
+        if local_host(host):
+            return (host.strip("[]"), port) not in EXEMPT
+        if host not in self.resolved:
+            self.resolved[host] = resolve(host)
+        addresses = self.resolved[host]
+        return not addresses or any(local_address(a) and (a, port) not in EXEMPT for a in addresses)
 
     def pump(self) -> None:
         """Read what the browser sends within one `STEP` (its events, kept in `events`); `failed` when the connection
@@ -328,21 +409,40 @@ class Browser:
             raise Unavailable("failed") from None
 
     def event(self, found: Mapping[str, Any]) -> None:
-        """One message of the browser that answers no call of the bridge: a paused request (`blocked_patterns`) is
-        failed at once; another event's name is kept in `events`."""
+        """One message of the browser that answers no call of the bridge: a paused request is continued, or failed when
+        it reaches this computer (`reaches_here`); a response or a WebSocket that reached this computer all the same is
+        a `violation`; another event's name is kept in `events`."""
         method = found.get("method")
         if not isinstance(method, str):
             return
+        raw = found.get("params")
+        params: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
         if method == "Fetch.requestPaused":
-            raw = found.get("params")
-            params: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
             raw = params.get("request")
             request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-            self.failed = [*self.failed[-99:], str(request.get("url"))[:MAX_URL]]
+            url = str(request.get("url"))
             self.answered += 1
-            failing = {"requestId": params.get("requestId"), "errorReason": "BlockedByClient"}
-            message = {"id": self.answered, "method": "Fetch.failRequest", "params": failing}
-            self.socket.send(json.dumps({**message, "sessionId": found.get("sessionId")}))
+            message: dict[str, Any] = {"id": self.answered, "sessionId": found.get("sessionId")}
+            if self.reaches_here(url):
+                self.failed = [*self.failed[-99:], url[:MAX_URL]]
+                message.update(
+                    method="Fetch.failRequest",
+                    params={"requestId": params.get("requestId"), "errorReason": "BlockedByClient"},
+                )
+            else:
+                message.update(method="Fetch.continueRequest", params={"requestId": params.get("requestId")})
+            self.socket.send(json.dumps(message))
+            return
+        if method == "Network.responseReceived":
+            raw = params.get("response")
+            response: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+            address, port = str(response.get("remoteIPAddress") or ""), response.get("remotePort")
+            if address and local_address(address) and (address.strip("[]"), port) not in EXEMPT:
+                self.violation = str(response.get("url"))[:MAX_URL]
+            return
+        if method == "Network.webSocketCreated":
+            if self.reaches_here(str(params.get("url"))):
+                self.violation = str(params.get("url"))[:MAX_URL]
             return
         self.events.append(method)
         del self.events[1000:]  # the first 1000 names are kept
@@ -410,25 +510,35 @@ def refused_address(url: str, port: int) -> bool:
     return local_host(parts.hostname or "") or found == port
 
 
+def _attach(browser: Browser, target: str) -> str:
+    """Attach to the bridge's tab: every request paused (`PATTERNS`), the remote addresses of responses watched
+    (`Network`), and the page woken from its freeze (`close_tab`)."""
+    session = str(browser.call("Target.attachToTarget", {"targetId": target, "flatten": True})["sessionId"])
+    browser.call("Fetch.enable", {"patterns": PATTERNS}, session)
+    browser.call("Network.enable", None, session)
+    browser.call("Page.setWebLifecycleState", {"state": "active"}, session)
+    return session
+
+
 def tab(browser: Browser, home: Home) -> str:
     """The protocol session of the bridge's own tab (module docstring): the kept one while it is open, else a new one
-    opened in the background. Popups of the kept tab are closed first, and a kept tab that shows an address of this
-    computer (`refused_address`, reached between two operations) is closed instead of used. While the operation runs,
-    the browser fails the tab's requests of `blocked_patterns`."""
+    opened in the background. Popups of the kept tab are closed first; then the tab is attached with its requests
+    paused (`_attach`), and only then its main frame's address is read: a kept tab that shows an address of this
+    computer (`reaches_here`) is closed instead of used (Review 1 pass 2 of #1044 at eb18f64)."""
     kept = _read_tab(home)
     pages = _pages(browser)
     if kept is not None and kept in pages:
         _close(browser, popups(pages, kept))
-        url = str(pages[kept].get("url", ""))
-        if url.startswith(("http:", "https:")) and refused_address(url, browser.port):
-            _close(browser, [kept])
-            kept = None
-    if kept is None or kept not in pages:
-        kept = str(browser.call("Target.createTarget", {"url": "about:blank", "background": True})["targetId"])
-        _write_tab(home, kept)
-    session = str(browser.call("Target.attachToTarget", {"targetId": kept, "flatten": True})["sessionId"])
-    browser.call("Fetch.enable", {"patterns": blocked_patterns(browser.port)}, session)
-    return session
+        session = _attach(browser, kept)
+        frame = browser.call("Page.getFrameTree", None, session).get("frameTree")
+        main = frame.get("frame") if isinstance(frame, dict) else None
+        url = str(main.get("url", "")) if isinstance(main, dict) else ""
+        if not (url.startswith(("http:", "https:")) and browser.reaches_here(url)):
+            return session
+        _close(browser, [kept])
+    kept = str(browser.call("Target.createTarget", {"url": "about:blank", "background": True})["targetId"])
+    _write_tab(home, kept)
+    return _attach(browser, kept)
 
 
 def _value(browser: Browser, session: str, expression: str) -> Any:
@@ -630,35 +740,58 @@ def operate(
     if watch.off(now=True):
         raise Unavailable(hostgate.OFF)
     browser = Browser(endpoint(environ, user_home, get), time.monotonic() + OPERATION_SECONDS, opener, watch)
-    stopped = False
+    stopped, session = False, None
     try:
-        operation = Operation(browser, tab(browser, home), watch)
-        return ACTIONS[op_type](operation, params)
+        session = tab(browser, home)
+        return ACTIONS[op_type](Operation(browser, session, watch), params)
     except ProtocolError:
         raise Unavailable("failed") from None
     except Stopped:
         stopped = True
         raise
     finally:
-        close_tab(browser, home, tab_too=stopped)
+        close_tab(browser, home, tab_too=stopped, session=session)
         browser.close()
 
 
-def close_tab(browser: Browser, home: Home, *, tab_too: bool = True) -> None:
-    """After every operation: close the popups the bridge's tab opened (`popups`, Review 1 of #1044 at c68142f, defect
-    2); after off or a timeout (`Stopped`, `tab_too`) the tab itself first, so no code the operation started in its
-    page keeps running, and forget it (the next operation opens a new one). Without the off watch and on a time of its
-    own (`CLOSE_SECONDS`); a browser that does not answer or a tab already closed leaves nothing more to do."""
+def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: str | None = None) -> None:
+    """After every operation (Review 1 pass 2 of #1044 at eb18f64, defect A): freeze the bridge's tab (`session`,
+    `Page.setWebLifecycleState` `frozen`, which holds after the connection ends), so no timer, request or delayed popup
+    of its page runs until the next operation wakes it (`_attach`); then close the popups it opened (`popups`), also one
+    opened in the last moment. After off or a timeout (`Stopped`, `tab_too`) the tab itself is closed first and
+    forgotten (the next operation opens a new one). Without the off watch and on a time of its own (`CLOSE_SECONDS`); a
+    browser that does not answer or a tab already closed leaves nothing more to do."""
     target = _read_tab(home)
     if tab_too:
         with contextlib.suppress(OSError):
             (home.path / TAB_FILE).unlink()
     if target is None:
         return
-    browser.watch = None
+    browser.watch, browser.violation = None, None
     browser.deadline = time.monotonic() + CLOSE_SECONDS
     with contextlib.suppress(Unavailable):
-        if tab_too:
-            _close(browser, [target])
+        with contextlib.suppress(ProtocolError):
+            if tab_too:
+                _close(browser, [target])
+            elif session is not None:
+                browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         with contextlib.suppress(ProtocolError):
             _close(browser, popups(_pages(browser), target))
+
+
+def close_all(home: Home, environ: Mapping[str, str], user_home: Path, **options: Any) -> bool:
+    """Close the bridge's tab and every popup it opened, and forget the tab (`host off`, and when the bridge starts
+    or stops serving; Review 1 pass 2 of #1044 at eb18f64, defect A). Nothing to do without a kept tab or without a
+    browser the bridge can reach (False)."""
+    if _read_tab(home) is None:
+        return False
+    try:
+        url = endpoint(environ, user_home, options.get("get", httpx.get))
+        browser = Browser(url, time.monotonic() + CLOSE_SECONDS, options.get("opener", connect))
+    except Unavailable:
+        return False
+    try:
+        close_tab(browser, home)
+    finally:
+        browser.close()
+    return True

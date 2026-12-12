@@ -31,7 +31,7 @@ from websockets.sync.server import Server, ServerConnection, serve
 from agent_platform import eventio, hostbridge, hostchrome, hostgate
 from agent_platform.hostchrome import Unavailable
 from agent_platform.state import Home
-from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh
+from tests.platform.tool.test_hostbridge import TASK, FakeAccount, fresh, view
 
 Json = dict[str, Any]
 BROWSER_PATH = "/devtools/browser/0b7c6f3e-test"
@@ -82,6 +82,10 @@ class FakeChrome:
         self.errors: dict[str, Json] = {}
         self.hang: set[str] = set()
         self.close: set[str] = set()
+        self.network: list[Json] = []
+        """`Network` events the browser sends after a navigation's answer."""
+        self.frames: dict[str, Any] = {}
+        """Answers of `Page.getFrameTree` by target (otherwise the target's address)."""
         self.paused: list[str] = []
         """Addresses of requests the browser pauses (`Fetch.requestPaused`) before it answers a navigation; `PAUSED` in
         `loaded` pauses one more while the bridge waits for the page."""
@@ -122,8 +126,11 @@ class FakeChrome:
             if method == "Page.navigate":
                 for number, url in enumerate(self.paused):
                     connection.send(json.dumps(self.pause(f"R{number}", url, call["sessionId"])))
-            connection.send(json.dumps({"id": call["id"], "result": self.result(method, call.get("params", {}))}))
+            answer = self.result(method, call.get("params", {}), call.get("sessionId"))
+            connection.send(json.dumps({"id": call["id"], "result": answer}))
             if method == "Page.navigate":
+                for sent in self.network:
+                    connection.send(json.dumps({**sent, "sessionId": call["sessionId"]}))
                 for event in self.loaded:
                     if event == "CLOSE":
                         connection.close()
@@ -140,8 +147,17 @@ class FakeChrome:
         params = {"requestId": request, "request": {"url": url}, "resourceType": "Document"}
         return {"method": "Fetch.requestPaused", "params": params, "sessionId": session}
 
-    def result(self, method: str, params: Json) -> Any:
+    def frame(self, session: str | None) -> Json:
+        """The main frame of the attached target, at the address the target list names (`frames` overrides it)."""
+        target = str(session or "")[2:]
+        if target in self.frames:
+            return cast(Json, self.frames[target])
+        url = next((info["url"] for info in self.targets if info["targetId"] == target), "about:blank")
+        return {"frameTree": {"frame": {"id": "F", "url": url}}}
+
+    def result(self, method: str, params: Json, session: str | None = None) -> Any:
         answers: dict[str, Callable[[], Any]] = {
+            "Page.getFrameTree": lambda: self.frame(session),
             "Target.getTargets": lambda: {"targetInfos": [*self.targets, "not an object"]},
             "Target.createTarget": lambda: self.create(params["url"]),
             "Target.attachToTarget": lambda: {"sessionId": "S-" + params["targetId"]},
@@ -176,8 +192,23 @@ def chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[FakeChr
     active.write_text(f"{found.port}\n{BROWSER_PATH}\n")
     monkeypatch.setattr(hostchrome, "SETTLE_SECONDS", 0.0)
     monkeypatch.setattr(hostchrome, "STEP", 0.0)
+    monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
     yield found
     found.server.shutdown()
+
+
+NAMES = {
+    "example.com": ["93.184.216.34"],
+    "cdn.example": ["2606:2800:220:1::1", "93.184.216.35"],
+    "here.example": ["93.184.216.36", "127.0.0.1"],  # one address of this computer is enough
+    "probe.test": ["127.0.0.1"],
+    "probe6.test": ["::1"],
+    "linklocal.test": ["169.254.169.254"],
+    "bridge.test": ["127.0.0.1"],
+    "rebind.test": ["93.184.216.37"],
+}
+"""What the system resolves names to (the tests' resolver: `hostchrome.resolve`); the browser of the real-browser tests
+maps the `.test` names with `--host-resolver-rules`. A name not listed does not resolve."""
 
 
 def operate(home: Home, user_home: Path, op_type: str, params: Json, watch: Any = None, **options: Any) -> Json:
@@ -301,7 +332,9 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
         operate(home, user_home, "host.browser.snapshot", {})
     assert chrome.methods().count("Target.createTarget") == 5
     # the protocol domains the bridge uses: never Network, Storage or Browser (cookies, passwords)
-    assert {method.split(".")[0] for method in chrome.methods()} <= {"Target", "Page", "Runtime", "Input", "Fetch"}
+    used = set(chrome.methods())
+    assert {method.split(".")[0] for method in used} <= {"Target", "Page", "Runtime", "Input", "Fetch", "Network"}
+    assert {method for method in used if method.startswith("Network.")} == {"Network.enable"}  # its events only
 
 
 # --- the actions -----------------------------------------------------------------------------------------------------
@@ -562,20 +595,37 @@ def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_re
     assert (found["ok"], found["error"]) == (False, hostchrome.REFUSED_ADDRESS)
     assert "Page.navigate" not in chrome.methods()
     enabled = next(call for call in chrome.calls if call["method"] == "Fetch.enable")
-    assert (enabled["params"], enabled["sessionId"]) == ({"patterns": hostchrome.blocked_patterns(chrome.port)}, "S-T1")
-    assert {"urlPattern": f"*://*:{chrome.port}/*"} in enabled["params"]["patterns"]
-    # the browser pauses a request to the endpoint (a redirect, a frame, the page's fetch): the bridge fails it
-    chrome.paused = [f"http://127.0.0.1:{chrome.port}/json/list"]
+    assert (enabled["params"], enabled["sessionId"]) == ({"patterns": hostchrome.PATTERNS}, "S-T1")
+    # every request is paused: the bridge fails those that reach this computer (the endpoint's port on any host, a
+    # host of this computer, a name that resolves to one or not at all, no web address) and continues the others
+    chrome.paused = [
+        f"http://127.0.0.1:{chrome.port}/json/list",
+        f"https://cdn.example:{chrome.port}/a.js",
+        "http://probe.test:8080/admin",
+        "http://probe6.test/",
+        "http://here.example/",
+        "http://linklocal.test/latest/meta-data",
+        "http://nowhere.invalid/",
+        "file:///etc/passwd",
+        "http://[::1",
+        "https://example.com/style.css",
+        "https://cdn.example/a.js",
+        "wss://example.com/socket",
+    ]
     chrome.loaded = ["PAUSED", "PAUSED-ODD", hostchrome.INTERACTIVE, hostchrome.LOADED]
     assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
-    failing = [call for call in chrome.calls if call["method"] == "Fetch.failRequest"]
-    assert [call["params"] for call in failing] == [
-        {"requestId": "R0", "errorReason": "BlockedByClient"},
-        {"requestId": "RL", "errorReason": "BlockedByClient"},
-        {"requestId": None, "errorReason": "BlockedByClient"},
+    answered = [call for call in chrome.calls if call["method"] in ("Fetch.failRequest", "Fetch.continueRequest")]
+    assert [(call["method"].split(".")[1], call["params"]["requestId"]) for call in answered] == [
+        *[("failRequest", f"R{number}") for number in range(9)],
+        ("continueRequest", "R9"),
+        ("continueRequest", "R10"),
+        ("continueRequest", "R11"),
+        ("failRequest", "RL"),
+        ("failRequest", None),
     ]
-    assert [call.get("sessionId") for call in failing] == ["S-T1", None, "S-T1"]
-    assert all(call["id"] > hostchrome.FAILED_REQUEST for call in failing)
+    assert all(call["params"].get("errorReason", "BlockedByClient") == "BlockedByClient" for call in answered)
+    assert [call.get("sessionId") for call in answered][-3:] == ["S-T1", None, "S-T1"]
+    assert all(call["id"] > hostchrome.FAILED_REQUEST for call in answered)
 
 
 @pytest.mark.parametrize(
@@ -602,8 +652,183 @@ def test_the_endpoints_port_is_refused_on_any_host_and_the_browser_fails_such_re
         ("2001:db8::1", False),
     ],
 )
-def test_the_hosts_of_this_computer(host: str, local: bool) -> None:
+def test_the_hosts_of_this_computer(host: str, local: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(hostchrome, "own_addresses", lambda: frozenset({"192.0.2.7", "2001:db8::7"}))
     assert hostchrome.local_host(host) is local
+
+
+@pytest.mark.parametrize(
+    ("address", "local"),
+    [
+        ("169.254.169.254", True),  # link-local: the metadata service of a cloud machine
+        ("fe80::1%en0", True),
+        ("[fe80::1]", True),
+        ("192.0.2.7", True),  # this computer's own address
+        ("2001:db8::7", True),
+        ("::ffff:192.0.2.7", True),
+        ("not an address", True),
+        ("93.184.216.34", False),
+        ("2606:2800:220:1::1", False),
+    ],
+)
+def test_the_addresses_of_this_computer(address: str, local: bool, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect B: loopback, unspecified, link-local and the computer's own
+    addresses are this computer."""
+    monkeypatch.setattr(hostchrome, "own_addresses", lambda: frozenset({"192.0.2.7", "2001:db8::7"}))
+    assert hostchrome.local_address(address) is local
+
+
+def test_own_addresses_and_names_are_found_on_this_computer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The real lookups (no test resolver): `localhost` resolves to the loopback, a name that does not resolve to none;
+    this computer's own addresses are kept `OWN_SECONDS` and found again after that."""
+    assert "127.0.0.1" in hostchrome.resolve("localhost")
+    assert hostchrome.resolve("nowhere.invalid") == []
+    assert hostchrome.resolve("a" * 300) == []  # a name the resolver refuses
+    monkeypatch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
+    found = hostchrome.own_addresses()
+    assert all("%" not in address for address in found)
+    assert hostchrome.own_addresses() == found  # kept
+
+    def failing(*args: Any, **options: Any) -> Any:
+        raise OSError("no network")
+
+    monkeypatch.setitem(hostchrome._own, "at", -hostchrome.OWN_SECONDS)
+    monkeypatch.setattr(socket, "getaddrinfo", failing)
+    monkeypatch.setattr(socket.socket, "connect", failing)
+    assert hostchrome.own_addresses() == frozenset()
+
+
+def test_a_response_or_websocket_of_this_computer_ends_the_operation_and_closes_the_tab(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect B: a name the browser resolved otherwise than the system (a
+    response from an address of this computer although the request passed) or a WebSocket to this computer (which
+    `Fetch` does not pause) ends the operation as `failed` and closes the tab."""
+    response = {"url": "http://rebind.test/", "remoteIPAddress": "127.0.0.1", "remotePort": 8080}
+    chrome.network = [{"method": "Network.responseReceived", "params": {"response": response}}]
+    assert refused(home, user_home, "host.browser.navigate", {"url": "http://rebind.test/"}) == "failed"
+    assert [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"] == [{"targetId": "T1"}]
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    chrome.network = [{"method": "Network.webSocketCreated", "params": {"url": "ws://probe.test:9000/"}}]
+    assert refused(home, user_home, "host.browser.navigate", {"url": "https://example.com/"}) == "failed"
+    # a response from elsewhere, one without an address (a cache) and a WebSocket elsewhere pass
+    chrome.network = [
+        {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": "93.184.216.34"}}},
+        {"method": "Network.responseReceived", "params": {"response": "odd"}},
+        {"method": "Network.responseReceived", "params": {"response": {"remoteIPAddress": ""}}},
+        {"method": "Network.webSocketCreated", "params": {"url": "wss://example.com/socket"}},
+    ]
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+
+
+def test_an_exempt_address_of_this_computer_is_reached(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """`EXEMPT` (empty in the agent tool; the real-browser tests' page server) lets one address and port through."""
+    monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", 8080)}))
+    browser = hostchrome.Browser(chrome.url, time.monotonic() + 5)
+    try:
+        assert browser.reaches_here("http://probe.test:8080/") is False
+        assert browser.reaches_here("http://127.0.0.1:8080/") is False
+        assert browser.reaches_here("http://probe.test:8081/") is True
+        assert browser.reaches_here("http://localhost:8080/") is True
+        response = {"url": "http://probe.test:8080/", "remoteIPAddress": "127.0.0.1", "remotePort": 8080}
+        browser.event({"method": "Network.responseReceived", "params": {"response": response}})
+        assert browser.violation is None
+    finally:
+        browser.close()
+
+
+def test_the_tab_is_frozen_between_operations_and_its_requests_are_paused_before_it_is_read(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect A and the reviewer's note on `tab`: after every operation the tab is
+    frozen, so no code of its page runs until the next operation; that one pauses the tab's requests and watches its
+    responses first, then wakes it, and only then reads its main frame's address; a frame tree that does not read is
+    no address of this computer."""
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.calls.clear()
+    chrome.frames["T1"] = {"frameTree": "odd"}
+    operate(home, user_home, "host.browser.snapshot", {})
+    order = [
+        (call["method"], call.get("params", {}).get("state"))
+        for call in chrome.calls
+        if call["method"] in ("Fetch.enable", "Network.enable", "Page.setWebLifecycleState", "Page.getFrameTree")
+    ]
+    assert order == [
+        ("Fetch.enable", None),
+        ("Network.enable", None),
+        ("Page.setWebLifecycleState", "active"),
+        ("Page.getFrameTree", None),
+        ("Page.setWebLifecycleState", "frozen"),
+    ]
+    chrome.frames["T1"] = {"frameTree": {"frame": "odd"}}
+    operate(home, user_home, "host.browser.snapshot", {})
+    # a page of this computer by name: closed before anything runs, a new tab instead
+    chrome.frames["T1"] = {"frameTree": {"frame": {"url": "http://probe.test:3000/"}}}
+    chrome.calls.clear()
+    operate(home, user_home, "host.browser.snapshot", {})
+    assert [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"] == [{"targetId": "T1"}]
+    assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T2"}
+    # an operation stopped by off closes the tab instead of freezing it
+    chrome.calls.clear()
+    assert refused(home, user_home, "host.browser.snapshot", {}, watch=Watch(after=1)) == "off"
+    assert "Page.setWebLifecycleState" not in [call["method"] for call in chrome.calls[-3:]]
+    assert {"targetId": "T2"} in [call["params"] for call in chrome.calls if call["method"] == "Target.closeTarget"]
+
+
+def test_the_bridge_closes_its_tab_and_popups_at_off_and_when_it_starts_or_stops(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect A: `host off`, and the bridge's start and end, close the bridge's
+    tab and every page it opened, so nothing an operation started keeps running signed in as the owner."""
+    assert hostchrome.close_all(home, {}, user_home) is False  # no tab kept
+    operate(home, user_home, "host.browser.snapshot", {})
+    chrome.targets.append({"targetId": "P1", "type": "page", "url": "https://a.example/", "openerId": "T1"})
+    chrome.calls.clear()
+    assert hostchrome.close_all(home, {}, user_home) is True
+    closed = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.closeTarget"]
+    assert closed == ["T1", "P1"]
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    operate(home, user_home, "host.browser.snapshot", {})
+    (user_home / hostchrome.ACTIVE_PORT).write_text("")  # the owner closed the remote debugging meanwhile
+    assert hostchrome.close_all(home, {}, user_home) is False
+    # the agent tool's commands
+    closing: list[Any] = []
+    monkeypatch.setattr(hostchrome, "close_all", lambda *args, **options: closing.append(args))
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(False)})
+    context: Any = SimpleNamespace(environ={"A": "1"})
+    hostbridge._off(account, SimpleNamespace(), context)
+    assert closing[-1][:2] == (home, {"A": "1"})
+    closing.clear()
+    switched_on = view()
+    hub_off: Any = FakeAccount(
+        home, {("PUT", "/v1/me/host"): switched_on, ("POST", "/v1/me/host/poll"): {"enabled": False}}
+    )
+    assert hostbridge.serve(hub_off, {}, user_home=user_home)["stopped"] == "switched_off"
+    assert len(closing) == 2  # at the start and at the end
+    closing.clear()
+    hub_on: Any = FakeAccount(
+        home, {("PUT", "/v1/me/host"): switched_on, ("POST", "/v1/me/host/poll"): {"enabled": True, "request": None}}
+    )
+    assert hostbridge.serve(hub_on, {}, once=True, user_home=user_home)["stopped"] == "once"
+    assert len(closing) == 1  # one poll of a check: at the start only
+
+    def broken(*args: Any, **options: Any) -> Any:
+        raise RuntimeError("the browser")
+
+    monkeypatch.setattr(hostchrome, "close_all", broken)
+    hostbridge.close_browser(home, {}, user_home)  # never stops the switch
+
+
+def test_an_operation_past_its_time_between_two_steps_fails(chrome: FakeChrome) -> None:
+    browser = hostchrome.Browser(chrome.url, time.monotonic() - 1)
+    try:
+        with pytest.raises(Unavailable) as found:
+            hostchrome.Operation(browser, "S-T1", cast(Any, Watch())).step()
+        assert found.value.reason == "failed"
+    finally:
+        browser.close()
 
 
 def test_a_kept_tab_at_the_endpoint_is_closed_and_popups_of_the_tab_are_closed_after_each_operation(
@@ -831,6 +1056,7 @@ PAGE = b"""<!doctype html><html><head><title>Start</title></head><body>
 <p>Some text</p>
 <div style="display:none"><a href="/hidden">Hidden link</a></div>
 <a href="/popup" target="_blank">New window</a>
+<button onclick="setTimeout(() => window.open('/popup'), 2500)">Later</button>
 </body></html>"""
 HOST = "bridge.test"
 """The test pages' host: Chromium maps it to the loopback (`--host-resolver-rules`), as the bridge refuses every
@@ -862,10 +1088,48 @@ class _Pages(http.server.BaseHTTPRequestHandler):
         return None
 
 
+class _Service(http.server.BaseHTTPRequestHandler):
+    """A local service of the owner (another port of this computer): every request it gets is a defect."""
+
+    hits: ClassVar[list[str]] = []
+
+    def do_GET(self) -> None:
+        _Service.hits.append(self.path)
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html")
+        self.end_headers()
+        self.wfile.write(b"<html><title>local service</title><body>secret of this computer</body></html>")
+
+    def log_message(self, *args: Any) -> None:
+        return None
+
+
+class _Server6(http.server.ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+
+
 @pytest.fixture
-def real_chrome(user_home: Path) -> Iterator[str]:
+def service() -> Iterator[tuple[int, int]]:
+    """The owner's local service on `127.0.0.1` and on `::1` (its ports)."""
+    _Service.hits.clear()
+    servers = [http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Service), _Server6(("::1", 0), _Service)]
+    for server in servers:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield servers[0].server_address[1], servers[1].server_address[1]
+    finally:
+        for server in servers:
+            server.shutdown()
+            server.server_close()
+
+
+@pytest.fixture
+def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[str]:
     """A headless Chromium with its own profile in the owner's place (`ACTIVE_PORT`), started with a debugging port of
-    its own choice: it writes `DevToolsActivePort` there as Chrome does; the address of a local test page."""
+    its own choice: it writes `DevToolsActivePort` there as Chrome does; the address of a local test page. Chromium and
+    the bridge's resolver (`NAMES`) map the `.test` names: `bridge.test` (the test pages, `EXEMPT` on their port only),
+    `probe.test` and `probe6.test` to this computer, and `rebind.test`, which the system resolves elsewhere and the
+    browser to this computer."""
     with sync_playwright() as driver:
         executable = driver.chromium.executable_path
     profile = (user_home / hostchrome.ACTIVE_PORT).parent
@@ -879,7 +1143,8 @@ def real_chrome(user_home: Path) -> Iterator[str]:
             "--disable-gpu",
             "--remote-debugging-port=0",
             f"--user-data-dir={profile}",
-            f"--host-resolver-rules=MAP {HOST} 127.0.0.1",
+            f"--host-resolver-rules=MAP {HOST} 127.0.0.1, MAP probe.test 127.0.0.1, MAP probe6.test [::1],"
+            " MAP rebind.test 127.0.0.1",
             "about:blank",
         ],
         stdout=subprocess.DEVNULL,
@@ -887,6 +1152,8 @@ def real_chrome(user_home: Path) -> Iterator[str]:
     )
     pages = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _Pages)
     threading.Thread(target=pages.serve_forever, daemon=True).start()
+    monkeypatch.setattr(hostchrome, "resolve", lambda host: list(NAMES.get(host, [])), raising=False)
+    monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", pages.server_address[1])}), raising=False)
     try:
         until = time.monotonic() + 30
         while not (user_home / hostchrome.ACTIVE_PORT).exists():
@@ -1050,7 +1317,10 @@ def _attack(user_home: Path) -> str:
 
 def _no_secrets(home: Home, user_home: Path) -> None:
     """The page's script reaches neither the endpoint's WebSocket nor its HTTP list."""
-    found = operate(home, user_home, "host.browser.evaluate", {"expression": _attack(user_home), "snapshot": False})
+    try:
+        found = operate(home, user_home, "host.browser.evaluate", {"expression": _attack(user_home), "snapshot": False})
+    except Unavailable as stopped:  # the WebSocket to this computer ended the operation (`violation`)
+        found = {"value": "", "reason": stopped.reason}
     assert COOKIE not in found.get("value", ""), found
     assert "targetInfos" not in found.get("value", ""), found
     listed = f"fetch('http://127.0.0.1:{_devtools_port(user_home)}/json/list').then((r) => r.text(), (e) => 'error')"
@@ -1116,3 +1386,66 @@ def test_popups_of_the_real_tab_are_closed(home: Home, user_home: Path, real_chr
         switch.join()
     assert reason == "off"
     assert not any(url.endswith("/popup") for url in _urls(user_home)), _urls(user_home)
+
+
+def _popups(user_home: Path) -> list[str]:
+    return [url for url in _urls(user_home) if url.endswith("/popup")]
+
+
+def test_no_page_code_runs_after_an_operation_in_the_real_chrome(home: Home, user_home: Path, real_chrome: str) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect A, in real headless Chromium: at eb18f64 a click on a button whose
+    handler calls `window.open` 2.5 s later opened a page after the operation, signed in, and a `setInterval` started
+    by `evaluate` kept running in the bridge's tab after the operation and after `host off`. Now the tab is frozen
+    after every operation and closed at `host off` (`close_all`): nothing runs on."""
+    page = operate(home, user_home, "host.browser.navigate", {"url": real_chrome})
+    later = operate(home, user_home, "host.browser.click", {"target": _ref(page["snapshot"], '- button "Later"')})
+    assert later["ok"] is True
+    time.sleep(4.0)
+    assert _popups(user_home) == []
+    # the next operation wakes the page: its waiting timer may run then, and its popup is closed with that operation
+    operate(home, user_home, "host.browser.snapshot", {})
+    time.sleep(1.0)
+    assert _popups(user_home) == []
+
+
+def test_a_timer_of_the_page_stops_after_the_operation_and_at_off_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect A: a `setInterval` started by `evaluate` stops with the operation
+    (the frozen tab) and the tab is gone at `host off` (`close_all`)."""
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    _Pages.ticks.clear()
+    ticking = "setInterval(() => fetch('/tick?' + Date.now()), 50); fetch('/tick'); 1"
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": ticking, "snapshot": False})["ok"] is True
+    assert _Pages.ticks, "the timer never ran"
+    assert _stopped_ticking()
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
+    assert hostchrome.close_all(home, {}, user_home) is True  # host off
+    assert target not in _pages(user_home)
+    assert _stopped_ticking()
+
+
+def test_names_of_this_computer_are_never_reached_by_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 1 pass 2 of #1044 at eb18f64, defect B, in real headless Chromium: at eb18f64 `navigate` to
+    `http://probe.test:<port>/` - a name that resolves to `127.0.0.1` - reached a local service of the owner. Now every
+    request is paused and failed when its name resolves to this computer (IPv4 and IPv6), also a `fetch` of the page;
+    a name the browser resolves to this computer although the system does not (`rebind.test`) is caught at its
+    response: the operation fails and the tab is closed."""
+    port4, port6 = service
+    for host, port in (("probe.test", port4), ("probe6.test", port6)):
+        found = operate(home, user_home, "host.browser.navigate", {"url": f"http://{host}:{port}/", "snapshot": False})
+        assert found["ok"] is False, found
+        assert "secret of this computer" not in json.dumps(found)
+    assert _Service.hits == []
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    fetching = f"fetch('http://probe.test:{port4}/x').then((r) => r.text(), (e) => 'error')"
+    fetched = operate(home, user_home, "host.browser.evaluate", {"expression": fetching, "snapshot": False})
+    assert fetched["value"] == '"error"'
+    assert _Service.hits == []
+    target = str(json.loads((home.path / hostchrome.TAB_FILE).read_text())["target"])
+    url = f"http://rebind.test:{port4}/"
+    assert refused(home, user_home, "host.browser.navigate", {"url": url}) == "failed"
+    assert target not in _pages(user_home)
+    assert not (home.path / hostchrome.TAB_FILE).exists()

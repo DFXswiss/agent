@@ -870,6 +870,8 @@ def serve(
     error of one request ends the bridge."""
     home = account.home
     home.ensure_dir()
+    owner_home = user_home or Path.home()
+    close_browser(home, environ, owner_home)  # a tab left from an earlier run never runs on (defect A)
     if respect_off:
         if not hub_holds_on(account, once=once, sleep=sleep):
             return {"enabled": False, "stopped": "off", "handled": {}}
@@ -882,6 +884,7 @@ def serve(
     while True:
         if hostgate.is_off(home):
             reason = "off"
+            close_browser(home, environ, owner_home)  # the bridge's tab and its popups end with it
             break
         found = _polled(account, once)
         if found is None:
@@ -892,11 +895,12 @@ def serve(
             # LaunchAgent's restart with `--respect-off` does not serve again
             hostgate.off_marker(home).touch(mode=0o600)
             reason = "switched_off"
+            close_browser(home, environ, owner_home)
             break
         request = found.get("request")
         if isinstance(request, dict) and _request_ok(request):
             try:
-                outcome = handle(account, environ, request, user_home or Path.home())
+                outcome = handle(account, environ, request, owner_home)
             except PlatformError:
                 if once:
                     raise
@@ -944,10 +948,19 @@ def _on(account: Account, args: Any, context: Context) -> dict[str, Any]:
     return serve(account, context.environ, once=args.once, respect_off=args.respect_off)
 
 
+def close_browser(home: Home, environ: Mapping[str, str], user_home: Path) -> None:
+    """Close the bridge's Chrome tab and its popups (`hostchrome.close_all`): at `host off` and when the bridge starts
+    or stops serving, so no page an operation opened keeps running signed in as the owner (Review 1 pass 2 of #1044 at
+    eb18f64, defect A). A failure here never stops the switch."""
+    with contextlib.suppress(Exception):
+        hostchrome.close_all(home, environ, user_home)
+
+
 def _off(account: Account, args: Any, context: Context) -> dict[str, Any]:
     home = account.home
     home.ensure_dir()
     hostgate.off_marker(home).touch(mode=0o600)
+    close_browser(home, context.environ, Path.home())
     return switch(account, False)
 
 
