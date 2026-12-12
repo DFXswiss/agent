@@ -323,7 +323,8 @@ def _position(connection: Connection, org: UUID, person: UUID, other: UUID, mess
 def messages(
     connection: Connection, org: UUID, person: UUID, other: UUID, *, before: UUID | None, limit: int
 ) -> dict[str, Any]:
-    """`GET /v1/direct-messages`: one conversation, newest first, one page."""
+    """`GET /v1/direct-messages`: one conversation, newest first, one page, with `total`, the number of messages of
+    the whole conversation the hub reads from the database (not limited by the page or the conversation list)."""
     start = None if before is None else _position(connection, org, person, other, before)
     rows = connection.execute(
         f"SELECT {COLUMNS} FROM hub.direct_message WHERE {_PAIR}"
@@ -339,9 +340,13 @@ def messages(
         },
     ).fetchall()
     page = [_row(tuple(row)) for row in rows[:limit]]
+    total = connection.execute(
+        f"SELECT count(*) FROM hub.direct_message WHERE {_PAIR}", {"org": org, "me": person, "with": other}
+    ).fetchone()
     return {
         "org": str(org),
         "with": str(other),
+        "total": int(cast(tuple[int], total)[0]),
         "unread": unread(connection, org, person, other),
         "next_before": page[-1]["id"] if len(rows) > limit else None,
         "messages": page,

@@ -51,6 +51,7 @@ def test_two_members_write_and_a_third_reads_nothing(real: RealHub) -> None:
     listed = run_ok(bob.tool, "message", "list", "--org", org)
     assert [(c["with"], c["unread"]) for c in listed["conversations"]] == [(ada.id, 1)]
     page = run_ok(bob.tool, "message", "list", "--org", org, "--with", ada.id)
+    assert (page["total"], page["unread"]) == (1, 1)
     [first] = page["messages"]
     assert (first["verified"], first["text"], first["from"], first["author"]) == (
         True,

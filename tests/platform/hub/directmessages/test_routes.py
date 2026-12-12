@@ -115,6 +115,9 @@ def test_conversations_unread_and_read(scene: Scene) -> None:
     first = bob.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.alice.id, "limit": "2"}).json()
     assert len(first["messages"]) == 2
     assert first["next_before"] == first["messages"][1]["id"]
+    assert first["total"] == 3  # the whole conversation, whatever the page
+    carol_page = bob.get("/v1/direct-messages", params={"org": scene.org.id, "with": scene.carol.id}).json()
+    assert carol_page["total"] == 1
     rest = bob.get(
         "/v1/direct-messages",
         params={"org": scene.org.id, "with": scene.alice.id, "before": first["next_before"], "limit": "2"},

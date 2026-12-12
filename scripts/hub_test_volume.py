@@ -68,12 +68,14 @@ from agent_hub.contexts import store as context_store
 from agent_hub.credentials import records as credential_records
 from agent_hub.crypto import context as context_format
 from agent_hub.crypto import credential as credential_format
+from agent_hub.crypto import directmessage as dm_format
 from agent_hub.crypto import event as event_format
 from agent_hub.crypto import invite as invite_format
 from agent_hub.crypto import wrap as wrap_format
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode, body_json, format_time
 from agent_hub.crypto.ids import uuid7
 from agent_hub.crypto.keys import Identity
+from agent_hub.directmessages import store as dm_store
 from agent_hub.errors import HubError
 from agent_hub.events.notify import announce
 from agent_hub.events.store import StoredEvent, append_events
@@ -117,6 +119,7 @@ COUNTS: dict[str, int] = {
     "fleet_vms": 235,
     "fleet_orgs": 6,
     "vault_items": 24,
+    "direct_messages": 40,
 }
 """The data set of ADR-086 section 4 (operations: one card per chat round, so `chat_per_kind` of them). Members, org
 devices and open org invitations stay below the ADR's 500/600/1 000 while the first sign-in of a browser into an org
@@ -124,7 +127,9 @@ with about 3 300 membership-log entries does not finish within 5 minutes (decisi
 subscriptions and the fleet are the sizes of the calm pages (ADR-796; decisions/KOR-35.md section 20). `vault_items`:
 the items of the joined user's personal vault collection (ADR-904 S1e), more than the landing page and the first window
 of its full list show; they are sealed under the user's credential key, which this process never holds, so the user's
-own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count."""
+own side writes them (`web/e2e/volume/fixtures.ts` `ownVaultItems`) - the seed only names the count.
+`direct_messages`: the long messages of the founder to a joined user (ADR-1050), one conversation of more than ten
+messages, written when the user has joined (`joined`), since they are sealed to the user's key."""
 FLEET_ONLINE = 3
 """How many of the further devices of the fleet are online (the volume device itself stays offline)."""
 FLEET_SAMPLE_SECONDS = 20.0
@@ -1362,9 +1367,43 @@ class Seeder:
                 " VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
                 rows,
             )
+        self.direct_messages(user_id, int(self.sizes()["direct_messages"]))
         self.director.append({"type": "role_grant", "subject": user_id, "role": "inviter"})
         self.fleet(self.sizes())
         return {}
+
+    def direct_messages(self, user_id: str, count: int) -> None:
+        """`count` long direct messages of the founder to the joined user over the last 10 days (ADR-1050): one
+        conversation of more than ten messages, sealed for the readers of the hub's verified log (the founder, the user
+        and their agents) and stored through the hub's own check (`agent_hub.directmessages.store`), each with its
+        notification - the conversation the user's messages page and its full list show."""
+        org = self.org
+        if org is None:
+            raise RuntimeError("the volume data set is not seeded")
+        founder = org.founder
+        start = now() - timedelta(days=10)
+        text = "\n".join(f"line {line} of a long direct message of the volume data set" for line in range(30))
+        with self.pool.connection() as connection, connection.transaction():
+            state = dm_store.org_state(connection, UUID(org.id), self.root_key)
+            keys = {
+                reader: b64u_decode(state.principals[reader].kem, 32)
+                for reader in dm_store.readers(state, founder.id, user_id)
+            }
+            for index in range(count):
+                at = start + timedelta(minutes=7 * index)
+                message = dm_format.seal_message(
+                    id=str(uuid7(int(at.timestamp() * 1000))),
+                    org=org.id,
+                    author=founder.identity.sig,
+                    author_id=founder.id,
+                    to=user_id,
+                    reply_to="",
+                    ts=format_time(at),
+                    readers=keys,
+                    text=f"Message {index + 1}\n{text}",
+                )
+                checked = dm_store.check(connection, founder.appender, message, self.root_key)
+                dm_store.store(connection, checked, at)
 
     def sizes(self) -> dict[str, int]:
         """The sizes of this hub's data set: those of its seed, and `COUNTS` for a size the seed did not name."""

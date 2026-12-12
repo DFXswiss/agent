@@ -195,6 +195,7 @@ def conversation(account: Account, org: str, other: str, before: str | None) -> 
     return {
         "org": org,
         "with": other,
+        "total": answer.get("total"),
         "unread": answer.get("unread"),
         "next_before": answer.get("next_before"),
         "messages": [opened(account, _row(row)) for row in rows],

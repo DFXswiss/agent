@@ -119,7 +119,10 @@ that element is reused as it is.
 ### C2. Cryptography (`04-crypto.md` §4.19)
 
 Python reference `agent_hub.crypto.directmessage` (copied to `agent_runner.crypto.directmessage` by the copy tool,
-`ORIGIN.json`); a sealed example is the fixture `contracts/fixtures/api/direct-messages-post.request/valid/basic.json`.
+`ORIGIN.json`); the shared vectors are `contracts/vectors/direct-message.json` (generator
+`agent_hub.directmessages.vectors`, checked by `tests/platform/hub/directmessages/test_vectors.py`, by
+`tests/platform/tool/test_direct_message_vectors.py` for the runner copy and by the web client's vector test). Every
+reader ID in `header.keys` is a UUIDv7; the hub refuses any other key with `header_invalid`.
 
 | Item | Definition |
 |---|---|
@@ -217,11 +220,15 @@ there are more conversations than `limit`. The caller must be an active member o
 `limit` 1–100 (default 50); `before` a message ID of the conversation (`400 request_invalid` otherwise).
 
 ```json
-{"org": "…", "with": "<user>", "unread": 2, "next_before": "<message or null>",
+{"org": "…", "with": "<user>", "total": 14, "unread": 2, "next_before": "<message or null>",
  "messages": [{"id": "…", "org": "…", "from": "<sender person>", "author": "<principal>", "to": "<user>",
                "reply_to": null, "thread": "…", "created_at": "<time>", "read_at": null,
                "message": {"header": {…}, "ct": "…", "sig": "…"}}]}
 ```
+
+`total` is the number of messages of the whole conversation, which the hub counts in the database at every answer; it
+does not depend on the page, `limit` or the bound of the conversation list (a client shows "Show all {n}" from it).
+`unread` counts the messages of the conversation to the caller without `read_at`.
 
 **`GET /v1/direct-messages/{id}`** - one message: `{"message": <row as above>}`; `404 not_found` unless the caller's
 person is its sender or its recipient and an active member of its org.
@@ -268,7 +275,7 @@ through `run`.
 ### C8. Web
 
 Owned by the web client's own pull request; it builds on C1-C6: the switch from `GET /v1/config`, the routes and
-frames as above, the crypto of C2, the notification target `messages`. Until it exists the web
+frames as above, the crypto of C2 with its vectors, the notification target `messages`. Until it exists the web
 client offers no direct messages.
 
 ### C9. What the hub sees (`04-crypto.md` §7)
