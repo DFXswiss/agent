@@ -3,8 +3,9 @@ task's results and outputs beyond `runner.operation` opens only while the task's
 
 The device keeps a task's events in three more places, each under keys it holds for good - the device's storage key
 (`crypto.storage`) or the workgroup's epoch keys (`orgs.keys`): the outbox (`runner.outbox`, `runner.outbox_held`: the
-draft of every event the device writes until the hub acknowledged it, among them `operation.result` and the session's
-`session.tool` and `session.output` with what an operation answered, and the sealed event of each push), the verified
+draft of every event the device writes until the hub acknowledged it, among them `operation.result` with what an
+operation answered, the session's `session.output` and its `session.tool` - only the facts of a call, no result text
+since 2026-12-12, ADR-025 addendum - and the sealed event of each push), the verified
 `operation.result` events of the workgroup (`runner.operation_result`) and the kept chat (`runner.read_event`). The
 wipe deletes their rows, but PostgreSQL keeps dead row versions, WAL and clones of the store. So the part that carries
 content is sealed once more with the key of the event's task (`taskkeys`, purpose `task`) before it is stored:

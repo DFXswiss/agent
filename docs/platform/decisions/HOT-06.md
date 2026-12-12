@@ -18,9 +18,14 @@
    needs. Defaults: 100 records per pass (a normal agent turn touches a handful of files; 100 is far above any
    hand edit and far below the thousands of a checkout), 1 000 records and 8 MiB of patches per 10 minutes and
    session (8 MiB is 128 maximal patches; a viewer loads the whole task timeline).
+   *Status 2026-12-12:* a `session.file` carries no patch any more and the scanner keeps no file contents
+   ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, as noted in ADR-057): the window counts
+   records only; the patch bytes of this point describe the decision as it was.
 6. **`check` is never summarised.** One `Write`/`Edit` of the agent is one record at once, with its patch while
    the window allows (it counts against it), beyond the window without the patch; the package text demands that
    single edits keep appearing at once, and dropping the patch keeps a looping agent's bytes bounded.
+   *Status 2026-12-12:* the record carries path, op, digest and size only, never a patch (ADR-025 addendum); "with
+   its patch" above describes the decision as it was, single edits still appear at once.
 7. **Excluded directories by name, at any depth but the `repos/<owner>/<name>` levels; `.gitignore` not
    evaluated** (ADR-057 §2). Committed build output such as an action's `dist/index.js` is therefore not shown in
    the chat (it is still committed). `build` and `out` are

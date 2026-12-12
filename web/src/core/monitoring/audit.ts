@@ -249,6 +249,7 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.org.topic.types',
   'read.org.topic.work',
   'read.org.topics.work',
+  'read.org.usage.hours',
   'read.org.workflow',
   'read.org.workflows',
   'read.personal_rules',

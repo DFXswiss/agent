@@ -22,12 +22,14 @@ Links between two tasks (ADR-455 section 4): `POST`/`GET /v1/tasks/{task}/links`
 dashboard (ADR-108 section 1) come per org (`GET /v1/orgs/{org}/tasks/counts`) and over every org of the caller but the
 ones it leaves out (`GET /v1/me/tasks/counts?exclude_org=…`) or over the workgroups it chose (`?wg=…`), rule E-58:
 counted once by the hub; with `people=1` (while `work_management` is on) also the open tasks per responsible person
-(`agent_hub.tasks.people`).
+(`agent_hub.tasks.people`). The list and both counters take `mine=1` ("My tasks"): only the tasks the caller created
+or is assigned to, the caller being the authenticated principal of the request (`_own`).
 """
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import functools
 import re
 from dataclasses import dataclass
@@ -39,6 +41,7 @@ from fastapi import Query
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StringConstraints
 
 from agent_hub.agents.identity import actor
+from agent_hub.agents.store import acting_user
 from agent_hub.attention.derive import OVERVIEW, SITUATIONS
 from agent_hub.attention.read import readable_workgroups
 from agent_hub.auth.fields import ModelId
@@ -261,6 +264,24 @@ async def delete_link(context: Context, principal: CurrentPrincipal, task: str, 
     return await asyncio.to_thread(links.delete, context, user, path_id(task), path_id(link))
 
 
+MINE = {None: False, "0": False, "1": True}
+"""The query `mine` of the task list and its counters ("My tasks"): `1` keeps the tasks the caller created or is
+assigned to; the same form as the attention list's `mine`."""
+
+
+def _mine(value: str | None) -> bool:
+    """Whether the query asks for the caller's own tasks (`400 request_invalid` at `/mine` for another value)."""
+    if value not in MINE:
+        raise HubError("request_invalid", detail={"pointers": ["/mine"]})
+    return MINE[value]
+
+
+def _own(connection: Any, user: UUID, ticket: read.TicketFilter, mine: bool) -> read.TicketFilter:
+    """The ticket filter with "My tasks" of the caller when asked for: the caller is the authenticated principal of the
+    request, an agent its user (`acting_user`) - the query names no person, so it reads nobody else's selection."""
+    return dataclasses.replace(ticket, mine=acting_user(connection, user)) if mine else ticket
+
+
 @dataclass(frozen=True)
 class Asked:
     """What a request asks with the query language (ADR-906 section 6, `agent_hub.tasks.query`): the hub part of a
@@ -331,9 +352,12 @@ def _counting(asked: Asked | None) -> Asked | None:
     return asked
 
 
-def _list(context: HubContext, user: UUID, wg: UUID, asked: Asked | None, **options: Any) -> dict[str, Any]:
+def _list(
+    context: HubContext, user: UUID, wg: UUID, asked: Asked | None, *, mine: bool = False, **options: Any
+) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.WG_READ, wg_id=wg)
+        options = {**options, "ticket": _own(connection, user, options["ticket"], mine)}
         if asked is not None:
 
             def readable() -> list[UUID]:
@@ -377,6 +401,7 @@ async def list_tasks(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
 ) -> dict[str, Any]:
@@ -392,6 +417,7 @@ async def list_tasks(
         raise HubError("request_invalid", detail={"pointers": ["/order"]})
     count = parse_count(limit, read.LIST_DEFAULT, 1, read.LIST_MAX)
     user = cast(UUID, principal.principal_id)
+    work = functools.partial(_list, mine=_mine(mine))
     options = {
         "state": state,
         "before": before,
@@ -400,7 +426,7 @@ async def list_tasks(
         "now": context.clock(),
         "ticket": _ticket_filter(status, urgency, assignee, topic, overview=overview, situation=situation),
     }
-    return await asyncio.to_thread(_list, context, user, path_id(wg), asked, **options)
+    return await asyncio.to_thread(work, context, user, path_id(wg), asked, **options)
 
 
 def _ticket_filter(
@@ -449,12 +475,14 @@ def _counts(
     ticket: read.TicketFilter,
     asked: Asked | None = None,
     by_person: bool = False,
+    mine: bool = False,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
         rights.require(connection, user, rights.ORG_MEMBER, org_id=org)
         readable = readable_workgroups(connection, org, user)
         if wg is not None and wg not in readable:
             raise HubError("not_found")
+        ticket = _own(connection, user, ticket, mine)
         more = _asked_counts(context, user, asked, readable)
         counted = readable if wg is None else [wg]
         with task_query.bounded(connection, asked is not None):
@@ -484,6 +512,7 @@ async def task_counts(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
     group: str | None = None,
@@ -500,7 +529,9 @@ async def task_counts(
     chosen = None if wg is None else body_id(wg, "/wg")
     user = cast(UUID, principal.principal_id)
     asked = _counting(_asked(query, tz, group))
-    work = functools.partial(_counts, wg=chosen, state=state, ticket=ticket, asked=asked, by_person=_people(people))
+    work = functools.partial(
+        _counts, wg=chosen, state=state, ticket=ticket, asked=asked, by_person=_people(people), mine=_mine(mine)
+    )
     return await asyncio.to_thread(work, context, user, path_id(org))
 
 
@@ -544,8 +575,10 @@ def _counts_across(
     ticket: read.TicketFilter,
     asked: Asked | None = None,
     by_person: bool = False,
+    mine: bool = False,
 ) -> dict[str, Any]:
     with context.pool.connection() as connection:
+        ticket = _own(connection, user, ticket, mine)
         members = [found.id for found in member_orgs(connection, user) if found.id not in excluded]
         readable = [wg for org in members for wg in readable_workgroups(connection, org, user)]
         more = _asked_counts(context, user, asked, readable)
@@ -580,6 +613,7 @@ async def task_counts_across(
     topic: str | None = None,
     overview: str | None = None,
     situation: str | None = None,
+    mine: str | None = None,
     query: str | None = None,
     tz: str | None = None,
     group: str | None = None,
@@ -598,7 +632,14 @@ async def task_counts_across(
     asked = _counting(_asked(query, tz, group))
     by_person = _people(people)
     work = functools.partial(
-        _counts_across, excluded=excluded, chosen=chosen, state=state, ticket=ticket, asked=asked, by_person=by_person
+        _counts_across,
+        excluded=excluded,
+        chosen=chosen,
+        state=state,
+        ticket=ticket,
+        asked=asked,
+        by_person=by_person,
+        mine=_mine(mine),
     )
     return await asyncio.to_thread(work, context, user)
 
