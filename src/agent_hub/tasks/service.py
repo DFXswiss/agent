@@ -320,15 +320,18 @@ def _create_detail(
     captured: bool,
     orchestrator: bool,
     imported: bool,
+    handling: str | None = None,
 ) -> dict[str, Any]:
     """The detail of the audit `task.create`: the origin, the user's hosted orchestrator (ADR-320), an analysis's
-    scope, a captured (ADR-107) or imported task (ADR-455), and the initial ticket fields."""
+    scope, a captured (ADR-107) or imported task (ADR-455), the handling the person chose (ADR-1012 section 1) and the
+    initial ticket fields."""
     detail: dict[str, Any] = {"origin": "browser", **({"orchestrator": True} if orchestrator else {})}
     if checked is not None:
         detail["analysis"] = checked.scope
     if captured:
         detail["captured"] = True
     detail.update({"imported": True} if imported else {})
+    detail.update({} if handling is None else {"handling": handling})
     return {**detail, **fields.initial(*ticket.stored())}
 
 
@@ -459,8 +462,10 @@ def create_task(
     actor = Actor("user", user)
     switches = context.config.features
     captured = _captured(events, start=start, analysis=analysis, orchestrator=orchestrator, imported=imported)
-    special = orchestrator or analysis is not None
-    named = handling_task.requested(handling, captured=captured, special=special, switches=switches)
+    # the hosted orchestrator's task and an analysis are always handled by one session (ADR-1012 section 1)
+    named = handling_task.requested(
+        handling, captured=captured, special=orchestrator or analysis is not None, switches=switches
+    )
     with context.pool.connection() as connection, connection.transaction():
         rights.require(connection, user, rights.WG_WRITE, wg_id=wg_id, write=True)
         for position, (event, kind) in enumerate(zip(events, KINDS[: len(events)], strict=True)):
@@ -501,7 +506,13 @@ def create_task(
             return Outcome(body=_replayed_create(connection, user, task_id, wg_id, events, given=given))
         state = IDLE if captured else SCHEDULING
         stored_handling, model_id, by_role = _handling(
-            context, connection, org_id, named, model_id, captured=captured, special=special
+            context,
+            connection,
+            org_id,
+            named,
+            model_id,
+            captured=captured,
+            special=orchestrator or analysis is not None,
         )
         inserted = connection.execute(
             "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at,"
@@ -536,9 +547,9 @@ def create_task(
             (task_id, state, now, user),
         )
         task = TaskRow(task_id, org_id, wg_id, user, state, None)
-        detail = _create_detail(checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported)
-        if named is not None:
-            detail["handling"] = named  # the person's choice (ADR-1012 section 1)
+        detail = _create_detail(
+            checked, fields_given, captured=captured, orchestrator=orchestrator, imported=imported, handling=named
+        )
         audit(connection, actor, "task.create", task, now, detail=detail)
         placement.store_for_new_task(connection, user, (task_id, org_id, wg_id), pin, now=now)
         outcome = Outcome(body={}, stored=stored)
@@ -669,7 +680,8 @@ def _start_progress(
     (`told`: the hub's switches and the effects of the request; ADR-906 section 9). True when the task reopens. A
     prompt with `running_only` starts no agent: `409 orchestrator_unavailable` (module docstring, ADR-706). `first`
     (the hub's context) for the task's first agent: a to-do becomes one session and gets its role model (ADR-1012
-    section 1, `agent_hub.handling.task.on_first_start`)."""    if running_only:
+    section 1, `agent_hub.handling.task.on_first_start`)."""
+    if running_only:
         # decided under the task lock and the prompt lock, and the stored event rolls back with the refusal
         raise HubError("orchestrator_unavailable", detail={"reason": "not_running"})
     if first is not None:
