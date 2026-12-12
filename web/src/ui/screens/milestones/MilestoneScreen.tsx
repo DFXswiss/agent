@@ -4,8 +4,8 @@
 //   state with its reasons in words, the target (relative, the exact time and the zone on request), the responsible
 //   person, the hub's figures of pull requests, checklist items and tasks, and how many rows of workgroups the reader
 //   cannot read the hub counted - then "What is missing" (the hub's list, at most ten), then the three sections pull
-//   requests, tasks and checklist, each at most ten rows with "Show all", closed unless something in it is missing
-//   (C6). A contributor links and unlinks pull requests and tasks and adds, ticks and removes checklist items; a manager
+//   requests, tasks and checklist, each at most ten rows with "Show all" and closed until asked for, so a missing row
+//   stands only once on the page (C6). A contributor links and unlinks pull requests and tasks and adds, ticks and removes checklist items; a manager
 //   edits it, and "Cancel milestone" stands apart at the end with its confirmation (C13). IDs only behind a copy
 //   control (C9).
 // - `/o/:org/milestones/:milestone/prs`, `…/tasks`, `…/items`: the full lists of the three sections (C4).
@@ -663,12 +663,12 @@ function Missing({ detail, context }: { readonly detail: Detail; readonly contex
   );
 }
 
-/** One of the three sections: closed unless something in it is missing, at most ten rows, "Show all" beyond. */
+/** One of the three sections: closed until asked for (what is missing of it stands once, above, C6), at most ten
+ *  rows, "Show all" beyond. */
 function Section(props: {
   readonly id: 'prs' | 'tasks' | 'items';
   readonly summary: string;
   readonly hint: string;
-  readonly open: boolean;
   readonly total: number;
   readonly allTo: string;
   readonly children: ReactNode;
@@ -679,7 +679,6 @@ function Section(props: {
       <Disclosure
         summary={props.summary}
         hint={props.hint}
-        defaultOpen={props.open}
         urlKey={props.id}
         testId={`milestone.${props.id}.section`}
       >
@@ -770,7 +769,7 @@ export function MilestoneScreen() {
       </main>
     );
   }
-  const { milestone, profile, missing } = detail;
+  const { milestone, profile } = detail;
   const number = (value: number) => formatNumber(value, locale);
   return (
     <main className={MAIN} data-testid="milestone.screen" data-milestone={id} data-state={milestone.state}>
@@ -807,7 +806,6 @@ export function MilestoneScreen() {
           merged: number(milestone.figures.prs.merged),
           total: number(milestone.figures.prs.total),
         })}
-        open={missing.prs.length > 0}
         total={prs.length}
         allTo={milestonePath(org, milestone.id, 'prs')}
       >
@@ -827,7 +825,6 @@ export function MilestoneScreen() {
         id="tasks"
         summary={t('milestone.tasks.heading')}
         hint={t('milestone.progress.tasks', { total: number(milestone.figures.tasks.total) })}
-        open={false}
         total={tasks.length}
         allTo={milestonePath(org, milestone.id, 'tasks')}
       >
@@ -850,7 +847,6 @@ export function MilestoneScreen() {
           done: number(milestone.figures.items.done),
           total: number(milestone.figures.items.total),
         })}
-        open={missing.items.length > 0}
         total={items.length}
         allTo={milestonePath(org, milestone.id, 'items')}
       >

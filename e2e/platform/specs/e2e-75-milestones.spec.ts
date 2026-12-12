@@ -2,7 +2,7 @@
 // 1. A task opens pull request #1 through the platform operations (checkout, branch, write a file, commit, push,
 //    create_pull_request); its device registers the link of the pull request to the task.
 // 2. The person creates a milestone of the organization in the web (title, goal, target, responsible: themselves): its
-//    page shows it at risk, because it has nothing to reach yet (reason `empty`).
+//    page shows it open with the reason that it has nothing to reach yet (`empty`).
 // 3. The pull request is added by its address (the link row of the task), a checklist item is added and ticked: the
 //    milestone is open, one pull request still open (reason `prs_open`), "1 of 1 checklist items done".
 // 4. A second instruction lets the same session merge the pull request in the GitHub double (`github.merge` at the
@@ -184,7 +184,8 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   const milestone = (await screen.getAttribute('data-milestone'))!;
   await expect(page.getByTestId('milestone.title')).toContainText(TITLE);
   await expect(page.getByTestId('milestone.goal')).toHaveText(GOAL);
-  await expect(screen).toHaveAttribute('data-state', 'at_risk');
+  await expect(screen).toHaveAttribute('data-state', 'open');
+  await expect(page.getByTestId('milestone.reasons')).toHaveText('No pull request and no checklist item yet');
   await expect(page.getByTestId('milestone.target.text')).toContainText('2999-12-31');
 
   // 3. The pull request by its address, a checklist item, ticked: open, one pull request still open.
@@ -209,7 +210,8 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   const rows = await orchestrator.hubQuery<{ state: string; reasons: string[] }>(
     `SELECT state, reasons FROM hub.milestone_transition WHERE milestone_id = '${uuid(milestone)}' ORDER BY seq`,
   );
-  expect(rows.map((row) => row.state)).toEqual(['at_risk', 'open']);
+  // open from the start (an empty milestone is open, reason `empty`): one transition, no notification
+  expect(rows.map((row) => row.state)).toEqual(['open']);
 
   // 4. The same session merges the pull request; the hub learns it and the milestone is reached.
   await navigate(page, `/o/${org}/t/${task}`);
@@ -243,7 +245,7 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   const notices = await orchestrator.hubQuery<{ kind: string; ref: string }>(
     `SELECT kind, ref FROM hub.notification WHERE kind LIKE 'milestone.%' ORDER BY created_at`,
   );
-  expect(notices.map((row) => row.kind)).toEqual(['milestone.at_risk', 'milestone.reached']);
+  expect(notices.map((row) => row.kind)).toEqual(['milestone.reached']);
   expect(notices.every((row) => row.ref.startsWith(`${milestone}:`))).toBe(true);
   await navigate(page, '/notifications');
   await expect(page.getByTestId('notifications.text').filter({ hasText: `Milestone ${TITLE} is reached` })).toHaveCount(

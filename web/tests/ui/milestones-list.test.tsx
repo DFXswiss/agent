@@ -5,7 +5,7 @@
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
-import { listAnswer, M1, M2, milestoneRow } from '../core/milestones/fixtures';
+import { listAnswer, M1, M2, milestoneRow, TASK } from '../core/milestones/fixtures';
 import type { TaskWorld } from '../core/tasks/world';
 import { listPath, milestoneWorld, open } from './milestones-kit';
 
@@ -141,6 +141,20 @@ describe('every milestone', () => {
     fireEvent.click(screen.getByTestId('milestones.all.rows.load-more'));
     expect(await screen.findByTestId('milestones.all.more-error')).toHaveAttribute('data-code', 'unavailable');
     expect(screen.getAllByTestId('milestones.row')).toHaveLength(2);
+  });
+
+  it('reads the milestones of one task when the address names it, with the way to every milestone', async () => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${listPath(t)}`, () => ({
+      items: [],
+      counts: { open: 0, at_risk: 0, overdue: 0 },
+      next_cursor: null,
+    }));
+    open(t, `/o/${t.org}/milestones/all?task=${TASK}`);
+    expect(await screen.findByTestId('milestones.all.empty')).toBeInTheDocument();
+    expect(lastList(t)).toBe(`${listPath(t)}?state=open&task=${TASK}&limit=50`);
+    expect(screen.getByTestId('milestones.all.task')).toHaveTextContent('Only the milestones of one task.');
+    expect(screen.getByTestId('milestones.all.task.reset')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
   });
 
   it('shows a failed first read with its retry', async () => {

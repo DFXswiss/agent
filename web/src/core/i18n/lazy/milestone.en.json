@@ -113,5 +113,8 @@
   "edit.ended": "The milestone is reached or cancelled: only its title and goal can still be corrected.",
   "edit.submit": "Save",
   "home": "Milestones: {overdue} overdue, {at_risk} at risk, {open} open",
-  "task-details.heading": "Milestones"
+  "task-details.heading": "Milestones",
+  "task-details.all": "Show all milestones of this task",
+  "all.task": "Only the milestones of one task.",
+  "all.task.reset": "Show every milestone"
 }

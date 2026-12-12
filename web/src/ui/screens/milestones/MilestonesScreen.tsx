@@ -163,11 +163,14 @@ export function MilestonesScreen() {
 const FILTER_STATE = 'state';
 const FILTER_WG = 'wg';
 
-/** Every page of the hub's list for the chosen state and workgroup, read again with the data ("Load more" adds the
- *  hub's next page). */
-function useAllPages(org: string, state: 'open' | 'ended', wg: string) {
+/** The task whose milestones the list shows (`?task=`, the way from a task's tab "Details"); '' for every milestone. */
+const FILTER_TASK = 'task';
+
+/** Every page of the hub's list for the chosen state, workgroup and task, read again with the data ("Load more" adds
+ *  the hub's next page). */
+function useAllPages(org: string, state: 'open' | 'ended', wg: string, task: string) {
   const { app } = useAppEnv();
-  const key = JSON.stringify([org, state, wg]);
+  const key = JSON.stringify([org, state, wg, task]);
   const [read, setRead] = useState<{
     readonly key: string;
     readonly items: readonly Listed[];
@@ -178,7 +181,10 @@ function useAllPages(org: string, state: 'open' | 'ended', wg: string) {
   const [round, setRound] = useState(0);
   const reload = useCallback(() => setRound((n) => n + 1), []);
   useLiveReload(app.store, reload);
-  const query = useMemo(() => ({ state, ...(wg !== '' && { wg }) }), [state, wg]);
+  const query = useMemo(
+    () => ({ state, ...(wg !== '' && { wg }), ...(task !== '' && { task }) }),
+    [state, wg, task],
+  );
   useEffect(() => {
     let live = true;
     listMilestones(app.tasks, org, query).then(
@@ -222,8 +228,9 @@ export function MilestonesAllScreen() {
   const page = useOrgPage(org);
   const [stateValue] = useQueryParam(FILTER_STATE);
   const [wgValue] = useQueryParam(FILTER_WG);
+  const [taskValue] = useQueryParam(FILTER_TASK);
   const state = stateValue === 'ended' ? 'ended' : 'open';
-  const all = useAllPages(org, state, wgValue);
+  const all = useAllPages(org, state, wgValue, taskValue);
   const name = useMilestoneName();
   const rows = useMemo(
     () => all.items.map((listed): Row => ({ org, listed, directory: page.directory })),
@@ -281,8 +288,23 @@ export function MilestonesAllScreen() {
       hasMore={all.next !== null}
       loading={all.loading}
       onLoadMore={all.more}
-      // a further page that could not be read: the rows read so far stay, the failure stands above them
-      {...(all.ready && all.code !== null && { intro: <Failure code={all.code} testId="milestones.all.more-error" /> })}
+      // the scope of the list (one task's milestones) and a further page that could not be read: the rows read so far
+      // stay, the failure stands above them
+      {...((taskValue !== '' || (all.ready && all.code !== null)) && {
+        intro: (
+          <>
+            {taskValue !== '' && (
+              <p className="flex min-w-0 flex-wrap items-center gap-x-3 text-sm text-gray-700" data-testid="milestones.all.task">
+                {t('milestone.all.task')}
+                <Link className={LINK} to={milestonePath(org, undefined, 'all')} data-testid="milestones.all.task.reset">
+                  {t('milestone.all.task.reset')}
+                </Link>
+              </p>
+            )}
+            {all.ready && all.code !== null && <Failure code={all.code} testId="milestones.all.more-error" />}
+          </>
+        ),
+      })}
       empty={
         all.code !== null ? (
           <Failure code={all.code} onRetry={all.reload} testId="milestones.all.error" />

@@ -43,8 +43,14 @@ const title = (t: TaskWorld, task: string, text: string): EventEntry => ({
   body: { title: text },
 });
 
-/** The page of M1 with the answer `answer` (read again for every load). */
-async function page(t: TaskWorld, answer: unknown, path = `/o/${t.org}/milestones/${M1}`, ready = 'milestone.summary') {
+/** The page of M1 with the answer `answer`; by default with the sections of pull requests and the checklist opened
+ *  through the address (they are closed until asked for). */
+async function page(
+  t: TaskWorld,
+  answer: unknown,
+  path = `/o/${t.org}/milestones/${M1}?prs=1&items=1`,
+  ready = 'milestone.summary',
+) {
   t.client.on(`GET ${onePath(t, M1)}`, () => answer);
   open(t, path);
   await screen.findAllByTestId(ready);
@@ -91,7 +97,7 @@ describe('the page of a milestone', () => {
       'Checklist item not done: Tell the team',
     ]);
     expect(screen.queryByTestId('milestone.missing.more')).toBeNull();
-    // pull requests and checklist open, tasks closed
+    // pull requests and checklist opened through the address, tasks closed
     const prs = screen.getAllByTestId('milestone.pr');
     expect(prs.map((row) => [row.dataset.pull, row.dataset.state])).toEqual([
       ['Org/App#8', 'open'],
@@ -360,10 +366,20 @@ describe('what a milestone shows besides', () => {
     expect(screen.getByTestId('milestone.items.show-all')).toHaveAttribute('data-total', '11');
   });
 
+  it('keeps the three sections closed by default, so what is missing stands once on the page', async () => {
+    const t = await milestoneWorld();
+    await page(t, await showAnswer(t), `/o/${t.org}/milestones/${M1}`);
+    expect(screen.getAllByTestId('milestone.missing.item')).toHaveLength(2);
+    for (const id of ['prs', 'tasks', 'items'])
+      expect(screen.getByTestId(`milestone.${id}.section`)).toHaveAttribute('data-open', 'false');
+    expect(screen.queryByTestId('milestone.pr')).toBeNull();
+    expect(screen.queryByTestId('milestone.checklist-item')).toBeNull();
+  });
+
   it('shows nothing of "What is missing" while the hub names nothing missing', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
-    await page(t, { ...answer, missing: { prs: [], items: [] } });
+    await page(t, { ...answer, missing: { prs: [], items: [] } }, `/o/${t.org}/milestones/${M1}`);
     expect(screen.queryByTestId('milestone.missing')).toBeNull();
     expect(screen.getByTestId('milestone.prs.section')).toHaveAttribute('data-open', 'false');
     expect(screen.getByTestId('milestone.items.section')).toHaveAttribute('data-open', 'false');

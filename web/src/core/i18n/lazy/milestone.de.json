@@ -113,5 +113,8 @@
   "edit.ended": "Der Meilenstein ist erreicht oder abgebrochen: Nur Titel und Ziel lassen sich noch korrigieren.",
   "edit.submit": "Speichern",
   "home": "Meilensteine: {overdue} überfällig, {at_risk} gefährdet, {open} offen",
-  "task-details.heading": "Meilensteine"
+  "task-details.heading": "Meilensteine",
+  "task-details.all": "Alle Meilensteine dieser Aufgabe zeigen",
+  "all.task": "Nur die Meilensteine einer Aufgabe.",
+  "all.task.reset": "Alle Meilensteine zeigen"
 }
