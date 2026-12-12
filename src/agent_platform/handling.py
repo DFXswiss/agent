@@ -65,7 +65,8 @@ APPLIES = {
     ),
     "executor_model": (
         "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
-        " at any depth; a subagent below one that named its own model follows that one"
+        " at any depth; a subagent below one that named its own model follows that one, unless a person chose the"
+        " task's model, which it then runs on"
     ),
     "session_model": "the model a new task handled by one session prefers when no model is chosen for it",
     "default_handling": (

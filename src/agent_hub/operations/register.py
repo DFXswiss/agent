@@ -71,7 +71,8 @@ registration runs in one transaction:
    `steps.on_behalf_of`, ADR-083 section 2, ADR-636 -, its `agent_profile` the snapshot of `child_profile`, ADR-094
    section 1, named `analysis` on an analysis task, ADR-097 section 2, its `requested_model` the registration's
    `child_model`, else for a subagent of an orchestrator task at any depth the organization's executor model - a
-   subagent below one whose request named its own model follows that one -, ADR-1012 section 4)
+   subagent below one whose request named its own model follows that one, unless a person chose the task's model,
+   which it then runs on -, ADR-1012 section 4)
    and answers its ID, and when the registration named a `child_profile`, or the requesting session is an
    orchestrator session (so its runner never starts the child with the parent's computed profile), the child's
    effective profile (`child_profile`, null for every right); `child_elsewhere: true` when the hub placed
@@ -322,7 +323,8 @@ def _requested(connection: Connection, task: TaskRow, parent: Parent, request: R
     """The model a new child is started for, as the arguments of `children.create_child`: the request's own (required),
     else for a subagent of an orchestrator task at any depth the organization's executor model - a preference the hub
     chose (`requested_by_role`, ADR-1012 section 4); a subagent below one whose request named its own model gets none
-    and follows that one (`handling.settings.child_model`)."""
+    and follows that one (`handling.settings.child_model`), unless a person chose the task's model, which it then runs
+    on (`access.CHOSEN_MODEL`)."""
     model, by_role = handling_settings.child_model(connection, task.org_id, parent.id, request.child_model)
     return {"requested_model": model, "requested_by_role": by_role}
 

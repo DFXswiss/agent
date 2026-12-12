@@ -976,7 +976,8 @@ describe('the page "Task handling"', () => {
     // every subagent of an orchestrator task at any depth, not only a child of the orchestrator session (ADR-1012 §4)
     expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
       'The model a subagent of a task handled by an orchestrator session prefers when its request names no model, ' +
-        'at any depth; a subagent below one that named its own model follows that one.',
+        'at any depth; a subagent below one that named its own model follows that one, unless a person chose the ' +
+        "task's model, which it then runs on.",
     );
     expect(screen.getByTestId('task-handling.executorModel.default')).toHaveTextContent('Default: Opus 5.5');
     expect(screen.getByTestId('task-handling.sessionModel.where')).toHaveTextContent(
@@ -1110,7 +1111,7 @@ describe('the page "Task handling"', () => {
     expect(screen.getByTestId('task-handling.executorModel.where')).toHaveTextContent(
       'Das bevorzugte Modell eines Subagents eines Tasks, den eine Orchestrator-Session bearbeitet, wenn seine ' +
         'Anfrage kein Modell nennt, in jeder Tiefe; ein Subagent unter einem, der sein eigenes Modell nannte, folgt ' +
-        'diesem.',
+        'diesem, ausser eine Person hat das Modell des Tasks gewählt: dann läuft er auf diesem.',
     );
   });
 });

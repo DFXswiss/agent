@@ -460,7 +460,8 @@ def test_org_task_handling_prints_the_setting(tool: Tool, on: HubFake, account: 
     # the executor model is every subagent's of an orchestrator task at any depth, not only the orchestrator's child's
     assert shown["values"][1]["applies"] == (
         "the model a subagent of a task handled by an orchestrator session prefers when its request names no model,"
-        " at any depth; a subagent below one that named its own model follows that one"
+        " at any depth; a subagent below one that named its own model follows that one, unless a person chose the"
+        " task's model, which it then runs on"
     )
     # members only; a malformed org; several organizations need --org
     assert tool.run("org", "task-handling", "--org", uuid7())[1]["hub_error"] == "not_found"

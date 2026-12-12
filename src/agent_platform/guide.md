@@ -408,7 +408,8 @@ to-do as `session` with its role model; a handling chosen with `task handling` b
 value, DFX's default and where it applies (`orchestrator_model` and `session_model`: the model a new task handled
 that way prefers when none is chosen - a preference, so any device runs it and your user's access fallback applies,
 unlike a model chosen with `--model`; `executor_model`: the model a subagent of a task handled by an orchestrator session prefers when its request names
-no model, at any depth; a subagent below one that named its own model follows that one;
+no model, at any depth; a subagent below one that named its own model follows that one, unless a person chose the
+task's model, which it then runs on;
 `default_handling`: the preselection). `--set NAME=VALUE` is repeatable and changes only the named values; a model the
 platform does not offer is `model_unknown` naming the `field` (look it up with `agent-platform models`), and only an
 admin changes it (`not_admin`). While the hub has task handling switched off, every one of these options and commands

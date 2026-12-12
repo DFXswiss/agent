@@ -39,7 +39,7 @@
   "settings.field.sessionModel": "Single-session model",
   "settings.field.defaultHandling": "Preselected handling",
   "settings.where.orchestratorModel": "The model a task handled by an orchestrator session prefers, when nobody chose one for it.",
-  "settings.where.executorModel": "The model a subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a subagent below one that named its own model follows that one.",
+  "settings.where.executorModel": "The model a subagent of a task handled by an orchestrator session prefers when its request names no model, at any depth; a subagent below one that named its own model follows that one, unless a person chose the task's model, which it then runs on.",
   "settings.where.sessionModel": "The model a task handled by one session prefers, when nobody chose one for it.",
   "settings.where.defaultHandling": "What the forms “New task” and “Capture task” preselect, and how the hub handles a new task with a prompt that names no handling (also from the agent tool); with “To-do only” such a task runs as one session.",
   "settings.not-listed": "{model} (not in the list)",

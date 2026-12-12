@@ -19,6 +19,8 @@ from tests.platform.hub.models.test_access import DEEPSEEK, OPUS, T0, _decide, _
 from tests.platform.hub.models.test_choice import _record
 from tests.platform.hub.models.test_orders import _features
 
+HAIKU = "claude-haiku-4-5"
+
 
 @pytest.fixture(autouse=True)
 def bound(keys: Keys) -> Iterator[None]:
@@ -116,3 +118,48 @@ def test_the_executor_model_stays_a_preference_on_a_task_whose_model_a_person_ch
     entry = {item["session_id"]: item for item in keys.state(keys.device)["sessions"]}[child]
     assert entry["model_id_pref"] == DEEPSEEK
     assert "model_required" not in entry
+
+
+def _subagent(keys: Keys, parent: str, model: str | None = None) -> str:
+    """A subagent of `parent` registered through `subagent.request`, with the request's own `model` when given."""
+    ops = keys.bill.meter.ops
+    body = ops.request(parent, "subagent.request")
+    if model is not None:
+        body["child_model"] = model
+    response = ops.register(body)
+    assert response.status_code == 200, response.text
+    child = str(response.json()["child_session_id"])
+    ops.scene.sessions[child] = ops.scene.sessions[parent]
+    return child
+
+
+@pytest.mark.parametrize("by_role", [False, True], ids=["persons-model", "role-model"])
+def test_below_a_subagent_with_its_own_model_a_persons_model_of_the_task_wins(keys: Keys, by_role: bool) -> None:
+    """ADR-1012 section 4 with ADR-791 section 2 (`access.CHOSEN_MODEL`): on an orchestrator task a subagent below one
+    whose request named its own model names none itself. When a person chose the task's model, it runs on that model -
+    required, without its parent's binding; when the task's model is only the role model, it takes its parent's
+    binding. Placed on another device than its parent, the device state says the same."""
+    _record(keys, keys.bill.scene.writer.id, "claude_subscription")
+    parent = _session(keys)
+    _obeys(keys, parent)
+    _features(keys, parent, MODEL_ACCESS_ORDER, TASK_MODEL)
+    _task(keys, parent, handling="orchestrator", model_id=OPUS, model_by_role=by_role)
+    named = _subagent(keys, parent, HAIKU)  # depth 1, its own model
+    keys.execute("UPDATE hub.session SET bound_family = 'claude', bound_model_id = %s WHERE id = %s", HAIKU, named)
+    # its device carries no access order out for now, so no order binds it yet (`access.bind`)
+    _features(keys, named, TASK_MODEL)
+    below = _subagent(keys, named)  # depth 2, no model of its own
+    assert keys.rows(
+        "SELECT depth, requested_model, requested_by_role, bound_family FROM hub.session WHERE id = %s", below
+    ) == [(2, None, False, None)]
+    with keys.hub.pool.connection() as connection:
+        assert access.model_of(connection, below) == {"model_id": HAIKU if by_role else OPUS, "required": True}
+    # on another device than its parent: the device state names its parent's binding only for a subagent nobody chose
+    # a model for (`device_state.BINDING_OF`, the join `ps`)
+    keys.execute("UPDATE hub.session SET device_id = %s WHERE id = %s", keys.issuer.id, below)
+    entry = {item["session_id"]: item for item in keys.state(keys.issuer)["sessions"]}[below]
+    if by_role:
+        assert entry["binding"] == {"family": "claude", "model_id": HAIKU}
+    else:
+        assert (entry["model_id_pref"], entry["model_required"]) == (OPUS, True)
+        assert "binding" not in entry
