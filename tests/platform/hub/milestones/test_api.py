@@ -258,6 +258,14 @@ def test_edit_the_target_and_the_responsible_person(board: Board) -> None:
     assert titled.status_code == 200
     assert len(board.audit("milestone.edit")) == 1
     assert len(board.rows("SELECT 1 FROM hub.event WHERE kind = 'milestone.profile' AND ref = %s", milestone)) == 2
+    # `time: null` clears the time: the end of the target day in its zone
+    cleared = board.edit(scene.admin, milestone, {"target": {"day": "2027-01-15", "time": None, "zone": "Asia/Tokyo"}})
+    assert cleared.status_code == 200, cleared.text
+    found = cleared.json()["milestone"]
+    assert (found["target"]["time"], found["due_at"]) == (None, "2027-01-15T15:00:00.000Z")
+    last = board.audit("milestone.edit")[-1][4]
+    assert (last["target_time_from"], last["target_time_to"]) == ("09:30", None)
+    assert (last["due_at_from"], last["due_at_to"]) == ("2027-01-15T00:30:00.000Z", "2027-01-15T15:00:00.000Z")
 
 
 def test_who_may_edit_and_cancel(board: Board) -> None:

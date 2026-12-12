@@ -231,6 +231,17 @@
       "reasons": []
     },
     {
+      "name": "cancelled over a reached time: rule 1 before rule 2 (the table's check keeps both from being stored)",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-10T00:00:00.000Z",
+      "reached_at": "2026-12-08T00:00:00.000Z",
+      "cancelled_at": "2026-12-09T00:00:00.000Z",
+      "prs": [{"id": "p1", "exists": true, "outcome": "merged", "watch": null, "added_at": "2026-12-01T10:00:00.000Z"}],
+      "items": [],
+      "state": "cancelled",
+      "reasons": []
+    },
+    {
       "name": "cancelled when empty",
       "due_at": "2026-12-20T00:00:00.000Z",
       "now": "2026-12-10T00:00:00.000Z",

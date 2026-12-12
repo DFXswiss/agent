@@ -12,7 +12,15 @@
           "$ref": "../common.json#/$defs/milestone_day"
         },
         "time": {
-          "$ref": "../common.json#/$defs/milestone_time"
+          "description": "the local time HH:MM; null or absent: the end of the target day (an edit with null clears a time)",
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/milestone_time"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "zone": {
           "$ref": "../common.json#/$defs/milestone_zone"
