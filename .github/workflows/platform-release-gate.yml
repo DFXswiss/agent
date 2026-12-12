@@ -71,11 +71,15 @@
 # admin can change; unset, empty or malformed: no record counts); a record of an unlisted login is ignored. Any comment
 # of a listed recorder on the pull request that was edited (`updated_at` differs from `created_at`) or posted through
 # an App (`performed_via_github_app` set) - a record or not, since the API does not show the body before the edit -
-# taints both kinds ("edited record - post a new record comment"): a kind passes again only with a newer clean,
-# counting record of it, so an edit that turned a newer `fail` into anything else never lets an older `pass` count.
-# A listed recorder's comment that holds the marker but does not parse taints both kinds the same way ("malformed
-# record - post a new record comment"); a well-formed record of another head is ignored. A record counts when the poster is a GitHub user of type User with write, maintain or admin permission; the newest
-# counting record of a kind decides, so a later `fail` withdraws an earlier `pass`. Residual: a record comment deleted
+# taints both kinds ("edited record - post a new record comment"): a `pass` older than the newest taint no longer
+# counts, so an edit that turned a newer `fail` into anything else never lets an older `pass` count. A listed
+# recorder's comment that holds the marker but does not parse taints both kinds the same way ("malformed record - post
+# a new record comment"); a well-formed record of another head is ignored. A record is clean and counts when it is
+# untainted and its poster is a GitHub user of type User with write, maintain or admin permission. The record rule of
+# all repositories: per kind, each listed recorder's NEWEST clean record for the head counts (a recorder corrects their
+# own mistake); the kind passes only when no recorder's newest clean record is a `fail` and at least one recorder's
+# newest clean record is a `pass` newer than the newest taint. The taint gates passes only and never drops a `fail`,
+# and another recorder's `pass` never overrides a `fail`. Residual: a record comment deleted
 # (by its poster or a token with issues write) leaves no trace; the deletion judges again, and an older `pass` counts.
 # Residual: `updated_at` has a resolution of one second, so an edit within the second of the creation is not seen.
 # The platform checks of .agent/ci.json do not replace a heavy suite here: they test a selection of the change and skip
@@ -307,8 +311,12 @@ jobs:
                       reasons.append(problem)
               # A listed recorder's comment that was edited or posted through an App taints the records before it, of
               # both kinds and whatever it holds now (the API does not show the old body: an edit can have removed or
-              # broken the marker of a newer `fail`). Only a newer clean, counting record of a kind clears that kind.
-              newest, known, taints = {}, {}, None
+              # broken the marker of a newer `fail`). The record rule of all repositories: per kind, each listed
+              # recorder's NEWEST clean record for the head counts (a recorder corrects their own mistake); the kind
+              # passes only when no recorder's newest clean record is a `fail` and at least one recorder's newest clean
+              # record is a `pass` newer than the newest taint. The taint gates passes only and never drops a `fail`;
+              # another recorder's `pass` never overrides a `fail`.
+              latest, known, taints = {}, {}, None
               comments = lines(f"repos/{repo}/issues/{pull['number']}/comments?per_page=100", ".[] | tojson")
               for comment in sorted(comments, key=lambda item: item["id"]):
                   login = (comment.get("user") or {}).get("login")
@@ -334,14 +342,20 @@ jobs:
                   if refused:
                       print(f"release gate: comment {comment['id']}: {refused}; ignored")
                       continue
-                  newest[found[0]] = (comment["id"], found[2])
+                  latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])
               for kind in KINDS:
-                  if taints and (kind not in newest or newest[kind][0] < taints[0]):
+                  newest_by = latest.get(kind, {})
+                  fails = [entry for entry in newest_by.values() if entry[1] != "pass"]
+                  passes = [entry for entry in newest_by.values() if entry[1] == "pass" and (not taints or entry[0] > taints[0])]
+                  if fails:
+                      newest_fail = max(fails)
+                      reasons.append(f"the {kind} record (comment {newest_fail[0]}) says {newest_fail[1]}")
+                  elif passes:
+                      continue
+                  elif taints:
                       reasons.append(f"the {kind}: {taints[1]} (comment {taints[0]})")
-                  elif kind not in newest:
+                  else:
                       reasons.append(f"no {kind} record for {head[:12]}")
-                  elif newest[kind][1] != "pass":
-                      reasons.append(f"the {kind} record (comment {newest[kind][0]}) says {newest[kind][1]}")
               return reasons
 
 

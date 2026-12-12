@@ -455,7 +455,14 @@ def test_the_newest_run_decides_not_an_older_green_one(tmp_path: Path) -> None:
     no pull request, the script finds the release pull request itself), and the newest run decides."""
     runs, jobs = green_runs()
     runs["platform-runner.yml"].append(
-        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
+        {
+            "id": 2000,
+            "head_sha": HEAD,
+            "status": "completed",
+            "conclusion": "failure",
+            "event": "workflow_dispatch",
+            "head_repository": OURS,
+        }
     )
     jobs["2000"] = [{"name": "combine", "conclusion": "failure"}]
     assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs, event="workflow_run")) == "failure"
@@ -506,7 +513,15 @@ def test_only_push_and_dispatch_runs_of_this_repository_count(
 def test_a_newer_green_run_after_a_failed_one_passes(tmp_path: Path) -> None:
     runs, jobs = green_runs()
     runs["test.yml"].insert(
-        0, {"id": 900, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
+        0,
+        {
+            "id": 900,
+            "head_sha": HEAD,
+            "status": "completed",
+            "conclusion": "failure",
+            "event": "workflow_dispatch",
+            "head_repository": OURS,
+        },
     )
     assert final(run_release_gate(tmp_path, runs=runs, jobs=jobs)) == "success"
 
@@ -732,7 +747,10 @@ def test_a_malformed_record_of_a_recorder_taints_both_kinds(tmp_path: Path, body
     assert final(run_release_gate(tmp_path, comments=[*passing_records(), broken], output=output)) == "failure"
     for kind in ("release-review", "cloudflare-security-review"):
         assert f"the {kind}: malformed record - post a new record comment (comment 200)" in output[0]
-    renewed = [comment(record_body(kind), ident=300 + n) for n, kind in enumerate(("release-review", "cloudflare-security-review"))]
+    renewed = [
+        comment(record_body(kind), ident=300 + n)
+        for n, kind in enumerate(("release-review", "cloudflare-security-review"))
+    ]
     assert final(run_release_gate(tmp_path / "renewed", comments=[*passing_records(), broken, *renewed])) == "success"
 
 
@@ -767,7 +785,7 @@ def test_the_release_source_check_blocks_what_the_gate_skips() -> None:
     [job] = data["jobs"].values()
     assert "if" not in job
     first = job["steps"][0]["run"]
-    for part in ('main) want=staging ;;', '"$HEAD_REPO" != "$REPO"', '"$HEAD_REF" != "$want"', "exit 1"):
+    for part in ("main) want=staging ;;", '"$HEAD_REPO" != "$REPO"', '"$HEAD_REF" != "$want"', "exit 1"):
         assert part in first, part
 
 
@@ -982,7 +1000,7 @@ MUTATIONS = (
     ("drop-cloudflare", 'KINDS = ("release-review", "cloudflare-security-review")', 'KINDS = ("release-review",)'),
     ("any-head", "if found is None or found[1] != head:", "if found is None:"),
     ("oldest-run", 'run = max(runs, key=lambda item: item["id"])', 'run = min(runs, key=lambda item: item["id"])'),
-    ("no-head-filter", 'if run.get("head_sha") == head]', "]"),
+    ("no-head-filter", 'run.get("head_sha") == head and ', ""),
     ("no-job-check", "for job in jobs:", "for job in []:"),
     ("no-jobs-allowed", "if not jobs:", "if False:"),
     (
@@ -997,8 +1015,8 @@ MUTATIONS = (
     ("app-counts", 'if comment.get("performed_via_github_app") is not None:', "if False:"),
     (
         "taint-ignored",
-        "if taints and (kind not in newest or newest[kind][0] < taints[0]):",
-        "if False:",
+        '== "pass" and (not taints or entry[0] > taints[0])]',
+        '== "pass"]',
     ),
     (
         "taint-records-only",
@@ -1007,8 +1025,24 @@ MUTATIONS = (
     ),
     (
         "taint-never-cleared",
-        "if taints and (kind not in newest or newest[kind][0] < taints[0]):",
-        "if taints:",
+        '== "pass" and (not taints or entry[0] > taints[0])]',
+        '== "pass" and not taints]',
+    ),
+    (
+        "drop-fails-before-taint",
+        'fails = [entry for entry in newest_by.values() if entry[1] != "pass"]',
+        'fails = [entry for entry in newest_by.values() if entry[1] != "pass" '
+        "and (not taints or entry[0] > taints[0])]",
+    ),
+    (
+        "other-pass-overrides",
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])',
+        'latest.setdefault(found[0], {})["anyone"] = (comment["id"], found[2])',
+    ),
+    (
+        "fails-ignored",
+        'fails = [entry for entry in newest_by.values() if entry[1] != "pass"]',
+        "fails = []",
     ),
     ("no-failure-exit", "if not all(passed):", "if False:"),
     ("event-pr-ignored", 'if event == "pull_request":', "if False:"),
@@ -1031,10 +1065,9 @@ MUTATIONS = (
     ("dispatch-any-ref", 'if event == "workflow_dispatch" and', "if False and"),
     (
         "first-record",
-        'newest[found[0]] = (comment["id"], found[2])',
-        'newest.setdefault(found[0], (comment["id"], found[2]))',
+        'latest.setdefault(found[0], {})[login.lower()] = (comment["id"], found[2])',
+        'latest.setdefault(found[0], {}).setdefault(login.lower(), (comment["id"], found[2]))',
     ),
-    ("fail-counts", 'elif newest[kind][1] != "pass":', "elif False:"),
     ("any-base", 'and (pull.get("base") or {}).get("ref") == "main"', ""),
     ("any-head-branch", 'if pull["head"].get("ref") != "staging" or', "if False and"),
     ("no-pending", 'post(repo, head, "pending", "A38 stage 3: judging this head")', "pass"),
@@ -1092,7 +1125,14 @@ def record_of_older_head(tmp_path: Path, script: str) -> bool:
 def newest_run_failed(tmp_path: Path, script: str) -> bool:
     runs, jobs = green_runs()
     runs["platform-runner.yml"].append(
-        {"id": 2000, "head_sha": HEAD, "status": "completed", "conclusion": "failure", "event": "workflow_dispatch", "head_repository": OURS}
+        {
+            "id": 2000,
+            "head_sha": HEAD,
+            "status": "completed",
+            "conclusion": "failure",
+            "event": "workflow_dispatch",
+            "head_repository": OURS,
+        }
     )
     jobs["2000"] = [{"name": "combine", "conclusion": "failure"}]
     return final(run_release_gate(tmp_path, runs=runs, jobs=jobs, event="workflow_run", script=script)) == "failure"
@@ -1194,6 +1234,83 @@ def later_fail_record(tmp_path: Path, script: str) -> bool:
 @scenario
 def fail_record_only(tmp_path: Path, script: str) -> bool:
     return _with_release_review(tmp_path, script, comment(record_body("release-review", result="fail"), ident=101))
+
+
+def _cloudflare_pass() -> dict[str, Any]:
+    return comment(record_body("cloudflare-security-review"), ident=102)
+
+
+def _older_fail_taint_other_pass() -> list[dict[str, Any]]:
+    """A's older clean `fail`, then an unrelated edited comment of recorder B, then B's newer `pass`."""
+    return [
+        comment(record_body("release-review", result="fail"), ident=150, login="releaser"),
+        _cloudflare_pass(),
+        comment("Looks good.", ident=200, login="admin", updated=EDITED_AT),
+        comment(record_body("release-review"), ident=300, login="admin"),
+        comment(record_body("cloudflare-security-review"), ident=301, login="admin"),
+    ]
+
+
+def _fail_then_pass(second: str) -> list[dict[str, Any]]:
+    """Recorder `releaser` records `fail`, then `second` records `pass` (same or another recorder)."""
+    return [
+        comment(record_body("release-review", result="fail"), ident=150, login="releaser"),
+        _cloudflare_pass(),
+        comment(record_body("release-review"), ident=300, login=second),
+    ]
+
+
+@scenario
+def older_fail_taint_other_pass(tmp_path: Path, script: str) -> bool:
+    return final(run_release_gate(tmp_path, comments=_older_fail_taint_other_pass(), script=script)) == "failure"
+
+
+@scenario
+def fail_then_other_pass(tmp_path: Path, script: str) -> bool:
+    return final(run_release_gate(tmp_path, comments=_fail_then_pass("admin"), script=script)) == "failure"
+
+
+@scenario
+def fail_of_another_recorder(tmp_path: Path, script: str) -> bool:
+    """A `pass` of one recorder and a newer `fail` of another: the kind fails."""
+    comments = [*passing_records(), comment(record_body("release-review", result="fail"), ident=200, login="admin")]
+    return final(run_release_gate(tmp_path, comments=comments, script=script)) == "failure"
+
+
+def test_an_older_clean_fail_is_not_dropped_by_a_taint(tmp_path: Path) -> None:
+    """The record rule of all repositories: the taint gates passes only. A's older clean `fail`, an unrelated edited
+    comment of recorder B and B's newer `pass`: A's newest clean record is still a `fail`, so the kind fails."""
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=_older_fail_taint_other_pass(), output=output)) == "failure"
+    assert "the release-review record (comment 150) says fail" in output[0]
+    assert "the cloudflare-security-review" not in output[0]
+
+
+def test_a_recorder_corrects_their_own_fail(tmp_path: Path) -> None:
+    """A `fail`, then A `pass`: A's newest clean record is the `pass`, so the kind passes."""
+    assert final(run_release_gate(tmp_path, comments=_fail_then_pass("releaser"))) == "success"
+
+
+def test_another_recorder_s_pass_never_overrides_a_fail(tmp_path: Path) -> None:
+    """A `fail`, then B `pass`: A's newest clean record is still the `fail`, so the kind fails."""
+    output: list[str] = []
+    assert final(run_release_gate(tmp_path, comments=_fail_then_pass("admin"), output=output)) == "failure"
+    assert "the release-review record (comment 150) says fail" in output[0]
+
+
+def test_each_recorder_s_newest_clean_record_counts(tmp_path: Path) -> None:
+    """Two recorders: both newest clean records `pass` -> passes; B corrects a `fail` -> passes; B's newest is a
+    `fail` after its `pass` -> fails."""
+    a_pass = comment(record_body("release-review"), ident=101, login="releaser")
+    b_fail = comment(record_body("release-review", result="fail"), ident=200, login="admin")
+    b_pass = comment(record_body("release-review"), ident=300, login="admin")
+    cases = {
+        "both-pass": ([a_pass, _cloudflare_pass(), b_pass], "success"),
+        "b-corrects": ([a_pass, _cloudflare_pass(), b_fail, b_pass], "success"),
+        "b-withdraws": ([a_pass, _cloudflare_pass(), b_pass, {**b_fail, "id": 400}], "failure"),
+    }
+    for name, (comments, want) in cases.items():
+        assert final(run_release_gate(tmp_path / name, comments=comments)) == want, name
 
 
 def _newer_green_run(tmp_path: Path, script: str, event: str, repo: str) -> bool:
@@ -1320,7 +1437,9 @@ MUTATION_SCENARIO = {
     "loose-logins": "bot_login_in_recorders",
     "dispatch-any-ref": "dispatch_from_a_feature_branch",
     "first-record": "later_fail_record",
-    "fail-counts": "fail_record_only",
+    "drop-fails-before-taint": "older_fail_taint_other_pass",
+    "other-pass-overrides": "fail_then_other_pass",
+    "fails-ignored": "fail_of_another_recorder",
     "any-base": "base_develop_unfiltered",
     "any-head-branch": "head_from_fork",
     "no-pending": "read_error_leaves_pending",
