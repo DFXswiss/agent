@@ -1,15 +1,28 @@
-// E2E-55 session context resume (KOR-33; ADR-072; concept ideas 39, 40, 43): the original Claude Code session
-// continues with its whole conversation after the task's main session ended - "Close task" with the VM deleted
-// afterwards, "End session", a failure of the agent, and the guest's 7-day retention - in a NEW main session row that
-// runs `claude --resume <the same claude session id>` from the encrypted context checkpoint: the model double sees
-// the earlier turn in the request (its journal holds the whole request), the restored workspace file is read from the
-// new work directory, the restore adds no `session.file` record (HOT-06 baseline rule) and the task shows the
-// "restored" line. The emergency path (the hub's checkpoint damaged or deleted, no copy on the device) starts a new
-// conversation, says why on the task and writes `session.context_fallback`; an upload interrupted before its commit
-// is never restored, the complete older checkpoint is. The hub side holds none of the texts (plaintext scan). Runs on
-// T1. Hooks: orchestrator/routes/session_context.py.
+// E2E-55 session context resume (KOR-33; ADR-072 and its addendum of 2026-12-12; concept ideas 39, 40, 43; rule
+// E-67): the original Claude Code session continues with its whole conversation after the task's main session ended -
+// "Close task" with the VM deleted afterwards (the VM is lost), "End session", a failure of the agent, and the guest's
+// 7-day retention - in a NEW main session row that runs `claude --resume <the same claude session id>` from the
+// encrypted context checkpoint. The checkpoint holds no workspace (the hub stores no copies of code): the code comes
+// back from git. The first turn checks out octo-org/ledger from the GitHub double, pushes LEDGER.md on the branch
+// e2e55/ledger and (in the main scenario) writes notes.md outside the repository; the model double sees the earlier
+// turn and the session notice in the request (check out e2e55/ledger; notes.md is named as lost), the restored session
+// checks the branch out again with `github.checkout` and reads LEDGER.md from it, notes.md is not in its workspace, the
+// restore adds no `session.file` record (HOT-06 baseline rule) and the task shows the "restored" line - "the code comes
+// back from git", or that unsaved changes are lost. The emergency path (the hub's checkpoint damaged or deleted, no copy
+// on the device) starts a new conversation, says why on the task and writes `session.context_fallback`; an upload
+// interrupted before its commit is never restored, the complete older checkpoint is. The hub side holds none of the
+// texts (plaintext scan). Runs on T1. Hooks: orchestrator/routes/session_context.py.
 import { readFileSync } from 'node:fs';
 import { expect, test } from '../fixtures/test.ts';
+import {
+  allowRepositories,
+  connectGitHub,
+  expectGitHubOk,
+  hubOperations,
+  repository,
+  seedGitHub,
+  worldOf,
+} from '../fixtures/github.ts';
 import {
   auditRows,
   expectNoPlaintext,
@@ -22,6 +35,7 @@ import {
 import type { Orchestrator } from '../fixtures/orchestrator.ts';
 import {
   expectAnswerInChat,
+  home,
   mainSessions,
   onboard,
   platformDevice,
@@ -34,15 +48,24 @@ import type { Page } from '@playwright/test';
 
 const load = (name: string): unknown =>
   JSON.parse(readFileSync(new URL(`../scenarios/${name}.json`, import.meta.url), 'utf8'));
-const RESUME = load('e2e-55-session-context-resume');
-const FALLBACK = load('e2e-55-context-fallback');
-const INTERRUPTED = load('e2e-55-interrupted-upload');
+/** The scenarios: `files` the session's own writes of the first turn (`session.file` records), `git` whether it works
+ * in a repository of the GitHub double. */
+const RESUME = { scenario: load('e2e-55-session-context-resume'), files: 2, git: true };
+const GIT_CLEAN = { scenario: load('e2e-55-git-clean'), files: 1, git: true };
+const FALLBACK = { scenario: load('e2e-55-context-fallback'), files: 1, git: false };
+const INTERRUPTED = { scenario: load('e2e-55-interrupted-upload'), files: 1, git: true };
+type Scenario = typeof RESUME;
 
 const PROMPT = 'E2E40-WORK kz40r-prompt-s4h8d2f6: start a ledger in ledger.md';
 const FOLLOW_UP = 'E2E40-AGAIN kz40r-follow-y3n7c5a1: what does the ledger hold?';
 const MORE = 'E2E40-MORE kz40r-more-q9b2k6t3: also write second.md';
 const NAME = 'Ada kz40r-name-e1x6w9p2';
+const LOGIN = 'kz40r-octo-t5w1n8';
+const REPO = 'octo-org/ledger';
+const DIR = 'repos/octo-org/ledger';
+const BRANCH = 'e2e55/ledger';
 const FILE_CANARY = 'kz40r-file-p3w8n5c1';
+const NOTES_CANARY = 'kz40r-notes-c8v1m4q7';
 const ANSWER = 'The ledger is written kz40r-answer-g6t2m9x4.';
 const SECOND_ANSWER = 'The second file is written kz40r-second-answer-u5e8h3w6.';
 const CONTINUED = 'Continued: the ledger still holds kz40r-file-p3w8n5c1.';
@@ -52,9 +75,29 @@ const CANARIES = [
   'kz40r-follow-y3n7c5a1',
   'kz40r-name-e1x6w9p2',
   FILE_CANARY,
+  NOTES_CANARY,
   'kz40r-answer-g6t2m9x4',
   'E2E40-WORK',
 ];
+/** What the restore names (ADR-072 addendum 2026-12-12): `git` - git held the whole workspace; `git_unsaved` - notes.md
+ * outside the repository was not held by git and is lost. */
+const OUTCOMES = {
+  git: {
+    reason: 'workspace_from_git',
+    unsaved: 0,
+    data: 'from_git',
+    note: 'Git held all of your work at the checkpoint.',
+    text: 'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).',
+  },
+  git_unsaved: {
+    reason: 'workspace_unsaved',
+    unsaved: 1,
+    data: 'unsaved',
+    note: 'Lost because git did not hold them (never committed and pushed): 1 file outside repositories - notes.md;',
+    text: 'Continued with the full conversation; the code comes back from git, but changes that were not committed and pushed are lost.',
+  },
+} as const;
+type Outcome = keyof typeof OUTCOMES;
 /**
  * agent_guest.scanner.RECONCILE_SECONDS: the guest's full walk of a running session's workspace (ADR-468). The tests
  * wait one interval of it, hence their timeouts of 1 200 s.
@@ -62,7 +105,6 @@ const CANARIES = [
 const RECONCILE_SECONDS = 300;
 const START_WINDOW_MS = 12_000;
 const CHECKPOINT_TIMEOUT = 240_000;
-const RESTORED_TEXT = 'Continued with the full context of the original session';
 
 interface First {
   readonly onboarded: Onboarded;
@@ -139,23 +181,39 @@ async function sessionFileAuthors(orchestrator: Orchestrator, task: string): Pro
   return rows.map((row) => row.session_id);
 }
 
-/** Onboarding, the first turn (ledger.md written, answer shown) and the IDs the later steps compare with. */
+/**
+ * Onboarding (with the GitHub double's octo-org/ledger connected and allowed for a scenario that works in git), the
+ * first turn (written and, in git, pushed; answer shown) and the IDs the later steps compare with.
+ */
 async function firstTurn(
   page: Page,
   orchestrator: Orchestrator,
-  scenario: unknown,
+  used: Scenario,
   authenticator: () => Promise<unknown>,
 ): Promise<First> {
-  await orchestrator.loadScenario('model', scenario);
+  await orchestrator.loadScenario('model', used.scenario);
+  if (used.git) {
+    await seedGitHub(orchestrator, worldOf(LOGIN, 'octo-org', [repository(REPO)]));
+  }
   await platformDevice(orchestrator);
   await poolReady(orchestrator);
   await authenticator();
   const onboarded = await onboard(page, orchestrator, NAME);
+  if (used.git) {
+    await connectGitHub(page, orchestrator, LOGIN);
+    const [org] = await orchestrator.hubQuery<{ default_wg: string }>(
+      `SELECT default_wg FROM hub.org WHERE id = '${uuid(onboarded.org)}'`,
+    );
+    await allowRepositories(page, onboarded.org, org!.default_wg, [REPO]);
+    await home(page);
+  }
   const task = await sendPrompt(page, PROMPT);
   await expectAnswerInChat(page, ANSWER);
   const [main] = await mainSessions(orchestrator, task);
   const session = main!.id;
-  await expect.poll(() => sessionFileAuthors(orchestrator, task), { timeout: 60_000 }).toEqual([session]);
+  await expect
+    .poll(() => sessionFileAuthors(orchestrator, task), { timeout: 60_000 })
+    .toEqual(Array.from({ length: used.files }, () => session));
   await expect.poll(() => claudeId(orchestrator, session), { timeout: 60_000 }).toMatch(/^[0-9a-f-]{36}$/);
   const claude = (await claudeId(orchestrator, session))!;
   const { vm } = await sessionVm(orchestrator, session);
@@ -178,16 +236,19 @@ async function waitState(orchestrator: Orchestrator, session: string, state: str
 
 /**
  * The follow-up continued the original conversation in a second main session: same Claude session ID with
- * `--resume`, the earlier turn in the model's request, the restored ledger.md readable in the new sandbox, the hub
- * row and audit say `restored`, the task shows the restored line, and the restore added no `session.file` record.
- * Returns the second session and the checkpoint it started from.
+ * `--resume`, the earlier turn and the session notice in the model's request - which branch to check out, what is
+ * lost (`outcome`) -, the session checked e2e55/ledger out again and read LEDGER.md in the new sandbox, notes.md is not
+ * there (no checkpoint holds a workspace), the hub row and audit say `restored` with the outcome, the task shows its
+ * line, and the restore added no `session.file` record. Returns the second session and the checkpoint it started from.
  */
 async function expectRestored(
   page: Page,
   orchestrator: Orchestrator,
   first: First,
+  outcome: Outcome,
   count = 2,
 ): Promise<{ session: string; vm: string; object: string }> {
+  const expected = OUTCOMES[outcome];
   await expectAnswerInChat(page, CONTINUED);
   await expect.poll(async () => (await orchestrator.doubleState('model')).ok, { timeout: 60_000 }).toBe(true);
   const sessions = await mainSessions(orchestrator, first.task);
@@ -203,42 +264,52 @@ async function expectRestored(
 
   // The model saw the whole earlier turn (prompt, its tool call with the file content, the tool result, the answer),
   // not a summary.
-  const request = await requestOf(orchestrator, 'follow-read');
+  const request = await requestOf(orchestrator, 'follow-checkout');
   for (const earlier of [PROMPT, 'I will keep the ledger first.', FILE_CANARY, ANSWER, FOLLOW_UP]) {
     expect(request, `the resumed request lacks ${earlier}`).toContain(earlier);
   }
   // Claude Code keeps the system prompt stored in the transcript on `--resume`, so the change reaches the model as
   // the guest's session notice on the first hook answer (hook_addons/notice.py): what changed and the current
-  // platform session ID, inside the same conversation.
+  // platform session ID, inside the same conversation - here also which branch to check out and what git did not hold.
   expect(request, 'the resumed request lacks the session notice').toContain('agent.dfx.swiss session notice: ');
   expect(request, 'the session notice lacks the new session ID').toContain(second);
+  expect(request, 'the session notice lacks the checkout').toContain(`${DIR}: github.checkout of ${REPO} ref ${BRANCH}`);
+  expect(request, 'the session notice lacks what git did not hold').toContain(expected.note);
+  expect(request, 'notes.md was never part of the conversation').not.toContain(NOTES_CANARY);
 
-  // The restored workspace file is readable by the new session in its sandbox.
-  const read = await osRead(orchestrator, second, `/srv/sessions/${second}/work/ledger.md`);
+  // The code came back from git: the restored session checked the branch out with the platform's operation and reads
+  // LEDGER.md in its sandbox; notes.md, which git did not hold, is not in the new workspace.
+  const checkouts = (await hubOperations(orchestrator, first.task)).filter(
+    (op) => op.session_id === second && op.type === 'github.checkout',
+  );
+  expect(checkouts.map((op) => op.state)).toEqual(['succeeded']);
+  const read = await osRead(orchestrator, second, `/srv/sessions/${second}/work/${DIR}/LEDGER.md`);
   expect(read.in_sandbox).toMatchObject({ ok: true });
   expect(read.in_sandbox.data).toContain(FILE_CANARY);
+  const notes = `/srv/sessions/${second}/work/notes.md`;
+  expect(Object.values(await vmFiles(orchestrator, [notes], second))).toEqual([{ [notes]: null }]);
 
-  // Hub row and audit: restored from a checkpoint of the task, the whole workspace.
+  // Hub row and audit: restored from a checkpoint of the task, the code from git.
   const [row] = await orchestrator.hubQuery<{ context_restore: string | null; context_reason: string | null }>(
     `SELECT context_restore, context_reason FROM hub.session WHERE id = '${uuid(second)}'`,
   );
-  expect(row).toEqual({ context_restore: 'restored', context_reason: null });
+  expect(row).toEqual({ context_restore: 'restored', context_reason: expected.reason });
   const audits = (await auditRows(orchestrator, first.task, 'session.context_restored')).filter(
     (audit) => audit.session_id === second,
   );
   expect(audits).toHaveLength(1);
-  expect(audits[0]!.detail).toMatchObject({ workspace: 'full', stale: false });
+  expect(audits[0]!.detail).toMatchObject({ workspace: outcome, stale: false, unsaved: expected.unsaved });
   const object = String(audits[0]!.detail.object_id);
   expect(await auditRows(orchestrator, first.task, 'session.context_fallback')).toEqual([]);
 
-  // The task screen shows the unobtrusive restored line, no fallback warning.
-  await expect(page.getByTestId('task.context.restored')).toHaveText(RESTORED_TEXT, { timeout: 30_000 });
-  await expect(page.getByTestId('task.context.restored')).toHaveAttribute('data-workspace', 'full');
+  // The task screen shows the restored line with what came back, no fallback warning.
+  await expect(page.getByTestId('task.context.restored')).toHaveText(expected.text, { timeout: 30_000 });
+  await expect(page.getByTestId('task.context.restored')).toHaveAttribute('data-workspace', expected.data);
   await expect(page.getByTestId('task.context.fallback')).toHaveCount(0);
 
   // A reconciliation walk of the guest goes by (RECONCILE_SECONDS after the restored session started, so at the
-  // latest that long from now): the restored tree is the scanner's baseline, the restored session has no file change
-  // (the first session's own write stays the only record of ledger.md).
+  // latest that long from now): neither the restore nor the checkout of the branch is a file change of the restored
+  // session (the first session's own writes stay the only records).
   await page.waitForTimeout((RECONCILE_SECONDS + 10) * 1000);
   const authors = await sessionFileAuthors(orchestrator, first.task);
   expect(authors[0]).toBe(first.session);
@@ -249,13 +320,13 @@ async function expectRestored(
 
 test.describe.configure({ mode: 'serial' });
 
-test('@E2E-55 @R-6.3 @needs-vm after "Close task" and the deletion of its VM a follow-up continues the original session on another VM', async ({
+test('@E2E-55 @R-6.3 @needs-vm after "Close task" and the loss of its VM a follow-up continues the original session on another VM, the code from git', async ({
   page,
   orchestrator,
   authenticator,
 }) => {
   test.setTimeout(1_200_000);
-  const first = await firstTurn(page, orchestrator, RESUME, () => authenticator('platform'));
+  const first = await firstTurn(page, orchestrator, GIT_CLEAN, () => authenticator('platform'));
 
   await page.getByTestId('task.close').click();
   await page.getByTestId('task.close.confirm').click();
@@ -268,9 +339,10 @@ test('@E2E-55 @R-6.3 @needs-vm after "Close task" and the deletion of its VM a f
   expect(Object.keys(await vmFiles(orchestrator, ['/srv/sessions']))).not.toContain(first.vm);
 
   await followUp(page, FOLLOW_UP);
-  const second = await expectRestored(page, orchestrator, first);
+  const second = await expectRestored(page, orchestrator, first, 'git');
   expect(second.vm).not.toBe(first.vm);
   await expect(page.getByTestId('task.state')).not.toHaveAttribute('data-state', 'closed');
+  await expectGitHubOk(orchestrator);
   await expectNoPlaintext(orchestrator, CANARIES);
 });
 
@@ -286,7 +358,7 @@ test('@E2E-55 @R-6.3 @needs-vm after "End session" a follow-up continues the ori
   await checkpointed(orchestrator, first.task, first.session);
 
   await followUp(page, FOLLOW_UP);
-  const second = await expectRestored(page, orchestrator, first);
+  const second = await expectRestored(page, orchestrator, first, 'git_unsaved');
   expect(second.vm).toBe(first.vm);
   await expectNoPlaintext(orchestrator, CANARIES);
 });
@@ -311,7 +383,7 @@ test('@E2E-55 @R-6.3 @needs-vm after the agent failed a follow-up continues the 
   await checkpointed(orchestrator, first.task, first.session);
 
   await followUp(page, FOLLOW_UP);
-  await expectRestored(page, orchestrator, first);
+  await expectRestored(page, orchestrator, first, 'git_unsaved');
   await expectNoPlaintext(orchestrator, CANARIES);
 });
 
@@ -339,7 +411,7 @@ test('@E2E-55 @R-6.3 @needs-vm after "8 days" (guest retention removed the sessi
   expect(evicted.objects.map(([, state]) => state)).toEqual(evicted.objects.map(() => 'committed'));
 
   await followUp(page, FOLLOW_UP);
-  const second = await expectRestored(page, orchestrator, first);
+  const second = await expectRestored(page, orchestrator, first, 'git_unsaved');
   // The checkpoint came from the hub: it is the hub's newest complete one, whose local copy had been evicted (the
   // fetched copy is pruned from the cache again once the new session's own checkpoint is the task's newest).
   expect(second.object).toBe(atHub.at(-1));
@@ -439,10 +511,10 @@ test('@E2E-55 @R-6.3 @needs-vm an upload interrupted before its commit is never 
   await post(orchestrator, '/runners/runner-1/contexts/evict', { task: first.task });
 
   await followUp(page, FOLLOW_UP);
-  const third = await expectRestored(page, orchestrator, first, 3);
+  const third = await expectRestored(page, orchestrator, first, 'git', 3);
   expect(third.object).toBe(older);
   // The second turn is not part of the restored conversation, and its file is not in the restored workspace.
-  const request = await requestOf(orchestrator, 'follow-read');
+  const request = await requestOf(orchestrator, 'follow-checkout');
   for (const later of [MORE, 'kz40r-second-file-j2v7r4d9', SECOND_ANSWER]) expect(request).not.toContain(later);
   const facts = await vmFiles(orchestrator, [`/srv/sessions/${third.session}/work/second.md`], third.session);
   expect(Object.values(facts)).toEqual([{ [`/srv/sessions/${third.session}/work/second.md`]: null }]);

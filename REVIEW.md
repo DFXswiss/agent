@@ -112,6 +112,26 @@ ein vollständiges löschverbot!“ The hub must not delete. All data
 the hub receives that is informative or useful in any way is under a complete deletion ban. A change that makes the hub
 delete such data is a defect.
 
+## The hub stores no copies of code (E-67)
+
+This is a rule of the owner ([KONZEPT E-67](docs/platform/KONZEPT.md#e-67), decision of 2026-12-12), in the owner's
+words: „agent hub soll keine code kopieren speichern, das macht git“. Git (GitHub) holds the code; the hub stores no
+copy of code or of a repository's files in any form, also not encrypted. Each of these is a defect:
+
+- A change that makes the hub store - or a device send to the hub for storage - file contents of a workspace or a
+  repository: a `work/` member in a context checkpoint, file contents or a patch in an event, a journal record, a log,
+  an operation result or any other stored object, a bundle, archive or blob of a repository, also encrypted, also in
+  part, also behind a setting.
+- A change that weakens the guards of the rule: the guest's export of a context archive without workspace
+  (`agent_guest.contexts`), the runner's `strip` that leaves every workspace member out before anything is sealed
+  (`agent_runner.contexts.gitpart`), or their tests.
+- A change that loses work silently instead: what a checkpoint does not hold is named to the restored session and on
+  the task (`unsaved`, ADR-072 addendum 2026-12-12).
+
+Not a defect: paths, counts, sizes and commit or blob IDs; reading a checkpoint that was stored before the rule (rule
+E-66 forbids deleting it); plaintext the runner holds only in its scratch directory while it checks and strips an
+archive.
+
 ## Text only (E-46)
 
 A change that records or stores screen, terminal or video content is a defect: a recorder, `tmux pipe-pane`, an asciicast or video file, a screencast or screenshot series, an event kind, journal kind or stream frame of such content, or a test setting that records video. The live transmission of terminal text that is stored nowhere is not a defect ([E-46](docs/platform/KONZEPT.md#e-46), note of 2026-12-04). `tests/platform/test_text_only.py` stays green, and its `ALLOWED` list gets an entry only for a path that deletes old recordings.

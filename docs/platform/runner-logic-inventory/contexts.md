@@ -176,13 +176,13 @@
 - risk: medium
 
 ### CT-08  What a checkpoint leaves out (git-held files, rebuildable directories)
-- where: `src/agent_runner/contexts/gitpart.py` `HISTORY` (67), `REBUILDABLE` (69), `_scan` (307), `_rebuildable` (343), `_decide` (353), `reduce` (408); `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint` (269)
-- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:_decide`, `agent_runner.contexts.gitpart:reduce`, `agent_runner.contexts.gittree:bases`
+- where: `src/agent_runner/contexts/gitpart.py` `HISTORY`, `REBUILDABLE`, `_rebuildable`, `UnsavedCount`, `kept`, `strip` (since the ADR-072 addendum of 2026-12-12; `_scan`, `_decide` and `reduce` were removed); `src/agent_guest/contexts.py` `Unsaved`, `unsaved`; `src/agent_runner/contexts/checkpoint.py` `Checkpointer._checkpoint`
+- names: `agent_runner.contexts.gitpart:REBUILDABLE`, `agent_runner.contexts.gitpart:HISTORY`, `agent_runner.contexts.gitpart:_rebuildable`, `agent_runner.contexts.gitpart:strip`, `agent_runner.contexts.gittree:tips`, `agent_guest.contexts:Unsaved`
 - kind: policy-check, choose
-- decides: which files are not stored in a checkpoint: files equal to the pushed commit, untracked directories named `node_modules`, `.venv`, `__pycache__` and five more, and - since develop d20d3fd (#797), for every archive, also one without a base - the agent program's file history (`HISTORY`, `transcript/file-history/`).
-- inputs: the device's record of pushed commits per repository directory, the fixed name list, the archive content.
-- hub knows today: nothing.
-- two devices differ: a runner version with another list drops other directories; the restored session is told to rebuild different things.
+- decides: which files are not stored in a checkpoint - since the ADR-072 addendum of 2026-12-12 none of the workspace (the hub stores no copies of code, rule E-67), also from an older guest's archive (`strip`), and never the agent program's file history (`HISTORY`) - and which files count as unsaved (`UnsavedCount`, the guest's `Unsaved`): untracked directories named `node_modules`, `.venv`, `__pycache__` and five more and the bundles of `github.bundle` do not. Until then: files equal to the pushed commit and those directories were left out.
+- inputs: the device's record of pushed commits per repository directory (`gittree.tips`), the fixed name list, the workspace (guest) or an older guest's archive content.
+- hub knows today: the restore outcome (`git`/`git_unsaved`, the number of unsaved files).
+- two devices differ: a runner or guest version with another list counts other directories as unsaved; nothing of the workspace is stored on either.
 - verdict: moves
 - why: the list and the rule are platform policy the hub should send; with P7 the guest applies them because the runner no longer sees the archive.
 - adr538: P7

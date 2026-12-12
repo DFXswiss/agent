@@ -2094,7 +2094,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
 
 <a id="e-67"></a>
 
-### E-67 – Der Hub speichert, was er braucht, nichts doppelt, und löscht nichts
+### E-67 – Der Hub speichert, was er braucht, nichts doppelt, keine Kopien von Code, und löscht nichts
 
 - **Datum:** 2026-12-08
 - **Regel:** Der Hub speichert alles, was er für seine Arbeit braucht, und nichts, was er dafür nicht braucht: nichts,
@@ -2117,6 +2117,21 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   gross (`AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES`), ein grösserer wird mit `413 quota_exceeded` abgelehnt und bleibt auf
   seinem Runner-Gerät – die Ablehnung löscht nichts; ein Protokoll behält seine eigene Grenze wie bisher
   (`AGENT_HUB_LOG_MAX_OBJECT_BYTES`, 8 GiB).
+- **Geschärft am 2026-12-12 – der Hub speichert keine Kopien von Code, ohne Ausnahme:** Git (GitHub) hält den Code. Der
+  Hub speichert keine Kopie von Code oder von Dateien eines Repositorys, in keiner Form, auch nicht verschlüsselt und
+  auch nicht teilweise: kein Arbeitsverzeichnis im Kontext-Checkpoint (er trägt das Gespräch und den Verweis auf die
+  Repositorys – Repository, Branch, Commit –, nie Dateiinhalte), keine Dateiinhalte oder Patches in Ereignissen,
+  Journal-Einträgen, Protokollen, Ergebnissen oder anderen gespeicherten Objekten, kein Bundle, Archiv oder Blob eines
+  Repositorys. Pfade, Anzahlen, Grössen und Commit-IDs sind keine Kopien. Die frühere Ausnahme „nur, was git nicht
+  hält“ (geänderte, ungepushte und von git ignorierte Dateien im Checkpoint, ADR-111 §1) entfällt. Was git noch nicht
+  hält, pusht die Session selbst (`github.commit`, `github.push`); was beim Verlust einer VM trotzdem verloren geht,
+  nennt die Plattform der fortgesetzten Session und auf der Aufgabe (Pfade und Anzahlen). Gespeicherte Checkpoints
+  bleiben, [E-66](#e-66) gilt.
+  - **Wortlaut:** „agent hub soll keine code kopieren speichern, das macht git“ (Entscheid des Auftraggebers vom
+    2026-12-12).
+  - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
+    Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
+    etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
 
 <a id="e-68"></a>
 

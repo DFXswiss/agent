@@ -1,8 +1,9 @@
 // The resume notice of a task (ADR-072 sections 5 and 7, KOR-33): when the task's current main session could not
 // take over the original session's context, a visible warning names the reason ("This task was continued by a new
 // AI because …"); a successful restore gets one unobtrusive line, which also says when the workspace came back only
-// partly or not at all (too large), or that it continued on the new version of the workgroup VM with its files
-// (ADR-093). Old hubs report neither, then nothing is shown.
+// partly or not at all (too large), that it continued on the new version of the workgroup VM with its files
+// (ADR-093), or that the code comes back from git - a checkpoint holds no workspace - and whether changes git did not
+// hold are lost (ADR-072 addendum 2026-12-12). Old hubs report neither, then nothing is shown.
 import { contextResume } from '../../../core/sessions/context';
 import { useStore } from '../../hooks/useStore';
 import { useI18n } from '../../i18n';
@@ -16,7 +17,8 @@ export function ContextNotice({ sessionId }: { readonly sessionId: string | null
   const resume = contextResume(entry);
   if (resume === null) return null;
   if (resume.kind === 'restored') {
-    const complete = resume.workspace === 'full' || resume.workspace === 'golden_switch';
+    const complete =
+      resume.workspace === 'full' || resume.workspace === 'golden_switch' || resume.workspace === 'from_git';
     const key =
       resume.workspace === 'full'
         ? 'resume.restored'

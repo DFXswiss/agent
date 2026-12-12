@@ -269,11 +269,11 @@ def unsaved_text(unsaved: gitpart.Unsaved | None) -> str:
     if unsaved.files == 0:
         return " Git held all of your work at the checkpoint."
     counts = [
-        f"{number} {label}"
-        for number, label in (
-            (unsaved.changed, "changed or new files in repositories"),
-            (unsaved.deleted, "deleted files in repositories"),
-            (unsaved.outside, "files outside repositories"),
+        f"{number} {label}{'' if number == 1 else 's'}{where}"
+        for number, label, where in (
+            (unsaved.changed, "changed or new file", " in repositories"),
+            (unsaved.deleted, "deleted file", " in repositories"),
+            (unsaved.outside, "file", " outside repositories"),
         )
         if number
     ]

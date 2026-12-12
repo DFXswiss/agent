@@ -2,6 +2,7 @@
 
 Status: Accepted (2026-11-23)
 Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, rule E-62): §8: a runner device of the platform loses the workgroup key with P7, so who computes the pull-request tag, seals the link body and registers the link from then on is part of open decision D-538-3 (recommendation: the central executor); until then the runner does it as decided here.
+Amended by the addendum of 2026-12-12 below (rule E-67, owner decision): a checkpoint holds no workspace - the hub stores no copies of code; the restored session checks its repositories out from git (§§2, 7).
 Amended by [ADR-776](776-a-closed-task-leaves-nothing-on-the-runner.md) (2026-12-07, rule E-62): §4: the local cache keeps the newest checkpoint of a task only while the task is open. Once the task is closed and the hub holds its newest checkpoint, the runner removes the task's cached checkpoints and logs with the rest of the task; a restore of a reopened task downloads from the hub like on any other device. A checkpoint the hub refused (quota, a hub without the route) stays the only copy: it holds the wipe, which fails loudly (`held_upload`) a day after the close and is retried, and is never deleted silently.
 
 - [KONZEPT](../KONZEPT.md): [Idee 39](../KONZEPT.md#k-idee-39), [Idee 40](../KONZEPT.md#k-idee-40), [Idee 43](../KONZEPT.md#k-idee-43), [Idee 44](../KONZEPT.md#k-idee-44), [§16](../KONZEPT.md#k-16)
@@ -51,7 +52,9 @@ A checkpoint is a tar archive produced by the guest (`POST /v1/sessions/{id}/con
    else - `settings*.json`, `.claude.json`, `commands/`, `agents/`, `skills/`, hooks, credentials - is **never**
    exported, so a session cannot plant configuration into its successor). `file-history/<claude_session_id>/**` is
    not exported since the addendum of 2026-12-08 below; a stage still accepts it from an older archive.
-3. `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
+3. (Until the addendum of 2026-12-12; since then a checkpoint holds no workspace - the hub stores no copies of code -
+   and carries `git.json`, the reference of the repositories, instead.)
+   `work/<path>`: the workspace (`/srv/sessions/<id>/work`): regular files with their execute bit (modes reduced to
    `0644`/`0755`), directories including empty ones, and symbolic links that stay inside the workspace (as links);
    devices, FIFOs, links leaving the workspace and protected names are left out, and every omission is counted in
    `context.json` (review amendment 5). When the workspace exceeds the workspace limit (§6) it is left out
@@ -134,7 +137,8 @@ with their parent, and the parent's transcript holds their reports (decisions/KO
   `context_reason`.
 
 ### 6. Quotas and deletion (settings with generous defaults, PROJECT.md 13/14)
-Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a checkpoint holds only what git does not hold, and a closed
+Hub (HOT-37, [ADR-111](111-bounded-hub-storage.md) §1: a checkpoint holds no workspace since the addendum of
+2026-12-12 - before, only what git did not hold -, and a closed
 task's checkpoints go after `AGENT_HUB_CONTEXT_CLOSED_DAYS`, default 30 days):
 `AGENT_HUB_CONTEXT_MAX_OBJECT_BYTES` (default 32 MiB per checkpoint since 2026-12-08, 8 GiB before; a checkpoint
 only - a log of ADR-080 has its own `AGENT_HUB_LOG_MAX_OBJECT_BYTES`, default 8 GiB, so logs are unchanged),
@@ -271,6 +275,70 @@ entries) against a conversation of 21 MB.
    except the bundles of `github.bundle`, which the restore names to fetch again (ADR-111 addendum 2026-12-08, point C).
 4. Nothing stored is changed or deleted: checkpoints already at the hub keep their file history until a newer
    checkpoint of their task replaces them under the rules of §6 that apply today.
+
+## Addendum 2026-12-12: a checkpoint holds no workspace
+Owner decision of 2026-12-12 ([E-67](../KONZEPT.md#e-67), sharpened): „agent hub soll keine code kopieren speichern,
+das macht git“. **The hub stores no copies of code** - no copy of code or of a repository's files in any form, also not
+encrypted, also not in part, without exception. Git (GitHub) holds the code. This replaces the rule "a checkpoint holds
+only what git does not hold" of [ADR-111](111-bounded-hub-storage.md) §1, which still stored the changed, untracked,
+unpushed and `.gitignore`d files of the workspace. Measured on 2026-12-12 (production, read-only): `hub.context_chunk`
+28 GB live (39,161 complete checkpoints of 1,076 tasks, the largest 454 MB) and `hub.context_chunk_removed` 33 GB.
+
+1. **Content.** A checkpoint (§2) carries `context.json`, the transcript (`transcript/...`, without file history) and,
+   as the second member, `git.json` v2: `{"v": 2, "repos": [{"dir", "repo", "branch", "commit", "head"}]}` - per
+   repository directory the repository, the branch of its newest push (null for a checkout at a commit), that pushed
+   commit, and `head`, the newest commit made from the directory with `github.commit` after it that no push moved a
+   branch to (null when there is none; GitHub holds it, no branch names it). No file content, no blob list: the
+   restore needs neither. Never a `work/` member. `context.json` names `workspace: "none"`, the workspace's file count
+   and bytes, and `unsaved` (point 4).
+2. **Guest and runner, at once for every VM.** A guest with the change `CONTEXT-NO-WORKSPACE` exports no workspace
+   (`agent_guest.contexts`); the runner sends it the trees of the session's repositories (`gittree.tips`: the blobs of
+   each directory's newest commit) so it counts `unsaved`. An older guest still exports its workspace into the runner's
+   scratch directory; the runner counts `unsaved` from it and leaves every `work/` member out before it seals anything
+   (`agent_runner.contexts.gitpart.strip`), as it leaves out the file history (addendum of 2026-12-08). There is no
+   switch: from the runner's release on, no checkpoint of any VM holds a workspace. Nothing goes into the device's blob
+   store any more (`gitpart.Blobs`); it only ages out. A guest with the change that serves an older runner (one that
+   sends no trees) writes `workspace: "empty"` without `unsaved`, which that runner accepts.
+3. **Restore: the code comes back from git, through the session's own `github.checkout`.** The conversation is
+   restored with `claude --resume` as before (§7); the workspace starts empty. The `restore.note` names, for every
+   repository of `git.json`, the operation to make - `github.checkout` of the repository with `ref` its branch (the
+   commit it held at the checkpoint named for comparison), else at its commit -, and an unpushed `head` to
+   `github.push` to the branch first. The restored session adopts the references (`gittree.adopt_references`), so its
+   next checkpoint names them again until it checks the repositories out.
+   **Decision and reason.** Considered: (a) the hub or the central executor performs the checkout into the new
+   session's workspace before the agent starts; (b) the note tells the session exactly which repository, branch and
+   commit to check out, and the session requests `github.checkout`. Chosen: **(b)**. A runner holds no credential
+   (rule E-62, [ADR-538](538-a-runner-is-only-hardware.md)), so the runner cannot fetch the code itself. Variant (a)
+   would need a second path into a workspace besides the operation pipeline: an operation no session requested, run
+   before the VM's session exists, with its own identity resolution, rights check, audit and failure handling - and a
+   failure there (GitHub not connected, the account's quota, a repository the identity no longer reaches) would have no
+   one to report to but a note. `github.checkout` already does all of this for every checkout: it resolves the task's
+   GitHub identity, checks the owner's rights, records the base the next checkpoint names, and its refusal reaches the
+   session as an operation answer it can act on (connect, ask a person). It works on any device after a device failure,
+   because it needs nothing of the old device. The cost - one operation per repository at the start of the restored
+   turn - is the same request (a) would make.
+4. **What can be lost - named, never silent.** `unsaved` of `context.json` (`gitpart.Unsaved`, at most 50 paths and
+   complete counts, never content): `changed` - files of a repository directory whose content is not the blob of their
+   path in the newest commit (`head`, else the pushed one), or that git does not track (untracked rebuildable
+   directories such as `node_modules` excepted); `deleted` - paths of that commit the directory no longer has;
+   `outside` - files outside every repository directory (notes, build output, `.env`; the bundles of `github.bundle`
+   and rebuildable directories excepted). The note names them ("Lost because git did not hold them ..."), or says that
+   they could not be counted. The checkpoint's state is `git` (nothing unsaved) or `git_unsaved`
+   (`runner.context_session.checkpoint_state`); a paused session with `git_unsaved` holds a switch of its VM to a new
+   golden (`workspace_incomplete`, ADR-093 section 1), so no golden switch drops unsaved work unseen. The harness rules
+   tell every session to commit and push as it goes (draft pull request first, "A task that changes a repository").
+5. **The web and the audit.** `session.context_restored` names `workspace` `git` or `git_unsaved` and `unsaved` (the
+   number of files, null when not counted); the hub stores `context_reason` `workspace_from_git` or `workspace_unsaved`
+   (hub migration `20261212145950_context_reason_from_git`), and the task shows "Continued with the full conversation;
+   the code comes back from git ..." or "... but changes that were not committed and pushed are lost". A hub names that
+   it knows them with `contexts.api` 2 in its device state; an older hub gets `full` or `partial` and no `unsaved`.
+6. **Existing data.** Nothing stored is changed or deleted (rule [E-66](../KONZEPT.md#e-66)): checkpoints sealed before
+   keep their workspace part until a newer checkpoint of their task replaces them under §6, and a restore from one works
+   as before (`gitpart.expand` for `git.json` v1, the guest's `stage` still takes `work/`). The cleanup of the stored
+   copies is the business of [ADR-111](111-bounded-hub-storage.md) and its umbrella work, not of this addendum.
+7. **Other storage.** The rule covers every store of the hub, not only checkpoints: events, journal records, logs and
+   results carry no file contents either (the journal events `session.file` and `session.tool` are changed by their own
+   pull request).
 
 ## Evidence
 Spike KOR-33 (two clones of the golden, Claude Code 2.1.330, model double journalling every request): a transcript

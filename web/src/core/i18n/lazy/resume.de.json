@@ -12,6 +12,8 @@
   "restored.workspace_omitted": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.",
   "restored.workspace_partial": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand wurde nur teilweise wiederhergestellt.",
   "restored.golden_switch": "Auf neuer Fassung der Arbeitsgruppen-VM fortgesetzt – Dateien übernommen.",
+  "restored.workspace_from_git": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück – die Sitzung checkt ihren Branch wieder aus (nichts war ungepusht).",
+  "restored.workspace_unsaved": "Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück, aber nicht committete und gepushte Änderungen sind verloren.",
   "interrupted": "Unterbrochen – das Gerät ist seit {time} nicht erreichbar. Die Aufgabe läuft weiter, sobald es zurück ist oder ein anderes passendes Gerät sie übernehmen kann.",
   "failover": "Nach einem Geräteausfall fortgesetzt (Stand des letzten gesicherten Checkpoints)",
   "moved": "Auf {to} verschoben, weil {from} keinen Platz hatte",

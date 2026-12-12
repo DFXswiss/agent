@@ -843,6 +843,14 @@ describe('task page', () => {
     for (const [reason, text] of [
       ['workspace_partial', 'Continued with the full conversation; the workspace was only partly restored.'],
       ['workspace_omitted', 'Continued with the full conversation; the workspace was too large and was not restored.'],
+      [
+        'workspace_from_git',
+        'Continued with the full conversation; the code comes back from git – the session checks out its branch again (nothing was left unpushed).',
+      ],
+      [
+        'workspace_unsaved',
+        'Continued with the full conversation; the code comes back from git, but changes that were not committed and pushed are lost.',
+      ],
     ] as const) {
       act(() =>
         putSession(
@@ -1222,6 +1230,14 @@ describe('task page', () => {
       [
         'workspace_omitted',
         'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Arbeitsstand war zu groß und wurde nicht wiederhergestellt.',
+      ],
+      [
+        'workspace_from_git',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück – die Sitzung checkt ihren Branch wieder aus (nichts war ungepusht).',
+      ],
+      [
+        'workspace_unsaved',
+        'Fortgesetzt mit dem vollständigen Gesprächsverlauf; der Code kommt aus Git zurück, aber nicht committete und gepushte Änderungen sind verloren.',
       ],
     ] as const) {
       act(() =>

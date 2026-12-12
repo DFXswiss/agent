@@ -1,47 +1,232 @@
 {
   "name": "e2e-55-session-context-resume",
-  "description": "E2E-55 (KOR-33, ADR-072): one turn that writes ledger.md and answers; after the session ended (closed task, stop, failure, guest retention) a follow-up in a NEW main session that continues the SAME Claude Code conversation (--resume after a restore from the context checkpoint): the earlier turn is in the request (min_messages; the spec also reads the request from the journal) and the restored ledger.md is read from the new work directory. Canary texts for the plaintext scan.",
+  "description": "E2E-55 (KOR-33, ADR-072 and its addendum of 2026-12-12): one turn that checks out octo-org/ledger from the GitHub double, writes LEDGER.md on the branch e2e55/ledger, commits and pushes it, then writes notes.md outside the repository (git does not hold it) and answers; after the session ended (closed task with its VM deleted, stop, failure, guest retention) a follow-up in a NEW main session that continues the SAME Claude Code conversation (--resume after a restore from the context checkpoint, which holds no workspace): the earlier turn and the session notice - check out e2e55/ledger, notes.md is lost - are in the request (the spec reads it from the journal), the session checks the branch out again and reads LEDGER.md from it. Canary texts for the plaintext scan.",
   "steps": [
     {
       "id": "work",
-      "expect": { "user_text_contains": "E2E40-WORK", "has_tools": true, "has_tool_result": false, "stream": true },
+      "expect": {
+        "user_text_contains": "E2E40-WORK",
+        "has_tools": true,
+        "has_tool_result": false,
+        "stream": true
+      },
       "reply": {
         "content": [
-          { "type": "text", "text": "I will keep the ledger first." },
+          {
+            "type": "text",
+            "text": "I will keep the ledger first."
+          },
+          {
+            "type": "tool_use",
+            "name": "mcp__platform__request_operation",
+            "input": {
+              "type": "github.checkout",
+              "params": {
+                "repo": "octo-org/ledger"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "branch",
+      "expect": {
+        "tool_result_contains": "\"dir\":\"repos/octo-org/ledger\""
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "mcp__platform__request_operation",
+            "input": {
+              "type": "github.create_branch",
+              "params": {
+                "repo": "octo-org/ledger",
+                "branch": "e2e55/ledger",
+                "from": "main"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "write",
+      "expect": {
+        "tool_result_contains": "\"branch\":\"e2e55/ledger\""
+      },
+      "reply": {
+        "content": [
           {
             "type": "tool_use",
             "name": "Write",
-            "input": { "file_path": "${cwd}/ledger.md", "content": "# Ledger\nkz40r-file-p3w8n5c1\n" }
+            "input": {
+              "file_path": "${cwd}/repos/octo-org/ledger/LEDGER.md",
+              "content": "# Ledger\nkz40r-file-p3w8n5c1\n"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "commit",
+      "expect": {
+        "tool_result_is_error": false,
+        "tool_result_contains": "LEDGER.md"
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "mcp__platform__request_operation",
+            "input": {
+              "type": "github.commit",
+              "params": {
+                "repo": "octo-org/ledger",
+                "branch": "e2e55/ledger",
+                "message": "Start the ledger."
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "push",
+      "expect": {
+        "tool_result_contains": "\"files_changed\":1"
+      },
+      "capture": {
+        "commit": {
+          "regex": "\"commit_sha\":\"([0-9a-f]{40})\",\"files_changed\"",
+          "source": "messages"
+        }
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "mcp__platform__request_operation",
+            "input": {
+              "type": "github.push",
+              "params": {
+                "repo": "octo-org/ledger",
+                "branch": "e2e55/ledger",
+                "commit_sha": "${commit}"
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "id": "notes",
+      "expect": {
+        "tool_result_contains": "\"branch\":\"e2e55/ledger\""
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "tool_use",
+            "name": "Write",
+            "input": {
+              "file_path": "${cwd}/notes.md",
+              "content": "kz40r-notes-c8v1m4q7\n"
+            }
           }
         ]
       }
     },
     {
       "id": "worked",
-      "expect": { "tool_result_is_error": false, "tool_result_contains": "ledger.md" },
-      "reply": { "content": [{ "type": "text", "text": "The ledger is written kz40r-answer-g6t2m9x4." }] }
+      "expect": {
+        "tool_result_is_error": false,
+        "tool_result_contains": "notes.md"
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "The ledger is written kz40r-answer-g6t2m9x4."
+          }
+        ]
+      }
+    },
+    {
+      "id": "follow-checkout",
+      "expect": {
+        "user_text_contains": "E2E40-AGAIN",
+        "has_tool_result": false,
+        "min_messages": 5
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Checking the ledger out from git again."
+          },
+          {
+            "type": "tool_use",
+            "name": "mcp__platform__request_operation",
+            "input": {
+              "type": "github.checkout",
+              "params": {
+                "repo": "octo-org/ledger",
+                "ref": "e2e55/ledger"
+              }
+            }
+          }
+        ]
+      }
     },
     {
       "id": "follow-read",
-      "expect": { "user_text_contains": "E2E40-AGAIN", "has_tool_result": false, "min_messages": 5 },
+      "expect": {
+        "tool_result_contains": "\"dir\":\"repos/octo-org/ledger\""
+      },
       "reply": {
         "content": [
-          { "type": "text", "text": "Reading the ledger again." },
-          { "type": "tool_use", "name": "Read", "input": { "file_path": "${cwd}/ledger.md" } }
+          {
+            "type": "tool_use",
+            "name": "Read",
+            "input": {
+              "file_path": "${cwd}/repos/octo-org/ledger/LEDGER.md"
+            }
+          }
         ]
       }
     },
     {
       "id": "follow-answer",
-      "expect": { "tool_result_is_error": false, "tool_result_contains": "kz40r-file-p3w8n5c1" },
-      "reply": { "content": [{ "type": "text", "text": "Continued: the ledger still holds kz40r-file-p3w8n5c1." }] }
+      "expect": {
+        "tool_result_is_error": false,
+        "tool_result_contains": "kz40r-file-p3w8n5c1"
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Continued: the ledger still holds kz40r-file-p3w8n5c1."
+          }
+        ]
+      }
     }
   ],
   "side": [
     {
       "id": "title",
-      "expect": { "has_tools": false },
-      "reply": { "content": [{ "type": "text", "text": "Ledger" }] }
+      "expect": {
+        "has_tools": false
+      },
+      "reply": {
+        "content": [
+          {
+            "type": "text",
+            "text": "Ledger"
+          }
+        ]
+      }
     }
   ]
 }
