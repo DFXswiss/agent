@@ -64,6 +64,7 @@ from agent_platform import (
     wgsettings,
     whiteboards,
     window,
+    workflows,
     workvm,
 )
 
@@ -118,6 +119,7 @@ MODULES: tuple[Callable[[Any], None], ...] = (
     tasklinks.register,
     taskhistory.register,
     taskviews.register,
+    workflows.register,
     tasksearch.register,
     taskimport.register,
     telegramprompt.register,

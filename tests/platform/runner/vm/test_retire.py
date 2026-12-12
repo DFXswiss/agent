@@ -5,6 +5,7 @@ clone of a newer golden."""
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from collections.abc import Callable
 from types import SimpleNamespace
 from typing import Any
@@ -164,6 +165,39 @@ def test_without_hooks_nothing_runs() -> None:
     assert asyncio.run(quiet.pending(SimpleNamespace(id="vm"))) is False  # type: ignore[arg-type]
 
 
+def test_a_binding_hold_holds_whatever_another_hook_answers() -> None:
+    """ADR-320 section 4: a hook with `binds` holds a session that another hook vouches for, before or after it."""
+
+    async def no_flush(_context: Any, _row: Any) -> None:
+        return None
+
+    async def keeps(_context: Any, _row: Any) -> bool:
+        return False
+
+    async def vouch(_context: Any, _row: Any, session_ids: list[str]) -> dict[str, str | None]:
+        return dict.fromkeys(session_ids)
+
+    async def other(_context: Any, _row: Any, session_ids: list[str]) -> dict[str, str | None]:
+        return dict.fromkeys(session_ids, "checkpoint_due")
+
+    async def hold(_context: Any, _row: Any, _session_ids: list[str]) -> dict[str, str | None]:
+        return {"s1": "checkpoint_missing", "s2": None}
+
+    hooks = [
+        RetireHook("a.vouch", no_flush, keeps, vouch),
+        RetireHook("b.hold", no_flush, keeps, hold, binds=True),
+        RetireHook("c.vouch", no_flush, keeps, vouch),
+        RetireHook("d.other", no_flush, keeps, other),
+    ]
+    row: Any = SimpleNamespace(id="vm")
+    found = asyncio.run(Retire("ctx", hooks).checkpoints(row, ["s1", "s2", "s3"]))
+    assert found == {"s1": "checkpoint_missing", "s2": None, "s3": None}
+    # without `binds` the same answer is only the first reason named, and a vouch wins
+    loose = [hooks[0], dataclasses.replace(hooks[1], binds=False)]
+    found = asyncio.run(Retire("ctx", loose).checkpoints(row, ["s1", "s2"]))
+    assert found == {"s1": None, "s2": None}
+
+
 GOOD = (
     "from agent_runner.vm.extensions import RetireHook\n"
     "async def flush(context, row):\n    return None\n"
@@ -179,6 +213,7 @@ GOOD = (
         ({"a/vm_retire.py": GOOD + "RETIRE_HOOKS = [RetireHook('Bad Name', flush, pending)]\n"}, "registry_invalid"),
         ({"a/vm_retire.py": GOOD + "RETIRE_HOOKS = [RetireHook('x', 1, pending)]\n"}, "registry_invalid"),
         ({"a/vm_retire.py": GOOD + "RETIRE_HOOKS = [RetireHook('x', flush, 1)]\n"}, "registry_invalid"),
+        ({"a/vm_retire.py": GOOD + "RETIRE_HOOKS = [RetireHook('x', flush, pending, binds=1)]\n"}, "registry_invalid"),
         (
             {"a/vm_retire.py": GOOD + "RETIRE_HOOKS = [RetireHook('x', flush, pending)] * 2\n"},
             "registry_duplicate",

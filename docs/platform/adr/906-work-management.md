@@ -162,6 +162,88 @@ Settled by the package WM-02 in its own pull request (the editor by WM-19, the s
 and their fields, rights per route, audit and read actions, contracts, database tables and indexes, bounds, pages and
 their routes, commands and options, tests.
 
+**Built by WM-02** (amendment of this section; the contract is 03-api.md §4.6.7, the tables 02-data-model.md §2.4.6,
+the contract changes `contracts/changes/WM-02.md`).
+
+- **The one stored form of a default status.** A task's row holds its category in `status` and an own status in
+  `status_id`; `status_id` NULL is the default status of the category, in an own workflow and in the built-in default
+  workflow alike. So no existing row changes, a writer that knows only the status code leaves a valid row, and a topic
+  that gets a workflow moves no task that stands in a default status. The row is answered as it is stored; the
+  transitions read answers the effective status ID.
+- **Integrity is a trigger.** `task_workflow_status` repairs every write of every writer, whatever the switch says:
+  an own status that is not a live, non-default status of the task's category in the workflow of its topic becomes
+  NULL, and the resolution goes when the task is not completed (invariants 6 and 10).
+- **The switch.** While `work_management` is off the routes do not exist, the fields `status_id` and `resolution_id`
+  and the two event kinds are refused, the row carries no new field, and a status code is written without a
+  transition check, exactly as before (invariant 11). Stored workflows stay valid; the trigger keeps every row valid.
+- **Refusals without a new error code.** A refused move is `409 conflict` with `detail.reason` `transition` or
+  `condition` (and `detail.conditions`), so an older client and an older agent tool meet a code they know.
+- **The condition catalog** is an extension point of the hub (`<area>/transition_conditions.py:CONDITIONS`); WM-02
+  registers `assignee_required` and `resolution_required`. A condition names the field of the fields route that can
+  satisfy it in the same request, which the transitions read answers.
+- **Rights** (D-906-2, by its recommendation): org:admin configures, org:member reads; the two event kinds are an
+  admin's. **The hub's own status changes** (D-906-10, by its recommendation (a)) pass no transition and no condition.
+- **A status that goes: the request moves its share, a job the rest.** This section says that the hub "then moves
+  every task concerned"; it names neither a job nor a pending state, and this package settles how. Moving a task costs
+  an audit row and a frame (measured: about 1 ms per task), so one transaction moves at most 2000 tasks. The request
+  that archives a status or gives a topic another workflow stores who takes over (with the archived status; the
+  mapping with the topic), archives the transitions and moves at most 2000 tasks; the hub job `workflows.moves` moves
+  the rest in steps of the same size, each its own transaction, from the stored rows - also after a restart, and
+  whatever the switch says (invariant 10). There is no pending state that refuses anything: until its step a task
+  names the status that went, which takes no new task and is answered with the workflow's archived statuses; its
+  category is unchanged, so the row is valid at every moment. The answer names no task and no number (invariant 2).
+- **The invariant of a move that waits.** At every moment each task that holds a gone status - an archived one, or
+  one of a workflow its topic no longer uses - has exactly one final status, given by the stored configuration
+  alone and the same as a move of every change in one go would give, whatever order requests and steps of the job
+  take (`agent_hub.workflows.store.final_status`): an archived status of the topic's workflow goes to its stored
+  successor (`move_to`), a status of another workflow to what the topic's `mapping` names for it, null and anything
+  else to the default status of the task's category. One step answers, because the writes keep every `move_to` and
+  every value of a `mapping` a live status or null: a status that goes takes over, in the same transaction, every
+  successor and every mapping value of a topic of its workflow that named it; a topic's new `mapping` is carried
+  forward for every status its tasks still hold, through their final status under the old configuration; the
+  request's own move of an archive takes only the tasks of topics that use the workflow. Every move - the
+  request's, the job's (which takes the organization's lock of the configuration, the first lock of every
+  configuration write, and after it only task rows, no workflow or topic row) - moves a task to its final status, and
+  a status change and the answer of the moves a task may take start from it. Such a move tells no watcher, on
+  purpose: it is no change a person made to the task; the notification of WM-16a is called only by the write of a
+  task's fields (`agent_hub.tasks.fields.put_fields`), which neither move goes through, and it stays so when
+  `notify_kind` goes onto `status_id`. Two changes have no clean rule while tasks wait, and
+  are refused with `409 conflict`, `detail.reason` `moving`, until the job has moved them: taking back the archive of
+  a status whose tasks wait (back, they would stay where a move in one go had taken them away), and giving a topic
+  back a workflow some of its tasks still wait to leave (their status would read as their own again). A seeded
+  property test compares random sequences of these changes and of single steps of the job with a model that moves
+  at once (`tests/platform/hub/workflows/test_final_status.py`).
+- **A whole workflow is sent back as it was read:** a status that stays archived may name its stored successor
+  again; another successor is refused, because its tasks have theirs already.
+- **Bounds:** 50 live and 200 stored workflows and 20 live and 100 stored resolutions per organization, 30 live and
+  100 stored statuses and 200 live and 400 stored transitions per workflow, 8 conditions per transition. The largest
+  `workflow.profile` - a name, 100 status names and 400 transition names of 60 characters - stays below the event
+  size limit (invariant 9); its contract fixture `largest` is that body.
+- **Not built here, with the row of the package list that owns it:** the workflow editor and the resolutions page
+  (WM-19), the status control of the task page (WM-08), the lozenge (WM-06), table columns, groups, history entries
+  and import columns of the new fields (WM-25), a board's and a rule's own handling of a status that goes (WM-05,
+  WM-14, which extend the path this package owns).
+- **The query fields of the three columns** (section 6; section 3 of the package list: WM-02 depends on WM-10),
+  entered at WM-10's three places - the hub's registry `agent_hub/workflows/query_fields.py`, the shared list
+  `contracts/query/fields.json` and the tables of `agent_platform.queryplan` - with their shared vectors:
+  `workflow_status` (`task.status_id`, an ID; grouped by), `resolution` (`task.resolution_id`, an ID; grouped by)
+  and `status_changed` (`task.status_at`, a time; the list is ordered by it). The language's own field `status`
+  stays the category, as WM-10 built it; the field names follow WM-10's writing of a field (lower case and
+  underscores, `github_org`). The rows carry all three, so a client evaluates them as the hub does. Each is the
+  column as it is stored, because the rows carry it so: `workflow_status` is empty while a task stands in the
+  default status of its category - its one stored form - so such a task is asked by its category
+  (`status = todo AND workflow_status IS EMPTY`), and `resolution` is empty on a completed task with the built-in
+  resolution. A client resolves the name of a status through the newest `workflow.profile` of each live workflow
+  and only for a status that is no default status (the name of a default status names nothing: `value_unknown`),
+  the name of a resolution through `resolution.profile`, and reads those names only for a query that names a value
+  of the field (`agent_platform.tasksearch.names_of`).
+- **Names the reader cannot open** are locked, never empty or older (section 6): the agent tool answers
+  `names_locked` with every workflow, resolution and move it names, and does not write a new version of a workflow
+  over names it cannot open; a profile that does not fit its contract is no profile.
+- **Commands of the agent tool:** `workflow list|show|save|archive|unarchive`, `resolution
+  list|save|archive|unarchive`, `topic workflow`, `topic work`, `task transitions`, `task move`
+  (`agent_platform.workflows`).
+
 ### 2. Issue types, hierarchy and keys
 
 **Decision.**

@@ -319,6 +319,65 @@
           "empty",
           "not_empty"
         ]
+      },
+      {
+        "name": "workflow_status",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "status_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "resolution",
+        "aliases": [],
+        "kind": "id",
+        "codes": [],
+        "ranked": false,
+        "nullable": true,
+        "row": "resolution_id",
+        "group": true,
+        "order": false,
+        "operators": [
+          "=",
+          "!=",
+          "in",
+          "not_in",
+          "empty",
+          "not_empty"
+        ]
+      },
+      {
+        "name": "status_changed",
+        "aliases": [],
+        "kind": "time",
+        "codes": [],
+        "ranked": false,
+        "nullable": false,
+        "row": "status_at",
+        "group": false,
+        "order": true,
+        "operators": [
+          "=",
+          "!=",
+          "<",
+          "<=",
+          ">",
+          ">=",
+          "empty",
+          "not_empty"
+        ]
       }
     ],
     "functions": [
@@ -580,6 +639,8 @@
     "topic": "topics",
     "assignee": "people",
     "reporter": "people",
-    "label": "labels"
+    "label": "labels",
+    "workflow_status": "statuses",
+    "resolution": "resolutions"
   }
 }

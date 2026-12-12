@@ -19,6 +19,9 @@ import { featureOn, WORK_MANAGEMENT } from './features';
 export const KIND_FEATURES: Readonly<Record<string, string>> = {
   // a saved filter (ADR-906 section 6)
   'filter.profile': WORK_MANAGEMENT,
+  // the names of a workflow with its statuses and transitions and of a resolution (ADR-906 section 1)
+  'workflow.profile': WORK_MANAGEMENT,
+  'resolution.profile': WORK_MANAGEMENT,
 };
 
 /** Whether the hub with this configuration takes and answers events of `kind`. */

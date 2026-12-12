@@ -6385,10 +6385,9 @@ class A38GuardWorkflowRunTests(unittest.TestCase):
         # ADR-902: the release signal; an adopter adds its light workflows, the schedule reconciles the rest
         self.assertIn('workflows: ["a38 pr event"]', text)
         self.assertIn("cron: '17,47 * * * *'", text)
-        installed = (
-            Path(__file__).resolve().parents[1] / ".github" / "workflows" / "a38-guard.yml"
-        ).read_text(encoding="utf-8")
-        self.assertIn('workflows: ["a38 pr event", "platform-pr-check", "platform-static"]', installed)
+        # this repository removed its own copy: the approval gate judges A38 here (ADR-871 section 7 phase 3)
+        installed = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "a38-guard.yml"
+        self.assertFalse(installed.exists())
         self.assertNotIn("pull_request_target:", text)
         self.assertIn("a38-pr-guard-sweep-", text)
         self.assertIn("github.event.workflow_run.head_repository.full_name", text)

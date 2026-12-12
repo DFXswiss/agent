@@ -1219,7 +1219,8 @@ quotations are excerpts and are to be checked against the original before any le
 - Decisions and checks: [HOT-20](../decisions/HOT-20.md), [KOR-59](../decisions/KOR-59.md),
   [own-device manual check](../manual-checks/own-device.md), [M0 measurements](../measurements/M0.md).
 - Outside `docs/platform/`: `docs/a38-guard.md`, `.github/actions/a38-guard/action.yml`, `images/workvm.yaml`,
-  `images/workvm/provision.sh`, `.github/workflows/platform-runner.yml`, `.github/workflows/a38-guard.yml`, `.github/a38.json`.
+  `images/workvm/provision.sh`, `.github/workflows/platform-runner.yml`, `.github/workflows/a38-guard.yml` (removed by ADR-871
+  phase 3), `.github/a38.json`.
 
 ### 16.5 Operator documentation
 [OPS]: the operator's internal infrastructure repository (runner policy, CI runner policy, fleet inventory, host

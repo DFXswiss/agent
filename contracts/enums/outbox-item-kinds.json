@@ -21,6 +21,7 @@
     "access_observation",
     "access_refused",
     "job_memory",
+    "orchestrator_claim",
     "relay_key"
   ]
 }
