@@ -8,7 +8,15 @@ import { openProfile, textScope } from '../../src/core/milestones/sealed';
 import { changesOf, type Values } from '../../src/ui/screens/milestones/MilestoneForm';
 import { AT, M1, milestoneRow, showAnswer } from '../core/milestones/fixtures';
 import type { TaskWorld } from '../core/tasks/world';
-import { listPath, milestoneWorld, onePath, open } from './milestones-kit';
+import {
+  expectNotAvailable,
+  HIDDEN_FAILURES,
+  listPath,
+  milestoneWorld,
+  onePath,
+  open,
+  retryLoadError,
+} from './milestones-kit';
 
 const field = (name: string, form = 'milestone.new.form') => screen.getByTestId(`${form}.${name}`);
 const fill = (name: string, value: string, form?: string) => fireEvent.change(field(name, form), { target: { value } });
@@ -152,7 +160,16 @@ describe('editing a milestone', () => {
     expect(field('submit', 'milestone.edit.form')).toBeDisabled();
   });
 
-  it('refuses a person who does not manage it, and shows a failed read with its retry', async () => {
+  it.each(HIDDEN_FAILURES)('shows the neutral "not available" page for %s', async (code, status) => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${onePath(t, M1)}`, () => {
+      throw new HubError(code, status);
+    });
+    open(t, `/o/${t.org}/milestones/${M1}/edit`);
+    await expectNotAvailable('milestone.edit.error');
+  });
+
+  it('refuses a person who does not manage it, and shows a failed read as the shared load error', async () => {
     const t = await milestoneWorld({ member: true });
     const answer = await showAnswer(t, { responsible_id: t.ada.id });
     let fail = true;
@@ -162,9 +179,9 @@ describe('editing a milestone', () => {
     });
     open(t, `/o/${t.org}/milestones/${M1}/edit`);
     expect(screen.getByTestId('milestone.edit.loading')).toBeInTheDocument();
-    expect(await screen.findByTestId('milestone.edit.error')).toHaveAttribute('data-code', 'unavailable');
+    await screen.findByTestId('milestone.edit.error');
     fail = false;
-    fireEvent.click(screen.getByTestId('milestone.edit.error.retry'));
+    await retryLoadError('milestone.edit.error', 'unavailable');
     expect(await screen.findByTestId('milestone.edit.forbidden')).toBeInTheDocument();
     expect(screen.getByTestId('milestone.edit.back')).toHaveTextContent('Staff login');
   });

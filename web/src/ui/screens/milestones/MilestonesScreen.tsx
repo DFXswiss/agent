@@ -28,6 +28,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
+import { LoadError } from '../errors/pages';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import {
   Failure,
@@ -122,6 +123,8 @@ export function MilestonesScreen() {
             ...(counts.overdue > 0 && { tone: 'bad' as const }),
           },
         ];
+  // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
+  if (read.code !== null) return <LoadError code={read.code} testId="milestones.error" retry={read.reload} />;
   return (
     <main className={MAIN} data-testid="milestones.screen">
       <header className="flex flex-col gap-1">
@@ -133,8 +136,7 @@ export function MilestonesScreen() {
           {t('milestone.create')}
         </Link>
       )}
-      {read.code !== null && <Failure code={read.code} onRetry={read.reload} testId="milestones.error" />}
-      {read.value === null && read.code === null && <Loading testId="milestones.loading" />}
+      {read.value === null && <Loading testId="milestones.loading" />}
       {read.value !== null && (
         <Overview
           figures={figures}
@@ -303,6 +305,11 @@ export function MilestonesAllScreen() {
     ],
     [t, name, locale],
   );
+  // a first page that could not be read is the shared error page (06-web.md section 12.6); a further page ("Load
+  // more", an action of the person) keeps the rows read so far with its failure above them
+  if (!all.ready && all.code !== null) {
+    return <LoadError code={all.code} testId="milestones.all.error" retry={all.reload} />;
+  }
   return (
     <FullListPage<Row>
       title={t('milestone.all.title')}
@@ -345,9 +352,7 @@ export function MilestonesAllScreen() {
         ),
       })}
       empty={
-        all.code !== null ? (
-          <Failure code={all.code} onRetry={all.reload} testId="milestones.all.error" />
-        ) : !all.ready ? (
+        !all.ready ? (
           <Loading testId="milestones.all.loading" />
         ) : (
           <p className="text-gray-600" data-testid="milestones.all.empty">

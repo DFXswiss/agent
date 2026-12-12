@@ -7,7 +7,7 @@ import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { listAnswer, M1, M2, milestoneRow, TASK } from '../core/milestones/fixtures';
 import type { TaskWorld } from '../core/tasks/world';
-import { listPath, milestoneWorld, open } from './milestones-kit';
+import { expectNotAvailable, HIDDEN_FAILURES, listPath, milestoneWorld, open, retryLoadError } from './milestones-kit';
 
 /** The target of the newest read of the list. */
 const lastList = (t: TaskWorld): string =>
@@ -81,17 +81,26 @@ describe('the overview', () => {
     );
   });
 
-  it('shows a failed read with its code and reads again on request', async () => {
+  it.each(HIDDEN_FAILURES)('shows the neutral "not available" page for %s', async (code, status) => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${listPath(t)}`, () => {
+      throw new HubError(code, status);
+    });
+    open(t, `/o/${t.org}/milestones`);
+    await expectNotAvailable('milestones.error');
+  });
+
+  it('shows a failed read as the shared load error and reads again on request', async () => {
     const t = await milestoneWorld();
     let fail = true;
     t.client.on(`GET ${listPath(t)}`, () => {
-      if (fail) throw new HubError('forbidden', 403);
+      if (fail) throw new HubError('unavailable', 503);
       return { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
     });
     open(t, `/o/${t.org}/milestones`);
-    expect(await screen.findByTestId('milestones.error')).toHaveAttribute('data-code', 'forbidden');
+    await screen.findByTestId('milestones.error');
     fail = false;
-    fireEvent.click(screen.getByTestId('milestones.error.retry'));
+    await retryLoadError('milestones.error', 'unavailable');
     expect(await screen.findByTestId('milestones.empty')).toBeInTheDocument();
   });
 
@@ -192,7 +201,19 @@ describe('every milestone', () => {
     expect(screen.getByTestId('milestones.all.task.reset')).toHaveAttribute('href', `/o/${t.org}/milestones/all`);
   });
 
-  it('shows a failed first read with its retry', async () => {
+  it.each(HIDDEN_FAILURES)(
+    'shows the neutral "not available" page for a first read failing %s',
+    async (code, status) => {
+      const t = await milestoneWorld();
+      t.client.on(`GET ${listPath(t)}`, () => {
+        throw new HubError(code, status);
+      });
+      open(t, `/o/${t.org}/milestones/all`);
+      await expectNotAvailable('milestones.all.error');
+    },
+  );
+
+  it('shows a failed first read as the shared load error with its retry', async () => {
     const t = await milestoneWorld();
     let fail = true;
     t.client.on(`GET ${listPath(t)}`, () => {
@@ -200,9 +221,9 @@ describe('every milestone', () => {
       return { items: [], counts: { open: 0, at_risk: 0, overdue: 0, live: 0, ended: 0, all: 0 }, next_cursor: null };
     });
     open(t, `/o/${t.org}/milestones/all`);
-    expect(await screen.findByTestId('milestones.all.error')).toHaveAttribute('data-code', 'unavailable');
+    await screen.findByTestId('milestones.all.error');
     fail = false;
-    fireEvent.click(screen.getByTestId('milestones.all.error.retry'));
+    await retryLoadError('milestones.all.error', 'unavailable');
     expect(await screen.findByTestId('milestones.all.empty')).toHaveTextContent('No milestone is open.');
   });
 });

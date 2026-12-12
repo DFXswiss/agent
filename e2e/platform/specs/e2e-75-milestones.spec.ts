@@ -170,7 +170,7 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
     )
     .toBe(1);
 
-  // 2. A milestone of the organization, created in the web: at risk while it has nothing to reach.
+  // 2. A milestone of the organization, created in the web: open (reason empty) while it has nothing to reach.
   await navigate(page, `/o/${org}/milestones/new`);
   const form = page.getByTestId('milestone.new.form');
   await expect(form).toBeVisible({ timeout: 30_000 });
@@ -186,7 +186,8 @@ test('@E2E-75 @needs-vm a milestone is reached when its pull request is merged a
   await expect(page.getByTestId('milestone.goal')).toHaveText(GOAL);
   await expect(screen).toHaveAttribute('data-state', 'open');
   await expect(page.getByTestId('milestone.reasons')).toHaveText('No pull request and no checklist item yet');
-  await expect(page.getByTestId('milestone.target.text')).toContainText('2999-12-31');
+  // the target day through Intl in its zone (06-web.md section 12.3c), not the stored ISO text
+  await expect(page.getByTestId('milestone.target.text')).toHaveText('End of 12/31/2999 (UTC)');
 
   // 3. The pull request by its address, a checklist item, ticked: open, one pull request still open.
   await page.getByTestId('milestone.prs.section.toggle').click();

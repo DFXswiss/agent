@@ -18,6 +18,7 @@ import type { Directory } from '../../../core/tasks/directory';
 import { useI18n } from '../../i18n';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
+import { LoadError } from '../errors/pages';
 import { PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView } from '../tasks/hooks';
 import { BackLink, Failure, Loading, milestonePath, useMilestoneDetail, useMilestoneName } from './parts';
@@ -299,15 +300,13 @@ export function EditMilestoneScreen() {
   const back = (
     <BackLink to={milestonePath(org, id)} label={name(detail?.profile ?? null)} testId="milestone.edit.back" />
   );
+  // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
+  if (read.code !== null) return <LoadError code={read.code} testId="milestone.edit.error" retry={read.reload} />;
   if (detail === null || state === null || userId === null) {
     return (
       <main className={MAIN} data-testid="milestone.edit">
         {back}
-        {read.code !== null ? (
-          <Failure code={read.code} onRetry={read.reload} testId="milestone.edit.error" />
-        ) : (
-          <Loading testId="milestone.edit.loading" />
-        )}
+        <Loading testId="milestone.edit.loading" />
       </main>
     );
   }

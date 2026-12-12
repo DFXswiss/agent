@@ -14,6 +14,7 @@
 import { type FormEvent, type ReactNode, useEffect, useId, useMemo, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ensureTask } from '../../../core/attention/load';
+import { exactDate, exactTime } from '../../../core/calm/time';
 import { formatNumber } from '../../../core/i18n';
 import {
   addItem,
@@ -49,6 +50,7 @@ import { useI18n } from '../../i18n';
 import type { RowProps } from '../../lists/WindowedList';
 import { knownPersonName } from '../../names/names';
 import { useAppEnv } from '../../shell/context';
+import { LoadError } from '../errors/pages';
 import { ActionDialog, BUTTON, DANGER, PRIMARY } from '../members/ActionDialog';
 import { useDirectory, useOrgView, useTitle } from '../tasks/hooks';
 import {
@@ -555,6 +557,8 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
   const number = (value: number) => formatNumber(value, locale);
   const reasons = reasonWords(t, milestone.reasons);
   const responsible = knownPersonName(t, directory, milestone.responsible_id) ?? t('milestone.person.unknown');
+  const due = Date.parse(milestone.due_at);
+  const inZone = { locale, timeZone: target.zone };
   return (
     <dl className="grid min-w-0 grid-cols-1 gap-3 text-sm sm:grid-cols-2" data-testid="milestone.summary">
       <div className="flex min-w-0 flex-col gap-1">
@@ -571,13 +575,13 @@ function Summary({ detail, directory }: { readonly detail: Detail; readonly dire
       <div className="flex min-w-0 flex-col gap-1">
         <dt className="text-xs text-gray-600">{t('milestone.summary.target')}</dt>
         <dd className="flex min-w-0 flex-col" data-testid="milestone.target">
-          <TimeLabel at={Date.parse(milestone.due_at)} testId="milestone.due" />
+          <TimeLabel at={due} testId="milestone.due" />
+          {/* the target as it was set: in its own zone (the time label above is in the reader's), the day alone when
+              it has no time - its due time is the first instant of the next day, so the day is the instant before */}
           <span className="text-gray-700" data-testid="milestone.target.text">
-            {t(target.time === null ? 'milestone.target.day' : 'milestone.target.time', {
-              day: target.day,
-              time: target.time?.slice(0, 5) ?? '',
-              zone: target.zone,
-            })}
+            {target.time === null
+              ? t('milestone.target.day', { day: exactDate(due - 1, inZone), zone: target.zone })
+              : t('milestone.target.time', { time: exactTime(due, inZone), zone: target.zone })}
           </span>
         </dd>
       </div>
@@ -752,15 +756,13 @@ export function MilestoneScreen() {
     [detail, context],
   );
   const back = <BackLink to={milestonePath(org)} label={t('milestone.title')} testId="milestone.back" />;
+  // a failed read is the shared error page (06-web.md section 12.6): not found and forbidden alike "not available"
+  if (read.code !== null) return <LoadError code={read.code} testId="milestone.error" retry={read.reload} />;
   if (detail === null || context === null) {
     return (
       <main className={MAIN} data-testid="milestone.screen">
         {back}
-        {read.code !== null ? (
-          <Failure code={read.code} onRetry={read.reload} testId="milestone.error" />
-        ) : (
-          <Loading testId="milestone.loading" />
-        )}
+        <Loading testId="milestone.loading" />
       </main>
     );
   }
@@ -879,6 +881,9 @@ function SectionPage({ part }: { readonly part: Part }) {
     if (part === 'tasks') return detail.tasks.map((task) => ({ context, task }));
     return detail.items.map((row) => ({ context, row }));
   }, [detail, context, part]);
+  if (read.code !== null) {
+    return <LoadError code={read.code} testId={`milestone.${part}.page.error`} retry={read.reload} />;
+  }
   const title = t(`milestone.${part}.heading`);
   const shell = {
     title,
@@ -895,9 +900,7 @@ function SectionPage({ part }: { readonly part: Part }) {
       </>
     ),
     empty:
-      read.code !== null ? (
-        <Failure code={read.code} onRetry={read.reload} testId={`milestone.${part}.page.error`} />
-      ) : detail === null ? (
+      detail === null ? (
         <Loading testId={`milestone.${part}.page.loading`} />
       ) : (
         <p className="text-gray-600" data-testid={`milestone.${part}.page.empty`}>

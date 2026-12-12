@@ -920,9 +920,11 @@ agent-platform milestone item remove --milestone <milestone_id> --item <item_id>
 agent-platform milestone close --milestone <milestone_id>   # cancels a milestone that is not reached
 ```
 
-The hub computes the state and the tool shows it as it is: `open`, `at_risk` (72 hours before the target, a pull
-request closed without a merge or `missing` - its link to the task was removed -, or nothing linked yet), `overdue`,
-`reached` (every pull request merged and every checklist item ticked; it stays reached) or `cancelled`, with its
+The hub computes the state and the tool shows it as it is: `open`, `at_risk` (within 72 hours of the target while
+something is linked and not everything is done, or at any time a pull request closed without a merge or `missing` - its
+link to the task was removed), `overdue`, `reached` (every pull request merged and every checklist item ticked; it
+stays reached) or `cancelled`; a milestone with nothing linked is `open` with the reason `empty` until its target, then
+`overdue`. The state comes with its
 `reasons` (`due_soon`, `pr_closed`, `pr_missing`, `empty`, `prs_open`, `items_open`) and `figures`; the responsible
 member is notified of at risk, overdue and reached. The title, goal and item texts are sealed: the tool opens them
 (`profile`/`text_state`: `available`, `locked`, `none`, `unverified`). The target is a day, an optional local time (else

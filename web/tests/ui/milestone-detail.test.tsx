@@ -2,7 +2,7 @@
 // target, responsible person and figures, "What is missing", the three sections closed unless something in them is
 // missing, the changes of a contributor (link and unlink, add, tick and remove), "Cancel milestone" apart with its
 // confirmation, what a reader without rights and an ended milestone show, and the three full lists.
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 import { HubError } from '../../src/core/net/signedFetch';
 import { setConfig } from '../../src/core/store/slices/config';
@@ -25,7 +25,15 @@ import {
 import { sealedRow } from '../core/pulls/rows';
 import { taskRow, type TaskWorld } from '../core/tasks/world';
 import { boardWorld } from '../core/whiteboards/world';
-import { config, milestoneWorld, onePath, open } from './milestones-kit';
+import {
+  config,
+  expectNotAvailable,
+  HIDDEN_FAILURES,
+  milestoneWorld,
+  onePath,
+  open,
+  retryLoadError,
+} from './milestones-kit';
 
 const TASK3 = '0190f000-0000-7000-8000-000000000003';
 const LINK2 = '0190f000-0000-7000-8000-0000000000c2';
@@ -86,7 +94,7 @@ describe('the page of a milestone', () => {
     expect(screen.getByTestId('milestone.goal')).toHaveTextContent('Hardware keys only');
     expect(screen.getByTestId('milestone.state')).toHaveTextContent('Open');
     expect(screen.getByTestId('milestone.reasons')).toHaveTextContent('Pull requests are still open');
-    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('End of 2026-12-20 (Europe/Zurich)');
+    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('End of 12/20/2026 (Europe/Zurich)');
     expect(screen.getByTestId('milestone.responsible')).toHaveTextContent('a person');
     expect(screen.getByTestId('milestone.progress.prs')).toHaveTextContent('1 of 2 pull requests merged');
     expect(screen.getByTestId('milestone.progress.items')).toHaveTextContent('1 of 2 checklist items done');
@@ -318,6 +326,7 @@ describe('what a milestone shows besides', () => {
       reasons: [],
       reached_at: AT,
       target: { day: '2026-12-20', time: '14:30:00', zone: 'UTC' },
+      due_at: '2026-12-20T14:30:00.000Z',
     });
     const missing = { ...answer.prs[0]!, state: 'missing', link: null };
     const legacy = { ...answer.prs[1]!, link: { ...answer.prs[1]!.link, sealed: null } };
@@ -325,7 +334,7 @@ describe('what a milestone shows besides', () => {
     expect(screen.getByTestId('milestone.title')).toHaveTextContent('Milestone');
     expect(screen.queryByTestId('milestone.goal')).toBeNull();
     expect(screen.queryByTestId('milestone.reasons')).toBeNull();
-    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('2026-12-20, 14:30 (UTC)');
+    expect(screen.getByTestId('milestone.target.text')).toHaveTextContent('12/20/2026, 14:30 (UTC)');
     expect(screen.getByTestId('milestone.hidden')).toHaveTextContent('2 pull requests and 1 tasks');
     expect(screen.queryByTestId('milestone.missing')).toBeNull();
     expect(screen.queryByTestId('milestone.cancel')).toBeNull();
@@ -338,6 +347,41 @@ describe('what a milestone shows besides', () => {
     expect(within(prs[1]!).getByTestId('milestone.pr.unavailable')).toHaveTextContent('details unavailable');
     expect(within(prs[0]!).queryByTestId('milestone.pr.actions')).toBeNull();
     expect(screen.getAllByTestId('milestone.item.done').every((box) => (box as HTMLInputElement).disabled)).toBe(true);
+  });
+
+  it.each([
+    // [target, due time, en, de]: the target in its own zone through Intl, never the stored ISO text
+    [
+      { day: '2026-12-20', time: null, zone: 'Europe/Zurich' },
+      '2026-12-20T23:00:00.000Z',
+      'End of 12/20/2026 (Europe/Zurich)',
+      'Ende des 20.12.2026 (Europe/Zurich)',
+    ],
+    // east of UTC: the day of the target zone, not the day of the reader's zone (UTC here)
+    [
+      { day: '2026-12-21', time: null, zone: 'Pacific/Kiritimati' },
+      '2026-12-21T10:00:00.000Z',
+      'End of 12/21/2026 (Pacific/Kiritimati)',
+      'Ende des 21.12.2026 (Pacific/Kiritimati)',
+    ],
+    [
+      { day: '2026-12-20', time: '09:05:00', zone: 'Asia/Tokyo' },
+      '2026-12-20T00:05:00.000Z',
+      '12/20/2026, 09:05 (Asia/Tokyo)',
+      '20.12.2026, 09:05 (Asia/Tokyo)',
+    ],
+  ] as const)('formats the target %j in its zone, in English and German', async (target, due, en, de) => {
+    for (const [locale, text] of [
+      ['en', en],
+      ['de', de],
+    ] as const) {
+      const t = await milestoneWorld();
+      const answer = await showAnswer(t, { target, due_at: due });
+      t.client.on(`GET ${onePath(t, M1)}`, () => answer);
+      open(t, `/o/${t.org}/milestones/${M1}`, locale);
+      expect(await screen.findByTestId('milestone.target.text')).toHaveTextContent(text);
+      cleanup();
+    }
   });
 
   it('names what is missing beyond ten with the ways to the full lists, and the unreadable texts', async () => {
@@ -398,20 +442,30 @@ describe('what a milestone shows besides', () => {
     expect(screen.queryByTestId('milestone.pr.actions')).toBeNull();
   });
 
-  it('shows the loading line and a failed read with its retry', async () => {
+  it.each(HIDDEN_FAILURES)('shows the neutral "not available" page for %s', async (code, status) => {
+    const t = await milestoneWorld();
+    t.client.on(`GET ${onePath(t, M1)}`, () => {
+      throw new HubError(code, status);
+    });
+    open(t, `/o/${t.org}/milestones/${M1}`);
+    await expectNotAvailable('milestone.error');
+    expect(screen.queryByTestId('milestone.screen')).toBeNull();
+  });
+
+  it('shows the loading line, then a failed read as the shared load error with its retry', async () => {
     const t = await milestoneWorld();
     const answer = await showAnswer(t);
     let fail = true;
     t.client.on(`GET ${onePath(t, M1)}`, () => {
-      if (fail) throw new HubError('not_found', 404);
+      if (fail) throw new HubError('unavailable', 503);
       return answer;
     });
     open(t, `/o/${t.org}/milestones/${M1}`);
     expect(screen.getByTestId('milestone.loading')).toBeInTheDocument();
-    expect(await screen.findByTestId('milestone.error')).toHaveAttribute('data-code', 'not_found');
     expect(screen.getByTestId('milestone.back')).toHaveAttribute('href', `/o/${t.org}/milestones`);
+    await screen.findByTestId('milestone.error');
     fail = false;
-    fireEvent.click(screen.getByTestId('milestone.error.retry'));
+    await retryLoadError('milestone.error', 'unavailable');
     expect(await screen.findByTestId('milestone.summary')).toBeInTheDocument();
   });
 
@@ -474,14 +528,28 @@ describe('the full lists of a milestone', () => {
     expect(await screen.findByTestId('milestone.tasks.page.empty')).toHaveTextContent('No task yet.');
   });
 
-  it('says when its read failed, with the neutral name on the way back', async () => {
+  it.each(HIDDEN_FAILURES)('shows the neutral "not available" page for %s', async (code, status) => {
     const t = await milestoneWorld();
     t.client.on(`GET ${onePath(t, M1)}`, () => {
-      throw new HubError('forbidden', 403);
+      throw new HubError(code, status);
     });
     open(t, `/o/${t.org}/milestones/${M1}/items`);
-    expect(await screen.findByTestId('milestone.items.page.error')).toHaveAttribute('data-code', 'forbidden');
-    expect(screen.getByTestId('milestone.items.page.back')).toHaveTextContent('Milestone');
+    await expectNotAvailable('milestone.items.page.error');
+  });
+
+  it('shows a failed read as the shared load error and reads again on request', async () => {
+    const t = await milestoneWorld();
+    const answer = await showAnswer(t);
+    let fail = true;
+    t.client.on(`GET ${onePath(t, M1)}`, () => {
+      if (fail) throw new HubError('unavailable', 503);
+      return answer;
+    });
+    open(t, `/o/${t.org}/milestones/${M1}/prs`);
+    await screen.findByTestId('milestone.prs.page.error');
+    fail = false;
+    await retryLoadError('milestone.prs.page.error', 'unavailable');
+    expect(await screen.findAllByTestId('milestone.pr')).toHaveLength(2);
   });
 
   it('keeps the rows of the full list of an ended milestone without forms', async () => {
