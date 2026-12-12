@@ -1,0 +1,6 @@
+{
+  "period": "7d",
+  "bucket": "day",
+  "tz": "UTC",
+  "before": "AbC_-1"
+}

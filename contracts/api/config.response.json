@@ -158,6 +158,10 @@
       "properties": {
         "work_management": {
           "type": "boolean"
+        },
+        "cost_monitoring": {
+          "type": "boolean",
+          "description": "the cost monitoring of ADR-1010 (contracts/changes/COST-MON.md); absent from a hub before it, which a client reads as off"
         }
       },
       "required": [

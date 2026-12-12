@@ -798,6 +798,14 @@
       "group": "read"
     },
     {
+      "action": "read.org.costs",
+      "group": "read"
+    },
+    {
+      "action": "read.org.costs.person",
+      "group": "read"
+    },
+    {
       "action": "read.org.catch_up",
       "group": "read"
     },
