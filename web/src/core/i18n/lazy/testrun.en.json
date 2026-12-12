@@ -31,6 +31,7 @@
   "summary.skipped": "{count} skipped",
   "tail": "Last output",
   "tail.empty": "No output.",
+  "tail.not_stored": "Output not stored: the platform keeps no file contents, and the session got the output.",
   "log": "Open log",
   "memory.open": "Memory timeline",
   "memory.title": "Memory of the run",

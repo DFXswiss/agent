@@ -117,7 +117,11 @@ export function TestRunView({
           {t('testrun.reason', { reason: t(`testrun.reason.${shown.reason}`) })}
         </p>
       )}
-      {run.tail === '' ? (
+      {run.tail === undefined ? (
+        <p className="text-xs text-gray-500" data-testid="chat.test.run.not-stored">
+          {t('testrun.tail.not_stored')}
+        </p>
+      ) : run.tail === '' ? (
         <p className="text-xs text-gray-500" data-testid="chat.test.run.no-tail">
           {t('testrun.tail.empty')}
         </p>

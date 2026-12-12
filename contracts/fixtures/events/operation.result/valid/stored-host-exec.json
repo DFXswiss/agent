@@ -1,0 +1,14 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "status": "succeeded",
+  "result": {
+    "exit_code": 0,
+    "stdout_bytes": 5,
+    "stderr_bytes": 0,
+    "stdout_sha256": "2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824",
+    "stderr_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "truncated": false,
+    "timed_out": false,
+    "duration_ms": 12
+  }
+}

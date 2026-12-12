@@ -136,7 +136,6 @@ RUN_SHAPE: Mapping[str, Check] = {
     "started_at": _time,
     "ended_at": _nullable(_time),
     "duration_ms": _COUNT,
-    "output": _text(65536),
     "output_bytes": _COUNT,
 }
 
@@ -173,8 +172,9 @@ def optional(body: object, shape: Mapping[str, Check], extra: Mapping[str, Check
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `workvm.run` body, or None when it does not follow the contract (`log` and `resources` are optional)."""
-    shape = optional(body, RUN_SHAPE, {"log": LOG_REF, "resources": RESOURCES})
+    """A `workvm.run` body, or None when it does not follow the contract (`log` and `resources` are optional; `output`
+    only in events written before 2026-12-12: the hub stores no output since, owner decision of 2026-12-12)."""
+    shape = optional(body, RUN_SHAPE, {"log": LOG_REF, "resources": RESOURCES, "output": _text(65536)})
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 
@@ -189,7 +189,10 @@ def parse_state(body: object) -> dict[str, Any] | None:
 
 
 def output_truncated(run: Mapping[str, Any]) -> bool:
-    """Whether the output is only the tail of the job's output (`output_bytes` counts the whole output in UTF-8)."""
+    """Whether the output is only the tail of the job's output (`output_bytes` counts the whole output in UTF-8); false
+    for a run without stored output."""
+    if "output" not in run:
+        return False
     return len(str(run["output"]).encode("utf-8", "surrogatepass")) < int(run["output_bytes"])
 
 

@@ -861,9 +861,11 @@ machine-id at first boot (cloud-init new instance-id).
   `runner.workvm_mirror`; `runner.workvm_image`. Runtime = `ended_at − started_at` (seconds, to the millisecond).
   No destination log.
 - Event `workvm.run` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
-  set): `{workvm_id, job_id, kind: "exec"|"browse", command (≤ 4096 characters), state: "running"|"exited"|"killed"|
-  "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output (tail ≤ 65536
-  characters), output_bytes}`; written when the job starts and when the runner sees it final (a call, the idle pass
+  set): `{workvm_id, job_id, kind: "exec"|"browse", command, state: "running"|"exited"|"killed"|
+  "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output_bytes}`; `command`
+  is the command's first line (at most 120 characters, ` ...` when anything was left out) and there is no `output`:
+  the hub stores no file contents (owner decision of 2026-12-12, 03-api.md §10 "Stored forms"; events written before
+  carry `output` and the whole command), the session reads the output with `workvm_exec` and `workvm_output`; written when the job starts and when the runner sees it final (a call, the idle pass
   or the teardown).
 - Event `workvm.state` (same scope, author and right): `{workvm_id, state: "starting"|"created"|"stopped"|"deleted",
   scope, size, cpus, memory_mib, disk_gib, implicit, reason (deleted and stopped), started_at, ended_at, runtime_ms,
@@ -873,7 +875,7 @@ machine-id at first boot (cloud-init new instance-id).
   `started_at` and `ended_at` (as the times of `workvm_status`) are UTC with `Z`: a time read back from the store
   comes in PostgreSQL's session time zone (the device's local zone) and is converted to UTC before it is written,
   never formatted as it is (a device in CET wrote `started_at` one hour late until KOR-29-implicit-start).
-- `workvm.run` of a job whose output is longer than its tail (64 KiB) carries `log` `{object_id, bytes, stored_bytes,
+- `workvm.run` of a job whose output is longer than 8 KiB (`RUN_OUTPUT_LIMIT`) carries `log` `{object_id, bytes, stored_bytes,
   truncated}`: the runner keeps the complete output (at most `LOG_MAX_MIB`, its last part) as an encrypted log object
   (§12.3) and writes the final event once it is stored.
 - Both kinds are new in `enums/event-kinds.json` (hub before runner).
@@ -1022,7 +1024,7 @@ and exit code are kept outside the VM. The work VM stays unrestricted (E-08).
   stays). For a run
   whose VM is still `running`, the newest job of the VM with the run's command is killed (`KILL`), its tail and
   complete output are kept as in a run's `finally` (log of kind `log`, `ref` = the run ID, at most 300 s), the result
-  and the final event carry `log`, `tail` and `summary`, and only then the VM is deleted (`restart`). A VM that is
+  carries `log`, `tail` and `summary` and the final event `log` and `summary`, and only then the VM is deleted (`restart`). A VM that is
   gone or not running, a job that is not found and a failed capture leave the run without log, as before. Log line
   `runner.testrun ended run_id= state=error reason=restart logged=`.
 - A run of a session on a device that failed (ADR-087 §3.3) is ended by the hub: the operation `test.run` ends
@@ -1092,8 +1094,12 @@ whose device would not start its VM now may run on another device:
 
 ### 12.4 Event `test.run`
 Scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task` set: `{run_id,
-operation_id, kind, command (≤ 4096), cwd, size, state, exit_code, started_at, ended_at, duration_ms, ready_ms,
-summary, log, tail, reason}`, written when the run starts (`running`) and when it ends.
+operation_id, kind, command, cwd, size, state, exit_code, started_at, ended_at, duration_ms, ready_ms,
+summary, log, reason}`, written when the run starts (`running`) and when it ends: `command` is its first line (at
+most 120 characters, ` ...` when anything was left out) and there is no `tail` - the hub stores no file contents
+(owner decision of 2026-12-12, 03-api.md §10 "Stored forms"); the session gets the tail with the operation's answer, and
+the operation's `operation.result` event holds the result without it. Events written before carry `tail` and the
+whole command.
 
 ### 12.5 Tests
 `tests/platform/runner/workvm/test_testrun.py` and `test_lifecycle.py` (fake Lima, fake helper, real PostgreSQL),

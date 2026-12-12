@@ -2,13 +2,15 @@
 in the session's chat and its log viewer; the work VM panel's own list of runs is gone since ADR-642).
 
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
-  (every field required but the optional `resources` of ADR-390, no other field); anything else is None and counted
+  (every field required but the optional `resources` of ADR-390 and the `tail` of events written before 2026-12-12 -
+  the hub stores no output since, owner decision of 2026-12-12 -, no other field); anything else is None and counted
   as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
   them. The events are the task's `test.run` events of the workgroup scope, opened and verified like the chat; an
   event of another task the hub slips in is left out;
-- `test show RUN_ID`: one run with its `tail` and its log reference, and once it ended its memory timeline
+- `test show RUN_ID`: one run with its `tail` (only an event written before 2026-12-12 has one) and its log
+  reference, and once it ended its memory timeline
   (`memory`, JOB-TIMELINE: `GET /v1/monitoring/job`, every 5 s the job's bytes, the VM's available bytes and
   pressure, with the hub's cores per point and summary of peak, missed points and OOM kill; null when the hub has
   none, `run_memory`). A job ID
@@ -90,15 +92,15 @@ RUN_SHAPE: Mapping[str, workvm.Check] = {
     "ready_ms": _COUNT,
     "summary": _summary,
     "log": workvm.LOG_REF,
-    "tail": workvm._text(8192),
     "reason": workvm._nullable(workvm._one_of(*REASONS)),
 }
-LIST_FIELDS = tuple(key for key in RUN_SHAPE if key != "tail")
+LIST_FIELDS = tuple(RUN_SHAPE)
 
 
 def parse_run(body: object) -> dict[str, Any] | None:
-    """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390)."""
-    shape = workvm.optional(body, RUN_SHAPE, {"resources": workvm.RESOURCES})
+    """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390; `tail` only
+    in events written before 2026-12-12: the hub stores no output since, owner decision of 2026-12-12)."""
+    shape = workvm.optional(body, RUN_SHAPE, {"resources": workvm.RESOURCES, "tail": workvm._text(8192)})
     return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
 
 

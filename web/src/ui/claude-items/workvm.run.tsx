@@ -44,7 +44,7 @@ function Run({ item }: ChatItemProps) {
   ];
   const resources = run.resources === undefined ? null : resourcesText(run.resources);
   // output of white space only has no line to show either
-  const lines = textLines(run.output);
+  const lines = textLines(run.output ?? '');
   return (
     <div data-testid="chat.workvm.run" data-job={run.job_id} data-state={run.state}>
       <Meta at={at} who={null} />
@@ -64,7 +64,11 @@ function Run({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {lines.length === 0 ? (
+      {run.output === undefined ? (
+        <Branch first={false} color={CLAUDE.inactive} testId="chat.workvm.run.not-stored">
+          {t('workvm.run.output.not_stored')}
+        </Branch>
+      ) : lines.length === 0 ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.workvm.run.no-output">
           {t('workvm.run.output.empty')}
         </Branch>

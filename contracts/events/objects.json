@@ -2208,7 +2208,15 @@
               "const": "test.run"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_test_run"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_test_run"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_test_run"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2808,7 +2816,15 @@
               "const": "web.request"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_web_request"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_web_request"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_web_request"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2904,7 +2920,15 @@
               "const": "host.exec"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_host_exec"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_exec"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_exec"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -2928,7 +2952,15 @@
               "const": "host.file"
             },
             "params": {
-              "$ref": "../ops/objects.json#/$defs/params_host_file"
+              "description": "the stored form (owner decision of 2026-12-12); events written before carry the whole parameters (E-66)",
+              "anyOf": [
+                {
+                  "$ref": "../ops/objects.json#/$defs/stored_params_host_file"
+                },
+                {
+                  "$ref": "../ops/objects.json#/$defs/params_host_file"
+                }
+              ]
             },
             "idempotency_key": {
               "$ref": "#/$defs/idempotency_key"
@@ -3013,7 +3045,7 @@
               "const": "succeeded"
             },
             "result": {
-              "$ref": "../ops/objects.json#/$defs/result"
+              "$ref": "../ops/objects.json#/$defs/stored_result"
             }
           },
           "required": [
@@ -3381,7 +3413,7 @@
     },
     "body_workvm_run": {
       "type": "object",
-      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3)",
+      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3); no output and only the command's first line (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "workvm_id": {
           "anyOf": [
@@ -3447,6 +3479,7 @@
         },
         "output": {
           "type": "string",
+          "description": "only in events written before 2026-12-12: the hub stores no output (owner decision of 2026-12-12)",
           "maxLength": 65536
         },
         "output_bytes": {
@@ -3469,7 +3502,6 @@
         "started_at",
         "ended_at",
         "duration_ms",
-        "output",
         "output_bytes"
       ],
       "additionalProperties": false
@@ -3711,7 +3743,7 @@
     },
     "body_test_run": {
       "type": "object",
-      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080)",
+      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080); no output and only the command's first line (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "run_id": {
           "$ref": "../ops/objects.json#/$defs/test_run_id"
@@ -3775,6 +3807,7 @@
         },
         "tail": {
           "type": "string",
+          "description": "only in events written before 2026-12-12: the hub stores no output (owner decision of 2026-12-12)",
           "maxLength": 8192
         },
         "reason": {
@@ -3799,7 +3832,6 @@
         "ready_ms",
         "summary",
         "log",
-        "tail",
         "reason"
       ],
       "additionalProperties": false

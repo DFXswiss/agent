@@ -1043,6 +1043,9 @@ def test_exec_mirrors_runs_as_the_account_and_records_the_run(world: MacWorld) -
     runs = world.states("workvm.run")
     assert [run["state"] for run in runs] == ["running", "exited"]
     assert runs[0]["workvm_id"].startswith("mac-")
+    # owner decision of 2026-12-12: the stored event carries no output, only its size and the command's first line
+    assert all("output" not in run for run in runs)
+    assert (runs[-1]["output_bytes"], runs[-1]["command"]) == (11, "xcodebuild -version")
 
 
 def test_exec_without_sync_and_a_start_that_fails(world: MacWorld) -> None:

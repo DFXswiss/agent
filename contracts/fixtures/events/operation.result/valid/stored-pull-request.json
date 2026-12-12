@@ -1,0 +1,30 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "status": "succeeded",
+  "result": {
+    "number": 42,
+    "title": "Fix a typo",
+    "body": null,
+    "state": "open",
+    "draft": true,
+    "head": {
+      "ref": "fix-typo",
+      "sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"
+    },
+    "base": {
+      "ref": "main",
+      "sha": "0123456789abcdef0123456789abcdef01234567"
+    },
+    "url": "https://github.com/example-org/example-repo/pull/42",
+    "files": [
+      {
+        "path": "README.md",
+        "status": "modified",
+        "additions": 1,
+        "deletions": 1
+      }
+    ],
+    "comments": [],
+    "truncated": false
+  }
+}

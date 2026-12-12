@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://agent.dfx.swiss/contracts/api/me-host-poll.response.json",
   "title": "POST /v1/me/host/poll response",
-  "description": "The request the bridge takes (the oldest waiting request of the owner; its parameters are read from the sealed operation.params event of the session), or null after the hub held the poll; enabled false: the bridge is switched off and the agent tool stops.",
+  "description": "The request the bridge takes (the oldest waiting request of the owner) with the parameters the session's device sealed for it, held only in the hub's memory (the bridge checks them against the stored form in the sealed operation.params event, owner decision of 2026-12-12), or null after the hub held the poll; enabled false: the bridge is switched off and the agent tool stops.",
   "type": "object",
   "properties": {
     "enabled": {
@@ -45,6 +45,105 @@
             },
             "created_at": {
               "$ref": "../common.json#/$defs/time"
+            },
+            "params": {
+              "type": "object",
+              "description": "the whole parameters of the operation {operation_id, type, params}: an envelope in the event format of 04-crypto.md section 4.3 (kind host.params, workgroup scope, the operation's task, session and operation as ref) under the workgroup key, signed by the session's device; only with the first ask of an attempt, held only in the hub's memory until the laptop bridge takes the request, never stored (owner decision of 2026-12-12)",
+              "properties": {
+                "header": {
+                  "type": "object",
+                  "description": "header of the session device's sealed parameters (the event header of 04-crypto.md section 4.3)",
+                  "properties": {
+                    "v": {
+                      "type": "integer",
+                      "const": 1
+                    },
+                    "alg": {
+                      "type": "string",
+                      "const": "A256GCM-HKDF"
+                    },
+                    "id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "org": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "scope": {
+                      "type": "string",
+                      "const": "wg"
+                    },
+                    "scope_id": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "epoch": {
+                      "$ref": "../common.json#/$defs/epoch"
+                    },
+                    "wg": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "task": {
+                      "$ref": "../common.json#/$defs/uuid_or_empty"
+                    },
+                    "session": {
+                      "$ref": "../common.json#/$defs/uuid_or_empty"
+                    },
+                    "author": {
+                      "$ref": "../common.json#/$defs/uuid"
+                    },
+                    "kind": {
+                      "type": "string",
+                      "const": "host.params"
+                    },
+                    "ref": {
+                      "$ref": "../common.json#/$defs/uuid_or_empty"
+                    },
+                    "ts": {
+                      "$ref": "../common.json#/$defs/time"
+                    },
+                    "lh": {
+                      "$ref": "../common.json#/$defs/seq"
+                    },
+                    "salt": {
+                      "$ref": "../common.json#/$defs/b64u_32"
+                    },
+                    "nonce": {
+                      "$ref": "../common.json#/$defs/b64u_12"
+                    }
+                  },
+                  "required": [
+                    "v",
+                    "alg",
+                    "id",
+                    "org",
+                    "scope",
+                    "scope_id",
+                    "epoch",
+                    "wg",
+                    "task",
+                    "session",
+                    "author",
+                    "kind",
+                    "ref",
+                    "ts",
+                    "lh",
+                    "salt",
+                    "nonce"
+                  ],
+                  "additionalProperties": false
+                },
+                "ct": {
+                  "$ref": "../events/objects.json#/$defs/ct"
+                },
+                "sig": {
+                  "$ref": "../common.json#/$defs/b64u_64"
+                }
+              },
+              "required": [
+                "header",
+                "ct",
+                "sig"
+              ],
+              "additionalProperties": false
             }
           },
           "required": [
@@ -56,7 +155,8 @@
             "task_id",
             "session_id",
             "device_id",
-            "created_at"
+            "created_at",
+            "params"
           ],
           "additionalProperties": false
         },

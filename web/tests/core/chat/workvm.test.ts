@@ -83,7 +83,7 @@ describe('parseWorkvmRun', () => {
   it.each([
     ['not an object', null],
     ['an array', []],
-    ['a missing field', (({ output: _, ...rest }) => rest)(run())],
+    ['a missing field', (({ output_bytes: _, ...rest }) => rest)(run())],
     ['an extra field', { ...run(), extra: 1 }],
     ['a bad workvm id', run({ workvm_id: 'wvm-XYZ' })],
     ['a bad job id', run({ job_id: 'j-1' })],
@@ -146,6 +146,10 @@ describe('outputTruncated', () => {
   it('compares the UTF-8 size of the tail with the total', () => {
     expect(outputTruncated(run({ output: 'ä', output_bytes: 2 }))).toBe(false);
     expect(outputTruncated(run({ output: 'tail', output_bytes: 100_000 }))).toBe(true);
+    // a body as the hub stores it since 2026-12-12: no output, so nothing of it is cut
+    const { output: _, ...stored } = run({ output_bytes: 100_000 });
+    expect(parseWorkvmRun(stored)).toEqual(stored);
+    expect(outputTruncated(stored as WorkvmRun)).toBe(false);
   });
 });
 

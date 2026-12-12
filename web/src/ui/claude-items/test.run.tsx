@@ -45,7 +45,7 @@ function Item({ item }: ChatItemProps) {
   ];
   const resources = run.resources === undefined ? null : resourcesText(run.resources);
   // a tail of white space only has no line to show either
-  const tail = textLines(run.tail);
+  const tail = textLines(run.tail ?? '');
   return (
     <div data-testid="chat.test.run" data-run={run.run_id} data-state={shown.state}>
       <Meta at={at} who={null} />
@@ -75,7 +75,11 @@ function Item({ item }: ChatItemProps) {
           {resources.text}
         </Branch>
       )}
-      {tail.length === 0 ? (
+      {run.tail === undefined ? (
+        <Branch first={false} color={CLAUDE.inactive} testId="chat.test.run.not-stored">
+          {t('testrun.tail.not_stored')}
+        </Branch>
+      ) : tail.length === 0 ? (
         <Branch first={false} color={CLAUDE.inactive} testId="chat.test.run.no-tail">
           {t('testrun.tail.empty')}
         </Branch>

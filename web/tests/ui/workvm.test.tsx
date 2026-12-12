@@ -187,6 +187,16 @@ describe('chat item workvm.run', () => {
     expect(screen.queryByTestId('chat.item.time')).toBeNull();
   });
 
+  it('says the output is not stored for a job the hub keeps without it (2026-12-12)', () => {
+    const { output: _, ...stored } = job({ output_bytes: 40 });
+    renderItem(runItem, stored);
+    expect(screen.getByTestId('chat.workvm.run.not-stored')).toHaveTextContent(
+      'Output not stored: the platform keeps no file contents, and the session got the output.',
+    );
+    expect(screen.queryByTestId('chat.workvm.run.output')).toBeNull();
+    expect(screen.queryByTestId('chat.workvm.run.tail')).toBeNull();
+  });
+
   it.each([
     [
       { declared: null, size: 'standard', reason: 'not_declared' },

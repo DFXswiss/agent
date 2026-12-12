@@ -10,6 +10,7 @@
   "run.duration": "{seconds} s",
   "run.output": "Ausgabe",
   "run.output.empty": "Keine Ausgabe.",
+  "run.output.not_stored": "Ausgabe nicht gespeichert: Die Plattform speichert keine Dateiinhalte, und die Session hat die Ausgabe erhalten.",
   "run.output.tail": "Letzter Teil von {bytes} Bytes",
   "state.created": "Arbeits-VM erstellt",
   "state.deleted": "Arbeits-VM gelöscht ({reason})",

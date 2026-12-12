@@ -157,6 +157,16 @@ describe('chat item test.run', () => {
     expect(screen.getByTestId('chat.test.run.no-tail')).toHaveTextContent('No output.');
   });
 
+  it('says the output is not stored for a run the hub keeps without its tail (2026-12-12)', () => {
+    const { tail: _, ...stored } = testRun();
+    renderAlone(testItem, stored);
+    expect(screen.getByTestId('chat.test.run.not-stored')).toHaveTextContent(
+      'Output not stored: the platform keeps no file contents, and the session got the output.',
+    );
+    expect(screen.queryByTestId('chat.test.run.tail')).toBeNull();
+    expect(screen.queryByTestId('chat.test.run.no-tail')).toBeNull();
+  });
+
   it('shows a neutral row for a body that does not follow the contract', () => {
     renderAlone(testItem, { ...testRun(), extra: 1 });
     expect(screen.getByTestId('chat.workvm.invalid')).toBeInTheDocument();

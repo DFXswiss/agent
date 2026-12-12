@@ -412,12 +412,20 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
         'workvm.run',
         job({ job_id: 'j-0123456789ae', state: 'killed', exit_code: null, output: '\n', output_bytes: 1 }),
       ),
+      event(
+        t,
+        'workvm.run',
+        (({ output: _, ...stored }) => stored)(
+          job({ job_id: 'j-0123456789af', state: 'killed', exit_code: null, output_bytes: 40 }),
+        ),
+      ),
       event(t, 'workvm.run', { odd: true }),
     );
     const runs = screen.getAllByTestId('chat.workvm.run');
     expect(runs.map((run) => bullet(run))).toEqual([
       rgb(CLAUDE.inactive),
       rgb(CLAUDE.success),
+      rgb(CLAUDE.error),
       rgb(CLAUDE.error),
       rgb(CLAUDE.error),
     ]);
@@ -433,6 +441,9 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     // output of white space only is no output, as Claude Code shows it
     expect(within(runs[3]!).getByTestId('chat.workvm.run.no-output')).toBeInTheDocument();
     expect(within(runs[3]!).queryByTestId('chat.workvm.run.text')).toBeNull();
+    // a job as the hub stores it since 2026-12-12: no output kept
+    expect(within(runs[4]!).getByTestId('chat.workvm.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).queryByTestId('chat.workvm.run.no-output')).toBeNull();
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();
   });
 
@@ -503,6 +514,13 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
           summary: { passed: 2, failed: 0, skipped: null, errors: null },
         }),
       ),
+      event(
+        t,
+        'test.run',
+        (({ tail: _, ...stored }) => stored)(
+          run({ run_id: 'tr-0123456789af', state: 'error', summary: null, reason: 'start_failed', exit_code: null }),
+        ),
+      ),
       event(t, 'test.run', 7),
     );
     const runs = screen.getAllByTestId('chat.test.run');
@@ -511,6 +529,7 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
       rgb(CLAUDE.inactive),
       rgb(CLAUDE.error),
       rgb(CLAUDE.success),
+      rgb(CLAUDE.error),
     ]);
     expect(within(runs[0]!).getByTestId('chat.test.run.summary').style.color).toBe(rgb(CLAUDE.error));
     expect(within(runs[0]!).getByTestId('chat.test.run.state')).toHaveTextContent('Failed');
@@ -520,6 +539,9 @@ describe('work VM jobs and states, test runs, the dedicated Mac and the browser'
     expect(within(runs[1]!).getByTestId('chat.test.run.no-tail')).toBeInTheDocument();
     expect(within(runs[1]!).queryByTestId('chat.test.run.text')).toBeNull();
     expect(within(runs[1]!).queryByTestId('chat.test.run.summary')).toBeNull();
+    // a run as the hub stores it since 2026-12-12: no tail kept
+    expect(within(runs[4]!).getByTestId('chat.test.run.not-stored')).toBeInTheDocument();
+    expect(within(runs[4]!).queryByTestId('chat.test.run.no-tail')).toBeNull();
     expect(within(runs[2]!).getByTestId('chat.test.run.reason')).toBeInTheDocument();
     expect(within(runs[3]!).getByTestId('chat.test.run.summary').style.color).toBe('');
     expect(protocol().getByTestId('chat.workvm.invalid')).toBeInTheDocument();

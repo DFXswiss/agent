@@ -98,9 +98,10 @@
   (`agent_runner.login.sandbox`): no session, task or organization (`NO_ID`, `session_id` = the login request), no
   credit check, no per-organization or per-owner limit (the capacity queue applies), not billed; deleted by the login
   (`login_ended`) or a restart.
-- **logs**: a job whose output is longer than its event keeps (`RUN_OUTPUT_LIMIT`) is captured as an encrypted log
-  object in the background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its
-  VM waits for the capture (at most `CAPTURE_TIMEOUT`).
+- **logs**: a job whose output is longer than `RUN_OUTPUT_LIMIT` is captured as an encrypted log object in the
+  background (`capture`, injected); its final `workvm.run` event names the log, and the teardown of its VM waits for
+  the capture (at most `CAPTURE_TIMEOUT`). The `workvm.run` event itself carries no output and only the command's
+  first line (`operations.contentfree.command_line`; the hub keeps no file contents, owner decision of 2026-12-12).
 - **memory timeline** (JOB-TIMELINE): every job that ends - also one that is `lost` at teardown - sends the memory
   timeline its job helper sampled in the VM to the hub in the background (`jobmemory.remember`, injected
   `report_memory`); the teardown waits for it like for a log capture.
@@ -141,6 +142,7 @@ from agent_runner.credentials import acting
 from agent_runner.crypto.encoding import format_time
 from agent_runner.errors import RunnerError
 from agent_runner.failplace import PassAlarm, describe, note
+from agent_runner.operations import contentfree
 from agent_runner.operations import records as operation_records
 from agent_runner.operations.extensions import CheckFailed, OperationFailed
 from agent_runner.registry import TEARDOWN
@@ -325,8 +327,8 @@ SLOT = "slot"
 """What held a request back: every slot account is held and no idle VM could give one back."""
 RUN_COMMAND_LIMIT = 4096
 RUN_OUTPUT_LIMIT = 8192
-"""Characters of a job's output its `workvm.run` event keeps (HOT-37: head and tail; a longer output is captured as a
-log object)."""
+"""Bytes of a job's output above which it is captured as a log object (HOT-37); the `workvm.run` event keeps none of
+it."""
 BROWSE_COMMAND = "/usr/local/bin/workvm-browse"
 BROWSE_TIMEOUT = 120
 CAPTURE_TIMEOUT = 300.0
@@ -624,19 +626,6 @@ class Deps:
     """Starts a long-lived process in a VM (the relay of a job's SSH agent socket, ADR-904 stage S1d); default: none."""
     audit: Callable[[Mapping[str, Any]], Awaitable[None]] | None = None
     """Writes one runner audit row through the outbox (`vault.ssh`); None: none."""
-
-
-RUN_HEAD = 2048
-"""Characters of the start of a long output the event keeps before its end (HOT-37: head and tail, not a full copy)."""
-RUN_CUT = "\n[... the middle of the output is in its log ...]\n"
-
-
-def _ends(text: str, limit: int) -> str:
-    """The output as the event keeps it: whole up to `limit`, else its first `RUN_HEAD` characters, a marker and its
-    end; together at most `limit` characters (the whole output is in the run's log object)."""
-    if len(text) <= limit:
-        return text
-    return text[:RUN_HEAD] + RUN_CUT + text[-(limit - RUN_HEAD - len(RUN_CUT)) :]
 
 
 def _browse_answer(view: JobView) -> dict[str, Any]:
@@ -2595,17 +2584,18 @@ class WorkVms:
         final: bool,
         log: dict[str, Any] | None = None,
     ) -> None:
+        # no output and only the command's first line: the hub keeps no file contents, the session reads the output
+        # with workvm_exec and workvm_output from this device (`operations.contentfree`, owner decision of 2026-12-12)
         body: dict[str, Any] = {
             "workvm_id": run.workvm_id,
             "job_id": job_id,
             "kind": run.kind,
-            "command": run.command[:RUN_COMMAND_LIMIT],
+            "command": contentfree.command_line(run.command),
             "state": state or view.state,
             "exit_code": view.exit_code,
             "started_at": _iso(run.started_at),
             "ended_at": _iso(self.deps.now()) if final else None,
             "duration_ms": view.duration_ms,
-            "output": _ends(view.output, RUN_OUTPUT_LIMIT),
             "output_bytes": view.output_bytes,
         }
         if log is not None:

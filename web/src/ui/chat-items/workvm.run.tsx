@@ -127,7 +127,11 @@ export function RunView({
         {run.command}
       </code>
       {run.resources !== undefined && <ResourcesLine resources={run.resources} />}
-      {run.output === '' ? (
+      {run.output === undefined ? (
+        <p className="text-xs text-gray-500" data-testid="chat.workvm.run.not-stored">
+          {t('workvm.run.output.not_stored')}
+        </p>
+      ) : run.output === '' ? (
         <p className="text-xs text-gray-500" data-testid="chat.workvm.run.no-output">
           {t('workvm.run.output.empty')}
         </p>

@@ -537,3 +537,22 @@ Rows 2d and 2e, decisions 8 and 13. (Section 8 is stage S2a's, writing mail, bui
   the owner's computer; the gate stays with the owner on the laptop.
 - **A generic proxy for any MCP server in the work VM.** Deferred: it would need the credential in the work VM for every
   server; dedicated operations (section 2) keep credentials central. It can be a later decision.
+
+## Addendum 2026-12-12: the hub stores no content of the bridge or of `web.request`
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12).
+
+- **Stage S4a.** The `operation.params` event of `host.exec` and `host.file` holds the stored form: the command's
+  first line with the whole command's size and SHA-256, the sizes and SHA-256 of a standard input and of a content to
+  write. The session's device sends the whole parameters, sealed under the workgroup key and signed by the device
+  (kind `host.params`), with the first ask of an attempt (`POST /v1/device/host/request`, `params`); the hub keeps them
+  in its memory only (`agent_hub.hostbridge.relay`, at most 20 minutes) and hands them to the bridge with the request
+  of its poll. The bridge opens them as the session device's and runs them only when their stored form is the
+  `params` of the sealed event, so the hub's admission and the event's age stay binding. The bridge's sealed answer is
+  held in the hub's memory until the device takes it; `hub.host_request.sealed` is no longer written. A bridge that
+  polls without `relay: true` (older than this addendum, it would run the stored form) gets no request, the request
+  ends `outdated`; a runner that sends no parameters is refused (`upstream_error`). A restart of the hub loses what it
+  held: a waiting request ends `params_lost` (nothing ran), an answered one `answer_lost` (it ran). The
+  `operation.result` event holds the output's sizes and SHA-256, never the output or a content read.
+- **Stage S1b.** The `operation.params` event of `web.request` holds the body's size and SHA-256, its
+  `operation.result` event status, headers, `body_bytes` and the SHA-256 of the body instead of the body.

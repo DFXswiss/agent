@@ -1,7 +1,8 @@
 # ADR-111: A checkpoint holds only what git does not hold
 
 Status: Accepted (2026-11-30); addendum 2026-12-07 (data volume alert); addendum 2026-12-08 (dead space and
-autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); the deletion rule of 1 December is replaced by
+autovacuum, no file history, 32 MiB per checkpoint, no Git bundles); addendum 2026-12-12 (stored operations carry
+no file contents); the deletion rule of 1 December is replaced by
 [E-66](../KONZEPT.md#e-66) (section 7, 2026-12-08)
 
 - [KONZEPT](../KONZEPT.md): [E-66](../KONZEPT.md#e-66)
@@ -464,3 +465,29 @@ section 1) stays the owner's decision under rule E-66.
 
 ## Deviation from DESIGN.md
 None beyond ADR-001.
+
+## Addendum 2026-12-12: stored operations carry no file contents
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git". The rule of this ADR - only what git does not hold is stored -
+holds for every event and row of the hub, not only for checkpoints, and without exception: the hub stores no copy of
+code or of a file's content in any form, also not sealed. What the hub needs to show what happened is metadata.
+
+1. **Operations.** The `operation.params` and `operation.result` events carry a stored form
+   (`agent_runner.operations.contentfree`, 03-api.md section 10 "Stored forms"): a standard input, a content to write, a
+   request body, an output, a content read, a response body by its size and SHA-256; a command by its first line (at
+   most 120 characters, ` ...` when anything was left out - a heredoc's body and every later line are content) with
+   the whole command's size and SHA-256; the patches of `github.get_pull_request` and the log excerpts of
+   `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
+   answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
+2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
+   first line as above. A longer output is still kept as the run's `log` object; that object is outside this addendum.
+3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
+   through the hub's memory only.
+4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on
+   another device and a `test.run` handed to another device (ADR-631 section 8) answer the stored form (the content
+   empty and marked `truncated`, a `tail` that says the output stayed on the device that ran it). An operation that a
+   central executor runs (ADR-538 step P4, not yet taken by the runners) would reach its session only through the
+   hub: before that step its content needs a path through the hub's memory like the bridge's.
+5. **Nothing stored is deleted** (E-66): events and rows written before keep their content; the contracts accept both
+   forms. Tests prove that the stored events of these paths carry no content (`tests/platform/runner/operations/
+   test_contentfree.py`, the producers' tests, `tests/platform/hub/hostbridge`).

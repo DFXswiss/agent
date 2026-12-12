@@ -70,7 +70,9 @@ export interface WorkvmRun {
   readonly started_at: string;
   readonly ended_at: string | null;
   readonly duration_ms: number;
-  readonly output: string;
+  /** The output: only in events written before 2026-12-12 - the hub stores no output since (owner decision of
+   * 2026-12-12, `body_workvm_run`). */
+  readonly output?: string;
   readonly output_bytes: number;
   /** The complete output as an encrypted log object when it was longer than `output` (optional, ADR-080 §3). */
   readonly log?: LogRef | null;
@@ -99,7 +101,7 @@ const workvmId = pattern(/^wvm-[0-9a-f]{8}$/);
 /** A run's machine: a work VM, or a dedicated Mac (ADR-325: a command on the Mac is a `workvm.run` of its `mac_id`). */
 const machineId = pattern(/^(wvm|mac)-[0-9a-f]{8}$/);
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources'>, Check>> = {
+const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources' | 'output'>, Check>> = {
   workvm_id: machineId,
   job_id: pattern(/^j-[0-9a-f]{12}$/),
   kind: oneOf('exec', 'browse'),
@@ -109,10 +111,9 @@ const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources'>, 
   started_at: time,
   ended_at: nullable(time),
   duration_ms: count,
-  output: text(65536),
   output_bytes: count,
 };
-const RUN_OPTIONAL = { log: logRef, resources };
+const RUN_OPTIONAL = { log: logRef, resources, output: text(65536) };
 
 const STATE_SHAPE: Readonly<Record<Exclude<keyof WorkvmState, 'requested_at'>, Check>> = {
   workvm_id: workvmId,
@@ -174,9 +175,12 @@ export function resourcesText(given: WorkvmResources): ResourcesText {
   };
 }
 
-/** Whether the output is only the tail of the job's output (`output_bytes` counts the whole output in UTF-8). */
+/**
+ * Whether the output is only the tail of the job's output (`output_bytes` counts the whole output in UTF-8); false
+ * for a run without stored output.
+ */
 export const outputTruncated = (run: WorkvmRun): boolean =>
-  new TextEncoder().encode(run.output).length < run.output_bytes;
+  run.output !== undefined && new TextEncoder().encode(run.output).length < run.output_bytes;
 
 /**
  * The ID a `workvm.run` (`job_id`), `test.run` (`run_id`) or `browser.state` (`browser_id`, one card per browser

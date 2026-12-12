@@ -162,8 +162,26 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     running, final = events(world)
     assert (running["state"], running["ended_at"], running["operation_id"]) == ("running", None, OP)
     assert (final["state"], final["summary"], final["log"]) == ("failed", result["summary"], result["log"])
+    # owner decision of 2026-12-12: the stored events carry no output; the session's answer keeps the tail
+    assert all("tail" not in event for event in (running, final))
+    assert "3 failed, 12 passed" not in json.dumps([running, final])
     assert not [kind for _i, kind, _b in world.events if kind == "workvm.state"]  # a run VM is no work VM
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
+
+
+def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
+    """Owner decision of 2026-12-12: the `test.run` events keep the command's first line (with ` ...`), never a
+    heredoc's body or a later line."""
+    command = "cat > conftest.py <<'EOF'\nSECRET_FIXTURE = 1\nEOF\npytest -q"
+    world.scripts[command] = (PYTEST_FAIL, "exited", 1)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        return await runs_for(vms).execute(ctx({"kind": "unit", "command": command}))
+
+    result = world.run(body)
+    assert result["tail"].endswith("in 1.20s ====\n")
+    assert {event["command"] for event in events(world)} == {"cat > conftest.py <<'EOF' ..."}
+    assert "SECRET_FIXTURE" not in json.dumps(events(world))
 
 
 TIMELINE: dict[str, Any] = {

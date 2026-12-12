@@ -158,3 +158,10 @@ removed it until the pin moved); its pull requests need no author report, and th
   Both reuse the existing error codes; a GitHub App connection needs the repository permission Actions (read for the
   logs, read and write for a re-run), an OAuth connection (scope `repo`) has both. The session rules and the refusal
   message of section 1 name both operations.
+
+## Addendum 2026-12-12: the excerpts reach the session only
+
+The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git" (ADR-111 addendum 2026-12-12). Log excerpts hold source lines.
+The `operation.result` event of `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log`,
+`cut` and `excerpt_count` - never the excerpts, which the session gets with its answer from the device that ran the
+operation.

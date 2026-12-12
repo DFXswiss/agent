@@ -66,7 +66,9 @@ export interface TestRunResult {
   readonly ready_ms: number;
   readonly summary: TestSummary | null;
   readonly log: LogRef | null;
-  readonly tail: string;
+  /** The output's last part: only in results and events written before 2026-12-12 - the hub stores no output
+   * since (owner decision of 2026-12-12, `stored_result_test_run`). */
+  readonly tail?: string;
   readonly reason: TestReason | null;
   /** The declared need, the size and the reason (optional, ADR-390). */
   readonly resources?: WorkvmResources;
@@ -90,7 +92,7 @@ const SUMMARY_SHAPE: Readonly<Record<keyof TestSummary, Check>> = {
   errors: nullable(count),
 };
 
-const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources'>, Check>> = {
+const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | 'tail'>, Check>> = {
   run_id: pattern(/^tr-[0-9a-f]{12}$/),
   state: oneOf(...TEST_STATES),
   exit_code: nullable(integer(0, 255)),
@@ -98,13 +100,12 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources'>, C
   ready_ms: count,
   summary: (value) => value === null || matches(value, SUMMARY_SHAPE),
   log: logRef,
-  tail: text(8192),
   reason: nullable(oneOf(...TEST_REASONS)),
 };
 
-const OPTIONAL = { resources };
+const OPTIONAL = { resources, tail: text(8192) };
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources'>, Check>> = {
+const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources' | 'tail'>, Check>> = {
   ...RESULT_SHAPE,
   operation_id: uuid,
   kind: oneOf(...TEST_KINDS),

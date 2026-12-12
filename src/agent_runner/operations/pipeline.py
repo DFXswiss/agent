@@ -89,9 +89,12 @@
    an accepted operation stays `accepted` until the release ends the drain (`drain_held` in the log, once per
    operation).
 5. **Result** (`_finish`): in **one** transaction the outbox `event` `operation.result` (encrypted `{operation_id,
-   status, connection_of?, dedupe_tag?, result|error}`; `connection_of`: for a type that needs a personal connection,
-   the task owner - the only person whose connection its checks and executor used or could use, HOT-14, ADR-636;
-   `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then the
+   status, connection_of?, dedupe_tag?, result|error}`; `result` is the stored form of `contentfree.result`, without
+   file contents - the answer to the session keeps the whole result, owner decision of 2026-12-12; a duplicate on
+   another device and a run handed back from another device take the stored form; `connection_of`: for a type that
+   needs a personal connection, the task owner - the only person whose connection its checks and executor used or
+   could use, HOT-14, ADR-636; `dedupe_tag`: the tag of the operation's registration when it had a dedupe slot), then
+   the
    `operation_transition` (`succeeded`/`failed` with `result_event_id`), and the answer stored with the row; then `POST
    /v1/pending/{id}/answer`. A result that does not fit into an event (E8) ends `failed` `size_exceeded`. A result with
    `existing:true` (an open pull request found by the executor) is answered `status:"duplicate"` without `duplicate_of`.
@@ -142,7 +145,7 @@ from agent_runner.github.client import GitHubError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
 from agent_runner.handover import runs as handed_runs
 from agent_runner.model import orders, policy
-from agent_runner.operations import checks, drain, records, register, results, rules
+from agent_runner.operations import checks, contentfree, drain, records, register, results, rules
 from agent_runner.operations import settings as workgroup_settings
 from agent_runner.operations.extensions import (
     NEEDS_PRECHECK,
@@ -1284,8 +1287,11 @@ class Pipeline:
         connection = _connection_of(op)
         if failure is None:
             assert result is not None
+            # the event carries the result's stored form, without file contents; the session's answer below and the
+            # sealed row keep the whole result on this device (`contentfree.result`, owner decision of 2026-12-12)
+            kept = contentfree.result(op.type, result)
             draft = self._result_draft(
-                op, event_id, {"operation_id": op.id, "status": "succeeded", **connection, "result": result}, at
+                op, event_id, {"operation_id": op.id, "status": "succeeded", **connection, "result": kept}, at
             )
             try:
                 check_draft(draft)
@@ -1389,8 +1395,10 @@ class Pipeline:
             return await self._final(op, "failed", lost, error_code="timeout", retryable=True, transition=transition)
         self._remote_refreshed.pop(op.id, None)
         if outcome.status == "succeeded":
-            fields: dict[str, object] = {"state": "succeeded", "result": outcome.result}
-            answer: dict[str, Any] = {"operation_id": op.id, "status": "succeeded", "result": outcome.result}
+            # the target's event holds the stored form (no output): the answer is given in the type's result contract
+            given = contentfree.answer(op.type, outcome.result or {})
+            fields: dict[str, object] = {"state": "succeeded", "result": given}
+            answer: dict[str, Any] = {"operation_id": op.id, "status": "succeeded", "result": given}
         else:
             assert outcome.error is not None
             error = clean_error(outcome.error)
@@ -1447,7 +1455,8 @@ class Pipeline:
                 "operation_id": op.id,
                 "status": "duplicate",
                 "duplicate_of": op.duplicate_of,
-                "result": outcome.result,
+                # an original of another device is known by its stored form only (`contentfree.answer`)
+                "result": contentfree.answer(op.type, outcome.result or {}),
             }
         assert outcome.error is not None
         return {"operation_id": op.id, "status": "failed", "error": clean_error(outcome.error)}

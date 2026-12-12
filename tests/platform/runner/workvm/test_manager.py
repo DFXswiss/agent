@@ -1468,9 +1468,32 @@ def test_runs_are_recorded_when_they_start_and_end(world: World) -> None:
     assert identity.task_id == TASK
     assert final["exit_code"] == 2
     assert final["ended_at"] is not None
-    assert final["output"] == "ok\n"
+    # owner decision of 2026-12-12: no output in the stored event, only its size
+    assert "output" not in final
+    assert final["output_bytes"] == 3
     assert final["kind"] == "exec"
     assert final["command"] == "make"
+
+
+def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
+    """Owner decision of 2026-12-12: a heredoc's body is file content; the `workvm.run` event keeps the command's
+    first line with ` ...` and no output, while the session's own answer keeps both."""
+    command = "cat > secret.py <<'EOF'\nprint('the file content')\nEOF"
+    world.scripts[command] = (b"the output\n", "exited", 0)
+
+    async def body(vms: WorkVms) -> dict[str, Any]:
+        await request(vms)
+        return await vms.call(None, session(), "workvm_exec", {"command": command, "sync": "none"})
+
+    answer = world.run(body)
+    assert answer["command"] == command
+    assert answer["output"] == "the output\n"
+    runs = [body for _identity, kind, body in world.events if kind == "workvm.run"]
+    assert {run["command"] for run in runs} == {"cat > secret.py <<'EOF' ..."}
+    assert all("output" not in run for run in runs)
+    stored = json.dumps(runs)
+    assert "the file content" not in stored
+    assert "the output" not in stored
 
 
 def test_deleting_a_vm_that_is_not_running_and_one_already_gone(world: World) -> None:

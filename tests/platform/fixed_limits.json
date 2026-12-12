@@ -3089,7 +3089,26 @@
    "/$defs/mail_recipients/maxItems": "answer",
    "/$defs/params_mail_send/properties/to/maxItems": "answer",
    "/$defs/result_mail_send/properties/recipients/maximum": "answer",
-   "/$defs/result_mail_send/properties/refused/maximum": "answer"
+   "/$defs/result_mail_send/properties/refused/maximum": "answer",
+   "/$defs/stored_actions_job/properties/excerpt_count/maximum": "answer",
+   "/$defs/stored_actions_job/properties/steps/maxItems": "answer",
+   "/$defs/stored_params_host_exec/properties/timeout_seconds/maximum": "time",
+   "/$defs/stored_params_host_exec/properties/wait_seconds/maximum": "time",
+   "/$defs/stored_params_host_file/properties/wait_seconds/maximum": "time",
+   "/$defs/stored_params_test_run/properties/timeout_seconds/maximum": "time",
+   "/$defs/stored_params_web_request/properties/headers/maxProperties": "answer",
+   "/$defs/stored_params_web_request/properties/timeout_seconds/maximum": "time",
+   "/$defs/stored_result_github_get_job_logs/properties/jobs/maxItems": "answer",
+   "/$defs/stored_result_github_get_job_logs/properties/runs/maxItems": "answer",
+   "/$defs/stored_result_github_get_pull_request/properties/comments/maxItems": "answer",
+   "/$defs/stored_result_github_get_pull_request/properties/files/maxItems": "answer",
+   "/$defs/stored_result_host_exec/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/stored_result_host_file/properties/bytes/maximum": "size",
+   "/$defs/stored_result_test_run/properties/exit_code/anyOf/0/maximum": "integer",
+   "/$defs/stored_result_web_request/properties/body_bytes/maximum": "size",
+   "/$defs/stored_result_web_request/properties/headers/items/maxItems": "structure",
+   "/$defs/stored_result_web_request/properties/headers/maxItems": "answer",
+   "/$defs/stored_result_web_request/properties/status/maximum": "external"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -3329,6 +3348,7 @@
    "/properties/changed/maximum": "answer",
    "/properties/cleared/maximum": "answer",
    "/properties/new/maximum": "answer"
-  }
+  },
+  "contracts/api/me-host-poll.request.json": {}
  }
 }

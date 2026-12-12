@@ -18,8 +18,8 @@ import pytest
 from agent_runner.crypto.ids import uuid7
 from agent_runner.handover import runs
 from agent_runner.handover.reconcile import handover_for, take_runs
+from agent_runner.operations import contentfree, results
 from agent_runner.operations import pipeline as pipeline_module
-from agent_runner.operations import results
 from agent_runner.operations.extensions import OperationContext
 from agent_runner.operations.pipeline import Pipeline
 from agent_runner.workvm import service as workvm_service
@@ -37,6 +37,8 @@ TARGET = pid(DEVICE)
 FORGER = "01930015-0000-7000-8000-000000000015"
 COPY = {"object_id": "01930050-0000-7000-8000-000000000050", "memory_mib": 8192}
 RESULT = {"run_id": "tr-0123456789ab", "state": "passed", "exit_code": 0}
+ANSWERED = {**RESULT, "tail": contentfree.ELSEWHERE}
+"""The answer from the target's stored result: the hub keeps no output (owner decision of 2026-12-12)."""
 
 
 async def handed_kit(env: Any, copy: dict[str, Any] | None = COPY) -> tuple[OKit, list[OperationContext]]:
@@ -90,8 +92,8 @@ def test_a_handed_run_never_runs_here_and_answers_the_targets_result(rig: Rig) -
         found.pipeline._remote_refreshed.clear()
         await found.pipeline.process(op.id)
         done = await found.op(op.id)
-        assert (done.state, done.result) == ("succeeded", RESULT)
-        assert found.answers()[-1] == {"operation_id": op.id, "status": "succeeded", "result": RESULT}
+        assert (done.state, done.result) == ("succeeded", ANSWERED)
+        assert found.answers()[-1] == {"operation_id": op.id, "status": "succeeded", "result": ANSWERED}
         assert ran == []
         assert await outbox_of(found, op.id) == []  # the target reports the run, this device nothing
 
@@ -341,7 +343,7 @@ def test_the_source_takes_exactly_the_result_the_hub_attested(rig: Rig) -> None:
         found.kit.session_env.desired = {"handed_runs_out": [{**ended, "result_event_id": attested}]}
         await found.pipeline.process(op.id)
         done = await found.op(op.id)
-        assert (done.state, done.result) == ("succeeded", RESULT)
+        assert (done.state, done.result) == ("succeeded", ANSWERED)
 
     run(rig, body)
 
@@ -378,7 +380,7 @@ def test_a_result_another_device_forged_first_withholds_nothing(rig: Rig) -> Non
         rows = await env.rows("SELECT event_id::text FROM runner.operation_result WHERE operation_id = %s", op.id)
         assert sorted(row[0] for row in rows) == sorted([forged["header"]["id"], attested])
         done = await found.op(op.id)
-        assert (done.state, done.result) == ("succeeded", RESULT)  # the attested result, not the forged one
+        assert (done.state, done.result) == ("succeeded", ANSWERED)  # the attested result, not the forged one
         assert ran == []
         key = env.sync.storage_key
         async with env.pool.connection() as conn:  # the stored lookup alone, without the local row

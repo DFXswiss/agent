@@ -10,6 +10,7 @@
   "run.duration": "{seconds} s",
   "run.output": "Output",
   "run.output.empty": "No output.",
+  "run.output.not_stored": "Output not stored: the platform keeps no file contents, and the session got the output.",
   "run.output.tail": "Last part of {bytes} bytes",
   "state.created": "Work VM created",
   "state.deleted": "Work VM deleted ({reason})",
