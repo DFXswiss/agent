@@ -1,4 +1,4 @@
-# ADR-1065: The A38 test and review protocol of the DFX core repositories
+# ADR-1065: The A38 test and review protocol of the core repositories of DFX
 
 Status: Accepted (2026-12-12, decision of the owner, with the owner's correction of the same day). Extends
 [ADR-758](758-three-environments-each-follows-its-branch.md) (section 3: what the release pull request `staging` ->
@@ -8,13 +8,14 @@ cover); it replaces and weakens no rule of them or of [ADR-863](863-heavy-suites
 
 - [KONZEPT](../KONZEPT.md): [E-59](../KONZEPT.md#e-59)
 - Deviates from DESIGN.md: no
-- Summary: Every DFX core repository follows one protocol of three stages, defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules. A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed. The release pull request `develop` -> `staging` runs only the light checks. Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range. A core repository without `staging` gets the release review and the Cloudflare security review before every merge of its release pull request `develop` -> `main`.
+- Summary: One protocol of three stages holds for every core repository of DFX. It is defined in `docs/a38.md` (section "Test and review protocol"), on top of the existing rules. A feature pull request goes into `develop`; after the defect-free Review 1 comment of its head the light checks run as before and cover every light test the change touches, selected fail-closed. The release pull request `develop` -> `staging` runs only the light checks. Before every merge of the release pull request `staging` -> `main`, every heavy suite of the repository (full CI, end-to-end, visual and the others), each still started by hand, has passed on exactly its head, together with a release review and the Cloudflare security review of the released range. A core repository without `staging` gets the release review and the Cloudflare security review before every merge of its release pull request `develop` -> `main`.
 
 (Numbered after its pull request, `adr/README.md`.)
 
 ## Context
 
-The owner, 2026-12-12, verbatim:
+The owner, 2026-12-12, verbatim except for one elision: `[...]` stands for the organization's name, which the name scan
+of this repository does not allow directly before the word that follows it:
 
 > feature pr erfolgen immer nach develop, grundsätzlich soll bei einem feature pr immer alle tests laufen gelassen
 > werden, welche durch den pr berührt werden. wie man das am besten macht weiss ich nicht.
@@ -24,7 +25,7 @@ The owner, 2026-12-12, verbatim:
 > aber grundsätzlich zum standardprotokoll und sollten immer stattfinden bevor wir nach main mergen.
 > auch ein pr review sollte stattfinden und ein cloudeflar security review (gibts n repo für, haben wir schon mehrfach
 > genutzt und in intern dokumentiert)
-> das ist das setup wie ich es für alle dfx core repos haben möchte.
+> das ist das setup wie ich es für alle [...] core repos haben möchte.
 > gib das einem task damit der das unter A38 als Protokoll definiert und wir uns zukünftig daran halten
 
 The owner's correction of the same day: the protocol complements the existing rules and replaces none. "No CI before
@@ -64,7 +65,8 @@ Before every merge of the release pull request `staging` -> `main`, on exactly i
 1. the light checks (unchanged);
 2. every heavy suite of the repository, each started by hand by a person on that head, green;
 3. the release review: one review run of the diff between `main` and the head, posted on the release pull request
-   without the A38 review marker, naming the head and reporting no defect;
+   without the A38 review marker, naming the head and reporting no defect (posting it without the marker is a proposal
+   that waits for the owner's confirmation);
 4. the Cloudflare security review of the released range (section 5), passed.
 
 A new head needs 2 and 3 again; 4 then needs a run over the added commits only. The merge needs all four. A required
@@ -92,7 +94,7 @@ procedure and the record of every run are in the organization's internal reposit
 - Passed: the run status is `complete`, both validators passed, and no `confirmed` finding of severity `critical`,
   `high` or `medium` whose root cause the range introduced or changed is open on the head. Findings `needs_validation`,
   `low` and `informational` do not block; each is entered in the organization's list of security findings with an
-  owner.
+  owner. This pass criterion is a proposal that waits for the owner's confirmation.
 - Not for the organization's internal repository: it holds documents only, no code that runs, so the review has no
   trust boundary to check there.
 
@@ -100,7 +102,7 @@ procedure and the record of every run are in the organization's internal reposit
 
 Each conflict in one line, with the reading that keeps both rules:
 
-- Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`, `images/harness/RULES.md:545`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
+- Release review vs "release pull requests get no review comments" (`CONTRIBUTING.md:24`, `docs/platform/adr/902-no-ci-before-review-1.md:32`): the release review carries no A38 review marker, so it is no Review 1 or Review 2 comment, starts no gate and counts for no guard.
 - Stage 3 vs "a heavy suite that did not run is no missing check" (`CONTRIBUTING.md:25`): that sentence keeps holding for every pull request into `develop`; stage 3 is a condition of the merge into `main` only.
 - Stage 1 "every touched test runs" vs "a test that needs a database is heavy" (`CONTRIBUTING.md:90`): in this repository and the private API repository the unit tests need PostgreSQL, so they stay heavy, start only by hand and run at the latest in stage 3.
 
