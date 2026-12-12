@@ -60,6 +60,19 @@ Each market price applies from its `valid_from` on and keeps its source (provide
 address, day read; `GET /v1/orgs/{org}/market-prices`); consumption keeps the price of its time (`price_id`). A quantity
 for which no price was in force is named "without a price" and left out of the amounts, as in ADR-477.
 
+**The rates and where they come from.** No rate is a constant of the code or the client; each answer names the rates
+of its span in `rates`:
+
+| Rate | Source | Kept in | Named in the answer |
+|---|---|---|---|
+| vCPU-hour, GiB-hour of memory, GiB-month of disk, hour of a dedicated Mac, GiB of egress (computed) | the public on-demand price list of a cloud provider, read by the operator and entered with its provider, product, region, price list address and the day it was read (`agent-hub consumption price add`, audited as `consumption.price_added`; a valid-from never in the past) | `hub.market_price` (pico-USD per unit, exact; `agent_hub.consumption.prices`) | `rates.market_prices`: every entry in force somewhere in the span, as `GET /v1/orgs/{org}/market-prices` shows it |
+| tokens (computed) | per `usage` item: the provider's reported cost (`provider`, only the platform's OpenRouter access reports it), else the model catalog's list price of the tokens (`list_price`, `AGENT_HUB_MODEL_CATALOG`), else the subscription equivalent (`subscription_equivalent`) | the `cost_micro_usd` of `usage_counter`, `usage_model_counter` and `cost_hour` | `rates.token_bases`: the bases of the span's sessions |
+| tokens and runtime (real) | the platform's price list (12-billing.md §2, ADR-062): USD per million tokens per model with a default entry, the factor per access kind, USD per VM hour per size; a new version applies from its `valid_from` | `hub.price_list` (versions); each charge keeps its `price_version` | `rates.price_list_versions`: the versions of the span's charges |
+
+The amount of a resource row is `quantity x price_pico_usd / (10^6 x the unit's divisor)`, rounded once per row
+(`prices.AMOUNT_SQL`); the divisors are those of the table above (3 600 000 ms per hour, 1024 MiB per GiB, 730 hours
+per month, 2^30 bytes per GiB).
+
 Not priced and therefore no cost type: the **measured** CPU and memory use (`metric_total`: the equivalent prices the
 reservation, ADR-477 §2), the runtime itself (`held` ms is shown as a quantity beside the amounts), and the hub's own
 storage (`agent_hub.storage`: sizes per table, not per task, no price). The subscription quota estimates of ADR-103 are
@@ -92,7 +105,7 @@ once as "Charged without a task" beside the people - never as a person and never
 
 ### 4. The new recording: computed costs per hour (`hub.cost_hour`)
 
-A new table (hub migration `<UTC timestamp>_cost_hour`, created with `scripts/new_migration.py hub cost_hour`):
+A new table (hub migration `20261212093011_cost_hour`, created with `scripts/new_migration.py hub cost_hour`):
 
 | Column | Type | Meaning |
 |---|---|---|
@@ -105,8 +118,11 @@ A new table (hub migration `<UTC timestamp>_cost_hour`, created with `scripts/ne
 | `value_micro_usd` | bigint NOT NULL DEFAULT 0, ≥ 0 | `tokens`: the summed `cost_micro_usd` deltas; else 0 (priced at read with `market_price`) |
 | `spread` | boolean NOT NULL DEFAULT false | true for the rows the migration back-filled (below) |
 
-Primary key (`hour`, `session_id`, `source`, `model_id`, `price_id`, `spread`); index (`org_id`, `hour`). Additive (an
-update only adds, `02-data-model.md` §2.10); never deleted (E-66); exported by the backup with the session rows.
+Primary key (`hour`, `session_id`, `source`, `model_id`, `price_id`, `spread`); indexes (`org_id`, `hour`) and
+(`session_id`); a row other than `tokens` has `model_id` `''` and `value_micro_usd` 0 (CHECK). Additive (an update only
+adds, `02-data-model.md` §2.10); the writer may select, insert and update, never delete (E-66); exported by the backup
+with the session rows. A delta of nothing (no counted token, no value, no quantity) writes no row
+(`agent_hub.costs.record`).
 
 The rows are written in the same transaction as the counters they mirror, so the hour table and the totals of ADR-477
 always agree:
@@ -115,8 +131,9 @@ always agree:
   the hub's receive time (`item.now`, as `usage_daily`);
 - the `runtime` item (`agent_hub.consumption.outbox.record_reservation`): every row it adds to `reservation_counter`,
   split over the UTC hours `[from, to)` covers in proportion to their length (largest remainder, as
-  `prices.shares`), so the parts add up to the item's quantity;
-- the egress fold (`agent_hub.monitoring.rollup`, `EGRESS_FOLD`): the bytes of each folded bucket to the hour of the
+  `prices.shares`), so the parts add up to the item's quantity; a resource whose price changes inside the interval is
+  split over the hours of the part its price was in force;
+- the egress fold (`agent_hub.monitoring.rollup`, `EGRESS_HOURS` beside `EGRESS_FOLD`): the bytes of each folded bucket to the hour of the
   bucket's start, at the price of that start. Egress therefore reaches the hour table when its bucket becomes final,
   up to 7 hours late; the answer names `egress_through` (the fold cursor).
 
@@ -126,10 +143,12 @@ at most one micro-USD per hour row; the page of a task stays that task's figure.
 
 **History before the migration.** The migration back-fills every session's existing totals once, with `spread = true`:
 the `usage_model_counter` rows (and the rest of `usage_counter` no model was reported for, as `model_id` `''`) and the
-`reservation_counter` rows, each spread evenly over the UTC hours of the session's life (`created_at` to `ended_at`,
-for a running session to `usage_counter.updated_at` or the migration time; the remainder to the last hour). Totals are
-then complete for every period; the course before `recorded_since` (the migration time) is an even spread, and the page
-and the tool say so where a period reaches back before it.
+`reservation_counter` rows (summed per resource and price), each spread evenly over the UTC hours of the session's life
+(`created_at` to `ended_at`, for a running session to `usage_counter.updated_at` or the migration time; an end exactly on
+a whole hour does not open that hour), the remainder to the last hour; an hour whose even share is 0 gets no row. Totals
+are then complete for every period; the course before `recorded_since` - the time the migration was applied,
+`hub.schema_version.applied_at` of version 20261212093011 - is an even spread, and the page and the tool say so where a
+period reaches back before it.
 
 ### 5. The answers
 
@@ -138,6 +157,17 @@ and the tool say so where a period reaches back before it.
 contract in [03-api.md §4.11b](../spec/03-api.md#411b-cost-monitoring). Every figure, share and order is the hub's,
 summed in SQL over `cost_hour`, `charge`, `market_price`, `task`, `event` and `agent` of one snapshot (`REPEATABLE
 READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the database holds", E-58).
+
+- **The span** is half open, `[from, to)`, with `from` widened down to its UTC hour: the hour rows whose hour starts in
+  it and the charges whose `at` lies in it. At most 92 days; hour buckets for at most 7 days; both measured as asked.
+  The buckets are the hours, or the calendar days of the caller's `tz` (a day holds the hours whose start lies in it).
+- **Types** are listed in `by_type` only when they have a quantity or an amount in the span.
+- **`recorded_since`** and **`egress_through`** (the fold cursor) may be null: without the migration's row, before
+  the first fold.
+- **Pages** of a person's tasks: 50 at a time, `next` / `before` the opaque cursor
+  `<computed_micro_usd>_<real_micro_usd>_<task_id>` of the last task shown.
+- **Refusals:** `400 request_invalid` with the pointer of the parameter; `404 not_found` alike for a caller who is no
+  active member, an unknown or malformed organization or user ID, and while the feature is off.
 
 **Who sees what.** Every active member of the organization sees the whole organization's figures, every person with
 their figures, as ADR-896 gives every member of a workspace its whole use. A task of a workgroup the caller does not
@@ -157,6 +187,9 @@ behind the switch: it only adds rows, and a period switched on later must alread
 
 - Web: `/o/:org/costs` (overview), `/o/:org/costs/people` (every person), `/o/:org/costs/people/:user` (one person's
   tasks), `/o/:org/costs/tasks` (every task of the period by cost); [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
+  The overview shows five rows per list (calm page height, C2), the period as radio buttons, the formulas in the
+  shared `Explain` sheet, "Charged without a task" once under the real figure, and a task the caller does not read as
+  "Task N · not readable for you".
 - Agent tool: `agent-platform costs overview --org <org> [--period today|7d|30d|range] [--from] [--to] [--bucket
   hour|day] [--tz]` and `agent-platform costs person --org <org> --user <user> [same period options] [--before]`;
   the hub's answer as it is, each person with the name the organization's member list gives where the tool opens it.
@@ -172,7 +205,9 @@ behind the switch: it only adds rows, and a period switched on later must alread
   ADR-083; `charge_person_daily`), not used here.
 - Contract change COST-MON: two new routes, the feature `cost_monitoring` in `features` of `GET /v1/config`.
 
-## Open points for the owner
+## Open points
+
+Three decisions of the owner; the hub, the page and the tool are built as described above until the owner decides.
 
 1. Real and computed costs are shown side by side and never added (§1). Should one "total" figure exist, and if so,
    which (for example real where charged, else computed)?

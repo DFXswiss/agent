@@ -1149,15 +1149,19 @@ as numbers 0..1 computed by the hub (0 when the whole is 0), times in the header
 | `tz` | `UTC` or a zone name | the caller's time zone for `today` and the `day` buckets (`agent_hub.tasks.days.zone_of`); default `UTC` |
 
 The hub widens `from` down to the start of its first hour (the hour table's unit) and names the span it summed in
-`from` and `to` of the answer. A `day` bucket holds the hours whose start lies in that calendar day of `tz` (a zone
-with a half-hour offset shifts its days by that half hour).
+`from` and `to` of the answer. The span is half open, `[from, to)`: it sums the `cost_hour` rows whose hour starts in
+it and the charges whose `at` lies in it. Both limits (92 days, hour buckets up to 7 days) measure the span as asked,
+before the widening; `to` before `from` is `400` (`/to`). A `day` bucket holds the hours whose start lies in that
+calendar day of `tz` (a zone with a half-hour offset shifts its days by that half hour). `series.buckets` names every
+bucket's start, the first at or before `from`; an empty span (`from` = `to`) has the one bucket that holds `from`.
 
 `GET /v1/orgs/{org}/costs` → the overview:
 
 ```text
 { org_id, currency: "USD", at, period, from, to, bucket, time_zone,
-  recorded_since,                 # the first exact hour; earlier hours are an even spread (ADR-1010 §4)
-  egress_through,                 # the fold cursor: egress after it is not in the figures yet
+  recorded_since|null,            # the first exact hour (the time migration 20261212093011_cost_hour was applied);
+                                  # earlier hours are an even spread (ADR-1010 §4); null without that migration row
+  egress_through|null,            # the fold cursor: egress after it is not in the figures yet; null before the first fold
   totals: {
     real_micro_usd, computed_micro_usd,
     real:     { tokens_micro_usd, runtime_micro_usd },
@@ -1171,6 +1175,7 @@ with a half-hour offset shifts its days by that half hour).
     computed: [ { type: tokens|vcpu|memory|disk|mac|egress, amount_micro_usd, share, quantity, unit,
                   unpriced_quantity } ],             # largest amount first; unit as market_price, tokens: "tokens"
     real:     [ { type: tokens|runtime, amount_micro_usd, share, quantity, unit } ] },   # tokens / "hour"
+                                                     # both list only the types with a quantity or an amount
   models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # most computed first, null last
   by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
                  computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
@@ -1197,7 +1202,7 @@ costs in the span answers zeros, not `404`):
 
 ```text
 { org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
-  totals: { …as above, without people and without_task… },
+  totals: { …as above, without people and without_task; tasks: the person's tasks with any cost… },
   by_type: { …as above… }, models: [ …as above… ], series: { …as above… },
   tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
              computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
@@ -1205,9 +1210,13 @@ costs in the span answers zeros, not `404`):
   next }                                       # cursor for `?before=` (null at the end)
 ```
 
-A task of a workgroup the caller does not read has `readable: false` and no further fields than its ID, number,
-workgroup and figures. Errors: `400 request_invalid` (pointer of the parameter) for a malformed or contradictory
-period, `404 not_found` as above. CLI: `agent-platform costs overview --org <org> [--period] [--from] [--to] [--bucket]
+`next` is an opaque cursor, `<computed_micro_usd>_<real_micro_usd>_<task_id>` of the page's last task; the next page
+lists the tasks after it in the order above. A task of a workgroup the caller does not read has `readable: false` and
+no further fields than its ID, number, workgroup and figures (no `state`, no `status`). Errors: `400 request_invalid`
+(pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/before`) for a malformed
+or contradictory period, a `people`/`tasks` other than `all` or a malformed cursor; `404 not_found` for a caller who is
+no active member, an unknown or malformed organization or a malformed user ID, and for both paths while the feature is
+off. CLI: `agent-platform costs overview --org <org> [--period] [--from] [--to] [--bucket]
 [--tz] [--all-people] [--all-tasks]`, `agent-platform costs person --org <org> --user <user> [same period options]
 [--before]`; both end as `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
 

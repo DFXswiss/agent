@@ -981,6 +981,20 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("price_id", BI),
         ("quantity", BI),
     ],
+    # the computed costs per UTC hour (ADR-1010 section 4, migration 20261212093011_cost_hour)
+    "cost_hour": [
+        ("hour", TS),
+        ("session_id", U),
+        ("task_id", U),
+        ("org_id", U),
+        ("wg_id", U),
+        ("source", T),
+        ("model_id", T),
+        ("price_id", BI),
+        ("quantity", BI),
+        ("value_micro_usd", BI),
+        ("spread", "boolean"),
+    ],
     # the usage counters per session and model (ADR-477, migration 0070_task_consumption)
     "usage_model_counter": [
         ("session_id", U),
@@ -1502,6 +1516,7 @@ PRIMARY_KEYS: dict[str, tuple[str, ...]] = {
     "metric_total": ("entity_kind", "entity_id"),  # ADR-477, migration 0070_task_consumption
     "usage_model_counter": ("session_id", "model_id"),  # ADR-477, migration 0070_task_consumption
     "reservation_counter": ("session_id", "vm_id", "resource", "price_id"),  # ADR-477 section 7, migration 0070
+    "cost_hour": ("hour", "session_id", "source", "model_id", "price_id", "spread"),  # ADR-1010 section 4
     "quota_snapshot": ("owner_id", "window"),
     "usage_daily": ("org_id", "day", "device_id"),
     "credit_entry": ("org_id", "n"),
@@ -2050,13 +2065,15 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "auto_merge_release",
             "pr_link_auto_merge",
             "auto_merge_state",
+            "cost_hour",
         ):
             # a cursor the audit job moves (ADR-063), the task numbers, never reused (KOR-52), the counts of the
             # pruned terminal output (HOT-37), the mirror of a Telegram bot, marked `removed_at` (E-66,
             # 0099_telegram_bot), the instructions and runs of jobs of a child on another device (ADR-631 section 7,
             # E-66: the hub does not delete), the record of the log queries and the releases for production logs,
             # switched off by `enabled` (ADR-775, rule E-66), and the records of auto-merge, overwritten by their next
-            # change (ADR-695; a link's rows go with the link): never removed
+            # change (ADR-695; a link's rows go with the link), and the computed costs per hour, which an update
+            # only adds to (ADR-1010 section 4): never removed
             assert granted == {"SELECT", "INSERT", "UPDATE"}, table
         elif table in APPEND_ONLY or table in ("market_price", "access_decision", "access_observation"):
             # the market prices (ADR-477 section 7) are append-only for the writer by its grant alone: no refuse-change
