@@ -21,8 +21,10 @@
 // The field "Agent" (`AgentChoice`, ADR-1027) appears only while the hub has `multi_agent` on: the combinations the
 // hub lists for the workgroup, preselected on the workgroup's default; the chosen one goes with the task as
 // `agent_program`, `provider_family` and `access_kind`, and the field "Model" then offers only the models of its
-// family. A refusal of the hub (`combination_unavailable`) is shown with the part it names as missing. Off: neither
-// the field nor a request field - the composer as before.
+// family. Rows the hub holds back (`held`) are listed disabled. Where the workgroup's default is the migrated one
+// (Claude Code with the creator's current access), the field starts on "your current access" and sends no combination,
+// so the hub resolves it at creation. A refusal of the hub (`combination_unavailable`) is shown with the part it names
+// as missing. Off: neither the field nor a request field - the composer as before.
 // Files and images (ADR-109, `Attachments.tsx`): attached by the button, by dropping them onto the composer or by
 // pasting into the prompt field; uploaded and committed before the prompt is sealed, named in its `attachments`.
 import { type KeyboardEvent, useEffect, useId, useRef, useState } from 'react';
@@ -36,6 +38,7 @@ import {
   type FailureDetail,
   familyModels,
   multiAgentOn,
+  offered,
   otherProgram,
   sameTriple,
   sendErrorDetail,
@@ -101,16 +104,19 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   const [github, setGithub] = useState(false);
   const [identity, setIdentity] = useState(AUTOMATIC);
   const [modes, setModes] = useState<readonly string[]>([]);
-  // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on; null: the person left it untouched,
-  // so it stands on the workgroup's default as the hub lists it
+  // the agent (ADR-1027, `AgentChoice`): only while the hub has `multi_agent` on. The pick: undefined while the person
+  // left the field untouched (it stands on the workgroup's default as the hub lists it), null for "your current
+  // access" (the migrated default: no combination is sent), else a row the hub lets be chosen
   const multiAgent = useStore(multiAgentOn, app.store);
   const agentSetup = useAgentSetup(wg, multiAgent);
-  const [agentPick, setAgentPick] = useState<AgentTriple | null>(null);
-  const agentListed = agentSetup.status === 'ready' ? agentSetup.setup.combinations : [];
-  const agent =
-    agentSetup.status !== 'ready'
-      ? null
-      : (agentListed.find((row) => sameTriple(row, agentPick)) ?? initialTriple(agentSetup.setup));
+  const [agentPick, setAgentPick] = useState<AgentTriple | null | undefined>(undefined);
+  const setup = agentSetup.status === 'ready' ? agentSetup.setup : null;
+  // "your current access" is offered where the workgroup's default is the migrated one
+  const current = setup?.currentAccess === true;
+  const picked = setup?.combinations.find((row) => offered(row) && sameTriple(row, agentPick ?? null));
+  const agent: AgentTriple | null = setup === null ? null : (picked ?? (current ? null : initialTriple(setup)));
+  // the field is shown while the hub lists a row that can be chosen, or the migrated default
+  const agentField = setup !== null && (current || initialTriple(setup) !== null);
   // null: untouched - the workgroup default's model while the agent is the default's, else the family's default
   const [model, setModel] = useState<string | null>(null);
   const models = useOrgModels(org);
@@ -272,16 +278,17 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             {t('combination.composer.load-failed', { reason: error(agentSetup.code).title })}
           </p>
         )}
-        {agentSetup.status === 'ready' && agent === null && (
+        {setup !== null && !agentField && (
           <p className="text-xs text-gray-600" data-testid="composer.agent.none">
             {t('combination.composer.none')}
           </p>
         )}
-        {agentSetup.status === 'ready' && agent !== null && (
+        {setup !== null && agentField && (
           <div className="flex flex-col gap-1">
             <AgentChoice
-              setup={agentSetup.setup}
+              setup={setup}
               value={agent}
+              current={current}
               onChange={(next) => {
                 setAgentPick(next);
                 // the model belongs to the family: a new agent starts on its default again

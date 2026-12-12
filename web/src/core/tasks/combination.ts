@@ -16,8 +16,12 @@
 //   (`provider_family`); the model of a task changes only inside its family.
 // - `failureDetail`, `sendErrorDetail`, `sessionDetail`: the missing part of `combination_unavailable`
 //   (`device_runtime`, `credential`, `relay`, `feature_off`) from a refused send (the error's `detail.reason`) or a
-//   session row that waits or failed with that reason (`combination_detail`).
-// - `awaitingOwner`: the subscription rows of the relayed families, listed but not offered until the owner decides.
+//   session row that waits or failed with that reason (`combination_detail`); a refused send may also name
+//   `owner_decision_open`.
+// - `offered` / `heldFor`: whether the hub lets a row be chosen now (its `held`, e.g. `owner_decision_open` for the
+//   subscription logins awaiting the owner's decision) - the client keeps no list of such rows.
+// - The migrated default (`currentAccess`): Claude Code with the creator's current access, which the hub resolves at
+//   each task's creation; a composer left on it sends no combination.
 import { HubError } from '../net/signedFetch';
 import { isRecord } from '../registry';
 import type { RequestsContext } from '../requests/client';
@@ -34,8 +38,9 @@ export const CLAUDE_CODE = 'claude-code';
 /** The failure reason of a session whose combination cannot run (ADR-1027 section 6). */
 export const COMBINATION_UNAVAILABLE = 'combination_unavailable';
 
-/** The details of `combination_unavailable` the catalog names; any other detail is shown with the generic text. */
-export const FAILURE_DETAILS = ['device_runtime', 'credential', 'relay', 'feature_off'] as const;
+/** The details of `combination_unavailable` the catalog names (the session's `combination_detail`, and the refusal's
+ *  `detail.reason`, which may also be `owner_decision_open`); any other is shown with the generic text. */
+export const FAILURE_DETAILS = ['device_runtime', 'credential', 'relay', 'feature_off', 'owner_decision_open'] as const;
 export type FailureDetail = (typeof FAILURE_DETAILS)[number];
 
 /** Agent program, provider family and access kind: what a task keeps for its whole life. */
@@ -50,10 +55,19 @@ export interface Combination extends AgentTriple {
   readonly model_id: string | null;
 }
 
-/** What `GET /v1/workgroups/{wg}` says about agents: the default (null from a hub without one) and the allowed rows. */
+/** One row of `agent_combinations` (`api/objects.json#/$defs/agent_combination_row`): the triple and `held` - why the
+ *  hub does not let it be chosen now (`owner_decision_open`), null when it can be chosen. */
+export interface AgentRow extends AgentTriple {
+  readonly held: string | null;
+}
+
+/** What `GET /v1/workgroups/{wg}` says about agents: the default (a full combination, null from a hub without one or
+ *  for the migrated default), whether the default is the migrated one - Claude Code with the creator's current access,
+ *  resolved by the hub at each task's creation (`currentAccess`) - and the allowed rows. */
 export interface AgentSetup {
   readonly default: Combination | null;
-  readonly combinations: readonly AgentTriple[];
+  readonly currentAccess: boolean;
+  readonly combinations: readonly AgentRow[];
 }
 
 const isText = (value: unknown): value is string => typeof value === 'string' && value !== '';
@@ -86,17 +100,46 @@ export const combinationKey = (triple: AgentTriple): string =>
 export const sameTriple = (a: AgentTriple | null, b: AgentTriple | null): boolean =>
   a !== null && b !== null && combinationKey(a) === combinationKey(b);
 
+/** A well-formed row of `agent_combinations` (`held` text, or null/absent: can be chosen), else null. */
+export function rowOf(value: unknown): AgentRow | null {
+  const triple = tripleOf(value);
+  if (triple === null) return null;
+  const held = (value as Record<string, unknown>).held ?? null;
+  if (held !== null && !isText(held)) return null;
+  return { ...triple, held };
+}
+
+/** The row may be chosen now: the hub holds it back for no reason (`held` null). */
+export const offered = (row: AgentRow): boolean => row.held === null;
+
+/** The migrated default of the contract: a program with `provider_family` and `access_kind` null. */
+const migrated = (value: unknown): boolean =>
+  isRecord(value) && isText(value.agent_program) && value.provider_family === null && value.access_kind === null;
+
 /** The parts of `GET /v1/workgroups/{wg}` about agents (malformed rows dropped, duplicates kept once). */
 export function parseAgentSetup(body: unknown): AgentSetup {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
-  const rows = Array.isArray(body.agent_combinations) ? body.agent_combinations.map(tripleOf) : [];
+  const rows = Array.isArray(body.agent_combinations) ? body.agent_combinations.map(rowOf) : [];
   const seen = new Set<string>();
-  const combinations = rows.filter((row): row is AgentTriple => {
+  const combinations = rows.filter((row): row is AgentRow => {
     if (row === null || seen.has(combinationKey(row))) return false;
     seen.add(combinationKey(row));
     return true;
   });
-  return { default: combinationOf(body.agent_default), combinations };
+  return {
+    default: combinationOf(body.agent_default),
+    currentAccess: migrated(body.agent_default),
+    combinations,
+  };
+}
+
+/**
+ * Why the hub holds back the access kind `kind` of `family` (`held` of its rows, e.g. `owner_decision_open`), null when
+ * it lists such a row that can be chosen or lists none.
+ */
+export function heldFor(setup: AgentSetup, family: string, kind: string): string | null {
+  const rows = setup.combinations.filter((row) => row.provider_family === family && row.access_kind === kind);
+  return rows.length > 0 && rows.every((row) => !offered(row)) ? rows[0]!.held : null;
 }
 
 const workgroupPath = (wg: string) => `/v1/workgroups/${encodeURIComponent(wg)}`;
@@ -177,16 +220,3 @@ export function sessionDetail(row: {
 }): FailureDetail | null {
   return sessionUnavailable(row) ? failureDetail(row.combination_detail) : null;
 }
-
-/**
- * The combinations the hub lists that wait for an open decision of the owner (ADR-1027: a subscription login of a family
- * served through the relay would bring its token into the VM). The hub refuses them; the pickers list them disabled with
- * the note "awaiting owner decision" until the decision falls and this list is emptied.
- */
-export const AWAITING_OWNER: readonly AgentTriple[] = [
-  { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' },
-  { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' },
-];
-
-/** The triple waits for the owner's decision (`AWAITING_OWNER`). */
-export const awaitingOwner = (triple: AgentTriple): boolean => AWAITING_OWNER.some((row) => sameTriple(row, triple));

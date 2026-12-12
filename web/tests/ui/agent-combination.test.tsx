@@ -35,10 +35,39 @@ const CLAUDE = { agent_program: 'claude-code', provider_family: 'claude', access
 const DFX = { agent_program: 'claude-code', provider_family: 'openrouter', access_kind: 'platform' };
 const CODEX = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'api_key' };
 const AGY = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'api_key' };
-/** The subscription rows of the relayed families: listed by the hub, awaiting the owner's decision. */
+/** The subscription rows of the relayed families: listed by the hub, held back while the owner decides. */
 const CODEX_SUB = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' };
 const AGY_SUB = { agent_program: 'antigravity-cli', provider_family: 'google', access_kind: 'subscription' };
-const ROWS = [CLAUDE, DFX, CODEX, AGY];
+const FEATURES: Readonly<Record<string, string | null>> = {
+  'claude-code': null,
+  'codex-app-server': 'agent.codex-app-server',
+  'antigravity-cli': 'agent.antigravity-cli',
+};
+/** A row of `agent_combinations` as the contract publishes it (`agent_combination_row`), with the hub's `held`. */
+const row = (triple: typeof CLAUDE, held: string | null = null) => ({
+  ...triple,
+  runtime_feature: FEATURES[triple.agent_program]!,
+  relayed: triple.provider_family === 'openai' || triple.provider_family === 'google',
+  held,
+});
+/** A default of a workgroup as the contract publishes it (`agent_default`). */
+const stored = (triple: typeof CLAUDE, model: string | null = null) => ({
+  ...triple,
+  model_id: model,
+  set_by: '0193002d-0000-7000-8000-000000000001',
+  set_at: '2026-12-12T10:00:00.000Z',
+});
+/** The migrated default: Claude Code with the creator's current access. */
+const MIGRATED = {
+  agent_program: 'claude-code',
+  provider_family: null,
+  access_kind: null,
+  model_id: null,
+  set_by: null,
+  set_at: null,
+};
+const OWNER = 'owner_decision_open';
+const ROWS = [row(CLAUDE), row(DFX), row(CODEX), row(AGY)];
 /** The hub's model list with the family of every model (ADR-1027): the Claude models, one OpenAI and one Google. */
 const FAMILY_MODELS = {
   ...MODELS,
@@ -55,6 +84,17 @@ ajv.addSchema(contract('common.json'));
 ajv.addSchema(contract('api/objects.json'));
 /** A session row as `api/objects.json#/$defs/session_row` allows it. */
 const validSessionRow = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/session_row')!;
+const validRow = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_combination_row')!;
+const validDefault = ajv.getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_default')!;
+
+describe('the doubles of the hub', () => {
+  it('are rows and defaults the contract allows', () => {
+    for (const item of [...ROWS, row(CODEX_SUB, OWNER), row(AGY_SUB, OWNER)])
+      expect(validRow(item), JSON.stringify(validRow.errors)).toBe(true);
+    for (const item of [stored(CLAUDE, 'claude-fable-5-2'), stored(CODEX_SUB), MIGRATED])
+      expect(validDefault(item), JSON.stringify(validDefault.errors)).toBe(true);
+  });
+});
 const options = (select: HTMLElement) => within(select).getAllByRole('option') as HTMLOptionElement[];
 const texts = (select: HTMLElement) => options(select).map((item) => item.textContent);
 
@@ -86,7 +126,7 @@ describe('the field "Agent" of a new task', () => {
       options.workgroup ??
         (() => ({
           devices: [{}],
-          agent_default: { ...CLAUDE, model_id: 'claude-fable-5-2' },
+          agent_default: stored(CLAUDE, 'claude-fable-5-2'),
           agent_combinations: ROWS,
         })),
     );
@@ -131,7 +171,7 @@ describe('the field "Agent" of a new task', () => {
       'Codex – OpenAI, API key',
       'Antigravity CLI (Gemini 4 Neon) – Google, API key',
     ]);
-    expect(screen.queryByTestId('composer.agent.awaiting')).toBeNull();
+    expect(screen.queryByTestId('composer.agent.held')).toBeNull();
     expect(screen.getAllByTestId('composer.agent.option').map((item) => item.dataset.default)).toEqual([
       'true',
       'false',
@@ -183,7 +223,7 @@ describe('the field "Agent" of a new task', () => {
 
   it('starts on the first row when the hub lists no default, and says when it lists none or cannot be read', async () => {
     const { t } = await composer({
-      workgroup: () => ({ devices: [{}], agent_default: null, agent_combinations: [CODEX, AGY] }),
+      workgroup: () => ({ devices: [{}], agent_default: null, agent_combinations: [row(CODEX), row(AGY)] }),
     });
     const select = await screen.findByTestId('composer.agent');
     expect(select).toHaveValue('codex-app-server/openai/api_key');
@@ -241,32 +281,93 @@ describe('the field "Agent" of a new task', () => {
     );
   });
 
-  it('lists the subscriptions of the relayed families disabled, awaiting the owner decision, and never starts on one', async () => {
+  it('lists the rows the hub holds back disabled with its reason, and never starts on one', async () => {
     const { t } = await composer({
       // a default stored before the decision is no start of the field either
       workgroup: () => ({
         devices: [{}],
-        agent_default: { ...CODEX_SUB, model_id: null },
-        agent_combinations: [CODEX_SUB, CODEX, AGY_SUB],
+        agent_default: stored(CODEX_SUB),
+        agent_combinations: [row(CODEX_SUB, OWNER), row(CODEX), row(AGY_SUB, OWNER)],
       }),
     });
     const select = await screen.findByTestId('composer.agent');
     expect(select).toHaveValue('codex-app-server/openai/api_key');
-    expect(options(select).map((item) => [item.textContent, item.disabled, item.dataset.awaiting])).toEqual([
-      ['Codex – OpenAI, Subscription (workgroup default) – awaiting owner decision', true, 'true'],
-      ['Codex – OpenAI, API key', false, 'false'],
-      ['Antigravity CLI (Gemini 4 Neon) – Google, Subscription – awaiting owner decision', true, 'true'],
+    expect(options(select).map((item) => [item.textContent, item.disabled, item.dataset.held])).toEqual([
+      ['Codex – OpenAI, Subscription (workgroup default) – awaiting owner decision', true, OWNER],
+      ['Codex – OpenAI, API key', false, ''],
+      ['Antigravity CLI (Gemini 4 Neon) – Google, Subscription – awaiting owner decision', true, OWNER],
     ]);
-    expect(screen.getByTestId('composer.agent.awaiting')).toHaveTextContent('awaiting an owner decision');
+    // one note per reason the hub names
+    const notes = screen.getAllByTestId('composer.agent.held');
+    expect(notes.map((note) => note.dataset.held)).toEqual([OWNER]);
+    expect(notes[0]).toHaveTextContent('cannot be chosen until the owner decides');
     // a disabled row cannot be chosen
     fireEvent.change(select, { target: { value: 'antigravity-cli/google/subscription' } });
     expect(await send(t)).toMatchObject(CODEX);
     cleanup();
-    // only rows awaiting the decision: nothing to start on
+    // a reason the catalog does not know: general words; a row the hub no longer holds back can be chosen
     await composer({
-      workgroup: () => ({ devices: [{}], agent_default: null, agent_combinations: [CODEX_SUB, AGY_SUB] }),
+      workgroup: () => ({
+        devices: [{}],
+        agent_default: null,
+        agent_combinations: [row(AGY_SUB, 'paused'), row(CODEX_SUB)],
+      }),
+    });
+    const next = await screen.findByTestId('composer.agent');
+    expect(next).toHaveValue('codex-app-server/openai/subscription');
+    expect(texts(next)[0]).toBe('Antigravity CLI (Gemini 4 Neon) – Google, Subscription – not offered now');
+    expect(screen.getByTestId('composer.agent.held')).toHaveTextContent('cannot be chosen at the moment');
+    cleanup();
+    // only rows the hub holds back: nothing to start on
+    await composer({
+      workgroup: () => ({
+        devices: [{}],
+        agent_default: null,
+        agent_combinations: [row(CODEX_SUB, OWNER), row(AGY_SUB, OWNER)],
+      }),
     });
     expect(await screen.findByTestId('composer.agent.none')).toBeInTheDocument();
+  });
+
+  it("starts on the creator's current access for the migrated default and then names no combination", async () => {
+    let posts = 0;
+    const { t } = await composer({
+      workgroup: () => ({ devices: [{}], agent_default: MIGRATED, agent_combinations: ROWS }),
+      answer: (world, body) => {
+        posts += 1;
+        if (posts === 1) throw new HubError('unavailable', 503);
+        return created(world, body);
+      },
+    });
+    const select = await screen.findByTestId('composer.agent');
+    expect(select).toHaveValue('');
+    expect(texts(select)[0]).toBe('Claude Code – your current access (workgroup default)');
+    // the whole model list of today, the person's default model
+    expect(screen.getByTestId('composer.model')).toHaveValue('');
+    expect(texts(screen.getByTestId('composer.model'))).toContain('Opus 5.5');
+    const first = await send(t);
+    for (const field of ['agent_program', 'provider_family', 'access_kind', 'model_id'])
+      expect(first).not.toHaveProperty(field);
+    // another agent and back: again none
+    fireEvent.change(select, { target: { value: 'codex-app-server/openai/api_key' } });
+    expect(select).toHaveValue('codex-app-server/openai/api_key');
+    fireEvent.change(select, { target: { value: '' } });
+    fireEvent.click(screen.getByTestId('composer.send'));
+    await waitFor(() => expect(t.client.of('POST /v1/tasks')).toHaveLength(2));
+    expect(t.client.of('POST /v1/tasks')[1]!.body).not.toHaveProperty('agent_program');
+  });
+
+  it('shows the refusal owner_decision_open of the hub with its text', async () => {
+    const { t } = await composer({
+      answer: () => {
+        throw errorOf(409, { error: 'combination_unavailable', detail: { reason: OWNER } });
+      },
+    });
+    await screen.findByTestId('composer.agent');
+    await send(t);
+    expect(await screen.findByTestId('composer.error.detail')).toHaveTextContent(
+      'This combination awaits an owner decision and cannot be chosen yet',
+    );
   });
 
   it('shows no detail line for another refusal', async () => {
@@ -527,9 +628,16 @@ describe('the section "Default agent" of the workgroup settings', () => {
     t.client.on(
       `GET /v1/workgroups/${t.wg}`,
       options.workgroup ??
-        (() => ({ devices: [], agent_default: { ...CLAUDE, model_id: 'claude-opus-5-5' }, agent_combinations: ROWS })),
+        (() => ({ devices: [], agent_default: stored(CLAUDE, 'claude-opus-5-5'), agent_combinations: ROWS })),
     );
-    t.client.on(`PUT /v1/workgroups/${t.wg}/agent-default`, options.put ?? ((body) => ({ agent_default: body })));
+    t.client.on(
+      `PUT /v1/workgroups/${t.wg}/agent-default`,
+      options.put ??
+        ((body) => ({
+          agent_default: { ...(body as typeof CLAUDE), set_by: null, set_at: null },
+          agent_combinations: ROWS,
+        })),
+    );
     mount(
       t,
       [{ path: '/', element: <AgentDefaultSection org={t.org} wg={t.wg} admin={options.admin ?? true} /> }],
@@ -576,7 +684,7 @@ describe('the section "Default agent" of the workgroup settings', () => {
   });
 
   it('shows the answer of the hub, not the request', async () => {
-    await section({ put: () => ({ agent_default: { ...AGY, model_id: 'gemini-4-neon' } }) });
+    await section({ put: () => ({ agent_default: stored(AGY, 'gemini-4-neon'), agent_combinations: ROWS }) });
     await screen.findByTestId('wg-settings.agent-default.agent');
     fireEvent.click(screen.getByTestId('wg-settings.agent-default.save'));
     await screen.findByTestId('wg-settings.agent-default.saved');
@@ -585,12 +693,12 @@ describe('the section "Default agent" of the workgroup settings', () => {
     );
   });
 
-  it('lists the subscriptions of the relayed families disabled, and shows a stored one as the hub holds it', async () => {
+  it('lists the rows the hub holds back disabled, and shows a stored one as the hub holds it', async () => {
     await section({
       workgroup: () => ({
         devices: [],
-        agent_default: { ...AGY_SUB, model_id: null },
-        agent_combinations: [CLAUDE, AGY_SUB, AGY],
+        agent_default: stored(AGY_SUB),
+        agent_combinations: [row(CLAUDE), row(AGY_SUB, OWNER), row(AGY)],
       }),
     });
     const agent = await screen.findByTestId('wg-settings.agent-default.agent');
@@ -600,12 +708,22 @@ describe('the section "Default agent" of the workgroup settings', () => {
     );
     expect(agent).toHaveValue('claude-code/claude/subscription');
     expect(options(agent).map((item) => item.disabled)).toEqual([false, true, false]);
-    expect(screen.getByTestId('wg-settings.agent-default.agent.awaiting')).toBeInTheDocument();
+    expect(screen.getByTestId('wg-settings.agent-default.agent.held')).toHaveAttribute('data-held', OWNER);
+  });
+
+  it("names the migrated default as the creator's access, and offers no such option in the editor", async () => {
+    await section({ workgroup: () => ({ devices: [], agent_default: MIGRATED, agent_combinations: ROWS }) });
+    const agent = await screen.findByTestId('wg-settings.agent-default.agent');
+    expect(screen.getByTestId('wg-settings.agent-default.view')).toHaveTextContent(
+      "Claude Code with the access of each task's creator",
+    );
+    expect(agent).toHaveValue('claude-code/claude/subscription');
+    expect(texts(agent)).not.toContain('Claude Code – your current access (workgroup default)');
   });
 
   it('keeps a stored model the list does not offer as the current value', async () => {
     await section({
-      workgroup: () => ({ devices: [], agent_default: { ...CODEX, model_id: 'gpt-old' }, agent_combinations: ROWS }),
+      workgroup: () => ({ devices: [], agent_default: stored(CODEX, 'gpt-old'), agent_combinations: ROWS }),
     });
     const model = await screen.findByTestId('wg-settings.agent-default.model');
     expect(model).toHaveValue('gpt-old');
@@ -661,7 +779,7 @@ describe('the section "Default agent" of the workgroup settings', () => {
       `The default agent could not be read: ${EN.error('unavailable').title}`,
     );
     cleanup();
-    await section({ workgroup: () => ({ devices: [], agent_default: null, agent_combinations: ROWS }) });
+    await section({ workgroup: () => ({ devices: [], agent_combinations: ROWS }) });
     expect(await screen.findByTestId('wg-settings.agent-default.view')).toHaveTextContent('No default agent is set.');
     expect(screen.getByTestId('wg-settings.agent-default.agent')).toHaveValue('claude-code/claude/subscription');
     cleanup();

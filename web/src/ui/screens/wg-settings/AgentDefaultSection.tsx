@@ -172,7 +172,11 @@ function Section({ org, wg, admin }: SectionProps) {
   const list = models.status === 'ready' ? models.list : null;
   const describe = useDefaultText(list);
   const setup: AgentSetup | null =
-    read.status !== 'ready' ? null : stored?.wg === wg ? { ...read.setup, default: stored.value } : read.setup;
+    read.status !== 'ready'
+      ? null
+      : stored?.wg === wg
+        ? { ...read.setup, default: stored.value, currentAccess: false }
+        : read.setup;
   return (
     <section className="flex flex-col gap-2" data-testid="wg-settings.agent-default" aria-labelledby={`${id}-title`}>
       <h2 id={`${id}-title`} className="font-medium">
@@ -190,7 +194,9 @@ function Section({ org, wg, admin }: SectionProps) {
       {setup !== null && (
         <>
           <p data-testid="wg-settings.agent-default.view">
-            {setup.default === null ? t('combination.wg.none') : describe(setup.default)}
+            {setup.default !== null
+              ? describe(setup.default)
+              : t(setup.currentAccess ? 'combination.wg.current' : 'combination.wg.none')}
           </p>
           {admin ? (
             <Editor key={wg} wg={wg} setup={setup} list={list} onSaved={(value) => setStored({ wg, value })} />

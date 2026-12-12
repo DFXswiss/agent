@@ -4,10 +4,11 @@
 // (`agent_combinations` of `GET /v1/workgroups/{wg}`, `core/tasks/combination.ts`) in the hub's order, each named
 // "<program> – <family>, <kind>", and starts on the workgroup's default (`agent_default`), which is marked as such.
 // The client computes no availability: whether a device can run the program, a credential exists or the relay is
-// there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part). The one
-// exception is the owner's open decision on the subscription logins of the relayed families (`awaitingOwner`): those
-// rows stay listed, disabled and marked "awaiting owner decision", with a note below the select, and the field never
-// starts on one (the hub refuses them).
+// there, the hub answers when the task is sent (its refusal is the composer's error, with the missing part). A row the
+// hub holds back (`held` of the row, e.g. `owner_decision_open` for the subscription logins awaiting the owner's
+// decision) stays listed, disabled and marked with the hub's reason, with a note below the select, and the field never
+// starts on one. The migrated default of a workgroup (Claude Code with the creator's current access) is the composer's
+// first option "your current access": left on it, the task names no combination and the hub resolves it.
 //
 // `useAgentSetup` reads the default and the list for a workgroup, anew whenever the workgroup or the switch changes (no
 // cache: the page shows what the hub holds now). `useCombinationText` names programs, families and kinds in the
@@ -17,9 +18,9 @@ import {
   type AgentSetup,
   type AgentTriple,
   type Combination,
-  awaitingOwner,
   combinationKey,
   loadAgentSetup,
+  offered,
   sameTriple,
 } from '../../core/tasks/combination';
 import { requestErrorCode } from '../../core/requests/client';
@@ -78,26 +79,41 @@ export function useCombinationText(): {
   return { program, family, kind, triple };
 }
 
-/** The triple an agent field starts on: the workgroup's default when the hub lists it, else the first listed one - in
- *  both cases only a row that does not await the owner's decision. */
-export function initialTriple(setup: AgentSetup): AgentTriple | null {
-  const offered = setup.combinations.filter((row) => !awaitingOwner(row));
-  const listed = offered.find((row) => sameTriple(row, setup.default));
-  return listed ?? offered[0] ?? null;
+/** The words of a `held` code of the hub (an unknown one: "not offered now"). */
+export function useHeldText(): (held: string) => string {
+  const { t } = useI18n();
+  return (held) => {
+    const key = `combination.held.${held}`;
+    const text = t(key);
+    return text === key ? t('combination.held.other') : text;
+  };
 }
+
+/** The first row an agent field may start on: the workgroup's default when the hub lists it and lets it be chosen,
+ *  else the first row it lets be chosen; null when there is none. */
+export function initialTriple(setup: AgentSetup): AgentTriple | null {
+  const choosable = setup.combinations.filter(offered);
+  return choosable.find((row) => sameTriple(row, setup.default)) ?? choosable[0] ?? null;
+}
+
+/** The value of the option "your current access" (the migrated default): no combination is sent. */
+const CURRENT = '';
 
 export function AgentChoice({
   setup,
   value,
   onChange,
+  current = false,
   disabled = false,
   testId,
   label,
 }: {
   readonly setup: AgentSetup;
-  /** The chosen triple (one of `setup.combinations`). */
-  readonly value: AgentTriple;
-  readonly onChange: (value: AgentTriple) => void;
+  /** The chosen row (one of `setup.combinations`), or null for "your current access" (with `current`). */
+  readonly value: AgentTriple | null;
+  readonly onChange: (value: AgentTriple | null) => void;
+  /** Offer the migrated default "Claude Code – your current access" first (the composer; never the default editor). */
+  readonly current?: boolean;
   readonly disabled?: boolean;
   readonly testId: string;
   /** The label (default: "Agent" of the composer). */
@@ -106,7 +122,9 @@ export function AgentChoice({
   const { t } = useI18n();
   const id = useId();
   const text = useCombinationText();
+  const heldText = useHeldText();
   const fallback: Combination | null = setup.default;
+  const held = [...new Set(setup.combinations.filter((row) => !offered(row)).map((row) => row.held!))];
   return (
     <div className="flex flex-col gap-1">
       <label htmlFor={id} className="text-sm">
@@ -115,14 +133,20 @@ export function AgentChoice({
       <select
         id={id}
         className="min-h-11 rounded border border-gray-400 px-3"
-        value={combinationKey(value)}
+        value={value === null ? CURRENT : combinationKey(value)}
         disabled={disabled}
         onChange={(event) => {
+          if (current && event.target.value === CURRENT) return onChange(null);
           const found = setup.combinations.find((row) => combinationKey(row) === event.target.value);
-          if (found !== undefined && !awaitingOwner(found)) onChange(found);
+          if (found !== undefined && offered(found)) onChange(found);
         }}
         data-testid={testId}
       >
+        {current && (
+          <option value={CURRENT} data-default="true" data-testid={`${testId}.option`}>
+            {t('combination.option.current')}
+          </option>
+        )}
         {setup.combinations.map((row) => {
           const name = sameTriple(row, fallback)
             ? t('combination.option.default', { combination: text.triple(row) })
@@ -131,21 +155,25 @@ export function AgentChoice({
             <option
               key={combinationKey(row)}
               value={combinationKey(row)}
-              disabled={awaitingOwner(row)}
+              disabled={!offered(row)}
               data-default={String(sameTriple(row, fallback))}
-              data-awaiting={String(awaitingOwner(row))}
+              data-held={row.held ?? ''}
               data-testid={`${testId}.option`}
             >
-              {awaitingOwner(row) ? t('combination.option.awaiting', { combination: name }) : name}
+              {offered(row) ? name : t('combination.option.held', { combination: name, reason: heldText(row.held!) })}
             </option>
           );
         })}
       </select>
-      {setup.combinations.some(awaitingOwner) && (
-        <p className="text-xs text-gray-600" data-testid={`${testId}.awaiting`}>
-          {t('combination.awaiting.note')}
+      {held.map((code) => (
+        <p key={code} className="text-xs text-gray-600" data-testid={`${testId}.held`} data-held={code}>
+          {t(
+            code === 'owner_decision_open'
+              ? 'combination.held.note.owner_decision_open'
+              : 'combination.held.note.other',
+          )}
         </p>
-      )}
+      ))}
     </div>
   );
 }

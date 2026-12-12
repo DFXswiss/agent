@@ -11,8 +11,13 @@
   "kind.platform": "DFX access",
   "option": "{program} – {family}, {kind}",
   "option.default": "{combination} (workgroup default)",
-  "option.awaiting": "{combination} – awaiting owner decision",
-  "awaiting.note": "A subscription login of the providers OpenAI and Google is awaiting an owner decision; use an API key meanwhile.",
+  "option.held": "{combination} – {reason}",
+  "option.current": "Claude Code – your current access (workgroup default)",
+  "held.owner_decision_open": "awaiting owner decision",
+  "held.other": "not offered now",
+  "held.note.owner_decision_open": "Entries marked “awaiting owner decision” cannot be chosen until the owner decides; use an API key meanwhile.",
+  "held.note.other": "Entries marked “not offered now” cannot be chosen at the moment.",
+  "wg.current": "Claude Code with the access of each task's creator (no default set by an admin)",
   "composer.label": "Agent",
   "composer.hint": "A task keeps its agent for its whole life; only the model can change later, inside the same provider.",
   "composer.loading": "The agents of this workgroup are being read…",
@@ -41,5 +46,6 @@
   "unavailable.device_runtime": "No execution device of this workgroup can run this agent program yet. The task starts once a device with it is available.",
   "unavailable.credential": "The task owner has no stored access of the pinned kind for this provider. Add it under “AI subscriptions”; the task then starts.",
   "unavailable.relay": "This provider runs only through the central model relay, which cannot carry this access yet: either the relay is not available on this platform, or it does not serve this kind of access (such as a subscription login of this provider) yet.",
+  "unavailable.owner_decision_open": "This combination awaits an owner decision and cannot be chosen yet; choose an API key access meanwhile.",
   "unavailable.feature_off": "Further agent programs are switched off on this platform; this task's agent cannot run."
 }

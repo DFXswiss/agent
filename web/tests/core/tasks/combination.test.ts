@@ -22,7 +22,8 @@ import {
   otherProgram,
   parseAgentSetup,
   sameTriple,
-  awaitingOwner,
+  heldFor,
+  offered,
   sendErrorDetail,
   sessionDetail,
   sessionUnavailable,
@@ -101,22 +102,82 @@ describe('the form of a combination', () => {
 });
 
 describe('the agents of a workgroup', () => {
-  it('reads the default and the allowed rows in the hub order, dropping malformed rows and repeats', () => {
+  it('reads the default and the allowed rows with their held in the hub order, dropping malformed rows and repeats', () => {
     const setup = parseAgentSetup({
       devices: [],
       agent_default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
-      agent_combinations: [CLAUDE, DFX, { agent_program: 'x' }, CODEX, { ...CODEX }, AGY, null],
+      agent_combinations: [
+        { ...CLAUDE, held: null },
+        DFX,
+        { agent_program: 'x' },
+        { ...CODEX, held: 5 },
+        { ...CODEX, held: '' },
+        CODEX,
+        { ...CODEX },
+        { ...AGY, held: 'owner_decision_open' },
+        null,
+      ],
     });
     expect(setup).toEqual({
       default: { ...CLAUDE, model_id: 'claude-opus-5-5' },
-      combinations: [CLAUDE, DFX, CODEX, AGY],
+      currentAccess: false,
+      combinations: [
+        { ...CLAUDE, held: null },
+        { ...DFX, held: null },
+        { ...CODEX, held: null },
+        { ...AGY, held: 'owner_decision_open' },
+      ],
     });
+    expect(setup.combinations.map(offered)).toEqual([true, true, true, false]);
+  });
+
+  it('reads the contract fixture of the hub (agent_default and agent_combinations with held)', () => {
+    const fixture = contract('fixtures/api/workgroup-agent-default-put.response/valid/basic.json');
+    const setup = parseAgentSetup(fixture);
+    expect(setup.default).toEqual({ ...CODEX, model_id: null });
+    expect(setup.combinations.map((row) => row.held)).toEqual([null, 'owner_decision_open']);
+    expect(heldFor(setup, 'openai', 'subscription')).toBe('owner_decision_open');
+    expect(heldFor(setup, 'claude', 'subscription')).toBeNull();
+    expect(heldFor(setup, 'google', 'subscription')).toBeNull();
+    // one row of a family and kind that can be chosen: not held
+    expect(
+      heldFor(
+        { ...setup, combinations: [...setup.combinations, { ...CODEX, access_kind: 'subscription', held: null }] },
+        'openai',
+        'subscription',
+      ),
+    ).toBeNull();
+  });
+
+  it("reads the migrated default as the creator's current access, never as a combination", () => {
+    const migrated = {
+      agent_program: 'claude-code',
+      provider_family: null,
+      access_kind: null,
+      model_id: null,
+      set_by: null,
+      set_at: null,
+    };
+    const valid = contractAjv()
+      .addSchema(contract('api/objects.json'))
+      .getSchema('https://agent.dfx.swiss/contracts/api/objects.json#/$defs/agent_default')!;
+    expect(valid(migrated), JSON.stringify(valid.errors)).toBe(true);
+    expect(parseAgentSetup({ agent_default: migrated })).toEqual({
+      default: null,
+      currentAccess: true,
+      combinations: [],
+    });
+    // only both parts null are the migrated default
+    expect(parseAgentSetup({ agent_default: { ...migrated, access_kind: 'api_key' } }).currentAccess).toBe(false);
+    expect(parseAgentSetup({ agent_default: { ...migrated, provider_family: 'claude' } }).currentAccess).toBe(false);
+    expect(parseAgentSetup({ agent_default: { ...migrated, agent_program: null } }).currentAccess).toBe(false);
   });
 
   it('reads an older hub without either part as no default and no row', () => {
-    expect(parseAgentSetup({ devices: [] })).toEqual({ default: null, combinations: [] });
+    expect(parseAgentSetup({ devices: [] })).toEqual({ default: null, currentAccess: false, combinations: [] });
     expect(parseAgentSetup({ agent_default: 'x', agent_combinations: 'y' })).toEqual({
       default: null,
+      currentAccess: false,
       combinations: [],
     });
     expect(() => parseAgentSetup(null)).toThrow(HubError);
@@ -248,8 +309,8 @@ describe('the request of a new task', () => {
 });
 
 describe('the detail of combination_unavailable', () => {
-  it('knows the four details and nothing else', () => {
-    for (const detail of ['device_runtime', 'credential', 'relay', 'feature_off'])
+  it('knows the five details and nothing else', () => {
+    for (const detail of ['device_runtime', 'credential', 'relay', 'feature_off', 'owner_decision_open'])
       expect(failureDetail(detail)).toBe(detail);
     for (const value of ['other', null, undefined, 1, {}]) expect(failureDetail(value)).toBeNull();
   });
@@ -260,6 +321,10 @@ describe('the detail of combination_unavailable', () => {
     const valid = contractAjv().compile(contract('api/error.response.json'));
     expect(valid(body), JSON.stringify(valid.errors)).toBe(true);
     expect(sendErrorDetail(errorOf(409, body))).toBe('feature_off');
+    // the refusal of a combination the hub holds back (ADR-1027 section 12)
+    const held = { error: 'combination_unavailable', detail: { reason: 'owner_decision_open' } };
+    expect(valid(held), JSON.stringify(valid.errors)).toBe(true);
+    expect(sendErrorDetail(errorOf(409, held))).toBe('owner_decision_open');
     // another key, a bare text or another code name nothing
     expect(sendErrorDetail(new HubError('combination_unavailable', 409, { detail: 'relay' }))).toBeNull();
     expect(sendErrorDetail(new HubError('combination_unavailable', 409, 'device_runtime'))).toBeNull();
@@ -276,13 +341,5 @@ describe('the detail of combination_unavailable', () => {
     expect(sessionDetail({ state_reason: 'vm_start_failed', combination_detail: 'credential' })).toBeNull();
     expect(sessionUnavailable({ state_reason: 'combination_unavailable' })).toBe(true);
     expect(sessionUnavailable({ state_reason: null })).toBe(false);
-  });
-});
-
-describe('the combinations awaiting the owner decision', () => {
-  it('are the subscription rows of the relayed families, nothing else', () => {
-    expect(awaitingOwner({ ...CODEX, access_kind: 'subscription' })).toBe(true);
-    expect(awaitingOwner(AGY)).toBe(true);
-    for (const row of [CLAUDE, DFX, CODEX, { ...AGY, access_kind: 'api_key' }]) expect(awaitingOwner(row)).toBe(false);
   });
 });

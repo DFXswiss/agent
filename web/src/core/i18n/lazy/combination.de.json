@@ -11,8 +11,13 @@
   "kind.platform": "DFX-Zugang",
   "option": "{program} – {family}, {kind}",
   "option.default": "{combination} (Standard der Arbeitsgruppe)",
-  "option.awaiting": "{combination} – wartet auf Entscheid des Owners",
-  "awaiting.note": "Ein Abo-Login der Anbieter OpenAI und Google wartet auf einen Entscheid des Owners; nutze bis dahin einen API-Key.",
+  "option.held": "{combination} – {reason}",
+  "option.current": "Claude Code – dein aktueller Zugang (Standard der Arbeitsgruppe)",
+  "held.owner_decision_open": "wartet auf Entscheid des Owners",
+  "held.other": "derzeit nicht angeboten",
+  "held.note.owner_decision_open": "Einträge mit „wartet auf Entscheid des Owners“ lassen sich erst nach dem Entscheid des Owners wählen; nutze bis dahin einen API-Key.",
+  "held.note.other": "Einträge mit „derzeit nicht angeboten“ lassen sich gerade nicht wählen.",
+  "wg.current": "Claude Code mit dem Zugang der jeweiligen Task-Erstellerin oder des Task-Erstellers (kein von einem Admin gesetzter Standard)",
   "composer.label": "Agent",
   "composer.hint": "Ein Task behält seinen Agenten sein ganzes Leben lang; später lässt sich nur das Modell ändern, beim selben Anbieter.",
   "composer.loading": "Die Agenten dieser Arbeitsgruppe werden gelesen …",
@@ -41,5 +46,6 @@
   "unavailable.device_runtime": "Noch kein Ausführungsgerät dieser Arbeitsgruppe kann dieses Agentenprogramm ausführen. Der Task startet, sobald ein Gerät damit verfügbar ist.",
   "unavailable.credential": "Der Task-Owner hat für diesen Anbieter keinen gespeicherten Zugang der gebundenen Art. Richte ihn unter „KI-Abos“ ein; danach startet der Task.",
   "unavailable.relay": "Dieser Anbieter läuft nur über das zentrale Modell-Relay, das diesen Zugang noch nicht tragen kann: Entweder ist das Relay auf dieser Plattform nicht verfügbar, oder es bedient diese Zugangsart (etwa ein Abo-Login dieses Anbieters) noch nicht.",
+  "unavailable.owner_decision_open": "Diese Kombination wartet auf einen Entscheid des Owners und lässt sich noch nicht wählen; wähle bis dahin einen Zugang per API-Key.",
   "unavailable.feature_off": "Weitere Agentenprogramme sind auf dieser Plattform ausgeschaltet; der Agent dieses Tasks kann nicht laufen."
 }

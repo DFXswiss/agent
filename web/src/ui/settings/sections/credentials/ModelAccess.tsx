@@ -3,9 +3,10 @@
 // subscription login of each family. Such a record is sealed only to the central executors (`core/credentials/
 // central.ts`): the browser cannot read it back, so each part shows what the hub holds - stored or not, its version,
 // whether a central executor can use it now - and offers save or replace, remove and a check. The check runs on the
-// central executor the hub names, never on a runner device: no device picker. The subscription logins of both families
-// await an open decision of the owner (the login token would reach the VM, ADR-1027): the hub refuses them, so their
-// parts say so and offer no login, only the removal of a record stored before.
+// central executor the hub names, never on a runner device: no device picker. No subscription login is offered here:
+// while the hub holds the subscription combination of a family back (`held` of its rows in `GET /v1/workgroups/{wg}` of
+// the active organization's default workgroup, `owner_decision_open`: the login token would reach the VM, ADR-1027),
+// its part says why; a record stored before can still be removed.
 import { type FormEvent, useCallback, useEffect, useState } from 'react';
 import {
   type ModelCredential,
@@ -17,6 +18,10 @@ import {
 } from '../../../../core/credentials/central';
 import { checkProgress } from '../../../../core/credentials/login';
 import { type PreparedRequest, requestErrorCode } from '../../../../core/requests/client';
+import { orgEntry } from '../../../../core/store/slices/orgs';
+import { heldFor } from '../../../../core/tasks/combination';
+import { useAgentSetup } from '../../../composer/AgentChoice';
+import { useStore } from '../../../hooks/useStore';
 import { useI18n } from '../../../i18n';
 import { useAppEnv } from '../../../shell/context';
 import { useReason } from '../github/reason';
@@ -187,17 +192,21 @@ function CheckFailed({ code, testId }: { readonly code: string; readonly testId:
   );
 }
 
-/** A subscription login of `openai` or `google`: awaiting the owner's decision (the login token would reach the VM),
- *  so no login is offered and the hub refuses one; a record stored before can still be removed. */
+/** A subscription login of `openai` or `google`: no login is offered here; while the hub holds the combination back
+ *  (`held`, e.g. `owner_decision_open`: the login token would reach the VM) a note says why. A record stored before can
+ *  still be removed. */
 function SubscriptionPart({
   family,
   kind,
   stored,
+  held,
   onChanged,
 }: {
   readonly family: Family;
   readonly kind: 'openai_subscription' | 'google_subscription';
   readonly stored: ModelCredential | undefined;
+  /** Why the hub holds the subscription combination of the family back, null when it does not (or is not known). */
+  readonly held: string | null;
   readonly onChanged: () => void;
 }) {
   const { app } = useAppEnv();
@@ -207,9 +216,15 @@ function SubscriptionPart({
   return (
     <section className="flex flex-col gap-2" data-testid={testId}>
       <h4 className="font-semibold">{t(`credentials.model.${family}.subscription`)}</h4>
-      <p className="text-sm" data-testid={`${testId}.awaiting`}>
-        {t('credentials.model.subscription-awaiting')}
-      </p>
+      {held !== null && (
+        <p className="text-sm" data-testid={`${testId}.held`} data-held={held}>
+          {t(
+            held === 'owner_decision_open'
+              ? 'credentials.model.subscription-awaiting'
+              : 'credentials.model.subscription-held',
+          )}
+        </p>
+      )}
       <Stored stored={stored} testId={testId} />
       {stored !== undefined && (
         <button
@@ -234,6 +249,14 @@ export function ModelAccess() {
   const reason = useReason();
   const [stored, setStored] = useState<readonly ModelCredential[] | null>(null);
   const [error, setError] = useState<string | null>(null);
+  // why the hub holds back the subscription combinations: `held` of the rows of `GET /v1/workgroups/{wg}` for the
+  // active organization's default workgroup (the client keeps no list of its own)
+  const wg = useStore((state) => {
+    const org = state.session.activeOrg;
+    return org === null ? null : (orgEntry(state.orgs, org).log?.state.defaultWg ?? null);
+  }, app.store);
+  const agents = useAgentSetup(wg ?? '', wg !== null);
+  const held = (family: Family) => (agents.status === 'ready' ? heldFor(agents.setup, family, 'subscription') : null);
   const load = useCallback(() => {
     listModelCredentials(app.tasks).then(
       (listed) => {
@@ -261,6 +284,7 @@ export function ModelAccess() {
         family="openai"
         kind="openai_subscription"
         stored={find('openai_subscription')}
+        held={held('openai')}
         onChanged={load}
       />
       <KeyPart family="google" kind="google_api_key" stored={find('google_api_key')} onChanged={load} />
@@ -268,6 +292,7 @@ export function ModelAccess() {
         family="google"
         kind="google_subscription"
         stored={find('google_subscription')}
+        held={held('google')}
         onChanged={load}
       />
     </div>
