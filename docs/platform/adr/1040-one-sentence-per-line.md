@@ -58,7 +58,7 @@ Its rules, exactly:
   A prose line is a line of a paragraph as CommonMark parses it: headings, table rows, HTML blocks, code, front matter and link reference definitions are no prose lines.
   The block scanner of the check follows CommonMark with GitHub tables.
   A list item has to be non-empty and, if ordered, start at 1 only where it would interrupt a paragraph of its own container; a line that leaves the container of the open paragraph ends it with any list item, so `2.` after the paragraph of item `1.` is the next item, and a table ends at any list item.
-  It reads every tracked Markdown file (850, the exempt ones included) exactly like `markdown-it-py` (CommonMark preset with tables): the kind of every line, the list items that open on each line and the text of every prose line behind its container markers; the front matter of six skill files, which `markdown-it-py` does not know without a plugin, is compared as blank lines.
+  It reads every tracked Markdown file, the exempt ones included, exactly like `markdown-it-py` (CommonMark preset with tables): the kind of every line, the list items that open on each line and the text of every prose line behind its container markers; the front matter of six skill files, which `markdown-it-py` does not know without a plugin, is compared as blank lines.
 - `table-prose`: a cell of a table has more than 120 characters or holds a sentence boundary.
 - `data-table`: an entry of the list of kept tables (below) names a table the file no longer has.
 
