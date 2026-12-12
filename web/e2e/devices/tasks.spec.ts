@@ -56,8 +56,10 @@ test('lists the tasks newest first with title, state, owner and activity, filter
   await expect(secondRow.getByTestId('tasks.row.title')).toHaveText('Second question');
   await expect(secondRow.getByTestId('tasks.row.agent.name')).toHaveText('');
   await expect(secondRow.getByTestId('tasks.row.agent.handle')).not.toHaveText('');
-  // ten tasks or fewer: the landing page shows them all and offers no "Show all"
+  // ten tasks or fewer: the landing page shows them all, so no "Show all {n}" - the plain link leads to the full list
   await expect(page.getByTestId('tasks.summary.show-all')).toHaveCount(0);
+  await expect(page.getByTestId('tasks.summary.remainder')).toHaveText('Show all tasks');
+  await expect(page.getByTestId('tasks.summary.remainder')).toHaveAttribute('href', /\/all$/);
   // the full list of the workgroup (a link of its own: a reload unlocks again) holds the filters
   await page.goto(`${new URL(landing).pathname}/all`);
   await page.getByTestId('login.submit').click();
