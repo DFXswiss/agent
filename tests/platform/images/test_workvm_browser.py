@@ -10,6 +10,7 @@ machine must run them (then they fail). The static checks of the image wiring al
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import http.server
 import json
@@ -191,13 +192,14 @@ class Helper:
             ["node", str(HELPER), *args], input=stdin, env=self.env, capture_output=True, timeout=timeout, check=False
         )
 
-    def call(self, tool: str, **arguments: Any) -> dict[str, Any]:
-        result = self.run("call", stdin=json.dumps({"tool": tool, "arguments": arguments}).encode())
+    def call(self, tool: str, *, picture: bool = False, **arguments: Any) -> dict[str, Any]:
+        request: dict[str, Any] = {"tool": tool, "arguments": arguments, **({"picture": True} if picture else {})}
+        result = self.run("call", stdin=json.dumps(request).encode())
         assert result.returncode == 0, result.stderr.decode(errors="replace")
         lines = result.stdout.decode().splitlines()
         assert len(lines) == 1
         answer: dict[str, Any] = json.loads(lines[0])
-        assert set(answer) == ANSWER_KEYS
+        assert set(answer) == (ANSWER_KEYS | {"image"} if picture else ANSWER_KEYS)
         return answer
 
     def stop(self) -> None:
@@ -225,11 +227,10 @@ def ref(snapshot: str, role: str, name: str) -> str:
     return match.group(1)
 
 
-def test_the_helper_takes_no_picture_per_action() -> None:
+def test_the_helper_takes_a_picture_only_when_a_request_asks_for_it() -> None:
     source = HELPER.read_text(encoding="utf-8")
-    assert "answer.image" not in source
-    assert "IMAGE_LADDER" not in source
-    assert source.count("Page.captureScreenshot") == 1  # only the keyframe of the live picture (`stream`)
+    assert "request && request.picture === true" in source
+    assert source.index("if (wantPicture) {") < source.index("answer.image = await within(this.image(page)")
 
 
 def test_selftest_starts_the_daemon_with_a_private_socket(helper: Helper) -> None:
@@ -261,6 +262,14 @@ def test_navigate_answers_the_page_with_snapshot_refs_and_no_picture(helper: Hel
     assert "image" not in answer
     without = helper.call("browser_scroll", dy=300, snapshot=False)
     assert (without["ok"], without["snapshot"]) == (True, "")
+    # only a request that asks for it - the login sandbox's check for humans - gets the viewport JPEG
+    pictured = helper.call("browser_evaluate", picture=True, expression="0", snapshot=False)
+    image = pictured["image"]
+    assert set(image) == {"width", "height", "jpeg"}
+    data = base64.b64decode(image["jpeg"], validate=True)
+    assert data[:2] == b"\xff\xd8"
+    assert len(data) <= 100 * 1024
+    assert 0 < image["width"] <= 960
 
 
 def test_select_and_click_in_a_frame_by_ref(helper: Helper, site: str) -> None:
