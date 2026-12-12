@@ -385,7 +385,11 @@ def _move_tasks(
 ) -> int:
     """Move at most `limit` of the tasks `where` selects to the status `target` (None: the default status of its
     category) as an integrity change of the hub (the container rule): one audit row per task, with the status the row
-    holds after the move, and its frame, whoever reads it. The number of tasks moved."""
+    holds after the move, and its frame, whoever reads it. The number of tasks moved.
+
+    A move tells no watcher, by design (ADR-906 sections 1 and 9): it is an administrative repoint of up to `MOVE_MAX`
+    tasks per step that keeps each task's category, made by the request that changed the configuration or by the job
+    `workflows.moves`, not a status change of `PUT /v1/tasks/{task}/fields` (`agent_hub.watchers.changes`)."""
     moved = connection.execute(
         "WITH held AS (SELECT id, status_id FROM hub.task WHERE " + where + " ORDER BY id LIMIT %s FOR UPDATE)"
         " UPDATE hub.task t SET status_id = %s, status_at = %s FROM held WHERE t.id = held.id"

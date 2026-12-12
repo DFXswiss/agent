@@ -237,6 +237,11 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "topic_key_counter": ("latest", "one row per topic whose keys were started: the next key number"),
         "task_key": ("entity", "one per key number a task was given in a topic; an ended key is kept (ADR-906)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
+        "task_watcher": (
+            "entity",
+            "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
+        ),
+        "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),

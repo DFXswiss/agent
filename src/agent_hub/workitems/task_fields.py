@@ -68,8 +68,13 @@ FIELDS = {
     ISSUE_TYPE: TaskField(parse=_issue_type, feature=WORK_MANAGEMENT, notifies=True),
     TYPE_ID: TaskField(parse=optional_id, feature=WORK_MANAGEMENT, notifies=True),
     PARENT_ID: TaskField(parse=optional_id, feature=WORK_MANAGEMENT, notifies=True),
-    COLOR: TaskField(parse=_color, feature=WORK_MANAGEMENT),
+    COLOR: TaskField(parse=_color, feature=WORK_MANAGEMENT, notifies=True),
 }
+"""The four fields. A change of any of them through `PUT /v1/tasks/{task}/fields` tells the task's watchers with the
+general kind `task.changed` (`notifies`, no `notify_kind`; WM-16a's rule: the registry says which changes notify),
+once per request however many of them change. What the triggers change on other tasks - a sub-task that follows its
+parent's topic, the epic of a sub-task whose story moved - tells no watcher: it is no change a person made to that
+task, as the moves of a status that goes tell none (`agent_hub.workflows.task_fields`)."""
 
 
 def _parent(connection: Connection, task: TaskRow, parent: UUID) -> tuple[str, UUID | None]:

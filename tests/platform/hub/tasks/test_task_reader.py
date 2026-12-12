@@ -1,7 +1,8 @@
 """U-HUB-tasks (ADR-906 section 11; work package WM-01): the object `task_reader` and the answer
-fields `reader` of `GET /v1/tasks/{task}` and `readers` of `GET /v1/workgroups/{wg}/tasks` - there with this package
-alone (`{task_id}`), filled through the extension point `<area>/task_reader.py:FIELDS` for the caller, absent while
-the feature is off, and never part of a frame."""
+fields `reader` of `GET /v1/tasks/{task}` and `readers` of `GET /v1/workgroups/{wg}/tasks` - there without any
+registered field (`{task_id}`), filled through the extension point `<area>/task_reader.py:FIELDS` for the caller,
+absent while the feature is off, and never part of a frame. The registered fields have their own tests with their
+areas (`watching`: tests/platform/hub/watchers)."""
 
 from __future__ import annotations
 
@@ -18,12 +19,16 @@ from agent_hub.config import HubConfig
 from agent_hub.registry import RegistryError
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import fields, reader
+from agent_hub.watchers.store import watched
 from agent_hub.workitems.task_reader import children
 from tests.platform.hub.conftest import FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
 
 CALLS: list[tuple[str, list[str]]] = []
+DISCOVERED = {"watching": watched, "children": children}
+"""The fields the areas register, areas sorted (`agent_hub.watchers.task_reader`, its own tests in
+tests/platform/hub/watchers; `agent_hub.workitems.task_reader`, ADR-906 section 2, in tests/platform/hub/workitems)."""
 
 
 def _watching(connection: Any, user: UUID, tasks: Sequence[UUID]) -> Mapping[UUID, Any]:
@@ -79,8 +84,7 @@ def test_the_app_discovers_both_registries_when_it_is_built(
             "status_id",
             "resolution_id",
         ]
-        # the progress of the children (ADR-906 section 2, WM-03): the first area that registers a field
-        assert reader._state["fields"] == {"children": children}
+        assert reader._state["fields"] == DISCOVERED
     # a registration out of form stops the build of the app instead of failing a request
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(reader, "merge_mappings", lambda _point: {"task_id": _watching})
@@ -100,9 +104,11 @@ def test_the_app_discovers_both_registries_when_it_is_built(
 
 
 def test_the_areas_register_their_fields() -> None:
-    assert reader.configure() == {"children": children}
+    """The fields the areas register: `watching` of the watchers (ADR-906 section 9, work package WM-16a) and
+    `children` of the hierarchy (ADR-906 section 2, work package WM-03)."""
+    assert reader.configure() == DISCOVERED
     reader._state.clear()
-    assert reader.registered() == {"children": children}
+    assert reader.registered() == DISCOVERED
     assert reader.registered() is reader.registered()
 
 
@@ -110,11 +116,11 @@ def test_the_areas_register_their_fields() -> None:
 def test_a_field_out_of_form_is_refused(found: Any) -> None:
     with pytest.raises(RegistryError, match="must map field names other than task_id to functions"):
         reader.configure(found)
-    assert reader.registered() == {"children": children}
+    assert reader.registered() == DISCOVERED
 
 
-def test_the_object_and_the_answer_fields_exist_with_this_package_alone(desk: Desk) -> None:
-    """Switched on, both answers carry the object, empty but for `task_id` while no area registers a field."""
+def test_the_object_and_the_answer_fields_exist_without_a_registered_field(desk: Desk) -> None:
+    """Switched on, both answers carry the object, also when no area registers a field: `{task_id}` alone."""
     reader.configure({})
     assert _list(desk.scene.writer, desk)["readers"] == []
     first, second = _capture(desk), _capture(desk)
