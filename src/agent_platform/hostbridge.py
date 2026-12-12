@@ -395,9 +395,10 @@ def handle(account: Account, environ: Mapping[str, str], request: Mapping[str, A
     try:
         if request.get("type") not in TYPES:
             raise Refusal("invalid")
-        params = params_of(account, request)
+        moment = _now()  # one clock reading for the event's age and the record of handed operations
+        params = params_of(account, request, moment)
         # recorded only once its parameters verified (a flood of made-up IDs records nothing) and before anything runs
-        if not hostgate.first_hand_over(home, str(request["operation_id"])):
+        if not hostgate.first_hand_over(home, str(request["operation_id"]), moment):
             raise Refusal("unverified")  # a request handed over again never runs twice
         settings = hostgate.load(home)
         if request["type"] == "host.exec" and hostgate.refused_command(str(params.get("command", ""))):

@@ -21,8 +21,9 @@ agent tool: this gate is the person's own, like a passkey, not a policy of the p
   GitHub, model access or SSH.
 - **Once per operation** (`first_hand_over`): the IDs of the verified operations handed over are kept in
   `host-handled.json` for `HANDLED_KEEP` - as long as their `operation.params` event could still be accepted - so an
-  operation handed over again never runs a second time. Only a request whose parameters verified as the session
-  device's is recorded, and a young ID is never evicted: at `MAX_HANDLED` young IDs a new request is refused instead.
+  operation handed over again never runs a second time, also when two bridges of one account run at once (an advisory
+  lock around the record). Only a request whose parameters verified as the session device's is recorded, and a young
+  ID is never evicted: at `MAX_HANDLED` young IDs a new request is refused instead.
 
 The file `host.json` (0600, in the agent tool's directory) holds `{confirm, permissions:[{task, category, granted,
 until}]}`. A permission counts only while `until` lies at most `MAX_PERMISSION_MINUTES` after `granted` and `granted`
@@ -35,6 +36,7 @@ the gate protects against the hub and the platform, not against a command the ow
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import json
 import os
 import re
@@ -53,6 +55,8 @@ from agent_platform.state import Home
 SETTINGS_FILE = "host.json"
 OFF_FILE = "host.off"
 HANDLED_FILE = "host-handled.json"
+HANDLED_LOCK = "host-handled.lock"
+"""The lock file (`fcntl.flock`) held around the read, check and write of `HANDLED_FILE`."""
 MAX_HANDLED = 1000
 """Young operation IDs kept at most; at this count a new request is refused, a young ID is never evicted."""
 HANDLED_KEEP = timedelta(minutes=20)
@@ -227,10 +231,20 @@ def first_hand_over(home: Home, operation_id: str, now: datetime | None = None) 
     before anything runs); False when it was handed over before, or when `MAX_HANDLED` young IDs are kept already (it
     must not run). IDs older than `HANDLED_KEEP` are dropped - their `operation.params` event can no longer be accepted
     - and a young one is never dropped, also one whose time does not read; a record that does not read is
-    `state_damaged` (the bridge stops rather than run an operation twice)."""
+    `state_damaged` (the bridge stops rather than run an operation twice). The read, the check and the write hold an
+    exclusive lock (`HANDLED_LOCK`), so of two bridges of one account handed the same operation exactly one runs it."""
     moment = datetime.now(UTC) if now is None else now
     home.ensure_dir()
-    path = home.path / HANDLED_FILE
+    fd = os.open(home.path / HANDLED_LOCK, os.O_RDWR | os.O_CREAT, 0o600)
+    try:
+        fcntl.flock(fd, fcntl.LOCK_EX)  # released when the descriptor is closed
+        return _record(home.path / HANDLED_FILE, operation_id, moment)
+    finally:
+        os.close(fd)
+
+
+def _record(path: Path, operation_id: str, moment: datetime) -> bool:
+    """`first_hand_over` while it holds the lock."""
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:

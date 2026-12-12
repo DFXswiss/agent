@@ -9,6 +9,7 @@ from __future__ import annotations
 import base64
 import json
 import os
+import stat
 import threading
 import time
 import uuid
@@ -355,7 +356,7 @@ def test_the_question_shows_everything_that_runs_and_hides_nothing() -> None:
 def requested(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """The request's parameters as `params_of` reads them (tested above), and what `eventio.seal` sealed."""
     state: dict[str, Any] = {"params": {"command": "echo hi"}, "sealed": []}
-    monkeypatch.setattr(hostbridge, "params_of", lambda account, request: dict(state["params"]))
+    monkeypatch.setattr(hostbridge, "params_of", lambda account, request, now=None: dict(state["params"]))
 
     def seal(account: Any, org: str, scope: Any, kind: str, body: Any, **extra: str) -> Json:
         if state.get("seal_fails"):
@@ -671,7 +672,7 @@ def test_a_flood_of_made_up_requests_never_pushes_a_real_one_out(
     hostgate.save(home, settings)
     real = fresh()
 
-    def params_of(account: Any, request: Any) -> dict[str, Any]:
+    def params_of(account: Any, request: Any, now: Any = None) -> dict[str, Any]:
         if request["operation_id"] != real["operation_id"]:
             raise Refusal("unverified")
         return {"command": "echo ran >> count", "cwd": "~/"}
@@ -714,3 +715,88 @@ def test_the_gates_own_settings_are_refused_through_a_request(
     requested["params"] = {"action": "write", "path": str(home.path / hostgate.SETTINGS_FILE), "content": forged}
     assert hostbridge.handle(account, {}, fresh(type="host.file"), user_home) == "refused_tool"
     assert (home.path / hostgate.SETTINGS_FILE).read_text() == before
+
+
+# --- Review 1 of #998, pass 3 ----------------------------------------------------------------------------------------
+
+
+def test_the_record_of_handed_operations_outlives_their_acceptance() -> None:
+    """Pass 3: an ID is kept at least as long as its `operation.params` event can still be accepted - signed up to
+    `MAX_SKEW` ahead of the first hand-over and accepted until `MAX_PARAMS_AGE` after its signing."""
+    assert hostgate.HANDLED_KEEP >= hostbridge.MAX_PARAMS_AGE + hostbridge.MAX_SKEW
+
+
+def test_an_operation_handed_over_again_at_the_end_of_its_acceptance_is_refused(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Pass 3: the device's clock as far ahead as accepted, the operation handed over once and then again at the last
+    moment its event is still accepted (`MAX_PARAMS_AGE` + `MAX_SKEW` later), right after another operation whose
+    record drops every ID older than `HANDLED_KEEP`: the record still holds it, the command ran once. A shorter
+    `HANDLED_KEEP` lets it run twice."""
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+    request, other = fresh(), fresh()
+    first = NOW
+    signed = (first + hostbridge.MAX_SKEW).strftime("%Y-%m-%dT%H:%M:%S.000Z")
+
+    def open_item(account: Any, org: str, scope: Any, item: str, session_device: Any = None) -> Json:
+        command = "echo ran >> count" if item == request["operation_id"] else "true"
+        body = {"operation_id": item, "type": "host.exec", "params": {"command": command}}
+        return {"task": TASK, "ts": signed, "body": body}
+
+    monkeypatch.setattr(eventio, "pull", lambda account, scope, query, after=0: ([query["ref"]], 1))
+    monkeypatch.setattr(eventio, "open_item", open_item)
+    monkeypatch.setattr(eventio, "seal", lambda account, org, scope, kind, result, **extra: {"sealed": kind})
+    clock = [first]
+    monkeypatch.setattr(hostbridge, "_now", lambda: clock[0])
+    assert hostbridge.handle(account, {}, request, user_home) == "ok"
+    last = first + hostbridge.MAX_PARAMS_AGE + hostbridge.MAX_SKEW
+    assert hostbridge.params_of(account, request, last)["command"] == "echo ran >> count"  # still accepted
+    with pytest.raises(Refusal):
+        hostbridge.params_of(account, request, last + timedelta(milliseconds=1))  # the end of the acceptance
+    clock[0] = last
+    assert hostbridge.handle(account, {}, other, user_home) == "ok"  # its record drops the IDs older than HANDLED_KEEP
+    assert hostbridge.handle(account, {}, dict(request), user_home) == "unverified"
+    assert (user_home / "count").read_text() == "ran\n"
+    assert set(json.loads((home.path / hostgate.HANDLED_FILE).read_text())) == {
+        request["operation_id"],
+        other["operation_id"],
+    }
+
+
+def test_two_bridges_of_one_account_run_an_operation_once(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, requested: dict[str, Any]
+) -> None:
+    """Pass 3, the residual: two bridges of one account handed the same operation at once - the record is read, checked
+    and written under a lock (`host-handled.lock`), so exactly one runs it. Reading the record is slowed down so that
+    without the lock both would read it before either writes."""
+    account: Any = FakeAccount(home)
+    settings = hostgate.load(home)
+    settings.confirm = False
+    hostgate.save(home, settings)
+    requested["params"] = {"command": "echo ran >> count", "cwd": "~/"}
+
+    def slow_loads(text: str) -> Any:
+        time.sleep(0.3)
+        return json.loads(text)
+
+    monkeypatch.setattr(hostgate, "json", SimpleNamespace(loads=slow_loads, dumps=json.dumps))
+    (home.path / hostgate.HANDLED_FILE).write_text("{}\n")
+    request = fresh()
+    outcomes: list[str] = []
+    start = threading.Barrier(4)
+
+    def bridge() -> None:
+        start.wait()
+        outcomes.append(hostbridge.handle(account, {}, dict(request), user_home))
+
+    threads = [threading.Thread(target=bridge) for _ in range(4)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join()
+    assert sorted(outcomes) == ["ok", "unverified", "unverified", "unverified"]
+    assert (user_home / "count").read_text() == "ran\n"
+    assert stat.S_IMODE(os.stat(home.path / hostgate.HANDLED_LOCK).st_mode) == 0o600
