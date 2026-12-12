@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -27,6 +28,14 @@ from .test_resource_choice import org_device
 REASON = "Mac mini in office 2 is broken for good"
 AT = "2026-12-12T10:15:30.123Z"
 NO_BREAK_SPACE = chr(0xA0)
+FIXTURES = Path(__file__).parents[3] / "contracts/fixtures/api"
+"""The contract's fixtures (`platform-device-retire.response`, `org-devices.response`) the hub's tests produce."""
+
+
+def fixtures(name: str, kind: str) -> list[Path]:
+    found = sorted((FIXTURES / name / kind).glob("*.json"))
+    assert found, (name, kind)
+    return found
 
 
 @pytest.fixture(autouse=True)
@@ -267,6 +276,23 @@ def test_answers_out_of_the_contract_are_not_taken(tool: Tool, hub: HubFake, acc
         assert (shown["error"], shown["reason"]) == ("hub_refused", "response_invalid"), why
 
 
+def test_the_contracts_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
+    """Every valid answer of `contracts/fixtures/api/platform-device-retire.response` is taken as it is, every invalid
+    one is not."""
+    for valid in fixtures("platform-device-retire.response", "valid"):
+        answer = json.loads(valid.read_text())
+        device = answer["device_id"]
+        hub.hooks[route(device)] = answering(200, answer)
+        shown = retire(tool, device)
+        assert shown["ok"] is True, (valid.name, shown)
+        assert {key: shown[key] for key in answer} == answer, valid.name
+        assert len(shown["next"]) == answer["owed"]["platform_decertify"] + len(answer["owed"]["org_removal"])
+    for invalid in fixtures("platform-device-retire.response", "invalid"):
+        answer = json.loads(invalid.read_text())
+        hub.hooks[route(answer["device_id"])] = answering(200, answer)
+        assert retire(tool, answer["device_id"])["reason"] == "response_invalid", invalid.name
+
+
 def test_the_command_is_found_and_documented(tool: Tool) -> None:
     code, found = tool.run("search", "gerät", "stilllegen")
     assert code == 0, found
@@ -349,3 +375,24 @@ def test_list_does_not_take_a_malformed_mark(tool: Tool, hub: HubFake, account: 
     assert tool.run("device", "list", "--org", org)[1]["reason"] == "response_invalid"
     extra(hub).hub_devices[-1]["retired"] = None
     assert [row["device_id"] for row in tool.run("device", "list", "--org", org)[1]["orgs"][0]["devices"]] == [device]
+
+
+def test_list_of_the_contracts_fixtures(tool: Tool, hub: HubFake, account: User) -> None:
+    """The rows of `contracts/fixtures/api/org-devices.response` with a retirement, as the hub serves them, under the
+    IDs of devices of this org's log: the valid one leaves its retired org device out and names it for the admin, the
+    one whose mark has no reason is not taken."""
+    org = team(tool)
+    wg = hub.orgs[org].log.state.default_wg
+    retired, kept = org_device(hub, org, account, [wg]), org_device(hub, org, account, [wg])
+    served = json.loads((FIXTURES / "org-devices.response/valid/retired.json").read_text())["devices"]
+    rows = [{**served[0], "device_id": retired}, {**served[1], "device_id": kept}]
+    hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": rows})
+    listed = tool.run("device", "list", "--org", org)[1]["orgs"][0]
+    assert [row["device_id"] for row in listed["devices"]] == [kept]
+    assert listed["retired"] == [
+        {"device_id": retired, "retired": served[0]["retired"], "next": deviceretire.remove_command(org, retired)}
+    ]
+    invalid = json.loads((FIXTURES / "org-devices.response/invalid/retired-without-reason.json").read_text())
+    broken = [{**invalid["devices"][0], "device_id": retired}]
+    hub.hooks[("GET", f"/v1/orgs/{org}/devices")] = lambda b, r: (200, {"devices": broken})
+    assert tool.run("device", "list", "--org", org)[1]["reason"] == "response_invalid"
