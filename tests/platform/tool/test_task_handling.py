@@ -337,32 +337,38 @@ def test_task_handling_shows_every_refusal_of_the_hub(tool: Tool, on: HubFake, a
     assert (running["reason"], running["hub_error"], running["status"]) == ("handling_running", "conflict", 409)
     assert running["next"].startswith("A main session of the task is still running")
     on.tasks[task]["sessions"] = [{"session": {"session_id": session, "state": "stopped"}}]
-    # todo for a task whose agent started: the hub's 400 at /handling
-    todo = tool.run("task", "handling", "--task", task, "--handling", "todo")[1]
-    assert (todo["error"], todo["reason"], todo["hub_error"]) == (
+    assert tool.run("task", "handling", "--task", task, "--handling", "orchestrator")[1]["handling"] == "orchestrator"
+    # the hub's 400 at /handling: handling_invalid
+    path = ("PUT", f"/v1/tasks/{task}/handling")
+    on.hooks[path] = _answering((400, {"error": "request_invalid", "detail": {"pointers": ["/handling"]}}))
+    invalid = tool.run("task", "handling", "--task", task, "--handling", "todo")[1]
+    assert (invalid["error"], invalid["reason"], invalid["hub_error"]) == (
         "invalid_argument",
         "handling_invalid",
         "request_invalid",
     )
-    assert tool.run("task", "handling", "--task", task, "--handling", "orchestrator")[1]["handling"] == "orchestrator"
-    # closed
+    del on.hooks[path]
+    # closed: refused, while the unchanged value is answered as it is
     _row(on, task)["state"] = "closed"
     closed = tool.run("task", "handling", "--task", task, "--handling", "session")[1]
     assert (closed["reason"], closed["status"]) == ("handling_closed", 409)
     assert closed["next"].startswith("The task is closed")
+    assert tool.run("task", "handling", "--task", task, "--handling", "orchestrator")[1]["handling"] == "orchestrator"
     # the hosted orchestrator's task and an analysis: always session
     _row(on, task)["state"] = "idle"
+    _row(on, task)["handling"] = "session"
     _row(on, task)["orchestrator"] = True
-    fixed = tool.run("task", "handling", "--task", task, "--handling", "session")[1]
+    fixed = tool.run("task", "handling", "--task", task, "--handling", "orchestrator")[1]
     assert (fixed["reason"], fixed["fixed_for"], fixed["hub_error"], fixed["status"]) == (
         "handling_fixed",
         "orchestrator",
         "forbidden",
         403,
     )
+    assert tool.run("task", "handling", "--task", task, "--handling", "session")[1]["handling"] == "session"
     _row(on, task)["orchestrator"] = False
     _row(on, task)["analysis"] = {"since": "x"}
-    assert tool.run("task", "handling", "--task", task, "--handling", "session")[1]["fixed_for"] == "analysis"
+    assert tool.run("task", "handling", "--task", task, "--handling", "todo")[1]["fixed_for"] == "analysis"
     # a reader of the workgroup: the hub's plain 403 stays what it is
     _row(on, task)["analysis"] = None
     other, _bob, _team, team_wg = reader(tool, on, tmp_path)

@@ -7,26 +7,44 @@
   `handling` (a captured task `todo`, else the named one, else the organization's `default_handling`, `session` for
   `todo`; an analysis `session`), as the hub's row always does;
 - `POST /v1/tasks/{task}/prompts` (wrapped): the first prompt of a `todo` task makes it `session`;
-- `PUT /v1/tasks/{task}/handling {handling}` (a feature route: `404` while the switch is off): an unknown task `404`, a
-  task the caller cannot write `403 forbidden`, the hosted orchestrator's task (`orchestrator` true on the row) and an
-  analysis `403 forbidden` with `detail.reason`, an unknown value `400 request_invalid` at `/handling`, a closed task
-  `409 conflict` with `detail.reason: "closed"`, a main session that has not ended (`Handling.running`, or a stored
-  session row that runs) `409 conflict` with `detail.reason: "running"`; answers `{task}`;
+- `PUT /v1/tasks/{task}/handling {handling}` (a feature route: `404` while the switch is off) in the order of
+  `agent_hub.handling.task.change`: an unknown task `404`, a task the caller cannot write `403 forbidden`, an unknown
+  value `400 request_invalid` at `/handling`; an unchanged value is answered at once; then a closed task `409 conflict`
+  with `detail.reason: "closed"`, the hosted orchestrator's task (`orchestrator` true on the row) and an analysis with
+  a value other than `session` `403 forbidden` with `detail.reason`, a main session that has not ended
+  (`Handling.running`, or a stored session row that runs) `409 conflict` with `detail.reason: "running"`; answers
+  `{task}`;
 - `GET /v1/orgs/{org}/task-handling` (members, else `404`; a feature route) and `PUT` (admins, else `403 forbidden`;
   the four values exactly, else `400 request_invalid`; a model outside `hubfake.CATALOG_MODELS` `400 params_invalid`
   at the field, an unknown handling `400 request_invalid` at `/default_handling`): `{settings, defaults, stored,
   set_at}`, the defaults DFX's.
+
+Every body the fake accepts and every answer it derives are checked against their contracts
+(`contracts/api/tasks-create.request.json` for a create that names `handling`, `task-handling-put.request.json`,
+`org-task-handling.response.json`, `org-task-handling-put.request.json` and `.response.json`; of
+`task-handling-put.response.json` the envelope and the row's `handling`, `task_answer_checked`), so the double cannot
+drift from the hub's shapes; answers a test sets with a hook are left unchecked on purpose.
 """
 
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import cache
 from typing import Any, cast
 
+from jsonschema import Draft202012Validator
+
 from agent_hub.sessions import rows as hub_rows
+from tests.platform.contracts.harness import ID_BASE, Contracts
 
 from ..hubfake import CATALOG_MODELS, HubFake, Json, Request, now_ms_text, task_facts
 
+CREATE_REQUEST = "api/tasks-create.request.json"
+PUT_REQUEST = "api/task-handling-put.request.json"
+PUT_RESPONSE = "api/task-handling-put.response.json"
+ORG_RESPONSE = "api/org-task-handling.response.json"
+ORG_PUT_REQUEST = "api/org-task-handling-put.request.json"
+ORG_PUT_RESPONSE = "api/org-task-handling-put.response.json"
 VALUES = ("todo", "session", "orchestrator")
 DEFAULTS: Json = {
     "orchestrator_model": "claude-fable-5-2",
@@ -53,6 +71,22 @@ def handling(hub: HubFake) -> Handling:
     return cast(Handling, found)
 
 
+@cache
+def contracts() -> Contracts:
+    return Contracts.load()
+
+
+def task_answer_checked(answer: Json) -> None:
+    """The answer of `PUT /v1/tasks/{task}/handling` against `task-handling-put.response.json` as far as this fake
+    derives it: the envelope `{task}` and the row's `handling` (the core fake's task rows do not carry every field of
+    `task_row`, for example `state_at`, so the whole row is not checked here)."""
+    envelope = contracts().schemas[PUT_RESPONSE]
+    if set(answer) != set(envelope["required"]) or set(answer) - set(envelope["properties"]):
+        raise ValueError(f"not the envelope of {PUT_RESPONSE}")
+    handling_schema = {"$ref": f"{ID_BASE}api/objects.json#/$defs/task_row/properties/handling"}
+    Draft202012Validator(handling_schema, registry=contracts().registry).validate(answer["task"]["handling"])
+
+
 def switched_on(hub: HubFake) -> bool:
     return (hub.features or {}).get("task_handling") is True
 
@@ -76,6 +110,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             allowed = ("session",) if body.get("analysis") else ("todo",) if captured else ("session", "orchestrator")
             if not switched_on(hub) or value not in allowed:
                 return _refused()
+            contracts().validate(CREATE_REQUEST, body)
         known = body["task_id"] in hub.tasks
         status, answer = create(request, body)
         if status == 200 and not known:
@@ -108,34 +143,41 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
         org = hub.orgs[cast(str, hub.org_of_wg(row["wg_id"]))]
         if not org.log.state.can_write_wg(cast(str, request.user), row["wg_id"]):
             return 403, {"error": "forbidden"}
-        if row.get("orchestrator") is True or row.get("analysis"):
-            reason = "orchestrator" if row.get("orchestrator") is True else "analysis"
-            return 403, {"error": "forbidden", "detail": {"reason": reason}}
         if not isinstance(body, dict) or set(body) != {"handling"} or body["handling"] not in VALUES:
             return _refused()
-        if row.get("state") == "closed":
-            return 409, {"error": "conflict", "detail": {"reason": "closed"}}
-        if runs(stored):
-            return 409, {"error": "conflict", "detail": {"reason": "running"}}
-        if body["handling"] == "todo" and row.get("main_session_id") is not None:
-            return _refused()
-        row["handling"] = body["handling"]
-        found.changes.append((task, body["handling"]))
-        return 200, {"task": task_facts(row)}
+        contracts().validate(PUT_REQUEST, body)
+        # the order of `agent_hub.handling.task.change`: an unchanged value answers at once, then closed, the hosted
+        # orchestrator's task and an analysis (only for a value other than session), then a running main session
+        value = body["handling"]
+        if row.get("handling") != value:
+            fixed = "orchestrator" if row.get("orchestrator") is True else "analysis" if row.get("analysis") else None
+            if row.get("state") == "closed":
+                return 409, {"error": "conflict", "detail": {"reason": "closed"}}
+            if fixed is not None and value != "session":
+                return 403, {"error": "forbidden", "detail": {"reason": fixed}}
+            if runs(stored):
+                return 409, {"error": "conflict", "detail": {"reason": "running"}}
+            row["handling"] = value
+            found.changes.append((task, value))
+        changed = {"task": task_facts(row)}
+        task_answer_checked(changed)
+        return 200, changed
 
-    def answer(org: str) -> Json:
+    def answer(org: str, contract: str) -> Json:
         stored = found.settings.get(org)
-        return {
+        derived = {
             "settings": setting(org),
             "defaults": dict(DEFAULTS),
             "stored": stored is not None,
             "set_at": None if stored is None else stored[1],
         }
+        contracts().validate(contract, derived)
+        return derived
 
     def org_get(request: Request, body: Any, org: str) -> tuple[int, Any]:
         if not switched_on(hub) or hub._member(request, org) is None:
             return 404, {"error": "not_found"}
-        return 200, answer(org)
+        return 200, answer(org, ORG_RESPONSE)
 
     def org_put(request: Request, body: Any, org: str) -> tuple[int, Any]:
         member = hub._member(request, org) if switched_on(hub) else None
@@ -145,6 +187,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return 403, {"error": "forbidden"}
         if not isinstance(body, dict) or set(body) != set(DEFAULTS):
             return 400, {"error": "request_invalid"}
+        contracts().validate(ORG_PUT_REQUEST, body)
         for name in ("orchestrator_model", "executor_model", "session_model"):
             if body[name] not in CATALOG_MODELS:
                 return _refused(f"/{name}", "params_invalid")
@@ -152,7 +195,7 @@ def install(hub: HubFake) -> None:  # noqa: PLR0915
             return _refused("/default_handling")
         if body != setting(org):
             found.settings[org] = (dict(body), now_ms_text())
-        return 200, answer(org)
+        return 200, answer(org, ORG_PUT_RESPONSE)
 
     hub.override("r_task_create", task_create)
     hub.override("r_task_prompt", task_prompt)
