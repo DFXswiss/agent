@@ -159,6 +159,7 @@ Volume bounds (ADR-086 §1, `decisions/KOR-35.md` §4):
 | `/subscriptions/access` | model access, credentials, model access of the organization (§8.2) | user |
 | `/o/:org/billing` | credit and usage of the organization (12-billing.md §9) | org:member |
 | `/o/:org/skills` | the organization's skill source and the source of each workgroup (§8.2b, ADR-433) | org:member |
+| `/o/:org/settings/task-handling` | the organization's role models and preselected task handling (§8.6, ADR-1012); only while the feature `task_handling` is on | org:member (edit: admin) |
 | `/platform/invites` | platform invitations (§7.4) | platform:inviter |
 | `/platform/fleet` | the platform's devices and VMs: the figures and one row per device (§7.6) | platform:admin |
 | `/platform/fleet/all` | its full list: every platform and org device with search, order and filters (§7.6, ADR-796) | platform:admin |
