@@ -110,7 +110,8 @@ when unknown); the row's own `wg_id` is the session's workgroup and the hub know
 refused cross-workgroup read (`not_found`, `forbidden`, `unavailable`) is audited the same way with its result. These
 are plaintext metadata at the hub like every audit row (IDs only, never content): the hub learns which session read
 which workgroup and task when, on whose instruction - the read graph that §8 point 6 asks to log. The key model's
-inventory of hub metadata (§6) names it.
+inventory of hub metadata (§6) names it. Update (ADR-063 §3 addendum, 2026-12-12): identical reads within 300 s are
+counted in one `audit.repeat` row instead of a row each; the first read of a key keeps its row.
 
 ### 5. What lies where (A7, key model §8 point 4)
 Content of another workgroup that a session read is plaintext on the execution device and in the session's VM, as

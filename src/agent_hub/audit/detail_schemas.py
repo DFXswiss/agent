@@ -767,6 +767,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "no_permission",
                         "too_large",
                         "failed",
+                        "hub_error",
                     ],
                 }
             ],
