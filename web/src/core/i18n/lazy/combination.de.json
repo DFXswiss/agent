@@ -37,6 +37,6 @@
   "unavailable.generic": "Die Kombination aus Agent, Anbieter und Zugang, an die dieser Task gebunden ist, kann gerade nicht laufen. Mit einem anderen Agenten wird nichts versucht.",
   "unavailable.device_runtime": "Noch kein Ausführungsgerät dieser Arbeitsgruppe kann dieses Agentenprogramm ausführen. Der Task startet, sobald ein Gerät damit verfügbar ist.",
   "unavailable.credential": "Der Task-Owner hat für diesen Anbieter keinen gespeicherten Zugang der gebundenen Art. Richte ihn unter „KI-Abos“ ein; danach startet der Task.",
-  "unavailable.relay": "Dieser Anbieter läuft nur über das zentrale Modell-Relay, das auf dieser Plattform noch nicht verfügbar ist.",
+  "unavailable.relay": "Dieser Anbieter läuft nur über das zentrale Modell-Relay, das diesen Zugang noch nicht tragen kann: Entweder ist das Relay auf dieser Plattform nicht verfügbar, oder es bedient diese Zugangsart (etwa ein Abo-Login dieses Anbieters) noch nicht.",
   "unavailable.feature_off": "Weitere Agentenprogramme sind auf dieser Plattform ausgeschaltet; der Agent dieses Tasks kann nicht laufen."
 }

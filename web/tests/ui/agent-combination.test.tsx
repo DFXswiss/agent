@@ -223,6 +223,27 @@ describe('the field "Agent" of a new task', () => {
     );
   });
 
+  it('offers a subscription of a new family as the hub lists it, and shows the refusal relay with its text', async () => {
+    const SUB = { agent_program: 'codex-app-server', provider_family: 'openai', access_kind: 'subscription' };
+    const { t } = await composer({
+      workgroup: () => ({
+        devices: [{}],
+        agent_default: { ...CLAUDE, model_id: null },
+        agent_combinations: [CLAUDE, SUB],
+      }),
+      answer: () => {
+        throw new HubError('combination_unavailable', 409, { detail: 'relay' });
+      },
+    });
+    fireEvent.change(await screen.findByTestId('composer.agent'), {
+      target: { value: 'codex-app-server/openai/subscription' },
+    });
+    expect(await send(t)).toMatchObject(SUB);
+    const detail = await screen.findByTestId('composer.error.detail');
+    expect(detail).toHaveAttribute('data-detail', 'relay');
+    expect(detail).toHaveTextContent('such as a subscription login of this provider');
+  });
+
   it('shows no detail line for another refusal', async () => {
     const { t } = await composer({
       answer: () => {

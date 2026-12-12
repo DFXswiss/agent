@@ -37,6 +37,6 @@
   "unavailable.generic": "The combination of agent, provider and access this task is pinned to cannot run now. Nothing is tried with another agent.",
   "unavailable.device_runtime": "No execution device of this workgroup can run this agent program yet. The task starts once a device with it is available.",
   "unavailable.credential": "The task owner has no stored access of the pinned kind for this provider. Add it under “AI subscriptions”; the task then starts.",
-  "unavailable.relay": "This provider runs only through the central model relay, which is not available on this platform yet.",
+  "unavailable.relay": "This provider runs only through the central model relay, which cannot carry this access yet: either the relay is not available on this platform, or it does not serve this kind of access (such as a subscription login of this provider) yet.",
   "unavailable.feature_off": "Further agent programs are switched off on this platform; this task's agent cannot run."
 }
