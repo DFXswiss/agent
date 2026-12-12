@@ -38,5 +38,39 @@
         }
       ]
     }
-  ]
+  ],
+  "people": [
+    {
+      "user_id": "0193000b-0000-7000-8000-00000000000b",
+      "requests": 4,
+      "input_tokens": 1200,
+      "output_tokens": 300,
+      "cache_read_tokens": 9000,
+      "cache_write_tokens": 500,
+      "tokens": 11000,
+      "sessions": 2,
+      "quota_percent": 30.0,
+      "quota_share": 1.0,
+      "token_share": 1.0,
+      "subscriptions": [
+        {
+          "subscription_id": "01930050-0000-7000-8000-000000000050",
+          "tokens": 11000,
+          "token_share": 1.5,
+          "estimated_percent": 30.0
+        }
+      ]
+    }
+  ],
+  "people_total": {
+    "people": 1,
+    "requests": 4,
+    "input_tokens": 1200,
+    "output_tokens": 300,
+    "cache_read_tokens": 9000,
+    "cache_write_tokens": 500,
+    "tokens": 11000,
+    "sessions": 2,
+    "quota_percent": 30.0
+  }
 }

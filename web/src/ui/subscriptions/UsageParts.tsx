@@ -167,18 +167,6 @@ export const usageAttributes = (item: UsageItem) => ({
   'data-used': item.usage.people.length > 0 ? 'yes' : 'no',
 });
 
-/** The same for a row of the landing page: from `md` a row is one line as high as its link (a full touch target), so
- *  the list needs little space of its own above and below it and ten rows fit the height of a calm page. Its people
- *  take at most two lines (`data-lines`, read by the row through `group`): three long names with their shares are
- *  three or four lines, which made ten rows longer than a calm page once the names of the organization were known.
- *  A longer text is cut with an ellipsis and stands in full in the `title`, on the full list and on the page of the
- *  subscription. */
-export const usageOverviewAttributes = (item: UsageItem) => ({
-  ...usageAttributes(item),
-  'data-lines': 'two',
-  className: 'group md:py-0.5',
-});
-
 /** The text a search of the full list matches: the name and the people of the row. */
 export const usageText = (item: UsageItem): string =>
   [item.name, ...item.people.map((person) => person.name)].join(' ');
@@ -194,7 +182,7 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
       {name}
     </Link>
   );
-  // who used it, the largest share first; the landing page cuts it after two lines (`usageOverviewAttributes`)
+  // who used it, the largest share first (the whole text also as the `title`)
   const people =
     item.people.length === 0
       ? t('subusage.row.unused')
@@ -244,7 +232,7 @@ export function UsageRow({ item }: RowProps<UsageItem>) {
         )}
       </span>
       <span
-        className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere] group-data-[lines=two]:line-clamp-2"
+        className="min-w-0 text-sm text-gray-700 [overflow-wrap:anywhere]"
         title={people}
         data-testid="subusage.row.people"
       >

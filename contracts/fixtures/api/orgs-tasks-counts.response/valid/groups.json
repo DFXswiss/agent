@@ -1,0 +1,44 @@
+{
+  "by_status": {
+    "todo": 3,
+    "inProgress": 2,
+    "completed": 7
+  },
+  "by_urgency": {
+    "low": 1,
+    "normal": 8,
+    "high": 2,
+    "urgent": 1
+  },
+  "by_overview": {
+    "working": 1,
+    "waiting": 1,
+    "no_agent": 3
+  },
+  "by_situation": {
+    "answer": 0,
+    "person": 0,
+    "merge": 0,
+    "decision": 0,
+    "stuck": 0,
+    "paused": 0,
+    "result": 0,
+    "todo": 0,
+    "working": 0
+  },
+  "total": 12,
+  "groups": {
+    "field": "assignee",
+    "values": [
+      {
+        "value": "0193002d-0000-7000-8000-000000000043",
+        "count": 3
+      },
+      {
+        "value": null,
+        "count": 1
+      }
+    ],
+    "complete": true
+  }
+}

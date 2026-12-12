@@ -1,0 +1,11 @@
+{
+  "operation_id": "0193002d-0000-7000-8000-0000000000d1",
+  "type": "mail.label",
+  "params": {
+    "mailbox": "office",
+    "id": "inbox:12",
+    "add": [
+      "seen"
+    ]
+  }
+}

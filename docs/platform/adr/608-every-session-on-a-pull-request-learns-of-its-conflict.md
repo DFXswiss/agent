@@ -85,7 +85,8 @@ until it takes a prompt) - never for the task's owner as such, because a read ne
 for (HOT-14, ADR-070); neither: nothing is read and the link is reported `checking`. The identity the read opens is
 the one the task's operations use: since ADR-628 one of the task or of its owner, and only while the owner still
 writes in the workgroup (`keeper.owner_writes`, as the keeper's round; else nothing is read either). A company App
-identity gets a token for exactly that repository with `contents: read` (ADR-681). GitHub's `mergeable` false is a
+identity gets a token for exactly that repository with `contents: read` and `pull_requests: read` (ADR-681; the
+pull request itself, since PR #1002). GitHub's `mergeable` false is a
 conflict once the keeper's merge of the current base tip into the head confirms it (amended by c92f3ca0 on 2026-12-08:
 before, `mergeable` false or `dirty` alone was one, and GitHub's answer of an older base tip told conflicts that did
 not exist; `mergeable` null with a `dirty` state is `checking`; a pull request from a fork is merged the same way, read

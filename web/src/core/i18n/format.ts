@@ -17,6 +17,14 @@ export function formatNumber(value: number, locale: Locale): string {
   return numberFormat(locale, () => new Intl.NumberFormat(locale)).format(value);
 }
 
+/** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.". */
+export function formatCompact(value: number, locale: Locale): string {
+  return numberFormat(
+    `${locale} compact`,
+    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 1 }),
+  ).format(value);
+}
+
 /** US dollars; four decimals below one dollar, otherwise two. */
 export function formatMoney(usd: number, locale: Locale): string {
   const digits = Math.abs(usd) < 1 ? 4 : 2;

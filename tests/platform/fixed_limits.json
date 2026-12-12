@@ -1771,8 +1771,22 @@
   "src/agent_runner/telegram/receipts.py": {
    "MARKED_MAX": "answer"
   },
+  "src/agent_hub/tasks/days.py": {
+   "DAY_MAX": "integer",
+   "INSTANT_MAX": "integer"
+  },
+  "src/agent_hub/tasks/query.py": {
+   "CURSOR_MAX": "size",
+   "GROUPS_MAX": "page",
+   "MAX_ARGS": "answer",
+   "MAX_DEPTH": "structure",
+   "MAX_LEAVES": "answer",
+   "MAX_ORDER": "answer",
+   "MAX_TEXT": "size",
+   "MAX_VALUES": "answer",
+   "NUMBER_MAX": "integer"
+  },
   "src/agent_hub/vault/telegram.py": {
-   "MAX_CONFIRMATIONS": "answer",
    "MAX_SENDS_PER_MINUTE": "rate"
   },
   "src/agent_runner/vaultuse/telegram.py": {
@@ -1780,10 +1794,18 @@
   },
   "src/agent_runner/vaultuse/telegramform.py": {
    "DEFAULT_LIMIT": "page",
-   "MAX_ASK_AGAIN": "time",
    "MAX_LIMIT": "page",
    "MAX_QUERY": "size",
    "MAX_TEXT": "external"
+  },
+  "src/agent_hub/vault/hold.py": {
+   "MAX_CONFIRMATIONS": "answer"
+  },
+  "src/agent_runner/mail/rules.py": {
+   "MAX_RECIPIENTS": "answer"
+  },
+  "src/agent_runner/operations/hold.py": {
+   "MAX_ASK_AGAIN": "time"
   }
  },
  "slices": {
@@ -2285,7 +2307,16 @@
    "/$defs/session_access_candidate/properties/rank/anyOf/0/maximum": "integer",
    "/$defs/session_access_decision/properties/candidates/maxItems": "answer",
    "/$defs/vault_vm_release/properties/sessions/maxItems": "answer",
-   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer"
+   "/$defs/operator_subscription/properties/free_percent/anyOf/0/maximum": "integer",
+   "/$defs/query_call/properties/args/maxItems": "answer",
+   "/$defs/query_person_call/properties/args/maxItems": "answer",
+   "/$defs/query_node/anyOf/0/properties/and/maxItems": "answer",
+   "/$defs/query_node/anyOf/1/properties/or/maxItems": "answer",
+   "/$defs/query_node/anyOf/4/properties/values/maxItems": "answer",
+   "/$defs/query_task/properties/number/maximum": "integer",
+   "/$defs/query_tree/properties/order/maxItems": "answer",
+   "/$defs/query_value/anyOf/1/maximum": "integer",
+   "/$defs/task_count_groups/properties/values/maxItems": "page"
   },
   "contracts/api/operation-get.response.json": {
    "/properties/transitions/maxItems": "answer"
@@ -2446,7 +2477,13 @@
    "/$defs/percent/maximum": "integer",
    "/$defs/person/properties/by_session/maxItems": "page",
    "/$defs/person/properties/token_share/maximum": "integer",
+   "/$defs/person_overall/properties/quota_share/oneOf/0/maximum": "integer",
+   "/$defs/person_overall/properties/subscriptions/maxItems": "answer",
+   "/$defs/person_overall/properties/token_share/maximum": "integer",
+   "/$defs/person_subscription/properties/token_share/maximum": "integer",
+   "/$defs/quota_percent/oneOf/0/maximum": "answer",
    "/$defs/subscription_usage/properties/people/maxItems": "answer",
+   "/properties/people/maxItems": "answer",
    "/properties/subscriptions/maxItems": "answer"
   },
   "contracts/api/support-releases.response.json": {
@@ -2704,7 +2741,8 @@
   },
   "contracts/credentials/mailbox.json": {
    "/$defs/imap_port/maximum": "integer",
-   "/$defs/use/properties/wgs/maxItems": "answer"
+   "/$defs/use/properties/wgs/maxItems": "answer",
+   "/$defs/smtp_port/maximum": "integer"
   },
   "contracts/credentials/telegram_bot.json": {
    "/properties/accounts/maxItems": "open"
@@ -3003,7 +3041,12 @@
    "/$defs/result_telegram_find/properties/messages/maxItems": "page",
    "/$defs/result_telegram_send/properties/message_id/maximum": "external",
    "/$defs/telegram_message/properties/id/maximum": "external",
-   "/$defs/telegram_message/properties/reply_to/anyOf/0/maximum": "external"
+   "/$defs/telegram_message/properties/reply_to/anyOf/0/maximum": "external",
+   "/$defs/mail_flags/maxItems": "answer",
+   "/$defs/mail_recipients/maxItems": "answer",
+   "/$defs/params_mail_send/properties/to/maxItems": "answer",
+   "/$defs/result_mail_send/properties/recipients/maximum": "answer",
+   "/$defs/result_mail_send/properties/refused/maximum": "answer"
   },
   "contracts/outbox/objects.json": {
    "/$defs/body_access_observation/oneOf/1/properties/retry_after/maximum": "time",
@@ -3041,7 +3084,8 @@
    "/$defs/vm_queue/properties/entries/maxItems": "answer",
    "/$defs/vm_queue_entry/properties/cpus/anyOf/0/maximum": "integer",
    "/$defs/body_audit/oneOf/38/properties/detail/properties/hosts/maximum": "answer",
-   "/$defs/body_audit/oneOf/39/properties/detail/properties/count/maximum": "answer"
+   "/$defs/body_audit/oneOf/39/properties/detail/properties/count/maximum": "answer",
+   "/$defs/body_audit/oneOf/40/properties/detail/properties/recipients/maximum": "answer"
   },
   "contracts/requests/claude.login.request.json": {
    "/oneOf/0/properties/account/properties/consents/maxItems": "answer",
@@ -3196,6 +3240,12 @@
   },
   "contracts/vault/telegram_account.json": {
    "/properties/tags/maxItems": "answer"
+  },
+  "contracts/audit/mail.write.json": {
+   "/properties/recipients/maximum": "answer"
+  },
+  "contracts/api/device-mailbox-write-use.response.json": {
+   "/properties/retry_after_seconds/anyOf/0/maximum": "time"
   }
  }
 }

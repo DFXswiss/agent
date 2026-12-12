@@ -37,6 +37,7 @@ Rows hold metadata only; the title and every content stay in events.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -59,6 +60,7 @@ from agent_hub.models import explain
 from agent_hub.sessions import controls, rows
 from agent_hub.stream import presence
 from agent_hub.subscriptions import sessions as served
+from agent_hub.tasks import query
 
 Connection = psycopg.Connection[Any]
 LIST_DEFAULT = 50
@@ -73,6 +75,9 @@ CHILDREN_MAX = 1000
 ORDERS = {"created": ("t.created_at", 6), "activity": ("t.last_activity_at", 8)}
 """List orders: the time column and its index in `rows.TASK_COLUMNS` (the cursor's time)."""
 NONE = "none"
+Condition = tuple[list[str], list[Any]]
+"""Conditions over `hub.task t` with their parameters."""
+NO_CONDITION: Condition = ([], [])
 
 
 OVERVIEW_SQL = (
@@ -176,16 +181,21 @@ def list_tasks(
     order: str = "created",
     ticket: TicketFilter | None = None,
     now: datetime = EPOCH,
+    where: Condition = NO_CONDITION,
+    sort: Sequence[tuple[str, bool]] = (),
 ) -> dict[str, Any]:
-    """The tasks of a workgroup, newest first (module docstring); the caller checked `wg:read`."""
+    """The tasks of a workgroup, newest first (module docstring); the caller checked `wg:read`. `where` is the
+    condition of a query's hub part and `sort` its order (`agent_hub.tasks.query`), which then replaces `order`."""
     clauses = ["t.wg_id = %s"]
     params: list[Any] = [wg]
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
     more, values = (ticket or TicketFilter()).clauses()
-    clauses += more
-    params += values
+    clauses += [*more, *where[0]]
+    params += [*values, *where[1]]
+    if sort:
+        return query.ordered_page(connection, clauses, params, sort, before=before, limit=limit)
     if order == URGENCY:
         return _by_urgency(connection, clauses, params, before=before, limit=limit)
     if order in consumption.ORDERS:
@@ -284,24 +294,54 @@ STATUS_KEYS = ("todo", "inProgress", "completed")
 URGENCY_KEYS = tuple(URGENCY_RANKS)
 
 
-def count_tasks(connection: Connection, wgs: list[UUID], *, state: str | None, ticket: TicketFilter) -> dict[str, Any]:
+def _counted(
+    connection: Connection, clauses: list[str], params: list[Any], ticket: TicketFilter, group: str | None
+) -> tuple[list[tuple[Any, ...]], list[tuple[str | None, int]]]:
+    """The rows of the counters - `(status, urgency, category, reason, count)` of the tasks of the conditions - and,
+    with `group`, the tasks that match every filter of `ticket` per value of that field: both from one statement,
+    so the groups add up to the `total` of the same snapshot. The groups come in their order (the largest count
+    first, then the value, null last) and are one more than `GROUPS_MAX` at most (the hub answers no more)."""
+    selected = "SELECT t.status, t.urgency, a.category, a.reason"
+    source = f"FROM hub.task t LEFT JOIN hub.task_attention a ON a.task_id = t.id WHERE {' AND '.join(clauses)}"
+    grouping = "GROUP BY t.status, t.urgency, a.category, a.reason"
+    if group is None:
+        return connection.execute(f"{selected}, count(*) {source} {grouping}", params).fetchall(), []
+    every, values = ticket.clauses()
+    hit = " AND ".join(every) or "TRUE"
+    found = connection.execute(
+        f"WITH m AS MATERIALIZED ({selected}, {query.group_sql(group)} AS g, ({hit}) AS hit {source})"
+        " SELECT 0, m.status, m.urgency, m.category, m.reason, NULL::text, count(*) FROM m"
+        " GROUP BY m.status, m.urgency, m.category, m.reason"
+        " UNION ALL SELECT * FROM (SELECT 1, NULL, NULL, NULL, NULL, m.g, count(*) AS n FROM m WHERE m.hit"
+        " GROUP BY m.g ORDER BY n DESC, m.g ASC NULLS LAST LIMIT %s) s",
+        [*values, *params, query.GROUPS_MAX + 1],
+    ).fetchall()
+    return [row[1:5] + row[6:] for row in found if row[0] == 0], [(row[5], row[6]) for row in found if row[0] == 1]
+
+
+def count_tasks(
+    connection: Connection,
+    wgs: list[UUID],
+    *,
+    state: str | None,
+    ticket: TicketFilter,
+    where: Condition = NO_CONDITION,
+    group: str | None = None,
+) -> dict[str, Any]:
     """The counters of the task dashboard (ADR-108 section 1) over the workgroups `wgs` (the caller checked that
     it reads each): per status the tasks that match every filter but the status, per urgency those that match every
     filter but the urgency, per overview and per situation of the open tasks (`overview_of` and `situation_of` of the
     attention record) those that match every filter but the overview and the situation, and `total` the tasks that
-    match all of them - so a click on a counter gives that many."""
-    clauses = ["t.wg_id = ANY(%s)"]
-    params: list[Any] = [wgs]
+    match all of them - so a click on a counter gives that many. `where` is the condition of a query's hub part
+    (`agent_hub.tasks.query`): one more filter of every counter. With `group`, a hub field of the query language, the
+    answer also holds `groups`: the tasks `total` counts, per value of that field (`_counted`)."""
+    clauses = ["t.wg_id = ANY(%s)", *where[0]]
+    params: list[Any] = [wgs, *where[1]]
     if state is not None:
         clauses.append("t.state = %s")
         params.append(state)
     more, values = TicketFilter(assignee=ticket.assignee, topic=ticket.topic).clauses()
-    found = connection.execute(
-        "SELECT t.status, t.urgency, a.category, a.reason, count(*) FROM hub.task t"
-        f" LEFT JOIN hub.task_attention a ON a.task_id = t.id WHERE {' AND '.join(clauses + more)}"
-        " GROUP BY t.status, t.urgency, a.category, a.reason",
-        params + values,
-    ).fetchall()
+    found, grouped = _counted(connection, clauses + more, params + values, ticket, group)
     by_status = dict.fromkeys(STATUS_KEYS, 0)
     by_urgency = dict.fromkeys(URGENCY_KEYS, 0)
     by_overview = dict.fromkeys(OVERVIEW, 0)
@@ -330,6 +370,7 @@ def count_tasks(connection: Connection, wgs: list[UUID], *, state: str | None, t
         "by_overview": by_overview,
         "by_situation": by_situation,
         "total": total,
+        **({} if group is None else {"groups": query.groups(group, grouped)}),
     }
 
 

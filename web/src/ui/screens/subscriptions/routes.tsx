@@ -11,6 +11,10 @@ import { lazyScreen } from '../../lazy/screen';
 const SubscriptionsScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsScreen');
 const SubscriptionsAllScreen = lazyScreen(() => import('./SubscriptionsScreen'), 'SubscriptionsAllScreen');
 const SubscriptionUsageScreen = lazyScreen(() => import('./SubscriptionUsageScreen'), 'SubscriptionUsageScreen');
+const SubscriptionUsagePeopleScreen = lazyScreen(
+  () => import('./SubscriptionUsageScreen'),
+  'SubscriptionUsagePeopleScreen',
+);
 const SubscriptionUsageAllScreen = lazyScreen(() => import('./SubscriptionUsageScreen'), 'SubscriptionUsageAllScreen');
 const SubscriptionUsageDetailScreen = lazyScreen(
   () => import('./SubscriptionUsageScreen'),
@@ -27,6 +31,7 @@ export const routes: RouteObject[] = [
   { path: '/subscriptions', element: <SubscriptionsScreen /> },
   { path: '/subscriptions/all', element: <SubscriptionsAllScreen /> },
   { path: '/subscriptions/usage', element: <SubscriptionUsageScreen /> },
+  { path: '/subscriptions/usage/people', element: <SubscriptionUsagePeopleScreen /> },
   { path: '/subscriptions/usage/all', element: <SubscriptionUsageAllScreen /> },
   { path: '/subscriptions/usage/:subscription', element: <SubscriptionUsageDetailScreen /> },
   { path: '/subscriptions/manage', element: <ManagePage /> },

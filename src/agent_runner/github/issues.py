@@ -19,12 +19,13 @@
   title are cut (`pulls.fit`).
 - `github.create_issue`: `POST /repos/{r}/issues {title, body?, labels?}` -> `{number, url, id}` (duplicates are held
   off by the dedupe tag of the registration: repo, sha256 of title and body).
-- `github.update_issue`: `GET /repos/{r}/issues/{n}` first - a number that belongs to a pull request is `not_found`
-  with `PULL_REQUEST` and nothing is changed (GitHub would edit or close the pull request through the issue route) -,
-  then `PATCH /repos/{r}/issues/{n}` with exactly the given fields among `state`, `state_reason`, `title`, `body`,
-  `labels` (the formal checks require one of them and `state_reason` only with `state`) -> the issue's
-  `{number, url, state, state_reason, title, labels}` after the change (the result has no `truncated`: a title beyond
-  1024 characters is cut silently).
+- `github.update_issue`: `GET /repos/{r}/issues/{n}` first - a number that belongs to a pull request takes `state`
+  alone: it closes or reopens the pull request through the issue route, as GitHub does on its own page; any other
+  field there is `not_found` with `PULL_REQUEST` and nothing is changed (a pull request's title, text, labels and draft
+  state are `github.update_pull_request`'s) -, then `PATCH /repos/{r}/issues/{n}` with exactly the given fields among
+  `state`, `state_reason`, `title`, `body`, `labels` (the formal checks require one of them and `state_reason` only
+  with `state`) -> the issue's `{number, url, state, state_reason, title, labels}` after the change (the result has no
+  `truncated`: a title beyond 1024 characters is cut silently).
 
 Every entry is built from the fields the contract allows: titles beyond 1024 and texts beyond 262144 characters are
 cut, labels and assignees that do not fit are left out, an unknown `state_reason` becomes `null` - each sets
@@ -63,7 +64,12 @@ SCAN_NOTE = (
 MAX_COUNT = 9_007_199_254_740_991
 ANY_TEXT = re.compile(r"^.*$", re.S)
 UPDATE_FIELDS = ("state", "state_reason", "title", "body", "labels")
-PULL_REQUEST = "The number is a pull request, not an issue."
+PULL_REQUEST = (
+    "The number is a pull request, not an issue: github.update_issue only closes or reopens it (state alone, without"
+    " state_reason); change its title, text, labels or draft state with github.update_pull_request."
+)
+PULL_FIELDS = ["state"]
+"""The only field of `github.update_issue` on a pull request's number: closing or reopening it."""
 
 
 def _count(value: object) -> int:
@@ -254,9 +260,9 @@ async def update_issue(ctx: OperationContext, client: GitHubClient) -> dict[str,
     params = ctx.params
     repo, number = str(params["repo"]), int(params["number"])
     current = ops.obj((await client.request("GET", f"/repos/{repo}/issues/{number}")).data)
-    if "pull_request" in current:
-        raise OperationFailed("not_found", message=PULL_REQUEST)
     body = {name: params[name] for name in UPDATE_FIELDS if name in params}
+    if "pull_request" in current and list(body) != PULL_FIELDS:
+        raise OperationFailed("not_found", message=PULL_REQUEST)
     data = ops.obj((await client.request("PATCH", f"/repos/{repo}/issues/{number}", body=body)).data)
     found, _cut = fields(data)  # the result contract has no `truncated`: a title beyond 1024 characters is only cut
     return {name: found[name] for name in ("number", "url", "state", "state_reason", "title", "labels")}
