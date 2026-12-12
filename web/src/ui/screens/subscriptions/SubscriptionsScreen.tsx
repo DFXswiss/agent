@@ -355,6 +355,9 @@ function Rows({
           </Disclosure>
         )}
         {way}
+        {/* "Add subscription" on the same row: with three open rows that need an action the page keeps ADR-796 C2
+            (measured 2026-12-11: 1421 px with it on a line of its own, above 1385) */}
+        <AddLink />
       </div>
     </OwnerNames.Provider>
   );
@@ -414,9 +417,13 @@ export function SubscriptionsScreen() {
       <header className="flex flex-col gap-1">
         <h1 className="text-2xl font-semibold">{t('subscriptions.title')}</h1>
         <p className="text-sm text-gray-700">{t('subscriptions.intro')}</p>
-        <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
-          {t('subscriptions.usage.link')}
-        </Link>
+        {/* "Who used how much" and, once there is something to switch, "Fable" on one row (owner, 2026-12-11) */}
+        <div className="flex min-w-0 flex-wrap items-center gap-x-6">
+          <Link className={LINK} to="/subscriptions/usage" data-testid="subscriptions.usage.link">
+            {t('subscriptions.usage.link')}
+          </Link>
+          {page !== null && page.entries.size > 0 && <FableSwitch state={state} />}
+        </div>
       </header>
       <SubscriptionsLoadState {...state.load} />
       {page !== null && page.entries.size === 0 && (
@@ -439,14 +446,14 @@ export function SubscriptionsScreen() {
         // owner, 2026-12-11 (amends ADR-796 C6 for this page): the figures, then the charts open at the top, then only
         // the subscriptions that need an action; the list itself is closed (`?charts=1` of older links is ignored)
         <>
-          <FableSwitch state={state} />
           <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
           <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}
-      {rows !== null && <AddLink />}
+      {/* with subscriptions listed, "Add subscription" stands on the row of the closed list (`Rows`) */}
+      {rows !== null && (page === null || page.entries.size === 0) && <AddLink />}
     </main>
   );
 }

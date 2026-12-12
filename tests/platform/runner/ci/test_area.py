@@ -744,9 +744,10 @@ def _polls(area: Area, answer: Answer) -> list[float]:
 
 
 def test_a_vm_that_answers_late_does_not_lose_the_check(world: World, spool: Path) -> None:
-    """HOT-45 for CI (backend checks 2026-12-09): five of six checks of one head ended `vm_lost` about a minute after
-    they started, because one poll of each did not answer within 15 s while all six VMs worked at full load. Now the
-    area asks again, reports the silence to the work VMs and takes the job's result once the VM answers."""
+    """HOT-45 for CI (checks of a private product repository 2026-12-09): five of six checks of one head ended
+    `vm_lost` about a minute after they started, because one poll of each did not answer within 15 s while all six VMs
+    worked at full load. Now the area asks again, reports the silence to the work VMs and takes the job's result once
+    the VM answers."""
     world.scripts[PASSING] = (TAIL, "running", None)
 
     def answer(n: int, job_id: str) -> ShellResult | None:
