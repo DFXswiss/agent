@@ -1,0 +1,31 @@
+{
+  "boot_private": "ICEiIyQlJicoKSorLC0uLzAxMjM0NTY3ODk6Ozw9Pj8",
+  "boot_public": "NYBy1jZYgNGu6jKa35EhODhR7SGijjt16WXQ0s0WYlQ",
+  "description": "04-crypto.md section 4.15c: the session grant of the central model relay, sealed to the guest's boot key",
+  "document": "{\"device_id\":\"01a269d0-0000-7000-8000-000000000003\",\"executor\":\"01a269d0-0000-7000-8000-000000000004\",\"family\":\"claude\",\"grant_id\":\"01a269d0-0000-7000-8000-000000000005\",\"issued_at\":\"2026-12-12T12:00:00.000Z\",\"relay\":\"https://relay.example/relay/v1\",\"session_id\":\"01a269d0-0000-7000-8000-000000000001\",\"token\":\"AAECAwQFBgcICQoLDA0ODxAREhMUFRYXGBkaGxwdHh8\",\"v\":1,\"wire\":\"anthropic-messages\"}",
+  "ephemeral_private": "QEFCQ0RFRkdISUpLTE1OT1BRUlNUVVZXWFlaW1xdXl8",
+  "info": "YWdlbnQuZGZ4LnN3aXNzL3YxL3JlbGF5LWdyYW50ADAxYTI2OWQwLTAwMDAtNzAwMC04MDAwLTAwMDAwMDAwMDAwMQ",
+  "refused": [
+    {
+      "case": "another_session",
+      "error": "decrypt_failed",
+      "sealed": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRrGXXdnCxpK92536LBDIbqkxRclAGlfQh8uIYi1PxnhmsBLJvFArU8kS6CAQk5tIw5YRAUoxIcJeWeN1hlEI997Gv8d6rK5MWbhx7PbA5yi64DkNH59GZn4oP34qOkcOOjB4MFSpY1uC3SMXim84bzJdSFtRPsD44lvDF4_BR1YSYp_F42x5jGWimMt-V7RWumVGVoSu2E_9kC37tyVGG6pgVotrj7Tll63Nfyc5JIJodOJsnTROYeDoMNzsga5MvgnpZe10QzHMMEb40BN1i-3FbNspT65vc951dPbQLrLhqBdLhRLOLhX14kuQFXB4-NevkNxInz1VtDq1J-uHNH3xQfZ3Q8vlBoBJp9xlMS6WjVSqMs5WVOFf4Fy34wifIZXDZWrI_-A-EOanWRn-a60PJui89z7_UdDlBwWauWrOZfU_fN208svwfvyuPsJnB6sJMjPeCF1OA4wpYMEzMH8ZUouy-Fcct5kYlE0rzUjMl7IXcbYZ7XJoFmfHWxJDvCHSNdtO0A3aC1pekuriv1nm5J-XZd2",
+      "session_id": "01a269d0-0000-7000-8000-000000000002"
+    },
+    {
+      "case": "changed_byte",
+      "error": "decrypt_failed",
+      "sealed": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRrGXXdnCxpK92936LBDIbqkxRclAGlfQh8uIYi1PxnhmsBLJvFArU8kS6CAQk5tIw5YRAUoxIcJeWeN1hlEI997Gv8d6rK5MWbhx7PbA5yi64DkNH59GZn4oP34qOkcOOjB4MFSpY1uC3SMXim84bzJdSFtRPsD44lvDF4_BR1YSYp_F42x5jGWimMt-V7RWumVGVoSu2E_9kC37tyVGG6pgVotrj7Tll63Nfyc5JIJodOJsnTROYeDoMNzsga5MvgnpZe10QzHMMEb40BN1i-3FbNspT65vc951dPbQLrLhqBdLhRLOLhX14kuQFXB4-NevkNxInz1VtDq1J-uHNH3xQfZ3Q8vlBoBJp9xlMS6WjVSqMs5WVOFf4Fy34wifIZXDZWrI_-A-EOanWRn-a60PJui89z7_UdDlBwWauWrOZfU_fN208svwfvyuPsJnB6sJMjPeCF1OA4wpYMEzMH8ZUouy-Fcct5kYlE0rzUjMl7IXcbYZ7XJoFmfHWxJDvCHSNdtO0A3aC1pekuriv1nm5J-XZd2",
+      "session_id": "01a269d0-0000-7000-8000-000000000001"
+    },
+    {
+      "case": "short",
+      "error": "hpke_short",
+      "sealed": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "session_id": "01a269d0-0000-7000-8000-000000000001"
+    }
+  ],
+  "sealed": "eaYx7t4b-cmPEgMs3q3Q56B5OY_HhriMyEbsia-FpRrGXXdnCxpK92536LBDIbqkxRclAGlfQh8uIYi1PxnhmsBLJvFArU8kS6CAQk5tIw5YRAUoxIcJeWeN1hlEI997Gv8d6rK5MWbhx7PbA5yi64DkNH59GZn4oP34qOkcOOjB4MFSpY1uC3SMXim84bzJdSFtRPsD44lvDF4_BR1YSYp_F42x5jGWimMt-V7RWumVGVoSu2E_9kC37tyVGG6pgVotrj7Tll63Nfyc5JIJodOJsnTROYeDoMNzsga5MvgnpZe10QzHMMEb40BN1i-3FbNspT65vc951dPbQLrLhqBdLhRLOLhX14kuQFXB4-NevkNxInz1VtDq1J-uHNH3xQfZ3Q8vlBoBJp9xlMS6WjVSqMs5WVOFf4Fy34wifIZXDZWrI_-A-EOanWRn-a60PJui89z7_UdDlBwWauWrOZfU_fN208svwfvyuPsJnB6sJMjPeCF1OA4wpYMEzMH8ZUouy-Fcct5kYlE0rzUjMl7IXcbYZ7XJoFmfHWxJDvCHSNdtO0A3aC1pekuriv1nm5J-XZd2",
+  "session_id": "01a269d0-0000-7000-8000-000000000001",
+  "token_digest": "Yw3NKWbEM2aRElRIu7JbT_QSpJxzLbLIq8G4WBvXEN0"
+}

@@ -4960,6 +4960,27 @@
             "body"
           ],
           "additionalProperties": false
+        },
+        {
+          "type": "object",
+          "properties": {
+            "origin_seq": {
+              "$ref": "../common.json#/$defs/positive"
+            },
+            "item_kind": {
+              "type": "string",
+              "const": "relay_key"
+            },
+            "body": {
+              "$ref": "#/$defs/body_relay_key"
+            }
+          },
+          "required": [
+            "origin_seq",
+            "item_kind",
+            "body"
+          ],
+          "additionalProperties": false
         }
       ]
     },
@@ -5499,6 +5520,27 @@
         "session_id",
         "seq",
         "reason"
+      ],
+      "additionalProperties": false
+    },
+    "body_relay_key": {
+      "description": "ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md): the public boot key the guest of a session named in its newest start or resume answer or in a stale answer to a relay provisioning; the hub keeps the newest per session and lists the session to the central executor for a grant sealed to it",
+      "type": "object",
+      "properties": {
+        "session_id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "boot_key": {
+          "$ref": "../common.json#/$defs/b64u_32"
+        },
+        "at": {
+          "$ref": "../common.json#/$defs/time"
+        }
+      },
+      "required": [
+        "session_id",
+        "boot_key",
+        "at"
       ],
       "additionalProperties": false
     }

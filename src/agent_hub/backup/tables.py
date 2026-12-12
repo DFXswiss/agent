@@ -263,6 +263,10 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
+    # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
+    # 3a): appended, never changed (E-66)
+    TableRule("relay_key", SESSION_ROWS, append_only=True),
+    TableRule("relay_grant", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
@@ -382,6 +386,9 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # the operator's secrets sealed to the central executors (ADR-538 section 5): hub-wide ciphertext, every version
+    # kept (E-66), the writer may only insert
+    TableRule("central_secret", ALL_ROWS, append_only=True),
     # context checkpoints and pull-request links reference their task (and the chunks their object): after `task`
     TableRule("context_object", ORG_ROWS),
     TableRule("context_chunk", CONTEXT_CHUNK_ROWS),

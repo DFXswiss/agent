@@ -241,6 +241,28 @@
                 "type": "boolean",
                 "description": "the session's task is closed: its work VMs go at once (ADR-080 section 5); absent means false"
               },
+              "relay": {
+                "type": "object",
+                "description": "ADR-538 section 3a: the newest session grant of the central model relay for the session, sealed to the boot key its runner reported last (04-crypto.md section 4.15c); only for a runner that announced model.relay, absent without one",
+                "properties": {
+                  "grant_id": {
+                    "$ref": "../common.json#/$defs/uuid"
+                  },
+                  "boot_key": {
+                    "$ref": "../common.json#/$defs/b64u_32"
+                  },
+                  "sealed": {
+                    "type": "string",
+                    "pattern": "^[A-Za-z0-9_-]{64,4096}$"
+                  }
+                },
+                "required": [
+                  "grant_id",
+                  "boot_key",
+                  "sealed"
+                ],
+                "additionalProperties": false
+              },
               "interrupt_at": {
                 "$ref": "../common.json#/$defs/time",
                 "description": "the hub time of the newest interrupt the hub accepted during the current turn of this working session, while that turn lasts; the runner carries it out once, also when the hint session.control was lost (agent_hub.sessions.controls); absent without one"
@@ -1352,15 +1374,87 @@
             },
             "functions": {
               "type": "array",
-              "maxItems": 3,
+              "maxItems": 5,
               "items": {
                 "type": "string",
                 "enum": [
                   "operations",
                   "pull_outcomes",
-                  "requests"
+                  "relay",
+                  "requests",
+                  "secrets"
                 ]
               }
+            },
+            "relay": {
+              "type": "object",
+              "description": "ADR-538 section 3a (contracts/changes/ADR-538-P3-relay.md): only for a valid central executor that announced central.relay - the live sessions on platform devices whose runner announced model.relay and reported a boot key; the executor issues a grant for each listed without one (grant_id null) and serves the newest grant the hub lists",
+              "properties": {
+                "sessions": {
+                  "type": "array",
+                  "maxItems": 10000,
+                  "items": {
+                    "type": "object",
+                    "properties": {
+                      "session_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "device_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "org_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "owner_id": {
+                        "$ref": "../common.json#/$defs/uuid"
+                      },
+                      "boot_key": {
+                        "$ref": "../common.json#/$defs/b64u_32"
+                      },
+                      "family": {
+                        "type": "string",
+                        "pattern": "^[a-z][a-z0-9_]{0,31}$"
+                      },
+                      "access": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/access_order"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ],
+                        "description": "the session's current access order, the object of sessions[].access (ADR-818 section 5); null while it has none"
+                      },
+                      "grant_id": {
+                        "anyOf": [
+                          {
+                            "$ref": "../common.json#/$defs/uuid"
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      }
+                    },
+                    "required": [
+                      "session_id",
+                      "device_id",
+                      "org_id",
+                      "owner_id",
+                      "boot_key",
+                      "family",
+                      "access",
+                      "grant_id"
+                    ],
+                    "additionalProperties": false
+                  }
+                }
+              },
+              "required": [
+                "sessions"
+              ],
+              "additionalProperties": false
             },
             "executor": {
               "type": "boolean"

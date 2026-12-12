@@ -84,6 +84,7 @@ from agent_core.signing import (
     response_text,
     sha256_hex,
 )
+from agent_hub.central import secretformat
 from agent_hub.clock import Clock, epoch_seconds, system_clock
 from agent_hub.config import LIMITS
 from agent_hub.crypto import central, platformkey
@@ -92,7 +93,7 @@ from agent_hub.crypto import invite as invite_codes
 from agent_hub.crypto.encoding import b64u_decode, b64u_encode
 from agent_hub.crypto.encoding import format_time as entry_time
 from agent_hub.crypto.errors import CryptoError
-from agent_hub.crypto.ids import is_uuid7
+from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.crypto.keys import ed25519_private, ed25519_public_raw, ed25519_seed, ed25519_verify
 from agent_hub.log.entries import (
     PLATFORM_POLICIES,
@@ -554,6 +555,106 @@ def certify_central(operator: Operator, device: str, out: TextIO) -> None:
     print(f"central certificate of {device} at seq {log.state.seq} {made}", file=out)
 
 
+SECRET_KINDS = {
+    "platform-key": "platform_model_key",
+    "management-key": "platform_management_key",
+    "pool": "operator_subscription",
+}
+"""The `--kind` of `secret` and the kind of the central secret (ADR-538 section 5)."""
+MAX_SECRET_BYTES = 4096
+
+
+def central_recipients(
+    log: VerifiedPlatformLog, certificates: Sequence[object], root_public: bytes
+) -> dict[str, bytes]:
+    """The central executors to seal to, with their device `kem` from the log verified here (ADR-538 section 1): every
+    certificate of the hub's list whose root signature verifies and whose device that log certifies now, by a
+    certification made at or before the certificate's `seq`; never a device from the hub's word alone."""
+    state = log.state
+    found: dict[str, bytes] = {}
+    for item in certificates:
+        try:
+            body = central.verify_certificate(root_public, item)
+        except CryptoError:
+            continue
+        device, seq = cast(str, body["device"]), cast(int, body["seq"])
+        if state.status(device) != CERTIFIED or state.devices[device] > seq:
+            continue
+        found[device] = b64u_decode(state.certifications[state.devices[device]].kem, 32)
+    return found
+
+
+def secret_value(path: Path) -> str:
+    """The secret of a file the operator names: one printable token (as `OPENROUTER_KEY_FILE` and a token file hold
+    it), never echoed."""
+    try:
+        data = path.read_bytes()
+    except OSError:
+        raise Refused("secret_unreadable") from None
+    text = data.decode("ascii", errors="replace").strip()
+    if not text or len(text) > MAX_SECRET_BYTES or any(not "!" <= char <= "~" for char in text):
+        raise Refused("secret_invalid")
+    return text
+
+
+def seal_secret(
+    operator: Operator,
+    *,
+    kind: str,
+    name: str,
+    body: dict[str, object],
+) -> tuple[list[dict[str, Any]], int]:
+    """The items of the next version of the secret `(kind, name)` for every central executor (module docstring of
+    `agent_hub.central.secretformat`) and that version."""
+    log, _pending = operator.snapshot()
+    if log is None:
+        raise Refused("log_empty")
+    root_public = ed25519_public_raw(operator.key)
+    recipients = central_recipients(log, operator.request("GET", "/v1/platform/central")["certificates"], root_public)
+    if not recipients:
+        raise Refused("no_central_executor")
+    known = [
+        item
+        for item in operator.request("GET", "/v1/platform/central-secrets")["secrets"]
+        if item["kind"] == kind and item["name"] == name
+    ]
+    secret_id = str(known[0]["id"]) if known else uuid7()
+    version = int(known[0]["version"]) + 1 if known else 1
+    created = entry_time(operator.clock())
+    items = [
+        secretformat.seal(
+            operator.key,
+            {"created_at": created, "device": device, "id": secret_id, "kind": kind, "name": name, "version": version},
+            kem,
+            body,
+        )
+        for device, kem in sorted(recipients.items())
+    ]
+    return items, version
+
+
+def put_secret(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`secret`: import one of the operator's secrets sealed to every central executor (ADR-538 sections 2 and 5): the
+    platform key, the management key of the DFX key issuer, or a token of the operator's pool (`--name` its label,
+    `--owner` the operator's account its `use: pool` record belongs to); `--remove` ends it. Repeating it writes a new
+    version; after a new central executor is named it seals the newest value for it as well."""
+    kind = SECRET_KINDS[args.kind]
+    pool = kind == "operator_subscription"
+    if pool != (args.name is not None) or pool != (args.owner is not None):
+        raise UsageError("--name and --owner with --kind pool only, and both then")
+    if args.remove == (args.file is not None):
+        raise UsageError("exactly one of --file and --remove")
+    name = args.name if pool else secretformat.KINDS[kind]
+    body: dict[str, object] = {"secret": None if args.remove else secret_value(Path(args.file))}
+    if pool:
+        body["owner"] = args.owner
+    items, version = seal_secret(operator, kind=kind, name=str(name), body=body)
+    body.clear()
+    answer = operator.request("POST", "/v1/platform/central-secrets", {"items": items})
+    results = sorted(f"{entry['device']}:{entry['result']}" for entry in answer["results"])
+    print(f"secret {kind} {name} version {version}: {' '.join(results)}", file=out)
+
+
 def show_waiting(operator: Operator, out: TextIO) -> None:
     """Print the workgroups whose tasks wait for the operator (one line each)."""
     data = operator.request("GET", "/v1/platform/waiting")
@@ -661,11 +762,19 @@ def dispatch(args: argparse.Namespace, http: httpx.Client | None, clock: Clock, 
         simple(operator, {"type": "platform_policy", "name": args.name, "on": args.value == "on"}, out)
     elif command == "grant-operator-subscriptions":
         simple(operator, {"type": "org_operator_subscriptions", "org": args.org, "granted": not args.revoke}, out)
-    elif command == "central":
-        certify_central(operator, args.device, out)
+    elif command in ("central", "secret"):
+        central_command(operator, args, out)
     else:
         roles(operator, args, out)
     return EXIT_OK
+
+
+def central_command(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
+    """`central` and `secret` (ADR-538 sections 1 and 5)."""
+    if args.platform_command == "central":
+        certify_central(operator, args.device, out)
+    else:
+        put_secret(operator, args, out)
 
 
 def devices(operator: Operator, args: argparse.Namespace, out: TextIO) -> None:
@@ -746,6 +855,12 @@ def register(subparsers: argparse._SubParsersAction[Any]) -> None:
     command("key", "create or renew the platform key and wrap it for every certified platform device (ADR-470)")
     named_central = command("central", "name a certified platform device a central executor (ADR-538)")
     named_central.add_argument("--device", type=uuid_text, required=True)
+    secret = command("secret", "import a secret of the operator sealed to every central executor (ADR-538 section 5)")
+    secret.add_argument("--kind", choices=sorted(SECRET_KINDS), required=True)
+    secret.add_argument("--file", default=None, help="the file that holds the secret (never an argument)")
+    secret.add_argument("--remove", action="store_true", help="end the secret")
+    secret.add_argument("--name", default=None, help="--kind pool: the label of the pool entry")
+    secret.add_argument("--owner", type=uuid_text, default=None, help="--kind pool: the operator's account")
     decertify = command("decertify", "decertify a platform device")
     decertify.add_argument("--device", type=uuid_text, required=True)
     users = command("certify-user", "certify the identity keys of existing accounts (direct admission, ADR-060)")

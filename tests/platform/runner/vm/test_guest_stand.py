@@ -24,6 +24,9 @@ from agent_runner.vm.records import VmRow
 from .guests import NOW, ORG, PREFIX, WG_A, Harness
 from .test_lifecycle import settings, stop_vm_of
 
+RELAY = ("ADR-538-P3-relay",)
+"""The guest change the minimum stand requires since ADR-538 step P3 (`guest_stand.MIN_CHANGES`)."""
+
 
 def old_and_new(harness: Harness, *, old: str = "0.2.0", new: str = "0.12.0") -> None:
     """`g1` (guest `old`) was ready when the first VM was made; `g2` (guest `new`) is the newest ready golden."""
@@ -34,7 +37,7 @@ def old_and_new(harness: Harness, *, old: str = "0.2.0", new: str = "0.12.0") ->
 def test_a_running_vm_below_the_minimum_is_passed_over_for_a_current_one(harness: Harness) -> None:
     old_and_new(harness)
     first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
 
     async def body(manager: VmManager) -> VmRow:
         return await manager.ensure_vm(ORG, WG_A, prefer=[first.id])
@@ -54,7 +57,7 @@ def test_a_stopped_vm_below_the_minimum_is_not_restarted_for_a_session(harness: 
     old_and_new(harness)
     stopped: VmRow = stop_vm_of(harness, WG_A)
     harness.session(stopped.id, WG_A, "suspended")
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
     chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
     assert chosen.golden_version == "g2"
     assert {(item["id"], item["state"]) for item in harness.live()} == {
@@ -66,7 +69,7 @@ def test_a_stopped_vm_below_the_minimum_is_not_restarted_for_a_session(harness: 
 def test_without_room_for_a_new_vm_a_session_waits_instead_of_hanging_on_an_old_guest(harness: Harness) -> None:
     old_and_new(harness)
     harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
-    harness.add_golden("g2", minute=5, guest="0.12.0")
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
 
     async def body(manager: VmManager) -> VmRow:
         manager.env.disk_free_mib = lambda: 1024  # the device's admission refuses a new VM
@@ -90,13 +93,27 @@ def test_the_stand_rules() -> None:
     assert guest_stand.MIN_GUEST_TEXT == "0.3.0"
     assert [below(value) for value in (None, "x", "0.2.0", "0.3.0", "0.12.0")] == [True, True, True, False, False]
     assert Stand({}, None).enforced is False
-    stand = Stand({"a": "0.2.0", "b": "0.12.0"}, "b")
+    stand = Stand({"a": "0.2.0", "b": "0.12.0"}, "b", {"b": frozenset(RELAY)})
     assert (stand.enforced, stand.unsupported("a"), stand.unsupported("b"), stand.unsupported("gone")) == (
         True,
         True,
         False,
         True,
     )
+    # ADR-538 section 4, step P3: a guest of the version without the relay change is below the minimum as well
+    raised = Stand({"a": "0.12.0", "b": "0.12.0"}, "b", {"b": frozenset(RELAY)})
+    assert (raised.unsupported("a"), raised.unsupported("b")) == (True, False)
+    # a device whose newest golden lacks it is unchanged
+    assert Stand({"a": "0.12.0", "b": "0.12.0"}, "b").enforced is False
+
+
+def test_a_vm_without_the_relay_change_is_passed_over_once_a_golden_has_it(harness: Harness) -> None:
+    old_and_new(harness, old="0.12.0")
+    first: VmRow = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A))
+    harness.add_golden("g2", minute=5, guest="0.12.0", changes=RELAY)
+    chosen = harness.run(lambda manager: manager.ensure_vm(ORG, WG_A, prefer=[first.id]))
+    assert chosen.id != first.id
+    assert chosen.golden_version == "g2"
     rows: list[dict[str, Any]] = [
         {"version": "x", "state": "ready", "built_at": datetime(2026, 11, 30, tzinfo=UTC)},
         {"version": "y", "state": "building", "built_at": datetime(2026, 11, 30, 1, tzinfo=UTC)},

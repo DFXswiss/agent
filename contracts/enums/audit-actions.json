@@ -602,7 +602,23 @@
       "group": "platform"
     },
     {
+      "action": "relay_grant.put",
+      "group": "platform"
+    },
+    {
+      "action": "central_secret.put",
+      "group": "platform"
+    },
+    {
       "action": "read.platform.central",
+      "group": "read"
+    },
+    {
+      "action": "read.platform.central_secrets",
+      "group": "read"
+    },
+    {
+      "action": "read.device.central_secrets",
       "group": "read"
     },
     {

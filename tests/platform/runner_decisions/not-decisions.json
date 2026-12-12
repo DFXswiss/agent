@@ -486,6 +486,21 @@
     "agent_runner.workvm.testrun": {
       "ANSWER_MARGIN": "transport",
       "POLL_SECONDS": "transport"
+    },
+    "agent_runner.model.provision": {
+      "platform_policy": "format"
+    },
+    "agent_runner.model.relay": {
+      "GRANT_WAIT_S": "transport",
+      "POLL_S": "transport"
+    },
+    "agent_runner.relay.server": {
+      "CONNECT_TIMEOUT": "transport",
+      "HANDLER_TIMEOUT": "transport",
+      "READ_TIMEOUT": "transport"
+    },
+    "agent_runner.relay.tasks": {
+      "FLUSH_S": "transport"
     }
   },
   "settings": {}

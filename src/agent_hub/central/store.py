@@ -25,7 +25,12 @@ deleted (E-66; the writer may only insert); a device that is no longer valid kee
 - `operations` (`central.operations`): the credential operations of sessions on platform devices are routed to it
   (`route_operation`);
 - `pull_outcomes` (`central.pull_outcomes`): named in the flag only; `POST /v1/device/pr-outcomes` accepts the reports
-  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`).
+  of every valid central executor for sessions on platform devices anyway (`agent_hub.tasks.completion`);
+- `relay` (`central.relay`, ADR-538 section 3a): the central model relay - the hub lists the sessions whose grants it
+  issues and serves, and stores the grants (`agent_hub.central.relay`);
+- `secrets` (`central.secrets`, ADR-538 sections 2 and 5): the operator's secrets sealed to the central executors
+  (`agent_hub.central.secrets`) - the platform key, the management key of the DFX key issuer and the operator's pool;
+  a runner device of the platform stops issuing DFX keys and measuring the platform key's spend while it is named.
 
 The flag of the desired state (`agent_hub.central.device_state`) names the functions that run centrally now. Devices of
 an organization are the recorded exception of ADR-538 section 6 until open decision D-538-1: for them no function is
@@ -64,11 +69,14 @@ from agent_hub.platformjoin.sql import self_joined
 from agent_hub.platformjoin.store import certified_seq
 
 Connection = psycopg.Connection[Any]
-REQUESTS, OPERATIONS, PULL_OUTCOMES = "requests", "operations", "pull_outcomes"
+REQUESTS, OPERATIONS, PULL_OUTCOMES, RELAY = "requests", "operations", "pull_outcomes", "relay"
+SECRETS = "secrets"
 FEATURES = {
     REQUESTS: "central.requests",
     OPERATIONS: "central.operations",
     PULL_OUTCOMES: "central.pull_outcomes",
+    RELAY: "central.relay",
+    SECRETS: "central.secrets",
 }
 """The functions a central executor takes and the feature its runner announces for each (module docstring)."""
 HANDOVER = "central.handover"

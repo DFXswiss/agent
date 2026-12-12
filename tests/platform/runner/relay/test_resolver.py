@@ -1,0 +1,217 @@
+"""U-RUN-relay (ADR-538 section 3a "Access kinds and credentials"; ADR-818 section 5): how the central executor opens
+the credential of an order - the owner's record, the further subscription with its sealed use and its token's time,
+an operator subscription of the executor's pool, the platform key - and the reason of every refusal. It takes no
+other access."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+from types import SimpleNamespace
+from typing import Any
+
+import pytest
+
+from agent_runner.credentials import cache, subscriptions
+from agent_runner.model import orders
+from agent_runner.relay import book as books
+from agent_runner.relay import families, resolver
+
+OWNER = "01a269d0-0000-7000-8000-000000000006"
+ORG = "01a269d0-0000-7000-8000-000000000007"
+RECORD = "01a269d0-0000-7000-8000-00000000000a"
+NOW = datetime(2026, 12, 12, 12, 0, tzinfo=UTC)
+CLAUDE = families.FAMILIES["claude"]
+SUBSCRIPTION, API_KEY = CLAUDE.kinds["subscription"], CLAUDE.kinds["api_key"]
+PLATFORM = families.FAMILIES["openrouter"].kinds["platform"]
+
+
+def listed(access: dict[str, Any] | None) -> books.Listed:
+    return books.Listed("s", "d", ORG, OWNER, "A" * 43, "claude", access, None)
+
+
+@pytest.fixture
+def context(monkeypatch: pytest.MonkeyPatch) -> Any:
+    @asynccontextmanager
+    async def nothing(_pool: Any) -> AsyncIterator[Any]:
+        yield None
+
+    monkeypatch.setattr(resolver, "store_session", nothing)
+    return SimpleNamespace(
+        pool=None, config=SimpleNamespace(model_upstream_anthropic="https://a", model_upstream_openrouter="https://o")
+    )
+
+
+def make(context: Any, **over: Any) -> resolver.ExecutorResolver:
+    options: dict[str, Any] = {
+        "platform_key": lambda: "PLATFORMKEY",
+        "pool_allowed": lambda org: False,
+        "now": lambda: NOW,
+    }
+    options.update(over)
+    return resolver.ExecutorResolver(context, **options)
+
+
+def opened(monkeypatch: pytest.MonkeyPatch, body: dict[str, Any] | Exception) -> None:
+    @asynccontextmanager
+    async def fake(_context: Any, _owner: str, _kind: str) -> AsyncIterator[dict[str, Any]]:
+        if isinstance(body, Exception):
+            raise body
+        yield body
+
+    monkeypatch.setattr(cache, "opened", fake)
+
+
+def run(found: resolver.ExecutorResolver, item: books.Listed, injection: families.Injection) -> Any:
+    return asyncio.run(found.secret(item, injection))
+
+
+def test_the_upstreams(context: Any) -> None:
+    found = make(context)
+    assert found.upstream(SUBSCRIPTION) == "https://a"
+    assert found.upstream(PLATFORM) == "https://o"
+    assert found.upstream(families.Injection("x", "MODEL_UPSTREAM_OTHER", families.bearer)) is None
+    context.config = SimpleNamespace()
+    assert found.upstream(PLATFORM) == resolver.DEFAULT_UPSTREAM_OPENROUTER
+
+
+def test_the_platform_key(context: Any) -> None:
+    found = run(make(context), listed({"seq": 1, "kind": "platform"}), PLATFORM)
+    assert found.value == "PLATFORMKEY"
+    assert (
+        run(make(context, platform_key=lambda: None), listed({"seq": 1, "kind": "platform"}), PLATFORM)
+        == orders.UNREADABLE
+    )
+
+
+def test_the_owners_own_record(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    own = listed({"seq": 1, "kind": "subscription", "source": "own"})
+    opened(monkeypatch, {"token": "OWNTOKEN"})
+    found = run(make(context), own, SUBSCRIPTION)
+    assert (found.value, found.fields) == ("OWNTOKEN", {"owner_id": OWNER})
+    opened(monkeypatch, {"key": "OWNKEY"})
+    assert run(make(context), listed({"seq": 1, "kind": "api_key", "source": "own"}), API_KEY).value == "OWNKEY"
+    # a body of a further subscription is no own access; a body without its secret does not open
+    opened(monkeypatch, {"token": "T", "use": {"pool": True, "orgs": []}})
+    assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
+    opened(monkeypatch, {"other": 1})
+    assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
+    opened(monkeypatch, cache.CredentialUnavailable("missing"))
+    assert run(make(context), own, SUBSCRIPTION) == orders.ABSENT
+    opened(monkeypatch, cache.CredentialUnavailable("key_missing"))
+    assert run(make(context), own, SUBSCRIPTION) == orders.UNREADABLE
+
+
+def shared_record(
+    monkeypatch: pytest.MonkeyPatch,
+    body: dict[str, Any] | Exception,
+    *,
+    cached: bool = True,
+    primary: bool = False,
+    fetch: Any = None,
+) -> None:
+    found = subscriptions.Subscription(
+        id=RECORD, owner="01a269d0-0000-7000-8000-00000000000b", primary=primary, version=1, record={}
+    )
+
+    async def cached_of(_conn: Any, _record: str) -> Any:
+        return found if cached else None
+
+    async def fetched(_context: Any, _record: str) -> Any:
+        if isinstance(fetch, Exception):
+            raise fetch
+        return fetch
+
+    @asynccontextmanager
+    async def opened_record(_context: Any, _found: Any) -> AsyncIterator[dict[str, Any]]:
+        if isinstance(body, Exception):
+            raise body
+        yield body
+
+    monkeypatch.setattr(subscriptions, "cached", cached_of)
+    monkeypatch.setattr(subscriptions, "fetch", fetched)
+    monkeypatch.setattr(subscriptions, "opened", opened_record)
+
+
+SHARED = {"seq": 2, "kind": "subscription", "source": "shared", "subscription_id": RECORD}
+
+
+def test_a_further_subscription_with_its_sealed_use(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    shared_record(
+        monkeypatch,
+        {"token": "SHAREDTOKEN", "use": {"pool": False, "orgs": [ORG]}, "expires_at": "2026-12-13T00:00:00.000Z"},
+    )
+    found = run(make(context), listed(SHARED), SUBSCRIPTION)
+    assert (found.value, found.fields) == ("SHAREDTOKEN", {"owner_id": "01a269d0-0000-7000-8000-00000000000b"})
+
+
+@pytest.mark.parametrize(
+    ("body", "pool", "reason"),
+    [
+        ({"token": "T", "use": {"pool": False, "orgs": ["other"]}}, False, orders.SEALED_USE),
+        ({"token": "T", "use": {"pool": True, "orgs": []}}, False, orders.SEALED_USE),
+        ({"token": "T", "use": "x"}, True, orders.SEALED_USE),
+        ({"token": "", "use": {"pool": True, "orgs": []}}, True, orders.RECORD_INVALID),
+        (
+            {"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "2026-12-12T11:00:00.000Z"},
+            True,
+            orders.TOKEN_EXPIRED,
+        ),
+        ({"token": "T", "use": {"pool": True, "orgs": []}, "expires_at": "soon"}, True, orders.TOKEN_EXPIRED),
+    ],
+)
+def test_a_further_subscription_that_does_not_serve(
+    context: Any, monkeypatch: pytest.MonkeyPatch, body: dict[str, Any], pool: bool, reason: str
+) -> None:
+    shared_record(monkeypatch, body)
+    assert run(make(context, pool_allowed=lambda org: pool), listed(SHARED), SUBSCRIPTION) == reason
+
+
+def test_the_pool_use_while_the_organization_may_use_the_operators_subscriptions(
+    context: Any, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    shared_record(monkeypatch, {"token": "POOLTOKEN", "use": {"pool": True, "orgs": []}, "expires_at": 5})
+    assert run(make(context, pool_allowed=lambda org: org == ORG), listed(SHARED), SUBSCRIPTION).value == "POOLTOKEN"
+
+
+def test_a_further_subscription_that_cannot_be_had(context: Any, monkeypatch: pytest.MonkeyPatch) -> None:
+    shared_record(monkeypatch, {}, cached=False, fetch=None)
+    assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.ABSENT
+    shared_record(monkeypatch, {}, cached=False, fetch=RuntimeError("hub"))
+    assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.UNREADABLE
+    shared_record(monkeypatch, {}, primary=True)
+    assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.ABSENT
+    shared_record(monkeypatch, cache.CredentialUnavailable("invalid"))
+    assert run(make(context), listed(SHARED), SUBSCRIPTION) == orders.RECORD_INVALID
+    fetched = subscriptions.Subscription(id=RECORD, owner="o", primary=False, version=1, record={})
+    shared_record(monkeypatch, {"token": "T", "use": {"pool": False, "orgs": [ORG]}}, cached=False, fetch=fetched)
+    assert run(make(context), listed(SHARED), SUBSCRIPTION).value == "T"
+
+
+def test_no_token_file_is_served(context: Any) -> None:
+    # ADR-538 section 2: the pool comes as further subscriptions with `use: pool` (`source: shared`), never a file
+    on_file = {"seq": 3, "kind": "subscription", "source": "file", "file": "a"}
+    assert run(make(context), listed(on_file), SUBSCRIPTION) == orders.ABSENT
+
+
+@pytest.mark.parametrize(
+    ("access", "injection"),
+    [
+        ({"seq": 1, "kind": "subscription", "source": "shared"}, SUBSCRIPTION),
+        ({"seq": 1, "kind": "api_key", "source": "shared", "subscription_id": RECORD}, API_KEY),
+        ({"seq": 1, "kind": "api_key", "source": "file", "file": "a"}, API_KEY),
+        ({"seq": 1, "kind": "subscription"}, SUBSCRIPTION),
+        (None, SUBSCRIPTION),
+    ],
+)
+def test_an_order_out_of_form_is_invalid(context: Any, access: Any, injection: families.Injection) -> None:
+    assert run(make(context), listed(access), injection) == orders.ORDER_INVALID
+
+
+def test_the_sealed_use() -> None:
+    assert resolver.sealed_use_allows({"orgs": [ORG]}, ORG, False)
+    assert resolver.sealed_use_allows({"pool": True}, ORG, True)
+    assert not resolver.sealed_use_allows({"pool": True}, ORG, False)
+    assert not resolver.sealed_use_allows(None, ORG, True)

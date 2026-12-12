@@ -89,6 +89,7 @@ from typing import Any
 
 from agent_hub.agents import hosted
 from agent_hub.capacity import marks
+from agent_hub.central import relay
 from agent_hub.contexts import start_failures
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
@@ -147,9 +148,18 @@ def _interrupts(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
 def _orders(request: StateRequest, sessions: list[dict[str, Any]]) -> None:
     """`access` of each session the hub decided the model access of (module docstring)."""
     found = access.orders(request.connection, [item["session_id"] for item in sessions])
+    # the sealed grant of the central model relay for the boot key the device reported last (ADR-538 section 3a)
+    grants = relay.grants_for(
+        request.connection,
+        request.device_id,
+        [item["session_id"] for item in sessions],
+        request.config.platform_root_key,
+    )
     for item in sessions:
         if item["session_id"] in found:
             item["access"] = found[item["session_id"]]
+        if item["session_id"] in grants:
+            item["relay"] = grants[item["session_id"]]
 
 
 def _placed(request: StateRequest, sessions: list[dict[str, Any]]) -> None:

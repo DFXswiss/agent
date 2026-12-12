@@ -84,6 +84,7 @@ from uuid import UUID
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.central import relay
 from agent_hub.errors import HubError
 from agent_hub.models import access, dfx, limits, occasions, quotas
 from agent_hub.notifications import rules
@@ -95,9 +96,11 @@ from agent_hub.outbox.bodies import (
     DfxKeyStateBody,
     OperatorQuotaBody,
     QuotaBody,
+    RelayKeyBody,
     SessionWaitBody,
     UsageBody,
 )
+from agent_hub.scheduler import settings as scheduler_settings
 from agent_hub.sessions.taskstate import Actor, TaskRow, lock_task, refresh_task
 from agent_hub.subscriptions import history
 
@@ -197,9 +200,48 @@ def quota_read(item: ItemContext, body: QuotaBody) -> None:
     _read(item, [(key, [entry.model_dump() for entry in body.windows], moment(body.fetched_at))])
 
 
+def session_of(item: ItemContext, session_id: str) -> tuple[UUID, UUID, UUID, UUID]:
+    """`session_on_device`, or a session the pushing central executor serves through the model relay (ADR-538
+    section 3a: the relay reports what the provider answered, `agent_hub.central.relay.session_served`)."""
+    try:
+        return session_on_device(item, session_id)
+    except HubError as error:
+        settings = scheduler_settings.access()
+        if error.code != "forbidden" or settings is None:
+            raise
+        if not relay.session_served(item.connection, item.device, settings.root_key, session_id):
+            raise
+    row = item.connection.execute(
+        "SELECT org_id, wg_id, task_id, id FROM hub.session WHERE id = %s", (session_id,)
+    ).fetchone()
+    found = cast(tuple[UUID, UUID, UUID, UUID], row)
+    return found[0], found[1], found[2], found[3]
+
+
+def relay_key(item: ItemContext, body: RelayKeyBody) -> None:
+    """Keep the boot key a runner reported for a session on it (ADR-538 section 3a, `agent_hub.central.relay`)."""
+    _org, _wg, _task, session = session_on_device(item, body.session_id)
+    relay.record_key(item.connection, item.device, session, body.boot_key, min(moment(body.at), item.now))
+
+
+def relayed_elsewhere(item: ItemContext, session_id: str) -> bool:
+    """The session runs through the central model relay and the pushing device is not the executor that serves it
+    (ADR-538 section 3a, `agent_hub.central.relay.relayed`): what such a device saw is the relay's answer, also the
+    relay's own refusal of an ended grant, never a fact about the owner's access - only the relay reports it."""
+    settings = scheduler_settings.access()
+    if settings is None:
+        return False
+    if relay.session_served(item.connection, item.device, settings.root_key, session_id):
+        return False
+    return relay.relayed(item.connection, settings.root_key, session_id)
+
+
 def access_observation(item: ItemContext, body: AccessObservationBody) -> None:
-    """Keep what a session's gateway observed and the limit it makes (module docstring)."""
-    org, _wg, _task, session = session_on_device(item, body.session_id)
+    """Keep what a session's gateway observed and the limit it makes (module docstring); for a session that runs
+    through the central model relay only what its executor reports (`relayed_elsewhere`)."""
+    org, _wg, _task, session = session_of(item, body.session_id)
+    if relayed_elsewhere(item, body.session_id):
+        return
     found = limits.ordered(item.connection, session, body.seq)
     if found is None:
         raise HubError("not_found")
@@ -224,7 +266,7 @@ def access_refused(item: ItemContext, body: AccessRefusedBody) -> None:
     """Keep that the runner's own check refused an access order and decide again for the session (module
     docstring). A refusal for production logs (`LOGS_READ`) is only decided again: the decision leaves DFX access out
     for that task by itself (`access.Facts.logs`), and no other task on the device loses it."""
-    org, _wg, _task, session = session_on_device(item, body.session_id)
+    org, _wg, _task, session = session_of(item, body.session_id)
     if body.reason == LOGS_READ:
         if limits.ordered(item.connection, session, body.seq) is None:
             raise HubError("not_found")  # an order the hub never made, as for every reason
@@ -312,6 +354,7 @@ HANDLERS: Mapping[str, Handler] = {
     "session_wait": session_wait,
     "access_observation": access_observation,
     "access_refused": access_refused,
+    "relay_key": relay_key,
 }
 BASE_KINDS = frozenset(
     {
@@ -322,6 +365,7 @@ BASE_KINDS = frozenset(
         "session_wait",
         "access_observation",
         "access_refused",
+        "relay_key",
     }
 )
 """This area's handlers are the base handlers of these kinds (`agent_hub.outbox.chains`, ADR-037)."""

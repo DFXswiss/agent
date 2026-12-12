@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-relay-grants-post.response.json",
+  "title": "POST /v1/device/relay-grants response",
+  "description": "Body of a successful response to POST /v1/device/relay-grants (ADR-538 section 3a): the grants stored, and the grants refused with the reason - not_central (no valid central certificate or no feature central.relay), not_listed (the hub does not list the session to central executors), stale_key (another boot key is the session's current one).",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "$ref": "../common.json#/$defs/uuid"
+      }
+    },
+    "refused": {
+      "type": "array",
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "grant_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "not_central",
+              "not_listed",
+              "stale_key"
+            ]
+          }
+        },
+        "required": [
+          "grant_id",
+          "reason"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "stored",
+    "refused"
+  ],
+  "additionalProperties": false
+}

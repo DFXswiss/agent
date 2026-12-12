@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/relay_grant.put.json",
+  "title": "audit detail relay_grant.put",
+  "description": "detail of audit rows with action relay_grant.put: a central executor (the row's device_id) posted session grants of the central model relay (ADR-538 section 3a): how many the hub stored and how many it refused. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "stored": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 500
+    },
+    "refused": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 500
+    }
+  },
+  "required": [
+    "stored",
+    "refused"
+  ],
+  "additionalProperties": false
+}

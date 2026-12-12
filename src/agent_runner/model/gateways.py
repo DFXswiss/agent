@@ -106,7 +106,7 @@ from typing import Any
 from agent_runner.credentials import cache
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.errors import GuestError, GuestRefused
-from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, revocation
+from agent_runner.model import access, hosted, operator, ordered, orders, pauses, provision, relay, revocation
 from agent_runner.model.access import Stamp, provisions
 from agent_runner.orgs.db import session as store_session
 from agent_runner.prompts.resume import child_model, desired_of
@@ -177,6 +177,8 @@ async def target(
     (`read_order`)."""
     kind, owner = session.model_access, session.owner_id or ""
     wanted, order = read
+    if relay.central(env.desired) and await relay.applies(env, session.vm_id):
+        return await relay_target(env, session, order, wanted)
     if order is not None:
         found = await ordered_target(env, session, wanted, order)
         if found is not None:
@@ -198,6 +200,66 @@ async def target(
 
 
 Target = tuple[Stamp, dict[str, Any] | None] | str
+
+
+def _kind_step(env: SessionEnv, session: LocalSession, order: orders.Order) -> str | None:
+    """The step of `ordered_target` for an order of another kind than the session runs on: `KEEP` for a main session
+    (the step `model_fallback` carries it out), `MOVED` for a subagent whose gateway cannot take it in place; None:
+    the order is carried out in place."""
+    if order.kind == session.model_access:
+        return None
+    if session.depth == 0:
+        return KEEP
+    if not {order.kind, session.model_access} <= IN_PLACE:
+        _line(env, f"order_of_another_kind session_id={session.id} seq={order.seq} kind={order.kind}")
+        return MOVED
+    return None
+
+
+async def relay_target(
+    env: SessionEnv, session: LocalSession, order: orders.Order | None, wanted: Any = None
+) -> Target:
+    """`target` of a session whose gateway reaches the central model relay (ADR-538 section 3a, `model.relay`): no
+    record is opened and no secret built on this device. The order is carried out by the steps of `ordered_target`
+    (`_without_access`, `_kind_step`) - an order without an access is withdrawn (`ORDERED`; a subagent whose order
+    waits keeps its gateway), an order of another kind is carried out by the step `model_fallback` for a main session
+    (`KEEP`) and in place for a subagent of the same upstream (`IN_PLACE`), else `MOVED` -, and the ordered access
+    must serve the session's model (`ordered.model_of`, for a subagent the model it runs; `REFUSED` with
+    `access_refused` otherwise, as on the direct path). What the gateway gets is the relay form: the policy of the
+    ordered kind and the hub's newest grant for the guest's current boot key. Without such a grant the gateway keeps
+    what it holds (`KEEP`) and the key is reported again (`relay.report_key`), so the central executor issues one."""
+    if order is None:
+        return KEEP
+    if order.kind is None:
+        return await _without_access(env, session, order)
+    step = _kind_step(env, session, order)
+    if step is not None:
+        return step
+    if wanted is not None:
+        try:
+            choice = ordered.model_of(env, await child_model(env, wanted), order)
+            if session.depth > 0 and choice.model_id != session.model_id:
+                raise ordered.Refused(orders.MODEL_NOT_SERVED)
+        except ordered.Refused as refused:
+            await ordered.report(env, session.id, order, refused.reason)
+            return REFUSED
+    kind = str(order.kind)
+    policy: dict[str, Any] = {"models_allowed": provision.models_of(env.catalog, kind)}
+    budget = None
+    if kind == "platform":
+        found, budget = await access.platform_body(env, session.org_id, None, session.vm_id)
+        policy.update(found)
+    key = await relay.current_key(env, session.id)
+    grant = relay.grant_of(env, session.id, key)
+    if grant is None:
+        if key is not None:
+            await relay.report_key(env, session.id, key)
+        return KEEP
+    stamp = Stamp(
+        access=kind, owner_id=session.owner_id or "", budget=access.budget_stamp(budget), grant=str(grant["grant_id"])
+    )
+    held = provisions(env.context).stamps.get(session.id) == stamp
+    return stamp, None if held else relay.form(relay.placeholder(kind, policy), grant)
 
 
 async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, order: orders.Order) -> Target | None:
@@ -226,16 +288,12 @@ async def ordered_target(env: SessionEnv, session: LocalSession, wanted: Any, or
     - the owner's own record after a subscription of the organization: the record is opened as a start opens it
       (`ordered.provide`), the binding to the pool ends and the record is provisioned; a record that does not open
       is refused as above."""
-    child = session.depth > 0
     if order.kind is None:
         return await _without_access(env, session, order)
-    same = order.kind == session.model_access
-    if not same and not child:
-        return KEEP
-    if not same and not {order.kind, session.model_access} <= IN_PLACE:
-        _line(env, f"order_of_another_kind session_id={session.id} seq={order.seq} kind={order.kind}")
-        return MOVED
-    carried = _ordered_entry if same else _other_kind
+    step = _kind_step(env, session, order)
+    if step is not None:
+        return step
+    carried = _ordered_entry if order.kind == session.model_access else _other_kind
     try:
         return await carried(env, session, wanted, order)
     except ordered.Refused as refused:
@@ -347,6 +405,10 @@ def note_order(env: SessionEnv, session: LocalSession, stamp: Stamp, read: Read)
     target was made for (`read_order`) - not a newer one that arrived meanwhile, which the gateway does not hold."""
     if provisions(env.context).stamps.get(session.id) != stamp:
         return
+    if stamp.grant is not None:
+        # the relay reports what the provider answered on this access (ADR-538 section 3a step 7), never twice
+        orders.memory(env.context).held.pop(session.id, None)
+        return
     order = read[1]
     if order is not None and order.kind == session.model_access:
         orders.memory(env.context).held[session.id] = order.seq
@@ -441,7 +503,7 @@ async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -
         return False
     try:
         async with await env.client(row) as guest:
-            await guest.put_credential(session.id, body)
+            answer = await guest.put_credential(session.id, body)
     except GuestRefused as exc:
         budget = body.get("budget")
         if exc.error == "request_invalid" and isinstance(budget, Mapping) and "journal_through" in budget:
@@ -455,6 +517,8 @@ async def put(env: SessionEnv, session: LocalSession, body: Mapping[str, Any]) -
     except (GuestError, RunnerError) as exc:
         _line(env, f"credential_unreachable session_id={session.id} code={exc.code}")
         return False
+    if "relay" in body:
+        return await relay.answered(env, session.id, answer)
     return True
 
 

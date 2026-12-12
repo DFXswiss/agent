@@ -116,7 +116,8 @@ Signature/AAD labels (all prefixed with `P`): `invite-register\0` (registration 
 `agent-recover\0` **(new, ADR-071)**: the account of an agent alone proves possession with Ed25519 signatures instead
 of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after a pairing); `context\0` (manifest signature) and `context-chunk\0` (chunk AAD)
 **(new, KOR-33)**; `platform-key-cert\0`, `platform-wrap\0` and `platform-cred\0` **(new, ADR-470, §4.15)**;
-`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**;
+`platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**; `relay-grant\0` **(new, ADR-538 §3a, §4.15c)**; `central-secret\0` and `central-secret-sig\0` **(new, ADR-538 §5,
+§4.15d)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
 **(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
@@ -730,6 +731,57 @@ carries it, cannot open it (`agent_guest.bootkey`):
   the runner: a runner whose host is compromised can name a key of its own instead (the residual of ADR-538 §8).
   What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact
   that it opens.
+
+### 4.15c Session grant of the central model relay **(new, ADR-538 §3a, step P3 part 2, rule E-62)**
+
+The token with which the gateway of one session reaches the central model relay; issued by the central executor,
+sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner, which cannot open it
+(`agent_runner.relay.grants`, `agent_guest.relay_grant`):
+
+- **Document.** Body JSON (§1) `{"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id",
+  "token", "v": 1, "wire"}`: `grant_id`, `session_id`, `device_id` (the session's runner device) and `executor` (the issuing
+  central executor) UUIDv7; `family` and `wire` the session's provider family and its wire (ADR-538 §3a); `relay` the
+  relay's base URL (`https`, or `http` to a loopback double in tests); `token` b64u of 32 random bytes; `issued_at` a
+  time of §1. Any other key, version or form is refused at the guest (below).
+- **Sealing.** The single-shot HPKE seal of §1 to the boot key named in the grant order, `enc(32) ‖ ct`, empty AAD,
+  `info = P‖"relay-grant\0"‖session_id` (the ASCII of the UUID), so a grant sealed for one session does not open as
+  another session's. A seal the boot key of this start cannot open (the open fails as §4.15b, `hpke_short`,
+  `decrypt_failed`: a grant for an earlier boot key) is answered `200 {"grant": "stale", "boot_key"}` with the guest's
+  current key, which the runner keeps as a start answer's (`runner.session.boot_key`) and reports (`relay_key`); a
+  document that opens but is not a grant of this session and
+  grant ID (another session, another grant ID, another key set, version or form) is `400 request_invalid` with the
+  pointer `/relay/sealed` (05-runner.md §10.2a, `agent_guest.control_routes.credential`).
+- **At the relay.** The central executor keeps `SHA-256(token)` only, with the session, the boot key and the times
+  (`runner.relay_grant`); a request carries `Authorization: Bearer <b64u(token)>` and is matched by the hash in
+  constant time. The token is never logged, journaled or written by the guest (memory of the API process only, as a
+  credential, 05-runner.md §10.2).
+- **Not authenticated**, as §4.15b says for every item sealed to the boot key: what a grant authorizes is decided by
+  the relay, which accepts only a token it issued for a session the hub lists, never by the fact that it opens.
+- **Vectors.** `contracts/vectors/relay-grant.json`: a boot key, a sealed grant and its document (open only; HPKE
+  sealing draws an ephemeral key), a grant sealed under another session's `info` and a changed byte, each with its
+  error.
+
+### 4.15d Central secret **(new, ADR-538 §1, §2 and §5, step P3, rule E-62)**
+
+A secret of the operator - the platform key of DFX access, the management key of the DFX key issuer, a token of the
+operator's pool - sealed to the central executors and to nobody else (`agent_hub.central.secretformat`,
+`agent_runner.relay.secrets`). Before P5 "sealed to the central executor" means one entry per certified central
+executor, sealed to its device `kem` (ADR-538 §1); never to the platform key of §4.15, which every runner device holds
+until P6.
+
+- **Fields.** `{created_at, device, id, kind, name, version}`: `kind` `platform_model_key` (name `platform`),
+  `platform_management_key` (name `management`) or `operator_subscription` (name the label of the pool entry,
+  `[A-Za-z0-9._-]{1,64}`); `id` a UUIDv7 of the secret, the same for its versions and recipients; `version` from 1;
+  `device` the recipient; `created_at` a time of §1. Anything else is `header_invalid`.
+- **Body.** Body JSON `{secret}` - one printable token, or null for a removed secret - and for `operator_subscription`
+  also `owner` (the operator's account its `use: pool` record belongs to) and optionally `expires_at`.
+- **Sealing.** The single-shot HPKE seal of §1 to the recipient's device `kem` from the verified platform log, empty
+  AAD, `info = P‖"central-secret\0"‖canonical(fields)`.
+- **Signature.** Ed25519 of the platform root over `P‖"central-secret-sig\0"‖canonical({...fields, sealed})`: only the
+  operator authors one; the hub stores only items whose signature verifies and whose recipient is a valid central
+  executor now (§4.15a), and the recipient takes only such items addressed to itself.
+- **Vectors.** `contracts/vectors/central-secret.json` (`contracts/tools/make_relay_grant_vectors.py`): one item with
+  fixed keys, its opened body, and the refused cases.
 
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 

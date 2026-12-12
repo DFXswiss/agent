@@ -21,10 +21,10 @@ from typing import Any
 
 import httpx
 
-from agent_runner.model.provision import read_platform_key
 from agent_runner.quota.parsers import UsageInvalid, spend_snapshot
 from agent_runner.quota.reader import ClientFactory, default_client
 from agent_runner.quota.subscription import POLL_S, RATE_LIMIT_MIN_S, retry_after
+from agent_runner.relay import keys
 
 STALE_S = 3 * POLL_S
 METRIC_WINDOWS = ("daily", "weekly", "monthly", "total")
@@ -88,16 +88,19 @@ class SpendPoller:
 
 
 def spend_poller(context: Any, wall: Callable[[], float] = time.time) -> SpendPoller | None:
-    """The poller of a platform device with a configured key file (built once per daemon), else None."""
+    """The poller of a platform device with a configured key file, or of the central executor with its relay (built
+    once per daemon), else None. Its key comes from `relay.keys.spend_key`: the operator's central secret on the
+    central executor; none on a runner device once the hub says the secrets are central (ADR-538 section 7 item 4)."""
     found = getattr(context, ATTRIBUTE, None)
     if isinstance(found, SpendPoller):
         return found
     identity, config = getattr(context, "identity", None), context.config
-    if identity is None or identity.device.kind != "platform" or config.openrouter_key_file is None:
+    executor = getattr(config, "relay_url", None) is not None
+    if identity is None or identity.device.kind != "platform" or (config.openrouter_key_file is None and not executor):
         return None
     path = config.openrouter_key_file
     created = SpendPoller(
-        context=context, upstream=config.model_upstream_openrouter, key=lambda: read_platform_key(path), wall=wall
+        context=context, upstream=config.model_upstream_openrouter, key=lambda: keys.spend_key(context, path), wall=wall
     )
     setattr(context, ATTRIBUTE, created)
     return created

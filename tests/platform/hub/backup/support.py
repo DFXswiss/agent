@@ -622,6 +622,22 @@ class Estate:
                 "INSERT INTO hub.central_certificate (device_id, seq, sig, created_at) VALUES (%s, 0, %s, %s)",
                 (device.id, secrets.token_bytes(64), now),
             ),
+            # a secret of the operator sealed to a central executor (ADR-538 section 5): hub-wide ciphertext
+            (
+                "INSERT INTO hub.central_secret (id, version, device_id, kind, name, created_at, sealed, sig,"
+                " stored_at) VALUES (%s, 1, %s, 'operator_subscription', 'pool-a', %s, %s, %s, %s)",
+                (new_id(), device.id, now, secrets.token_bytes(96), secrets.token_bytes(64), now),
+            ),
+            # the boot key of the org's session and a grant of the central model relay sealed to it (ADR-538 3a)
+            (
+                "INSERT INTO hub.relay_key (session_id, device_id, boot_key, reported_at) VALUES (%s, %s, %s, %s)",
+                (self.session, device.id, bytes(range(32)), now),
+            ),
+            (
+                "INSERT INTO hub.relay_grant (grant_id, session_id, executor_id, boot_key, sealed, created_at)"
+                " VALUES (%s, %s, %s, %s, %s, %s)",
+                (new_id(), self.session, device.id, bytes(range(32)), secrets.token_bytes(96), now),
+            ),
             ("UPDATE hub.metric_rollup_cursor SET received_through = %s", (now,)),
             (
                 "INSERT INTO hub.usage_counter (session_id, requests, input_tokens, cost_micro_usd, cost_basis,"

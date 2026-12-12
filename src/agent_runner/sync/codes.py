@@ -131,6 +131,7 @@ ITEM_KINDS = (
     "access_observation",
     "access_refused",
     "job_memory",
+    "relay_key",
 )
 """Outbox item kinds in the order of `contracts/enums/outbox-item-kinds.json` (= the CHECK of `runner.outbox`)."""
 

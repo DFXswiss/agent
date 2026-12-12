@@ -409,7 +409,7 @@ class Resumer:
             fields: dict[str, object] = {"boot_key": reported, **({"vm_id": row.id} if moved else {})}
             async with env.transaction() as conn:
                 await records.update(conn, session.id, **fields)
-            await self.starter._provision(guest, session.id, credential)
+            await self.starter._provision(guest, session.id, credential, reported)
         await env.vms.touch(row.id)
 
     @staticmethod
