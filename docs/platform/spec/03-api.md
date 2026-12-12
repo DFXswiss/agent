@@ -2491,6 +2491,15 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{certificate}` → `{stored}`: the signature must verify under the root key, the device must be an active platform device certified at or before `seq`, and `seq` must not lie beyond the platform-log head (`400 params_invalid` otherwise; a bad signature `401 signature_invalid`);
     the same bytes as the device's newest certificate again are `stored: false`, a higher `seq` is stored next to the older ones and takes their place, a `seq` at or below the newest with other bytes `400 params_invalid` (also when a concurrent request stored the same device and `seq` first; the same bytes then are `stored: false`); nothing is changed or deleted (E-66);
     audit `platform_central.put` `{seq, replaced}` with the device; hint `reconcile` to every active platform device
+- Method and path: `GET /v1/platform/central-secrets`
+  - Auth, right: root
+  - Answer: `{secrets: [{id, kind, name, version, devices}]}`: the newest version of every central secret, metadata only (ADR-538 §5; read resource `platform.central_secrets`)
+- Method and path: `POST /v1/platform/central-secrets`
+  - Auth, right: root
+  - Answer: body `{items}` (1-100 items of 04-crypto.md §4.15e) → `{results: [{id, device, version, result}]}`: `stored`, `kept`, `not_central`, `stale` or `conflict` (below); a bad signature `400 params_invalid`; audit `central_secret.put` `{stored, kept, refused}` when one was stored; hint `reconcile` to every executor that got one
+- Method and path: `GET /v1/device/central-secrets`
+  - Auth, right: device:session
+  - Answer: `{secrets}`: the items of the newest versions sealed to the asking device, only for a valid central executor that announced `central.secrets` (read resource `device.central_secrets`)
 - Method and path: `POST /v1/device/renewal-handovers` **(step P2)**
   - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
   - Answer: body `{subscription_id, owner_id, base_version, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
@@ -2530,6 +2539,36 @@ Devices of an organization are the recorded
 exception of ADR-538 §6 until D-538-1: for them no function is central and nothing is routed.
 Without a valid central
 executor that announced a feature nothing changes.
+**The central model relay** (ADR-538 §3a, step P3 part 2, function
+`relay`, feature `central.relay`): the desired state of such an executor carries `central.relay {sessions:[{session_id,
+device_id, org_id, owner_id, boot_key, family, access, grant_id}]}` - the live sessions on platform devices whose runner
+announced `model.relay` and reported a boot key (outbox item `relay_key {session_id, boot_key, at}`), each with its
+access order (`sessions[].access`), its provider family and the newest grant stored for its current key; the executor
+posts the grants it issues (`POST /v1/device/relay-grants`, §6.1), and the runner of the session finds the newest
+one for the key it reported last in `sessions[].relay {grant_id, boot_key, sealed}`.
+A stored `relay_key` with a new
+key of the session hints `reconcile` to the online executors that serve the relay, so they seal its grant at once
+instead of at their next pass.
+`access_observation` and
+`access_refused` are taken from such an executor for the sessions it serves.
+**The operator's secrets** (ADR-538 §2
+and §5, function `secrets`, feature `central.secrets`): `POST /v1/platform/central-secrets` (root) stores items
+`{id, version, kind, name, created_at, device, sealed, sig}` (04-crypto.md §4.15e) - only root-signed ones for a valid
+central executor (`not_central`), never below the newest version (`stale`), the same bytes again `kept`, another item
+of a stored version and recipient `conflict`; `GET /v1/platform/central-secrets` (root, read
+`platform.central_secrets`) lists the newest version of every secret without its ciphertext; `GET
+/v1/device/central-secrets` (read `device.central_secrets`) gives a valid central executor that announced
+`central.secrets` the items of the newest versions sealed to it, any other device none.
+The hub names `secrets` only
+while such an executor is online (the presence rule of the routing, §8.3) and holds the newest version of both the
+platform key and the management key (metadata of `hub.central_secret`); before the operator imported both, every
+runner device keeps issuing DFX keys and measuring the spend with its own files.
+While `secrets` is named, a runner
+device of the platform issues no DFX key and measures no spend.
+A central executor serves the relay (the list, the
+grants, the reports) likewise only while it is online, so the sessions of a crashed one go to another executor; and
+the hub names `relay` only while a valid central executor that announced `central.relay` is online - when none is,
+the runners provision their sessions directly again and return to the relay once one is online.
 The operator names a central executor with
 `agent-hub platform central --device ID`, which signs the certificate at the head of the platform log it verified
 itself.
@@ -2965,6 +3004,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     `task` = `{task_id, state}`: `completed` (booked by this request), `closed` (already closed) or `open` with `waiting` `pulls_open`, `agent` or `reopened`.
     A prompt afterwards reopens the task as before.
     [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4 (rule [E-62](../KONZEPT.md#e-62), step P1, built; §4.16a): a device named in a valid central certificate may also report for sessions that ran on a platform device - never on a device of an organization (D-538-1) - in a workgroup it serves (checked as for its own sessions), since the outcome reads move to the central executor with P4
+- Endpoint: `POST /v1/device/relay-grants` **(ADR-538)**
+  - Right: device:session
+  - Request → Response: `{items:[{session_id,grant_id,boot_key,sealed}]}` (1-500) → `{stored:[grant_id], refused:[{grant_id,reason}]}`: the session grants a central executor issued for the central model relay, each sealed to the session's boot key (`04-crypto.md` §4.15d; the hub cannot open it).
+    Stored (`hub.relay_grant`, appended) only from a valid central executor that announced `central.relay` (else `not_central`), for a session the hub lists to it in `central.relay` (else `not_listed`) and for the session's current boot key (else `stale_key`); the device of each session that got a grant receives the hint `reconcile {}` and finds it in `sessions[].relay` (`agent_hub.central.relay`)
 - Endpoint: `GET /v1/device/pr-watch` **(ADR-608)**
   - Right: device:wg
   - Request → Response: → `{items:[{wg_id,epoch,tag,sealed,task_id,origin,session_id,session_state,state,told_key,checked_at}], notices:[{wg_id,epoch,tag,task_id,conflict_key,sealed,session_id}]}`: the central conflict watch (`agent_hub.contexts.watch`).

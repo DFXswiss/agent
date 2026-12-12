@@ -74,10 +74,10 @@ added what the first reading missed (the `additions-*` files):
 |---|---|---|---|---|
 | high | 142 | 10 | 4 | 156 |
 | medium | 199 | 22 | 13 | 234 |
-| low | 92 | 22 | 78 | 192 |
-| total | 433 | 54 | 95 | 582 |
+| low | 92 | 22 | 79 | 193 |
+| total | 433 | 54 | 96 | 583 |
 
-582 items in 816 modules; 348 modules decide nothing (their line in the module table names why).
+583 items in 829 modules; 356 modules decide nothing (their line in the module table names why).
 
 ## The five highest risks
 
@@ -3371,6 +3371,14 @@ covers that.
   - Where: `src/agent_runner/quota/further.py` `FurtherPoller.tick` (178-181)
   - Decides: before a measurement, re-seals a further subscription under the newest `CK` epoch the device holds, one try per 900 s.
   - Package: WP-24
+- ID: MQ-54
+  - Risk: low
+  - Verdict: stays
+  - Kind: schedule, measure-decide
+  - Where: `src/agent_runner/relay/loop.py` `Relay.run_pass`, `PASS_S`, `WINDOW_S`, `quota_body`; `src/agent_runner/relay/server.py` `Relay.handle`; `src/agent_runner/relay/resolver.py` `ExecutorResolver.secret`; `src/agent_runner/relay/secrets.py` `CentralSecrets.take`, `import_pool`; `src/agent_runner/relay/tasks.py` `run`
+  - Decides: the central model relay and the operator's central secrets run only in a central executor (`RELAY_URL`, `RELAY_LISTEN`; ADR-538 section 1: a principal of the platform, never a runner device): it issues and ends grants as the hub lists the sessions, serves the hub's current order, takes the newest version of a secret and reports one quota reading per access per `WINDOW_S`.
+    No runner device runs it.
+  - Package: -
 - ID: RV-04
   - Risk: low
   - Verdict: moves
@@ -4598,6 +4606,8 @@ covers that.
   - Items: GU-18
 - Module: `src/agent_guest/registry.py`
   - Items: none - module discovery only
+- Module: `src/agent_guest/relay_grant.py`
+  - Items: none - opens the session grant with the boot key (a cryptographic format)
 - Module: `src/agent_guest/routing.py`
   - Items: GU-14
 - Module: `src/agent_guest/sandbox/__init__.py`
@@ -5325,6 +5335,9 @@ covers that.
   - Items: MQ-23, MQ-30, MQ-40
 - Module: `src/agent_runner/model/reconcile.py`
   - Items: MQ-34, MQ-38
+- Module: `src/agent_runner/model/relay.py`
+  - Items: none - carries out the hub's order in the relay form of ADR-538 section 3a: puts the grant the hub lists for the guest's boot key into the provisioning, reports the key the guest named (once per key, transport), and waits for the hub's answer for at most `GRANT_WAIT_S` (transport, `not-decisions.json`; the start then fails with the hub's code);
+    the access, the model and the grant are the hub's and the central executor's
 - Module: `src/agent_runner/model/retry.py`
   - Items: AD-01, MQ-35, MQ-37
 - Module: `src/agent_runner/model/revocation.py`
@@ -5607,6 +5620,28 @@ covers that.
   - Items: SE-62
 - Module: `src/agent_runner/registry.py`
   - Items: none - extension discovery only (the reconcile step order is a code constant, the same on every device of one release)
+- Module: `src/agent_runner/relay/__init__.py`
+  - Items: none - package docstring
+- Module: `src/agent_runner/relay/book.py`
+  - Items: none - parsing of the hub's list and a lookup of the relay's state
+- Module: `src/agent_runner/relay/families.py`
+  - Items: none - the protocol of the provider families (a format)
+- Module: `src/agent_runner/relay/grants.py`
+  - Items: none - the session grant (a cryptographic format)
+- Module: `src/agent_runner/relay/keys.py`
+  - Items: none - says where a key comes from: the central secrets on a central executor, nothing while the hub names the function `secrets` (the hub's flag carried out), else the file as before
+- Module: `src/agent_runner/relay/loop.py`
+  - Items: MQ-54
+- Module: `src/agent_runner/relay/resolver.py`
+  - Items: MQ-54
+- Module: `src/agent_runner/relay/secrets.py`
+  - Items: MQ-54
+- Module: `src/agent_runner/relay/server.py`
+  - Items: MQ-54
+- Module: `src/agent_runner/relay/tasks.py`
+  - Items: MQ-54
+- Module: `src/agent_runner/relay/wires.py`
+  - Items: none - the wires of the providers (a protocol format)
 - Module: `src/agent_runner/requests/__init__.py`
   - Items: none - empty
 - Module: `src/agent_runner/requests/hints.py`
@@ -5885,19 +5920,19 @@ covers that.
   - Items: none - package docstring only
 - Module: `src/agent_runner/vaultuse/executors.py`
   - Items: none - carries out `web.request`, `telegram.find` and `telegram.send`; the hub decides the use of the item and holds a send for the owner's confirmation (`vault.use`, rule E-76: the device waits the hub's `retry_after_seconds`), retries of GET/HEAD are the pipeline's transport; a failure is retryable only where nothing left the device (transport)
-- Module: `src/agent_runner/vaultuse/telegram.py`
-  - Items: none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off
-- Module: `src/agent_runner/vaultuse/telegramform.py`
-  - Items: none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule)
 - Module: `src/agent_runner/vaultuse/item.py`
   - Items: none - asks the hub for the item and verifies the sealed record (crypto, format); the hub's refusals are passed on
-- Module: `src/agent_runner/vaultuse/vm.py`
-  - Items: none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76);
-    the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`)
 - Module: `src/agent_runner/vaultuse/ssh.py`
   - Items: none - asks the hub for each SSH key of a job and again before a message of an agent connection is answered once the hub's last decision ran out, and carries its answer out (the hub decides the use, the release, the kind, the owner's confirmation, `session_vm_only` and how long its decision holds, `valid_seconds`: `vault.use`, reasons `vm`, `kind`, `confirm`, rule E-76;
     `still_allowed` refuses a key whose answer says `session_vm_only` outside the session's own VM or lacks `valid_seconds`, `decision_missing`); answers the SSH agent protocol and carries out the owner's host entries of the item (crypto: a host's signature over the bound session verified, as `web.py` carries out the item's `url`);
     `MAX_MESSAGE`, `MAX_BINDS`, `MAX_SESSION_ID` (OpenSSH's own bounds of the protocol), `MAX_KEYS` and `MAX_HOSTS` answer bounds
+- Module: `src/agent_runner/vaultuse/telegram.py`
+  - Items: none - speaks MTProto with the owner's Telegram account the item opened (every connection's address checked with the same public-address rule, `CheckedConnection`); `TIMEOUT_SECONDS` transport, `MAX_DIALOGS` an answer bound of the lookup of a chat; `CLIENT_OPTIONS` switch the client's own retries and sleeps off
+- Module: `src/agent_runner/vaultuse/telegramform.py`
+  - Items: none - the forms of the account's fields and of the operations' parameters and the formal checks (format, bound: `MAX_TEXT`, `MAX_LIMIT`, the contract's bounds); `account` opens the item's fields and checks the session's address (must be public, as `web.py`); carries out the hub's hold (`held`, through `operations/hold.py`, `decision_missing` without the hub's schedule)
+- Module: `src/agent_runner/vaultuse/vm.py`
+  - Items: none - asks the hub for each vault item of a job and carries its answer out (the hub decides the use, the release and the kinds: `vault.use`, reasons `vm` and `kind`, rule E-76);
+    the formal checks of a job's items are format and bound - distinct names, none also in `env`, at most `journal.MAX_VAULT_ITEMS` (16) in `workvm/journal.py` `_vault`, none on a dedicated Mac (`mac/manager.py` `NO_VAULT`)
 - Module: `src/agent_runner/vaultuse/web.py`
   - Items: none - places the secret where the item's owner named it, masks the answer and keeps the device's own network out of reach (format, bound); `DEFAULT_TIMEOUT` transport, `MAX_TIMEOUT` bound
 - Module: `src/agent_runner/vm/__init__.py`
