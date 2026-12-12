@@ -66,17 +66,12 @@ def test_reported_outcomes_turn_a_milestone_until_it_is_reached(board: Board) ->
     assert shown["missing"] == {"prs": [], "items": []}
 
     assert [row[1:4] for row in board.transitions(milestone)] == [
-        ("at_risk", ["empty"], "write"),
-        ("open", ["items_open"], "write"),
+        ("open", ["empty"], "write"),
         ("at_risk", ["pr_closed"], "job"),
         ("open", ["prs_open"], "job"),
         ("reached", [], "job"),
     ]
-    assert [kind for _, kind, _ in board.notifications(milestone)] == [
-        "milestone.at_risk",
-        "milestone.at_risk",
-        "milestone.reached",
-    ]
+    assert [kind for _, kind, _ in board.notifications(milestone)] == ["milestone.at_risk", "milestone.reached"]
     assert {recipient for recipient, _, _ in board.notifications(milestone)} == {scene.writer.id}
 
     # latched: a later report changes nothing, and the overview lists it among the ended ones

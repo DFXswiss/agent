@@ -109,7 +109,7 @@ def _create_and_list(real: RealHub, scene: Scene) -> None:
     assert (made["title"], made["goal"], made["profile"]) == (title, goal, "available")
     assert made["target"] == {"day": "2027-01-15", "time": "12:00", "zone": "Europe/Zurich"}
     assert (made["state"], made["reasons"], made["wg_id"], made["responsible_id"]) == (
-        "at_risk",
+        "open",
         ["empty"],
         None,
         ada.id,
@@ -119,7 +119,7 @@ def _create_and_list(real: RealHub, scene: Scene) -> None:
     assert title not in str(_rows(real, "SELECT * FROM hub.event WHERE ref = %s", milestone))
     listed = run_ok(ada.tool, "milestone", "list", "--org", org)
     assert (listed["counts"], listed["complete"], listed["state"]) == (
-        {"open": 0, "at_risk": 1, "overdue": 0},
+        {"open": 1, "at_risk": 0, "overdue": 0},
         True,
         "open",
     )

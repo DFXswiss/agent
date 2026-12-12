@@ -129,14 +129,41 @@
       }
     },
     {
-      "name": "an empty milestone is never reached: at risk",
+      "name": "an empty milestone is never reached, and a new one is not at risk: open",
       "due_at": "2026-12-20T00:00:00.000Z",
       "now": "2026-12-10T00:00:00.000Z",
       "prs": [],
       "items": [],
       "tasks": 3,
-      "state": "at_risk",
+      "state": "open",
       "reasons": ["empty"]
+    },
+    {
+      "name": "an empty milestone exactly 72 hours before its due time: open, nothing live is at risk",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-17T00:00:00.000Z",
+      "prs": [],
+      "items": [],
+      "state": "open",
+      "reasons": ["due_soon", "empty"]
+    },
+    {
+      "name": "an empty milestone one millisecond before its due time: still open",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-19T23:59:59.999Z",
+      "prs": [],
+      "items": [],
+      "state": "open",
+      "reasons": ["due_soon", "empty"]
+    },
+    {
+      "name": "one open item exactly 72 hours before its due time: at risk (something live)",
+      "due_at": "2026-12-20T00:00:00.000Z",
+      "now": "2026-12-17T00:00:00.000Z",
+      "prs": [],
+      "items": [{"id": "i1", "position": 1, "done": false}],
+      "state": "at_risk",
+      "reasons": ["due_soon", "items_open"]
     },
     {
       "name": "an empty milestone past its due time: overdue",

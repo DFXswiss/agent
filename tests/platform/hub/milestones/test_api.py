@@ -36,8 +36,8 @@ def test_create_and_show_a_milestone_of_the_organization(board: Board) -> None:
     assert (found["org_id"], found["wg_id"], found["responsible_id"]) == (board.org, None, writer.id)
     assert found["target"] == {"day": "2026-12-31", "time": "17:00", "zone": "Europe/Zurich"}
     assert found["due_at"] == "2026-12-31T16:00:00.000Z"
-    # nothing in its scope yet: at risk, empty
-    assert (found["state"], found["reasons"]) == ("at_risk", ["empty"])
+    # nothing in its scope yet: open, empty (a new milestone is not at risk)
+    assert (found["state"], found["reasons"]) == ("open", ["empty"])
     assert found["figures"] == {
         "prs": {"total": 0, "merged": 0, "open": 0, "closed": 0, "missing": 0},
         "items": {"total": 0, "done": 0},
@@ -170,16 +170,17 @@ def test_the_list_orders_filters_counts_and_pages(board: Board) -> None:
     late = board.created(day="2027-06-01")
     early = board.created(day="2026-12-01")
     soon = board.created(day="2026-11-22")  # within 72 hours of the hub clock (2026-11-21T12:00)
+    board.item(scene.writer, soon)  # something live within 72 hours: at risk (the empty ones are open)
     wg_one = board.created(scene.writer, wg=board.wg, day="2026-12-15")
     first = board.listed(scene.admin, limit="2").json()
     assert [item["id"] for item in first["items"]] == [soon, early]
-    assert first["counts"] == {"open": 0, "at_risk": 4, "overdue": 0}
+    assert first["counts"] == {"open": 3, "at_risk": 1, "overdue": 0}
     second = board.listed(scene.admin, limit="2", cursor=first["next_cursor"]).json()
     assert [item["id"] for item in second["items"]] == [wg_one, late]
     assert second["next_cursor"] is None
     only_wg = board.listed(scene.admin, wg=board.wg).json()
     assert [item["id"] for item in only_wg["items"]] == [wg_one]
-    assert only_wg["counts"]["at_risk"] == 1
+    assert only_wg["counts"] == {"open": 1, "at_risk": 0, "overdue": 0}
     # ended milestones: by their last change, newest first
     assert board.cancel(scene.admin, early).status_code == 200
     board.hub.clock.advance(1)
@@ -188,7 +189,7 @@ def test_the_list_orders_filters_counts_and_pages(board: Board) -> None:
     assert [item["id"] for item in ended["items"]] == [late]
     rest = board.listed(scene.admin, state="ended", cursor=ended["next_cursor"]).json()
     assert [item["id"] for item in rest["items"]] == [early]
-    assert board.listed(scene.admin).json()["counts"] == {"open": 0, "at_risk": 2, "overdue": 0}
+    assert board.listed(scene.admin).json()["counts"] == {"open": 1, "at_risk": 1, "overdue": 0}
     # a filter the caller cannot read, and malformed parameters
     assert _error(board.listed(scene.writer, wg=board.second_wg())) == (404, "not_found")
     for query, pointer in (

@@ -11,8 +11,9 @@ The rule, with `RISK = 72 hours`, in this order; the first that holds decides:
 2. `reached_at` set: `reached` (latched);
 3. at least one live pull request or item, every live pull request `merged` and every live item done: `reached`;
 4. `now >= due_at`: `overdue`;
-5. `now >= due_at - RISK`, or a live pull request is `closed` or `missing`, or nothing is live: `at_risk`;
-6. otherwise `open`.
+5. `now >= due_at - RISK` while something is live (a pull request or an item), or a live pull request is `closed` or
+   `missing`: `at_risk`;
+6. otherwise `open` - also a milestone with nothing live yet (reason `empty`): a new milestone is open, not at risk.
 
 The reasons (`contracts/enums/milestone-reasons.json`) are every one that holds, in the order of `REASONS`; `reached`
 and `cancelled` carry none. The shared vectors `contracts/vectors/milestones/state.json` hold a case on each side of
@@ -129,7 +130,7 @@ def evaluate(m: Milestone, prs: Sequence[Pr], items: Sequence[Item], now: dateti
     reasons = tuple(reason for reason in REASONS if holds[reason])
     if now >= m.due_at:
         return State(OVERDUE, reasons, figures, missing)
-    if holds["due_soon"] or holds["pr_closed"] or holds["pr_missing"] or holds["empty"]:
+    if (holds["due_soon"] and live > 0) or holds["pr_closed"] or holds["pr_missing"]:
         return State(AT_RISK, reasons, figures, missing)
     return State(OPEN, reasons, figures, missing)
 
