@@ -8,31 +8,38 @@ from __future__ import annotations
 
 from collections.abc import Iterator
 from contextlib import contextmanager
-from typing import Any
+from typing import Any, LiteralString
 
 import psycopg
 from psycopg_pool import ConnectionPool
 
 from agent_core.record.connection import ConnectionString
 
-SESSION_STATEMENTS = (
-    "SET ROLE NONE",
-    "SET search_path = pg_catalog, hub, pg_temp",
-    "SET TIME ZONE 'UTC'",
-)
+SESSION: LiteralString = "SET ROLE NONE; SET search_path = pg_catalog, hub, pg_temp; SET TIME ZONE 'UTC'"
+"""The session settings as one simple query: one round trip instead of one per statement and the transaction around
+them. The pool resets every connection after every borrower (`reset`), so these statements ran beside every request
+of the hub; one at a time they took more of the process than the routes of a page (owner rule 2026-12-12: the pages
+load within 100 ms)."""
+
+
+def _session(connection: psycopg.Connection[Any], query: LiteralString) -> None:
+    """Run the settings `query` (statements without parameters) as one simple query, outside a transaction; leaves the
+    connection idle and as it was (no autocommit). Never prepared: a prepared statement holds one command only."""
+    connection.autocommit = True
+    try:
+        connection.execute(query, prepare=False)
+    finally:
+        connection.autocommit = False
 
 
 def configure(connection: psycopg.Connection[Any]) -> None:
     """Session settings of every new pooled connection; leaves the connection idle."""
-    for statement in SESSION_STATEMENTS:
-        connection.execute(statement)
-    connection.commit()
+    _session(connection, SESSION)
 
 
 def reset(connection: psycopg.Connection[Any]) -> None:
     """Undo what a borrower changed in the session (settings, role) before the connection is lent again."""
-    connection.execute("RESET ALL")
-    configure(connection)
+    _session(connection, "RESET ALL; " + SESSION)
 
 
 def open_pool(

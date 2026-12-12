@@ -22,7 +22,7 @@ These are the checks a client makes before it opens the record (`openSubscriptio
 `activeAgentKey`, `deviceKeys` and `credReaders`), as far as they need no secret key; whether the client holds the key
 of the epoch is not asked: that is the client's display. The writers are looked up once per read (`verdicts`): the
 readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
-every other author once.
+every other author once. The signature check of step 3 is kept by the exact stored bytes and key (`_signed_epoch`).
 """
 
 from __future__ import annotations
@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any
 from uuid import UUID
 
@@ -52,6 +53,8 @@ from agent_hub.orgs.logs import member_orgs, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+SIGNED_KEPT = 8192
+"""The most signature checks kept (`_signed_epoch`): every own and shared record of many users, a few MB at most."""
 
 
 def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
@@ -146,11 +149,21 @@ def verdict(
     key = (writers or Writers(connection, identity.owner.id, platform)).key(author)
     if key is None:
         return UNVERIFIABLE
+    epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
+    return VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE
+
+
+@lru_cache(maxsize=SIGNED_KEPT)
+def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
+    """The epoch the header of a stored record names when its signature verifies under `key`, else None (step 3 of
+    the module docstring). Kept by the exact stored bytes and the key: the check of the same bytes under the same key
+    always gives the same answer, while the list, the figures and the hours of every page load ask it for every record
+    again (owner rule 2026-12-12: the page loads within 100 ms). Which key is the author's and which epochs count
+    are read from the database at every verdict."""
     try:
-        checked = credential_format.verify_credential(record_json(identity.header_text, identity.ct, identity.sig), key)
+        return credential_format.verify_credential(record_json(header_text, ct, sig), key).get("epoch")
     except CryptoError:
-        return UNVERIFIABLE
-    return VERIFIED if checked.get("epoch") in epochs else UNVERIFIABLE
+        return None
 
 
 def _author(identity: Identity) -> str | None:

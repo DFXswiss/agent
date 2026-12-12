@@ -79,7 +79,7 @@ may be placed on is shown (ADR-788 section 2 l; the page windows the list).
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
@@ -497,10 +497,19 @@ def _window_uses(connection: Connection, ids: list[UUID], spans: list[Span], cal
     figures `subscription_usage` gives the caller's own row in that span (another owner's subscription outside the
     workspace, section 3 of ADR-103: `PEOPLE` and `ALL_TOKENS`), zero without use - every pair in one read
     (`WINDOW_USES`), so the list of many subscriptions does not read each of them twice per window."""
-    sinces = [slot_of(span.since) for span in spans]
     until = spans[0].until if spans else None
-    rows = connection.execute(WINDOW_USES, {"ids": ids, "sinces": sinces, "until": until, "caller": caller})
+    params = {"ids": _uuids(ids), "sinces": _times(slot_of(span.since) for span in spans), "until": until}
+    rows = connection.execute(WINDOW_USES, {**params, "caller": caller})
     found = {int(row[0]): row[1:] for row in rows.fetchall()}
+    # the spans of many subscriptions share their times (every span ends now, one without a reading starts a window
+    # before it): each written once
+    written: dict[datetime, str] = {}
+
+    def text(moment: datetime) -> str:
+        if moment not in written:
+            written[moment] = format_time(moment)
+        return written[moment]
+
     uses = []
     for index, span in enumerate(spans, start=1):
         values = found[index]
@@ -518,10 +527,19 @@ def _window_uses(connection: Connection, ids: list[UUID], spans: list[Span], cal
             used = None if span.measured is None else float(span.measured["used_percent"])
             person = {**figures_of, "token_share": share, "estimated_percent": None if used is None else share * used}
             use = {name: person[name] for name in SHARED_FIGURES}
-        uses.append(
-            {"since": format_time(span.since), "until": format_time(span.until), "measured": span.measured, **use}
-        )
+        uses.append({"since": text(span.since), "until": text(span.until), "measured": span.measured, **use})
     return uses
+
+
+def _uuids(values: Iterable[UUID]) -> str:
+    """`values` as one array literal for a `::uuid[]` parameter: a list of hundreds of IDs is sent as one text, not
+    dumped item by item (`_window_uses`, `_shared_tasks`)."""
+    return "{" + ",".join(str(value) for value in values) + "}"
+
+
+def _times(values: Iterable[datetime]) -> str:
+    """`values` (aware times) as one array literal for a `::timestamptz[]` parameter (`_uuids`)."""
+    return "{" + ",".join(f'"{value.isoformat()}"' for value in values) + "}"
 
 
 WINDOW_USES = (
@@ -558,8 +576,8 @@ def _shared_tasks(
     tasks whose workgroup the caller reads (`wg_access`, as `readable` of `by_session`, asked once per workgroup): a
     task of a workgroup the caller left or does not read is not named; its use still counts in `mine`."""
     params = {
-        "ids": ids,
-        "sinces": [slot_of(span.since) for span in spans],
+        "ids": _uuids(ids),
+        "sinces": _times(slot_of(span.since) for span in spans),
         "until": spans[0].until if spans else None,
         "caller": caller,
         "limit": MAX_SESSIONS + 1,

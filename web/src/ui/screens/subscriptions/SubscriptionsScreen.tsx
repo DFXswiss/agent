@@ -68,7 +68,7 @@ import { useStore } from '../../hooks/useStore';
 import { useAppEnv } from '../../shell/context';
 import { loginTarget } from '../../shell/guard';
 import { ChartControls, FreeChart, useCourse } from '../../subscriptions/FreeChart';
-import { HoursChart } from '../../subscriptions/HoursChart';
+import { HoursChart, type HoursState, useHours } from '../../subscriptions/HoursChart';
 import { SubscriptionLogin } from '../../subscriptions/SubscriptionLogin';
 import { SubscriptionsLoadState } from '../../subscriptions/LoadState';
 import { type OnLogin, SectionList, useOwnerNames } from '../../subscriptions/ProviderList';
@@ -382,11 +382,13 @@ function Charts({
   variant,
   rangeId,
   onRange,
+  hours,
 }: {
   readonly state: PageState;
   readonly variant: Variant;
   readonly rangeId: string;
   readonly onRange: (id: string) => void;
+  readonly hours: HoursState;
 }) {
   const { t } = useTexts();
   // the preview (ADR-091 section 3d): on by default, off the chart is the course alone
@@ -410,7 +412,12 @@ function Charts({
         now={state.now}
       />
       {/* the bars in the positions and colours of the course's lines (ADR-896) */}
-      <HoursChart range={range} course={variant.history?.series.map((series) => series.metric)} axis={course.axis} />
+      <HoursChart
+        range={range}
+        course={variant.history?.series.map((series) => series.metric)}
+        axis={course.axis}
+        hours={hours}
+      />
     </section>
   );
 }
@@ -420,6 +427,8 @@ export function SubscriptionsScreen() {
   // the range of the chart: the summary is read with its window (ADR-091 section 3c)
   const [rangeId, setRangeId] = useState(DEFAULT_HISTORY_RANGE);
   const state = useSubscriptionsPage(rangeId);
+  // the token use per hour is read with the list and the figures, not once the charts stand (owner rule 2026-12-12)
+  const hours = useHours(historyRange(rangeId));
   const { page, rows } = state;
   if (state.locked !== null) return <Navigate to={state.locked} replace />;
   return (
@@ -448,7 +457,7 @@ export function SubscriptionsScreen() {
             aria-label={t('subscriptions.hours.title')}
             data-testid="subscriptions.charts"
           >
-            <HoursChart range={historyRange(rangeId)} onRange={setRangeId} />
+            <HoursChart range={historyRange(rangeId)} onRange={setRangeId} hours={hours} />
           </section>
         </>
       )}
@@ -458,7 +467,7 @@ export function SubscriptionsScreen() {
         <>
           <LoginSection state={state} />
           <Figures state={state} variant={page.variant} found={page.entries} />
-          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} />
+          <Charts state={state} variant={page.variant} rangeId={rangeId} onRange={setRangeId} hours={hours} />
           <Rows state={state} variant={page.variant} found={page.entries} />
         </>
       )}
