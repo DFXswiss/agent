@@ -1,0 +1,43 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-relay-grants-post.request.json",
+  "title": "POST /v1/device/relay-grants request",
+  "description": "Request of POST /v1/device/relay-grants (03-api.md section 6.1, ADR-538 section 3a): the session grants a central executor issued for the sessions the hub lists to it, each sealed to the session's boot key (04-crypto.md section 4.15c).",
+  "type": "object",
+  "properties": {
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "maxItems": 500,
+      "items": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "grant_id": {
+            "$ref": "../common.json#/$defs/uuid"
+          },
+          "boot_key": {
+            "$ref": "../common.json#/$defs/b64u_32"
+          },
+          "sealed": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_-]{64,4096}$"
+          }
+        },
+        "required": [
+          "session_id",
+          "grant_id",
+          "boot_key",
+          "sealed"
+        ],
+        "additionalProperties": false
+      }
+    }
+  },
+  "required": [
+    "items"
+  ],
+  "additionalProperties": false
+}

@@ -16,6 +16,7 @@ from __future__ import annotations
 import base64
 import hashlib
 import json
+import re
 import secrets
 from dataclasses import dataclass
 from datetime import datetime
@@ -31,6 +32,8 @@ P = b"agent.dfx.swiss/v1/"
 INFO = P + b"relay-grant\0"
 TOKEN_BYTES = 32
 VERSION = 1
+TOKEN_RE = re.compile(r"[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]")
+"""The b64u text of 32 bytes (the last character carries 4 bits and 2 zero bits)."""
 
 
 def info(session_id: str) -> bytes:
@@ -86,12 +89,9 @@ def bearer(header: str | None) -> bytes | None:
     if header is None:
         return None
     scheme, _, value = header.partition(" ")
-    if scheme.lower() != "bearer" or len(value) != 43:
+    if scheme.lower() != "bearer" or not TOKEN_RE.fullmatch(value):
         return None
-    try:
-        return base64.urlsafe_b64decode(value + "=")
-    except ValueError:
-        return None
+    return base64.urlsafe_b64decode(value + "=")
 
 
 @dataclass(frozen=True, repr=False)

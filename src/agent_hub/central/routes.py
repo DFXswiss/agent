@@ -4,7 +4,9 @@
 - `GET /v1/platform/central` (`root`, read `platform.central`): every stored central certificate and the devices
   whose certificate is valid now;
 - `POST /v1/platform/central` (`root`, audit `platform_central.put`): a root-signed central certificate of a platform
-  device.
+  device;
+- `POST /v1/device/relay-grants` (`device:session`): the session grants a central executor issued for the central
+  model relay (ADR-538 section 3a, `agent_hub.central.relay`).
 
 After a stored certificate every active platform device gets the hint `reconcile`, so it reads the flag of its desired
 state (`central`) without waiting for the next reconcile.
@@ -19,8 +21,9 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr
 
-from agent_hub.central import store
+from agent_hub.central import relay, store
 from agent_hub.db.pool import transaction
+from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.http.context import Context, HubContext
 from agent_hub.http.routing import HubRouter
 from agent_hub.platformkey.store import platform_devices
@@ -78,4 +81,42 @@ async def post_root(context: Context, body: RootRequest) -> dict[str, Any]:
     if answer["stored"]:
         for device in devices:
             hint(device, "reconcile")
+    return answer
+
+
+KEY_PATTERN = r"^[A-Za-z0-9_-]{43}$"
+SEALED_PATTERN = r"^[A-Za-z0-9_-]{64,4096}$"
+
+
+class GrantItem(Closed):
+    session_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    grant_id: Annotated[StrictStr, Field(pattern=UUID_PATTERN)]
+    boot_key: Annotated[StrictStr, Field(pattern=KEY_PATTERN)]
+    sealed: Annotated[StrictStr, Field(pattern=SEALED_PATTERN)]
+
+
+class GrantsRequest(Closed):
+    items: Annotated[list[GrantItem], Field(min_length=1, max_length=500)]
+
+
+@router.post("/v1/device/relay-grants", auth="device", right="device:session")
+async def post_relay_grants(context: Context, principal: ActiveDevice, body: GrantsRequest) -> dict[str, Any]:
+    """The grants a central executor issued (ADR-538 section 3a, `agent_hub.central.relay.store_grants`); each runner
+    whose session got one is told to read its desired state (`reconcile`)."""
+    now, root, executor = context.clock(), context.config.platform_root_key, device_id(principal)
+    items = [item.model_dump() for item in body.items]
+
+    def work(connection: Any) -> tuple[dict[str, Any], list[UUID]]:
+        answer = relay.store_grants(connection, executor, root, items, now)
+        stored = set(answer["stored"])
+        sessions = [item["session_id"] for item in items if item["grant_id"] in stored]
+        rows = connection.execute(
+            "SELECT DISTINCT device_id FROM hub.session WHERE id = ANY(%s::uuid[]) AND device_id IS NOT NULL",
+            (sessions,),
+        ).fetchall()
+        return answer, sorted(row[0] for row in rows)
+
+    answer, devices = await _run(context, work)
+    for device in devices:
+        hint(device, "reconcile")
     return answer

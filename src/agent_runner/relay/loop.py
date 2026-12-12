@@ -153,18 +153,23 @@ class Relay:
                     self.log(f"relay.grant_ended grant_id={grant_id} session_id={session_id}")
                     continue
                 live[grant_id] = (session_id, boot_key, token_digest)
-        await self._issue(listed, live, now)
+        stored = await self._issue(listed, live, now)
         served: dict[str, books.Served] = {}
         for grant_id, (session_id, _boot_key, _digest) in live.items():
             item = listed[session_id]
-            if item.grant_id != grant_id:
-                continue  # issued, not yet listed by the hub: the runner cannot hold it yet
+            # the hub's newest grant for the session's key: the one it lists, or the one it stored in this pass
+            if item.grant_id != grant_id and not (item.grant_id is None and grant_id in stored):
+                continue  # issued earlier and not (yet) the one the hub lists
             served[session_id] = await resolve(item, grant_id, self.resolver)
         await self._report_refusals(served)
         self.book.replace({value[2]: (grant_id, value[0]) for grant_id, value in live.items()}, served)
         await self.flush()
 
-    async def _issue(self, listed: Mapping[str, books.Listed], live: dict[str, tuple[str, str, bytes]], now: datetime) -> None:
+    async def _issue(
+        self, listed: Mapping[str, books.Listed], live: dict[str, tuple[str, str, bytes]], now: datetime
+    ) -> set[str]:
+        """Issue, keep and post the grants the hub's list asks for (module docstring, step 3); the IDs the hub
+        stored."""
         held = {(session_id, boot_key) for session_id, boot_key, _digest in live.values()}
         issued = [
             grants.issue(
@@ -181,23 +186,22 @@ class Relay:
             if item.grant_id is None and (item.session_id, item.boot_key) not in held
         ]
         if not issued:
-            return
+            return set()
         async with self.store.transaction() as conn:
             for grant in issued:
                 await grants.store(conn, grant, now)
         answer = await self.hub.request("POST", TARGET, {"items": [grant.item() for grant in issued]})
-        refused = answer.get("refused") if isinstance(answer, Mapping) else None
-        ended = {
-            entry.get("grant_id") for entry in refused if isinstance(entry, Mapping)
-        } if isinstance(refused, list) else set()
+        listed_stored = answer.get("stored") if isinstance(answer, Mapping) else None
+        stored = {str(entry) for entry in listed_stored} if isinstance(listed_stored, list) else set()
         async with self.store.transaction() as conn:
             for grant in issued:
-                if grant.grant_id in ended:
+                if grant.grant_id not in stored:
                     await grants.end(conn, grant.grant_id, now)
                     self.log(f"relay.grant_refused grant_id={grant.grant_id} session_id={grant.session_id}")
                 else:
                     live[grant.grant_id] = (grant.session_id, grant.boot_key, grant.token_digest)
                     self.log(f"relay.grant_issued grant_id={grant.grant_id} session_id={grant.session_id}")
+        return stored
 
     async def _report_refusals(self, served: Mapping[str, books.Served]) -> None:
         due = [

@@ -17,7 +17,9 @@
   person's credential and reports the result event and the steps in its own outbox (`operation_transition`);
 - `routed` - for the device of the sessions: its operations routed to a central executor that are open or ended within
   the last `ROUTED_WINDOW`, with their state and result event, at most `PAGE`: the open ones first, each group oldest
-  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open.
+  decision first, so the bound cuts only ended operations while fewer than `PAGE` are open;
+- `relay` - for a central executor that announced `central.relay`: the sessions whose grants it issues and serves
+  (`agent_hub.central.relay.listed`, ADR-538 section 3a); absent for every other device.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ from collections.abc import Mapping
 from datetime import timedelta
 from typing import Any
 
-from agent_hub.central import store
+from agent_hub.central import relay, store
 from agent_hub.crypto.encoding import format_time
 from agent_hub.device.state import Section, StateRequest
 
@@ -93,16 +95,17 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
     root = request.config.platform_root_key
     platform = store.is_platform_device(request.connection, request.device_id)
     executor = platform and store.is_executor(request.connection, request.device_id, root)
-    return {
-        "central": {
-            "api": API,
-            "functions": store.functions(request.connection, request.device_id, root),
-            "executor": executor,
-            "certificates": store.valid_certificates(request.connection, root) if platform else [],
-            "operations": _operations(request) if executor else [],
-            "routed": _routed(request) if platform else [],
-        }
+    section: dict[str, Any] = {
+        "api": API,
+        "functions": store.functions(request.connection, request.device_id, root),
+        "executor": executor,
+        "certificates": store.valid_certificates(request.connection, root) if platform else [],
+        "operations": _operations(request) if executor else [],
+        "routed": _routed(request) if platform else [],
     }
+    if executor and relay.serves(request.connection, request.device_id, root):
+        section["relay"] = {"sessions": relay.listed(request.connection, request.device_id, root)}
+    return {"central": section}
 
 
 SECTION = Section(fields=("central",), provide=provide)
