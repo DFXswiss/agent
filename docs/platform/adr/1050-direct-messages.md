@@ -66,7 +66,7 @@ to it.
 One row per message: ID, organization, sender person, author, recipient, reply reference and its thread, the hub's
 receive time, the ciphertext size, the sealed header, ciphertext and signature, and the time the recipient read it.
 Rows are never deleted or changed, except that the read time is set once (E-66; a trigger refuses everything else).
-There is no deletion of a message in this version.
+No route, command or client deletes a message, neither the sender, the recipient nor an admin.
 
 ### 4. Notification and live delivery
 
@@ -306,7 +306,8 @@ Not visible: the text, `DMK`.
 - **The workgroup or org key**: every member of the scope could read the message.
 - **The hub derives readers and the client trusts it**: the client computes the readers from its own verified log; the
   hub only refuses a set that does not match its log, so a hub cannot add a reader.
-- **Deleting messages**: forbidden (E-66); a deletion with a tombstone is not part of this version.
+- **Deleting messages**, also as a tombstone that erases the ciphertext and keeps the row: forbidden (E-66); a stored
+  message stays as it was sent.
 - **A session tool**: a session holds no identity of a person (§7).
 
 ## Consequences

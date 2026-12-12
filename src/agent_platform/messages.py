@@ -205,12 +205,17 @@ def opened(account: Account, row: dict[str, Any], pair: tuple[str, str] | None =
     return {**item, "verified": True, "text": body["text"]}
 
 
+def is_count(value: object) -> bool:
+    """A count of the hub: a non-negative integer (a bool is none)."""
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
 def conversations(account: Account, org: str, before: str | None = None) -> dict[str, Any]:
     """One page of the user's conversations in `org` (`before`: the other person named by `next_before`)."""
     query = {"org": org, **({} if before is None else {"before": before})}
     answer = account.call("GET", f"{ROUTE}/conversations?{urlencode(query)}")
     listed = answer.get("conversations")
-    if answer.get("org") != org or not isinstance(listed, list) or not isinstance(answer.get("total"), int):
+    if answer.get("org") != org or not isinstance(listed, list) or not is_count(answer.get("total")):
         raise unverified("response_invalid")
     return {
         "org": org,
@@ -226,12 +231,17 @@ def conversation(account: Account, org: str, other: str, before: str | None) -> 
     query = {"org": org, "with": other, **({} if before is None else {"before": before})}
     answer = account.call("GET", f"{ROUTE}?{urlencode(query)}")
     rows = answer.get("messages")
-    if answer.get("org") != org or answer.get("with") != other or not isinstance(rows, list):
+    if (
+        answer.get("org") != org
+        or answer.get("with") != other
+        or not isinstance(rows, list)
+        or not is_count(answer.get("total"))
+    ):
         raise unverified("response_invalid")
     return {
         "org": org,
         "with": other,
-        "total": answer.get("total"),
+        "total": answer["total"],
         "unread": answer.get("unread"),
         "next_before": answer.get("next_before"),
         "messages": [opened(account, _row(row), (account.user_id, other)) for row in rows],

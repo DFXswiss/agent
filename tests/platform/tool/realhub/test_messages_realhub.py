@@ -382,6 +382,12 @@ ANSWER_CHANGES: tuple[tuple[tuple[str, ...], str, Callable[[dict[str, Any]], Any
     (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": None}),
     (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "with": uuid7()}),
     (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "messages": [{"id": "x"}]}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": -1}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": "2"}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {**answer, "total": True}),
+    (("list", "--with", "{bob}"), "GET", lambda answer: {k: v for k, v in answer.items() if k != "total"}),
+    (("list",), "GET", lambda answer: {**answer, "total": -1}),
+    (("list",), "GET", lambda answer: {**answer, "total": None}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "marked": None}),
     (("read", "--with", "{bob}", "--until", "{message}"), "PUT", lambda answer: {**answer, "org": uuid7()}),
 )
