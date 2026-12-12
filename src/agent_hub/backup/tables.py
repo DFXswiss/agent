@@ -263,6 +263,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
+    TableRule("repo_watch", ORG_ROWS),
+    TableRule("repo_snapshot", ORG_ROWS),
+    TableRule("repo_item", ORG_ROWS),
+    TableRule("repo_change", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
@@ -273,6 +278,10 @@ RULES: tuple[TableRule, ...] = (
     # the model access the hub decided for the org's sessions (ADR-818): the current order of each session and the
     # append-only log of the decisions with their candidates; no foreign key, by their session and organization
     TableRule("session_access", SESSION_ROWS),
+    # the boot keys of the org's sessions and the grants of the central model relay sealed to them (ADR-538 section
+    # 3a): appended, never changed (E-66)
+    TableRule("relay_key", SESSION_ROWS, append_only=True),
+    TableRule("relay_grant", SESSION_ROWS, append_only=True),
     TableRule("access_decision", ORG_ROWS, append_only=True),
     # what the org's sessions observed of their model accesses and the limits the hub keeps from it (ADR-818 section
     # 6): the append-only record of the observations, and the limits with their ends
@@ -394,6 +403,9 @@ RULES: tuple[TableRule, ...] = (
     # The central certificates (ADR-538 section 1) are hub-wide like the platform log they are judged against; every
     # certificate is kept and none changes (E-66), so the writer may only insert.
     TableRule("central_certificate", ALL_ROWS, append_only=True),
+    # the operator's secrets sealed to the central executors (ADR-538 section 5): hub-wide ciphertext, every version
+    # kept (E-66), the writer may only insert
+    TableRule("central_secret", ALL_ROWS, append_only=True),
     # The pending renewals runner devices handed to a central executor (ADR-538 section 6, step P2) are hub-wide like
     # the certificates that name the executors (ciphertext sealed to a device key and metadata; no foreign key); a
     # row is kept, its confirmation is set once (E-66).

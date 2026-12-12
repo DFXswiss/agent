@@ -232,6 +232,10 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "resolution": ("entity", "one per resolution of an organization, at most 100 (ADR-906 section 1)"),
         "topic_workflow": ("entity", "one per topic that was given a workflow (ADR-906 section 1)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
+        "repo_watch": ("entity", "one per watched repository of an organization, a removed one kept (E-66, ADR-1035)"),
+        "repo_snapshot": ("record", "one per change of a watched repository's issues or branch CI (ADR-1035)"),
+        "repo_item": ("record", "one per changed version of a pull request of a watched repository (ADR-1035)"),
+        "repo_change": ("record", "one per change of the repository overview, append-only (E-66, ADR-1035)"),
         "task_watcher": (
             "entity",
             "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
@@ -292,6 +296,15 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "central_certificate": (
             "entity",
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
+        ),
+        "central_secret": (
+            "entity",
+            "one per version and recipient of a secret the operator sealed to central executors, all kept (ADR-538)",
+        ),
+        "relay_key": ("record", "one per boot key a runner reported for a session, never deleted (ADR-538 section 3a)"),
+        "relay_grant": (
+            "record",
+            "one per session grant a central executor issued, never deleted (ADR-538 section 3a)",
         ),
         "renewal_handover": (
             "record",
