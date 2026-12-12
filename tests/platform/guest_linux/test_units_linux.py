@@ -30,6 +30,7 @@ from agent_guest.clock import uuid7
 from agent_guest.config import GuestConfig, load_config
 from agent_guest.control import ControlService
 from agent_guest.driver import ClaudeCodeDriver
+from tests.platform.guest import cryptolib
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import request
 from tests.platform.guest_linux.conftest import LAUNCHER, Guest, ldd_paths
@@ -198,6 +199,8 @@ def start_units(tmp_path: Path, guest: Guest) -> Iterator[StartUnits]:
             "AGENT_GUEST_CONTRACTS": str(REPO / "contracts"),
             "AGENT_GUEST_FAULT_HOOKS": "open",
             "AGENT_GUEST_GOLDEN_INSTALL_FILE": str(install),
+            # the unit's interpreter has no site directory of the tests: the boot key's library by its own path
+            "AGENT_GUEST_CRYPTO_LIB": cryptolib.library(tmp_path / "crypto"),
         }
         # Units of an earlier run killed hard would still serve the shared test tmux socket or port 7700.
         subprocess.run(["systemctl", "stop", f"{UNIT_PREFIX}*", f"{API_PREFIX}*"], capture_output=True, check=False)
@@ -289,8 +292,10 @@ def test_a_real_restart_of_the_control_unit_keeps_the_running_session(control_un
     terminal stay, the restarted process attaches its text capture again and sees the agent's end
     (``agent_exited``). Nothing of the pane reaches the journal (E-46)."""
     sid = new_id()
-    created = control_unit.client.request("POST", "/v1/sessions", request(session_id=sid, limits=LIMITS))
-    assert (created.status, created.json()) == (200, {"state": "sandbox_ready"}), created.body
+    body = request(session_id=sid, limits=LIMITS)
+    created = control_unit.client.request("POST", "/v1/sessions", body)
+    assert (created.status, created.json()["state"]) == (200, "sandbox_ready"), created.body
+    boot_key = created.json()["boot_key"]
     put = control_unit.client.request("PUT", f"/v1/sessions/{sid}/credential", CREDENTIAL)
     assert put.status == 200, put.body
     wait_for(lambda: unit_property(sid, "ActiveState") == "active", 30, lambda: str(control_unit.states(sid)))
@@ -306,6 +311,11 @@ def test_a_real_restart_of_the_control_unit_keeps_the_running_session(control_un
 
     assert unit_property(sid, "ActiveState") == "active"
     assert int(unit_property(sid, "MainPID")) == agent_pid  # the agent was never touched
+    # the boot key lived in the memory of the former process only (ADR-538 section 3): the restarted one has drawn a
+    # new key, which the same request of the running session is answered with
+    again = control_unit.client.request("POST", "/v1/sessions", body)
+    assert (again.status, again.json()["state"]) == (200, "sandbox_ready"), again.body
+    assert again.json()["boot_key"] != boot_key
     type_into(sid, "after-restart")
     wait_for(lambda: "after-restart" in pane(sid), 15, lambda: pane(sid)[-500:])
     assert "session.terminal" not in control_unit.kinds()

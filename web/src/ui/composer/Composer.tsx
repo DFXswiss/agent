@@ -8,12 +8,9 @@
 // offers connecting right here (device flow or an existing token, `GithubConnect`); the task is sent either way. The
 // connection state is loaded once when first needed; a typed reference shows the hint only once the state is known (a
 // connected user sees nothing flash). The offer sits below the form: its token field belongs to no form, and Enter
-// there never sends the task. The device choice (ADR-075 section 6) goes into the request as `placement`;
-// "Automatic" goes as `placement: "automatic"`, so no workgroup default applies (one request, no follow-up). The hub
-// delivers this client itself (11-agent-access.md section 12), so it serves `effective_placement` and takes that name.
-// Where the choice is not shown (the devices are not read, or the workgroup has none) no field is sent, and neither
-// while the person leaves a preselected device (the workgroup default) untouched: the hub applies its default itself.
-// When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
+// there never sends the task. There is no device choice (rules E-78 and E-79: a customer orders compute, never a
+// device; only a platform operator places a single task by hand, with the agent tool): no `placement` is sent and the
+// platform chooses. When the user may choose a GitHub identity (ADR-078 section 3: own accounts, company accounts of the
 // organization enabled for the workgroup, ADR-113), a choice "GitHub account" goes with the task (`github_identity`;
 // default automatic).
 // The field "Working modes" (`ModeChoice`, ADR-098 section 3) starts empty with every composer; the chosen modes go with
@@ -37,12 +34,10 @@ import { useNavigate } from 'react-router-dom';
 import { loadGithub } from '../../core/github/connection';
 import { mentionsGithub } from '../../core/github/mention';
 import { todoMeta } from '../../core/tasks/handling';
-import { AUTOMATIC_PLACEMENT, samePlacement } from '../../core/tasks/placement';
 import { selectable } from '../../core/tasks/models';
 import { type PreparedTask, prepareTask, sendable, sendErrorCode, sendTask } from '../../core/tasks/send';
 import { type PreparedCapture, prepareCapture, sendCapture } from '../../core/tasks/tickets';
 import { HandlingChoice, useHandling } from './HandlingChoice';
-import { PlacementSelect, useDeviceChoice } from './DeviceChoice';
 import { useStore } from '../hooks/useStore';
 import { useI18n } from '../i18n';
 import { useAppEnv } from '../shell/context';
@@ -109,13 +104,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
   // nothing chosen (the preselection not read): no `handling`, the hub applies the organization's (module comment)
   const sentHandling = handling.on && handling.value !== null && handling.value !== 'todo' ? handling.value : undefined;
   const capture = useRef<{ readonly key: string; readonly prepared: PreparedCapture } | null>(null);
-  const { devices, choice, picked, setChoice } = useDeviceChoice(wg);
-  // the choice is shown once the devices are read and there is one; its "Automatic" is named in the request, so no
-  // default - also a stale one that holds again by the time of sending - applies; not shown, no field is sent. A device
-  // the person left preselected is the hub's default: no field is sent, so the hub applies its default when the task
-  // arrives (also one on a device closed for new sessions since, which waits as offline, ADR-075 addendum 11)
-  const offered = devices !== null && devices.devices.length > 0;
-  const placement = !picked && choice !== null ? null : (choice ?? (offered ? AUTOMATIC_PLACEMENT : null));
   const field = useRef<HTMLTextAreaElement>(null);
   // stays above the on-screen keyboard while typing (06-web.md section 12.1)
   const form = useRef<HTMLFormElement>(null);
@@ -184,7 +172,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
             known.wg === wg &&
             known.prompt === text &&
             sameObjects(known.attachments, refs) &&
-            samePlacement(known.placement, placement) &&
             (known.body.github_identity ?? AUTOMATIC) === identity &&
             sameModes(known.body.modes ?? [], modes) &&
             (known.body.model_id ?? DEFAULT_MODEL) === chosenModel &&
@@ -197,7 +184,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
               wg,
               prompt: text,
               attachments: refs,
-              placement,
               modes,
               ...(identity !== AUTOMATIC && { githubIdentity: identity }),
               ...(chosenModel !== DEFAULT_MODEL && { modelId: chosenModel }),
@@ -294,16 +280,6 @@ export function Composer({ org, wg, suggestions = false }: ComposerProps) {
           </p>
         )}
         {/* the fields only an agent's start takes: not shown while "To-do only" is chosen */}
-        {!todo && offered && (
-          <PlacementSelect
-            org={org}
-            devices={devices}
-            value={choice}
-            onChange={setChoice}
-            testId="home"
-            disabled={sending}
-          />
-        )}
         {!todo && (
           <>
             <IdentityChoice

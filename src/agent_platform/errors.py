@@ -460,6 +460,16 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "`--set` takes NAME=VALUE, each name once: orchestrator_model, executor_model and session_model take a model "
         "ID of `agent-platform models --org <org_id>`, default_handling takes todo, session or orchestrator."
     ),
+    ("hub_refused", "device_retirement_off"): (
+        "Retiring devices is switched off on this hub, or the hub does not have it yet; nothing was sent. It is "
+        "switched per environment by the platform, not by a setting of yours: close the device for new sessions "
+        "instead (`agent-platform device pause`), and run the command again once it is switched on."
+    ),
+    ("hub_refused", "device_online"): (
+        "The device is online: only an offline device can be retired; nothing was changed. A running device is ended "
+        "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "
+        "removal; check `agent-platform platform fleet` and run the command again once it is offline."
+    ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."

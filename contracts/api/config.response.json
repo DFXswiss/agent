@@ -159,6 +159,10 @@
         "work_management": {
           "type": "boolean"
         },
+        "device_retirement": {
+          "type": "boolean",
+          "description": "ADR-1006 (contracts/changes/DEVICE-RETIRE.md): POST /v1/platform/devices/{device}/retire exists; absent from a hub older than the feature, which a client reads as off"
+        },
         "task_handling": {
           "type": "boolean",
           "description": "ADR-1012 section 6: the choice of a task's handling and the organization's role models; absent from a hub before it (off)"

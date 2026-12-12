@@ -77,7 +77,7 @@ def test_a_restore_from_the_checkpoint_drops_an_expired_login(
     # the checkpoint of the same session comes back (restore under its own ID): its old directory is kept
     assert stage_raw(control_client, tar_of(("context.json", context_json(session_id=SESSION)))).status == 200
     reply = control_client.request("POST", "/v1/sessions", restore)
-    assert (reply.status, reply.json()) == (200, {"state": "sandbox_ready"}), reply.body
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
     assert not login.exists()
     manager.stop(SESSION)
 

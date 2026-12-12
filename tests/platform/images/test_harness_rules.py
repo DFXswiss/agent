@@ -63,7 +63,7 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "github.get_checks": ({"repo", "ref"}, {"wait_seconds"}),
     "review.verdict": ({"repo", "number", "head_sha", "outcome", "summary"}, {"evidence"}),
     "security.report": ({"repo", "ref", "tool", "passed", "findings"}, {"run_id"}),
-    "github.merge": ({"repo", "number", "head_sha"}, set()),
+    "github.merge": ({"repo", "number", "head_sha"}, {"method"}),
     "mail.find": (
         {"mailbox"},
         {"from", "subject", "since", "until", "folder", "limit", "body", "id", "wait_seconds"},
@@ -99,6 +99,9 @@ SPEC_OPERATIONS: dict[str, tuple[set[str], set[str]]] = {
     "mail.draft": ({"mailbox"}, {"to", "cc", "bcc", "subject", "body"}),
     "mail.send": ({"mailbox", "to", "subject", "body"}, {"cc", "bcc"}),
     "mail.label": ({"mailbox", "id"}, {"add", "remove", "move"}),
+    # ADR-904 stage S4a: the owner's laptop bridge
+    "host.exec": ({"command"}, {"cwd", "timeout_seconds", "stdin", "wait_seconds"}),
+    "host.file": ({"action", "path"}, {"content", "encoding", "wait_seconds"}),
     # ADR-904 stage S2b
     "telegram.find": ({"item"}, {"chat", "query", "before_id", "limit"}),
     "telegram.send": ({"item", "chat", "text"}, {"reply_to"}),
