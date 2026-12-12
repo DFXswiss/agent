@@ -472,7 +472,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "since": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ]
         },
@@ -929,13 +932,19 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "range_start": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
             "range_end": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
             "range_seconds": [{"type": "integer", "minimum": 1, "maximum": 86400}],
@@ -1046,14 +1055,20 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "target_zone": [
                 {
                     "type": "string",
-                    "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
                     "maxLength": 64,
                 }
             ],
             "due_at": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
         },
@@ -1072,27 +1087,39 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "target_zone_from": [
                 {
                     "type": "string",
-                    "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
                     "maxLength": 64,
                 }
             ],
             "target_zone_to": [
                 {
                     "type": "string",
-                    "pattern": "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pacific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$",
+                    "pattern": (
+                        "^(UTC|(Africa|America|Antarctica|Arctic|Asia|Atlantic|Australia|Europe|Indian|Pa"
+                        "cific|Etc)(/[A-Za-z0-9_+-]{1,32}){1,2})$"
+                    ),
                     "maxLength": 64,
                 }
             ],
             "due_at_from": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
             "due_at_to": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
             "responsible_id_from": [
@@ -1189,7 +1216,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "reasons": [
                 {
                     "type": "string",
-                    "pattern": "^((due_soon|pr_closed|pr_missing|empty|prs_open|items_open)(,(due_soon|pr_closed|pr_missing|empty|prs_open|items_open)){0,5})?$",
+                    "pattern": (
+                        "^((due_soon|pr_closed|pr_missing|empty|prs_open|items_open)(,(due_soon|pr_closed"
+                        "|pr_missing|empty|prs_open|items_open)){0,5})?$"
+                    ),
                     "maxLength": 64,
                 }
             ],
@@ -2689,7 +2719,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
         },
@@ -2815,7 +2848,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "offline_since": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ]
         },
@@ -2834,7 +2870,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "until": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 },
                 {"type": "null"},
             ],
@@ -2851,7 +2890,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "since": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ]
         },
@@ -2919,7 +2961,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "not_before": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
         },
@@ -3160,7 +3205,10 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "at": [
                 {
                     "type": "string",
-                    "pattern": "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\\.[0-9]{3}Z$",
+                    "pattern": (
+                        "^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]"
+                        ":[0-5][0-9]\\.[0-9]{3}Z$"
+                    ),
                 }
             ],
             "operation": [

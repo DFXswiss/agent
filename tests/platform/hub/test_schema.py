@@ -2055,7 +2055,7 @@ def test_partial_unique(owner: psycopg.Connection[Any]) -> None:
         ("milestone_pr", "(wg_id, epoch, tag) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(milestone_id, task_id) WHERE (ended_at IS NULL)"),
         ("milestone_task", "(task_id) WHERE (ended_at IS NULL)"),
-        ("milestone_item", "(milestone_id, \"position\") WHERE (ended_at IS NULL)"),
+        ("milestone_item", '(milestone_id, "position") WHERE (ended_at IS NULL)'),
     ],
 )
 def test_named_indexes(owner: psycopg.Connection[Any], table: str, definition: str) -> None:

@@ -157,7 +157,9 @@ def test_a_sealed_text_reads_as_it_is(monkeypatch: pytest.MonkeyPatch) -> None:
     def read(stored: Any, event: Any = None) -> milestones.Opened:
         events.append(event)
         hub: Any = Hub()
-        return milestones.opened(hub, ORG, scope, kind="milestone.item", ref="r", stored=stored, fits=milestones.item_fits)
+        return milestones.opened(
+            hub, ORG, scope, kind="milestone.item", ref="r", stored=stored, fits=milestones.item_fits
+        )
 
     good = {"kind": "milestone.item", "ref": "r", "body": {"text": "Step"}}
     assert read(None) == ("none", None)

@@ -60,7 +60,8 @@ class Board:
         return self.scene.wg
 
     def now(self) -> datetime:
-        return self.hub.clock()
+        found: datetime = self.hub.clock()
+        return found
 
     # --- sealed events ---
 
