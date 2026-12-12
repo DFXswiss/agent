@@ -45,7 +45,7 @@
   "class.draft": "Entwurf",
   "class.conflict": "Konflikt",
   "class.red": "rote CI",
-  "class.superseded": "ersetzt",
+  "class.superseded": "überholt",
   "class.waiting": "wartet",
   "class.release": "Release",
   "pull.task": "Task #{number}",

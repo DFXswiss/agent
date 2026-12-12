@@ -57,7 +57,9 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 # ------------------------------------------------------------------------------------------------- the feature file
 
 
-@pytest.mark.parametrize("feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.WORKSPACE_USAGE])
+@pytest.mark.parametrize(
+    "feature", [features.WORK_MANAGEMENT, features.DEVICE_RETIREMENT, features.REPO_OVERVIEW, features.WORKSPACE_USAGE]
+)
 def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
     """The decisions of ADR-906 section 11, ADR-1006 and ADR-896 section 8: DEV on, STG off, production off; a hub
     outside the three is on."""

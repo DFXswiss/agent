@@ -93,9 +93,9 @@ function AddForm(props: {
   const { t, error } = useI18n();
   const { app } = useAppEnv();
   const [name, setName] = useState('');
-  const [chosen, setChosen] = useState(wgs[0]!);
+  // the select offers only `wgs`, the first preselected (a list changed meanwhile mounts a new form: `key` below)
+  const [wg, setChosen] = useState(wgs[0]!);
   const wgId = useId();
-  const wg = wgs.includes(chosen) ? chosen : wgs[0]!;
   const submit = (event: FormEvent) => {
     event.preventDefault();
     addWatch(app.tasks, org, wg, name, watches).then(
@@ -198,6 +198,7 @@ function Manage({
         <div className="flex flex-col gap-2">
           {admin ? (
             <AddForm
+              key={wgs.join(' ')}
               org={org}
               wgs={wgs}
               wgName={wgName}
@@ -231,11 +232,12 @@ export function ManageScreen() {
   const { org } = useParams() as { readonly org: string };
   const { state, userId } = useOrgView(org);
   if (state === null || userId === null) return null;
-  // the default workgroup first (`readableWorkgroups` orders it so): an org admin reads every workgroup (ADR-058)
+  // the workgroups not archived that the user reads, the default workgroup first (`readableWorkgroups` orders it so;
+  // every member reads it and it is never archived, so the list is never empty); an org admin reads every workgroup
   const wgs = readableWorkgroups(state, userId).filter((wg) => state.writable(wg));
   return (
     <Unlocking org={org} wg={state.defaultWg}>
-      <Manage org={org} wgs={wgs.length > 0 ? wgs : [state.defaultWg]} admin={state.isAdmin(userId)} />
+      <Manage org={org} wgs={wgs} admin={state.isAdmin(userId)} />
     </Unlocking>
   );
 }

@@ -6,6 +6,7 @@
 import '../../../core/i18n/lazy/repos';
 import { useMemo } from 'react';
 import { Link, useParams } from 'react-router-dom';
+import { formatNumber } from '../../../core/i18n';
 import { CLASSES, filterPulls, type RepoPull } from '../../../core/repos/overview';
 import { FullListPage } from '../../calm/FullListPage';
 import type { FilterDef } from '../../calm/FilterBar';
@@ -62,7 +63,7 @@ function PullLine({ item }: RowProps<Item>) {
 }
 
 function Repo({ org, watch }: { readonly org: string; readonly watch: string }) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
   const [releaseParam, setRelease] = useQueryParam('release');
   const release = releaseParam === '1';
   const status = useOverview(org, { watch, release });
@@ -112,12 +113,12 @@ function Repo({ org, watch }: { readonly org: string; readonly watch: string }) 
               <BlockedNote repos={[repo]} />
               <p className="flex flex-wrap gap-3 text-sm text-gray-700" data-testid="repos.repo.facts">
                 <span>
-                  {t('repos.column.open')} {repo.counts.open}
+                  {t('repos.column.open')} {formatNumber(repo.counts.open, locale)}
                 </span>
                 <span>
-                  {t('repos.column.issues')} {repo.counts.open_issues}
+                  {t('repos.column.issues')} {formatNumber(repo.counts.open_issues, locale)}
                 </span>
-                <Branches row={repo} />
+                <Branches row={repo} named />
               </p>
             </>
           )}

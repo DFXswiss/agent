@@ -11,6 +11,7 @@ import { repoKeys, sealWatch } from '../../src/core/crypto/repos';
 import { createI18n } from '../../src/core/i18n';
 import { epochKey, WG } from '../../src/core/log/state';
 import { HubError } from '../../src/core/net/signedFetch';
+import { addKeys, setLog } from '../../src/core/store/slices/orgs';
 import { frames } from '../../src/core/store/slices/repos';
 import { I18nProvider } from '../../src/ui/i18n';
 import { ManageScreen } from '../../src/ui/screens/repos/ManageScreen';
@@ -95,6 +96,17 @@ async function pullItem(t: TaskWorld, number: number, extra: Record<string, unkn
     task: null,
     ...extra,
   };
+}
+
+/** A further workgroup of the org that the admin writes, with its key in the store. */
+async function addWorkgroup(t: TaskWorld): Promise<string> {
+  const wg = '0190f000-0000-7000-8000-00000000b002';
+  await t.world.batch(t.ada, [{ type: 'wg_create', wg, epoch: 1 }]);
+  act(() => {
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+  });
+  return wg;
 }
 
 async function serve(t: TaskWorld) {
@@ -185,6 +197,182 @@ describe('the repository overview', () => {
     const tasks = await screen.findAllByTestId('repos.pull.task');
     expect(tasks.map((item) => item.dataset.living)).toEqual(['true', 'none']);
     expect(tasks[0]).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+  });
+
+  it('names the branch of each CI state and formats the counts outside the table', async () => {
+    const t = await taskWorld();
+    await serve(t);
+    mount(t, `/o/${t.org}/repos/all`);
+    const row = await screen.findByTestId('repos.all.row');
+    expect(row.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('develop red');
+    expect(row.querySelector('[data-testid="repos.branches"]')).toHaveTextContent('staging green');
+  });
+
+  it('shows the empty landing page and a row whose key the user does not hold', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [], totals: COUNTS, blocked: 0 }));
+    const view = mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.empty')).toBeInTheDocument();
+    view.unmount();
+    // an entry sealed under an epoch the user holds no key of: no name, no link, "Not readable for you" everywhere
+    const locked = {
+      ...(await watchRow(t)),
+      epoch: 9,
+      private: null,
+      blocked: true,
+      branches: { develop: 'failure', staging: null, main: null },
+      counts: COUNTS,
+    };
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [locked], totals: COUNTS, blocked: 1 }));
+    const landing = mount(t, `/o/${t.org}/repos`);
+    expect(await screen.findByTestId('repos.locked')).toHaveTextContent('Not readable for you');
+    expect(screen.queryByTestId('repos.row.link')).toBeNull();
+    expect(screen.getByTestId('repos.blocked')).toHaveTextContent('Not readable for you');
+    landing.unmount();
+    mount(t, `/o/${t.org}/repos/all`);
+    expect(await screen.findByTestId('repos.all.row')).toHaveTextContent('Not readable for you');
+  });
+
+  it('says why one repository cannot be read', async () => {
+    const t = await taskWorld();
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => {
+      throw new HubError('not_found', 404);
+    });
+    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    expect(await screen.findByTestId('repos.error')).toHaveAttribute('data-code', 'not_found');
+  });
+
+  it('shows a member who is no admin the list without its controls, and the failures of an admin', async () => {
+    const m = await taskWorld({ member: true });
+    m.client.on(`GET /v1/orgs/${m.org}/repo-watches`, async () => ({ watches: [await watchRow(m)], max: 50 }));
+    const member = mount(m, `/o/${m.org}/repos/manage`);
+    expect(await screen.findByText('Only an admin of the organization changes the list.')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.manage.form')).toBeNull();
+    expect(screen.queryByTestId('repos.manage.remove')).toBeNull();
+    member.unmount();
+    // an admin: the list cannot be read, the hub refuses an add and a removal
+    const t = await taskWorld();
+    let reads = 0;
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, async () => {
+      reads += 1;
+      if (reads === 1) throw new HubError('unavailable', 503);
+      return { watches: [await watchRow(t)], max: 50 };
+    });
+    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, () => {
+      throw new HubError('quota_exceeded', 409);
+    });
+    t.client.on(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`, () => {
+      throw new HubError('forbidden', 403);
+    });
+    mount(t, `/o/${t.org}/repos/manage`);
+    expect(await screen.findByTestId('repos.manage.note')).toHaveTextContent('could not be read');
+    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
+    fireEvent.submit(screen.getByTestId('repos.manage.form'));
+    await waitFor(() => expect(screen.getByTestId('repos.manage.note')).toHaveTextContent('The change was refused'));
+    expect(await screen.findByText('Example-Org/Backend')).toBeInTheDocument();
+    fireEvent.click(screen.getByTestId('repos.manage.remove'));
+    fireEvent.click(screen.getByTestId('repos.manage.remove.yes'));
+    await waitFor(() => expect(t.client.of(`POST /v1/orgs/${t.org}/repo-watches/${WATCH}/remove`)).toHaveLength(1));
+    await waitFor(() => expect(screen.getByTestId('repos.manage.note')).toHaveTextContent('The change was refused'));
+  });
+
+  it('names an unnumbered and an ended task, and switches back from the release pull requests', async () => {
+    const t = await taskWorld();
+    const row = { ...(await watchRow(t)), private: false, blocked: false, branches: {}, counts: COUNTS };
+    const pulls = [
+      await pullItem(t, 1, { task: { id: TASK, number: null, state: 'working', living: true } }),
+      await pullItem(t, 2, { task: { id: TASK, number: 7, state: 'closed', living: false } }),
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, (_body, target) => {
+      const release = new URLSearchParams(target.split('?')[1] ?? '').get('release') === '1';
+      return {
+        repos: [{ ...row, branches: { develop: null, staging: null, main: null }, pulls: release ? [] : pulls }],
+        totals: COUNTS,
+        blocked: 0,
+      };
+    });
+    mount(t, `/o/${t.org}/repos/${WATCH}?release=1`);
+    expect(await screen.findByTestId('repos.repo.release')).toHaveTextContent('Feature pull requests');
+    fireEvent.click(screen.getByTestId('repos.repo.release'));
+    const tasks = await screen.findAllByTestId('repos.pull.task');
+    expect(tasks.map((item) => item.textContent)).toEqual(['Task', 'Task #7 (ended)']);
+  });
+
+  it('names a read error it does not know and a repository not read yet', async () => {
+    const t = await taskWorld();
+    const listed = [
+      { ...(await watchRow(t)), read_error: 'something_new' },
+      { ...(await watchRow(t)), id: TASK, read_at: null },
+    ];
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: listed, max: 50 }));
+    mount(t, `/o/${t.org}/repos/manage`);
+    expect(await screen.findByTestId('repos.read-error')).toHaveTextContent(/^read failed$/);
+    expect(screen.getByTestId('repos.read-never')).toHaveTextContent('not read yet');
+  });
+
+  it('drops the answer of a read that a newer one replaced', async () => {
+    const t = await taskWorld();
+    let release: (value: unknown) => void = () => undefined;
+    const pending = new Promise((resolve) => {
+      release = resolve;
+    });
+    let first = true;
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, async () => {
+      if (first) {
+        first = false;
+        await pending;
+        throw new HubError('unavailable', 503);
+      }
+      return { repos: [], totals: COUNTS, blocked: 0 };
+    });
+    mount(t, `/o/${t.org}/repos`);
+    act(() => frames.repo_overview(t.store, { org_id: t.org, wg_id: t.wg }));
+    expect(await screen.findByTestId('repos.empty')).toBeInTheDocument();
+    await act(async () => {
+      release(null);
+      await pending;
+    });
+    expect(screen.queryByTestId('repos.error')).toBeNull();
+  });
+
+  it('lets an admin choose the workgroup of a new entry', async () => {
+    const t = await taskWorld();
+    const other = await addWorkgroup(t);
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: [], max: 50 }));
+    const added: { wg_id: string }[] = [];
+    t.client.on(`POST /v1/orgs/${t.org}/repo-watches`, (body) => {
+      added.push(body as { wg_id: string });
+      return { id: (body as { id: string }).id };
+    });
+    mount(t, `/o/${t.org}/repos/manage`);
+    const select = await screen.findByTestId('repos.manage.workgroup');
+    fireEvent.change(select, { target: { value: other } });
+    fireEvent.change(screen.getByTestId('repos.manage.name'), { target: { value: 'Example-Org/App' } });
+    fireEvent.submit(screen.getByTestId('repos.manage.form'));
+    await waitFor(() => expect(added.map((body) => body.wg_id)).toEqual([other]));
+  });
+
+  it('shows nothing before the organization is loaded, and an entry the hub answers without rows', async () => {
+    const t = await taskWorld();
+    const other = '0190f000-0000-7000-8000-00000000c0de';
+    for (const path of ['', '/all', '/manage', `/${WATCH}`]) {
+      const view = mount(t, `/o/${other}/repos${path}`);
+      expect(view.container).toBeEmptyDOMElement();
+      view.unmount();
+    }
+    t.client.on(`GET /v1/orgs/${t.org}/repo-overview`, () => ({ repos: [], totals: COUNTS, blocked: 0 }));
+    mount(t, `/o/${t.org}/repos/${WATCH}`);
+    expect(await screen.findByText('No pull request matches.')).toBeInTheDocument();
+    expect(screen.queryByTestId('repos.repo.facts')).toBeNull();
+  });
+
+  it('asks before removing a row whose key the admin does not hold', async () => {
+    const t = await taskWorld();
+    const locked = { ...(await watchRow(t)), epoch: 9 };
+    t.client.on(`GET /v1/orgs/${t.org}/repo-watches`, () => ({ watches: [locked], max: 50 }));
+    mount(t, `/o/${t.org}/repos/manage`);
+    fireEvent.click(await screen.findByTestId('repos.manage.remove'));
+    expect(screen.getByTestId('repos.manage.confirm')).toHaveTextContent('Not readable for you');
   });
 
   it('lets an admin add and remove a watched repository', async () => {

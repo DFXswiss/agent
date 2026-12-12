@@ -122,7 +122,8 @@ export function ReposScreen() {
 }
 
 function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
-  const { t } = useI18n();
+  const { t, locale } = useI18n();
+  const count = (value: number) => formatNumber(value, locale);
   return (
     <div className="flex flex-wrap items-center justify-between gap-2 py-2" data-testid="repos.all.row">
       {item.repo === null ? (
@@ -133,10 +134,10 @@ function RepoLine({ item }: RowProps<RepoRow & { readonly org: string }>) {
         </Link>
       )}
       <span className="text-sm text-gray-700">
-        {t('repos.column.open')} {item.counts.open} · {t('repos.column.conflict')} {item.counts.conflict} ·{' '}
-        {t('repos.column.red')} {item.counts.red}
+        {t('repos.column.open')} {count(item.counts.open)} · {t('repos.column.conflict')} {count(item.counts.conflict)}{' '}
+        · {t('repos.column.red')} {count(item.counts.red)}
       </span>
-      <Branches row={item} />
+      <Branches row={item} named />
     </div>
   );
 }

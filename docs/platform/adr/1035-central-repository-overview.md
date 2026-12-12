@@ -154,7 +154,8 @@ holds").
 
 A pull request's task: the hub joins its link tags with `hub.pr_link` of the entry's workgroup and answers the task,
 its number and state, and `living` - the task is not closed and its newest main session has not ended (`failed`,
-`stopped`). `task=none` lists the pull requests without a living task.
+`stopped`). The clients filter by it - "without living task" on the page, `--no-task` in the CLI - from the hub's
+answer; the route has no such parameter.
 
 ### 7. The page
 

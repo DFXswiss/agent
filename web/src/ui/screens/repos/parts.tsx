@@ -39,11 +39,14 @@ export function CiLabel({ state, branch }: { readonly state: CiState | null; rea
   );
 }
 
-export function Branches({ row }: { readonly row: RepoRow }) {
+/** The CI of develop, staging and main; `named` puts each branch's name before its state (every place but the table,
+ *  whose column header names the branches). */
+export function Branches({ row, named = false }: { readonly row: RepoRow; readonly named?: boolean }) {
   return (
-    <span className="flex flex-wrap gap-1">
+    <span className="flex flex-wrap gap-1" data-testid="repos.branches">
       {BRANCHES.map((branch, index) => (
         <span key={branch}>
+          {named && <span className="text-gray-700">{branch} </span>}
           <CiLabel state={row.branches[branch]} branch={branch} />
           {index < BRANCHES.length - 1 && <span aria-hidden="true"> / </span>}
         </span>
