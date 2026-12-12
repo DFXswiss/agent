@@ -27,7 +27,7 @@ HEADER_KEYS = frozenset(
 )
 SCOPES = ("cred", "wg", "org")
 """The keys a collection is sealed under: the owner's `CK` (personal), a workgroup's `WK`, an organization's `OK`."""
-KINDS = ("login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note")
+KINDS = ("login", "api_key", "mailbox", "ssh_key", "totp", "certificate", "secure_note", "telegram_account")
 """The kinds of an item (ADR-101 decision 1; `api_key` holds an API key or a token)."""
 VAULT_ITEM = b"vault-item"
 """Info label of `k_vault` (without the prefix P)."""
