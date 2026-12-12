@@ -290,6 +290,13 @@ const LINKS: Readonly<Record<string, readonly string[]>> = {
   '?tab=consumption': ['src/ui/task-tabs/details/DetailsTab.tsx'],
   // the tab "Sessions" of a task (the start tree of that task) leads to the one of the organization (ADR-715)
   '/o/:org/starts': ['src/ui/task-tabs/sessions/SessionsTab.tsx'],
+  // the conversation with a member (ADR-1050): from the member list, from a notification `message.direct`, and from the
+  // conversations of the organization and the way back of its full list of messages
+  '/o/:org/messages/:member': [
+    'src/ui/screens/members/MembersScreen.tsx',
+    'src/ui/screens/notifications/useOpen.ts',
+    'src/ui/screens/messages/MessagesScreen.tsx',
+  ],
 };
 
 /** The sub-pages of the calm pages (ADR-796, rule E-70): the one place of a full list, or of the items of one thing,
@@ -322,6 +329,15 @@ const SUB_PAGES: Readonly<
   '/settings/connections/vault': {
     landing: '/settings/connections',
     module: 'src/ui/settings/sections/vault/VaultView.tsx',
+  },
+  // direct messages (ADR-1050): the conversations of an organization, and the messages of one conversation
+  '/o/:org/messages/all': {
+    landing: '/o/:org/messages',
+    module: 'src/ui/screens/messages/MessagesScreen.tsx',
+  },
+  '/o/:org/messages/:member/all': {
+    landing: '/o/:org/messages/:member',
+    module: 'src/ui/screens/messages/ConversationScreen.tsx',
   },
   '/platform/fleet/all': {
     landing: '/platform/fleet',

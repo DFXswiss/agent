@@ -383,6 +383,10 @@ const ALLOWED: Readonly<Record<string, Allowed>> = {
     reason: 'workgroup chips of one row: the first 8, the rest (bounded by the org workgroups) on request',
   },
   'src/ui/screens/members/MembersScreen.tsx': { count: 1, reason: 'native <option>s of the org workgroups' },
+  'src/ui/screens/messages/MessagesScreen.tsx': {
+    count: 1,
+    reason: 'native <option>s of the other members of the org, to open a conversation (ADR-1050)',
+  },
   'src/ui/analysis/AnalysisButton.tsx': {
     count: 2,
     reason: 'native <option>s of the writable workgroups and of the four period presets (ADR-097 section 6)',

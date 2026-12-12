@@ -33,6 +33,7 @@
 // | `support.people` | "A person joined DFX support …" / "A person left DFX support …" | `{change, user}` |
 // | `subscription.attention` | "A subscription needs a login – log in now" / "… needs a check for humans – pass it
 //   now" (no org, 2026-12-01) | `{blocker, subscription, cause}` |
+// | `message.direct` | "New message from Z in X" (ADR-1050 C5; the target is the conversation with Z) | `{from, message}` |
 //
 // A detail of a row the hub could not split is null: the text falls back to the kind's generic sentence. Names that
 // are not (yet) decrypted are replaced by neutral fallbacks, never by IDs of confidential objects; unknown kinds get a
@@ -132,6 +133,9 @@ export const REPLY_KIND = 'task.reply';
  *  `{setting, error}` and its target `org_skills` (the page "Organization skills" of that organization). */
 export const SKILLS_KIND = 'skills.failed';
 
+/** A direct message from another member of the organization (ADR-1050 C5); the hub's detail is `{from, message}`. */
+export const DIRECT_KIND = 'message.direct';
+
 /** The reasons of an `operator.request` (ADR-079 section 4). */
 export const OPERATOR_REASONS = ['credit_exhausted', 'platform_access_required'];
 
@@ -210,6 +214,8 @@ export function notificationMessage(row: NotificationRow, names: Names, fallback
     }
     case 'support.access':
       return { key: 'notifications.text.support.access', params: { subject, wg, org } };
+    case DIRECT_KIND:
+      return { key: 'notifications.text.message.direct', params: { subject, org } };
     case 'support.people':
       return { key: `notifications.text.support.people.${peopleChange(row) ?? 'unknown'}`, params: { org } };
     case SUBSCRIPTION_KIND: {
@@ -267,6 +273,10 @@ export function notificationTarget(row: NotificationRow, member = true): string 
       return `/o/${id('org')}/${target.kind}`;
     case 'workgroup_settings':
       return `/o/${id('org')}/w/${id('wg')}/settings`;
+    case 'messages':
+      // the conversation with the sender (ADR-1050 C5); no quote inside the template, so the one-place check reads the
+      // path (web/tests/ui/one-place.test.tsx)
+      return `/o/${encodeURIComponent(target.org!)}/messages/${encodeURIComponent(target.with!)}`;
     default:
       return `/o/${id('org')}`;
   }
@@ -323,6 +333,7 @@ function readNames(state: StoreState, row: NotificationRow): Names {
   const invited = detailText(row, 'subject');
   const admin = detailText(row, 'admin');
   const person = detailText(row, 'person');
+  const sender = detailText(row, 'from');
   const subject =
     row.kind === 'invite.accepted' && invited !== ''
       ? (directory.members.get(invited) ?? deviceLabel(state, row.org_id, invited))
@@ -330,7 +341,9 @@ function readNames(state: StoreState, row: NotificationRow): Names {
         ? (directory.members.get(admin) ?? null)
         : row.kind === 'support.access' && person !== ''
           ? (state.support.orgs[row.org_id]?.people[person] ?? null)
-          : null;
+          : row.kind === DIRECT_KIND && sender !== ''
+            ? (directory.members.get(sender) ?? null)
+            : null;
   return {
     org: directory.orgName,
     wg: row.wg_id === null ? null : (directory.workgroups.get(row.wg_id) ?? null),

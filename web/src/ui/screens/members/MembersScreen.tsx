@@ -9,7 +9,9 @@
 // rendered (section 1.2). The rows are a `WindowedList` (ADR-086 section 1: at most `MAX_ROWS` rendered), built once
 // per log change; a member's workgroup chips show the first `CHIP_LIMIT` and "N more – show".
 import { useMemo, useState } from 'react';
-import { useNavigate, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { directMessagesOn } from '../../../core/work/features';
+import { useStore } from '../../hooks/useStore';
 import { APP_START } from '../login/StartRedirect';
 import { type Planner, submitBatch, type SubmitProgress } from '../../../core/org/batch';
 import {
@@ -50,7 +52,10 @@ export type Open =
   | { readonly kind: 'leave' };
 
 /** A member's name as text: the own name, "<name> (provisional)", or "Name not known yet" (never an ID). */
-export function memberName(t: (key: string, params?: Record<string, string>) => string, row: MemberRow): string {
+export function memberName(
+  t: (key: string, params?: Record<string, string>) => string,
+  row: Pick<MemberRow, 'name' | 'nameSource'>,
+): string {
   if (row.name === null) return t('names.person.unknown');
   return row.nameSource?.source === 'own' ? row.name : t('names.person.provisional', { name: row.name });
 }
@@ -126,16 +131,18 @@ function GrantDialog({ member, state, directory, onClose, org }: GrantDialogProp
   );
 }
 
-/** What a member row shows: the row, the viewer's rights, the names of the org (one selector for the list). */
+/** What a member row shows: the row, the viewer's rights, the names of the org (one selector for the list), and the
+ *  organization whose conversations a row links to while the hub has direct messages on (ADR-1050), else null. */
 interface MemberEntry {
   readonly row: MemberRow;
   readonly admin: boolean;
   readonly directory: Directory;
   readonly onOpen: (open: Open) => void;
+  readonly messagesOrg: string | null;
 }
 
 function MemberRowView({ item }: { readonly item: MemberEntry }) {
-  const { row, admin, directory, onOpen } = item;
+  const { row, admin, directory, onOpen, messagesOrg } = item;
   const { t } = useI18n();
   const manage = admin && !row.lastAdmin;
   const own = row.nameSource?.source === 'own';
@@ -156,6 +163,15 @@ function MemberRowView({ item }: { readonly item: MemberEntry }) {
         <span className="rounded bg-gray-100 px-2 text-sm" data-testid="members.item.role">
           {t(`members.role.${row.role}`)}
         </span>
+        {messagesOrg !== null && !row.isMe && (
+          <Link
+            className="inline-flex min-h-11 items-center text-sm text-blue-800 underline"
+            to={`/o/${encodeURIComponent(messagesOrg)}/messages/${encodeURIComponent(row.id)}`}
+            data-testid="members.item.write"
+          >
+            {t('messages.write')}
+          </Link>
+        )}
       </div>
       {row.name === null && (
         <p className="text-sm text-gray-700" data-testid="members.item.unnamed">
@@ -252,11 +268,12 @@ export function MemberList(props: {
   readonly admin: boolean;
   readonly directory: Directory;
   readonly onOpen: (open: Open) => void;
+  readonly messagesOrg?: string | null;
 }) {
-  const { rows, admin, directory, onOpen } = props;
+  const { rows, admin, directory, onOpen, messagesOrg = null } = props;
   const entries = useMemo(
-    () => rows.map((row): MemberEntry => ({ row, admin, directory, onOpen })),
-    [rows, admin, directory, onOpen],
+    () => rows.map((row): MemberEntry => ({ row, admin, directory, onOpen, messagesOrg })),
+    [rows, admin, directory, onOpen, messagesOrg],
   );
   return (
     <WindowedList
@@ -284,6 +301,7 @@ export function MembersScreen() {
   const navigate = useNavigate();
   const { state, userId } = useOrgView(org);
   const directory = useDirectory(org, state !== null);
+  const messages = useStore(directMessagesOn, app.store);
   const [open, setOpen] = useState<Open | null>(null);
   // rebuilt only when the verified log, the user or the names change, not on every render
   const rows = useMemo(
@@ -314,7 +332,13 @@ export function MembersScreen() {
       <h1 className="text-xl font-semibold">{t('members.title')}</h1>
       {admin && <AdmitSection org={org} state={state} directory={directory} />}
       {admin && <InviteSection org={org} state={state} directory={directory} />}
-      <MemberList rows={rows} admin={admin} directory={directory} onOpen={setOpen} />
+      <MemberList
+        rows={rows}
+        admin={admin}
+        directory={directory}
+        onOpen={setOpen}
+        messagesOrg={messages ? org : null}
+      />
       {!me.lastAdmin && (
         <button
           type="button"

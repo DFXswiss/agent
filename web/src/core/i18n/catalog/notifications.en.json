@@ -61,5 +61,6 @@
   "text.support.access": "{subject} of DFX support opened workgroup “{wg}” in “{org}” for the first time",
   "text.support.people.joined": "A person joined DFX support: it can read the released workgroups of “{org}”",
   "text.support.people.left": "A person left DFX support: the released workgroups of “{org}” get new keys",
-  "text.support.people.unknown": "The people of DFX support changed"
+  "text.support.people.unknown": "The people of DFX support changed",
+  "text.message.direct": "New message from {subject} in “{org}”"
 }
