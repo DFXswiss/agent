@@ -191,6 +191,31 @@
       "const": true,
       "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise"
     },
+    "models_count": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many models the span has, before the cut at limits.models (the number of 'Show all')"
+    },
+    "limits": {
+      "type": "object",
+      "description": "the caps this answer cut its lists at: people 10 or with people=all 10000, tasks 10 or with tasks=all 1000, models 1000 (a client copies no constant)",
+      "properties": {
+        "people": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "tasks": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "models": {
+          "$ref": "../common.json#/$defs/positive"
+        }
+      },
+      "required": [
+        "people",
+        "tasks",
+        "models"
+      ],
+      "additionalProperties": false
+    },
     "by_person": {
       "type": "array",
       "maxItems": 10000,
@@ -438,6 +463,8 @@
     "totals",
     "by_type",
     "models",
+    "models_count",
+    "limits",
     "by_person",
     "people_more",
     "series",

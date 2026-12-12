@@ -1156,6 +1156,7 @@ The orders (the hub orders every list, the clients none; CONTRIBUTING, E-58):
 | `tasks_sort` | overview (`top_tasks`) | key `computed` (default `computed_desc`), `real` or `number` (the task's number) |
 | `models_sort` | overview (`models`) | key `computed` (default `computed_desc`), `real` or `tokens`; `model_id` null always last, ties by the model ID |
 | `sort` | person (`tasks`) | as `tasks_sort` |
+| `models_sort` | person (`models`) | as `models_sort` of the overview |
 
 Every order goes on by `computed_micro_usd` (descending), `real_micro_usd` (descending) and the ID, so it is total;
 another value is `400` with the parameter's pointer. There is no search parameter: the hub reads no name and no title
@@ -1197,6 +1198,9 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
   models: [ { model_id|null, tokens, computed_micro_usd, share, real_micro_usd } ],      # by models_sort, null last;
                                                     # at most 1000 (MODELS_MAX)
   models_truncated?,                                # true when the span has more models; absent otherwise
+  models_count,                                     # how many models the span has, before the cut (for "Show all")
+  limits: { people, tasks, models },                # the caps this answer cut at: people 10 (people=all: 10 000),
+                                                    # tasks 10 (tasks=all: 1000), models 1000 - no client copies one
   by_person: [ { user_id, real_micro_usd, computed_micro_usd, real_share, computed_share, tasks,
                  computed: { tokens, vcpu, memory, disk, mac, egress },   # micro-USD each
                  real: { tokens, runtime } } ],                           # at most 10 (PEOPLE_OVERVIEW)
@@ -1224,7 +1228,9 @@ costs in the span answers zeros, not `404`):
 ```text
 { org_id, user_id, currency: "USD", at, period, from, to, bucket, time_zone, recorded_since, egress_through,
   totals: { …as above, without people and without_task; tasks: the person's tasks with any cost… },
-  by_type: { …as above… }, models: [ …as above… ], models_truncated?, series: { …as above… },
+  by_type: { …as above… }, models: [ …as above, by models_sort… ], models_truncated?, models_count,
+  limits: { tasks, models },                   # tasks per page (50) and models (1000)
+  series: { …as above… },
   tasks: [ { task_id, number, wg_id, readable, state, status, real_micro_usd, computed_micro_usd,
              computed: { tokens, vcpu, memory, disk, mac, egress }, real: { tokens, runtime },
              held_ms, tokens } ],              # ordered by `sort` (as top_tasks), at most 50 per page
@@ -1238,10 +1244,11 @@ no further fields than its ID, number, workgroup and figures (no `state`, no `st
 (pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
 `/tasks_sort`, `/models_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
 unknown order or a malformed cursor - checked first, for anyone, since the form of a request tells nothing of the
-organization; then `404 not_found` for a caller who is no active member, an unknown or malformed
-organization or a malformed user ID, and for both paths while the feature is off. CLI: `agent-platform costs overview
+organization (only a malformed path ID, of the organization or the user, comes before them: it is `404 not_found`
+like an unknown one, whatever the parameters); then `404 not_found` for a caller who is no active member or an
+unknown organization, and for both paths while the feature is off. CLI: `agent-platform costs overview
 --org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]`,
-`agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--before]`; `--from`/`--to`
+`agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--models-sort] [--before]`; `--from`/`--to`
 take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
 `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.
 

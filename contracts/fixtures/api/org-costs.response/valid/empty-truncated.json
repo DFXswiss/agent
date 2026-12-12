@@ -114,6 +114,12 @@
       3
     ]
   },
+  "models_count": 1500,
+  "limits": {
+    "people": 10000,
+    "tasks": 1000,
+    "models": 1000
+  },
   "people_truncated": true,
   "tasks_truncated": true,
   "models_truncated": true

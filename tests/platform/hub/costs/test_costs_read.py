@@ -519,6 +519,16 @@ def test_the_hub_orders_the_models(costs: Costs) -> None:
     for wrong in ("number_desc", "tokens", "tokens_sideways"):
         response = costs.get(contract=False, params={"models_sort": wrong})
         assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/models_sort"]})
+    # a person's models in the same orders (review 2, X c); the charge without a task is no one's real amount there
+    writer = costs.scene.writer.id
+
+    def mine(sort: str) -> list[str | None]:
+        return [row["model_id"] for row in costs.person(writer, period="7d", models_sort=sort)["models"]]
+
+    assert mine("tokens_desc") == [c, a, d, b, None]
+    assert mine("computed_asc") == [c, a, b, d, None]  # no real amount here: equal computed amounts by the ID
+    response = costs.get_person(writer, contract=False, params={"models_sort": "number_asc"})
+    assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/models_sort"]})
 
 
 def test_ties_across_a_page_border_and_lists_exactly_at_their_cap(
@@ -526,21 +536,25 @@ def test_ties_across_a_page_border_and_lists_exactly_at_their_cap(
 ) -> None:
     """Review 1, defect 4: one task per page, so every cursor lies on a tie of the sort value. computed_desc with equal
     computed amounts goes on by the real amount; real_desc with equal real amounts by the computed amount; top_tasks
-    with equal computed amounts by the real amount; a list exactly as long as its cap is not cut."""
+    with equal computed amounts by the real amount; a list exactly as long as its cap is not cut. The amounts are given
+    so that each tie-break runs AGAINST the order of the task IDs (review 2, defect 2): the ID, the last tie-break,
+    would put every list the other way round."""
     scene = costs.scene
     writer, admin = scene.writer.id, scene.admin.id
-    tied_computed: list[str] = []  # writer: computed 100 each, real 30, 20, 10
-    for real in (30, 20, 10):
-        task, session = costs.session()
+    # writer: computed 100 each; the larger the task ID, the larger the real amount (10, 20, 30)
+    created = sorted(costs.session() for _ in range(3))
+    for (_task, session), real in zip(created, (10, 20, 30), strict=True):
         costs.usage(session, **_delta(10, 100))
         costs.charge(session, real)
-        tied_computed.append(task)
-    tied_real: list[str] = []  # admin: real 0 each, computed 90, 60, 30 (below the writer's)
-    for value in (90, 60, 30):
-        task, session = costs.session()
+    tied_computed = [task for task, _session in reversed(created)]  # real descending = ID descending
+    # admin: real 0 each; the larger the task ID, the larger the computed amount (30, 60, 90; below the writer's)
+    created = sorted(costs.session() for _ in range(3))
+    for (task, session), value in zip(created, (30, 60, 90), strict=True):
         costs.execute("UPDATE hub.task SET owner_id = %s WHERE id = %s", admin, task)
         costs.usage(session, **_delta(10, value))
-        tied_real.append(task)
+    tied_real = [task for task, _session in reversed(created)]  # computed descending = ID descending
+    assert tied_computed == sorted(tied_computed, reverse=True)
+    assert tied_real == sorted(tied_real, reverse=True)
     costs.hub.clock.advance(1)
     monkeypatch.setattr(read, "PAGE_MAX", 1)
 
@@ -596,10 +610,25 @@ def test_the_models_at_and_above_their_cap(costs: Costs, monkeypatch: pytest.Mon
     for body in (costs.overview(period="7d"), costs.person(costs.scene.writer.id, period="7d")):
         assert [row["model_id"] for row in body["models"]] == ["alpha/a", "beta/b"]
         assert "models_truncated" not in body
+        assert (body["models_count"], body["limits"]["models"]) == (2, 2)
     add("gamma/c", 10)
     for body in (costs.overview(period="7d"), costs.person(costs.scene.writer.id, period="7d")):
         assert [row["model_id"] for row in body["models"]] == ["alpha/a", "beta/b"]
         assert body["models_truncated"] is True
+        assert body["models_count"] == 3  # the number of "Show all", from the hub (review 2, X b)
+
+
+def test_the_answers_name_their_caps(costs: Costs, monkeypatch: pytest.MonkeyPatch) -> None:
+    """`limits` (review 2, X a): the caps each answer cut its lists at, so a client copies no constant."""
+    for name, value in (("PEOPLE_OVERVIEW", 3), ("PEOPLE_MAX", 30), ("TASKS_OVERVIEW", 4), ("TASKS_MAX", 40)):
+        monkeypatch.setattr(read, name, value)
+    monkeypatch.setattr(read, "MODELS_MAX", 50)
+    monkeypatch.setattr(read, "PAGE_MAX", 5)
+    assert costs.overview()["limits"] == {"people": 3, "tasks": 4, "models": 50}
+    assert costs.overview(people="all")["limits"] == {"people": 30, "tasks": 4, "models": 50}
+    assert costs.overview(tasks="all")["limits"] == {"people": 3, "tasks": 40, "models": 50}
+    assert costs.person(costs.scene.writer.id)["limits"] == {"tasks": 5, "models": 50}
+    assert costs.overview()["models_count"] == 0
 
 
 def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -> None:

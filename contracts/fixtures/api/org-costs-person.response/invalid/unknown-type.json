@@ -192,5 +192,10 @@
       "tokens": 3
     }
   ],
-  "next": null
+  "next": null,
+  "models_count": 2,
+  "limits": {
+    "tasks": 50,
+    "models": 1000
+  }
 }

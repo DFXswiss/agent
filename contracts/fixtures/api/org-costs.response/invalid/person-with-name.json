@@ -208,5 +208,11 @@
     "price_list_versions": [
       3
     ]
+  },
+  "models_count": 2,
+  "limits": {
+    "people": 10,
+    "tasks": 10,
+    "models": 1000
   }
 }

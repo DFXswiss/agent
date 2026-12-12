@@ -105,7 +105,8 @@ _SERIES = (
     " UNION ALL SELECT 'r', kind, b, sum(amount) FROM rp GROUP BY kind, b"
 )
 _MODELS = (
-    " SELECT nullif(coalesce(c.key, r.key), ''), coalesce(c.tokens, 0), coalesce(c.amount, 0), coalesce(r.amount, 0)"
+    " SELECT nullif(coalesce(c.key, r.key), ''), coalesce(c.tokens, 0), coalesce(c.amount, 0), coalesce(r.amount, 0),"
+    " count(*) OVER ()"
     " FROM (SELECT model_id AS key, sum(quantity) AS tokens, sum(amount) AS amount FROM rc WHERE source = 'tokens'"
     " GROUP BY model_id) c"
     " FULL JOIN (SELECT coalesce(model, '') AS key, sum(amount) AS amount FROM rp WHERE kind = 'tokens'"
@@ -114,7 +115,7 @@ _MODELS = (
     " coalesce(c.key, r.key) LIMIT %(models)s"
 )
 """The split per model in the order `models_sort` (`MODEL_SORTS`): the tokens of no known model always last, ties by
-the computed and real amounts (descending), then the model ID."""
+the computed and real amounts (descending), then the model ID; each row with the number of models before the cut."""
 MODEL_SORTS = {"computed": "coalesce(c.amount, 0)", "real": "coalesce(r.amount, 0)", "tokens": "coalesce(c.tokens, 0)"}
 """The orders of the models (`models_sort` of the overview): their computed or real amount or their tokens."""
 _PEOPLE = (
@@ -306,9 +307,11 @@ def _models(
     tokens_total: int,
     sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
-    """`models` of an answer, at most `MODELS_MAX`, and `models_truncated: true` when the span has more."""
+    """`models` of an answer, at most `MODELS_MAX`; `models_count`, how many the span has before the cut, and
+    `models_truncated: true` when that is more."""
     statement = _MODELS.format(key=MODEL_SORTS[sort[0]], direction=DIRECTIONS[sort[1]])
-    rows = connection.execute(base + statement, {**params, "models": MODELS_MAX + 1}).fetchall()
+    rows = connection.execute(base + statement, {**params, "models": MODELS_MAX}).fetchall()
+    count = int(rows[0][-1]) if rows else 0
     found: dict[str, Any] = {
         "models": [
             {
@@ -318,10 +321,11 @@ def _models(
                 "share": share(int(computed), tokens_total),
                 "real_micro_usd": int(real),
             }
-            for model, tokens, computed, real in rows[:MODELS_MAX]
-        ]
+            for model, tokens, computed, real, _count in rows
+        ],
+        "models_count": count,
     }
-    if len(rows) > MODELS_MAX:
+    if count > MODELS_MAX:
         found["models_truncated"] = True
     return found
 
@@ -407,6 +411,8 @@ def overview(
         "top_tasks": top_tasks,
         "tasks_more": figures.tasks - len(top_tasks),
         "rates": _rates(connection, base, params),
+        # the caps this answer cut its lists at, so a client copies no constant
+        "limits": {"people": people_limit, "tasks": tasks_limit, "models": MODELS_MAX},
     }
     if all_people and figures.people > PEOPLE_MAX:
         body["people_truncated"] = True
@@ -452,10 +458,11 @@ def person(
     now: datetime,
     after: tuple[int, int, int, UUID] | None = None,
     sort: tuple[str, str] = DEFAULT_SORT,
+    models_sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures and one page of
-    their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`), after the cursor `after` (`parse_cursor`,
-    which the route applies to `before` before the membership is checked)."""
+    """The answer of `GET /v1/orgs/{org}/costs/people/{user}` (module docstring): the person's figures, their models in
+    the order `models_sort` and one page of their tasks in the order `sort` (`TASK_SORTS`, default as `top_tasks`),
+    after the cursor `after` (`parse_cursor`, which the route applies to `before` before the membership is checked)."""
     base, params = _base(True), _params(org, span, user)
     figures = Figures(connection, base, params)
     key, direction = sort
@@ -510,8 +517,9 @@ def person(
         **_head(connection, span, now),
         "totals": figures.totals(),
         "by_type": figures.by_type(),
-        **_models(connection, base, params, figures.amount("tokens")),
+        **_models(connection, base, params, figures.amount("tokens"), models_sort),
         "series": _series(connection, base, params, span),
         "tasks": tasks,
         "next": following,
+        "limits": {"tasks": PAGE_MAX, "models": MODELS_MAX},
     }

@@ -297,6 +297,8 @@ def test_person_pages_with_the_hub_cursor(tool: Tool, on: HubFake, account: User
     assert code == 0, last
     assert ([row["task_id"] for row in last["tasks"]], last["next_before"]) == (second, None)
     assert route.queries == [{"period": "30d", "tz": "UTC"}, {"period": "30d", "sort": "real_asc", "before": "c-50"}]
+    tool.run("costs", "person", "--org", org, "--user", bob.id, "--models-sort", "real_desc")
+    assert route.queries[-1] == {"models_sort": "real_desc"}
 
 
 def test_person_without_costs_answers_zeros_and_an_empty_cursor_ends(tool: Tool, on: HubFake, account: User) -> None:
@@ -348,7 +350,11 @@ def test_person_of_the_shared_fixture_and_queries_of_the_contract(tool: Tool, on
     }
     user = answer["user_id"]
     route = Served(on, f"/v1/orgs/{org}/costs/people/{user}", (200, copy.deepcopy(answer)))
-    for argv in ((), ("--period", "30d", "--tz", "UTC", "--before", "c-50", "--sort", "number_desc")):
+    for argv in (
+        (),
+        ("--period", "30d", "--tz", "UTC", "--before", "c-50", "--sort", "number_desc"),
+        ("--models-sort", "tokens_asc"),
+    ):
         code, shown = tool.run("costs", "person", "--org", org, "--user", user, *argv)
         assert code == 0, shown
         added = ("ok", "labels", "headline", "name", "next_before")
@@ -387,7 +393,8 @@ def test_an_instant_in_the_hub_form() -> None:
     assert costs.instant(None) is None
     assert costs.instant("2026-12-01T00:00:00Z") == "2026-12-01T00:00:00.000Z"
     assert costs.instant("2026-12-01T00:59:59.9999-02:30") == "2026-12-01T03:29:59.999Z"
-    for text in ("2026-12-01T00:00:00", "2026-12-01", "now"):
+    # the edge of the calendar has no UTC time: refused, never an exception of the tool
+    for text in ("2026-12-01T00:00:00", "2026-12-01", "now", "0001-01-01T00:00:00+05:00", "9999-12-31T23:59:59-05:00"):
         with pytest.raises(PlatformError) as refused:
             costs.instant(text)
         assert refused.value.code == "invalid_argument"
@@ -465,6 +472,8 @@ def test_refusals_of_the_hub(tool: Tool, on: HubFake, account: User) -> None:
         ("overview", "--org", "{org}", "--people-sort", "number_asc"),
         ("overview", "--org", "{org}", "--tasks-sort", "tasks_desc"),
         ("overview", "--org", "{org}", "--models-sort", "number_desc"),
+        ("person", "--org", "{org}", "--user", "{org}", "--models-sort", "number_desc"),
+        ("overview", "--org", "{org}", "--period", "range", "--from", "0001-01-01T00:00:00+05:00"),
         ("person", "--org", "{org}", "--user", "{org}", "--sort", "name_asc"),
     ],
 )

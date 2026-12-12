@@ -113,13 +113,17 @@ async def get_person_costs(
     tz: str | None = None,
     before: str | None = None,
     sort: str | None = None,
+    models_sort: str | None = None,
 ) -> dict[str, Any]:
     org_id, person = path_id(org), path_id(user)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
     # the form of every parameter is checked before the membership, for anyone (03-api.md section 4.11b)
     after = None if before is None else read.parse_cursor(before)
-    order = read.parse_sort(sort, read.TASK_SORTS, "/sort")
+    choices = {
+        "span": found,
+        "after": after,
+        "sort": read.parse_sort(sort, read.TASK_SORTS, "/sort"),
+        "models_sort": read.parse_sort(models_sort, read.MODEL_SORTS, "/models_sort"),
+    }
     caller = cast(UUID, principal.principal_id)
-    return await asyncio.to_thread(
-        functools.partial(_person, context, caller, org_id, person, span=found, after=after, sort=order)
-    )
+    return await asyncio.to_thread(functools.partial(_person, context, caller, org_id, person, **choices))

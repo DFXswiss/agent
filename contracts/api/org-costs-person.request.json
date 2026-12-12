@@ -51,6 +51,18 @@
         "number_asc"
       ],
       "description": "the order of the tasks: the computed or real amount or the task's number; default computed_desc; ties by the computed and real amounts (descending), then the ID"
+    },
+    "models_sort": {
+      "type": "string",
+      "enum": [
+        "computed_desc",
+        "computed_asc",
+        "real_desc",
+        "real_asc",
+        "tokens_desc",
+        "tokens_asc"
+      ],
+      "description": "the order of the person's models, as models_sort of the overview"
     }
   },
   "additionalProperties": false

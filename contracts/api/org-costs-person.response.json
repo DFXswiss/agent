@@ -171,6 +171,27 @@
       "const": true,
       "description": "the span has more than the 1000 models listed (MODELS_MAX); absent otherwise"
     },
+    "models_count": {
+      "$ref": "../common.json#/$defs/count",
+      "description": "how many models the span has, before the cut at limits.models (the number of 'Show all')"
+    },
+    "limits": {
+      "type": "object",
+      "description": "the caps of this answer: tasks per page (50) and models (1000); a client copies no constant",
+      "properties": {
+        "tasks": {
+          "$ref": "../common.json#/$defs/positive"
+        },
+        "models": {
+          "$ref": "../common.json#/$defs/positive"
+        }
+      },
+      "required": [
+        "tasks",
+        "models"
+      ],
+      "additionalProperties": false
+    },
     "series": {
       "$ref": "#/$defs/series"
     },
@@ -253,6 +274,8 @@
     "totals",
     "by_type",
     "models",
+    "models_count",
+    "limits",
     "series",
     "tasks",
     "next"

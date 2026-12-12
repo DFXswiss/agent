@@ -164,13 +164,28 @@ READ`); the clients compute nothing (CONTRIBUTING "The frontend shows what the d
 - **The span** is half open, `[from, to)`, with `from` widened down to its UTC hour: the hour rows whose hour starts in
   it and the charges whose `at` lies in it. At most 92 days; hour buckets for at most 7 days; both measured as asked.
   The buckets are the hours, or the calendar days of the caller's `tz` (a day holds the hours whose start lies in it).
+  `today` is exactly the caller's day: where its midnight lies inside a UTC hour (a half-hour zone) that hour belongs
+  to the day before, so the span starts with the next whole hour (and is empty until then) - one day bucket, today's.
 - **Types** are listed in `by_type` only when they have a quantity or an amount in the span.
+- **A cost** is a real or computed amount above 0: a task with only held time or quantities without a price is neither
+  counted (`totals.tasks`, `totals.people`) nor listed; its quantities stay in the totals.
+- **The orders are the hub's**, the clients order nothing: `people_sort` (computed, real, tasks), `tasks_sort` and a
+  person's `sort` (computed, real, number), `models_sort` of both answers (computed, real, tokens; the unknown model
+  always last), each `<key>_desc|asc`, default `computed_desc`, ties by the computed and real amounts (descending)
+  and the ID, so every order is total. There is no search parameter: the hub reads no name and no title, so the
+  clients search the rows they hold.
+- **Caps** are named, never silent: `limits` gives the caps an answer cut its lists at (overview people 10 or 10 000
+  with `people=all`, tasks 10 or 1000 with `tasks=all`, models 1000; a person's page 50 tasks and 1000 models),
+  `people_more` / `tasks_more` / `models_count` the numbers before the cut, and `people_truncated` /
+  `tasks_truncated` / `models_truncated` when a full list was cut - a client copies no constant.
 - **`recorded_since`** and **`egress_through`** (the fold cursor) may be null: without the migration's row, before
   the first fold.
-- **Pages** of a person's tasks: 50 at a time, `next` / `before` the opaque cursor
-  `<computed_micro_usd>_<real_micro_usd>_<task_id>` of the last task shown.
-- **Refusals:** `400 request_invalid` with the pointer of the parameter; `404 not_found` alike for a caller who is no
-  active member, an unknown or malformed organization or user ID, and while the feature is off.
+- **Pages** of a person's tasks: 50 at a time in the order `sort`, `next` / `before` the opaque cursor
+  `<sort value>_<computed_micro_usd>_<real_micro_usd>_<task_id>` of the last task shown, valid with the same `sort`.
+- **Refusals:** a malformed path ID (organization or user) is `404 not_found` first; then every parameter's form is
+  checked, for anyone (`400 request_invalid` with its pointer - the form of a request tells nothing of the
+  organization); then `404 not_found` alike for a caller who is no active member or an unknown organization, and
+  while the feature is off (the routes do not exist).
 
 **Who sees what.** Every active member of the organization sees the whole organization's figures, every person with
 their figures, as ADR-896 gives every member of a workspace its whole use. A task of a workgroup the caller does not
@@ -189,13 +204,18 @@ behind the switch: it only adds rows, and a period switched on later must alread
 ### 7. Web and agent tool
 
 - Web: `/o/:org/costs` (overview), `/o/:org/costs/people` (every person), `/o/:org/costs/people/:user` (one person's
-  tasks), `/o/:org/costs/tasks` (every task of the period by cost); [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
+  tasks and every model of that person), `/o/:org/costs/tasks` (every task of the period by cost),
+  `/o/:org/costs/models` (every model); [06-web.md §9.3](../spec/06-web.md#93-cost-monitoring-oorgcosts).
   The overview shows five rows per list (calm page height, C2), the period as radio buttons, the formulas in the
   shared `Explain` sheet, "Charged without a task" once under the real figure, and a task the caller does not read as
-  "Task N · not readable for you".
+  "Task N · not readable for you". Every full list orders by the hub's sort parameters, searches the rows it holds
+  (`#q=`), takes "Show all {n}" and its cut from the hub (`people_more`, `tasks_more`, `models_count`, `limits`,
+  `*_truncated`).
 - Agent tool: `agent-platform costs overview --org <org> [--period today|7d|30d|range] [--from] [--to] [--bucket
-  hour|day] [--tz]` and `agent-platform costs person --org <org> --user <user> [same period options] [--before]`;
-  the hub's answer as it is, each person with the name the organization's member list gives where the tool opens it.
+  hour|day] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]` and
+  `agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--models-sort] [--before]`;
+  `--from`/`--to` take any ISO-8601 instant with a zone and are sent in the hub's form (UTC, milliseconds); the hub's
+  answer as it is, each person with the name the organization's member list gives where the tool opens it.
 
 ## Consequences
 

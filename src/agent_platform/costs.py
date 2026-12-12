@@ -14,10 +14,10 @@ and `--tz`. `--from` and `--to` take any ISO-8601 instant with a time zone (`202
 one without a zone as `invalid_argument`. Everything else goes to the hub unchanged: the hub checks it (`400
 request_invalid` with the pointer of the option) and names the span it summed in `from` and `to`.
 
-The order of a list is the hub's too: `--people-sort`, `--tasks-sort` and `--models-sort` of the overview and `--sort`
-of a person's tasks (`<key>_<desc|asc>`; computed, real, the number of tasks of a person, the number of a task or the
-tokens of a model; default `computed_desc`). Searching by a name or a title is no hub parameter: the hub reads neither
-(names come from the member list, titles are sealed); filter the printed rows.
+The order of a list is the hub's too: `--people-sort`, `--tasks-sort` and `--models-sort` of the overview, `--sort`
+and `--models-sort` of a person (`<key>_<desc|asc>`; computed, real, the number of tasks of a person, the number of a
+task or the tokens of a model; default `computed_desc`). Searching by a name or a title is no hub parameter: the hub
+reads neither (names come from the member list, titles are sealed); filter the printed rows.
 
 Every figure is the hub's, summed in SQL; the tool sums nothing and prints the answer as the hub sends it. It adds only
 what a reader needs beside it: `labels` (the names of the two kinds of cost), `headline` (both totals as USD text,
@@ -114,7 +114,10 @@ def instant(text: str | None) -> str | None:
         raise PlatformError("invalid_argument") from None
     if moment.utcoffset() is None:
         raise PlatformError("invalid_argument")
-    utc = moment.astimezone(UTC)
+    try:
+        utc = moment.astimezone(UTC)
+    except OverflowError:  # an instant at the edge of the calendar has no UTC time (0001-01-01T00:00+05:00)
+        raise PlatformError("invalid_argument") from None
     return f"{utc:%Y-%m-%dT%H:%M:%S}.{utc.microsecond // 1000:03d}Z"
 
 
@@ -223,7 +226,8 @@ def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
 
 
 def _person(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    return person(account, args.org, args.user, {**period_query(args), **_given(sort=args.sort)}, args.before)
+    query = {**period_query(args), **_given(sort=args.sort, models_sort=args.models_sort)}
+    return person(account, args.org, args.user, query, args.before)
 
 
 def _period_options(sub: Any) -> None:
@@ -274,3 +278,4 @@ def register(tree: Tree) -> None:
     sub.add_argument("--user", required=True)
     sub.add_argument("--before", help="the next_before of the previous page (with the same --sort)")
     sub.add_argument("--sort", choices=TASK_SORTS, help="order of the tasks (default computed_desc)")
+    sub.add_argument("--models-sort", choices=MODEL_SORTS, help="order of the models (default computed_desc)")

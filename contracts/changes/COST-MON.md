@@ -26,6 +26,11 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
 - The orders are the hub's (`<key>_desc|asc`; fixtures `valid/sorted.json`, `invalid/people-sort-by-number.json`,
   `invalid/tasks-sort-by-name.json`, `invalid/sort-by-tasks.json`, `valid/models-sorted.json`,
   `invalid/models-sort-by-number.json`).
+- Both answers name the caps they cut their lists at (`limits`: overview `{people, tasks, models}`, person `{tasks,
+  models}`) and the number of models before the cut (`models_count`); the person route takes `models_sort` too
+  (fixtures `org-costs-person.request/valid/models-sorted.json`, `invalid/models-sort-by-number.json`,
+  `org-costs.response/invalid/limits-without-models.json`, `invalid/models-count-negative.json`,
+  `org-costs-person.response/invalid/without-models-count.json`, `invalid/limits-with-people.json`).
 - `models` holds at most 1000 models; both answers name a longer list with the optional `models_truncated: true`
   (fixtures `org-costs.response/valid/empty-truncated.json`, `org-costs-person.response/valid/models-truncated.json`,
   `invalid/models-truncated-false.json`). There is no search parameter: the hub reads no

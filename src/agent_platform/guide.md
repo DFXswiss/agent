@@ -1341,7 +1341,7 @@ agent-platform costs overview --org <org_id> --period range --from 2026-12-01T00
 agent-platform costs person --org <org_id> --user <user_id> --period 30d   # one person's tasks, 50 per page
 agent-platform costs person --org <org_id> --user <user_id> --before <next_before>   # the next page
 agent-platform costs overview --org <org_id> --period 30d --all-people --people-sort real_desc --all-tasks --tasks-sort number_asc
-agent-platform costs person --org <org_id> --user <user_id> --sort number_desc   # the hub orders, the tool does not
+agent-platform costs person --org <org_id> --user <user_id> --sort number_desc --models-sort tokens_desc   # the hub orders
 agent-platform monitoring --org <org_id>                         # devices, VMs, sessions (with vm_id), summary
 agent-platform monitoring --org <org_id> --entity-kind vm --entity-id <vm_id> --metric net_rx_rate --range 1h
 agent-platform audit                                             # your user's security activity
@@ -1463,7 +1463,8 @@ are paused until credit is added, then paused tasks continue; own devices with o
 a comparison value, never money spent) side by side; never add them. `labels` names both kinds and `headline` shows
 both totals as USD text (display only); every amount is the hub's, in micro-USD. The overview has `totals` (with
 `without_task`: charges no task is known for, which belong to no person), `by_type`, `models` (up to 1000;
-`models_truncated: true` when the period has more), `by_person` (each with
+`models_truncated: true` when the period has more; `models_count` all of them), `limits` (the caps the answer cut its
+lists at), `by_person` (each with
 the `name` of the member list; top 10, `--all-people` every person), `series` (the course per `bucket`, stacked by
 type), `top_tasks` (`--all-tasks`: up to 1000) and `rates`. `costs person` lists one person's tasks (the assignee's,
 else the opener's) with their figures, 50 per page; `--before <next_before>` gives the next page. A task you cannot

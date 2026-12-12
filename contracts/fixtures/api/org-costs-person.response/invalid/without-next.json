@@ -190,5 +190,10 @@
       "held_ms": 0,
       "tokens": 3
     }
-  ]
+  ],
+  "models_count": 2,
+  "limits": {
+    "tasks": 50,
+    "models": 1000
+  }
 }
