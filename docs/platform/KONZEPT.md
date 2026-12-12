@@ -2072,8 +2072,7 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   den der Hauptagent beim Start kein eigenes Modell nennt, auf diesem Modell – vor dem Modell des Tasks und vor der
   Voreinstellung der Person –, als verlangtes Modell, das die Plattform nie durch ein anderes ersetzt. Der Satz oben
   „Die Wahl gilt je Task für seine Hauptsession und jeden Subagenten, der kein eigenes Modell nennt“ gilt für
-  Subagenten deshalb nur, solange die Einstellung leer ist. Wer sie nie setzt, sieht keine Änderung. Ein Modell je
-  Rolle ist eine mögliche spätere Stufe und nicht gebaut. Umsetzung:
+  Subagenten deshalb nur, solange die Einstellung leer ist. Wer sie nie setzt, sieht keine Änderung. Umsetzung:
   [ADR-1032](adr/1032-a-personal-model-for-subagents.md).
 
 <a id="e-66"></a>

@@ -2,8 +2,8 @@
 the task service can use them without importing the writes that need the task service.
 
 - `check(catalog, model_id)`: a chosen model must be one the catalog allows for some access kind (the union of
-  `/v1/config.models`; `PUT /v1/me/settings` checks `auto` with it): else `400 params_invalid` at `/model_id`; null (the
-  owner's default) always passes.
+  `/v1/config.models`; `PUT /v1/me/settings` applies the same rule for `auto`, `agent_hub.me.routes.check_model`):
+  else `400 params_invalid` at `/model_id`; null (the owner's default) always passes.
 - `require_feature(connection, org_id, root_key)`: the feature gate of `task.model` (`agent_hub.device.features`): while
   an active device assigned to a workgroup of the org has not announced it, a task's model is refused with
   `409 peer_outdated` naming those devices - an older runner would read past `model_required` and run the access

@@ -263,7 +263,7 @@ session: tasks | id:uuid task_id:uuid org_id:uuid wg_id:uuid owner_id:uuid devic
   local_seen_at:time local_control:code draft_missing_since:time@contexts
   release_requested_at:time release_closed_at:time release_target:uuid release_cut:flag
   release_event_id:uuid release_outcome:code release_need_mib:number@metrics moved_from:uuid
-  requested_model:code
+  requested_model:code subagent_setting_model:code
 session_ping: notifications | id:uuid session_id:uuid kind:code level:code ref:code created_at:time
   delivered_at:time
 session_transition: tasks | session_id:uuid seq:number state:code reason:code at:time received_at:time
@@ -323,7 +323,7 @@ charge_daily: billing | org_id:uuid day:time wg_id:uuid device_id:uuid kind:code
 user_identity: auth | user_id:uuid@ids kem_pub:bytes@logs sig_pub:bytes@logs recovery_id:code created_at:time
   id_sig:bytes@logs id_invite_seq:number@logs
 user_settings: settings | user_id:uuid model_access:code model_id:code locale:code updated_at:time
-  fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code
+  fallback_own_to_dfx:flag fallback_operator_to_platform:flag theme:code subagent_model_id:code
 vm: tasks | id:code device_id:uuid wg_id:uuid state:code golden_version:code cpus:number@metrics
   memory_mib:number@metrics disk_gib:number@metrics created_at:time state_at:time upgrade:json replaced_by:code
   switch_requested_at:time switch_requested_by:uuid

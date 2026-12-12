@@ -86,23 +86,18 @@ and §2), [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (§5, 
 10. **The clients.** Web: on the page "Model access" (`/subscriptions/access`, section `model`) a second row
     directly under the existing model - "Main agent" / "Subagents" -, the same components, button and message; no
     new page or section. The client names `subagent_model_id` in its request only when the person changed it, so a
-    hub from before this decision keeps taking every other save. Agent tool: `agent-platform settings set --subagent-model <model-id|default>` (`default`
-    clears it), shown by `agent-platform status` next to the model.
-
-## Stage 2 (not built)
-
-A model per role (development, review, research ...) may follow. The value of this decision then stays the fallback
-for a child without a role model: step 2 of the resolution becomes "the role's model, else `subagent_model_id`", and
-what the hub keeps with the child (`subagent_setting_model`) stays the one model it resolved from the settings.
+    hub from before this decision keeps taking every other save. Agent tool: `agent-platform settings set
+    --subagent-model <model-id|default>` (`default` clears it), shown by `agent-platform status` next to the model.
 
 ## Alternatives considered
 
-- **A model per role.** It needs main agents to choose a role for every child, which they do not do reliably today.
-  Left for stage 2.
+- **A model per role** (development, review, research ...). Rejected: it needs main agents to choose a role for
+  every child, which they do not do reliably. The one setting does not stand in its way: what the hub keeps with the
+  child (`subagent_setting_model`) is the one model it resolved from the settings, whatever rule resolved it.
 - **A model inside the rights profile** (ADR-094). It mixes rights with cost and quota, and profiles are snapshots an
   admin maintains for a workgroup, not a person's preference.
-- **A subagent model per task.** More input at every task start for a preference that rarely differs between a
-  person's tasks; it can follow later, between steps 1 and 2.
+- **A subagent model per task.** Rejected: more input at every task start for a preference that rarely differs
+  between a person's tasks.
 - **Nothing new: ask in the prompt.** It works today (`model_id` of `subagent.request`), but must be repeated in
   every prompt and is forgotten.
 - **Resolve the setting at every decision instead of keeping it with the child.** A changed setting would then
