@@ -192,8 +192,14 @@ Checks, in this order (the first that fails answers):
 3. Not a platform operator (`agent_hub.platform.fleet.is_admin` with `OPERATOR_ROLES`): `403 forbidden`.
 4. `confirm` differs from the path's device ID: `400 request_invalid`, pointer `/confirm` (after the role: a user
    without the role gets `403` also for a `confirm` that differs).
-5. The global audit lock (`AUDIT_LOCK`), then the device row `FOR UPDATE` (the lock order of `failover.sweep.handle`).
-   No row: `404 not_found`. A row with `state = 'removed'` and no `retired_at` (none exists; no code writes one):
+5. The device row `FOR UPDATE`, without the global audit lock (`AUDIT_LOCK`): the lock order is the device row first,
+   then the rows the effects change (VM rows, open device requests, DFX keys), and the audit lock last, taken by
+   `append_audit` for the audit row - the order of every writer that changes these rows and then audits (the connect,
+   disconnect and expiry of a presence, `agent_hub.stream.presence`; the pause; a device request's change,
+   `agent_hub.requests.store`; the VM and DFX items of the outbox). An audit lock taken first would wait for the row
+   that such a writer holds while it waits for the audit lock (`deadlock detected`). The writers that take the audit
+   lock first never wait for these rows: `failover.sweep.handle` takes device rows `SKIP LOCKED`, and the scheduler
+   places nothing on an offline or removed device. No row: `404 not_found`. A row with `state = 'removed'` and no `retired_at` (none exists; no code writes one):
    `404 not_found`, as the pause.
 6. Already retired: `200` with `changed: false` and the stored values (the first operator, time and reason stay); no
    write, no audit row (`audit.recorder.unchanged`, ADR-063 §1). This check comes before the online check, so a repeat
@@ -464,7 +470,7 @@ safe.
 
 ## Reused and added (REVIEW.md "Use what already exists")
 
-Line numbers are those of the branch head of this pull request.
+Line numbers are those of the branch head of this pull request (checked by a script against every named line).
 
 Reused:
 
@@ -472,9 +478,13 @@ Reused:
   (`src/agent_hub/platform/fleet.py:84`); the route pattern of `put_device_pause`
   (`src/agent_hub/platform/routes.py:267`) and the path ID `path_id` (`src/agent_hub/workgroups/routes.py:26`).
 - The reason rule of the pause: `REASON_PATTERN` (`src/agent_hub/platform/routes.py:65`), `REASON_MAX`
-  (`src/agent_hub/platform/pause.py:41`), `common.json#/$defs/placement_pause_reason`.
+  (`src/agent_hub/platform/pause.py:41`), `common.json#/$defs/placement_pause_reason`; in the CLI the pause's rule,
+  now the function `reason_ok` (`src/agent_platform/devicepause.py:29`), which the pause and the retirement share.
 - The repeat without an audit row: `unchanged` (`src/agent_hub/audit/recorder.py:51`); the online rule of the overview:
   `online_after` (`src/agent_hub/scheduler/load.py:145`).
+- The lock order of the writers of a device row: the connect (`src/agent_hub/stream/presence.py:134`), the pause
+  (`src/agent_hub/platform/pause.py:59`) and a device request's change (`src/agent_hub/requests/store.py:209`) lock
+  their rows first and the audit lock last; the retirement does the same (C2 step 5).
 - The state `removed` and its refusal: `REVOKED_STATES` (`src/agent_hub/device/keys.py:34`), used by
   `resolve_device` (`src/agent_hub/device/keys.py:42`) for `401 key_revoked`.
 - The device-failure sweep: `failed_devices` (`src/agent_hub/failover/sweep.py:94`), `end` (`:169`),
@@ -489,52 +499,82 @@ Reused:
   `member_remove` (`src/agent_platform/membership.py:307`); the platform's: `agent-hub platform decertify` and `key`
   (`src/agent_hub/platform/cli.py:749`, `:746`).
 - The web's operator role: `OPERATOR_ROLE` (`web/src/core/platform/admin.ts:11`, its one definition, moved there from
-  `web/src/core/subscriptions/subscriptions.ts`, which re-exports it at `:46`; also used at
+  `web/src/core/subscriptions/subscriptions.ts`, which re-exports it at `:46`; also re-exported at
   `web/src/core/platform/fleet.ts:35`).
-- The web's confirmation dialog: `ActionDialog` (`web/src/ui/screens/members/ActionDialog.tsx:59`), which gained the
-  optional prop `errorText` (`:56`) for the sentences of a caller's own refusals.
+- The web's confirmation dialog: `ActionDialog` (`web/src/ui/screens/members/ActionDialog.tsx:59`) with its classes
+  `BUTTON`, `PRIMARY` and `DANGER` (`:11`, `:12`, `:13`); it gained the optional prop `errorText` (`:56`) for the
+  sentences of a caller's own refusals.
+- The web's shared components and helpers: `featureOn` (`web/src/core/work/features.ts:19`, used at
+  `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:1252`), `CopyButton` (`web/src/ui/calm/CopyButton.tsx:53`,
+  used at `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:602`), `Disclosure`
+  (`web/src/ui/calm/Disclosure.tsx:94`, used at `web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx:596`,
+  `:1144`), `TimeLabel` (`web/src/ui/calm/TimeLabel.tsx:37`, used at `web/src/ui/screens/devices/DevicesScreen.tsx:262`)
+  and `useUnits` (`web/src/ui/screens/monitoring/units.ts:56`, used at
+  `web/src/ui/screens/devices/DevicesScreen.tsx:238`).
 
 Added, each because nothing does its job:
 
 - The route `POST /v1/platform/devices/{device}/retire`: `post_device_retire` (`src/agent_hub/platform/routes.py:285`)
-  with `RetireRequest` (`:106`), and `retire` (`src/agent_hub/platform/retire.py:93`) with `owed` (`:67`) and
-  `_key_hints` (`:159`) - no element retires a device; the pause only closes it for new sessions. The feature
-  `DEVICE_RETIREMENT` (`src/agent_hub/features.py:51`).
+  with `RetireRequest` (`:106`), `UUID_PATTERN` (`:67`) and the `reconcile` hints of the revoked DFX keys (`:303`);
+  in `src/agent_hub/platform/retire.py`: `RETIRE` and `ONLINE` (`:62`, `:63`), `Retired` (`:67`), `owed` (`:75`),
+  `_answer` (`:89`), `retire` (`:101`; the device row locked at `:118`, the audit row at `:148`) and `_key_hints`
+  (`:167`) - no element retires a device; the pause only closes it for new sessions. The feature `DEVICE_RETIREMENT`
+  (`src/agent_hub/features.py:51`, `src/agent_hub/features.json:12`).
 - The three columns (`src/agent_hub/db/migrations/20261212091414_device_retirement.sql:14`) and the trigger
   `device_retired_final` (`:22`, `:34`) - nothing records who retired a device and keeps it retired; the projection
   guards (`src/agent_hub/platform/projection.py:69`, `:97`).
+- The audit row `device.retire`: `src/agent_hub/audit/actions.py:150`, `src/agent_hub/audit/detail_schemas.py:429`,
+  `contracts/audit/device.retire.json:7`, `contracts/enums/audit-actions.json:341`.
+- The contracts: `contracts/api/INDEX.json:3718` (`platform-device-retire.{request,response}.json`),
+  `features.device_retirement` of `contracts/api/config.response.json:162`, `$defs/device_retirement`
+  (`contracts/common.json:528`) and `retired` of `contracts/api/org-devices.response.json:131`.
 - The field `retired` of the org device list: `retirement_json` (`src/agent_hub/workgroups/read.py:266`, set at
-  `:260`), `common.json#/$defs/device_retirement` (`contracts/common.json:528`),
-  `contracts/api/org-devices.response.json:131` - the clients build that list from the log and need the mark; the
-  monitoring filter (`src/agent_hub/monitoring/read.py:371`).
+  `:260`) - the clients build that list from the log and need the mark; the monitoring filter
+  (`src/agent_hub/monitoring/read.py:371`).
 - The signal `device.retired`: `on_retired` and `retired` (`src/agent_hub/scheduler/signals.py:79`, `:66`), registered
-  at `:103`; the sweep's rule for a retired device (`src/agent_hub/failover/sweep.py:94`, `end_all` `:177`, the branch
-  at `:312`) - no signal starts the sweep for one device, and the sweep waited for every device.
+  at `:103`; the sweep's rule for a retired device (`src/agent_hub/failover/sweep.py:94`, `Failed.retired` `:79`,
+  `end_all` `:177`, the branch at `:312`) - no signal starts the sweep for one device, and the sweep waited for every
+  device.
 - The CLI command `agent-platform device retire` (`src/agent_platform/deviceretire.py`): `retire` (`:124`), `_retire`
   (`:154`) and `register` (`:158`); the helpers `enabled` (`:38`, the feature of `GET /v1/config`), `remove_command`
   (`:46`), `decertify_command` (`:52`), `retirement` (`:57`), `org_rows` (`:74`), `retired_devices` (`:82`),
   `_retirement` (`:88`) and `_valid` (`:100`, the form of the answer); its registration
   (`src/agent_platform/registry.py:86`); the error texts `device_retirement_off` and `device_online`
   (`src/agent_platform/errors.py:430`, `:435`).
-- The CLI's lists leave a retired device out: `agent-platform device list` through `_hub_rows`
-  (`src/agent_platform/devices.py:127`); `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`, the
-  filters at `:154`, `:166`, `:168`, `:179` and `:204-205`: in no member list, device list or count although the log
-  still names it); the device rule of a new task (`ensure_device`, `src/agent_platform/tasks.py:212`, the rule at
+- The CLI's lists leave a retired device out: `agent-platform device list` through `_hub_rows` and `device_rows`
+  (`src/agent_platform/devices.py:127`, `:139`); `agent-platform org show` (`org_show`, `src/agent_platform/orgs.py:148`,
+  the filters at `:154`, `:166`, `:168`, `:179` and `:204-205`: in no member list, device list or count although the
+  log still names it); the device rule of a new task (`ensure_device`, `src/agent_platform/tasks.py:212`, the rule at
   `:221`: a retired device counts as none).
+- The web's mark of a retired device: `DeviceRetirement` and `isDeviceRetirement` (`web/src/core/org/retirement.ts:7`,
+  `:17`).
 - The web's operator check: `isPlatformOperator` (`web/src/core/platform/admin.ts:20`, now also used by
   `operatorOrgs`, `web/src/core/subscriptions/subscriptions.ts:487`, and by
   `web/src/ui/subscriptions/UseEditor.tsx:93`) and `usePlatformOperator`
   (`web/src/ui/screens/platform-fleet/usePlatformAdmin.ts:16`).
+- The web's call and its rules (`web/src/core/platform/fleet.ts`): `DEVICE_RETIREMENT` (`:312`), `RETIRE_REASON_MAX`
+  (`:315`), `REASON` (`:320`) and `retireReasonValid` (`:323`), `RetireOwed` (`:329`), `Retired` (`:337`), `owedOf`
+  (`:346`), `readRetired` (`:353`), `retireDevice` (`:373`) and `decertifyCommand` (`:396`).
 - The web action of the operator (`web/src/ui/screens/platform-fleet/PlatformFleetScreen.tsx`): `RetireSection`
-  (`:1215`), `RetireDialog` (`:1155`, on `ActionDialog` at `:1167`), `RetireError` (`:1139`), `RetiredNotice`
-  (`:576`, with its Copy control at `:602` and its Close control at `:620`) and `useRetiredNotice` (`:634`, takes the
-  answer handed to the overview once and clears the history entry); the calls `readRetired` and `retireDevice`
-  (`web/src/core/platform/fleet.ts:353`, `:373`); the sentences `platform-fleet.retire.error.*`
+  (`:1215`, shown at `:1293`) behind `useRetireAllowed` (`:1250`), `RetireDialog` (`:1155`, on `ActionDialog` at
+  `:1167`, opened at `:1244`) with the sentence of an invalid reason (`:1196-1197`), `RetireError` (`:1139`) with
+  `RETIRE_ERRORS` (`:1136`), `RetiredNotice` (`:576`, with its Copy control at `:602` and its Close control at `:620`;
+  shown at `:665`), `RetiredNoticeState` (`:561`), `retiredNoticeOf` (`:567`) and `useRetiredNotice` (`:634`, takes
+  the answer handed to the overview once and clears the history entry).
+- The sentences of the overview: `platform-fleet.retire.*` and `platform-fleet.retired.*`
+  (`web/src/core/i18n/lazy/platform-fleet.en.json:94-119`, `web/src/core/i18n/lazy/platform-fleet.de.json:94-119`),
+  among them `platform-fleet.retire.reason.invalid` (`web/src/core/i18n/lazy/platform-fleet.en.json:103`,
+  `web/src/core/i18n/lazy/platform-fleet.de.json:103`) and `platform-fleet.retire.error.*`
   (`web/src/core/i18n/lazy/platform-fleet.en.json:106-110`, `web/src/core/i18n/lazy/platform-fleet.de.json:106-110`).
-- The org list of the web leaves a retired device out: `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) and
-  `useRetiredDevices` (`web/src/ui/screens/devices/retired.ts:12`); its admins see `RetiredNotices`
-  (`web/src/ui/screens/devices/DevicesScreen.tsx:233`) with "Remove from the organization" (`:270`), the existing
-  "Unpair".
+- The org list of the web leaves a retired device out: `retiredDeviceIds` (`web/src/core/org/devices.ts:207`) with
+  `RETIRED_MAX_PAGES` (`:200`), `retirementOf` (`:286`), `RetiredDevice` (`:303`), `retiredOrgDevices` (`:313`) and
+  `memberRows` (`:326`); `useRetiredDevices` (`web/src/ui/screens/devices/retired.ts:12`); the counts and choices of
+  the workgroups (`workgroupRows` and `assignableDevices`, `web/src/core/org/workgroups.ts:55`, `:80`, the filters at
+  `:68`, `:89`; `CreateDialog` and the hook, `web/src/ui/screens/workgroups/WorkgroupsScreen.tsx:127`, `:661`).
+- The admins' notice of the owed removal: `RetiredNotices` (`web/src/ui/screens/devices/DevicesScreen.tsx:233`, shown
+  at `:357`) with "Remove from the organization" (`:270`, the existing "Unpair") and `RETIRED_SHOWN` (`:228`); its
+  sentences `devices.retired.*` (`web/src/core/i18n/catalog/devices.en.json:101-106`,
+  `web/src/core/i18n/catalog/devices.de.json:101-106`).
 
 ## Consequences
 

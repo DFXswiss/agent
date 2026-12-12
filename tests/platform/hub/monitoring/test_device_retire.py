@@ -11,15 +11,20 @@ platform log) and the answer names what only a key holder can still do. Off, the
 from __future__ import annotations
 
 import logging
+import threading
+import time
 from typing import Any
 from uuid import UUID
 
 import psycopg
 import pytest
 
+from agent_hub.audit.chain import AUDIT_LOCK
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import uuid7
+from agent_hub.db.pool import transaction
 from agent_hub.platform import projections
+from agent_hub.platform import retire as retire_module
 from agent_hub.platform import routes as platform_routes
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.conftest import switched_off
@@ -391,6 +396,83 @@ def test_a_failing_hint_does_not_undo_the_retirement(
         assert retire(admin(watch), device)["changed"] is True
     assert "the hints could not be published" in caplog.text
     assert watch.desk.rows(RETIRED, device)[0][0] == "removed"
+
+
+# ------------------------------------------------------------------------------------------------ the lock order
+
+
+def retire_in_thread(watch: Watch, operator: Actor, device: str) -> tuple[threading.Thread, dict[str, Any]]:
+    """`retire` in a transaction of its own on another thread; its answer or its exception in the returned dict."""
+    hub = watch.hub.app.state.hub
+    outcome: dict[str, Any] = {}
+
+    def run() -> None:
+        try:
+            with transaction(hub.pool) as connection:
+                outcome["done"] = retire_module.retire(
+                    connection,
+                    UUID(operator.id),
+                    UUID(device),
+                    reason=REASON,
+                    confirm=device,
+                    root=hub.config.platform_root_key,
+                    now=watch.now(),
+                    online_seconds=hub.config.device_online_seconds,
+                )
+        except Exception as error:
+            outcome["error"] = error
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    return thread, outcome
+
+
+def wait_until_blocked(watch: Watch) -> None:
+    """Until a lock request of another transaction waits (the retirement reached the lock the holder has)."""
+    for _attempt in range(200):
+        waiting = watch.desk.rows(
+            "SELECT count(*) FROM pg_locks l JOIN pg_stat_activity a ON a.pid = l.pid"
+            " WHERE NOT l.granted AND a.datname = current_database()"
+        )
+        if waiting[0][0] > 0:
+            return
+        time.sleep(0.02)
+    raise AssertionError("the retirement never waited for the held lock")
+
+
+def test_a_retirement_and_a_presence_change_do_not_deadlock(watch: Watch) -> None:
+    """Defect of Review 1: a connect, disconnect or expiry locks the device row and takes the audit lock afterwards
+    (`agent_hub.stream.presence`). The retirement waits for the row and holds no audit lock meanwhile, so both end."""
+    operator = admin(watch)
+    device = own_device(watch)
+    with watch.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("UPDATE hub.device SET offline_since = %s WHERE id = %s", (watch.now(), device))
+        thread, outcome = retire_in_thread(watch, operator, device)
+        wait_until_blocked(watch)
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert "error" not in outcome, outcome.get("error")
+    assert outcome["done"].answer["changed"] is True
+    assert watch.desk.rows(RETIRED, device)[0][0] == "removed"
+
+
+def test_a_retirement_and_a_device_request_change_do_not_deadlock(watch: Watch) -> None:
+    """A device request's change locks its row and takes the audit lock afterwards (`agent_hub.requests.store`): the
+    retirement changes the request rows before it takes the audit lock, so both end."""
+    operator = admin(watch)
+    device = own_device(watch)
+    request = device_request(watch, device, "pending")
+    with watch.hub.pool.connection() as holder, holder.transaction():
+        holder.execute("SELECT 1 FROM hub.device_request WHERE id = %s FOR UPDATE", (request,))
+        thread, outcome = retire_in_thread(watch, operator, device)
+        wait_until_blocked(watch)
+        holder.execute("SELECT pg_advisory_xact_lock(%s)", (AUDIT_LOCK,))
+    thread.join(timeout=30)
+    assert not thread.is_alive()
+    assert "error" not in outcome, outcome.get("error")
+    assert outcome["done"].answer["changed"] is True
+    assert watch.desk.rows("SELECT state FROM hub.device_request WHERE id = %s", request) == [("failed",)]
 
 
 # ------------------------------------------------------------------------------------------------ final
