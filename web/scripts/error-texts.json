@@ -395,6 +395,18 @@
       "action": "Keine Aktion nötig."
     }
   },
+  "device_outdated": {
+    "en": {
+      "title": "No device of the workgroup runs the chosen model yet",
+      "body": "A model is chosen for this task, and no device of the workgroup has a runner version that knows chosen models. The task starts as soon as one does.",
+      "action": "Update a device of the workgroup, or set the task's model back to the default."
+    },
+    "de": {
+      "title": "Noch kein Gerät der Workgroup führt das gewählte Modell aus",
+      "body": "Für diese Aufgabe ist ein Modell gewählt, und kein Gerät der Workgroup hat eine Runner-Version, die gewählte Modelle kennt. Die Aufgabe startet, sobald eines das tut.",
+      "action": "Aktualisiere ein Gerät der Workgroup oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    }
+  },
   "device_shutdown": {
     "en": {
       "title": "Execution device shut down",
@@ -1034,13 +1046,25 @@
   "model_not_allowed": {
     "en": {
       "title": "Model not allowed",
-      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with.",
-      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session."
+      "body": "The model is not allowed for this access kind. A session runs only on the provider family it was started with. A subagent is refused with it as well while the device its parent runs on does not run the task's chosen model – until the device is updated or the model cleared.",
+      "action": "Choose another model under “AI subscriptions › Model access”, or write a new prompt: the task continues in a new session. For a refused subagent: update the device its parent runs on, or set the task's model back to the default."
     },
     "de": {
       "title": "Modell nicht erlaubt",
-      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde.",
-      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter."
+      "body": "Das Modell ist für diese Zugangsart nicht erlaubt. Eine Session läuft nur bei der Anbieterfamilie, mit der sie gestartet wurde. Auch ein Subagent wird damit abgelehnt, solange das Gerät, auf dem sein Hauptagent läuft, das gewählte Modell der Aufgabe nicht ausführt – bis das Gerät aktualisiert oder das Modell zurückgesetzt ist.",
+      "action": "Wähle unter „KI-Abos › Modellzugang“ ein anderes Modell, oder schreibe einen neuen Prompt: die Aufgabe geht in einer neuen Session weiter. Für einen abgelehnten Subagenten: Aktualisiere das Gerät, auf dem sein Hauptagent läuft, oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
+    }
+  },
+  "model_outdated": {
+    "en": {
+      "title": "Moved for the chosen model",
+      "body": "The model of the task was chosen while this session was still waiting to start on a device whose runner does not know chosen models. The platform ended it there. The task continues in a new session on a device that runs the model – by itself when an instruction was waiting, otherwise with your next prompt. A subagent ended this way is not continued: its main agent sees it failed and may ask for it again.",
+      "action": "No action needed. If no device of the workgroup runs the model yet, update one, or set the task's model back to the default."
+    },
+    "de": {
+      "title": "Für das gewählte Modell verschoben",
+      "body": "Das Modell der Aufgabe wurde gewählt, als diese Session noch auf einem Gerät auf ihren Start wartete, dessen Runner gewählte Modelle nicht kennt. Die Plattform hat sie dort beendet. Die Aufgabe geht in einer neuen Session auf einem Gerät weiter, das das Modell ausführt – von selbst, wenn eine Anweisung wartete, sonst mit deinem nächsten Prompt. Ein so beendeter Subagent wird nicht fortgesetzt: sein Hauptagent sieht ihn als fehlgeschlagen und kann ihn neu anfordern.",
+      "action": "Keine Aktion nötig. Führt noch kein Gerät der Workgroup das Modell aus, aktualisiere eines oder setze das Modell der Aufgabe auf die Voreinstellung zurück."
     }
   },
   "access_order_missing": {

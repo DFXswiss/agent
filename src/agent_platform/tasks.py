@@ -45,7 +45,9 @@ continues there or on another device by itself), `continued_from` when the sessi
 device failure (from the last synchronised checkpoint), and `text` saying both. Older hubs send neither field,
 and a malformed value counts as missing. When the row's `cut` is true (ADR-631 section 6 step 4) `continued_from` is a
 session whose turn was cut on a device short of room, and `text` names that move instead of a device failure; the
-web's twin follows with ADR-631's step 6.
+web's twin follows with ADR-631's step 6. When the row's `model_outdated` is true (ADR-641 section 2 as amended)
+`continued_from` is a session the hub ended because it waited to start on a device that does not run the task's chosen
+model, and `text` says the task continues on a device that runs it instead of a device failure.
 
 The queue (ADR-083 section 3; twin of `web/src/core/chat/queue.ts`): `task queue` lists the task's prompts not yet
 delivered to a live main session in event order (`GET /v1/tasks/{task}/queue`) - position, prompt event, author,
@@ -395,6 +397,9 @@ def device_failure(session: dict[str, Any] | None) -> dict[str, Any] | None:
     if origin is not None and session.get("cut") is True:
         # ADR-631 section 6 step 4: a move, not a device failure - the cut turn is repeated on a device with room
         notes.append(f"moved to a device with room; its cut turn continues there (from session {origin})")
+    elif origin is not None and session.get("model_outdated") is True:
+        # ADR-641 section 2 as amended: no device failure - the start waited on a device without the chosen model
+        notes.append(f"continued on a device that runs the task's chosen model (from session {origin})")
     elif origin is not None:
         notes.append(f"continued after a device failure (from session {origin})")
     return {"interrupted_since": since, "continued_from": origin, "text": "; ".join(notes)}

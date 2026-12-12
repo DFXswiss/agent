@@ -39,9 +39,9 @@ The task's model (ADR-641; twin of the web's model picker):
 - `--model` of `task create`, `task start` and `window new` chooses it with the task (`model_choice`). Here only the
   form of a model ID is checked (`contracts/common.json` `model_id`, `invalid_argument` `model_invalid`); a model the
   hub does not offer is its refusal `params_invalid` at `/model_id`, shown as `invalid_argument` `model_unknown`,
-  whose next step names `agent-platform models` (`model_refusal`). Choosing a model (not clearing it) passes the
-  hub's feature gate `task.model`: while an execution device of the organization has not announced it, the hub
-  answers `409 peer_outdated`, shown as everywhere in the tool with the `devices` that must update first.
+  whose next step names `agent-platform models` (`model_refusal`). An outdated execution device refuses no choice: the
+  hub runs the task only on a device that announced `task.model`, and the task waits `device_outdated` while none
+  does (ADR-641 section 2 as amended 2026-12-12).
 """
 
 from __future__ import annotations
@@ -268,8 +268,8 @@ def model_refusal(error: PlatformError) -> PlatformError:
 
 def set_task_model(account: Account, task: str, model: str | None) -> dict[str, Any]:
     """`PUT /v1/tasks/{task}/model`: the task's model, or None for the person's default. Only the task's owner may
-    (the hub's `403 forbidden` keeps its code and gets the reason `task_owner_only`, whose next step says so); a
-    `409 peer_outdated` passes through with its `devices` as everywhere in the tool."""
+    (the hub's `403 forbidden` keeps its code and gets the reason `task_owner_only`, whose next step says so); every
+    other refusal passes through as everywhere in the tool."""
     path = f"/v1/tasks/{segment(uuid_argument(task))}/model"
     try:
         account.call("PUT", path, {"model_id": model_choice(model)})

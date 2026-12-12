@@ -10,7 +10,9 @@ the workgroup, since the platform's next attempt (`agent_hub.sessions.recovery`)
 
 `refused(task, object, session)`: the device state does not offer `object` to the main session `session` when a start
 from it failed `FAILURES_MAX` times (never again), or when the task's previous start - the newest main session created
-before `session`, without one a device refused for lack of capacity (it never got to its restore, `CAPACITY`) -
+before `session`, without one that ended before it ever worked with a reason meaning no agent ran - refused for lack
+of capacity, ended for the task's model (`model_outdated`) or moved off a failed device while it still started; it
+never got to its restore (`agent_hub.sessions.derive.ran_no_agent_sql`, as `device_state._resume_from`) -
 failed from it (the next start goes without it; when that one fails as well, the checkpoint was not the cause, and the
 start after it may try it once more). Instead of `context` the session's entry then names `context_refused
 {object_id}`: the runner takes the reported emergency path `restore_failed` at once (workspace from the task's branch,
@@ -49,6 +51,7 @@ import psycopg
 from agent_hub.config import ModelCatalog
 from agent_hub.contexts import store
 from agent_hub.models.families import FAMILIES, foreign
+from agent_hub.sessions.derive import ran_no_agent_sql
 
 Connection = psycopg.Connection[Any]
 START_FAILURES = frozenset({"sandbox_failed", "agent_start_failed"})
@@ -64,8 +67,6 @@ CONTEXT_OVERFLOW = "context_overflow"
 `context_refused` for a checkpoint of such a session (module docstring)."""
 MAX_REFUSED_SESSIONS = 100
 """The most sessions an entry's `overflowed_sessions` names (`contracts/api/device-state.response.json`)."""
-CAPACITY = "capacity_exhausted"
-"""A session a device refused for lack of capacity never got to its restore (as `device_state._resume_from`)."""
 RESTORE_REPORTS = "restore_reports"
 """The device state field that tells a runner that this hub reads `restored_object` of a failed transition."""
 
@@ -87,10 +88,9 @@ def refused(connection: Connection, task_id: str, object_id: str, session_id: st
     row = connection.execute(
         "SELECT EXISTS (SELECT 1 FROM hub.context_start_failure f WHERE f.session_id = p.id AND f.object_id = %s)"
         " FROM hub.session s JOIN hub.session p ON p.task_id = s.task_id AND p.depth = 0"
-        " AND (p.created_at, p.id) < (s.created_at, s.id) AND (p.first_working_at IS NOT NULL OR p.state <> 'failed'"
-        " OR p.state_reason <> %s) WHERE s.id = %s"
+        f" AND (p.created_at, p.id) < (s.created_at, s.id) AND NOT {ran_no_agent_sql('p')} WHERE s.id = %s"
         " ORDER BY p.created_at DESC, p.id DESC LIMIT 1",
-        (object_id, CAPACITY, session_id),
+        (object_id, session_id),
     ).fetchone()
     return row is not None and bool(row[0])
 

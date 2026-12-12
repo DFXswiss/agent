@@ -1,0 +1,6 @@
+{
+  "summary": "The session failure reason model_outdated, with which the hub ends a start waiting on a device that does not run the task's chosen model when the model is chosen (ADR-641 section 2 as amended); the guest itself never writes the reason.",
+  "parts": [
+    "contracts/common.json#/$defs/session_failure_reason"
+  ]
+}

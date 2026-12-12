@@ -2481,6 +2481,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2633,6 +2634,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],
@@ -2684,6 +2686,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "model_not_allowed",
                         "access_order_missing",
                         "context_overflow",
+                        "model_outdated",
                     ],
                 }
             ],

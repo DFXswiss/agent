@@ -181,6 +181,9 @@ SCHEDULING_REASONS: Mapping[str, Outcome] = MappingProxyType(
         "keys_pending": (WORKING, "queued"),
         # no device reports a fresh load measurement (ADR-819 section 6): placed with the next heartbeat that does
         "load_unknown": (WORKING, "queued"),
+        # the task's model is chosen and no device runs it yet (ADR-641 section 2 as amended): placed by itself once a
+        # device announces `task.model`, as `load_unknown` once a device reports; the task page names the reason
+        "device_outdated": (WORKING, "queued"),
     }
 )
 WG_DEVICE_REASONS = frozenset({"device_offline"})
@@ -325,7 +328,9 @@ WAITING_ACTIONS: Mapping[str, str] = MappingProxyType(
 )
 """The next step of a task that waits for a place to run (task state `scheduling`, 06-web.md section 4.4): assign a
 device while none is; let the platform choose for a task that still waits with `placement_full` or
-`placement_offline` (no longer given since rule E-78, kept for tasks stored with them); nothing for `device_failed`."""
+`placement_offline` (no longer given since rule E-78, kept for tasks stored with them); nothing for `device_failed`,
+and nothing for `device_outdated` (ADR-641 section 2 as amended: the platform already chooses among every device, a
+chosen one included, so only an updated device or a cleared model helps)."""
 
 
 def agent_state(category: str, reason: str) -> str:

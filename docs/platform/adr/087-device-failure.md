@@ -170,7 +170,9 @@ For every task whose newest main session is live on a failed device (interrupted
 
 ### 6. Interfaces (E-04)
 - `session_row`: `interrupted_at`, `failover_of` (since ADR-631 with `cut` beside it: a cut turn repeated after a
-  move, not a device failure); `task_row` unchanged (state `scheduling`, reason `device_failed`).
+  move, not a device failure; since ADR-641 §2 as amended 2026-12-12 with `model_outdated` beside it: a start the hub
+  ended on a device that does not run the task's chosen model, continued on one that does, not a device failure);
+  `task_row` unchanged (state `scheduling`, reason `device_failed`).
   Audit actions `session.interrupted`, `session.interruption_ended`. Enums: session end reason `device_failed`,
   scheduling reason `device_failed` with category `interrupted`, attention reason `device_failed`, operation error code
   `device_failed`. Device state: `failover_seconds` and `failovers`. Migration `0031_device_failure`.

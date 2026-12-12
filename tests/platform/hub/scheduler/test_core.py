@@ -18,6 +18,7 @@ from agent_hub.scheduler.core import (
     CAPACITY_FIELDS,
     CAPACITY_REASONS,
     CATEGORIES,
+    DEVICE_OUTDATED,
     LOAD_FRESH_SECONDS,
     LOAD_FULL_PCT,
     LOAD_KEYS,
@@ -836,3 +837,74 @@ def test_capacity_counters_are_capped_and_memory_never_negative() -> None:
     capacity = Capacity.of({"vm_memory_budget_mib": 2**60, "vm_memory_used_mib": 2**61})
     assert capacity.vm_memory_budget_mib == 2**53 - 1
     assert capacity.free_memory_mib == 0
+
+
+# --- the task's model (ADR-641 section 2 as amended 2026-12-12) ---
+
+
+def outdated(device_id: str, **options: Any) -> Candidate:
+    """A candidate that does not run the task's chosen model (it has not announced `task.model`)."""
+    return replace(dev(device_id, **options), runs_model=False)
+
+
+def test_a_device_that_does_not_run_the_tasks_model_is_no_candidate() -> None:
+    """Point 3: an outdated device is not eligible for a task whose model is chosen, however low its score, and the
+    placement log names it `outdated`; its offline, keys and credit points come first."""
+    decision = choose([outdated(A, load=1), dev(B, load=90)], now=NOW)
+    assert decision == Placement(B, 8000)
+    assert isinstance(decision, Placement)
+    assert decision.detail == f"score=90 new_vm=yes pinned=no candidates={B}:90 not_eligible={A}:outdated"
+    found = judge([outdated(A), outdated(B, online=False), outdated(C, keys=False), outdated(D, unpaid=True)], NOW)
+    assert found.eligible == ()
+    assert [(item.device_id, reason) for item, reason in found.not_eligible] == [
+        (A, "outdated"),
+        (B, "offline"),
+        (C, "keys"),
+        (D, "unpaid"),
+    ]
+
+
+OUTDATED_WAITING: list[tuple[str, list[Candidate], str]] = [
+    ("the only device is outdated", [outdated(A)], "device_outdated"),
+    ("every device is outdated, one offline", [outdated(A), outdated(B, online=False)], "device_outdated"),
+    ("every device is outdated, one unpaid", [outdated(A, unpaid=True), outdated(B)], "device_outdated"),
+    # a device that runs the model decides the reason; an outdated one counts for no other reason
+    ("the device that runs it is offline", [outdated(A), dev(B, online=False)], "device_offline"),
+    ("the device that runs it is full", [outdated(A), dev(B, free=0)], "capacity_exhausted"),
+    ("the device that runs it has no fresh score", [outdated(A), dev(B, load=None)], "load_unknown"),
+    ("the device that runs it has no keys", [outdated(A), dev(B, keys=False)], "keys_pending"),
+    ("an outdated device is unpaid", [outdated(A, unpaid=True), dev(B, free=0)], "capacity_exhausted"),
+]
+
+
+@pytest.mark.parametrize(("name", "candidates", "reason"), OUTDATED_WAITING, ids=[row[0] for row in OUTDATED_WAITING])
+def test_without_a_device_that_runs_the_model_the_task_waits_device_outdated(
+    name: str, candidates: list[Candidate], reason: str
+) -> None:
+    decision = choose(candidates, now=NOW)
+    assert decision == NoPlacement(reason), name
+    assert {choose(list(order), now=NOW) for order in itertools.permutations(candidates)} == {decision}
+    assert CATEGORIES[reason] in ("waiting_for_device", "waiting_for_capacity")
+    # no candidate at all stays `device_offline`, not `device_outdated`
+    assert choose([], now=NOW) == NoPlacement("device_offline")
+
+
+def test_a_chosen_device_that_does_not_run_the_model_is_left_for_one_that_does() -> None:
+    """A chosen device is a preference (rule E-78 point 6): one that does not run the task's model is left like any
+    device that is not eligible, and the log names it; with no device that runs it the task waits `device_outdated`."""
+    decision = choose([outdated(A, load=1), dev(B, load=90)], now=NOW, preferred=A)
+    assert decision == Placement(B, 8000)
+    assert isinstance(decision, Placement)
+    assert decision.detail == (
+        f"score=90 new_vm=yes pinned=no preferred={A}:outdated candidates={B}:90 not_eligible={A}:outdated"
+    )
+    assert choose([outdated(A)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)
+    assert choose([outdated(A, online=False), outdated(B)], now=NOW, preferred=A) == NoPlacement(DEVICE_OUTDATED)
+
+
+def test_device_outdated_is_a_reason_of_the_contract() -> None:
+    enum = json.loads((ROOT / "contracts" / "enums" / "task-states.json").read_text())
+    assert DEVICE_OUTDATED in enum["scheduling_reasons"]
+    assert enum["scheduling_categories"][DEVICE_OUTDATED] == CATEGORIES[DEVICE_OUTDATED] == "waiting_for_device"
+    waiting = json.loads((ROOT / "contracts" / "common.json").read_text())["$defs"]["task_waiting_reason"]
+    assert DEVICE_OUTDATED in waiting["enum"]

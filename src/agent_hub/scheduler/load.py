@@ -46,6 +46,13 @@ VM that is no longer a live VM there counts as not chosen. Without any candidate
 
 Credit (KOR-31, ADR-062): while the org of the workgroup is exhausted (`agent_hub.billing.credit.exhausted`), its
 platform devices are `Candidate.unpaid`.
+
+The task's model (KONZEPT E-65, ADR-641 section 2 as amended 2026-12-12): for a task whose model is chosen
+(`hub.task.model_id`, `task_model`) a device that has not announced `task.model` (`agent_hub.device.features`) counts
+with `Candidate.runs_model` False (`with_model`): an older runner reads past `model_required` and would run the access
+default. So the hub places, moves (`elsewhere`) and resumes such a task only on a device that runs its model, and the
+task waits `device_outdated` while none does; one outdated device no longer holds back the choice of a model in the
+whole organization.
 """
 
 from __future__ import annotations
@@ -59,6 +66,7 @@ import psycopg
 
 from agent_hub.billing import credit
 from agent_hub.crypto.encoding import format_time
+from agent_hub.device.features import TASK_MODEL, outdated_devices
 from agent_hub.platformjoin.sql import self_joined
 from agent_hub.scheduler import health
 from agent_hub.scheduler.core import (
@@ -258,6 +266,26 @@ def with_owner(connection: Connection, found: list[Candidate], owner: UUID | str
     ]
 
 
+def with_model(connection: Connection, found: list[Candidate], model: bool) -> list[Candidate]:
+    """The candidates for a task whose model is chosen (`model`, module docstring): a device that has not announced
+    `task.model` counts with `runs_model` False; for a task without a chosen model the candidates as they are."""
+    if not model:
+        return found
+    outdated = set(outdated_devices(connection, [item.device_id for item in found], TASK_MODEL))
+    return [replace(item, runs_model=False) if item.device_id in outdated else item for item in found]
+
+
+def for_model(connection: Connection, found: Inputs, model: bool) -> Inputs:
+    """`found` with its candidates judged for the task's model (`with_model`)."""
+    return replace(found, candidates=with_model(connection, found.candidates, model))
+
+
+def task_model(connection: Connection, task_id: UUID | str) -> bool:
+    """The task's model is chosen (`hub.task.model_id`, ADR-641 section 1); False for an unknown task."""
+    row = connection.execute("SELECT model_id IS NOT NULL FROM hub.task WHERE id = %s", (task_id,)).fetchone()
+    return row is not None and bool(row[0])
+
+
 def pinned(found: list[Candidate], pin: Pin | None) -> tuple[list[Candidate], str | None]:
     """All candidates, the chosen device among them marked as preferred while it is one (a chosen VM only while it is
     live there); never only the chosen device (rule E-78 point 6, `agent_hub.scheduler.core.choose`)."""
@@ -303,12 +331,20 @@ def elsewhere(
     task_id: UUID | str,
     owner: UUID | str,
     online_seconds: int,
+    model: bool = False,
 ) -> Inputs:
     """The scheduler's candidates for a task of `owner` without the `source` device (with the task's chosen device as
     the preference while it is not the source), only devices of the same organization when the source is an
     organization's own: the devices a task may move to off a failed device (ADR-087 section 3, points 1-2) or off a
-    device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6)."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner)
+    device short of room (ADR-631 section 1). A task chosen onto the source moves as well (rule E-78 point 6).
+    `model`: a session of the task is placed and the task's model is chosen (`task_model`, `with_model`) - not for the
+    test runs and CI checks handed to another device (`agent_hub.handover.target`), which never run the task's
+    model."""
+    found = for_model(
+        connection,
+        inputs(connection, wg_id, now, online_seconds, pin=task_pin(connection, task_id), owner=owner),
+        model,
+    )
     rest = [item for item in found.candidates if item.device_id != source.device_id]
     preferred = None if found.preferred == source.device_id else found.preferred
     if source.kind == "org" and rest:
@@ -367,9 +403,11 @@ def decide(
     *,
     pin: Pin | None = None,
     owner: UUID | str | None = None,
+    model: bool = False,
 ) -> Decision:
-    """The scheduler's decision for a new session of the workgroup (module docstring)."""
-    found = inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner)
+    """The scheduler's decision for a new session of the workgroup (module docstring); `model`: the task's model is
+    chosen (`task_model`, `with_model`)."""
+    found = for_model(connection, inputs(connection, wg_id, now, online_seconds, pin=pin, owner=owner), model)
     if not found.candidates:
         return without_device(connection, wg_id)
     return choose(found.candidates, now=now, preferred=found.preferred)

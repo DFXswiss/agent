@@ -13,6 +13,10 @@ and 4; ADR-027 section 4: `<area>/device_state.py:SECTION`).
   `cut: true` (ADR-631 section 6 step 4): `from_session` was a turn cut on a device short of room and continued by a
   move (`agent_hub.sessions.prompts.carry_over`); the runner reopens the row `from_session` accepted as for a failover,
   but its restore still waits for the final checkpoint, which the cut session uploads.
+  Not listed: the successor of a start the hub ended `model_outdated` (ADR-641 section 2 as amended,
+  `agent_hub.models.choice.replace_outdated`): no device failed, that start ran no agent and accepted no instruction
+  the runner could hand over, so a failover entry would only make the runner wait for a checkpoint that cannot come and
+  say the device failed. Its session row says how it continues (`model_outdated: true`).
 """
 
 from __future__ import annotations
@@ -21,7 +25,7 @@ from collections.abc import Mapping
 from typing import Any
 
 from agent_hub.device.state import Section, StateRequest
-from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql
+from agent_hub.sessions.derive import DEVICE_FAILED, failover_cut_sql, model_outdated_sql
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:
@@ -32,7 +36,7 @@ def provide(request: StateRequest) -> Mapping[str, Any]:
         f" {failover_cut_sql('s.failover_of')}"
         " FROM hub.session s"
         " WHERE s.device_id = %s AND s.depth = 0 AND s.failover_of IS NOT NULL AND s.state NOT IN ('stopped', 'failed')"
-        " ORDER BY s.created_at, s.id",
+        f" AND NOT {model_outdated_sql('s.failover_of')} ORDER BY s.created_at, s.id",
         (DEVICE_FAILED, request.device_id),
     ).fetchall()
     return {

@@ -115,6 +115,7 @@ SESSION_FAILURE_REASONS = frozenset(
         "model_not_allowed",
         "access_order_missing",
         "context_overflow",
+        "model_outdated",
     }
 )
 """A copy of `contracts/enums/session-failure-reasons.json` (a test compares them)."""
@@ -479,6 +480,7 @@ def _continue(
         binding.online_window(),
         pin=load.task_pin(connection, task.id),
         owner=task.owner_id,
+        model=load.task_model(connection, task.id),
     )
     found = failover.successor(
         connection,

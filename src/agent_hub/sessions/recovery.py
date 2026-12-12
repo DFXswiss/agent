@@ -42,7 +42,8 @@ decides; `start(...)` creates the attempt after the failure is stored:
   session whose first transition `requested` has no reason) or the last session that finished a turn and went on
   with the next (`TURN_DONE_SQL`: an attempt that got on with the work ends the row, so a long task that meets a
   fault now and then never runs out of attempts) are counted; the hub's other attempts in
-  between (capacity, model access, device failure, the conflict watch's start `platform_branch` of ADR-608) do not
+  between (capacity, model access, device failure, the successor of a start ended for the task's model
+  `model_outdated`, the conflict watch's start `platform_branch` of ADR-608) do not
   count but do not break the row either. Attempt `n` (1-based) waits
   `BACKOFF_SECONDS[n - 1]` (`session.not_before`, honoured by `agent_hub.scheduler.reschedule`, which places an
   attempt after a failed start on another device while one is eligible, `agent_hub.scheduler.health`); the task

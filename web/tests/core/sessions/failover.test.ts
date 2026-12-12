@@ -1,6 +1,7 @@
 // U-WEB-core-session-failover (KOR-58, ADR-087 sections 2, 3 and 6): the interruption of a session by a device failure
 // and the continuation of a lost session, tolerant of hubs that do not send `interrupted_at` and `failover_of`; a
-// continuation with `cut` repeats a turn cut for a move (ADR-631 section 6 step 4), not a device failure.
+// continuation with `cut` repeats a turn cut for a move (ADR-631 section 6 step 4), not a device failure, and one with
+// `model_outdated` continues a start the hub ended for the task's chosen model (ADR-641 section 2 as amended).
 import { describe, expect, it } from 'vitest';
 import { deviceFailure } from '../../../src/core/sessions/failover';
 import type { SessionEntry } from '../../../src/core/store/slices/tasks';
@@ -29,6 +30,7 @@ describe('deviceFailure', () => {
       interruptedAt: Date.parse(SINCE),
       failoverOf: null,
       cut: false,
+      modelOutdated: false,
     });
     expect(deviceFailure(entry({ state: 'agent_starting', interrupted_at: SINCE }))?.interruptedAt).toBe(
       Date.parse(SINCE),
@@ -47,16 +49,23 @@ describe('deviceFailure', () => {
   });
 
   it('reports the lost session a session continues, also while it is interrupted itself', () => {
-    expect(deviceFailure(entry({ failover_of: LOST }))).toEqual({ interruptedAt: null, failoverOf: LOST, cut: false });
+    expect(deviceFailure(entry({ failover_of: LOST }))).toEqual({
+      interruptedAt: null,
+      failoverOf: LOST,
+      cut: false,
+      modelOutdated: false,
+    });
     expect(deviceFailure(entry({ state: 'stopped', interrupted_at: null, failover_of: LOST }))).toEqual({
       interruptedAt: null,
       failoverOf: LOST,
       cut: false,
+      modelOutdated: false,
     });
     expect(deviceFailure(entry({ interrupted_at: SINCE, failover_of: LOST }))).toEqual({
       interruptedAt: Date.parse(SINCE),
       failoverOf: LOST,
       cut: false,
+      modelOutdated: false,
     });
   });
 
@@ -65,11 +74,13 @@ describe('deviceFailure', () => {
       interruptedAt: null,
       failoverOf: LOST,
       cut: true,
+      modelOutdated: false,
     });
     expect(deviceFailure(entry({ interrupted_at: SINCE, failover_of: LOST, cut: true }))).toEqual({
       interruptedAt: Date.parse(SINCE),
       failoverOf: LOST,
       cut: true,
+      modelOutdated: false,
     });
     // only true counts, and only next to a continued session (an older hub sends no cut)
     for (const value of [false, 'true', 1, null])
@@ -77,5 +88,19 @@ describe('deviceFailure', () => {
     expect(deviceFailure(entry({ cut: true }))).toBeNull();
     expect(deviceFailure(entry({ interrupted_at: SINCE, cut: true }))?.cut).toBe(false);
     expect(deviceFailure(entry({ failover_of: 'session', interrupted_at: SINCE, cut: true }))?.cut).toBe(false);
+  });
+
+  it('reports a session that continues a start ended for the chosen model as such, not as a device failure', () => {
+    expect(deviceFailure(entry({ failover_of: LOST, model_outdated: true }))).toEqual({
+      interruptedAt: null,
+      failoverOf: LOST,
+      cut: false,
+      modelOutdated: true,
+    });
+    // only true counts, and only next to a continued session (an older hub sends no model_outdated)
+    for (const value of [false, 'true', 1, null])
+      expect(deviceFailure(entry({ failover_of: LOST, model_outdated: value }))?.modelOutdated).toBe(false);
+    expect(deviceFailure(entry({ model_outdated: true }))).toBeNull();
+    expect(deviceFailure(entry({ interrupted_at: SINCE, model_outdated: true }))?.modelOutdated).toBe(false);
   });
 });

@@ -76,6 +76,11 @@ WAITING: dict[str, str] = {
         " platform places no session there. The task starts by itself with the next measurement; a device that never"
         " reports one runs an older runner and must be updated (`agent-platform device list` shows the load)."
     ),
+    "device_outdated": (
+        "The task's model is chosen and no device of the workgroup runs a runner that knows chosen models yet. Update"
+        " such a device or clear the model (`agent-platform task model --task <task_id> --model default`); the task"
+        " starts by itself then."
+    ),
     "device_failed": (
         "Interrupted: the device the task ran on failed. It continues by itself on another device as soon as one is"
         " free, or there once the device is back. A task a platform operator placed on that device moves as well;"

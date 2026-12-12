@@ -16,13 +16,17 @@ holds the task and the session) and decides:
   `working`), first its last accepted prompt again - stored once as `redeliver_event_id` of the lost session, which
   the routing hands on (`agent_hub.sessions.prompts`). Nothing to take and no turn running (`idle`, `suspended`, an
   interrupted turn): no successor.
-- **The successor:** a main session with the first transition `requested` and the reason `device_failed`,
-  `failover_of` = the lost session, `restore_object` = the newest complete checkpoint of the task now (pinned: a late
-  upload of the lost device never changes what the successor restores, `agent_hub.sessions.device_state`),
-  `triggered_by` = the author of the first prompt it takes, else the lost session's; placed by `decision`, created
-  after every prompt it takes (one tick later, like the hub's other attempts). The marks are part of its row from the
-  start (`lifecycle.Continues`): the hub decides its model access when it places it, and that decision keeps the
-  successor in the provider family and on the model the lost session is bound to (ADR-791 section 2).
+- **The successor:** a main session with the first transition `requested` and the reason `device_failed` - or
+  `model_outdated` when the hub itself ended a queued start on a device without the task's chosen model
+  (`agent_hub.models.choice.replace_outdated`, ADR-641 section 2 as amended: no device failed, and its first transition
+  and audit `session.requested` say so); both reasons are in `prompts.RETRY_REASONS`, so it takes over the prompts the
+  ended session did not deliver -, `failover_of` = the lost session, `restore_object` = the newest complete
+  checkpoint of the task now (pinned: a late upload of the lost device never changes what the successor restores,
+  `agent_hub.sessions.device_state`), `triggered_by` = the author of the first prompt it takes, else the lost
+  session's; placed by `decision`, created after every prompt it takes (one tick later, like the hub's other
+  attempts; a session that takes none, a start without a prompt, one tick after now). The marks are part of its row
+  from the start (`lifecycle.Continues`): the hub decides its model access when it places it, and that decision keeps
+  the successor in the provider family and on the model the lost session is bound to (ADR-791 section 2).
 """
 
 from __future__ import annotations
@@ -104,9 +108,11 @@ def successor(
     decision: Decision,
     now: datetime,
     effects: Effects,
+    reason: str = DEVICE_FAILED,
 ) -> UUID | None:
     """Create the successor of the ended main session `lost`, which was in state `was` (module docstring); its ID,
-    None when none is due."""
+    None when none is due. `reason` is the reason of its first transition: `device_failed`, or `model_outdated` for
+    the successor of a start the hub ended for the task's model (`agent_hub.models.choice.replace_outdated`)."""
     stopped, interrupted = held(connection, lost)
     if stopped or was == STOPPING:
         return None
@@ -118,7 +124,8 @@ def successor(
     if again:
         connection.execute("UPDATE hub.session SET redeliver_event_id = %s WHERE id = %s", (again[0].event_id, lost))
     pinned = contexts.newest(connection, str(task.id))
-    created = max(now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes))
+    # a list: a start without a prompt takes nothing, and `max` of one bare time would be no iterable
+    created = max([now + prompts.TICK, *(prompt.received_at + prompts.TICK for prompt in takes)])
     session_id = UUID(uuid7(int(created.timestamp() * 1000)))
     create_main_session(
         connection,
@@ -128,7 +135,7 @@ def successor(
         created,
         actor=HUB,
         effects=effects,
-        reason=DEVICE_FAILED,
+        reason=reason,
         triggered_by=prompts.first_author(connection, takes) if takes else triggered_by,
         # with its row: the decision of its model access reads the session it continues (ADR-791 section 2)
         continues=Continues(failover_of=lost, restore_object=None if pinned is None else pinned["object_id"]),

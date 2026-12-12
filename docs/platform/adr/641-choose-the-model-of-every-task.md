@@ -3,7 +3,9 @@
 Status: Accepted (2026-12-04). Section 3 superseded by [ADR-791](791-one-model-and-provider-family-per-session.md)
 (2026-12-08): a session never changes its model. Amended by
 [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026-12-08, rule E-73): sections 2 and 6 - the hub
-resolves the access of a required model and checks the week of its family; the runner carries the hub's order out
+resolves the access of a required model and checks the week of its family; the runner carries the hub's order out.
+Amended on 2026-12-12 (bug fix ordered by the owner, `contracts/changes/TASK-MODEL-PLACEMENT.md`): sections 1, 2 and
+5 - the feature gate `task.model` is gone; see "Amendment 2026-12-12" below.
 
 - [KONZEPT](../KONZEPT.md): [E-65](../KONZEPT.md#e-65), [E-56](../KONZEPT.md#e-56), [E-50](../KONZEPT.md#e-50), [E-30](../KONZEPT.md#e-30)
 - Deviates from DESIGN.md: no
@@ -37,10 +39,9 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of
    the task's live sessions (the pattern of `PUT /v1/tasks/{task}/github-identity`). A model must be one the catalog
    allows for some access kind (the union of `/v1/config.models`; `PUT /v1/me/settings` checks `auto` with the same
-   rule): else `400 params_invalid` at `/model_id`. Choosing a model (not clearing it) passes the feature gate
-   `task.model`: while an active device assigned to a workgroup of the organization has not announced it,
-   `409 peer_outdated` names those devices - an older runner would read past `model_required` and run the access
-   default (the pattern of `agent.profiles`, `agent_hub.device.features`). A repeated `POST /v1/tasks` must name the
+   rule): else `400 params_invalid` at `/model_id`. (Until 2026-12-12 choosing a model also passed a feature gate
+   `task.model` of the whole organization, `409 peer_outdated`; replaced by the placement rule of the amendment below.)
+   A repeated `POST /v1/tasks` must name the
    same model (`409 id_conflict`). The task row carries `model_id`; the session row
    already carries the model the session runs on (`model_id`), so both are visible on the task page and in `task show`.
 2. **To the device: a required model.** The device state names, per session, `model_id_pref` = the task's model when it
@@ -108,7 +109,8 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    `subscription` and `api_key` with its list prices; an entry may carry `label` and `retires`; the catalog's `withheld`
    names the models the provider does not offer at all. The packaged runner catalog stays equal to
    `contracts/model-catalog.example.json`. An older runner reads only the catalog fields it knows; it does not know
-   `model_required`, which is why a task's model waits for the feature gate of section 1. The hub that ships with this
+   `model_required`, which is why a task with a chosen model is placed only on a device that announced `task.model`
+   (amendment 2026-12-12 below). The hub that ships with this
    catalog reads the new fields.
 6. **Quota and billing follow the model.** A required model on a subscription counts the subscription's week of that
    model (`weekly:<model>` whose model names the model's family: Fable, Opus, Sonnet, Haiku) besides the whole windows:
@@ -132,6 +134,63 @@ Decision for [E-65](../KONZEPT.md#e-65). (Numbered after its pull request, `adr/
    model ID; the hub's refusal of an unknown one names `agent-platform models`. The hosted orchestrator keeps its
    closed list of commands: it may pass `--model` with `task create`, the list and the change are not on it. The
    desktop program "DFX Cloud Task" asks nothing (E-56) and uses the default.
+
+## Amendment 2026-12-12: the hub places a chosen model, it does not refuse it
+
+The feature gate of section 1 refused every chosen model of an organization with `409 peer_outdated` as long as one
+active device of it had not announced `task.model` (in production one device with an old runner blocked the choice for
+everyone). The owner ordered the fix: one outdated device must not block the choice for everyone.
+
+- Choosing or clearing a task's model is never refused for a device's runner version: `POST /v1/tasks` and
+  `PUT /v1/tasks/{task}/model` keep only their other checks.
+- The hub places a task whose model is chosen only on a device that announced `task.model`: its new main session, a
+  follow-up, the successor after a failure or a failed start, a move off a failed device or a device short of room
+  (ADR-087, ADR-631) and a child a parent whose device runs the model places on another device
+  (`agent_hub.scheduler.load.with_model`; a device that did not announce it is not eligible, `outdated` in the
+  placement log). A task without a chosen model is placed as before. The room of a move is computed before the locks
+  (`agent_hub.capacity.room.plan`) and remembers whether the model was chosen then (`Plan.model`); under the locks
+  `room.pick` takes none of its candidates when that changed meanwhile, so the next session is placed by the scheduler
+  with the model and the release jobs ask no release towards such a target. A device a platform operator chose for the task
+  is a preference ([E-78](../KONZEPT.md#e-78) point 6): one that does not run the model is left like any device that is not
+  eligible.
+- While no device of the workgroup runs the model, the task waits `scheduling` with the reason `device_outdated`
+  (category `waiting_for_device`, no waiting action); it starts by itself once such a device announces the feature on
+  its next connection, or once its model is cleared. The hub decides; the device decides nothing ([E-76](../KONZEPT.md#e-76)).
+- **A subagent** requested while the task's model is chosen never starts on a device that does not run the model,
+  whatever `AGENT_HUB_CAPACITY_MOVE` says. A subagent the hub accepted before the model was chosen on such a device
+  and that still waits to start (`requested`) is ended by the choice like a main session below (`model_outdated`),
+  but nothing continues it: a child has no instruction queue of its own to carry over, its parent reads the ended
+  child's state (`failed`) and may ask again under this rule; one that started keeps its device and the model it is
+  bound to, and one whose start the device already began may run there briefly on the access default, as for a main
+  session. When the parent runs on such a device (it started there before the model was chosen
+  and keeps running, ADR-791), a subagent of such a parent is refused until the device is updated or the model
+  cleared: the registration denies the `subagent.request` with `model_not_allowed` - an existing code, which that
+  parent's older runner reads - and creates no child (`agent_hub.operations.children.child_device`,
+  `agent_hub.operations.placement.device_for`). The hub never places that child on another device: every runner
+  without `task.model` predates the remote-child machinery of ADR-631 section 7 (its decision parser refuses the field
+  `child_elsewhere`, so the parent would never learn of its child), and the other device starts a child whose parent
+  runs elsewhere only while `AGENT_HUB_CAPACITY_MOVE` is on. A parent whose device runs the model keeps the rules of
+  ADR-631 section 7, its child placed only on a device that runs the model.
+- When a model is chosen for a task (`PUT /v1/tasks/{task}/model`), a main session of the task that is placed on a
+  device without `task.model` and whose start the hub has not seen begin (`requested`) is ended by the hub - `failed`
+  with the hub's own reason `model_outdated` - and its device gets the hint `reconcile`. The reason is no start failure
+  of the device (not counted by `agent_hub.scheduler.health`, so the device stays a candidate for tasks without a
+  model) and no failure the platform answers with an automatic attempt (`agent_hub.sessions.recovery`). Its successor
+  (`agent_hub.sessions.failover.successor`: a new session ID with the undelivered prompts) is placed for the model - on
+  a device that runs it, else it waits `device_outdated` (`agent_hub.models.choice.replace_outdated`); when nothing is
+  carried over (a start without a waiting instruction that a person interrupted) none follows and the task continues
+  with the next prompt. The ended start ran no agent, so the successor does not continue it: its device state names no
+  `resume_from` for it (the task's earlier ended session, none for a new task) and no `failovers` entry, and no
+  checkpoint is refused because of it (`agent_hub.sessions.derive.ran_no_agent_sql`, also for a session refused for
+  lack of capacity or moved off a failed device before it ever worked); its session row
+  names `failover_of` with `model_outdated: true`, so the task page and `task show` say it continues on a device that
+  runs the model, not after a device failure. The session ID never goes to a second device. The device may already
+  have begun the start it was sent before the hub sees it leave `requested`: that start may still run there briefly
+  on the access default until the device reconciles, and its later reports are refused (the session ended). This is
+  the case the gate protected against: an older runner would start it on the access default. A session that started
+  keeps running on the model it is bound to (ADR-791); the model serves the task's next session. A new task is placed
+  with its model from the start. Test runs and CI checks handed to another device never run the task's model: the
+  model does not narrow their targets (`agent_hub.handover.target`).
 
 ## Alternatives
 - **A model per session only.** Rejected: a task's next main session (after a stop or a device failure) would lose it,

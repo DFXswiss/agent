@@ -1121,6 +1121,10 @@
           "type": "boolean",
           "description": "with failover_of (ADR-631 section 6 step 4): failover_of names a session whose turn was cut on a device short of room; this session repeats that turn after a move, not after a device failure. Absent from older hubs."
         },
+        "model_outdated": {
+          "type": "boolean",
+          "description": "with failover_of (ADR-641 section 2 as amended, contracts/changes/TASK-MODEL-PLACEMENT.md): failover_of names a session the hub ended model_outdated - it waited to start on a device that does not run the task's chosen model when the model was chosen; this session continues it on a device that does, not after a device failure. Absent from older hubs."
+        },
         "recovery_of": {
           "anyOf": [
             {

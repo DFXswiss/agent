@@ -46,6 +46,10 @@ counts and the task's own list (`GET /v1/workgroups/{wg}/pr-links?task=`) and ne
 workgroup (contracts/changes/PR-LINKS.md, rule E-58 of the concept, `KONZEPT.md#e-58`).
 `cut` (ADR-631 section 6 step 4): with `failover_of`, it names a session whose turn was cut on a device short of room,
 so this session repeats it after a move, not after a device failure.
+`model_outdated` (ADR-641 section 2 as amended 2026-12-12): with `failover_of`, it names a session the hub ended
+`model_outdated` - its start waited on a device that does not run the task's chosen model when the model was chosen
+(`agent_hub.models.choice.replace_outdated`) - so this session continues it on a device that does, not after a device
+failure.
 
 The facts the clients show are computed here once and served with every row (KONZEPT E-58, contracts/changes/
 TASK-SESSION-FACTS.md); web client and agent tool show them and compute none of them:
@@ -83,7 +87,7 @@ from agent_hub.features import WORK_MANAGEMENT, Switches
 from agent_hub.profiles import store as profiles
 from agent_hub.profiles.model import ORCHESTRATOR
 from agent_hub.sessions.controls import INTERRUPTIBLE
-from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql
+from agent_hub.sessions.derive import CLOSED, ENDING, FINAL, SUSPENDED, failover_cut_sql, model_outdated_sql
 
 Connection = psycopg.Connection[Any]
 TASK_ACTIONS = ("close", "rename_agent", "set_identity", "set_profile", "set_modes", "start_agent")
@@ -179,6 +183,7 @@ SESSION_FIELDS = (
     "interrupted_at",
     "failover_of",
     "cut",
+    "model_outdated",
     "agent_profile",
     "agent_path",
     "recovery_of",
@@ -187,13 +192,16 @@ SESSION_FIELDS = (
     "recovery_not_before",
     "binding",
 )
+MODEL_OUTDATED_SQL = model_outdated_sql("hub.session.failover_of")
+"""SQL of `model_outdated` (module docstring): the session `failover_of` names ended `model_outdated`."""
 SESSION_COLUMNS = (
     "id, task_id, org_id, wg_id, owner_id, device_id, vm_id, parent_session_id, origin_operation_id, depth, state,"
     " state_reason, model_access, model_id, agent_kind, agent_version, estimate_ms, created_at, ready_at,"
     " first_working_at, ended_at, context_restore, context_reason, github_identity, triggered_by,"
     f" CASE WHEN state NOT IN ({', '.join(repr(state) for state in sorted(FINAL))})"
     " AND (interruption_ended_at IS NULL OR interruption_ended_at < interrupted_at) THEN interrupted_at END,"
-    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, agent_profile, agent_path, recovery_of,"
+    f" failover_of, {failover_cut_sql('hub.session.failover_of')}, {MODEL_OUTDATED_SQL}, agent_profile, agent_path,"
+    " recovery_of,"
     " recovery_cause, recovery_attempt,"
     " CASE WHEN recovery_of IS NOT NULL AND device_id IS NULL AND state = 'requested' THEN not_before END,"
     " CASE WHEN bound_family IS NOT NULL THEN jsonb_build_object('family', bound_family, 'model_id', bound_model_id)"

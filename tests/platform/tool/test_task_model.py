@@ -202,33 +202,6 @@ def test_task_model_by_the_owner_only(tool: Tool, hub: HubFake, account: User, t
     assert model_access(hub).task_models == [(own, SONNET)]
 
 
-def test_choosing_a_model_waits_for_outdated_devices(tool: Tool, hub: HubFake, account: User) -> None:
-    """The feature gate `task.model` (ADR-641, `agent_hub.models.allowed.require_feature`): while a device of the org
-    has not announced it, choosing a model is `409 peer_outdated` naming the devices, as everywhere in the tool; a task
-    without a model and clearing a model pass (`window new --model`: `test_window.py`)."""
-    wg = default_wg(hub, account)
-    device = uuid7()
-    hub.model_outdated.append(device)
-    created = tool.run("task", "create", "--wg", wg, "--text", "Fix it", "--model", OPUS)[1]
-    assert (created["error"], created["hub_error"], created["devices"]) == ("hub_refused", "peer_outdated", [device])
-    assert "hub_error" in created["next"]
-    task = new_task(tool, wg)
-    assert hub.tasks[task]["task"]["model_id"] is None
-    changed = tool.run("task", "model", "--task", task, "--model", OPUS)[1]
-    assert (changed["hub_error"], changed["devices"]) == ("peer_outdated", [device])
-    assert tool.run("task", "model", "--task", task, "--model", "default")[1]["model_id"] is None
-    # task start --model: the model is refused before the start, so the task is not started
-    captured = tool.run("task", "capture", "--wg", wg, "--title", "Look at topic xy")[1]["task_id"]
-    started = tool.run("task", "start", "--task", captured, "--model", OPUS)[1]
-    assert (started["hub_error"], started["devices"]) == ("peer_outdated", [device])
-    assert _order(hub, captured) == ["model"]
-    assert hub.tasks[captured]["task"]["status"] == "todo"
-    # once the device announced it, the same choice goes through
-    hub.model_outdated.clear()
-    assert tool.run("task", "start", "--task", captured, "--model", OPUS)[1]["model_id"] == OPUS
-    assert _order(hub, captured) == ["model", "model", "prompt"]
-
-
 def test_model_refusal_maps_only_the_model_pointer() -> None:
     def refused(code: str, pointers: object) -> PlatformError:
         error = PlatformError("hub_refused", hub_error=code, status=400)

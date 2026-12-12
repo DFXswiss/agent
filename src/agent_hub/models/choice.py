@@ -1,10 +1,13 @@
 """The model of a task and the list of models one may choose (KONZEPT E-65, ADR-641 sections 1 and 4).
 
-- `set_task_model(connection, user, task_id, model_id, *, now, catalog, root_key)`: `PUT /v1/tasks/{task}/model` in
+- `set_task_model(connection, user, task_id, model_id, *, now, catalog)`: `PUT /v1/tasks/{task}/model` in
   the caller's transaction - `task:write` (`task_for_write`) and the task's owner only (`403 forbidden` for every other
   writer: the task runs on its owner's accesses, which the list below describes for its caller), a model of the catalog
-  (`agent_hub.models.allowed.check`) behind the feature gate `task.model` (`require_feature`; clearing always passes),
-  the audit row `task.model {model_id}` (none for an unchanged value),
+  (`agent_hub.models.allowed.check`; clearing always passes; a device without the feature `task.model` refuses
+  nothing: the task's sessions go only to a device that announced it, `agent_hub.scheduler.load.with_model`),
+  the audit row `task.model {model_id}` (none for an unchanged value), for a chosen model every main session placed
+  on a device without `task.model` whose start the hub has not seen begin ended and continued by a successor placed
+  for the model, and every such subagent ended without a successor (`replace_outdated`),
   the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions (the new model serves the
   task's next session and its subagents that have no binding yet; a bound session keeps its model, ADR-791). The
   pattern of `PUT /v1/tasks/{task}/github-identity` (`agent_hub.github.routes.set_task_identity`).
@@ -51,6 +54,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from typing import Any, cast
 from uuid import UUID
@@ -60,19 +64,24 @@ import psycopg
 from agent_hub.audit.recorder import unchanged
 from agent_hub.config import ModelCatalog
 from agent_hub.crypto.encoding import format_time, parse_time
+from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
-from agent_hub.models.allowed import check, require_feature
-from agent_hub.sessions import rows
+from agent_hub.models.allowed import check
+from agent_hub.scheduler import load
+from agent_hub.sessions import failover, rows, transitions
+from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED
 from agent_hub.sessions.effects import Effects
-from agent_hub.sessions.taskstate import Actor, audit
+from agent_hub.sessions.taskstate import HUB, Actor, TaskRow, audit, refresh_task
 from agent_hub.subscriptions.accounts import duplicate_owners
 from agent_hub.subscriptions.shared import released_in
 from agent_hub.subscriptions.store import reading_of
 from agent_hub.tasks.service import task_for_write
+from agent_hub.usage import binding
 
 Connection = psycopg.Connection[Any]
+LOG = logging.getLogger("agent_hub.models.choice")
 ACCESSES = ("subscription", "operator", "api_key", "platform")
 CATALOG_KIND = access.KIND_OF
 """The catalog's access kind of each access of the list (the operator's subscriptions are subscriptions)."""
@@ -95,15 +104,12 @@ def set_task_model(
     *,
     now: datetime,
     catalog: ModelCatalog,
-    root_key: bytes,
 ) -> Effects:
     """`PUT /v1/tasks/{task}/model` in the caller's transaction (module docstring); the effects."""
     task = task_for_write(connection, user, task_id)
     if task.owner_id != user:
         raise HubError("forbidden")  # the task runs on its owner's accesses (ADR-641 section 1)
     check(catalog, model_id)  # `agent_hub.models.allowed`
-    if model_id is not None:
-        require_feature(connection, task.org_id, root_key)
     effects = Effects()
     current = cast(
         tuple[Any, ...], connection.execute("SELECT model_id FROM hub.task WHERE id = %s", (task.id,)).fetchone()
@@ -113,6 +119,8 @@ def set_task_model(
         return effects
     connection.execute("UPDATE hub.task SET model_id = %s WHERE id = %s", (model_id, task.id))
     audit(connection, Actor("user", user), "task.model", task, now, detail={"model_id": model_id})
+    if model_id is not None:
+        replace_outdated(connection, task, now, effects=effects)
     effects.org_frame(task.org_id, "task", cast(dict[str, Any], rows.task_json(connection, task.id)))
     for (device,) in connection.execute(
         "SELECT DISTINCT device_id FROM hub.session WHERE task_id = %s AND device_id IS NOT NULL"
@@ -121,6 +129,90 @@ def set_task_model(
     ):
         effects.hint(device, "reconcile", {})
     return effects
+
+
+OUTDATED_STARTS = (
+    "SELECT s.id, s.device_id, s.triggered_by FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.task_id = %s AND s.depth = 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
+    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+)
+"""The task's main sessions placed on a device that has not announced `task.model` and not reported a start yet, with
+the person each was started for (`triggered_by`: its successor acts for that person when it takes no prompt)."""
+OUTDATED_CHILDREN = (
+    "SELECT s.id, s.device_id FROM hub.session s JOIN hub.device d ON d.id = s.device_id"
+    " WHERE s.task_id = %s AND s.depth > 0 AND s.state = 'requested' AND NOT (%s = ANY(d.features))"
+    " ORDER BY s.created_at, s.id FOR UPDATE OF s"
+)
+"""The task's subagents the hub accepted before the model was chosen, on a device that has not announced `task.model`,
+that have not reported a start yet."""
+TAKEN_BACK = MODEL_OUTDATED
+"""The end reason of such a session (`contracts/enums/session-failure-reasons.json`), the hub's own: no start failure of
+the device (not in `agent_hub.scheduler.health.START_CAUSES`) and no failure the platform answers with an automatic
+attempt (not in `agent_hub.sessions.recovery.CAUSES`) - its successor follows here at once."""
+WAS = "requested"
+
+
+def replace_outdated(connection: Connection, task: TaskRow, now: datetime, *, effects: Effects) -> None:
+    """The task's model was just chosen (module docstring): a main session placed on a device without `task.model`
+    whose start the hub has not seen begin (`requested`) is ended by the hub - `failed` with its own reason
+    `TAKEN_BACK` (`model_outdated`), which is no start failure of the device - and its device gets the hint
+    `reconcile`, so it no longer finds the session in its desired state. Its successor
+    (`agent_hub.sessions.failover.successor`, a new session ID carrying the undelivered prompts - its first transition
+    `requested` and audit `session.requested` name `model_outdated`, no device failure, and it acts for the author of
+    the first prompt it takes, else for the person the ended start was for) is placed by the scheduler for the task's
+    model (`load.decide` with `model`): on a device that runs it, else it waits `device_outdated`. The session ID
+    never goes to a second device. The device may already have begun the start it was sent (`session.start`) before
+    the hub sees it leave `requested`: that start may still run there briefly on the access default until the device
+    reconciles; its later reports are refused (the session ended). A session that started keeps running on the model
+    it is bound to (ADR-791); the model serves the task's next session, which the placement sends to a device that
+    runs it. The caller holds the task row (`lock_task`).
+
+    A subagent the hub accepted before the model was chosen and that still waits to start (`requested`) on a device
+    without `task.model` is ended the same way (`OUTDATED_CHILDREN`), but nothing continues it: a child is no task of
+    its own and has no instruction queue to carry over - its parent reads the ended child's state (`failed`) and may
+    ask again, and its next `subagent.request` follows the rule of the registration (refused while the parent's own
+    device does not run the model, `agent_hub.operations.children.child_device`). A child that started keeps running
+    on the model it is bound to, like a main session."""
+    ended_children = connection.execute(OUTDATED_CHILDREN, (task.id, TASK_MODEL)).fetchall()
+    for session_id, device in ended_children:
+        row = transitions.SessionRow(session_id, task.id, device, WAS)
+        transitions.record(
+            connection, task, row, FAILED, TAKEN_BACK, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+        )
+        effects.hint(device, "reconcile", {})
+        LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model child=yes", session_id, device)
+    if ended_children:
+        refresh_task(connection, task, now, HUB, effects)
+    for session_id, device, triggered_by in connection.execute(OUTDATED_STARTS, (task.id, TASK_MODEL)).fetchall():
+        row = transitions.SessionRow(session_id, task.id, device, WAS)
+        # the task is derived once, with the successor (as the watchdog does when an attempt follows)
+        transitions.record(
+            connection, task, row, FAILED, TAKEN_BACK, at=now, received_at=now, actor=HUB, effects=effects, derive=False
+        )
+        effects.hint(device, "reconcile", {})
+        LOG.warning("session_taken_back session_id=%s device_id=%s reason=task_model", session_id, device)
+        decision = load.decide(
+            connection,
+            task.wg_id,
+            now,
+            binding.online_window(),
+            pin=load.task_pin(connection, task.id),
+            owner=task.owner_id,
+            model=True,
+        )
+        found = failover.successor(
+            connection,
+            task,
+            session_id,
+            was=WAS,
+            triggered_by=triggered_by,
+            decision=decision,
+            now=now,
+            effects=effects,
+            reason=TAKEN_BACK,
+        )
+        if found is None:  # a person stopped the session meanwhile: nothing follows
+            refresh_task(connection, task, now, HUB, effects)
 
 
 def _entry(kind: str, *, available: bool, reason: str | None = None, until: datetime | None = None) -> dict[str, Any]:
