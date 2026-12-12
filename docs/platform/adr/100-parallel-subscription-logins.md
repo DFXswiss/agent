@@ -260,7 +260,10 @@ following parts of §4 and of the consequences; the rest stands.
   equal frame is dropped - and `GET /v1/device-requests/{id}` names it as `picture {frame, envelope}` while the request
   is active. The row goes with the next response after the picture's own `verify` response (so it lives only while
   that `verify` is the newest step of the login), when the request's chain ends (answered, replaced, failed, expired,
-  its device retired), and at the latest in the next pass of `requests.expire` (10 s) after the request's expiry; an
+  its device retired), when nobody watches it any more (no read of the request by its requester for 120 s, the
+  arrival of the first picture counting as one; the hub names it no more at once and the next pass of
+  `requests.expire` removes it), and at the latest in the next pass of `requests.expire` (10 s) after the request's
+  expiry; an
   unlogged table is in no write-ahead log and no backup and is emptied by a crash recovery. The hub never sees the
   picture.
 - **The clients** (web `HumanCheck`, `agent-platform subscriptions check --out`) check the relayed envelope like a

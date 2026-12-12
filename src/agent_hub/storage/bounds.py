@@ -115,7 +115,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "request_picture": (
             "latest",
             "the newest picture of a check for humans per active login request, replaced by the next, gone with the"
-            " next response or the request's end (ADR-100 amendment of 2026-12-12)",
+            " next response, the request's end or 120 s unwatched (ADR-100 amendment of 2026-12-12)",
         ),
         "browser_watch": ("retention", "watch leases end within 30 s"),
         "dedupe_slot": ("retention", "duplicate slots expire with their operation type's window"),

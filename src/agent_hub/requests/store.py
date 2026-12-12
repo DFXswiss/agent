@@ -53,8 +53,11 @@ not newer than the stored one is answered and dropped), and `user_view` hands it
 responses while the request is active. The row goes (`drop_picture`, `drop_ended_pictures`) with the next response
 after the picture's own `verify` response (`after_seq`: the newest response `seq` when the picture came, so the
 `verify` response that follows it keeps it and any later one ends it), when its chain ends (answered, failed,
-expired, the device retired) and at the latest in the next pass of `requests.expire` after the request's expiry. The
-hub never sees the picture: what it can check is the envelope, the addressing, the kind and the frame.
+expired, the device retired), when nobody watches it any more (`watched_at`: the requester's last read of the
+request, the arrival of the first picture counting as one; after `WATCH_SECONDS` without a read the picture is named
+no more and the next pass of `requests.expire` removes it) and at the latest in the next pass of `requests.expire`
+after the request's expiry. The hub never sees the picture: what it can check is the envelope, the addressing, the
+kind and the frame.
 
 The deviation from E-62 / ADR-538 named in ADR-706 (open owner decision): the runner device that serves the hosted
 orchestrator holds the bot token in plaintext, writes new versions of the `telegram_bot` record and handles the
@@ -127,6 +130,10 @@ PICTURE_KINDS = frozenset({"claude.login"})
 """The kinds whose root may relay the picture of a check for humans (module docstring)."""
 MAX_FRAMES = 100
 """The highest number of a picture (`contracts/requests/claude.login.picture.json` `frame`)."""
+WATCH_SECONDS = 120
+"""A relayed picture nobody read for this long is no longer watched (module docstring). Above the slowest read of a
+watching client: the web reads an open login every 3 s and, with 200 logins open at once, each one at least every 80 s
+(`web/src/core/requests/watch.ts` `FALLBACK_READS_PER_MINUTE`)."""
 CREDENTIAL_KINDS = {
     "github.connect": frozenset({"github"}),
     "claude.login": frozenset({"claude_subscription"}),
@@ -238,11 +245,11 @@ def drop_picture(connection: Connection, request_id: UUID) -> None:
 
 def drop_ended_pictures(connection: Connection, now: datetime) -> int:
     """Remove every relayed picture whose request is no longer active (also one past its expiry that the job has not
-    closed yet); the number removed."""
+    closed yet) or that nobody watches any more (`WATCH_SECONDS`); the number removed."""
     removed = connection.execute(
-        "DELETE FROM hub.request_picture p WHERE NOT EXISTS (SELECT 1 FROM hub.device_request r"
+        "DELETE FROM hub.request_picture p WHERE p.watched_at <= %s OR NOT EXISTS (SELECT 1 FROM hub.device_request r"
         " WHERE r.id = p.request_id AND r.state IN ('pending', 'delivered') AND r.expires_at > %s)",
-        (now,),
+        (now - timedelta(seconds=WATCH_SECONDS), now),
     )
     return removed.rowcount
 
@@ -521,11 +528,14 @@ def user_view(connection: Connection, user_id: UUID, request_id: UUID, now: date
 
 
 def picture(connection: Connection, row: RequestRow, now: datetime) -> dict[str, Any] | None:
-    """The relayed picture of an active request `{frame, envelope}`, None without one (module docstring)."""
+    """The relayed picture of an active request `{frame, envelope}`, None without one or with one nobody watched for
+    `WATCH_SECONDS` (module docstring). The read is the requester's: it marks the picture as watched (`watched_at`)."""
     if not row.active(now):
         return None
     found = connection.execute(
-        "SELECT frame, envelope FROM hub.request_picture WHERE request_id = %s", (row.id,)
+        "UPDATE hub.request_picture SET watched_at = %s WHERE request_id = %s AND watched_at > %s"
+        " RETURNING frame, envelope",
+        (now, row.id, now - timedelta(seconds=WATCH_SECONDS)),
     ).fetchone()
     return None if found is None else {"frame": int(found[0]), "envelope": json.loads(found[1])}
 
@@ -589,11 +599,12 @@ def post_picture(
     if not row.active(now):
         raise HubError("forbidden")
     stored = connection.execute(
-        "INSERT INTO hub.request_picture (request_id, frame, after_seq, envelope, received_at)"
-        " VALUES (%s, %s, %s, %s, %s) ON CONFLICT (request_id) DO UPDATE SET frame = EXCLUDED.frame,"
+        # a newer picture keeps `watched_at`: only the requester's reads keep a picture watched (module docstring)
+        "INSERT INTO hub.request_picture (request_id, frame, after_seq, envelope, received_at, watched_at)"
+        " VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (request_id) DO UPDATE SET frame = EXCLUDED.frame,"
         " after_seq = EXCLUDED.after_seq, envelope = EXCLUDED.envelope, received_at = EXCLUDED.received_at"
         " WHERE hub.request_picture.frame < EXCLUDED.frame RETURNING 1",
-        (row.id, frame, _last_seq(connection, row.id), canonical(envelope).decode("ascii"), now),
+        (row.id, frame, _last_seq(connection, row.id), canonical(envelope).decode("ascii"), now, now),
     ).fetchone()
     return stored is not None
 

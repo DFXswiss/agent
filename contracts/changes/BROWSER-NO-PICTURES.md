@@ -43,7 +43,9 @@ for ever (rule E-66). Breaking for the removed field:
 - New route `POST /v1/device/requests/{id}/picture` (`api/device-request-picture.{request,response}.json`,
   `api/INDEX.json`, device addressed): a response envelope sealed to the requester with header `seq` = frame (1-100)
   and `final` false, only for a `claude.login` root; the hub relays it in the unlogged `hub.request_picture` (the newest
-  per request) and never stores it.
+  per request) and never stores it; the row goes with the next response after the picture's `verify`, with the
+  request's end, after 120 s without a read of the request by its requester (no longer watched) and after the
+  request's expiry.
 - `api/requests-get.response.json`: optional `picture {frame, envelope}` or null - the relayed picture while the
   request is active (fixtures `valid/with-picture.json`, `invalid/picture-without-envelope.json`).
 

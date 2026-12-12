@@ -2,7 +2,8 @@
 check for humans of a `claude.login` is no stored response; the device posts it to `POST
 /v1/device/requests/{id}/picture` and the hub only relays it - the newest one per request in the unlogged
 `hub.request_picture`, named as `picture` of `GET /v1/device-requests/{id}` while the request is active, gone with the
-next response after its `verify`, with the end of the chain, the retirement of the device and the expiry pass.
+next response after its `verify`, with the end of the chain, the retirement of the device, when nobody watches it any
+more (`WATCH_SECONDS` without a read of the requester) and the expiry pass.
 
 Against the real PostgreSQL of the hub harness, with sealed envelopes of the device and the user.
 """
@@ -167,6 +168,37 @@ def test_the_expiry_pass_removes_the_picture_of_an_expired_request(desk: Desk) -
     desk.hub.clock.advance(FIFTEEN_MINUTES)
     assert jobs.expire(desk.hub.app.state.hub) == 1
     assert (desk.state(later), _rows(desk)) == ("expired", [])
+
+
+def _sweep(desk: Desk) -> int:
+    with desk.hub.pool.connection() as connection, connection.transaction():
+        return store.drop_ended_pictures(connection, desk.hub.clock())
+
+
+def test_a_picture_nobody_watches_any_more_goes(desk: Desk) -> None:
+    root, client = _relayed(desk)
+    # the requester's reads keep it watched, also across more than `WATCH_SECONDS` in all
+    for _ in range(3):
+        desk.hub.clock.advance(store.WATCH_SECONDS - 1)
+        assert _view(desk, root)["picture"] is not None
+        assert _sweep(desk) == 0
+    # a newer picture is no read: it replaces the older one and keeps its `watched_at`
+    desk.hub.clock.advance(store.WATCH_SECONDS - 1)
+    newer = _picture(desk, root, 2)
+    assert _post(client, root, newer).status_code == 200
+    assert _rows(desk) == [(root, 2, 0)]
+    desk.hub.clock.advance(1)
+    # nobody read it for `WATCH_SECONDS`: the hub names it no more, and the next pass removes it
+    assert _view(desk, root)["picture"] is None
+    assert _rows(desk) == [(root, 2, 0)]
+    assert _sweep(desk) == 1
+    assert _rows(desk) == []
+    # the next picture of the still active login is relayed again; the expiry job's pass removes an unwatched one too
+    assert _post(client, root, _picture(desk, root, 3)).status_code == 200
+    assert _view(desk, root)["picture"]["frame"] == 3
+    desk.hub.clock.advance(store.WATCH_SECONDS)
+    assert jobs.expire(desk.hub.app.state.hub) == 0
+    assert (desk.state(root), _rows(desk)) == ("pending", [])  # the login itself goes on
 
 
 def test_a_retired_device_takes_the_pictures_of_its_requests_with_it(desk: Desk) -> None:
