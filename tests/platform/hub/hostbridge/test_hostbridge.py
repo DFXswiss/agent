@@ -14,6 +14,7 @@ from uuid import UUID
 
 import httpx
 import pytest
+from psycopg.types.json import Jsonb
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.hostbridge import relay, routes, service
@@ -748,6 +749,27 @@ def test_a_restart_of_the_hub_loses_what_it_held_and_says_so(scene: Scene) -> No
         "message": service.REASONS["answer_lost"][1],
     }
     assert [row[3] for row in scene.requests()] == ["params_lost", "ok"]
+
+
+def test_a_row_answered_before_the_change_still_delivers_its_stored_answer(scene: Scene) -> None:
+    """E-66 keeps the `sealed` answer of a row written before the owner decision of 2026-12-12: a request answered
+    before the deploy and asked after gets that answer instead of `answer_lost`; a new row never gets one."""
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    scene.poll()
+    envelope = scene.envelope(operation)
+    assert scene.answer(operation, answer=envelope).json() == {"recorded": True}
+    assert scene.requests() == [(operation, 1, "answered", "ok", False)]  # written without content
+    # the row as the hub before the change wrote it, and a deploy in between that emptied the hub's memory
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        connection.execute(
+            "UPDATE hub.host_request SET sealed = %s WHERE operation_id = %s",
+            (Jsonb(envelope), operation),
+        )
+    relay.RELAY.drop((UUID(operation), 1))
+    assert scene.answered(operation) == {"outcome": "ok", "answer": envelope}
+    assert scene.requests() == [(operation, 1, "answered", "ok", True)]  # read only, nothing deleted
 
 
 def test_no_row_of_the_hub_holds_the_parameters_or_the_answer(scene: Scene) -> None:

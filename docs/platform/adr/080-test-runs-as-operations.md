@@ -101,7 +101,9 @@ Superseded in part by [ADR-538](538-a-runner-is-only-hardware.md) (2026-12-03, r
   `agent-platform test log` open the chunks with the workgroup key. The hub never sees plaintext.
 - **Work VM commands too**: when a `workvm_exec`/`workvm_browse` job ends with more output than its event keeps
   (64 KiB), the runner stores the full output as a `log` object in the background and the final `workvm.run` event
-  names it (`log`); the teardown of its VM waits for pending captures (at most 300 s).
+  names it (`log`); the teardown of its VM waits for pending captures (at most 300 s). Since the ADR-111 addendum of
+  2026-12-12 the `workvm.run` event keeps no output at all, and a job's output is captured as a log once it is longer
+  than `RUN_OUTPUT_LIMIT` (8 KiB, `agent_runner.workvm.manager`).
 
 ### 4. Billing, credit and paused sessions
 - `workvm/billing_vms.py:VMS` gives every `running` work VM and run VM to the meter of ADR-062 (`vm_kind` `work`, the

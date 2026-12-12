@@ -554,7 +554,8 @@ The owner's decision of 2026-12-12, verbatim: "agent hub soll keine code kopiere
   held in the hub's memory until the device takes it; `hub.host_request.sealed` is no longer written. A bridge that
   polls without `relay: true` (older than this addendum, it would run the stored form) gets no request, the request
   ends `outdated`; a runner that sends no parameters is refused (`upstream_error`). A restart of the hub loses what it
-  held: a waiting request ends `params_lost` (nothing ran), an answered one `answer_lost` (it ran). The
+  held: a waiting request ends `params_lost` (nothing ran), an answered one `answer_lost` (it ran) - except a row
+  answered before this addendum, whose `sealed` answer (kept, E-66) is still delivered. The
   `operation.result` event holds the output's sizes and SHA-256, never the output or a content read.
 - **Stage S1b.** The `operation.params` event of `web.request` holds the body's size and SHA-256, its
   `operation.result` event status, headers, `body_bytes` and the SHA-256 of the body instead of the body.

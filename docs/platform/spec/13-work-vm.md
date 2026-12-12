@@ -895,7 +895,9 @@ business (addendum 1).
 
 ## 10. Web (agent-core)
 - Operation cards and i18n for `workvm.request` and `workvm.release` (stage a).
-- Chat items for `workvm.run` (command, state, exit code, duration, output with "show all") and `workvm.state`
+- Chat items for `workvm.run` (command, state, exit code, duration, output with "show all"; an event written since
+  2026-12-12 shows the program name - "command not stored" when it is empty - and "Output not stored" once the job
+  ended, §8) and `workvm.state`
   (created/deleted, size, runtime) in the session's timeline; the session header shows the work VM runtime of the
   session and of the task (sum of `deleted` events plus the running VM).
 - Session panel "Work VM" (stage d, `WorkvmPanel`, between the session header and its tabs, also on phones): the

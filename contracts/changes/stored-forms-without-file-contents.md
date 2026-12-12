@@ -22,10 +22,13 @@ every changed body still accepts the old form.
 - `api/me-host-poll.request.json`: optional `relay: true`; `api/me-host-poll.response.json`: the request carries
   `params`.
 
-Roll-out: update the hub, every runner and the owner's agent tool together.
+Roll-out: update the hub first, then every runner of an organization at once, then the owner's agent tool.
 
-- An older runner refuses an `operation.result` or `operation.params` event in a stored form (`result_invalid` in its
-  audit) and does not keep it: such a result is no original for a duplicate there.
+- An older runner checks only the shape of an `operation.result` (`results.outcome_of`), so it keeps a newer runner's
+  stored form as the original of a duplicate and answers the duplicate with it unmarked: until every runner of the
+  organization is updated, a duplicate that an older runner answers for an original of an updated runner may lack its
+  output, content, body, patches or excerpts without a marker. Updating all runners of an organization in one step
+  keeps that window to the minutes of the update; an older runner is not changed for it.
 - A runner before this change sends no `params` with a host request: the hub refuses it (`upstream_error`, nothing
   ran). A laptop bridge before this change polls without `relay`: the hub hands it no request and ends a waiting one
   `outdated` (nothing ran), so an older bridge never runs the stored form of a command.

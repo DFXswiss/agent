@@ -31,8 +31,9 @@ poll (`poll`, which also marks the bridge seen; audited `host.use` with the outc
 parameters over with the request - only to a bridge that reads them (`relayed`; an older bridge, which would read the
 stored form from the event, gets nothing and the request fails `outdated`; parameters the hub no longer holds after a
 restart fail it `params_lost`) - and answers (`answer`): the sealed envelope of its result, held in `relay` until the
-device's next ask takes it (`answer_lost` when a restart lost it), or one of the reasons of `REASONS`, a closed list
-that carries no content. A
+device's next ask takes it (`answer_lost` when a restart lost it; a row answered before the owner decision of
+2026-12-12 still holds its answer in `sealed`, which `settle` delivers), or one of the reasons of `REASONS`, a closed
+list that carries no content. A
 request the bridge does not take by `take_by` fails `host_offline`, one it does not answer within `ANSWER` after it took
 it fails `timeout` - when the device asks again (`settle`) and, also for a request the device abandoned, at every poll
 of the bridge and every admission of the owner (`expire`), so an abandoned request never blocks the bridge or the
@@ -258,6 +259,7 @@ class Stored:
     state: str
     outcome: str | None
     answer: dict[str, Any] | None
+    """`sealed`: the answer of a row answered before the owner decision of 2026-12-12 (E-66 keeps it); NULL since."""
     created_at: datetime
     take_by: datetime
     taken_at: datetime | None
@@ -524,7 +526,9 @@ def _still_open(connection: Connection, found: Stored) -> bool:
 
 def settle(connection: Connection, request: Request, now: datetime) -> dict[str, Any] | None:
     """The answer of an admitted request when it ended - its sealed answer or its failure; a request past `take_by`
-    or past `ANSWER` is ended here first - else None (still waiting or taken)."""
+    or past `ANSWER` is ended here first - else None (still waiting or taken). The sealed answer comes from `relay`;
+    a row answered before the owner decision of 2026-12-12 holds it in `sealed` (`Stored.answer`, kept by E-66 and
+    only read, never written for a new row), so a request answered before the change and asked after gets it."""
     found = cast(Stored, _row(connection, request.operation_id, request.attempt))  # `admit` ran: the row exists
     if found.state == "waiting" and now > found.take_by:
         finish(connection, found, "host_offline", now)
@@ -533,7 +537,7 @@ def settle(connection: Connection, request: Request, now: datetime) -> dict[str,
         finish(connection, found, "timeout", now)
         return failed(*REASONS["timeout"])
     if found.state == "answered":
-        sealed = RELAY.take_answer((found.operation_id, found.attempt))
+        sealed = RELAY.take_answer((found.operation_id, found.attempt)) or found.answer
         return failed(*REASONS["answer_lost"]) if sealed is None else {"outcome": "ok", "answer": sealed}
     if found.state == "failed":
         return failed(*REASONS[cast(str, found.outcome)])
