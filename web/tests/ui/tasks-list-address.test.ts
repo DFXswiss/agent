@@ -1,6 +1,7 @@
 // U-WEB-ui-tasks (the address of a full task list, ADR-796 C4): which column filters of the table stand in the query
-// (`f.<column>`: closed values only – chosen options, valid ranges, yes / no / empty), how the address names them
-// back, and the changes of the address a change of the table's filters makes. Text never goes into the address.
+// (`f.<column>`: closed values only – chosen options, yes / no / empty, valid ranges of the columns the hub knows),
+// how the address names them back, and the changes of the address a change of the table's filters makes. Text and
+// the range of a custom field never go into the address.
 import { describe, expect, it } from 'vitest';
 import { type ColumnFilter, fieldColumn } from '../../src/core/tasks/table';
 import {
@@ -25,7 +26,10 @@ describe('the column filters of a task list in its address', () => {
     expect(value({ column: 'created', kind: 'range', min: '2026-11-01', max: '2026-11-30' })).toBe(
       '2026-11-01..2026-11-30',
     );
-    expect(value({ column: FIELD, kind: 'range', min: '', max: '9' })).toBe('..9');
+    expect(value({ column: 'activity', kind: 'range', min: '', max: '2026-11-30' })).toBe('..2026-11-30');
+    // the range of a custom field is free input about sealed values: it never stands in the address, valid or not
+    expect(value({ column: FIELD, kind: 'range', min: '', max: '9' })).toBeNull();
+    expect(value({ column: FIELD, kind: 'range', min: '2026-11-01', max: '2026-11-30' })).toBeNull();
     // a bound a person is still typing, a reversed range and an empty one are no value of the address
     expect(value({ column: 'created', kind: 'range', min: '2026-11', max: '' })).toBeNull();
     expect(value({ column: 'number', kind: 'range', min: '9', max: '2' })).toBeNull();
@@ -42,7 +46,9 @@ describe('the column filters of a task list in its address', () => {
       values: [SMALL, LARGE],
     });
     expect(columnFilterOf(FIELD, 'empty')).toEqual({ column: FIELD, kind: 'bool', value: 'empty' });
-    expect(columnFilterOf(FIELD, '3..')).toEqual({ column: FIELD, kind: 'range', min: '3', max: '' });
+    // a range of a custom field in a link is no filter: the page never writes one
+    expect(columnFilterOf(FIELD, '3..')).toBeNull();
+    expect(columnFilterOf(FIELD, '2026-11-01..2026-11-30')).toBeNull();
     expect(columnFilterOf('number', '2..9')).toEqual({ column: 'number', kind: 'range', min: '2', max: '9' });
     expect(columnFilterOf('activity', '..2026-11-30')).toEqual({
       column: 'activity',
@@ -76,6 +82,7 @@ describe('the column filters of a task list in its address', () => {
         { column: FIELD, kind: 'bool', value: 'yes' },
         { column: 'activity', kind: 'range', min: '2026-1', max: '' },
         { column: FIELD, kind: 'text', text: 'sec-' },
+        { column: fieldColumn('0190f000-0000-7000-8000-0000000000f3'), kind: 'range', min: '1', max: '5' },
       ],
       false,
     );

@@ -1508,6 +1508,7 @@ describe('the dashboard of ADR-455', () => {
     const FLAG = '0190f000-0000-7000-8000-0000000000f3';
     const SIZE = '0190f000-0000-7000-8000-0000000000f4';
     const SMALL = '5ad71f3e-b844-7b28-850b-38dbcd6bc028';
+    const POINTS = '0190f000-0000-7000-8000-0000000000f5';
     putEvents(t.store, t.org, [
       event(
         t,
@@ -1518,6 +1519,7 @@ describe('the dashboard of ADR-455', () => {
             { id: FIELD, name: 'Key', type: 'text' },
             { id: FLAG, name: 'Flag', type: 'bool' },
             { id: SIZE, name: 'Size', type: 'single', options: [{ id: SMALL, label: 'Small' }] },
+            { id: POINTS, name: 'Points', type: 'integer' },
           ],
         },
       ),
@@ -1534,7 +1536,12 @@ describe('the dashboard of ADR-455', () => {
             labels: [LABEL],
             not_unique: true,
             number: { min: 1, max: 5 },
-            fields: { [FIELD]: { text: 'sec-' }, [FLAG]: { bool: 'no' }, [SIZE]: { options: [SMALL] } },
+            fields: {
+              [FIELD]: { text: 'sec-' },
+              [FLAG]: { bool: 'no' },
+              [SIZE]: { options: [SMALL] },
+              [POINTS]: { min: 37, max: 41 },
+            },
           },
           columns: [],
           sort: { column: 'activity', direction: 'desc' },
@@ -1557,7 +1564,7 @@ describe('the dashboard of ADR-455', () => {
     await waitFor(() => expect(titles()).toHaveLength(2));
     chooseView(RICH);
     // every filter with closed values is a parameter of the query: the labels and "Only not unique", and one
-    // parameter per column – a range, yes / no, the chosen options by their IDs
+    // parameter per column – the range of a column the hub knows, yes / no, the chosen options by their IDs
     expect(query(router)).toEqual({ filters: '1', ...closed, view: RICH });
     // the text filter of a column is sealed content: it applies, and never stands in the address
     expect(chipKeys()).toEqual([
@@ -1567,10 +1574,16 @@ describe('the dashboard of ADR-455', () => {
       fieldColumn(SIZE),
       'number',
       fieldColumn(FIELD),
+      fieldColumn(POINTS),
       'notUnique',
     ]);
     expect(chip(fieldColumn(FIELD))).toHaveTextContent('Key: “sec-”');
     expect(`${router.state.location.search}${router.state.location.hash}`).not.toContain('sec-');
+    // the range of a custom field is free input about sealed values: it applies, is named as a chip and never
+    // stands in the address, which reaches the hub on a reload
+    expect(chip(fieldColumn(POINTS))).toHaveTextContent('Points: 37 – 41');
+    expect(router.state.location.search).not.toContain(POINTS);
+    expect(router.state.location.search).not.toMatch(/37|41/);
     // a removed chip removes its parameter
     fireEvent.click(chip(fieldColumn(FLAG)));
     expect(query(router)).toEqual({ filters: '1', ...closed, [`f.${fieldColumn(FLAG)}`]: undefined, view: RICH });
@@ -1580,12 +1593,21 @@ describe('the dashboard of ADR-455', () => {
     cleanup();
     const again = mount(t, `?${new URLSearchParams(kept).toString()}`);
     await waitFor(() =>
-      expect(chipKeys()).toEqual(['topic', 'labels', fieldColumn(SIZE), 'number', fieldColumn(FIELD), 'notUnique']),
+      expect(chipKeys()).toEqual([
+        'topic',
+        'labels',
+        fieldColumn(SIZE),
+        'number',
+        fieldColumn(FIELD),
+        fieldColumn(POINTS),
+        'notUnique',
+      ]),
     );
     expect(chip('number')).toHaveTextContent('1 – 5');
     expect(chip(fieldColumn(SIZE))).toHaveTextContent('Size: 1 chosen');
     expect(chip('labels')).toHaveTextContent('1 chosen');
-    // each chip removes its parameter; the text filter of the page's state goes without a change of the address
+    // each chip removes its parameter; the text filter and the field's range of the page's state go without a
+    // change of the address
     fireEvent.click(chip('labels'));
     expect(query(again)).not.toHaveProperty('labels');
     fireEvent.click(chip('notUnique'));
@@ -1594,6 +1616,7 @@ describe('the dashboard of ADR-455', () => {
     expect(query(again)).not.toHaveProperty('f.number');
     const before = again.state.location.search;
     fireEvent.click(chip(fieldColumn(FIELD)));
+    fireEvent.click(chip(fieldColumn(POINTS)));
     expect(again.state.location.search).toBe(before);
     expect(chipKeys()).toEqual(['topic', fieldColumn(SIZE)]);
     // "Reset" clears the column filters of the address with every other filter
@@ -1609,7 +1632,7 @@ describe('the dashboard of ADR-455', () => {
     // values that are no closed values of a column filter nothing
     mount(
       t,
-      `?f.number=one..two&f.title=x&f.${fieldColumn(FLAG)}=maybe&f.created=2026-13-99..&labels=${LABEL}&not_unique=yes`,
+      `?f.number=one..two&f.title=x&f.${fieldColumn(FLAG)}=maybe&f.created=2026-13-99..&f.${fieldColumn(POINTS)}=37..41&labels=${LABEL}&not_unique=yes`,
     );
     await waitFor(() => expect(chipKeys()).toEqual(['labels']));
   });

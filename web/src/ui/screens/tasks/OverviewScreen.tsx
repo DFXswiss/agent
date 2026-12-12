@@ -19,9 +19,10 @@
 // `urgency`, `overview`, `assignee`, `topic`, `mine`, `open`, `org`, `wg`, the order as `sort`, the opened capture
 // form as `capture`, the saved view as `view`), the search text in the fragment (`#q=`, which a browser never sends:
 // D-796-4), and also the labels (`labels`), "Only not unique" (`not_unique`) and the table's column filters with
-// closed values (`f.<column>`: chosen options, valid ranges, yes / no / empty). The sealed free texts – the GitHub
-// organisation and repository and the text filters of the table's columns –, a range a person is still typing, the
-// mode, the columns and the grouping stay in the page's state.
+// closed values (`f.<column>`: chosen options, yes / no / empty, and valid ranges of the columns the hub knows –
+// number, creation, last activity). What a person types about sealed content – the GitHub organisation and
+// repository, the text filters of the table's columns and the range of a custom field –, a range a person is still
+// typing, the mode, the columns and the grouping stay in the page's state (`columnParam`, `listAddress.ts`).
 // The situation (`?situation=mine|blocked|working|done`, `core/attention/situation.ts`): chosen, the list shows
 // exactly the tasks of that situation, as the hub's attention list of the route's organization (across the readable
 // workgroups, paged by the hub), and the other filters give way to it.
@@ -239,8 +240,8 @@ export function OverviewScreen() {
   const [mode, setMode] = useState<ViewMode>('list');
   const labels = useMemo(() => idsOf(address[LABELS]!), [address]);
   const setLabels = (ids: readonly string[]) => write({ [LABELS]: ids.join(',') });
-  // the table: its columns, sort, widths and the filters that are text (sealed, or a range still being typed) in the
-  // page's state; its filters with closed values and "Only not unique" in the address
+  // the table: its columns, sort, widths and the filters that are free input (a text, the range of a custom field, a
+  // range still being typed) in the page's state; its filters with closed values and "Only not unique" in the address
   const [layout, setLayout] = useState<TableConfig>(DEFAULT_CONFIG);
   const table = useMemo(
     (): TableConfig => ({
@@ -366,7 +367,7 @@ export function OverviewScreen() {
       columns: view.columns.length === 0 ? DEFAULT_CONFIG.columns : view.columns,
       sort: view.sort,
       widths: view.widths,
-      // the text filters of the view's fields; its filters with closed values are the address's
+      // the text filters and the ranges of the view's fields; its filters with closed values are the address's
       filters: chosenFilters.fields.filter((item) => columnParam(item) === null),
       titles: view.titles,
       notUnique: false,

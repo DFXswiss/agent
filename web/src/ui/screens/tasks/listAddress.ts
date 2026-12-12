@@ -88,17 +88,20 @@ const RANGE_MARK = '..';
 const BOOLS: readonly string[] = ['yes', 'no', 'empty'];
 
 /**
- * The value of a column filter of the table in the address, or null for one that stays in the page's state. A filter
- * with closed values goes into the address: chosen options (their IDs, separated by commas), a range whose bounds
- * are valid (`<min>..<max>`: whole numbers or days `YYYY-MM-DD`, an open side empty) and yes / no / empty. A text
- * filter is sealed content, and a range with a bound that is not valid yet is text a person is still typing: neither
- * ever stands in the address.
+ * The value of a column filter of the table in the address, or null for one that stays in the page's state. The
+ * query of an address reaches the hub on a reload, so only what says nothing about sealed content goes there: the
+ * chosen options of a custom field (their IDs, separated by commas), yes / no / empty, and a range of a column the
+ * hub knows itself – the number, the creation and the last activity – whose bounds are valid (`<min>..<max>`: whole
+ * numbers or days `YYYY-MM-DD`, an open side empty). A text filter and the range of a custom field are free input
+ * about sealed values (`task.fields`), and a range with a bound that is not valid yet is text a person is still
+ * typing: none of them ever stands in the address.
  */
 export function columnParam(filter: ColumnFilter): string | null {
   switch (filter.kind) {
     case 'options':
       return filter.values.length > 0 && filter.values.every(isUuid7) ? filter.values.join(',') : null;
     case 'range': {
+      if (!RANGE_COLUMNS.has(filter.column)) return null;
       const { bounds } = checkRange(filter);
       return bounds === null ? null : `${bounds[0]}${RANGE_MARK}${bounds[1]}`;
     }
@@ -117,6 +120,8 @@ export function columnFilterOf(column: string, value: string): ColumnFilter | nu
   if (field && BOOLS.includes(value)) return { column, kind: 'bool', value: value as 'yes' | 'no' | 'empty' };
   const mark = value.indexOf(RANGE_MARK);
   if (mark >= 0) {
+    // a range of a custom field never stands in the address (`columnParam`): one a link carries is no filter
+    if (!RANGE_COLUMNS.has(column)) return null;
     const range = {
       column,
       kind: 'range',
