@@ -2532,7 +2532,8 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   the owner's sessions may run on another device), poll `ANTHROPIC_USAGE_URL` every 900 s (`Authorization: Bearer`, `anthropic-beta:
   oauth-2025-04-20`, 8 s timeout, no redirects; 429 → wait `max(retry-after, 300 s)`); parse with
   `agent_cli.usage.windows_snapshot`; outbox `quota`. Only one device polls per owner (the online device
-  with the smallest ID among those that can open the credential); a record not cached on that device is fetched
+  with the smallest ID among those that can open the credential; since ADR-538 step P2 among the central executors
+  that take the measurement only, for every owner one of them is eligible for, §10.6b); a record not cached on that device is fetched
   from the hub after the desired state and the logs were refreshed (the owner may be ahead of the device's log copy;
   at most once per 900 s; `404` or a failed fetch skips the owner until then). For setup tokens the usage
   endpoint refuses access (`403 permission_error`: a setup token has only `user:inference`, KOR-71): quota polling is feature-detected (first 401/403 ⇒ `quota_unavailable` for that
@@ -2560,7 +2561,9 @@ platform budget counts the pending cost (§10.2), every pending item besides the
   current record decides: still the replaced refresh token, or marked `relogin` → merged into it; else dropped).
   `invalid_grant` → the next version without `token` and `refresh_token`, with `relogin: "renewal_refused"` (only
   while the record still holds the refused refresh token); any other failure → again after 60 s. Rows of owners the
-  device no longer measures are still written (the hub accepts the device that wrote the stored version). Setup-token
+  device no longer measures are still written (the hub accepts the device that wrote the stored version) - unless
+  the hub says the measurement runs centrally: then a runner device hands each row to the central executor instead
+  of writing it (§10.6b). Setup-token
   records are never renewed. Neither request nor answer is logged. The provider revokes the former access token with
   the exchange (HOT-26, ADR-092 §5): right after the row is stored and before the write, the new token becomes the
   pool's entry `sub-<id>` (identity of the coming version) and the sessions of this device bound to it are provisioned
@@ -2570,6 +2573,55 @@ platform budget counts the pending cost (§10.2), every pending item besides the
 - Tokens are never logged, never written to disk outside the encrypted credential record (and its sealed pending
   renewal); the only exception is the login's own plaintext store in `tmp/login-<id>` while a full login runs (§11.6),
   removed on every path and, after a crash, at the next start of the daemon.
+
+### 10.6b The central executor (ADR-538 §1, §2 and §6, step P2)
+
+A central executor is this program on a host of its own (`agent_runner.central`) while a valid central certificate
+names it (`central.role.acting`: the certificate of the desired state verifies under the root key, and the verified
+platform log certifies this device with its own keys at or before the certificate's `seq`); it is then no runner
+device. There is no setting of the role (ADR-820 §3: the root names the executor, the hub sends the certificate, the
+device only checks it). While it acts, by the desired state of the last reconcile (`central.role.current`): the
+heartbeat's `capacity` is all zeros (`vm.heartbeat.NO_CAPACITY`) and the warm pool is empty (`VmEnv.pool_size` 0, its
+pool VMs are deleted), so no session is placed on it; the work VMs of scope `login` stay (the login VMs of its own
+logins, `LOGIN_SANDBOX=vm`); `doctor` `hardware_only` answers ok `central_executor` by the same check of the signed
+device state and the stored platform log. Every runner of this release announces the features `central.requests` and
+`central.measurement` (`sync.ws.CENTRAL_FEATURES`); the hub uses them only for a device a valid certificate names.
+The device requests reach it as the hub's `preferred` device (03-api.md §4.16a), and it measures and renews the owners
+`quota_poll_owners` names, with the code of §10.6.
+
+**What the device reads of `central`** (`central.role`): `functions` - what runs centrally now -, and `certificates`,
+which it checks itself (zero trust): a certificate names an executor only when its signature verifies under the
+configured root key and the platform log this device verified certifies its device now, by a certification made at
+or before the certificate's `seq` (04-crypto.md §4.15a). The executor's keys come from that log.
+
+**A runner device hands its pending renewals over** (`central.renewals.hand`): while `functions` names `measurement`
+and no valid certificate names this installation, the `quota` task does not write a row of
+`runner.subscription_renewal` itself. On every tick (30 s) it seals each row for every central executor it confirmed
+(at most 8, by device ID; 04-crypto.md §4.15c), signs it and sends `POST /v1/device/renewal-handovers`. The hub's
+answer is carried out: `handed: false` - the device writes the row itself as before (§10.6); `handed: true` - the row
+stays and is handed again with the next tick; `confirmed: true` - the row is deleted (`runner.renewal pending_dropped
+… reason=handed_over_<outcome>`); the hub says so once an executor ended it (`written`, `gone`, `superseded`) or the
+newest copy of every executor is `refused`; while one copy is refused and another - of another executor or of the same
+executor's newer certification - is still open it is `confirmed: false` and the row stays. No confirmed executor, a refusal or a transport error: the row stays, the log says
+so (`runner.central handover_waiting`, `handover_failed`), and the next tick tries again. The device never writes a
+renewal the hub did not hand back to it.
+
+**A central executor takes them** (`central.renewals.take`, only while a valid certificate names the installation):
+for each entry of `central.renewals` it checks the sender's signature with the sender's key from its own verified
+platform log, opens the seal with its device key and checks that the two records name the record, the owner and the
+versions `base_version` and `base_version + 1`; then the row is kept as its own pending renewal and written by
+§10.6 (which also settles a record that changed meanwhile). When the row is gone it confirms with how it ended -
+`written`, `gone`, `superseded` - (`POST /v1/device/renewal-handovers/confirm`). An entry that does not open or names
+other records is confirmed `refused`; one from a sender its platform log shows decertified or whose signature fails is
+refused only once its verified copy reached the hub's head (`central.platform_head`) and waits before
+(`reason=log_behind`: the sender may be certified again with new keys, ADR-471); a sender its platform log does not
+know yet waits for the log (`reason=sender_unknown`); a record it is itself writing a renewal for, or of which it took
+another entry not yet confirmed, is taken after that one ended. A refusal closes only this executor's copy at the hub.
+Log: `runner.central taken`, `confirmed`, `take_refused`, `take_waiting`, `confirm_failed`.
+
+Not moved by step P2: the quotas of the operator's token files (§10.8), the platform key's spend and the DFX key
+issuer (§10.9) stay on the devices that hold those files until step P3; devices of an organization hand nothing over
+and are candidates of the election as before (D-538-1).
 
 ### 10.6a What a subscription needs (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben")
 
@@ -2972,7 +3024,9 @@ over. `mailbox.check {subscription_id}` checks the subscription's own mailbox. H
 
 > Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 and §4 (rule [E-62](../KONZEPT.md#e-62), step P2):
 > `vnc.open` of `kind` `login` goes to the central executor, on whose host the login VMs run (one per login, isolated
-> from its keys); the login VMs leave the runner devices of the platform with P6.
+> from its keys); the login VMs leave the runner devices of the platform with P6. Built with step P2 (§10.6b): the hub
+> prefers a central executor for the logins and their screen (`subscription_screen`, 03-api.md §4.1), and its
+> installation keeps the login VMs.
 > `session` and `mac` stay on the runner device. Target of ADR-538 §4a (last steps of P7): the tunnel key of kind
 > `session` is sealed to the browser VM guest's boot key and the runner splices ciphertext; kind `mac` stays readable
 > by the runner as part of the residual of the dedicated Macs. This section describes the state built today.

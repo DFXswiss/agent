@@ -43,7 +43,12 @@ and an optional value (versions, counts, seconds; never a secret). The order is 
   until the strip of ADR-538 step P6. It does not see a file whose setting is gone, a Chromium elsewhere, a login
   program outside that `PATH`, the settings of a plist that cannot be read (read like a missing plist) or the App key
   file of the CI controller (named in its own configuration); the strip procedure checks those by hand
-  (runner-installation.md section 7).
+  (runner-installation.md section 7). Ok `central_executor` only on a central executor (ADR-538 section 1), where the
+  credential functions belong: the signed `GET /v1/device/state` of the `hub` check verifies with the pinned hub key,
+  and a central certificate of its section `central` verifies under the configured root key and names this device,
+  which the platform log of the store - verified again under the root key, not stopped - certifies at or before the
+  certificate's `seq` with exactly this device's keys (`central_named`, the check of `central.role.names`). Otherwise
+  the listing above.
 - `hub`: ok when a signed `GET /v1/device/state` verifies with the pinned hub key (value `active` or
   `pending_certification`); not enrolled: warn `not_enrolled` when `GET /v1/config` answers; fail with the closed code
   otherwise (`hub_unreachable`, `response_unsigned`, `key_revoked`, ...).
@@ -127,7 +132,11 @@ import psycopg
 from psycopg import sql
 
 from agent_runner import files
+from agent_runner.central import role
 from agent_runner.config import DEFAULT_LOGIN_ARGV, PREFIX, Config
+from agent_runner.crypto.encoding import parse_json
+from agent_runner.crypto.errors import CryptoError
+from agent_runner.crypto.log.platform import verify_platform_log
 from agent_runner.encoding import b64u_decode
 from agent_runner.enroll.platform import fetch_hub_config
 from agent_runner.errors import RunnerError
@@ -137,6 +146,7 @@ from agent_runner.install.layout import RUNNER_PROCESS_TYPE
 from agent_runner.login.profile import BROWSERS_DIR, extra_installed
 from agent_runner.login.relay import LoginFailed, login_env, resolve
 from agent_runner.model.operator import IGNORED, USABLE, Pool, configured
+from agent_runner.orgs.book import PLATFORM_STOP as PLATFORM_STOPPED
 from agent_runner.store import pool as store_pool
 from agent_runner.store.cluster import AUTH_METHOD
 from agent_runner.sync.http import HubClient, HubRefusal, HubTransportError
@@ -289,6 +299,8 @@ class StoreFacts:
     first. A fact the doctor reports with `stuck` (ADR-953); it judges nothing by it."""
     credentials: list[str] = field(default_factory=list)
     """The credential tables with a row (`CREDENTIAL_TABLES`, then `scope_key`), rule E-62."""
+    platform_entries: list[object] = field(default_factory=list)
+    """The stored copy of the platform log (`runner.platform_log_entry`, by `seq`), for `central_named` to verify."""
 
 
 WORKVM_QUEUE = "workvm_queue"
@@ -385,6 +397,10 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
                 (GRANTED_KEY,),
             ).fetchone()
             credentials = held_credentials(conn)
+            entries = [
+                parse_json(str(found[0]).encode("ascii"))
+                for found in conn.execute("SELECT entry_text FROM runner.platform_log_entry ORDER BY seq")
+            ]
     except psycopg.Error:
         return StoreFacts()
     assert waiting is not None  # an aggregate always has its row
@@ -399,6 +415,7 @@ def read_store(dsn: str | None, lima_home: Path | None = None) -> StoreFacts:
         workvm_waiting=(int(waiting[0]), int(waiting[1])),
         workvm_granted_s=None if started[0] is None else max(int(started[0]), 0),
         credentials=credentials,
+        platform_entries=entries,
     )
 
 
@@ -562,10 +579,34 @@ def _present(path: Path) -> bool:
     return True
 
 
+def central_named(root: str | None, identity: Identity | None, state: StateRead, facts: StoreFacts) -> bool:
+    """This device is a central executor by the hub's signed word and its own check (module docstring,
+    `hardware_only`): never without an enrolled platform device, a root key, a verified answer of the hub, a platform
+    log that verifies again or with a stopped one."""
+    if root is None or identity is None or identity.device.kind != "platform" or state.answer is None:
+        return False
+    if not facts.platform_entries or PLATFORM_STOPPED in facts.state:
+        return False
+    try:
+        platform = verify_platform_log(facts.platform_entries, root).state
+    except CryptoError:
+        return False
+    return role.names(root, platform, state.answer, identity)
+
+
 def check_hardware_only(
-    env: Mapping[str, str], search_path: str, home: Path, facts: StoreFacts, login_extra: Callable[[], bool]
+    env: Mapping[str, str],
+    search_path: str,
+    home: Path,
+    facts: StoreFacts,
+    login_extra: Callable[[], bool],
+    *,
+    central: bool = False,
 ) -> Check:
-    """Rule E-62: what of a credential function is left on this device (module docstring)."""
+    """Rule E-62: what of a credential function is left on this device (module docstring). A central executor
+    (`central`: `central_named`) is no runner device: the credential functions belong there."""
+    if central:
+        return Check(HARDWARE_ONLY, OK, "central_executor")
     left = [f"setting:{name}" for name in CREDENTIAL_SETTINGS if env.get(PREFIX + name, "")]
     left += [f"program:{name}" for name in LOGIN_PROGRAMS if shutil.which(name, path=search_path) is not None]
     if login_extra():
@@ -616,25 +657,50 @@ def _anonymous(config: Config, options: DoctorOptions) -> Check:
     return Check("hub", WARN, "not_enrolled")
 
 
-def check_hub(config: Config, identity: Identity | None, options: DoctorOptions) -> tuple[Check, Check]:
-    """The hub check and the clock check (from the same answer)."""
-    if identity is None:
-        return _anonymous(config, options), Check("clock", WARN, "no_hub_time")
+@dataclass(frozen=True)
+class StateRead:
+    """One signed `GET /v1/device/state` of an enrolled device (`read_state`): the verified answer or why there is
+    none, and the device clock before and after it."""
+
+    answer: Mapping[str, Any] | None = None
+    error: HubRefusal | HubTransportError | None = None
+    sent: float = 0.0
+    received: float = 0.0
+
+
+def read_state(identity: Identity, options: DoctorOptions) -> StateRead:
+    """The signed device state, read once for the `hub` and `clock` checks and for `central_named`."""
     sent = options.wall()
     try:
         answer = asyncio.run(_state(identity, options))
-    except HubRefusal as refusal:
-        return Check("hub", FAIL, refusal.code), Check("clock", WARN, "no_hub_time")
-    except HubTransportError as error:
+    except (HubRefusal, HubTransportError) as error:
+        return StateRead(error=error, sent=sent, received=options.wall())
+    return StateRead(answer=answer, sent=sent, received=options.wall())
+
+
+def check_hub(
+    config: Config, identity: Identity | None, options: DoctorOptions, read: StateRead
+) -> tuple[Check, Check]:
+    """The hub check and the clock check, from the signed device state `read` already (`read_state`; unused while the
+    device is not enrolled)."""
+    if identity is None:
+        return _anonymous(config, options), Check("clock", WARN, "no_hub_time")
+    found = read
+    if isinstance(found.error, HubRefusal):
+        return Check("hub", FAIL, found.error.code), Check("clock", WARN, "no_hub_time")
+    if isinstance(found.error, HubTransportError):
         # an answer outside the signature window says the clocks differ by more than 120 s
+        error = found.error
         clock = Check("clock", FAIL, "skew_seconds", ">120") if error.reason == "response_time_skew" else None
         return Check("hub", FAIL, error.reason), clock or Check("clock", WARN, "no_hub_time")
+    answer = found.answer
+    assert answer is not None  # `read_state` gives an answer or an error
     state = answer.get("state")
     hub = Check("hub", OK, "pinned_key", state if state in ("active", "pending_certification") else "unknown")
     hub_time = _ms_time(answer.get("hub_time"))
     if hub_time is None:
         return hub, Check("clock", WARN, "no_hub_time")
-    skew = round_trip_skew(sent, options.wall(), hub_time)
+    skew = round_trip_skew(found.sent, found.received, hub_time)
     return hub, Check("clock", OK if abs(skew) < MAX_SKEW_S else FAIL, "skew_seconds", round(skew))
 
 

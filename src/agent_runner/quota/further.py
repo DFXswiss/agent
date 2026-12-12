@@ -25,6 +25,8 @@ device state carries `subscriptions.api >= 1` (an older hub would refuse the ite
   readings mark no limit: further subscriptions serve no session of the owner.
 - **renewal** (KOR-71, ADR-092 section 2; `renewal.Renewer`): on every tick, first every renewal this device stored
   but the hub has not confirmed is written again (`renewal.flush`, also for owners this device no longer measures);
+  once the hub says the measurement runs centrally, a runner device hands each of them to the central executor
+  instead, and a central executor first takes the ones handed to it (`central.renewals`, ADR-538 step P2);
   then a full login (`kind: "oauth_login"` with both tokens) of a measured owner is renewed `RENEW_BEFORE_S` before
   its `expires_at`, and a `401` of the usage endpoint for such a record renews it at once instead of marking it not
   readable (a record that was renewed is measured at the next tick, with the new token). The expiry of each record
@@ -55,6 +57,7 @@ from typing import Any
 
 import httpx
 
+from agent_runner.central import renewals as handed
 from agent_runner.credentials import subscriptions
 from agent_runner.credentials.cache import CredentialUnavailable
 from agent_runner.login import unattended
@@ -173,7 +176,11 @@ class FurtherPoller:
         self.desired = desired
         named = owners(desired) if api(desired) else []
         if api(desired):
+            await handed.take(self.context, desired)  # a central executor: the renewals runner devices handed to it
+            central = handed.hands(self.context, desired)
             for waiting in await renewal.pending(self.context):
+                if central and await handed.hand(self.context, desired, waiting):
+                    continue  # the central executor writes it (ADR-538 step P2)
                 await self.renewals().write(waiting, now)
         for owner in [name for name in self.listed if name not in named]:
             del self.listed[owner]

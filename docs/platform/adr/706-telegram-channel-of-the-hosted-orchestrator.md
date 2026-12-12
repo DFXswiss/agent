@@ -256,7 +256,7 @@ arrive twice: after a crash between Telegram's answer and that record, at the ac
   the pairing, the device wrote no row and refused the handover as not its own. The device now writes the row also
   when the registration's outcome is unknown (05-runner §17.1 step 3); it never restores a row from the hub's word,
   as the hub is untrusted and its device view carries no proof that the device registered the pairing. (3) A main
-  session waiting in its terminal (started without a prompt, none on its way to it, KONZEPT E-56) cannot get an
+  session waiting in its terminal (started without a prompt, none on its way to it, [KONZEPT E-56](../KONZEPT.md#e-56)) cannot get an
   orchestrator before a prompt of the web client makes it run, so it gets at once the fixed text that it waits for
   its first message in the web client; one whose first prompt is on its way (open in the device's queue, or stored
   for its task and not routed yet) is held with its reason. `/status` answers the same texts where it judges the same
@@ -700,9 +700,11 @@ message with the token (`client.py` `get_file`, `download`; `media.py` `fetch`) 
 that hand-over only, to the guest of the orchestrator's VM, which transcribes it (`inbound.py` `_audio`, `POST
 /v1/sessions/{id}/orchestrator/telegram/voice`); since [ADR-908](908-telegram-pictures-and-files-as-attachments.md)
 the same for a picture or a file, whose bytes go to the guest for the tool to attach (`POST
-/v1/sessions/{id}/orchestrator/telegram/file`). The central
-executor of ADR-538 has no code and no host yet (D-538-2, decided 2026-12-12, places it on a host of its own, but
-no machine is named yet), so the bridge has nowhere else to run today.
+/v1/sessions/{id}/orchestrator/telegram/file`). The code of the central
+executor of ADR-538 exists since its step P2 (`src/agent_runner/central`: the logins, the checks, the measurement and
+the renewal of subscriptions), but it has no host yet (D-538-2, decided 2026-12-12, places it on a host of its own,
+but no machine is named yet), and the bridge has not moved to it: no step of ADR-538 has built that move, so the
+bridge has nowhere else to run today.
 
 - Target: ADR-538 already places the bridge, its token and the device request `telegram.link` at the central
   executor: every function that holds or opens a credential moves there (its Summary; its lists are examples), a

@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-renewal-handovers-confirm.request.json",
+  "title": "POST /v1/device/renewal-handovers/confirm request",
+  "description": "The central executor a hand-over is addressed to confirms it (03-api.md section 4.16a, ADR-538 section 6, step P2): written - the hub holds the renewed record version; gone - the record no longer exists; superseded - a newer login replaced the renewal; refused - the hand-over does not verify or open on the executor.",
+  "type": "object",
+  "properties": {
+    "handover_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "written",
+        "gone",
+        "superseded",
+        "refused"
+      ]
+    }
+  },
+  "required": [
+    "handover_id",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

@@ -25,11 +25,17 @@ A device writes a user's further subscription while answering an active `claude.
 one (ADR-090 section 1, ADR-092 section 2): the stored record is a non-primary subscription of the owner and either
 lies under an older epoch than the owner's current `CK` epoch, or the device is the one that measures the owner now
 (`agent_hub.usage.polling.polls_for`, the rule of the `quota` items), or the device wrote the stored version itself
-(it finishes a renewal it started before the measuring duty moved); the new version is under the current epoch
-(checked by `put_identity`). Anything else is `403 forbidden`, as is a write of a device that is not eligible for the
-owner's `CK`. A device read needs the same eligibility (`404 not_found`
-otherwise, also for a malformed or missing `owner_id`); only the list clears the device's change notice of `(owner,
-claude_subscription)` up to the time it read (it shows every record of the owner).
+(it finishes a renewal it started before the measuring duty moved) - the last one only while the measurement of the
+owner is not central: once a central executor that takes the measurement is eligible for the owner
+(`polling.central_for`, ADR-538 section 6, step P2), a renewal is written by the measuring device or by another central
+executor that takes the measurement (it writes a renewal handed to it, or finishes its own renewal after the duty moved
+to another executor; `expected_version` keeps a stale write out), and a platform device that is no such executor hands
+it to the central executor instead (`agent_hub.central.renewals`); a device of an
+organization keeps this way (the recorded exception of ADR-538 section 6 until D-538-1); the new version is under the
+current epoch (checked by `put_identity`). Anything else is `403 forbidden`, as is a write of a device that is not
+eligible for the owner's `CK`. A device read needs the same eligibility (`404 not_found` otherwise, also for a
+malformed or missing `owner_id`); only the list clears the device's change notice of `(owner, claude_subscription)` up
+to the time it read (it shows every record of the owner).
 
 After a committed change the noticed devices get `credentials {owner_id}`; a write or delete by the caller's agent
 writes the account notification `credential_changed` (target `claude_subscription`).
@@ -47,6 +53,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field
 
 from agent_hub.agents.notify import account_change
+from agent_hub.central.store import is_platform_device, measuring
 from agent_hub.credentials import notices, records
 from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
@@ -61,7 +68,7 @@ from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
 from agent_hub.subscriptions import hours, store, summary, usage
 from agent_hub.usage import binding
-from agent_hub.usage.polling import polls_for
+from agent_hub.usage.polling import central_for, polls_for
 from agent_hub.wraps.rules import cred_epoch
 
 router = HubRouter()
@@ -310,17 +317,25 @@ async def get_device_subscription(context: Context, principal: ActiveDevice, id:
     return await _in_transaction(context, work)
 
 
-def _device_write_allowed(connection: Any, record_id: UUID, owner: UUID, device: UUID, now: datetime) -> bool:
+def _device_write_allowed(
+    connection: Any, record_id: UUID, owner: UUID, device: UUID, now: datetime, *, root_key: bytes
+) -> bool:
     """A write without a request (module docstring): a further subscription of the owner that is re-sealed, renewed by
-    the measuring device or renewed by the device that wrote the stored version."""
+    the measuring device or by another central executor that takes the measurement of an owner measured centrally, or
+    - while the owner is not measured centrally, or by a device of an organization - renewed by the device that wrote
+    the stored version."""
     found = records.load_identity(connection, record_id, KIND)
     if found is None or found.owner.id != owner or found.primary:
         return False
     current = cred_epoch(connection, str(owner))
     if current is not None and found.epoch < current:
         return True
-    if polls_for(connection, device, owner, now, binding.online_window()):
+    central = measuring(connection, root_key)
+    window = binding.online_window()
+    if polls_for(connection, device, owner, now, window, central=central):
         return True
+    if is_platform_device(connection, device) and central_for(connection, owner, now, window, central):
+        return device in central
     return bool(json.loads(found.header_text).get("author") == str(device))
 
 
@@ -333,7 +348,9 @@ async def put_device_subscription(
 
     def work(connection: Any) -> records.Change:
         if body.request_id is None:
-            allowed = _device_write_allowed(connection, record_id, owner_id, device, now)
+            allowed = _device_write_allowed(
+                connection, record_id, owner_id, device, now, root_key=context.config.platform_root_key
+            )
         else:
             allowed = authorizes_write(
                 connection, device, owner_id, request_id=UUID(body.request_id), kind=KIND, now=now

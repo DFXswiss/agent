@@ -944,6 +944,9 @@ covers that.
 | `src/agent_runner/catchup/__init__.py` | none - empty |
 | `src/agent_runner/catchup/plan.py` | SE-61 |
 | `src/agent_runner/catchup/reconcile.py` | SE-61 |
+| `src/agent_runner/central/__init__.py` | none - docstring only |
+| `src/agent_runner/central/renewals.py` | none - the central executor's code and the hand-over to it (ADR-538 step P2): a runner device seals and sends a pending renewal and carries out the hub's answer; nothing is chosen |
+| `src/agent_runner/central/role.py` | none - reads the hub's flag and the root-signed central certificates, which it checks against the verified platform log and the device's own keys (a cryptographic check, ADR-820 section 3 item 3); whether this installation is a central executor follows from that check alone, with no setting of its own |
 | `src/agent_runner/cfpages/__init__.py` | none - docstring only |
 | `src/agent_runner/cfpages/access.py` | CR-43 |
 | `src/agent_runner/cfpages/blake3.py` | none - hash function only |
@@ -1007,7 +1010,7 @@ covers that.
 | `src/agent_runner/crypto/attachment.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/browserframe.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/bundle.py` | none - format only |
-| `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check (ADR-538 P1), no caller on the device |
+| `src/agent_runner/crypto/central.py` | none - crypto: byte copy of the hub's central-certificate check and of the seal of a handed-over renewal (ADR-538 P1 and P2; 04-crypto.md sections 4.15a and 4.15c), called by central/role.py and central/renewals.py |
 | `src/agent_runner/crypto/context.py` | none - format, contract bounds |
 | `src/agent_runner/crypto/contexts/__init__.py` | none - empty package marker |
 | `src/agent_runner/crypto/contexts/vectors.py` | none - test vectors only |

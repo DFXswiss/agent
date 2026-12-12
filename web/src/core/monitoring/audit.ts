@@ -303,6 +303,8 @@ export const AUDIT_ACTIONS: readonly string[] = [
   'read.workgroup.pr_links',
   'read.workgroup.tasks',
   'read.wraps',
+  'renewal_handover.confirm',
+  'renewal_handover.put',
   'request.refused',
   'request.write',
   'runner.alert',

@@ -4650,6 +4650,40 @@
       "owner": "ADR-538"
     },
     {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers",
+      "name": "device-renewal-handovers-post",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-renewal-handovers-post.request.json",
+      "response": "api/device-renewal-handovers-post.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
+      "method": "POST",
+      "path": "/v1/device/renewal-handovers/confirm",
+      "name": "device-renewal-handovers-confirm",
+      "section": "4.16a",
+      "auth": "device",
+      "rights": [
+        "device"
+      ],
+      "path_params": {},
+      "request_kind": "body",
+      "request": "api/device-renewal-handovers-confirm.request.json",
+      "response": "api/device-renewal-handovers-confirm.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "ADR-538"
+    },
+    {
       "method": "GET",
       "path": "/v1/vnc/{request}",
       "name": "vnc-client",

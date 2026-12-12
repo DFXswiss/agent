@@ -93,6 +93,9 @@ Amended by [ADR-818](818-the-hub-chooses-the-subscription-of-a-session.md) (2026
   `quota` items) **or wrote the stored version itself** (it finishes a renewal it began before the measuring duty
   moved – the duty moves back to the smallest online device as soon as it returns); the new version is under the
   current epoch (`put_identity`). The runner writes such rows on every tick, also for owners it no longer measures.
+  (ADR-538 step P2, 2026-12-11: once a central executor that takes the measurement is eligible for the owner, a
+  platform device that only wrote the stored version may no longer write; it hands its row sealed to the central
+  executor, which writes it - 03-api.md §4.16a. A device of an organization keeps this rule.)
 - **Log out** (`subscriptions logout`) drops `token` **and** `refresh_token` (and `relogin`), so no device renews a
   logged-out subscription.
 - **Never** is a login of another computer read, copied or renewed: the runner renews only records created by a

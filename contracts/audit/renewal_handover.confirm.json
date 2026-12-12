@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/renewal_handover.confirm.json",
+  "title": "audit detail renewal_handover.confirm",
+  "description": "detail of audit rows with action renewal_handover.confirm: a central executor (the row's device_id) confirmed a pending renewal a platform device handed to it (rule E-62, ADR-538 section 6, step P2): the record, the record version the renewal replaced, the device that handed it over and the outcome (written - the hub holds the renewed version; gone - the record no longer exists; superseded - a newer login replaced the renewal; refused - the hand-over did not verify or open on the executor). Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "subscription": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "base_version": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9007199254740991
+    },
+    "sender": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "outcome": {
+      "type": "string",
+      "enum": [
+        "written",
+        "gone",
+        "superseded",
+        "refused"
+      ]
+    }
+  },
+  "required": [
+    "subscription",
+    "base_version",
+    "sender",
+    "outcome"
+  ],
+  "additionalProperties": false
+}

@@ -1,7 +1,8 @@
 """The sections `quota_poll_owners` and `platform_budget` of `GET /v1/device/state` (03-api.md section 6.1, ADR-027
 section 4 `<area>/device_state.py:SECTION`).
 
-- `quota_poll_owners`: the subscription owners whose quota this device polls (`agent_hub.usage.polling`).
+- `quota_poll_owners`: the subscription owners whose quota this device polls (`agent_hub.usage.polling`; among the
+  central executors that take the measurement only, once one is eligible for the owner, ADR-538 step P2).
 - `platform_budget`: `null` when the hub has no `PLATFORM_BUDGET_USD_PER_ORG_DAY`; else `{usd_per_org_day,
   spent_today_by_org}` with today's platform spend (UTC day of the hub clock, `agent_hub.usage.budget`) in USD of every
   org that has a workgroup assigned to this device, summed over all devices of the org. Every assigned org is listed
@@ -17,6 +18,7 @@ from collections.abc import Mapping
 from decimal import Decimal
 from typing import Any
 
+from agent_hub.central.store import measuring
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.usage import binding
 from agent_hub.usage.budget import MICRO, utc_day
@@ -46,7 +48,10 @@ def platform_budget(request: StateRequest) -> dict[str, Any] | None:
 def provide(request: StateRequest) -> Mapping[str, Any]:
     """Both fields of this area."""
     binding.bind(request.config)
-    owners = poll_owners(request.connection, request.device_id, request.now, request.config.device_online_seconds)
+    central = measuring(request.connection, request.config.platform_root_key)
+    owners = poll_owners(
+        request.connection, request.device_id, request.now, request.config.device_online_seconds, central=central
+    )
     return {"quota_poll_owners": [str(owner) for owner in owners], "platform_budget": platform_budget(request)}
 
 

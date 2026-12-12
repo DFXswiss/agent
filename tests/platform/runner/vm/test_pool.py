@@ -310,6 +310,27 @@ def test_the_pool_is_one_vm_and_is_refilled_to_one(harness: Harness) -> None:
     assert sorted(row["state"] for row in harness.vms()) == ["pool", "running"]
 
 
+def test_a_central_executor_keeps_no_warm_vm(harness: Harness) -> None:
+    """ADR-538 section 1, step P2: while a valid central certificate names this installation (`VmEnv.central`, bound
+    to `central.role.current` by the daemon) the pool is empty - no clone is made and a warm VM of before is deleted;
+    once no certificate names it any more, the pool is filled again."""
+    harness.add_golden()
+    central = [False]
+
+    async def body(manager: VmManager) -> Any:
+        manager.env.central = lambda: central[0]
+        first = await manager.refill()
+        central[0] = True
+        acting = (manager.env.pool_size(), await manager.pool.missing(GOLDEN_REF), await manager.refill())
+        live = [row.state for row in await records.live(manager.env.db, "pool")]
+        central[0] = False
+        return first, acting, live, await manager.refill()
+
+    first, acting, live, again = harness.run(body)
+    assert (first, acting, live, again) == (1, (0, 0, 0), [], 1)
+    assert sorted(row["state"] for row in harness.vms()) == ["deleted", "pool"]
+
+
 def test_the_pool_waits_while_no_core_is_free_for_a_session(harness: Harness) -> None:
     """Release 44: the warm VM is filled by the sessions' CPU rule - never into a host where not even a session could
     start (before it was not looked at the CPU at all, while sessions were refused)."""

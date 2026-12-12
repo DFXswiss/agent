@@ -133,7 +133,7 @@ def test_session_order_heartbeat_and_hint_dispatch(
                 "log.admit,log.org_assign,log.platform_join,log.policy,log.support,log.trust,log.agents_alongside,"
                 "vm.choice,github.ways,github.identities,github.enablement,github.app,prompt.withdraw,subscriptions,"
                 "agent.profiles,platform.analysis,subscriptions.parallel,vnc,terminal,terminal.files,task.model,telegram,"
-                "model.access_order,orchestrator.lookups"
+                "model.access_order,orchestrator.lookups,central.requests,central.measurement"
             ]
             assert "runner.sync hint_invalid\n" in log
             assert "runner.sync hint_unknown type=bogus\n" in log
@@ -509,13 +509,17 @@ def test_login_ready_resolves_the_login_program_like_the_login_and_the_doctor(tm
     assert ws_module.login_ready(SimpleNamespace(config=SimpleNamespace(login_argv=None))) is True
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS)) is False  # no host environment: no `PATH`
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
-    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host))[-1] == ws_module.LOGIN_CLI_MISSING
+    missing = ws_module.features(SimpleNamespace(config=LOGINS, host=host))
+    assert missing[-3:] == (ws_module.LOGIN_CLI_MISSING, *ws_module.CENTRAL_FEATURES)
     (tmp_path / "claude").mkdir()  # a directory has the execute bit, but is no program
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is False
     (tmp_path / "claude").rmdir()
     executable(tmp_path / "claude")
     assert ws_module.login_ready(SimpleNamespace(config=LOGINS, host=host)) is True
-    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == ws_module.FEATURES
+    assert ws_module.features(SimpleNamespace(config=LOGINS, host=host)) == (
+        *ws_module.FEATURES,
+        *ws_module.CENTRAL_FEATURES,
+    )
     # a double as `LOGIN_ARGV` (absolute, as the end-to-end tests set it) decides alone, as in the doctor check
     double = tmp_path / "double"
     double.write_text("", encoding="utf-8")  # not executable

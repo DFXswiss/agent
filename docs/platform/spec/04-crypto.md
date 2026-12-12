@@ -731,6 +731,33 @@ carries it, cannot open it (`agent_guest.bootkey`):
   What an item authorizes is therefore decided by its own content and its sender's signature, never by the fact
   that it opens.
 
+### 4.15c A pending renewal handed to a central executor **(new, ADR-538 §6, step P2, rule E-62)**
+
+A runner device hands a renewal of a further subscription the hub has not confirmed (ADR-092 §2) to the central
+executors "sealed to the central executor" - before step P5 the device key of every certified central executor, one
+item each (ADR-538 §1; `agent_hub.crypto.central`, 03-api.md §4.16a):
+
+- **Fields.** `fields = {"base_version","owner","recipient","sender","subscription","v":1}`: the handing device, the
+  central executor, the record, its owner (UUIDv7 each) and the record version the renewal replaces.
+- **Sealed.** `HPKE(recipient's X25519 device key, info = P‖"central-renewal\0"‖canonical(fields),
+  canonical({"base_record","record"}))`: the sealed record the renewal replaces and the sealed next version, both
+  still ciphertext under the owner's `CK` inside. So a hand-over opens only for the one executor it names, and the
+  tokens only for a holder of the owner's `CK`.
+- **Signature.** `Ed25519_sender(P‖"central-renewal\0"‖canonical(fields + {"sealed"}))`. The hub checks it with the
+  sender's public key and never holds a key; the executor checks it again with the sender's key from its own verified
+  platform log, opens the seal with its device key and takes the records only when their headers name the record, the
+  owner and the versions `base_version` and `base_version + 1`. A sender its copy shows decertified, or a signature
+  that does not verify under the key its copy holds, is refused only once that copy reached the hub's platform-log
+  head (`central.platform_head`); before, the executor waits, because the sender may be certified again with new keys
+  in the entries it does not have yet (ADR-471).
+- **Recipients.** The sender seals only for devices whose central certificate (§4.15a) it verified itself: the root's
+  signature, and its own verified platform log certifying the device at the certificate's `seq`. The hub stores an
+  item only for a central executor it judges valid that is eligible for the owner's `CK`, and only when the
+  certification `seq` the item names (the one whose keys the sender sealed to) is the executor's valid one; it keeps
+  one copy per certification, so an executor certified again with new keys gets a copy it can open.
+- From step P5 "sealed to the central executor" means the central platform key (the note of §4.15); this form then
+  ends with the re-sealing that step describes.
+
 ### 4.16 Access key **(new, ADR-563 §5; built by AUTH-02 and AUTH-04)**
 
 - **Key pair:** the existing form of agent and device keys, X25519 `kem` + Ed25519 `sig`, drawn by the client

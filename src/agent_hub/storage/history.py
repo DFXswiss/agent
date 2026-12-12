@@ -515,6 +515,12 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only insert, a new certificate adds a row"
             " (20261210111730_central_executor, central/store.py)",
         ),
+        "renewal_handover": (
+            "kept",
+            "never deleted: the writer may insert a row and set its confirmation (confirmed_at, confirmed_by, outcome)"
+            " once, nothing else; both steps are audited (renewal_handover.put, renewal_handover.confirm;"
+            " 20261211140635_renewal_handover, central/renewals.py)",
+        ),
         "job_memory": (
             "kept",
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
