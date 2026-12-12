@@ -51,16 +51,34 @@ def test_imaplib_flow_over_imaps(mail: Mail) -> None:
     assert mail.double.state()["ok"] is True
 
 
+def test_a_double_that_refuses_the_session_in_its_greeting(mail: Mail, wire: Callable[..., Wire]) -> None:
+    """`store.imap_greeting` (ADR-904 stage S2a, Review 2 of #967): `bye` answers an untagged `BYE` instead of the
+    greeting and closes, `close` closes before any greeting; imaplib raises its `error` / `abort` for both."""
+    double = mail.double
+    double.store.imap_greeting = "bye"
+    client = wire(double.imap.host, double.imap.port)
+    assert client.line() == "* BYE mail double refuses the session\r\n"
+    assert client.closed()
+    with pytest.raises(imaplib.IMAP4.error):
+        imaplib.IMAP4(double.imap.host, double.imap.port, timeout=10)
+    double.store.imap_greeting = "close"
+    assert wire(double.imap.host, double.imap.port).closed()
+    with pytest.raises(imaplib.IMAP4.abort):
+        imaplib.IMAP4(double.imap.host, double.imap.port, timeout=10)
+    double.store.imap_greeting = "ok"
+    assert wire(double.imap.host, double.imap.port).line().startswith("* OK [CAPABILITY IMAP4rev1 MOVE]")
+
+
 def test_login_failures_and_states(mail: Mail, wire: Callable[..., Wire]) -> None:
     client = wire(mail.double.imap.host, mail.double.imap.port)
     client.line()
     assert client.imap("a SELECT INBOX")[-1] == "a BAD not authenticated\r\n"
     assert client.imap(f"b LOGIN {USER} wrong")[-1] == "b NO [AUTHENTICATIONFAILED] Invalid credentials\r\n"
     assert client.imap("c LOGIN only-one")[-1] == "c BAD invalid arguments\r\n"
-    assert client.imap(f'd LOGIN "{USER}" "{PASSWORD}"')[-1].startswith("d OK [CAPABILITY IMAP4rev1]")
+    assert client.imap(f'd LOGIN "{USER}" "{PASSWORD}"')[-1].startswith("d OK [CAPABILITY IMAP4rev1 MOVE]")
     assert client.imap(f"e LOGIN {USER} {PASSWORD}")[-1] == "e BAD already authenticated\r\n"
     assert client.imap("f SEARCH ALL")[-1] == "f BAD no mailbox selected\r\n"
-    assert client.imap("g CAPABILITY") == ["* CAPABILITY IMAP4rev1\r\n", "g OK CAPABILITY completed\r\n"]
+    assert client.imap("g CAPABILITY") == ["* CAPABILITY IMAP4rev1 MOVE\r\n", "g OK CAPABILITY completed\r\n"]
     assert client.imap("h NOOP") == ["h OK NOOP completed\r\n"]
     assert client.imap("i SELECT Archive")[-1] == "i NO [NONEXISTENT] Mailbox does not exist\r\n"
     assert client.imap("j LOGOUT") == ["* BYE mail double logging out\r\n", "j OK LOGOUT completed\r\n"]
@@ -87,7 +105,7 @@ def test_syntax_errors(mail: Mail, wire: Callable[..., Wire]) -> None:
     assert client.imap('d LOGIN "unterminated')[-1] == "d BAD unterminated quoted string\r\n"
     assert client.imap("e LIST (")[-1] == "e BAD unbalanced parenthesis\r\n"
     assert client.imap("f LIST )")[-1] == "f BAD unbalanced parenthesis\r\n"
-    assert client.imap("g UID STORE 1 +FLAGS (\\Seen)")[-1] == "g BAD unsupported UID command\r\n"
+    assert client.imap("g UID COPY 1 Junk")[-1] == "g BAD unsupported UID command\r\n"
     assert client.imap("h UID")[-1] == "h BAD unsupported UID command\r\n"
     assert client.imap("i UID (x)")[-1] == "i BAD unsupported UID command\r\n"
     unparsed = [r for r in mail.double.recorder.journal.records() if r["path"] == "(invalid)"]

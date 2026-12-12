@@ -20,9 +20,10 @@ wrap them); the declaration is an attribute of the route object. The app never p
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Literal, get_args
+from types import MappingProxyType
+from typing import Any, Literal, cast, get_args
 
 from fastapi import APIRouter
 from fastapi.routing import APIRoute, APIWebSocketRoute
@@ -90,6 +91,10 @@ class RouteSpec:
     """The feature of `agent_hub.features.FEATURES` the route belongs to (ADR-906 section 11); None: always there.
     While the feature is off in the hub's environment the app is built without the route (`served_routes`), so its
     path is answered like any unknown one (`404 not_found`)."""
+    query_features: Mapping[str, str] = MappingProxyType({})
+    """Query parameters of the route that belong to a feature: parameter name -> feature. While the feature is off
+    in the hub's environment the parameter is none of the route (`off_parameters`): the pipeline refuses it before the
+    route runs, exactly like a name the route never had (`agent_hub.http.pipeline.check_query`)."""
 
     @property
     def signed(self) -> bool:
@@ -108,13 +113,17 @@ def make_spec(
     streaming: bool,
     anon_limit: str = "anonymous",
     feature: str | None = None,
+    query_features: Mapping[str, str] | None = None,
 ) -> RouteSpec:
     """Check a declaration; a broken one stops the import of the area (fail closed)."""
     rights = (right,) if isinstance(right, str) else tuple(right)
+    gated = dict(query_features or {})
     if auth not in AUTH_CLASSES:
         raise ValueError(f"{method} {path}: unknown auth class")
     if feature is not None and feature not in FEATURES:
         raise ValueError(f"{method} {path}: feature must name a feature of agent_hub.features")
+    if not all(isinstance(name, str) and name for name in gated) or not set(gated.values()) <= set(FEATURES):
+        raise ValueError(f"{method} {path}: query_features must map parameter names to features of agent_hub.features")
     if anon_limit not in ANON_LIMITS or (anon_limit != "anonymous" and auth != "anon"):
         raise ValueError(f"{method} {path}: anon_limit must be anonymous, or webhook for an anon route")
     if not rights or not set(rights) <= RIGHTS:
@@ -137,6 +146,7 @@ def make_spec(
         streaming=streaming,
         anon_limit=anon_limit,
         feature=feature,
+        query_features=MappingProxyType(gated),
     )
 
 
@@ -163,6 +173,7 @@ class HubRouter(APIRouter):
         streaming: bool = False,
         anon_limit: str = "anonymous",
         feature: str | None = None,
+        query_features: Mapping[str, str] | None = None,
         **kwargs: Any,
     ) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         spec = make_spec(
@@ -175,12 +186,18 @@ class HubRouter(APIRouter):
             streaming=streaming,
             anon_limit=anon_limit,
             feature=feature,
+            query_features=query_features,
         )
         decorator = self.api_route(path, methods=[method, "HEAD"] if method == "GET" else [method], **kwargs)
 
         def register(endpoint: Callable[..., Any]) -> Callable[..., Any]:
             result = decorator(endpoint)
-            setattr(self.routes[-1], SPEC_ATTRIBUTE, spec)
+            route = cast(APIRoute, self.routes[-1])
+            declared = {param.alias for param in route.dependant.query_params}
+            if not set(spec.query_features) <= declared:
+                # a name that is no parameter of the route would gate nothing: the declaration is wrong
+                raise ValueError(f"{method} {path}: query_features names a parameter the route does not have")
+            setattr(route, SPEC_ATTRIBUTE, spec)
             return result
 
         return register
@@ -238,6 +255,15 @@ def match_route(routes: Iterable[BaseRoute], scope: Scope) -> RouteMatch:
         if match is Match.FULL:
             return RouteMatch(route=route, spec=route_spec(route), path_params=dict(child.get("path_params", {})))
     return RouteMatch(route=None, spec=None, path_params={})
+
+
+def off_parameters(route: BaseRoute, switches: Switches) -> frozenset[str]:
+    """The query parameters of a route that belong to a feature which is off in this hub's environment (ADR-906
+    section 11; `RouteSpec.query_features`): for a request they are no parameters of the route."""
+    spec = route_spec(route)
+    if spec is None:
+        return frozenset()
+    return frozenset(name for name, feature in spec.query_features.items() if not switches.enabled(feature))
 
 
 def served_routes(routes: Iterable[BaseRoute], switches: Switches) -> list[BaseRoute]:

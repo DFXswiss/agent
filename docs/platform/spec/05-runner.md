@@ -3343,25 +3343,30 @@ Pipeline for every `request_operation`:
    /repos/{r}/installation` with the JWT (kept an hour), and an installation token per (installation, repository,
    permission set) through `POST /app/installations/{id}/access_tokens {repositories: [<name>], permissions}`: the
    permissions of the operation's type (`app.WANTED`, exactly those of the endpoints its path calls, pre-check
-   included; `metadata` read always): branch writes and `github.merge_base` `contents` write; the keeper's merge
+   included, as GitHub enforces them on a private repository; `metadata` read always): branch writes `contents`
+   write; `github.merge_base` `contents` write and `pull_requests` read (`app.ON_BRANCH`: it reads the pull request
+   first, which GitHub refuses to `contents` alone on a private repository); the keeper's merge
    (`keeper.MERGE_TYPE`, `github.keeper_merge`) `contents` write and `pull_requests` read; `github.merge` `contents`
-   write plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
-   and approvals, `checks` and `statuses` for green checks and agent CI's gate) and, on a base that declares migration
-   series, `pull_requests` read for the pull request's files of the migration check (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
-   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`);
+   write and `pull_requests` read (`app.ON_BRANCH`) plus what its gates read (`merge.gate_reads`, `app.reading`: `pull_requests` for separate duties, verdicts
+   and approvals, `checks` and `statuses` for green checks and agent CI's gate); the migration check of a base that
+   declares series reads the pull request's files with its `pull_requests` read (`merge.MIGRATION_READS`, ADR-855); `github.create_pull_request` and
+   `github.update_pull_request` `pull_requests` write, with a `body` also `contents` read (`app.reads_of`), with
+   `draft` also `contents` write (`app.writes_of`, `app.DRAFT`: GitHub refuses the draft mutations without it);
    `github.comment` `issues` write and `pull_requests` write (`app.EITHER`: GitHub decides a comment on an issue
    number by `issues` on an issue and by `pull_requests` on a pull request, and refuses `issues` alone there), an A38
    review comment, always on a pull request, `pull_requests` write and `contents` read (`app.ON_PULL`);
-   `github.create_issue`/`update_issue` `issues` write (`update_issue` refuses a pull request's number before it
-   writes); `github.list_issues`/`get_issue` `issues` read;
+   `github.create_issue` `issues` write; `github.update_issue` `issues` write and `pull_requests` write (`app.EITHER`:
+   it closes or reopens a pull request's number with `state` alone); `github.list_issues` `issues` read;
+   `github.get_issue` `issues` read and `pull_requests` read (a pull request's number);
    `github.get_pull_request`/`list_pull_requests`/`list_reviews`/`list_commits` `pull_requests` read (a brief
    `github.get_pull_request`, the default, also `checks` and `statuses` read); `github.get_checks` `checks` and `statuses` read;
    `github.get_job_logs` `actions` read, for a pull request `number` also `pull_requests` read and for a `ref` also
    `contents` read (`app.ACTIONS_HEAD`); `github.rerun` `actions` write and `pull_requests` read (the run, the task's
    pull requests, the re-run); `github.checkout`/`bundle` `contents` read; the background readers (`ops.READ_PULL_STATUS`: the pull status with
    its migration check, `contents` and `pull_requests` read; `ops.READ_PULLS`: the outcomes and the moved-target
-   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and an
-   upstream's tip and the central conflict watch of every linked pull request (ADR-608), `contents` read); any other type and a token without repository (`github.list_repositories`)
+   check, `pull_requests` read; `ops.READ_CONTENTS`: the keeper's watch of a pull request from a fork and the
+   central conflict watch of every linked pull request (ADR-608), `contents` and `pull_requests` read; `ops.READ_REFS`:
+   an upstream's tip, `contents` read); any other type and a token without repository (`github.list_repositories`)
    `metadata` read alone; `workflows` write only for a move of a ref that brings a change below `.github/workflows/` - a push, a
    new branch, a merge of a pull request, the forced move of a rebase and the branch keeper's merge, each decided with
    `push.workflows_between` and opened with `ops.widened_client`, and a commit or a replayed tree of a rebase whose
@@ -3369,7 +3374,9 @@ Pipeline for every `request_operation`:
    for any other commit or tree),
    narrowed to what the installation grants; a `403 Resource not accessible by integration` of such a token is a
    missing permission (`reach.permission_refusal`: `upstream_error` naming what the token lacks), never the step to
-   install the App. A read of
+   install the App - in the repository check, in a later read of a pre-check (`reach.forbidden` in `access.client`
+   and the merge's gates) and in an executor alike, never the general "The repository could not be checked at
+   GitHub.". A read of
    another repository than the operation's, and a background read of several repositories, opens one client per
    repository (`ops.on_repo`). Tokens live in the daemon's memory only and are renewed 5 minutes before they expire; a `401`
    drops one; uses of one token key wait for each other while it is minted, uses of other keys never do. The branch
@@ -3503,6 +3510,58 @@ A new need of sessions is checked against this rule before a VM tool is offered 
   after it; it is never logged.
 - Many `mail.find` run at once, each in its own thread and connection (bounded by the runner's worker threads); no
   VM, slot or queue.
+- **The provider's own sign-in** (ADR-904 stage S2c, `mail.oauth`): a mailbox whose body holds `oauth` (token
+  address, the owner's client ID and secret, refresh token, scope) in place of `imap_password` gets, once per
+  operation and before the first look, a short-lived access token from `mail.oauth.access(context, mailbox,
+  operation_id)` - the one function of the mailbox path every operation on a released mailbox uses (the writing
+  operations of stage S2a are to adopt it in a later step; until then they refuse such a mailbox). First the hub decides the use (`POST /v1/device/mailboxes/{id}/use`, 03-api.md
+  §6.1): it allows only the device rule E-62 names - on a platform device the central executor, never the runner
+  device the session runs on - and its `403` is `rights_denied` before anything is sent (`hub_unreachable` when the
+  hub cannot be asked). The token address must be `https`, and the token address's host and the
+  IMAP host must resolve to public internet addresses only (the rule of `web.request`, §12.3b; `rights_denied`
+  otherwise, before anything is sent); the token request (`grant_type=refresh_token`, 30 s, no redirect, no proxy,
+  the device's trust store, the answer read up to 64 KiB) and every IMAP connection go to the first checked address
+  with the host as the TLS server name, and the sign-in is `AUTHENTICATE XOAUTH2`. `invalid_grant` is `upstream_error`
+  "… its owner signs in again with agent-platform mailbox signin --id <id>." (not retryable), `invalid_client` and
+  `unauthorized_client` name the owner's client registration, any other answer without a token is `upstream_error`
+  (retryable for `5xx`, `429` and a `200` out of form), no answer in time `timeout`, a connection or TLS failure
+  `upstream_error` (retryable). A failure here is audited like every outcome (`mail.read` with `count` 0; `result`
+  also `rights_denied` and `hub_unreachable`). A rotated refresh token is sealed back before the token is used: the opened body with the
+  new refresh token as the record's next version under the owner's newest `CK` epoch (author the device), one `PUT
+  /v1/device/mailboxes/{id}` naming the operation (03-api.md §6.1; the hub decides), and a fact line
+  `runner.mail_oauth rotation_unsaved` when it is not stored (a `version_conflict`, a refusal, a hub out of reach) -
+  no second write (rule E-76), the record keeps the replaced token (the residual of ADR-904 S2c), the read goes on. The device caches no token and
+  schedules nothing; no token, secret, token address or IMAP host appears in a message, log line, audit row or
+  answer. The automatic Claude login and `mailbox.check` sign in with a password only; a mailbox with `oauth` is no
+  login mailbox for them.
+
+`mail.draft`, `mail.send`, `mail.label` (ADR-904 stage S2a; `agent_runner.mail.executors`, `writer`):
+- **Which mailbox**: as `mail.find`. **The hub decides** (rule E-76): before anything is opened towards the mailbox
+  the device asks `POST /v1/device/mailboxes/{id}/write-use` with the session and the operation (`mailboxes.use`); a
+  refusal ends the operation `rights_denied` (with the reason's sentence), `not_found` or `hub_unreachable`
+  (retryable); while the answer names `held_until` the device does nothing else and asks again after the hub's
+  `retry_after_seconds` (1-60; the hub's schedule, `agent_hub.vault.hold.ASK_AGAIN_SECONDS`, the one hold of
+  `mail.send` and `telegram.send`); an answer without a decision, or one that holds without a valid
+  `retry_after_seconds`, is `upstream_error` with `decision_missing` (never a schedule or default of the device's own,
+  ADR-820 §4) - read as for `telegram.send` (`agent_runner.operations.hold.held`).
+- **Mechanics** (`writer`, in a thread): implicit TLS with the device's trust store, 30 s per command; the folder by its
+  RFC 6154 flag, else its usual name; `APPEND` of a draft with `\Draft \Seen`; SMTP sign-in with the IMAP user and
+  password, then the copy in the sent folder unless `smtp_saves_sent` (a lost copy is `sent_copy: false`, no failure);
+  `UID STORE` and `UID MOVE` (a server without `MOVE` is `upstream_error`, nothing is copied).
+- **Before the hub is asked**: a mailbox with an IMAP password - one with the provider's own sign-in (`oauth`, stage
+  S2c) is `upstream_error` (`executors.PROVIDER_SIGN_IN`, nothing asked, sent or stored) until a later step adopts
+  `mail.oauth.access` for these operations -, the SMTP server of the record (`mail.send`) and the mail composed and
+  serialised once
+  (text that cannot be encoded - the formal checks refuse a lone surrogate in subject or body first -:
+  `params_invalid`, nothing asked or sent).
+- **Failures**: `not_found` (no such folder or mail), `upstream_error` (sign-in or command refused - a refused sign-in
+  or a server without one says nothing was sent or stored -, the SMTP server refused every recipient, no SMTP server in
+  the record, TLS), `timeout` - retryable for `mail.label` and for a server that could not be reached at all (nothing
+  left the device, `writer.NotSent`); a draft or
+  a send whose server stopped answering is not retried and says what to check, and a `mail.send` found `executing`
+  after a restart ends `timeout` without a retry (`pipeline.INTERRUPTED_TEXTS`).
+- **Audit**: the outbox item `audit` `mail.write` (target the mailbox) with `{operation_id, owner_id, action,
+  recipients, result}` for every outcome after the mailbox was chosen - never an address, subject, body, flag or folder.
 
 ### 12.3 `dfx.debug`: the DFX debug endpoint (DBG-01, ADR-110)
 
@@ -3696,9 +3755,10 @@ never go to the VM: the device opens them in its memory and answers the SSH agen
   MTProto session). **The hub decides** (rule E-76): the device asks the use route of §12.3b with the tool `telegram`
   and the operation (`operation_id`) - refusals as there (`rights_denied` with the reason's sentence, `not_found`,
   `hub_unreachable` retryable; `rate` is `limit_exceeded`); while the answer names `held_until` the device sends
-  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.telegram.ASK_AGAIN_SECONDS`);
+  nothing and asks again after the hub's `retry_after_seconds` (1-60; `agent_hub.vault.hold.ASK_AGAIN_SECONDS`);
   an answer of the tool without `held_until`, or one that holds without a valid `retry_after_seconds`, is
-  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4).
+  `upstream_error` with `decision_missing` (never a schedule of the device's own, ADR-820 §4; the one reading of a hold,
+  `agent_runner.operations.hold.held`, shared with `mail.send`).
 - **Where it runs**: the client code (`vaultuse.telegram`, with the library) is imported only when such an operation
   runs, so a device without the library loads every other executor; there the operation fails `upstream_error`
   (`executors.NO_LIBRARY`). The central executor installs the library with the package and runs these operations for

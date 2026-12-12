@@ -1,0 +1,27 @@
+{
+  "description": "Endpoints of ADR-904 stage S2c (mailboxes with the provider's own sign-in): the hub's decision whether a device may use a mailbox's provider sign-in for an open mail.find, and the device's write of the next version of the record after the provider rotated its refresh token.",
+  "rights": [
+    "device_eligible"
+  ],
+  "auth": [
+    "device"
+  ],
+  "endpoints": [
+    {
+      "method": "POST",
+      "path": "/v1/device/mailboxes/{id}/use",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    },
+    {
+      "method": "PUT",
+      "path": "/v1/device/mailboxes/{id}",
+      "rights": [
+        "device_eligible"
+      ],
+      "section": "6.1"
+    }
+  ]
+}

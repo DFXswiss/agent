@@ -535,7 +535,7 @@ def test_an_app_token_reads_the_query_with_its_scope(start_github: Any) -> None:
         with pullbatch.running(batch_of(2)):
             async with ops.app_client(context, found, app.Scope(keeper.MERGE_TYPE, REPO)) as client:
                 assert (await pulls.read_pull(client, REPO, 2, settled=False))["number"] == 2
-            async with ops.app_client(context, found, app.Scope("github.get_issue", REPO)) as client:
+            async with ops.app_client(context, found, app.Scope("github.list_issues", REPO)) as client:
                 with pytest.raises(GitHubError):
                     await pulls.read_pull(client, REPO, 2, settled=False)
         assert github.paths().count("POST /graphql") == 2
