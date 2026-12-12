@@ -1222,7 +1222,8 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   unabhängige tmux-Session an, startet darin Claude Code auf dem eigenen Rechner, öffnet das lokale Terminal und
   meldet die Session bei agent.dfx.swiss an, wo sie als Task sichtbar ist. Lokal und auf agent.dfx.swiss wird dieselbe
   tmux-Session beobachtet und gesteuert: lokal im Terminal mit tmux, auf agent.dfx.swiss nach [E-46](#e-46) nur als
-  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe mit Ergebnissen) und eine Texteingabe, deren
+  Text – das Textprotokoll von Claude Code (Ausgaben, Werkzeugaufrufe; seit dem Entscheid vom 2026-12-12 nur mit den
+  Fakten ihres Ergebnisses, ohne Ergebnistext, [E-67](#e-67)) und eine Texteingabe, deren
   Nachricht in dieselbe tmux-Session geschrieben und mit Enter abgeschickt wird; schreiben darf dort nur, wer die
   Session gestartet hat. Die lokale Session wird nie als Terminal aufgezeichnet. Das Schließen des Terminalfensters
   beendet Claude Code nicht; bestehende Sessions lassen sich jederzeit wieder öffnen, mehrere laufen parallel. Eine
