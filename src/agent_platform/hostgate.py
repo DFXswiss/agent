@@ -9,16 +9,19 @@ agent tool: this gate is the person's own, like a passkey, not a policy of the p
   macOS a dialog (`osascript`, the text passed as an argument, never as script code) that gives up after
   `CONFIRM_SECONDS` (a deny); elsewhere, and in tests, the program named in `AGENT_PLATFORM_HOST_CONFIRMER` gets the
   text on standard input and allows with exit code 0. Without either the gate denies (fails closed).
-- **Standing permission per task and category** (`shell` for `host.exec`, `files` for `host.file`) for a limited
-  time, at most `MAX_PERMISSION_MINUTES`: an operation of that task and category runs without a question until it
-  ends. The categories "keychain" and "hardware key" do not exist (decisions 6 and 4).
+- **Standing permission per task and category** (`shell` for `host.exec`, `files` for `host.file`, `applescript` for
+  `host.applescript`, `browser` for `host.browser.*`; stage S4b added the last two) for a limited time, at most
+  `MAX_PERMISSION_MINUTES`: an operation of that task and category runs without a question until it ends. The
+  categories "keychain" and "hardware key" do not exist (decisions 6 and 4).
 - **Off** (`agent-platform host off`): the marker file `host.off` in the agent tool's directory stops a running bridge
   at once - its command or question is stopped - and the hub's switch goes off as well.
 - **The refusal list** (`refused`): commands of the known credential tools of the laptop - the GitHub CLI, `git push`,
   the model's own CLI, `ssh` and its kin, `security` - and files of their credential stores are refused. This list is
   best effort: a shell can always find another way to a credential the account holds. The owner accepts this residual
   as an exception of rule E-50 (ADR-904 decision 5); the harness rules tell every session that the bridge is never for
-  GitHub, model access or SSH.
+  GitHub, model access or SSH. An AppleScript is refused by the same list and, besides, when it names the keychain,
+  the Security framework, the password manager or a hardware security key, or a credential store (`refused_script`,
+  decisions 6 and 4; best effort as well: a script can build a name at run time).
 - **Once per operation** (`first_hand_over`): the IDs of the verified operations handed over are kept in
   `host-handled.json` for `HANDLED_KEEP` - as long as their `operation.params` event could still be accepted - so an
   operation handed over again never runs a second time, also when two bridges of one account run at once (an advisory
@@ -71,7 +74,23 @@ OSASCRIPT = "/usr/bin/osascript"
 CONFIRM_SECONDS = 180
 """How long the laptop asks; no answer is a deny (the hub waits at most `service.ANSWER` for the whole operation)."""
 MAX_PERMISSION_MINUTES = 480
-CATEGORIES = {"host.exec": "shell", "host.file": "files"}
+BROWSER_TYPES = (
+    "host.browser.navigate",
+    "host.browser.snapshot",
+    "host.browser.click",
+    "host.browser.type",
+    "host.browser.evaluate",
+    "host.browser.screenshot",
+)
+"""The operations on the owner's Chrome (ADR-904 stage S4b, `hostchrome`)."""
+CATEGORIES = {
+    "host.exec": "shell",
+    "host.file": "files",
+    "host.applescript": "applescript",
+    **dict.fromkeys(BROWSER_TYPES, "browser"),
+}
+"""The category of each operation for a standing permission (ADR-904 section 4: shell, AppleScript, files, Chrome);
+there is no keychain and no hardware-key category (decisions 6 and 4)."""
 STEP = 0.2
 """Seconds between two looks at the off marker while a question or a command runs."""
 ALLOW, DENY, OFF = "allow", "deny", "off"
@@ -118,6 +137,38 @@ REFUSED_PATHS = (
 def refused_command(command: str) -> bool:
     """The command names a refused credential tool (module docstring; best effort)."""
     return _PROGRAM_RE.search(command) is not None or _GIT_RE.search(command) is not None
+
+
+REFUSED_SCRIPT_WORDS = (
+    "keychain",
+    "seckeychain",
+    "secitem",
+    'framework "security"',
+    "1password",
+    "yubikey",
+    "yubico",
+    "ykman",
+    "smartcard",
+    "gpg",
+    "age-plugin",
+)
+"""Words of an AppleScript that reaches the keychain or the hardware key (ADR-904 decisions 6 and 4, best effort):
+the keychain itself (`Keychain Scripting`, `Keychain Access`, the Security framework through AppleScriptObjC), the
+password manager, and the tools of a hardware security key."""
+
+
+def refused_script(script: str) -> bool:
+    """The AppleScript reaches what the bridge never touches (best effort, module docstring): a word of
+    `REFUSED_SCRIPT_WORDS`, a refused credential tool (`refused_command`, so `do shell script` gets the same list as
+    `host.exec`) or a credential store of `REFUSED_PATHS` - compared case-folded and normalized, as AppleScript and the
+    default macOS volume compare names. A script can always build such a name at run time: the owner's confirmation
+    shows the whole script, and the list is no barrier against a script the owner allows."""
+    folded = unicodedata.normalize("NFKC", script).casefold()
+    if any(word in folded for word in REFUSED_SCRIPT_WORDS):
+        return True
+    if refused_command(script) or refused_command(folded):
+        return True
+    return any(store.casefold() in folded for store in REFUSED_PATHS)
 
 
 def _folded(path: Path) -> str:

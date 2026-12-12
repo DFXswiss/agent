@@ -30,6 +30,7 @@ const TEXTS = {
     assigned: ['Neue Aufgabe für dich', 'Dir wurde eine Aufgabe zugewiesen.'],
     blocked: ['Aufgabe blockiert', 'Eine Aufgabe kommt nicht weiter.'],
     reply: ['Neue Antwort', 'Zu einer Aufgabe gibt es eine Antwort.'],
+    laptop: ['Dein Laptop wird gebraucht', 'Eine Session möchte deinen Laptop.'],
     generic: ['agent.dfx.swiss', 'Neue Meldung'],
   },
   en: {
@@ -40,6 +41,7 @@ const TEXTS = {
     assigned: ['New task for you', 'A task was assigned to you.'],
     blocked: ['Task blocked', 'A task cannot go on.'],
     reply: ['New reply', 'There is a reply on a task.'],
+    laptop: ['Your laptop is wanted', 'A session wants your laptop.'],
     generic: ['agent.dfx.swiss', 'New notification'],
   },
 };

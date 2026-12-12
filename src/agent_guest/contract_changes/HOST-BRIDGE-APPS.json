@@ -1,0 +1,7 @@
+{
+  "summary": "The operations host.applescript and host.browser.* of the owner's laptop bridge (ADR-904 stage S4b); host.applescript answers the result of host.exec.",
+  "parts": [
+    "contracts/ops/objects.json#/$defs/result",
+    "contracts/ops/objects.json#/$defs/result_host_browser"
+  ]
+}

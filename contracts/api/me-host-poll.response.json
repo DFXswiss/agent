@@ -25,7 +25,14 @@
               "type": "string",
               "enum": [
                 "host.exec",
-                "host.file"
+                "host.file",
+                "host.applescript",
+                "host.browser.navigate",
+                "host.browser.snapshot",
+                "host.browser.click",
+                "host.browser.type",
+                "host.browser.evaluate",
+                "host.browser.screenshot"
               ]
             },
             "org_id": {

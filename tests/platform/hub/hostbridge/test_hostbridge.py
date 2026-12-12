@@ -15,6 +15,8 @@ import pytest
 
 from agent_hub.crypto.ids import uuid7
 from agent_hub.hostbridge import routes, service
+from agent_hub.notifications import rules
+from agent_hub.push import sender
 from tests.platform.hub.agents.own import OwnAgent, own_agent
 from tests.platform.hub.credentials.support import Desk
 from tests.platform.hub.orgs.support import Actor, OrgDraft
@@ -335,6 +337,83 @@ def test_a_session_may_wait_for_the_laptop_but_no_longer_than_it_asked(scene: Sc
     assert scene.answered(second)["code"] == "host_offline"  # ended stays ended
 
 
+def test_a_session_that_waits_for_the_laptop_tells_the_owner_without_content(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """ADR-904 section 4 (stage S4b): while a session waits with `wait_seconds`, the owner gets "a session wants your
+    laptop" - a `host.waiting` row of the task, in the app and as a push notification, naming only the operation. Once
+    per operation; nothing while the bridge is connected or when the session does not wait."""
+    published: list[Any] = []
+    pushed: list[Any] = []
+    original = rules.publish_rows
+
+    def publish_rows(rows: Any, pool: Any) -> None:
+        published.extend(rows)
+        original(rows, pool)
+
+    monkeypatch.setattr(rules, "publish_rows", publish_rows)
+    monkeypatch.setattr(sender, "deliver", pushed.extend)
+    assert scene.release().status_code == 200
+    operation = scene.operation(op_type="host.applescript")
+    assert scene.answered(operation, wait=120) == {"outcome": "pending"}
+    assert scene.answered(operation, wait=120) == {"outcome": "pending"}  # the same attempt: no second notice
+    rows = scene.desk.world.rows(
+        "SELECT recipient_id::text, kind, org_id::text, wg_id::text, task_id::text, ref FROM hub.notification"
+        " WHERE kind = 'host.waiting'"
+    )
+    assert rows == [(scene.owner.id, "host.waiting", scene.draft.id, scene.wg, scene.task, operation)]
+    assert [(row.kind, row.ref, str(row.recipient_id)) for row in published] == [
+        ("host.waiting", operation, scene.owner.id)
+    ]
+    assert [row.kind for row in pushed] == ["host.waiting"]
+    assert sender.variant("host.waiting", operation) == "laptop"
+    frame = published[0].frame()
+    assert frame["detail"] == {"operation": operation}
+    assert frame["target"] == {"kind": "task", "org": scene.draft.id, "task": scene.task}
+    # the owner's list names it, opening it leads to the task
+    listed = cast(Any, scene.owner.client).get("/v1/notifications").json()["notifications"]
+    assert [(item["kind"], item["detail"]) for item in listed] == [("host.waiting", {"operation": operation})]
+    # no notice while the bridge is connected, and none for a session that does not wait
+    scene.switch(True)
+    assert scene.answered(scene.operation(), wait=60) == {"outcome": "pending"}
+    scene.switch(False)
+    assert scene.answered(scene.operation())["code"] == "host_offline"
+    assert len(scene.desk.world.rows("SELECT 1 FROM hub.notification WHERE kind = 'host.waiting'")) == 1
+    assert len(published) == 1
+
+
+def test_a_waiting_notice_goes_only_to_an_owner_who_reads_the_workgroup(scene: Scene) -> None:
+    """`host_waiting_rule` notifies only while the owner reads the task's workgroup (a lost access never learns of the
+    task); the hub's admission refuses such a task anyway (decision 13), so the rule is checked on its own."""
+    now = scene.desk.hub.clock()
+    with scene.desk.hub.pool.connection() as connection, connection.transaction():
+        stranger = scene.desk.world.user()
+        written = rules.host_waiting_rule(
+            connection,
+            cast(Any, stranger.id),
+            org=cast(Any, scene.draft.id),
+            wg=cast(Any, scene.wg),
+            task=cast(Any, scene.task),
+            operation=cast(Any, uuid7()),
+            now=now,
+        )
+    assert written == []
+
+
+@pytest.mark.parametrize("op_type", ["host.applescript", *service.BROWSER_TYPES])
+def test_the_operations_of_stage_s4b_take_the_same_path(scene: Scene, op_type: str) -> None:
+    """ADR-904 stage S4b adds operations on S4a's path: the hub decides each like `host.exec` - admitted, handed to the
+    bridge with its type, answered sealed, audited without content."""
+    _ready(scene)
+    operation = scene.operation(op_type=op_type)
+    assert scene.answered(operation) == {"outcome": "pending"}
+    assert scene.poll()["request"]["type"] == op_type
+    envelope = scene.envelope(operation)
+    assert scene.answer(operation, answer=envelope).json() == {"recorded": True}
+    assert scene.answered(operation) == {"outcome": "ok", "answer": envelope}
+    assert [detail["type"] for *_rest, detail in scene.audits()] == [op_type] * 3
+
+
 def test_a_taken_request_without_answer_ends_as_timeout(scene: Scene) -> None:
     _ready(scene)
     operation = scene.operation()
@@ -480,6 +559,53 @@ def test_only_the_owners_agent_tool_is_the_bridge(scene: Scene) -> None:
             403,
             {"error": "forbidden", "detail": {"reason": "agent_only"}},
         ), path
+
+
+def test_the_agent_of_a_platform_session_never_switches_releases_or_serves_the_bridge(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #1038 (outside its diff): the pipeline admits every active agent of the user on a browser route,
+    also the agent a platform session holds (`hub.agent.session_id`, a hosted orchestrator or hosted session). Such an
+    agent must not switch the bridge on after the owner's off, release it, or take and answer the owner's requests in
+    place of the laptop; the person's browser may still release, the personal agent tool may do all four."""
+    monkeypatch.setattr(routes, "HOLD", 0.0)
+    scene.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.agents_alongside')")
+    held = own_agent(scene.desk.hub, scene.owner, [scene.draft], gen=2)
+    # the agent the session's device paired for the session (`agent_hub.agents.orchestrator`: session, device and the
+    # device's signature of the key)
+    scene.desk.fleet.execute(
+        "UPDATE hub.agent SET session_id = %s, device_id = %s, device_sig = %s WHERE id = %s",
+        scene.session,
+        scene.device.id,
+        bytes(64),
+        held.actor.id,
+    )
+    _ready(scene)
+    operation = scene.operation()
+    assert scene.answered(operation) == {"outcome": "pending"}
+    session_agent = cast(Any, held.actor.client)
+    refused = {"error": "forbidden", "detail": {"reason": "personal_agent_only"}}
+    for method, path, body in (
+        ("PUT", "/v1/me/host", {"enabled": True}),
+        ("PUT", "/v1/me/host", {"enabled": False}),
+        ("POST", "/v1/me/host/poll", {}),
+        ("POST", "/v1/me/host/answer", {"operation_id": operation, "attempt": 1, "reason": "denied"}),
+        ("PUT", f"/v1/workgroups/{scene.wg}/host", {"enabled": True}),
+        ("PUT", f"/v1/workgroups/{scene.wg}/host", {"enabled": False}),
+    ):
+        response = session_agent.request(method, path, json=body)
+        assert (response.status_code, response.json()) == (403, refused), (method, path, body)
+    # nothing changed: the request still waits for the laptop, the switch and the release are the owner's
+    assert scene.requests() == [(operation, 1, "waiting", None, False)]
+    assert [row[3] for row in scene.audits("host.switch")] == [{"enabled": True}]
+    assert [row[3] for row in scene.audits("host.release")] == [{"enabled": True}]
+    # the session's agent still reads the view (a read changes nothing)
+    assert session_agent.get("/v1/me/host").status_code == 200
+    # the person's browser releases, the personal agent tool switches, polls and answers
+    assert scene.release(False).status_code == 200
+    assert cast(Any, scene.bridge).put(f"/v1/workgroups/{scene.wg}/host", json={"enabled": True}).status_code == 200
+    assert scene.poll()["request"]["operation_id"] == operation
+    assert scene.answer(operation, reason="denied").json() == {"recorded": True}
 
 
 def test_the_release_needs_the_owners_private_workgroup(scene: Scene) -> None:

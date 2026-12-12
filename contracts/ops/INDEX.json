@@ -327,6 +327,48 @@
       "dedupe": false
     },
     {
+      "type": "host.applescript",
+      "params": "ops/host.applescript.params.json",
+      "result": "ops/host.applescript.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.navigate",
+      "params": "ops/host.browser.navigate.params.json",
+      "result": "ops/host.browser.navigate.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.snapshot",
+      "params": "ops/host.browser.snapshot.params.json",
+      "result": "ops/host.browser.snapshot.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.click",
+      "params": "ops/host.browser.click.params.json",
+      "result": "ops/host.browser.click.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.type",
+      "params": "ops/host.browser.type.params.json",
+      "result": "ops/host.browser.type.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.evaluate",
+      "params": "ops/host.browser.evaluate.params.json",
+      "result": "ops/host.browser.evaluate.result.json",
+      "dedupe": false
+    },
+    {
+      "type": "host.browser.screenshot",
+      "params": "ops/host.browser.screenshot.params.json",
+      "result": "ops/host.browser.screenshot.result.json",
+      "dedupe": false
+    },
+    {
       "type": "telegram.find",
       "params": "ops/telegram.find.params.json",
       "result": "ops/telegram.find.result.json",

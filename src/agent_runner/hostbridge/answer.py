@@ -12,8 +12,9 @@ operation fails `upstream_error` (`BROKEN`) and nothing of the answer is used:
    member, device or support person, and no agent revoked or member removed before `lh` or since;
 3. the signature verifies under the author's key at `lh` and the ciphertext opens with the workgroup key of the
    header's epoch (`load_scope_key`);
-4. the body is the operation's result object (`contracts/ops/objects.json#/$defs/result_host_exec`, `result_host_file`;
-   `fits`), so the session's guest never receives an answer its contracts refuse.
+4. the body is the operation's result object (`contracts/ops/objects.json#/$defs/result_host_exec` - also of
+   `host.applescript` -, `result_host_file`, `result_host_browser` of every `host.browser.*`; `fits`), so the
+   session's guest never receives an answer its contracts refuse.
 
 Nothing of the answer is logged on this device. These are checks of what the hub relays, not decisions: the hub decided
 the use (rule E-76).
@@ -21,6 +22,7 @@ the use (rule E-76).
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any, cast
 
@@ -44,6 +46,11 @@ EXEC_KEYS = frozenset(
 )
 FILE_KEYS = frozenset({"action", "path", "bytes", "content", "encoding"})
 FILE_REQUIRED = frozenset({"action", "path", "bytes"})
+BROWSER_REQUIRED = frozenset({"ok", "url", "title", "snapshot", "truncated"})
+BROWSER_KEYS = BROWSER_REQUIRED | {"error", "value", "image"}
+URL_MAX, TITLE_MAX, SNAPSHOT_MAX, VALUE_MAX, ERROR_MAX, IMAGE_MAX = 4096, 1000, 60000, 24000, 500, 160000
+"""`contracts/ops/objects.json#/$defs/result_host_browser` (the agent tool's `hostchrome` bounds)."""
+BASE64_RE = re.compile(r"[A-Za-z0-9+/]*={0,2}")
 
 
 def _broken() -> OperationFailed:
@@ -58,11 +65,38 @@ def _text(value: Any, maximum: int) -> bool:
     return isinstance(value, str) and len(value) <= maximum
 
 
+def _browser_fits(body: dict[str, Any]) -> bool:
+    """`result_host_browser`: the page after the action (ADR-904 stage S4b)."""
+    image, snapshot = body.get("image"), body.get("snapshot")
+    return (
+        BROWSER_REQUIRED <= set(body) <= BROWSER_KEYS
+        and type(body["ok"]) is bool
+        and type(body["truncated"]) is bool
+        and _text(body["url"], URL_MAX)
+        and _text(body["title"], TITLE_MAX)
+        and (snapshot is None or _text(snapshot, SNAPSHOT_MAX))
+        and ("error" not in body or _text(body["error"], ERROR_MAX))
+        and ("value" not in body or _text(body["value"], VALUE_MAX))
+        and (
+            "image" not in body
+            or (
+                isinstance(image, dict)
+                and set(image) == {"format", "data"}
+                and image["format"] in ("png", "jpeg")
+                and _text(image["data"], IMAGE_MAX)
+                and BASE64_RE.fullmatch(image["data"]) is not None
+            )
+        )
+    )
+
+
 def fits(op_type: str, body: Any) -> bool:
     """The body is a result of the type's contract (module docstring, step 4)."""
     if not isinstance(body, dict):
         return False
-    if op_type == "host.exec":
+    if op_type.startswith("host.browser."):
+        return _browser_fits(body)
+    if op_type in ("host.exec", "host.applescript"):
         code = body.get("exit_code")
         return (
             set(body) == EXEC_KEYS

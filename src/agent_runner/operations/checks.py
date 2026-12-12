@@ -237,6 +237,10 @@ _LOGQL_RE = re.compile(r"[ -~]{1,2048}")
 _HOST_PATH_RE = re.compile(r"(/|~/)[^\x00-\x1f]{0,1022}")
 """`contracts/ops/objects.json#/$defs/params_host_exec/properties/cwd` (and the `path` of `host.file`)."""
 _HOST_COMMAND_RE = re.compile(r"[^\x00]{1,8192}")
+"""Also the `script` of `host.applescript` and the `expression` of `host.browser.evaluate` (ADR-904 stage S4b)."""
+_HOST_URL_RE = re.compile(r"https?://[^\x00-\x20\x7f]{1,4088}")
+_HOST_TARGET_RE = re.compile(r"[^\x00-\x1f]{1,256}")
+_HOST_TEXT_RE = re.compile(r"[^\x00]{1,2000}")
 
 
 def _matches(pattern: re.Pattern[str]) -> Rule:
@@ -694,6 +698,48 @@ TYPES: Mapping[str, TypeRules] = {
             "wait_seconds": _range(0, 300),
         },
         ("action", "path"),
+    ),
+    # ADR-904 stage S4b (the laptop checks every field again; the keychain refusal is the laptop's)
+    "host.applescript": TypeRules(
+        {
+            "script": _matches(_HOST_COMMAND_RE),
+            "timeout_seconds": _range(1, 600),
+            "wait_seconds": _range(0, 300),
+        },
+        ("script",),
+    ),
+    "host.browser.navigate": TypeRules(
+        {
+            "url": _matches(_HOST_URL_RE),
+            "wait_until": _one_of("load", "domcontentloaded"),
+            "snapshot": BOOL,
+            "wait_seconds": _range(0, 300),
+        },
+        ("url",),
+    ),
+    "host.browser.snapshot": TypeRules({"wait_seconds": _range(0, 300)}, ()),
+    "host.browser.click": TypeRules(
+        {"target": _matches(_HOST_TARGET_RE), "snapshot": BOOL, "wait_seconds": _range(0, 300)},
+        ("target",),
+    ),
+    "host.browser.type": TypeRules(
+        {
+            "target": _matches(_HOST_TARGET_RE),
+            "text": _matches(_HOST_TEXT_RE),
+            "clear": BOOL,
+            "submit": BOOL,
+            "snapshot": BOOL,
+            "wait_seconds": _range(0, 300),
+        },
+        ("target", "text"),
+    ),
+    "host.browser.evaluate": TypeRules(
+        {"expression": _matches(_HOST_COMMAND_RE), "snapshot": BOOL, "wait_seconds": _range(0, 300)},
+        ("expression",),
+    ),
+    "host.browser.screenshot": TypeRules(
+        {"full_page": BOOL, "snapshot": BOOL, "wait_seconds": _range(0, 300)},
+        (),
     ),
     # ADR-904 stage S2b (the rules between the fields: `vaultuse.telegramform.find_check` and `send_check`, step 1)
     "telegram.find": TypeRules(

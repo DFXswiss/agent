@@ -2004,6 +2004,9 @@
           "$ref": "#/$defs/result_host_file"
         },
         {
+          "$ref": "#/$defs/result_host_browser"
+        },
+        {
           "$ref": "#/$defs/result_telegram_find"
         },
         {
@@ -5242,6 +5245,264 @@
         "action",
         "path",
         "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_applescript": {
+      "type": "object",
+      "description": "host.applescript (ADR-904 section 4, stage S4b): one AppleScript in the task owner's account on the owner's laptop, run by its laptop bridge with osascript (the script on standard input, the home directory as working directory) with a timeout and a bounded output, the result of host.exec; only for the owner's own tasks in a workgroup the owner released the bridge to (rule E-72 point 1B, ADR-904 decisions 5 and 13). The owner's confirmation on the laptop shows the whole script and is on by default. Never the keychain or a hardware key (decisions 6 and 4): the bridge refuses scripts that name them or a credential tool (a best-effort list).",
+      "properties": {
+        "script": {
+          "type": "string",
+          "description": "the AppleScript source, without NUL",
+          "pattern": "^[^\u0000]{1,8192}$",
+          "maxLength": 8192
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the script is stopped after this many seconds (default 60)",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "script"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_browser_navigate": {
+      "type": "object",
+      "description": "host.browser.navigate (ADR-904 section 4, stage S4b): open a page in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_navigate), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner.",
+      "properties": {
+        "url": {
+          "type": "string",
+          "description": "an http or https address",
+          "pattern": "^https?://[^\u0000- \u007f]{1,4088}$",
+          "maxLength": 4096
+        },
+        "wait_until": {
+          "type": "string",
+          "enum": [
+            "load",
+            "domcontentloaded"
+          ]
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_browser_snapshot": {
+      "type": "object",
+      "description": "host.browser.snapshot (ADR-904 section 4, stage S4b): read the page in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_snapshot), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner.",
+      "properties": {
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "params_host_browser_click": {
+      "type": "object",
+      "description": "host.browser.click (ADR-904 section 4, stage S4b): click an element in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_click), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner.",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "a ref of the last snapshot (e12) or a CSS selector",
+          "pattern": "^[^\u0000-\u001f]{1,256}$",
+          "maxLength": 256
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_browser_type": {
+      "type": "object",
+      "description": "host.browser.type (ADR-904 section 4, stage S4b): type text into an element in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_type), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner.",
+      "properties": {
+        "target": {
+          "type": "string",
+          "description": "a ref of the last snapshot (e12) or a CSS selector",
+          "pattern": "^[^\u0000-\u001f]{1,256}$",
+          "maxLength": 256
+        },
+        "text": {
+          "type": "string",
+          "pattern": "^[^\u0000]{1,2000}$",
+          "maxLength": 2000
+        },
+        "clear": {
+          "type": "boolean",
+          "description": "replace the element's content (default true)"
+        },
+        "submit": {
+          "type": "boolean",
+          "description": "press Enter afterwards (default false)"
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "target",
+        "text"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_browser_evaluate": {
+      "type": "object",
+      "description": "host.browser.evaluate (ADR-904 section 4, stage S4b): run a JavaScript expression in the page in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_evaluate), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner. The expression reads what the page's own script reads, never the browser's cookie or password store.",
+      "properties": {
+        "expression": {
+          "type": "string",
+          "pattern": "^[^\u0000]{1,8192}$",
+          "maxLength": 8192
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [
+        "expression"
+      ],
+      "additionalProperties": false
+    },
+    "params_host_browser_screenshot": {
+      "type": "object",
+      "description": "host.browser.screenshot (ADR-904 section 4, stage S4b): take a picture of the page in a tab of its own of the task owner's Chrome on the owner's laptop, through its laptop bridge and the developer protocol the owner opened on the laptop's loopback; the same tool shape as the platform browser (browser_screenshot), the same access rules and confirmation as host.exec (category browser of a standing permission). The tab has the owner's sign-ins: it acts as the owner.",
+      "properties": {
+        "full_page": {
+          "type": "boolean",
+          "description": "the whole page instead of the visible part"
+        },
+        "snapshot": {
+          "type": "boolean",
+          "description": "with the snapshot of the page after the action (default true; screenshot: false)"
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        }
+      },
+      "required": [],
+      "additionalProperties": false
+    },
+    "result_host_browser": {
+      "type": "object",
+      "description": "the page after the action of host.browser.*: ok false with error for a failed action (no element of that target, a page that did not open, an expression that threw, a picture too large), the address and title, the snapshot (lines '- role \"name\" [ref=e12]'; null when not asked for; a password field never shows its value), truncated when the snapshot or the value was cut, the JSON text of an evaluated value and the picture (base64, PNG or JPEG)",
+      "properties": {
+        "ok": {
+          "type": "boolean"
+        },
+        "error": {
+          "type": "string",
+          "maxLength": 500
+        },
+        "url": {
+          "type": "string",
+          "maxLength": 4096
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "snapshot": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 60000
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "value": {
+          "type": "string",
+          "maxLength": 24000
+        },
+        "image": {
+          "type": "object",
+          "description": "the picture of the page",
+          "properties": {
+            "format": {
+              "type": "string",
+              "enum": [
+                "png",
+                "jpeg"
+              ]
+            },
+            "data": {
+              "type": "string",
+              "pattern": "^[A-Za-z0-9+/]*={0,2}$",
+              "maxLength": 160000
+            }
+          },
+          "required": [
+            "format",
+            "data"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "ok",
+        "url",
+        "title",
+        "snapshot",
+        "truncated"
       ],
       "additionalProperties": false
     },

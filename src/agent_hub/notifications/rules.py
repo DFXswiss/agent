@@ -57,6 +57,11 @@ A `notification` row is content-free: recipient, kind, org, workgroup, task, a r
 - `skills.failed` (`agent_hub.notifications.skills`, ADR-433 section 5): to every admin of the organization when the
   hub stores a runner's audit row `session.skills` with the outcome `failed`; `ref` = `skills:<setting>:<error>`, not
   again while the same one is unread.
+- `host.waiting` (`host_waiting_rule`, ADR-904 section 4, stage S4b): to the task owner when the hub admits a host
+  operation of the owner's laptop bridge (`agent_hub.hostbridge.service.admit`) that waits for the laptop with
+  `wait_seconds` because the bridge is not connected - "a session wants your laptop"; `ref` = the operation, once per
+  operation (an operation is admitted once), only while the owner reads the task's workgroup. It names no command, path
+  or parameter; written in the admitting transaction and sent after its commit (also as a push notification).
 - `rotation.required` is no longer created (KOR-34, ADR-058 section 3: owed rotations run silently in the admins'
   browsers, 06-web.md section 11 job 4); the kind stays valid so that existing rows still list and render.
 
@@ -453,6 +458,19 @@ def waiting_rule(connection: Connection, event_ids: Iterable[str], now: datetime
                 connection, author, WAITING_FOR_DEVICE, now, org_id=org, wg_id=wg, task_id=task, ref=str(event)
             )
     return written
+
+
+HOST_WAITING = "host.waiting"
+
+
+def host_waiting_rule(
+    connection: Connection, owner: UUID, *, org: UUID, wg: UUID, task: UUID, operation: UUID, now: datetime
+) -> list[Notification]:
+    """`host.waiting` to the task owner (module docstring), once per operation and only while the owner reads the
+    workgroup; `ref` the operation, nothing of its parameters."""
+    if not _wg_reader(connection, wg, owner):
+        return []
+    return _write(connection, owner, HOST_WAITING, now, org_id=org, wg_id=wg, task_id=task, ref=str(operation))
 
 
 TASK_REPLY = "task.reply"

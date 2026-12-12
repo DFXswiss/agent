@@ -23,6 +23,7 @@ values and split nothing themselves.
 | `support.people` | `joined:<user>`, `left:<user>` | `{change, user}` |
 | `subscription.attention` | `<blocker>:<subscription>:<cause>` | `{blocker, subscription, cause}` |
 | `skills.failed` | `skills:<setting or empty>:<skill error>` | `{setting, error}` (`setting` null for none, ADR-433) |
+| `host.waiting` | the host operation that waits for the owner's laptop | `{operation}` (ADR-904 stage S4b) |
 
 `detail` is null when the row's `ref` does not have the form of its kind (a row written by an older hub). `target` is
 `{kind, ...}` with the IDs the route needs: `subscriptions` (`subscription` when known: its login), `settings` (every
@@ -199,6 +200,7 @@ DETAILS: dict[str, Callable[[str | None], Detail | None]] = {
     "support.people": _people,
     "subscription.attention": _subscription,
     "skills.failed": _skills,
+    "host.waiting": _id("operation"),
 }
 
 
@@ -239,7 +241,7 @@ def _task_or_org(org: str, task: str | None) -> Detail:
     return {"kind": "org", "org": org} if task is None else {"kind": "task", "org": org, "task": task}
 
 
-TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device"})
+TASK_KINDS = frozenset({"task.idle", "task.failed", "model.switched", "prompt.waiting_for_device", "host.waiting"})
 """Kinds that open their task (the org's home without one)."""
 ORG_PAGES = {
     "support.people": "workgroups",
