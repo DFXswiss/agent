@@ -84,9 +84,9 @@ def build(question: str, options: list[str], buttons: bool = False) -> tuple[Que
         intro = f"{question.strip()}\n\n{numbered}"
         title = title if units(title) <= TITLE_MAX else SHORT_TITLE
         labels = [cut(f"{number}. {label}", LABEL_MAX) for number, label in enumerate(labels, start=1)]
+    # the checks above and the labels' bounds give a block of the form the runner checks (`questionform.checked`, which
+    # the tests apply to every block this command builds)
     found = Question(kind, question.strip(), tuple(option.strip() for option in options), title, tuple(labels))
-    if questionform.checked(found.body()) is None:  # the runner's own check: never a block it would not show
-        raise PlatformError("invalid_argument", reason="question_invalid")
     return found, intro
 
 

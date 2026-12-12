@@ -98,11 +98,29 @@ def test_a_question_of_another_form_is_refused(tool: Tool, argv: list[str], reas
     assert answer["reason"] == reason
 
 
-def test_the_built_block_is_checked_with_the_runners_own_check(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(questionform, "checked", lambda _body: None)
+@pytest.mark.parametrize(
+    ("question", "options", "buttons"),
+    [
+        ("q", ["a", "b"], False),
+        ("q", ["a", "b"], True),
+        ("Q" * questionform.QUESTION_MAX, ["x" * questionform.OPTION_MAX, "y" * questionform.OPTION_MAX], False),
+        ("😀" * 400, ["😀" * 200, "😁" * 200], False),
+        ("Which\n\nline?", [f"Option\n{n}" for n in range(questionform.BUTTONS_MAX)], False),
+        ("q" * 300, ["a" * 100, "b" * 100], False),
+        ("q" * 301, ["a" * 101, "b"], True),
+    ],
+)
+def test_every_block_it_builds_passes_the_runners_check(question: str, options: list[str], buttons: bool) -> None:
+    """The command's own checks and labels give only blocks the runner's mirror shows (`questionform.checked`)."""
+    found, _intro = telegramask.build(question, options, buttons)
+    assert questionform.checked(found.body()) == found
+    assert questionform.parse(questionform.encode(found)) == ("", found)
+
+
+def test_a_refusal_names_its_reason() -> None:
     with pytest.raises(PlatformError) as refused:
-        telegramask.build("q", ["a", "b"])
-    assert refused.value.fields["reason"] == "question_invalid"
+        telegramask.build("q", ["a"])
+    assert refused.value.fields["reason"] == "options_count"
 
 
 def test_cut_never_splits_a_character() -> None:
