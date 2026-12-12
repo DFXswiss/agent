@@ -228,7 +228,7 @@ describe('the dashboard by responsible person', () => {
     );
     // "Only open tasks" stands behind "More filters": it is a chip, and the chips line offers the reset
     expect(screen.getByTestId('tasks.active-filters.item')).toHaveAttribute('data-key', 'open');
-    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent('Ticket status: Only open tasks');
+    expect(screen.getByTestId('tasks.active-filters.item')).toHaveTextContent(/^Only open tasks: Yes$/);
     expect(screen.getByTestId('tasks.filters.more.toggle')).toHaveTextContent('1 active');
     expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
     fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));

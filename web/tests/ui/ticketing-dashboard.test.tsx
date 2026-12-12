@@ -199,9 +199,14 @@ describe('the dashboard of ADR-455', () => {
     );
     // a filter of the table, then the reset of the empty list clears it too
     fireEvent.change(screen.getByTestId('table.filter.title'), { target: { value: 'nothing like it' } });
-    // the title column's filter is the search: the bar offers the reset
-    await waitFor(() => expect(screen.getByTestId('tasks.bar.reset')).toBeInTheDocument());
-    fireEvent.click(screen.getByTestId('tasks.bar.reset'));
+    // the title column's header is the search meanwhile: the bar, which shows no search field then, offers no reset
+    // of its own, and the reset stands at the chips line as for every filter set outside the bar
+    await waitFor(() => expect(screen.getByTestId('tasks.active-filters.reset')).toBeInTheDocument());
+    expect(screen.queryByTestId('tasks.bar.search')).toBeNull();
+    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    expect(screen.queryByTestId('tasks.bar.chips')).toBeNull();
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(screen.getByTestId('table.filter.title')).toHaveValue('');
     await waitFor(() => expect(screen.getAllByTestId('table.row')).toHaveLength(2));
     fireEvent.click(screen.getByTestId('tasks.mode.list'));
     await waitFor(() => expect(titles()).toHaveLength(2));
@@ -738,7 +743,12 @@ describe('the dashboard of ADR-455', () => {
           name: 'Plain list',
           shared: true,
           mode: 'list',
-          filters: { orgs: [t.org], workgroups: [t.wg], topic: '0190f000-0000-7000-8000-0000000000c9' },
+          filters: {
+            orgs: [t.org],
+            workgroups: [t.wg],
+            assignee: '0190f000-0000-7000-8000-0000000000c8',
+            topic: '0190f000-0000-7000-8000-0000000000c9',
+          },
           columns: [],
           sort: { column: 'created', direction: 'desc' },
         },
@@ -757,13 +767,15 @@ describe('the dashboard of ADR-455', () => {
     expect(screen.getByTestId('tasks.dashboard')).toHaveAttribute('data-mode', 'list');
     expect(screen.getByTestId('tasks.order')).toHaveValue('created');
     expect(screen.getByTestId('tasks.filter.wg')).toHaveValue(t.wg);
-    // every filter of the view behind "More filters" is a chip; a topic no longer known is named by its ID
+    // every filter of the view behind "More filters" is a chip; a person or a topic the page cannot name is named
+    // as unknown, never by its ID
     expect(
       screen.getAllByTestId('tasks.active-filters.item').map((node) => [node.dataset.key, node.textContent]),
     ).toEqual([
       ['org', 'Organization: Acme'],
       ['workgroup', 'Workgroup: Default'],
-      ['topic', 'Topic: 0190f000-0000-7000-8000-0000000000c9'],
+      ['assignee', 'Person: Unknown person'],
+      ['topic', 'Topic: Unknown topic'],
     ]);
     await waitFor(() =>
       expect(
