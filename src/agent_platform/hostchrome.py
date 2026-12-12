@@ -19,11 +19,11 @@ sign-ins (one profile), which is the purpose: a signed-in browser acts as the ow
 operation is the gate, ADR-904 section 4).
 
 **What it never reads.** The bridge uses only the protocol's `Target`, `Page`, `Runtime`, `Input`, `Fetch`,
-`Network`, `ServiceWorker` and `Storage` domains - `Network` only for the remote address of a response and the address
-of a WebSocket and to bypass a site's service workers (`event`; its events also carry headers, which the bridge reads
-past and keeps nothing of), `ServiceWorker` for the registrations the operation made, `Storage` only to clear the
-service workers of an origin where the operation registered one - never a call that reads cookies or other data, and
-never the password store.
+`Network` and `ServiceWorker` domains - `Network` only for the remote address of a response and the address of a
+WebSocket and to bypass a site's service workers (`event`; its events also carry headers, which the bridge reads past
+and keeps nothing of), `Fetch` also to read and fulfill the tab's documents with `NO_WORKERS` (the body passes through,
+nothing is kept), `ServiceWorker` for the registrations an operation made - never a call that reads cookies, storage
+or other data, and never the password store.
 
 **Never this computer (Review 1 of #1044 at c68142f, defect 1; pass 2 at eb18f64, defect B).** A page at the developer
 endpoint's own origin may open a WebSocket to it and read every cookie (also `HttpOnly`) and every tab, and a page of
@@ -48,16 +48,17 @@ runs until the next operation wakes it - code an earlier operation started resum
 confirmed by the owner, runs, and its popups are closed with that operation. `host off` and the bridge's start and end
 close the tab and its popups (`close_all`).
 
-**No workers of its own (pass 3 at d485508, defect C).** Shared and service workers live outside the tab's page, its
-paused requests and its freeze. So while an operation runs every shared or service worker that starts in the browser is
-attached paused before it runs a line and closed (`Browser.watch_workers`, `Browser.worker`); the service worker
-registrations the operation made - a version of theirs was paused, none was ever in use - are removed after it, their
-paused workers with them (`Browser.started`, `ServiceWorker.unregister` and `Storage.clearDataForOrigin` with
-`service_workers`: a paused installing worker keeps its registration and would run once the connection ends, so the
-origin's service workers are cleared - also one of the owner's for that origin, which the site registers again on its
-next visit); never a registration where the operation registered none; and the tab's requests bypass the
-site's existing service workers (`Network.setBypassServiceWorker`), whose own requests no check of the tab sees. A
-worker of the owner that starts in another tab during an operation is closed as well (it starts again when needed).
+**No workers of its own (pass 3 at d485508 and pass 4 at ee5bd9b, defects C and D).** Workers live outside the tab's
+page, its paused requests and its freeze. So the tab never starts one: every document it loads is fulfilled with the
+policy `NO_WORKERS` (`worker-src 'none'`, `Browser.response` and `Browser.fulfill`; a new tab starts at `BLANK` with the
+same policy, and documents without a response of their own inherit it), and the browser refuses dedicated, shared and
+service worker scripts - also `blob:` ones - and `navigator.serviceWorker.register` before anything runs; a document
+whose body cannot be read is failed rather than shown without it. Frames in processes of their own are attached paused
+(`CHILD`, `Browser.child`) and get the same checks before they run. A shared or service worker the tab merely connects
+to is the owner's and is let go of untouched - the bridge closes no worker. As a backstop, once the tab is frozen, every
+service worker registration that appeared during the operation for an origin the tab loaded is unregistered
+(`Browser.appeared`). The tab's requests bypass the site's existing service workers (`Network.setBypassServiceWorker`),
+whose own requests no check of the tab sees; a site that needs a worker does not work in the bridge's tab.
 
 **What `evaluate` reads.** It runs the session's expression as the page's own script: it reads what the page's script
 reads (cookies without `HttpOnly`, the values of its fields), nothing more; the snapshot never shows the value of a
@@ -76,6 +77,7 @@ timer, a pending request - keeps running; the next operation opens a new tab (Re
 
 from __future__ import annotations
 
+import base64
 import contextlib
 import inspect
 import ipaddress
@@ -307,15 +309,25 @@ def resolve(host: str) -> list[str]:
 EXEMPT: frozenset[tuple[str, int]] = frozenset()
 """Addresses and ports of this computer the bridge may reach after all: none (the real-browser tests name the local
 server of their test pages here)."""
-PATTERNS = [{"urlPattern": "*", "requestStage": "Request"}]
-"""Every request of the bridge's tab is paused while an operation runs and continued only when it does not reach this
-computer (`Browser.reaches_here`)."""
-WORKERS = ("shared_worker", "service_worker")
-WORKER_FILTER = [{"type": "shared_worker"}, {"type": "service_worker"}, {"exclude": True}]
-"""The targets the bridge watches while an operation runs (`Browser.watch_workers`): shared and service workers, which
-live outside the tab's page and so outside its paused requests and its freeze."""
-LIVE = ("activating", "activated")
-"""The states of a service worker version that was ever in use: its registration is the owner's, never unregistered."""
+PATTERNS = [
+    {"urlPattern": "*", "requestStage": "Request"},
+    {"urlPattern": "*", "resourceType": "Document", "requestStage": "Response"},
+]
+"""Every request of the bridge's tab (and of its frames) is paused while an operation runs and continued only when it
+does not reach this computer (`Browser.reaches_here`); every document it loads is paused once more at its response,
+which the bridge fulfills with `NO_WORKERS` added (`Browser.response`)."""
+NO_WORKERS = "worker-src 'none'"
+"""The policy every document of the bridge's tab gets (Review 1 pass 4 of #1044 at ee5bd9b, defects C and D): no
+dedicated, shared or service worker can start from it - the browser refuses their scripts (also a `blob:` one) and
+`navigator.serviceWorker.register` before anything runs. Documents without a response of their own (`about:blank`,
+`srcdoc`, `data:`, `blob:` frames) inherit it from the document that made them."""
+BLANK = "data:text/html,<meta%20http-equiv=%22Content-Security-Policy%22%20content=%22worker-src%20'none'%22>"
+"""The first page of a new bridge tab: empty, with `NO_WORKERS` (an `about:blank` tab would have no policy)."""
+CHILD = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
+"""The tab's frames in processes of their own and its workers, attached paused (`Target.setAutoAttach` of the tab's
+session): a frame gets the tab's checks before it runs (`Browser.child`)."""
+DROPPED_HEADERS = ("content-length", "content-encoding", "transfer-encoding", "content-security-policy-report-only")
+"""Headers of a fulfilled document that no longer fit its decoded body (`Browser.fulfill`)."""
 
 
 class Browser:
@@ -341,14 +353,18 @@ class Browser:
         """The address of a response or WebSocket that reached this computer although its request passed (a name
         that resolved differently for the browser): the operation ends and the tab is closed (`look`)."""
         self.resolved: dict[str, list[str]] = {}
-        self.closed: dict[str, str] = {}
-        """The workers that started while the operation ran, closed before they ran a line (`event`): target ID to
-        script address."""
-        self.waiting: list[str] = []
-        """The service workers among them, still paused until the operation's registrations are gone (`close_tab`)."""
+        self.bodies: dict[int, tuple[str, int, list[Any], str | None]] = {}
+        """The documents whose body the bridge asked for (`response`), by the ID of that call: the paused request, its
+        status, headers and session."""
         self.registrations: dict[str, dict[str, Any]] = {}
-        """Service worker registrations as the browser reports them (`ServiceWorker` events): scope, deleted, and the
-        script addresses, targets and states of their versions."""
+        """Service worker registrations as the browser reports them (`ServiceWorker` events): scope and deleted."""
+        self.before: set[str] = set()
+        """The registrations there were when the operation's tab was attached (`_attach`)."""
+        self.origins: set[str] = set()
+        """The origins of the documents the tab and its frames loaded while the operation ran."""
+        self.spaces: dict[str, str] = {}
+        """The address space the browser connected to per request (`Network.responseReceivedExtraInfo`, which comes
+        before a document's response is paused): `Loopback` for this computer."""
         self.port = urlsplit(url).port or 0
         self.stack = contextlib.ExitStack()
         try:
@@ -396,62 +412,93 @@ class Browser:
         result = found.get("result")
         return result if isinstance(result, dict) else {}
 
-    def send(self, method: str, params: Mapping[str, Any]) -> None:
-        """A call of the browser whose answer the bridge does not wait for (its ID apart from those of `call`)."""
+    def send(self, method: str, params: Mapping[str, Any], session: Any = None) -> int:
+        """A call of the browser whose answer the bridge does not wait for here (its ID apart from those of `call`)."""
         self.answered += 1
-        self.socket.send(json.dumps({"id": self.answered, "method": method, "params": dict(params)}))
+        message: dict[str, Any] = {"id": self.answered, "method": method, "params": dict(params)}
+        if isinstance(session, str):
+            message["sessionId"] = session
+        self.socket.send(json.dumps(message))
+        return self.answered
 
-    def watch_workers(self) -> None:
-        """While the operation runs, every shared or service worker that starts in the browser is attached paused before
-        it runs a line (`WORKER_FILTER`, Review 1 pass 3 of #1044 at d485508, defect C); `worker` closes it."""
-        self.call(
-            "Target.setAutoAttach",
-            {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True, "filter": WORKER_FILTER},
-        )
+    def response(self, params: Mapping[str, Any], session: Any) -> None:
+        """A document of the tab paused at its response (`PATTERNS`): a redirect or a failed load goes on as it is (the
+        next request is paused again); otherwise the bridge asks for its body to fulfill it with `NO_WORKERS`
+        (`fulfill`)."""
+        code = params.get("responseStatusCode")
+        request = params.get("requestId")
+        raw = params.get("request")
+        url = str(raw.get("url")) if isinstance(raw, dict) else ""
+        if self.spaces.get(str(params.get("networkId"))) == "Loopback" and not self.exempt(url):
+            # a name the browser resolved to this computer although the system did not: never shown, tab closed
+            self.violation = url[:MAX_URL]
+            self.send("Fetch.failRequest", {"requestId": request, "errorReason": "BlockedByClient"}, session)
+            return
+        if not isinstance(code, int) or 300 <= code < 400:
+            self.send("Fetch.continueRequest", {"requestId": request}, session)
+            return
+        raw = params.get("responseHeaders")
+        headers = raw if isinstance(raw, list) else []
+        asked = self.send("Fetch.getResponseBody", {"requestId": request}, session)
+        self.bodies[asked] = (str(request), code, headers, session if isinstance(session, str) else None)
 
-    def worker(self, params: Mapping[str, Any]) -> None:
-        """A shared or service worker attached by `watch_workers`: one that starts while the operation runs (paused,
-        `waitingForDebugger`) is closed before it runs - such a worker would live outside the tab's paused requests and
-        its freeze; one that ran before (the owner's) is let go of at once. Other targets are left alone."""
+    def fulfill(self, found: Mapping[str, Any]) -> None:
+        """The body of a document asked for by `response`: the document is fulfilled with its own status, headers and
+        body and `NO_WORKERS` (in addition to its own policy); one whose body cannot be read is failed, never let
+        through without the policy."""
+        request, code, headers, session = self.bodies.pop(int(found["id"]))
+        raw = found.get("result")
+        result: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        body = result.get("body")
+        if not isinstance(body, str):
+            self.send("Fetch.failRequest", {"requestId": request, "errorReason": "Failed"}, session)
+            return
+        data = body if result.get("base64Encoded") is True else base64.b64encode(body.encode()).decode()
+        kept = [
+            header
+            for header in headers
+            if isinstance(header, dict) and str(header.get("name", "")).lower() not in DROPPED_HEADERS
+        ]
+        kept.append({"name": "Content-Security-Policy", "value": NO_WORKERS})
+        fulfilled = {"requestId": request, "responseCode": code, "responseHeaders": kept, "body": data}
+        self.send("Fetch.fulfillRequest", fulfilled, session)
+
+    def child(self, params: Mapping[str, Any]) -> None:
+        """A frame of the tab in a process of its own, or a worker, attached paused (`CHILD`): a frame gets the tab's
+        checks - its requests paused, its responses watched, its own frames attached the same way - before it runs; a
+        dedicated worker its requests paused; a shared or service worker (none of the tab can start, `NO_WORKERS`: one
+        the tab merely connects to is the owner's) is let go of untouched. Each runs on afterwards."""
         raw = params.get("targetInfo")
         info: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-        if info.get("type") not in WORKERS:
-            return
-        if params.get("waitingForDebugger") is True:
-            self.closed[str(info.get("targetId"))] = str(info.get("url"))[:MAX_URL]
-            if info.get("type") == "service_worker":
-                # kept paused until its registration is gone (`close_tab`): a service worker closed first is started
-                # again by the browser for its registration once the operation's connection ends
-                self.waiting.append(str(info.get("targetId")))
-            else:
-                self.send("Target.closeTarget", {"targetId": info.get("targetId")})
-        else:
-            self.send("Target.detachFromTarget", {"sessionId": params.get("sessionId")})
+        session = params.get("sessionId")
+        if info.get("type") in ("iframe", "worker"):
+            self.send("Fetch.enable", {"patterns": PATTERNS}, session)
+            self.send("Network.enable", {}, session)
+        if info.get("type") == "iframe":
+            self.send("Network.setBypassServiceWorker", {"bypass": True}, session)
+            self.send("Target.setAutoAttach", CHILD, session)
+        self.send("Runtime.runIfWaitingForDebugger", {}, session)
+        if info.get("type") in ("shared_worker", "service_worker"):
+            self.send("Target.detachFromTarget", {"sessionId": session})
 
     def service_worker(self, params: Mapping[str, Any]) -> None:
-        """Keep what the browser reports of service worker registrations and their versions (`registrations`)."""
+        """Keep what the browser reports of service worker registrations (`registrations`)."""
         for registration in params.get("registrations") or []:
             if isinstance(registration, dict):
                 kept = self.registrations.setdefault(str(registration.get("registrationId")), _registration())
                 kept.update(scope=registration.get("scopeURL"), deleted=registration.get("isDeleted") is True)
-        for version in params.get("versions") or []:
-            if isinstance(version, dict):
-                kept = self.registrations.setdefault(str(version.get("registrationId")), _registration())
-                kept["scripts"].add(str(version.get("scriptURL")))
-                kept["targets"].add(str(version.get("targetId")))
-                kept["states"].add(str(version.get("status")))
 
-    def started(self) -> list[str]:
-        """The service worker registrations the operation made (module docstring), by ID: a version of theirs was
-        paused before it ran (`closed`), and none was ever in use (`LIVE`) - never one of the owner's."""
-        closed = set(self.closed) | set(self.closed.values())
+    def appeared(self) -> list[str]:
+        """The scopes of the service worker registrations that appeared while the operation ran (not in `before`), in
+        whatever state, for an origin the tab loaded a document of (`origins`) - a backstop: `NO_WORKERS` lets the
+        tab register none."""
         return sorted(
-            key
+            str(kept["scope"])
             for key, kept in self.registrations.items()
-            if isinstance(kept.get("scope"), str)
+            if key not in self.before
+            and isinstance(kept.get("scope"), str)
             and not kept["deleted"]
-            and (kept["scripts"] | kept["targets"]) & closed
-            and not kept["states"] & set(LIVE)
+            and _origin(str(kept["scope"])) in self.origins
         )
 
     def look(self) -> None:
@@ -481,6 +528,32 @@ class Browser:
         addresses = self.resolved[host]
         return not addresses or any(local_address(a) and (a, port) not in EXEMPT for a in addresses)
 
+    def exempt(self, url: str) -> bool:
+        """The address goes to an `EXEMPT` address and port (as `reaches_here` resolved its name)."""
+        try:
+            parts = urlsplit(url)
+            port = parts.port or {"http": 80, "https": 443}.get(parts.scheme, 0)
+        except ValueError:
+            return False
+        host = (parts.hostname or "").strip("[]")
+        if host not in self.resolved:
+            self.resolved[host] = resolve(host)
+        return any((address, port) in EXEMPT for address in [host, *self.resolved[host]])
+
+    def network(self, method: str, params: Mapping[str, Any]) -> None:
+        """A `Network` event: a response or a WebSocket that reached this computer all the same is a `violation`; the
+        address space of a request is kept (`spaces`)."""
+        if method == "Network.responseReceivedExtraInfo":
+            self.spaces[str(params.get("requestId"))] = str(params.get("resourceIPAddressSpace"))
+        elif method == "Network.responseReceived":
+            raw = params.get("response")
+            response: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+            address, port = str(response.get("remoteIPAddress") or ""), response.get("remotePort")
+            if address and local_address(address) and (address.strip("[]"), port) not in EXEMPT:
+                self.violation = str(response.get("url"))[:MAX_URL]
+        elif self.reaches_here(str(params.get("url"))):  # Network.webSocketCreated
+            self.violation = str(params.get("url"))[:MAX_URL]
+
     def pump(self) -> None:
         """Read what the browser sends within one `STEP` (its events, kept in `events`); `failed` when the connection
         ends."""
@@ -496,51 +569,60 @@ class Browser:
     def event(self, found: Mapping[str, Any]) -> None:
         """One message of the browser that answers no call of the bridge: a paused request is continued, or failed when
         it reaches this computer (`reaches_here`); a response or a WebSocket that reached this computer all the same is
-        a `violation`; another event's name is kept in `events`."""
+        a `violation`; a document paused at its response gets `NO_WORKERS` (`response`, `fulfill`); a frame or worker
+        of the tab is attached the same way (`child`); another event's name is kept in `events`."""
+        if found.get("id") in self.bodies:
+            self.fulfill(found)
+            return
         method = found.get("method")
         if not isinstance(method, str):
             return
         raw = found.get("params")
         params: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        session = found.get("sessionId")
         if method == "Fetch.requestPaused":
-            raw = params.get("request")
-            request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-            url = str(request.get("url"))
-            self.answered += 1
-            message: dict[str, Any] = {"id": self.answered, "sessionId": found.get("sessionId")}
-            if self.reaches_here(url):
-                self.failed = [*self.failed[-99:], url[:MAX_URL]]
-                message.update(
-                    method="Fetch.failRequest",
-                    params={"requestId": params.get("requestId"), "errorReason": "BlockedByClient"},
-                )
-            else:
-                message.update(method="Fetch.continueRequest", params={"requestId": params.get("requestId")})
-            self.socket.send(json.dumps(message))
-            return
-        if method == "Network.responseReceived":
-            raw = params.get("response")
-            response: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
-            address, port = str(response.get("remoteIPAddress") or ""), response.get("remotePort")
-            if address and local_address(address) and (address.strip("[]"), port) not in EXEMPT:
-                self.violation = str(response.get("url"))[:MAX_URL]
-            return
-        if method == "Network.webSocketCreated":
-            if self.reaches_here(str(params.get("url"))):
-                self.violation = str(params.get("url"))[:MAX_URL]
-            return
-        if method == "Target.attachedToTarget":
-            self.worker(params)
-            return
-        if method in ("ServiceWorker.workerRegistrationUpdated", "ServiceWorker.workerVersionUpdated"):
+            self.paused(params, session)
+        elif method in ("Network.responseReceived", "Network.responseReceivedExtraInfo", "Network.webSocketCreated"):
+            self.network(method, params)
+        elif method == "Target.attachedToTarget":
+            if isinstance(session, str):  # attached below one of the bridge's sessions, never the bridge's own attach
+                self.child(params)
+        elif method == "ServiceWorker.workerRegistrationUpdated":
             self.service_worker(params)
-            return
-        self.events.append(method)
-        del self.events[1000:]  # the first 1000 names are kept
+        else:
+            self.events.append(method)
+            del self.events[1000:]  # the first 1000 names are kept
+
+    def paused(self, params: Mapping[str, Any], session: Any) -> None:
+        """A paused request of the tab or a frame: at its response a document (`response`); else failed when it
+        reaches this computer (`reaches_here`), continued otherwise."""
+        raw = params.get("request")
+        request: Mapping[str, Any] = raw if isinstance(raw, dict) else {}
+        url = str(request.get("url"))
+        if params.get("resourceType") == "Document":
+            self.origins.add(_origin(url))
+        if "responseStatusCode" in params or "responseErrorReason" in params:
+            self.response(params, session)
+        elif self.reaches_here(url):
+            self.failed = [*self.failed[-99:], url[:MAX_URL]]
+            self.send(
+                "Fetch.failRequest", {"requestId": params.get("requestId"), "errorReason": "BlockedByClient"}, session
+            )
+        else:
+            self.send("Fetch.continueRequest", {"requestId": params.get("requestId")}, session)
 
 
 def _registration() -> dict[str, Any]:
-    return {"scope": None, "deleted": False, "scripts": set(), "targets": set(), "states": set()}
+    return {"scope": None, "deleted": False}
+
+
+def _origin(url: str) -> str:
+    """The scheme, host and port of an address (empty for one that does not parse)."""
+    try:
+        parts = urlsplit(url)
+        return f"{parts.scheme}://{parts.netloc}".casefold()
+    except ValueError:
+        return ""
 
 
 def _read_tab(home: Home) -> str | None:
@@ -613,7 +695,11 @@ def _attach(browser: Browser, target: str) -> str:
     browser.call("Network.enable", None, session)
     # the tab's requests never go through a service worker of the site, whose own requests no check of the tab sees
     browser.call("Network.setBypassServiceWorker", {"bypass": True}, session)
+    # frames in processes of their own and workers: attached paused, given the same checks (`Browser.child`)
+    browser.call("Target.setAutoAttach", CHILD, session)
     browser.call("ServiceWorker.enable", None, session)
+    browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
+    browser.before = {key for key, kept in browser.registrations.items() if not kept["deleted"]}
     browser.call("Page.setWebLifecycleState", {"state": "active"}, session)
     return session
 
@@ -623,7 +709,6 @@ def tab(browser: Browser, home: Home) -> str:
     opened in the background. Popups of the kept tab are closed first; then the tab is attached with its requests
     paused (`_attach`), and only then its main frame's address is read: a kept tab that shows an address of this
     computer (`reaches_here`) is closed instead of used (Review 1 pass 2 of #1044 at eb18f64)."""
-    browser.watch_workers()
     kept = _read_tab(home)
     pages = _pages(browser)
     if kept is not None and kept in pages:
@@ -632,10 +717,11 @@ def tab(browser: Browser, home: Home) -> str:
         frame = browser.call("Page.getFrameTree", None, session).get("frameTree")
         main = frame.get("frame") if isinstance(frame, dict) else None
         url = str(main.get("url", "")) if isinstance(main, dict) else ""
+        browser.origins.add(_origin(url))
         if not (url.startswith(("http:", "https:")) and browser.reaches_here(url)):
             return session
         _close(browser, [kept])
-    kept = str(browser.call("Target.createTarget", {"url": "about:blank", "background": True})["targetId"])
+    kept = str(browser.call("Target.createTarget", {"url": BLANK, "background": True})["targetId"])
     _write_tab(home, kept)
     return _attach(browser, kept)
 
@@ -859,9 +945,9 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
     of its page runs until the next operation wakes it (`_attach`); then close the popups it opened (`popups`), also one
     opened in the last moment. After off or a timeout (`Stopped`, `tab_too`) the tab itself is closed first and
     forgotten (the next operation opens a new one). Without the off watch and on a time of its own (`CLOSE_SECONDS`); a
-    browser that does not answer or a tab already closed leaves nothing more to do. Before all that, the service worker
-    registrations the operation made are unregistered and its paused service workers closed (pass 3 at d485508, defect
-    C, `Browser.started`)."""
+    browser that does not answer or a tab already closed leaves nothing more to do. Once the tab is frozen and before
+    the connection ends, a backstop: every service worker registration that appeared while the operation ran is
+    unregistered, whatever its state (`Browser.appeared`; `NO_WORKERS` lets the tab register none)."""
     target = _read_tab(home)
     if tab_too:
         with contextlib.suppress(OSError):
@@ -869,48 +955,21 @@ def close_tab(browser: Browser, home: Home, *, tab_too: bool = True, session: st
     browser.watch, browser.violation = None, None
     browser.deadline = time.monotonic() + CLOSE_SECONDS
     with contextlib.suppress(Unavailable):
-        ours: list[str] = []
-        if session is not None:  # the service workers the operation registered: gone from the owner's profile
-            browser.call("Target.getTargets")  # reads what the browser reported meanwhile first
-            ours = browser.started()
-            for key in ours:
-                scope = str(browser.registrations[key]["scope"])
-                with contextlib.suppress(ProtocolError):
-                    browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
-                # a paused installing worker keeps its registration alive and would run once the connection ends:
-                # clearing the origin's service workers ends both at once (only where the operation registered one)
-                with contextlib.suppress(ProtocolError, ValueError):
-                    origin = f"{urlsplit(scope).scheme}://{urlsplit(scope).netloc}"
-                    browser.call(
-                        "Storage.clearDataForOrigin", {"origin": origin, "storageTypes": "service_workers"}, session
-                    )
-        _settle_workers(browser, ours)
         if target is None:
             return
         with contextlib.suppress(ProtocolError):
+            if not tab_too and session is not None:
+                browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
+        if session is not None:
+            browser.call("Target.getTargets")  # reads the registrations the browser reported meanwhile
+            for scope in browser.appeared():
+                with contextlib.suppress(ProtocolError):
+                    browser.call("ServiceWorker.unregister", {"scopeURL": scope}, session)
+        with contextlib.suppress(ProtocolError):
             if tab_too:
                 _close(browser, [target])
-            elif session is not None:
-                browser.call("Page.setWebLifecycleState", {"state": "frozen"}, session)
         with contextlib.suppress(ProtocolError):
             _close(browser, popups(_pages(browser), target))
-
-
-SETTLE_ROUNDS = 10
-"""How often `_settle_workers` looks again for a service worker the browser starts anew (each a `STEP` apart)."""
-
-
-def _settle_workers(browser: Browser, ours: list[str]) -> None:
-    """Close the paused service workers and every one the browser starts anew, until the operation's registrations
-    (`ours`, cleared by `close_tab`) are gone and no worker waits - at most `SETTLE_ROUNDS` looks."""
-    for _ in range(SETTLE_ROUNDS):
-        waiting, browser.waiting = browser.waiting, []
-        _close(browser, waiting)
-        time.sleep(STEP)
-        browser.call("Target.getTargets")  # reads what the browser reported meanwhile
-        kept = [browser.registrations[key] for key in ours]
-        if not browser.waiting and all(found["deleted"] or "redundant" in found["states"] for found in kept):
-            return
 
 
 def close_all(home: Home, environ: Mapping[str, str], user_home: Path, **options: Any) -> bool:

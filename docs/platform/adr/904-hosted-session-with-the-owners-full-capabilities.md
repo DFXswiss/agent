@@ -251,9 +251,12 @@ that lists the row, or the question the row names); **no** – not possible, wit
   the tab - such a request may have reached the service once. A tab found at such an address is closed before the next
   operation, and `host.file` never reads a Chrome profile (`DevToolsActivePort`, cookies). After every operation the tab
   is frozen, so no timer, request or delayed popup of its page runs until the next operation; every popup the tab
-  opened is closed after each operation, every shared or service worker that starts during an operation is closed
-  before it runs and the service worker registrations the operation made are removed again (the tab's requests bypass
-  the site's existing service workers), `host off` and the bridge's start and end close the tab and its popups,
+  opened is closed after each operation; the tab starts no worker at all - every document it loads gets the policy
+  `worker-src 'none'`, so the browser refuses dedicated, shared and service workers before they run, frames in
+  processes of their own are attached before they run and get the same checks, a service worker registration that
+  appears during an operation for an origin the tab loaded is unregistered after it as a backstop, the tab's requests
+  bypass the site's existing service workers, and the bridge never closes a worker of the owner; `host off` and the
+  bridge's start and end close the tab and its popups,
   `evaluate` runs without a user gesture, and the connections to the endpoint never use a proxy (Review 1 of #1044 at
   c68142f and its pass 2 at eb18f64). The script of `host.applescript`, the expression of `evaluate`, the typed text and
   the page's snapshot, value and picture reach the hub's events only as size and SHA-256 (the stored forms of the owner
@@ -261,7 +264,9 @@ that lists the row, or the question the row names); **no** – not possible, wit
   sign-ins and acts as the owner - that is the purpose of row 2g -, and `evaluate` reads what the page's own script
   reads (cookies without `HttpOnly`, field values); the confirmation per operation is the gate; code an earlier
   operation started in the tab resumes while a later operation runs (its popups are closed with that operation); a
-  shared or service worker of the owner that starts in another tab during an operation is closed as well; and
+  site that needs a worker does not work in the bridge's tab; a service worker registration of the owner's that
+  appears in another tab during an operation for a site the tab loaded is unregistered as well (the site registers it
+  again on its next visit); and
   the owner's own addresses are found best effort (the names of the computer and its outgoing addresses). A session
   that waits
   with `wait_seconds` makes the hub notify the owner - the notification `host.waiting` of the task, in the app and as a

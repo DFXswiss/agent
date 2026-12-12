@@ -84,6 +84,10 @@ class FakeChrome:
         self.close: set[str] = set()
         self.network: list[Json] = []
         """`Network` events the browser sends after a navigation's answer."""
+        self.after: dict[str, list[Json]] = {}
+        """Events the browser sends after the answer of a method (in the caller's session unless they name one)."""
+        self.body: Any = {"body": "<html><body>page</body></html>", "base64Encoded": False}
+        """The answer of `Fetch.getResponseBody`."""
         self.frames: dict[str, Any] = {}
         """Answers of `Page.getFrameTree` by target (otherwise the target's address)."""
         self.paused: list[str] = []
@@ -128,19 +132,27 @@ class FakeChrome:
                     connection.send(json.dumps(self.pause(f"R{number}", url, call["sessionId"])))
             answer = self.result(method, call.get("params", {}), call.get("sessionId"))
             connection.send(json.dumps({"id": call["id"], "result": answer}))
-            if method == "Page.navigate":
-                for sent in self.network:
-                    connection.send(json.dumps({**sent, "sessionId": call["sessionId"]}))
-                for event in self.loaded:
-                    if event == "CLOSE":
-                        connection.close()
-                        return
-                    sent = {"method": event, "params": {}, "sessionId": call["sessionId"]}
-                    if event == "PAUSED":  # odd parts of a paused request are answered all the same
-                        sent = {"method": "Fetch.requestPaused", "params": {"requestId": "RL", "request": "odd"}}
-                    if event == "PAUSED-ODD":
-                        sent = {"method": "Fetch.requestPaused", "params": "odd", "sessionId": call["sessionId"]}
-                    connection.send(event if event == "[]" else json.dumps(sent))
+            for sent in self.after.get(method, []):
+                connection.send(json.dumps({"sessionId": call.get("sessionId"), **sent}))
+            if method == "Page.navigate" and not self.navigated_events(connection, call["sessionId"]):
+                return
+
+    def navigated_events(self, connection: ServerConnection, session: str) -> bool:
+        """The events after a navigation's answer (`network`, then `loaded`); False when `CLOSE` ended the
+        connection."""
+        for sent in self.network:
+            connection.send(json.dumps({**sent, "sessionId": session}))
+        for event in self.loaded:
+            if event == "CLOSE":
+                connection.close()
+                return False
+            message: Json = {"method": event, "params": {}, "sessionId": session}
+            if event == "PAUSED":  # odd parts of a paused request are answered all the same
+                message = {"method": "Fetch.requestPaused", "params": {"requestId": "RL", "request": "odd"}}
+            if event == "PAUSED-ODD":
+                message = {"method": "Fetch.requestPaused", "params": "odd", "sessionId": session}
+            connection.send(event if event == "[]" else json.dumps(message))
+        return True
 
     @staticmethod
     def pause(request: str, url: str, session: str) -> Json:
@@ -165,6 +177,7 @@ class FakeChrome:
             "Page.captureScreenshot": lambda: {"data": self.images.pop(0) if self.images else None},
             "Runtime.evaluate": lambda: self.evaluate(params["expression"]),
             "Input.insertText": lambda: [],  # an answer that is no object counts as empty
+            "Fetch.getResponseBody": lambda: self.body,
         }
         return answers.get(method, dict)()
 
@@ -205,6 +218,7 @@ NAMES = {
     "probe6.test": ["::1"],
     "linklocal.test": ["169.254.169.254"],
     "bridge.test": ["127.0.0.1"],
+    "other.test": ["127.0.0.1"],  # a second site of the test pages' server
     "rebind.test": ["93.184.216.37"],
 }
 """What the system resolves names to (the tests' resolver: `hostchrome.resolve`); the browser of the real-browser tests
@@ -315,7 +329,7 @@ def test_the_bridge_works_in_a_tab_of_its_own_and_keeps_it(home: Home, user_home
         "truncated": False,
     }
     created = [call for call in chrome.calls if call["method"] == "Target.createTarget"]
-    assert [call["params"] for call in created] == [{"url": "about:blank", "background": True}]
+    assert [call["params"] for call in created] == [{"url": hostchrome.BLANK, "background": True}]
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}
     # the owner's tab is never attached or driven
     attached = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.attachToTarget"]
@@ -1080,11 +1094,28 @@ self.onconnect = (event) => event.ports[0].postMessage('hello');
 self.addEventListener('fetch', () => {});
 """
 """A shared or service worker of the test page: it ticks, reads the owner's local service (`svc`) and sends it home."""
+OWNER_WORKER_JS = b"self.onconnect = (event) => { const port = event.ports[0]; port.start();"
+OWNER_WORKER_JS += b" setInterval(() => port.postMessage('beat'), 100); };"
+"""The owner's own SharedWorker (in a tab of the owner's): it sends its page a beat every 100 ms."""
+OWNER_PAGE = b"""<!doctype html><title>owner</title><script>
+const worker = new SharedWorker('/owner-shared.js');
+worker.port.onmessage = () => fetch('/owner-tick');
+worker.port.start();
+</script>"""
+"""A page of the owner in another tab: every beat of its SharedWorker is a request to `/owner-tick`."""
+FRAME_PROBE = b"""<!doctype html><script>
+const service = new URLSearchParams(location.search).get('svc');
+fetch('http://probe.test:' + service + '/from-a-frame').then((r) => r.text()).then(
+  (text) => fetch('/worker-tick/frame-leak?' + encodeURIComponent(text)), () => {});
+</script>"""
+"""A cross-site frame (its own process) that reads the owner's local service and sends it home."""
 
 
 class _Pages(http.server.BaseHTTPRequestHandler):
     worker_ticks: ClassVar[list[str]] = []
     """The requests of the page's shared and service workers (`/worker-tick...`)."""
+    owner_ticks: ClassVar[list[float]] = []
+    """The beats of the owner's own SharedWorker that reached the owner's page (`/owner-tick`)."""
     ticks: ClassVar[list[float]] = []
     """The times of the requests to `/tick`: a timer of the page that still runs."""
     devtools: ClassVar[str] = ""
@@ -1095,16 +1126,24 @@ class _Pages(http.server.BaseHTTPRequestHandler):
             _Pages.ticks.append(time.monotonic())
         if self.path.startswith("/worker-tick"):
             _Pages.worker_ticks.append(self.path)
+        if self.path.startswith("/owner-tick"):
+            _Pages.owner_ticks.append(time.monotonic())
         if self.path == "/redirect":
             self.send_response(302)
             self.send_header("Location", _Pages.devtools)
             self.end_headers()
             return
-        if self.path.startswith(("/shared.js", "/sw.js")):
+        if self.path.startswith(("/shared.js", "/sw.js", "/owner-shared.js")):
             self.send_response(200)
             self.send_header("Content-Type", "text/javascript")
             self.end_headers()
-            self.wfile.write(WORKER_JS)
+            self.wfile.write(OWNER_WORKER_JS if self.path.startswith("/owner") else WORKER_JS)
+            return
+        if self.path.startswith(("/owner-page", "/frame-probe")):
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html")
+            self.end_headers()
+            self.wfile.write(OWNER_PAGE if self.path.startswith("/owner") else FRAME_PROBE)
             return
         self.send_response(200)
         self.send_header("Content-Type", "text/html")
@@ -1174,7 +1213,8 @@ def real_chrome(user_home: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[st
             "--remote-debugging-port=0",
             f"--user-data-dir={profile}",
             f"--host-resolver-rules=MAP {HOST} 127.0.0.1, MAP probe.test 127.0.0.1, MAP probe6.test [::1],"
-            " MAP rebind.test 127.0.0.1",
+            " MAP rebind.test 127.0.0.1, MAP other.test 127.0.0.1",
+            "--site-per-process",  # a cross-site frame runs in a process of its own, as in Chrome on a desktop
             # a secure context for the test page's service worker, as an https site has
             f"--unsafely-treat-insecure-origin-as-secure=http://{HOST}:{pages.server_address[1]}",
             "about:blank",
@@ -1487,66 +1527,131 @@ def _attached(kind: str, target: str, url: str, waiting: bool) -> Json:
     return {"method": "Target.attachedToTarget", "params": params}
 
 
-def test_workers_that_start_during_an_operation_are_closed_and_their_registrations_removed(
+def test_the_tab_gets_no_worker_its_frames_get_the_checks_and_the_owners_workers_are_let_go_of(
     home: Home, user_home: Path, chrome: FakeChrome
 ) -> None:
-    """Review 1 pass 3 of #1044 at d485508, defect C: while an operation runs every shared or service worker that starts
-    is attached paused and closed before it runs; one that ran before (the owner's) is let go of; the service worker
-    registrations the operation made are unregistered after it, never one that was in use (the owner's); the tab's
-    requests bypass the site's service workers."""
-    registrations = [
-        {"registrationId": "7", "scopeURL": "https://a.example/", "isDeleted": False},
-        {"registrationId": "8", "scopeURL": "https://mail.example/", "isDeleted": False},
-        {"registrationId": "9", "scopeURL": "https://c.example/", "isDeleted": True},
-        "odd",
-    ]
-    versions = [
-        {"registrationId": "7", "scriptURL": "https://a.example/sw.js", "targetId": "SV1", "status": "installing"},
-        {"registrationId": "8", "scriptURL": "https://mail.example/sw.js", "targetId": "SV2", "status": "activated"},
-        {"registrationId": "9", "scriptURL": "https://c.example/sw.js", "status": "new"},
-        {"registrationId": "10", "scriptURL": "https://d.example/sw.js", "status": "new"},
+    """Review 1 pass 4 of #1044 at ee5bd9b, defects C and D: every document of the tab is fulfilled with `NO_WORKERS`
+    (a redirect or a failed load goes on as it is, a body that cannot be read fails the document); a frame in a process
+    of its own gets the tab's checks before it runs, a dedicated worker its paused requests; a shared or service worker
+    the tab connects to is let go of untouched - the bridge closes no worker; the attaches of the bridge itself are no
+    frame."""
+
+    def responded(request: str, code: int | None, headers: Any = None) -> Json:
+        params: Json = {"requestId": request, "request": {"url": "https://example.com/"}, "resourceType": "Document"}
+        if code is None:
+            params["responseErrorReason"] = "Failed"
+        else:
+            params.update(responseStatusCode=code, responseHeaders=headers or [])
+        return {"method": "Fetch.requestPaused", "params": params}
+
+    headers = [
+        {"name": "Content-Type", "value": "text/html"},
+        {"name": "Content-Length", "value": "31"},
+        {"name": "Content-Encoding", "value": "gzip"},
+        {"name": "Content-Security-Policy", "value": "script-src 'self'"},
         "odd",
     ]
     chrome.network = [
-        _attached("shared_worker", "SH1", "blob:https://a.example/1234", True),
-        _attached("service_worker", "SV1", "https://a.example/sw.js", True),
-        _attached("service_worker", "SV3", "https://mail.example/sw.js", True),
-        _attached("service_worker", "SV4", "https://c.example/sw.js", True),
-        _attached("service_worker", "SV5", "https://d.example/sw.js", True),
-        _attached("service_worker", "SV0", "https://mail.example/sw.js", False),
-        _attached("page", "P9", "https://b.example/", True),
-        {"method": "Target.attachedToTarget", "params": {"targetInfo": "odd"}},
-        {"method": "ServiceWorker.workerRegistrationUpdated", "params": {"registrations": registrations}},
-        {"method": "ServiceWorker.workerVersionUpdated", "params": {"versions": versions}},
-        {"method": "ServiceWorker.workerVersionUpdated", "params": {"versions": None}},
+        responded("D1", 200, headers),
+        responded("D2", 302),
+        responded("D3", None),
+        responded("D4", 200, "odd"),
+        _attached("iframe", "F1", "https://ads.example/", True),
+        _attached("worker", "W1", "https://example.com/w.js", True),
+        _attached("shared_worker", "SH1", "https://mail.example/s.js", True),
+        _attached("service_worker", "SV1", "https://mail.example/sw.js", False),
+        {"method": "Target.attachedToTarget", "params": {"targetInfo": "odd", "sessionId": "W-X"}},
+    ]
+    # the bridge's own attach comes without a session: no frame
+    chrome.after = {"Page.navigate": [{**_attached("page", "P9", "https://b.example/", False), "sessionId": None}]}
+    assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
+    auto = [call for call in chrome.calls if call["method"] == "Target.setAutoAttach"]
+    assert (auto[0]["params"], auto[0].get("sessionId")) == (hostchrome.CHILD, "S-T1")
+    fulfilled = [call["params"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"]
+    assert [found["requestId"] for found in fulfilled] == ["D1", "D4"]
+    assert fulfilled[0]["responseCode"] == 200
+    assert fulfilled[0]["responseHeaders"] == [
+        {"name": "Content-Type", "value": "text/html"},
+        {"name": "Content-Security-Policy", "value": "script-src 'self'"},
+        {"name": "Content-Security-Policy", "value": hostchrome.NO_WORKERS},
+    ]
+    assert base64.b64decode(fulfilled[0]["body"]) == b"<html><body>page</body></html>"
+    continued = [call["params"]["requestId"] for call in chrome.calls if call["method"] == "Fetch.continueRequest"]
+    assert {"D2", "D3"} <= set(continued)
+    children = [
+        (call["method"], call.get("sessionId"))
+        for call in chrome.calls
+        if (call.get("sessionId") or "").startswith("W-")
+    ]
+    assert children == [
+        ("Fetch.enable", "W-F1"),
+        ("Network.enable", "W-F1"),
+        ("Network.setBypassServiceWorker", "W-F1"),
+        ("Target.setAutoAttach", "W-F1"),
+        ("Runtime.runIfWaitingForDebugger", "W-F1"),
+        ("Fetch.enable", "W-W1"),
+        ("Network.enable", "W-W1"),
+        ("Runtime.runIfWaitingForDebugger", "W-W1"),
+        ("Runtime.runIfWaitingForDebugger", "W-SH1"),
+        ("Runtime.runIfWaitingForDebugger", "W-SV1"),
+        ("Runtime.runIfWaitingForDebugger", "W-X"),
+    ]
+    let_go = [call["params"] for call in chrome.calls if call["method"] == "Target.detachFromTarget"]
+    assert let_go == [{"sessionId": "W-SH1"}, {"sessionId": "W-SV1"}]
+    assert "Target.closeTarget" not in chrome.methods()  # no worker is closed
+    # a body that cannot be read: the document fails, never shown without the policy
+    chrome.calls.clear()
+    chrome.network = [responded("D5", 200), responded("D6", 200)]
+    chrome.body = None
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    assert [call["params"] for call in chrome.calls if call["method"] == "Fetch.failRequest"] == [
+        {"requestId": "D5", "errorReason": "Failed"},
+        {"requestId": "D6", "errorReason": "Failed"},
+    ]
+    chrome.body = {"body": base64.b64encode(b"<p>x</p>").decode(), "base64Encoded": True}
+    chrome.network = [responded("D7", 200)]
+    operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})
+    last = [call["params"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"][-1]
+    assert (last["requestId"], base64.b64decode(last["body"])) == ("D7", b"<p>x</p>")
+
+
+def test_service_worker_registrations_that_appear_during_an_operation_are_unregistered(
+    home: Home, user_home: Path, chrome: FakeChrome
+) -> None:
+    """The backstop of Review 1 pass 4 at ee5bd9b, defect C: after the tab is frozen, every registration that appeared
+    while the operation ran is unregistered whatever its state - only those, and only for an origin the tab loaded;
+    the registrations there were before (the owner's) stay."""
+    before = [
+        {"registrationId": "1", "scopeURL": "https://example.com/owner/", "isDeleted": False},
+        {"registrationId": "2", "scopeURL": "https://gone.example/", "isDeleted": True},
+        "odd",
+    ]
+    during = [
+        {"registrationId": "3", "scopeURL": "https://example.com/", "isDeleted": False},
+        {"registrationId": "4", "scopeURL": "https://elsewhere.example/", "isDeleted": False},
+        {"registrationId": "5", "scopeURL": "https://example.com/deleted/", "isDeleted": True},
+        {"registrationId": "6"},
+    ]
+    chrome.after = {
+        "ServiceWorker.enable": [
+            {"method": "ServiceWorker.workerRegistrationUpdated", "params": {"registrations": before}}
+        ]
+    }
+    chrome.paused = ["https://example.com/"]  # the tab loads a document of that origin
+    chrome.network = [
+        {"method": "ServiceWorker.workerRegistrationUpdated", "params": {"registrations": during}},
+        {"method": "ServiceWorker.workerRegistrationUpdated", "params": {"registrations": None}},
     ]
     assert operate(home, user_home, "host.browser.navigate", {"url": "https://example.com/"})["ok"] is True
-    watching = next(call for call in chrome.calls if call["method"] == "Target.setAutoAttach")
-    assert "sessionId" not in watching  # the whole browser, not only the tab
-    assert watching["params"] == {
-        "autoAttach": True,
-        "waitForDebuggerOnStart": True,
-        "flatten": True,
-        "filter": hostchrome.WORKER_FILTER,
-    }
-    bypass = next(call for call in chrome.calls if call["method"] == "Network.setBypassServiceWorker")
-    assert (bypass["params"], bypass["sessionId"]) == ({"bypass": True}, "S-T1")
-    closed = [call["params"]["targetId"] for call in chrome.calls if call["method"] == "Target.closeTarget"]
-    assert closed == ["SH1", "SV1", "SV3", "SV4", "SV5"]
-    let_go = [call["params"] for call in chrome.calls if call["method"] == "Target.detachFromTarget"]
-    assert let_go == [{"sessionId": "W-SV0"}]
-    cleared = [call for call in chrome.calls if call["method"] == "Storage.clearDataForOrigin"]
-    assert [(call["params"], call["sessionId"]) for call in cleared] == [
-        ({"origin": "https://a.example", "storageTypes": "service_workers"}, "S-T1")
-    ]
-    unregistered = [call for call in chrome.calls if call["method"] == "ServiceWorker.unregister"]
-    assert [(call["params"], call["sessionId"]) for call in unregistered] == [
-        ({"scopeURL": "https://a.example/"}, "S-T1")
-    ]
+    freezing = chrome.methods().index("Page.setWebLifecycleState", chrome.methods().index("Page.navigate"))
+    unregistering = [index for index, call in enumerate(chrome.calls) if call["method"] == "ServiceWorker.unregister"]
+    assert [chrome.calls[index]["params"] for index in unregistering] == [{"scopeURL": "https://example.com/"}]
+    assert unregistering[0] > freezing  # after the freeze
     # an operation stopped before it had a tab unregisters nothing
     chrome.calls.clear()
     assert refused(home, user_home, "host.browser.snapshot", {}, watch=Watch(after=1)) == "off"
     assert "ServiceWorker.unregister" not in chrome.methods()
+    assert hostchrome._origin("http://[::1") == ""
 
 
 def _workers(user_home: Path) -> list[str]:
@@ -1598,3 +1703,115 @@ def test_a_tab_the_bridge_could_not_attach_to_is_neither_frozen_nor_closed(
     assert "Page.setWebLifecycleState" not in chrome.methods()
     assert "Target.closeTarget" not in chrome.methods()
     assert json.loads((home.path / hostchrome.TAB_FILE).read_text()) == {"target": "T1"}
+
+
+def _registrations(home: Home, user_home: Path) -> str:
+    counted = "navigator.serviceWorker.getRegistrations().then((found) => found.length)"
+    return str(operate(home, user_home, "host.browser.evaluate", {"expression": counted, "snapshot": False})["value"])
+
+
+def test_a_service_worker_registered_at_the_end_of_an_operation_never_runs_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Review 1 pass 4 of #1044 at ee5bd9b, defect C, in real headless Chromium: at ee5bd9b a registration the page
+    did not wait for (`register(...); 'started'`) installed after the operation's connection had closed, was never
+    paused, read the owner's local service and sent it out, and survived `host off`. Now the tab's documents carry
+    `worker-src 'none'`: the browser refuses the registration, nothing runs and no registration is left."""
+    port4, _ = service
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    _Pages.worker_ticks.clear()
+    registering = f"navigator.serviceWorker.register('/sw.js?svc={port4}').catch(() => null); 'started'"
+    assert operate(home, user_home, "host.browser.evaluate", {"expression": registering, "snapshot": False})["ok"]
+    time.sleep(3.0)
+    assert _Pages.worker_ticks == []
+    assert _Service.hits == []
+    assert _registrations(home, user_home) == "0"
+    assert hostchrome.close_all(home, {}, user_home) is True  # host off
+    time.sleep(1.0)
+    assert _Pages.worker_ticks == []
+    assert [url for url in _workers(user_home) if HOST in url] == []
+
+
+def test_the_owners_shared_worker_in_another_tab_keeps_working_in_the_real_chrome(
+    home: Home, user_home: Path, real_chrome: str
+) -> None:
+    """Review 1 pass 4 of #1044 at ee5bd9b, defect D, in real headless Chromium: at ee5bd9b a SharedWorker of the
+    owner's that started in another tab while an operation ran was closed for good (its page kept a dead port). Now the
+    bridge closes no worker: the owner's worker - even of the bridge tab's own site - keeps beating after the
+    operation."""
+    origin = real_chrome.removesuffix("/start")
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    _Pages.owner_ticks.clear()
+    port = _devtools_port(user_home)
+
+    def owner_opens_a_tab() -> None:  # the owner, in another tab, while the operation runs
+        httpx.put(f"http://127.0.0.1:{port}/json/new?{origin}/owner-page", timeout=5.0)
+
+    opening = threading.Timer(0.3, owner_opens_a_tab)
+    opening.start()
+    try:
+        waiting = "new Promise((resolve) => setTimeout(resolve, 2000))"
+        operate(home, user_home, "host.browser.evaluate", {"expression": waiting, "snapshot": False})
+    finally:
+        opening.join()
+    assert _Pages.owner_ticks, "the owner's worker never beat"
+    time.sleep(0.5)
+    after = len(_Pages.owner_ticks)
+    time.sleep(1.0)
+    assert len(_Pages.owner_ticks) > after  # still beating after the operation
+
+
+def test_a_cross_site_frame_of_the_real_tab_gets_the_checks(
+    home: Home, user_home: Path, real_chrome: str, service: tuple[int, int]
+) -> None:
+    """Found with Review 1 pass 4 of #1044 (the reviewer's probe of frames): a frame of another site runs in a process
+    of its own, whose requests the tab's own `Fetch` does not see - at ee5bd9b such a frame read the owner's local
+    service. Now the frame is attached before it runs and gets the same checks: the service gets nothing."""
+    port4, _ = service
+    operate(home, user_home, "host.browser.navigate", {"url": real_chrome, "snapshot": False})
+    _Pages.worker_ticks.clear()
+    frame = json.dumps(real_chrome.replace(HOST, "other.test").replace("/start", f"/frame-probe?svc={port4}"))
+    framing = (
+        f"new Promise((resolve) => {{ const f = document.createElement('iframe'); f.src = {frame};"
+        " f.onload = () => setTimeout(resolve, 1000); document.body.append(f); })"
+    )
+    operate(home, user_home, "host.browser.evaluate", {"expression": framing, "snapshot": False})
+    assert _Service.hits == []
+    assert [path for path in _Pages.worker_ticks if "leak" in path] == []
+
+
+def test_a_document_the_browser_fetched_from_this_computer_is_never_shown(
+    home: Home, user_home: Path, chrome: FakeChrome, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """With documents read at their response (`NO_WORKERS`), the address the browser connected to comes from
+    `Network.responseReceivedExtraInfo` (before the pause): a document of a name the browser resolved to this computer
+    (`Loopback`) is failed, the operation ends and the tab is closed; an `EXEMPT` address and port is shown."""
+
+    def fetched(request: str, url: str, space: str) -> list[Json]:
+        extra = {
+            "method": "Network.responseReceivedExtraInfo",
+            "params": {"requestId": request, "resourceIPAddressSpace": space},
+        }
+        params = {
+            "requestId": "F-" + request,
+            "networkId": request,
+            "request": {"url": url},
+            "resourceType": "Document",
+        }
+        return [extra, {"method": "Fetch.requestPaused", "params": {**params, "responseStatusCode": 200}}]
+
+    chrome.network = fetched("N1", "http://rebind.test/", "Loopback")
+    assert refused(home, user_home, "host.browser.navigate", {"url": "http://rebind.test/"}) == "failed"
+    assert {"requestId": "F-N1", "errorReason": "BlockedByClient"} in [
+        call["params"] for call in chrome.calls if call["method"] == "Fetch.failRequest"
+    ]
+    assert not (home.path / hostchrome.TAB_FILE).exists()
+    monkeypatch.setattr(hostchrome, "EXEMPT", frozenset({("127.0.0.1", 80)}))
+    chrome.network = [
+        *fetched("N2", "http://bridge.test/", "Loopback"),
+        *fetched("N3", "http://example.com/", "Public"),
+    ]
+    assert operate(home, user_home, "host.browser.navigate", {"url": "http://bridge.test/"})["ok"] is True
+    fulfilled = [call["params"]["requestId"] for call in chrome.calls if call["method"] == "Fetch.fulfillRequest"]
+    assert fulfilled == ["F-N2", "F-N3"]
+    assert hostchrome.Browser.exempt(cast(Any, SimpleNamespace(resolved={})), "http://[::1") is False

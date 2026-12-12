@@ -1263,9 +1263,12 @@ field's value. The tab never reaches this computer: an address of it (also a nam
 own developer port) is refused and its requests are failed while an operation runs; a response that comes from this
 computer all the same ends the operation and closes the tab. Between operations the tab is frozen - nothing of its page
 runs -, every popup it opened is closed after each operation, and `host off` (also the bridge's start and end) closes
-the tab and its popups. A shared or service worker that starts while an operation runs is closed before it runs (also
-one of yours from another tab in that moment; it starts again when needed), a service worker registration the
-operation made is removed again, and the tab's requests never go through a site's service worker.
+the tab and its popups. The bridge's tab starts no worker: every page it loads gets the policy `worker-src 'none'`, so
+Chrome refuses dedicated, shared and service workers there (a site that needs one does not work in that tab), frames of
+other sites in the tab get the same checks, and the tab's requests never go through a site's service worker. Your own
+workers in your other tabs are never closed. One side effect: a service worker registration that appears in one of
+your tabs while an operation runs, for a site the bridge's tab loaded, is removed after the operation (the site
+registers it again on your next visit).
 
 One-time setup of Chrome: open `chrome://inspect/#remote-debugging` and switch on "Allow remote debugging for this
 browser instance" (Chrome writes its port into `DevToolsActivePort` of your profile, where the bridge finds it; Chrome
