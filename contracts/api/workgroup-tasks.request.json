@@ -84,6 +84,14 @@
         "working"
       ],
       "description": "only the open tasks of one situation of the start page, read from their attention record (agent_hub.attention.derive.SITUATIONS, HOT-53)"
+    },
+    "mine": {
+      "type": "string",
+      "enum": [
+        "0",
+        "1"
+      ],
+      "description": "1: only the tasks the caller created or is assigned to (\"My tasks\", contracts/changes/MY-TASKS.md): the task's owner or its person is the caller or an agent account of the caller; the caller is the authenticated principal of the request (an agent: its user), the query names no person"
     }
   },
   "additionalProperties": false

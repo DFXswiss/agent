@@ -1,5 +1,6 @@
-// The bounded title search and "only mine" of a task list (06-web.md section 5.1a, ADR-086 section 1). Titles are
-// encrypted, so both filters run in the browser over the loaded rows; a rare match may sit on a page not loaded yet.
+// The bounded title search of a task list, and of its other filters of sealed values (06-web.md section 5.1a, ADR-086
+// section 1). Titles are encrypted, so these filters run in the browser over the loaded rows; a rare match may sit on a
+// page not loaded yet. ("My tasks" is none of them: the hub applies it, `core/tasks/filters.ts`.)
 // One search request (a new search text or filter, or "Search further") loads at most `SCAN_PAGES` further pages –
 // one `loadTasks` call each, always of the list that binds the merged order – and stops earlier once a page of matches
 // is shown or no list has a further page. The view then says how many tasks were searched and offers to search
@@ -76,7 +77,7 @@ interface Further {
 }
 
 /**
- * The bounded search of `query` while `active` (a search text or "only mine" is set): a new query starts a request
+ * The bounded search of `query` while `active` (a search text or another browser filter is set): a new query starts a request
  * for one page of matches; "Search further" starts one for one page more than shown. `enough` replaces "one page of
  * matches" (the link picker stops at the task of a number; create it once per wanted thing).
  */

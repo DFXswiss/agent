@@ -929,9 +929,24 @@ the user can read (from the verified log; others are never requested), newest ac
 workgroup merged with per-workgroup cursors (a row is shown only when no unloaded row can precede it). The page head
 has "Tasks", its introduction and "Capture task" (the form is collapsed initially). The one view switch of ADR-455
 offers List, Table and Board; `?view=<id>` names an applied saved view, never a presentation mode. The first white card
-has title search, organization where applicable, workgroup, "Only my tasks" and reset. The closed
+has title search, organization where applicable, workgroup, the switch "All tasks | My tasks" and reset. The closed
 "More filters and figures" card contains the counters, situation, task state and order plus status, urgency, person,
 topic, GitHub organization and repository.
+
+**My tasks.** "All tasks | My tasks" (`tasks.whose`; the app's one switch, `ToggleGroup`: two buttons with
+`aria-pressed`, each at least 44 px high) narrows the dashboard with one click to the tasks the reader created or is
+assigned to, in the list, the table and the board alike and on every screen size; it replaced the checkbox "Only my
+tasks". The hub applies it: every list is asked with `mine=1` (03-api.md §4.6) and the counters with the same, so the
+result is complete without a scan and the counters count the same set. The hub resolves the reader from the signed
+request – the request names no person – and counts as the reader's own also what an agent account of the reader
+created or is assigned to. A row does not say whose task it is, so such a list takes no new row from a live frame and
+loads again when a row of its workgroups appears or changes its state, status, urgency or person (as a list by
+situation does). While it is on, the counters per status ("To do", "Begun", "Completed"; a click filters, a second
+click clears) and the order stand right below the switch (`tasks.mine`) instead of in the closed card – each once on
+the page –, and everything else stays in the closed card; the page opens as before, with nothing of it shown. The
+choice is kept in the address (`?mine=1`; `?mine=0` switches it off against an applied saved view that keeps it; any
+other value is ignored), so a reload and a shared link show it, each reader with their own tasks; a saved view keeps it
+as its filter `mine` (below), and a view that kept "only mine" of an earlier version applies as "My tasks".
 
 **List.** From `md` it is one table-like white card with a gray 1 px border, shared header and row separators: Title,
 Workgroup, Status, Owner and Last activity. The title cell keeps every secondary fact of §5.1; Status is the mark
@@ -965,7 +980,8 @@ hub's attention list of its category (`GET /v1/orgs/{org}/attention`, "Waiting f
 today" with `since` = local midnight) with the entries, actions and paging of §4.0, and the other filters give way to
 it. "All tasks" returns to the full list. This situation view keeps its row entries and has no view switch.
 
-**Bounded search.** Titles are encrypted, so "only mine" and the title search filter the loaded rows. One search request
+**Bounded search.** Titles are encrypted, so the title search filters the loaded rows ("My tasks" does not: the hub
+applies it, above). One search request
 (a new search text or filter) loads at most 10 further pages, one page of the binding list at a time, and stops earlier
 once 50 rows match or no list has a further page; a load already running is awaited, a replaced request stops. Then the
 list says "Searched the N most recent tasks." ("Searched X of N tasks." once the hub reports a total) with a "Search
@@ -1002,8 +1018,8 @@ chose one by its organization's route with `wg`, several by `GET /v1/me/tasks/co
 100, more stay pending alike; HOME-TOTALS, rule E-58; under the hub filters of the list);
 a click on a
 counter sets that filter, a second click clears it (the tiles are also a filter of both task lists). They load
-again when a filter changes, when a row of the shown workgroups appears or changes its state, status or urgency, and
-after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
+again when a filter changes, when a row of the shown workgroups appears or changes its state, status, urgency or
+person, and after a reconnect; a list filtered by group loads again then too (a row frame does not carry the group); a failed request keeps
 the last numbers and says so. The closed "More filters and figures" card contains those counters and the remaining
 filters. Sort: latest activity (default), newest, most urgent (`order=urgency`), and by consumption
 (ADR-477 §4, §7): most tokens, highest comparison value, most CPU core time, highest memory peak, longest runtime,
@@ -1128,7 +1144,7 @@ change that keeps the name, or changes only its case, checks none. An order by c
 saved with the latest activity first, and a line under "Save view" says so (`views.order-not-kept`). The body is `body_view_profile` of
 `contracts/events/objects.json`: only the set filters (organization and workgroup – the table's filter of the
 workgroup column is kept as `workgroups` –, state, open-task group, status, urgency, person, topic, GitHub organisation
-and repository, labels – every one of them –, the filters of custom fields, "only mine", the search `search` (the field
+and repository, labels – every one of them –, the filters of custom fields, "My tasks" (`mine`, the tasks the reader created or is assigned to, applied by the hub; the key of the former "only mine"), the search `search` (the field
 above the list, or the table's title column; no client writes `title` any more, and the web reads a view's `title` – of
 an earlier version – as the search when the view has no `search` and ignores it beside one), the table's ranges `number` (`min`/`max`), `created` and `activity` (`from`/`to`, days) and "Only not
 unique" `not_unique: true`), the column keys of `view_column`, their display names

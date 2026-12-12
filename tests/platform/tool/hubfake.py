@@ -39,6 +39,7 @@ from agent_hub.placement.service import shown as placement_shown
 from agent_hub.requests import purposes
 from agent_hub.scheduler.load import Pin
 from agent_hub.sessions import rows as hub_rows
+from agent_hub.tasks.routes import MINE
 from agent_platform.batch import build_batch, make_wrap
 from agent_runner.crypto import agent as agent_crypto
 from agent_runner.crypto import enroll
@@ -1192,11 +1193,27 @@ class HubFake:
         state = request.query.get("state")
         if state is not None and state not in TASK_STATES:  # the hub filters by its task states only
             return 400, {"error": "request_invalid", "detail": {"pointers": ["/state"]}}
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         rows = [t["task"] for t in reversed(self.tasks.values()) if t["task"]["wg_id"] == wg]
         rows = [r for r in rows if state is None or r["state"] == state]
+        rows = self._mine(request, rows)
         start = int(request.query.get("before", "0"))
         end = start + int(request.query.get("limit", "50"))
         return 200, {"tasks": rows[start:end], "next_before": str(end) if end < len(rows) else None}
+
+    def _mine(self, request: Request, rows: list[Json]) -> list[Json]:
+        """The rows of "My tasks" when the request asks for them (`mine=1`, contracts/changes/MY-TASKS.md), else every
+        row: the tasks the caller created or is assigned to - their owner or their person is the caller or an agent
+        account of the caller (`agent_hub.tasks.read.MINE_SQL`; the caller of an agent is its user)."""
+        if not MINE[request.query.get("mine")]:
+            return rows
+        caller = cast(str, request.user)
+        own = {caller}
+        for org in self.orgs.values():
+            principals = org.log.state.principals
+            own |= {name for name in principals if org.log.state.acting(name) == caller}
+        return [row for row in rows if row["owner_id"] in own or row.get("assignee_id") in own]
 
     @staticmethod
     def _tally(rows: list[Json]) -> Json:
@@ -1213,23 +1230,28 @@ class HubFake:
         """The dashboard counters (ADR-108 section 1) of the org's tasks the fake holds, of one workgroup with `wg`."""
         if self._member(request, org) is None:
             return 404, {"error": "not_found"}
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         wg = request.query.get("wg")
         rows = [
             t["task"]
             for t in self.tasks.values()
             if self.org_of_wg(t["task"]["wg_id"]) == org and wg in (None, t["task"]["wg_id"])
         ]
-        return 200, self._tally(rows)
+        return 200, self._tally(self._mine(request, rows))
 
     def r_me_task_counts(self, request: Request, body: Any) -> tuple[int, Any]:
         """`GET /v1/me/tasks/counts` (HOME-TOTALS): the dashboard counters over every org of the user but the ones
         `exclude_org` names, or over the workgroups `wg` names (each in an org of the user, else 404), as the hub
         counts them."""
+        if request.query.get("mine") not in MINE:
+            return 400, {"error": "request_invalid", "detail": {"pointers": ["/mine"]}}
         chosen = request.lists.get("wg", [])
         if chosen:
             if any(self._member(request, self.org_of_wg(wg) or "") is None for wg in chosen):
                 return 404, {"error": "not_found"}
-            return 200, self._tally([t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen])
+            rows = [t["task"] for t in self.tasks.values() if t["task"]["wg_id"] in chosen]
+            return 200, self._tally(self._mine(request, rows))
         excluded = request.lists.get("exclude_org", [])
         each = [
             self.r_task_counts(request, body, org.id)[1]

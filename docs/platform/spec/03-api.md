@@ -291,7 +291,7 @@ stalled delivery while no prompt of the queue is routed to it (without a termina
 after the idle time, ADR-544); `start` with a prompt, an analysis or for the hosted
 orchestrator is `400 request_invalid` at `/start`; a repetition with `start` of a task without a main session (a
 captured one) is `409 id_conflict`. `GET /v1/workgroups/{wg}/tasks`
-filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`). Title, description, GitHub organisation and
+filters by `status`, `urgency`, `assignee` and `topic` (an ID or `none`), and by `mine` ("My tasks", below). Title, description, GitHub organisation and
 repository are sealed in `task.meta` (§10), topic names in `topic.profile`.
 
 **Jira-like tickets (ADR-455).** `POST /v1/tasks` takes `imported: true` for a captured task from a bulk import (only
@@ -335,6 +335,15 @@ waiting,no_agent}` (ignoring the `overview` filter). A captured task nobody star
 `attention.recheck`) and counts as `no_agent`. Both also take `situation=answer|person|merge|decision|stuck|result|todo|working` (HOT-53, as for
 `…/attention`); the counts answer `by_situation {answer,person,merge,decision,stuck,result,todo,working}` (ignoring the
 `overview` and `situation` filters) - the same numbers as the start page's tiles and `task overview`.
+
+**My tasks (contracts/changes/MY-TASKS.md).** `GET /v1/workgroups/{wg}/tasks`, `GET /v1/orgs/{org}/tasks/counts` and
+`GET /v1/me/tasks/counts` take `mine=0|1` (the form of `…/attention`; any other value is `400 request_invalid`
+`/mine`). `mine=1` keeps, and counts, only the tasks the caller created or is assigned to: the task's `owner_id` or
+its `assignee_id` is the caller or an agent account of the caller. It combines with every other filter and order, and
+the counters keep their facets. The caller is the authenticated principal of the request, for an agent its user; the
+query names no person, so it selects nobody else's tasks, and the rights of the three routes are unchanged – it only
+narrows what the caller reads anyway. The web client's "My tasks" and the agent tool's `task overview --mine` are this
+filter; neither works out from a row whose task it is.
 
 **Local sessions (E-47, removed by ADR-484).** The hub takes no local session any more: `POST /v1/tasks` names no
 `local_session` (an old client that sends it gets `400 request_invalid`), and `POST /v1/sessions/{session}/local`
