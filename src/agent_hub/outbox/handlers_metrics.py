@@ -32,6 +32,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
+from agent_hub.capacity.room import _readable_time
 from agent_hub.errors import HubError
 from agent_hub.monitoring.read import MEMORY_COLUMNS
 from agent_hub.outbox.base import ItemContext, moment, session_on_device
@@ -80,13 +81,16 @@ def _without_since(entry: dict[str, Any]) -> dict[str, Any]:
 
 def steady_entries(stored: list[dict[str, Any]] | None, reported: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """The entries to store (module docstring): the stored ones when `reported` names the same waiting requests in the
-    same order, each `since` less than `SINCE_JITTER` from the stored one; else the reported ones."""
+    same order, each `since` less than `SINCE_JITTER` from the stored one; else the reported ones. A `since` that
+    cannot be read (it has the contract's form but is no real date, such as 02-31) proves no jitter: the reported
+    entries are stored, and the item is never refused for it (`_readable_time`, as the capacity rules read it)."""
     if stored is None or len(stored) != len(reported):
         return reported
     for old, new in zip(stored, reported, strict=True):
         if _without_since(old) != _without_since(new):
             return reported
-        if abs(moment(old["since"]) - moment(new["since"])) >= SINCE_JITTER:
+        was, now = _readable_time(old.get("since")), _readable_time(new.get("since"))
+        if was is None or now is None or abs(was - now) >= SINCE_JITTER:
             return reported
     return stored
 

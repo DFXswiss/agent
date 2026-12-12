@@ -136,18 +136,39 @@ def test_the_same_queue_again_moves_its_time_and_keeps_no_version(outbox: Outbox
 
 
 def test_a_queue_that_changed_keeps_the_replaced_one(outbox: Outbox) -> None:
-    """A `since` a second or more away is another wait (a new hold of the same task), and another reason, another
-    request or another order is another queue: each replaces the stored entries and keeps them in `row_history`."""
+    """A `since` a second or more away - later or earlier - is another wait (a new hold of the same task), and another
+    reason, another request or another order is another queue, in any entry, not only the first: each replaces the
+    stored entries and keeps them in `row_history`."""
     device = outbox.device.id
-    since = outbox.now(-90)
-    first = queue(entry(since), entry(outbox.now(-30), task_id=None))
-    later = queue(entry(shifted(since, 1000)), entry(outbox.now(-30), task_id=None))
-    other_reason = queue(entry(shifted(since, 1000), reason="cpu"), entry(outbox.now(-30), task_id=None))
-    for seq, reported in enumerate((first, later, other_reason), 1):
+    since, held = outbox.now(-90), outbox.now(-30)
+    other_task = "01930014-0000-7000-8000-0000000000a2"
+    first = queue(entry(since), entry(held, task_id=None))
+    later = queue(entry(shifted(since, 1000)), entry(held, task_id=None))
+    other_reason = queue(entry(shifted(since, 1000), reason="cpu"), entry(held, task_id=None))
+    earlier = queue(entry(since, reason="cpu"), entry(held, task_id=None))  # 1 s before the stored since
+    second_later = queue(entry(since, reason="cpu"), entry(shifted(held, 1000), task_id=None))  # only the 2nd entry
+    second_other = queue(entry(since, reason="cpu"), entry(shifted(held, 1000), task_id=other_task))
+    queues = (first, later, other_reason, earlier, second_later, second_other)
+    for seq, reported in enumerate(queues, 1):
         pushed = sample("device", device, outbox.now(15 * seq), vm_queue=reported)
         assert outbox.statuses(item(seq, "metrics", {"samples": [pushed]})) == [(seq, "ok", None)]
-    assert stored(outbox)[0][3] == other_reason["entries"]
-    assert [found for found, _counts in kept_versions(outbox)] == [first["entries"], later["entries"]]
+    assert stored(outbox)[0][3] == second_other["entries"]
+    assert [found for found, _counts in kept_versions(outbox)] == [each["entries"] for each in queues[:-1]]
+
+
+def test_a_since_that_is_no_real_date_never_refuses_the_items_after_it(outbox: Outbox) -> None:
+    """Review 2 of #1021: a `since` of the contract's form that is no real date (02-31) is stored as it came; the
+    comparison with the next sample reads it tolerantly, so the later items of the device are accepted with all their
+    samples, the reported entries are stored and the replaced ones kept - also when the unreadable one is reported."""
+    device = outbox.device.id
+    impossible = "2026-02-31T00:00:00.000Z"
+    since = outbox.now(-90)
+    queues = (queue(entry(impossible)), queue(entry(since)), queue(entry(since)), queue(entry(impossible)))
+    for seq, reported in enumerate(queues, 1):
+        pushed = sample("device", device, outbox.now(15 * seq), vm_queue=reported)
+        assert outbox.statuses(item(seq, "metrics", {"samples": [pushed]})) == [(seq, "ok", None)]
+    assert stored(outbox)[0][3] == queues[-1]["entries"]
+    assert [found for found, _counts in kept_versions(outbox)] == [queues[0]["entries"], queues[2]["entries"]]
 
 
 def test_only_a_device_sample_carries_a_queue_and_its_shape_is_closed(outbox: Outbox) -> None:
