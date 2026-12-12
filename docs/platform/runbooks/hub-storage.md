@@ -27,7 +27,8 @@ The database therefore grows; section 6 says how to size the disk.
   - Where: `storage-cleanup --phase terminal` once (section 3), `hub.prune_terminal`
   - What is kept: nothing: a recorded exception to E-66 until the owner decides between E-46 and E-66
 - Data: Tool, file and run events
-  - Bound of the live table: `input`, `result_summary`, `patch` at most 8192 characters; `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
+  - Bound of the live table: `input`, `result_summary` and `input_summary` at most 8192 characters; a `session.file` holds no patch since the owner decision of 2026-12-12 (ADR-025 addendum);
+    `workvm.run` and `test.run` no output and only the command's program name (with its size, SHA-256 and line count) since the owner decision of 2026-12-12 (before: the output's head and tail, 8192), the whole output in its log
   - Where: the runner before sealing
   - What is kept: the events (append-only)
 - Data: Outbox receipts

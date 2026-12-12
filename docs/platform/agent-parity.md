@@ -1484,8 +1484,11 @@ capturing a task and managing other sessions it does as its person does in the w
 - Actions: task-mode-on
   - Hosted orchestrator: allowed for the modes its own task passes on (`way: inherited`); any other `403 mode_needs_instruction`
   - Reason: ADR-098 §3: a session and its agent switch a mode on only with the quote of the person's instruction (operation `task.mode`), which the profile `orchestrator` does not have; written exception in ADR-320 §3 (provisional, the orchestrator points the person to the web), decision open in KONZEPT part D (E-49)
-- Actions: every other action (organizations, members, workgroups, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`)
-  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden`)
+- Actions: org-list, workgroups-list
+  - Hosted orchestrator: allowed (`org list`, `wg list --org`)
+  - Reason: reads (`GET`): where a task belongs; the ADR-320 §3 amendment of 2026-12-12 (the owner's requirement: it acts across the organizations its user may act in)
+- Actions: every other action (organization and workgroup changes, members, devices, whiteboards, credentials, billing, GitHub, tests, community, task-fields after the capture, task-agent-profile, the generic `api`)
+  - Hosted orchestrator: refused (`not_in_session`, hub `403 forbidden` for a write)
   - Reason: ADR-320 §3
 
 ## Without a person

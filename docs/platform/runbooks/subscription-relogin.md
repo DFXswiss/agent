@@ -15,8 +15,11 @@ Until the
 central executor takes `claude.login` and the checks (ADR-538 P2), the "device" and "platform device" of this runbook
 are the runner devices of the platform: that is the **legacy path**, which ends with the strip
 ([runner-installation.md §7](runner-installation.md#7-strip-an-existing-runner-device)).
-The commands of the agent
-tool stay the same; only the place that answers them moves.
+Once a central executor is
+named ([central-executor.md §4](central-executor.md#4-name-it-the-central-certificate)), the hub prefers it for these
+requests, and it measures and renews the subscriptions.
+The commands of the agent tool stay the same; only the place
+that answers them moves.
 
 ## 1. Automatic login: only with its own mailbox and the stall fixed
 

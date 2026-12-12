@@ -13,6 +13,8 @@ The cutover to production is a separate plan: [CUTOVER.md](../CUTOVER.md).
   - Covers: Building, rolling out and retiring the golden image
 - Runbook: [claude-code-upgrade-gate.md](claude-code-upgrade-gate.md)
   - Covers: Changing the pinned Claude Code version: attack suite, model-double E2E, PERF-01
+- Runbook: [central-executor.md](central-executor.md)
+  - Covers: The central executor of the platform (rule E-62, ADR-538 step P2): installation, enrollment and certification, the central certificate that gives the host its role, verification by log lines and audit rows, a second executor, the way back; the host decision D-538-2 and the open decisions D-538-1 and D-538-4
 - Runbook: [runner-installation.md](runner-installation.md)
   - Covers: Runner installation as LaunchDaemon, configuration, `doctor`, operator markers, failing inbox consumers, uninstall, stripping an existing runner device (rule E-62, ADR-538)
 - Runbook: [operator-subscriptions.md](operator-subscriptions.md)

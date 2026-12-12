@@ -15,7 +15,7 @@ The text below is the decision as it was.
 > is removed in guest, runner, hub and web, and the stored recordings are deleted
 > (`contracts/changes/E-46.md`).
 > The view of a session shows its **text protocol**
-> (prompts, outputs, tool calls with their results, hook decisions, file changes).
+> (prompts, outputs, tool calls - since 2026-12-12 only their facts, no result text -, hook decisions, file changes).
 > What stays of this ADR: there is no
 > terminal input path - no hub endpoint, frame or guest endpoint accepts keystrokes; prompts are signed `prompt` events
 > delivered by the runner (the text messages of a local session, `session.input` of

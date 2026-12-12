@@ -180,6 +180,9 @@ tool, no web search).
 - What: read state and messages
   - Agent tool command (MCP server `orchestrator`): `task show`, `task follow`, `task wait`, `task overview`, `task list`, `task queue`, `session show`; the platform tools `get_context`, `list_tasks`, `get_task`, `get_task_messages`, `get_notifications`
   - Hub route: `GET`
+- What: read its user's organizations and their workgroups, to capture a task where it belongs (the amendment of 2026-12-12 below)
+  - Agent tool command (MCP server `orchestrator`): `org list`, `wg list --org`
+  - Hub route: `GET`
 - What: stop or interrupt a session
   - Agent tool command (MCP server `orchestrator`): `session stop`, `session interrupt`
   - Hub route: `POST /v1/sessions/{session}/control`
@@ -251,8 +254,19 @@ The mode routes judge the orchestrator's agent as every agent inside a platform 
   `get_task_messages` and `get_notifications` (`profiles.disallowed_tools`); the PreToolUse hook refuses every
   withheld tool as well (rule 2; `Write`/`Edit` with the sentence `write_orchestrator`, rule 5).
 - **The agent tool**: in a session (session mode) it runs only the commands of the table
-  (`agent_platform.relay.SESSION_ALLOWED`): no organization, workgroup, member, device, whiteboard, credential,
-  billing, GitHub, test or community command and no generic `api` call (`not_in_session`).
+  (`agent_platform.relay.SESSION_ALLOWED`): no organization or workgroup command but the two reads below, no member,
+  device, whiteboard, credential, billing, GitHub, test or community command and no generic `api` call
+  (`not_in_session`, whose `next` names the commands of the table).
+- **Amendment (2026-12-12, the owner's requirement)**: the hosted orchestrator "can act across the organizations its
+  owner may act in" and "can run `task list --org <DFX org>`".
+  It therefore reads its user's organizations and
+  workgroups (`org list`, `wg list --org`), to capture a task where it belongs, and lists the tasks of any of them
+  (`task list --org`, which the table already held).
+  Both are reads: the hub's `ORCHESTRATION_WRITES` and the runner's
+  relay limit stay as they are.
+  The platform tools `list_tasks` and `get_task` of its session keep reading only the
+  session's own workgroup (ADR-089, ADR-636); a task of another workgroup or organization is read with `task show` and
+  `task list`.
 - **The hub**: the agent of a hosted orchestrator's session passes only the writes of the table
   (`agent_hub.agents.scope.ORCHESTRATION_WRITES`, `403 forbidden` otherwise); its reads stay open, because reading a
   task's state and messages needs its user's logs, keys and rows.
@@ -335,7 +349,7 @@ It stays: the orchestrator
 session still writes no context checkpoint.
 Instead:
 
-- **Pause** (idle suspend, a device restart, a release of the runner, a billing pause): the session's VM is stopped and
+- **Pause** (idle suspend, a device restart, a release of the runner): the session's VM is stopped and
   kept, so the orchestrator's keys stay where they were – on the VM's disk on the executing device, never anywhere
   else.
   The hub **does not revoke the hosted orchestrator when its session is suspended** (`hosted.keeps_on_suspend`;
@@ -345,6 +359,12 @@ Instead:
   once the session runs; the session's agent is then reloaded with the second MCP server between turns.
   No new
   approval.
+  A pause whose VM keeps running (a billing, model or golden pause suspends only the agent's unit; the runner
+  resumes it on the same VM - a golden pause only when the session is woken before the switch moves it, which
+  otherwise takes it to the new guest, below) keeps the claim and the tool's server as well; every launch of the claimed
+  orchestrator's session carries the second MCP server (`agent_guest.orchestrator.launch_configs`), which the guest
+  serves while the session starts, so the resumed agent has its tools from its first turn (before 2026-12-12 it ran
+  without them until the session was stopped).
 - **VM switch** (a new golden, ADR-093): before a running VM goes away and at every reconcile after the claim, the
   runner reads the claimed orchestrator's state from the guest (`POST /v1/sessions/{id}/orchestrator/export`, the agent
   tool's state directory: its key pair, pinned keys and small records) and seals it **under the user's credential key

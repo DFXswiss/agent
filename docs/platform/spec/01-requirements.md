@@ -1492,8 +1492,8 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
   - Where: [ADR-109](../adr/109-prompt-attachments.md)
 - ID: E-46
   - Ref: [E-46](../KONZEPT.md#e-46)
-  - Rule (short): The platform stores and transmits text only, like Git: no screen, terminal or video recording (no `session.terminal`, asciicast file, screencast or video) in guest, runner, hub, checkpoints, backups or web; Claude Code is logged as text (prompts, outputs, tool calls with their results, hook decisions, file changes as text or a Git state);
-    existing recordings are deleted, and a check keeps a recording from coming back.
+  - Rule (short): The platform stores and transmits text only, like Git: no screen, terminal or video recording (no `session.terminal`, asciicast file, screencast or video) in guest, runner, hub, checkpoints, backups or web;
+    Claude Code is logged as text (prompts, outputs, tool calls - since 2026-12-12 only their facts, no result text -, hook decisions, file changes as path, operation, size and digest or a Git state); existing recordings are deleted, and a check keeps a recording from coming back.
   - Status: gebaut
   - Where: supersedes [ADR-016](../adr/016-stored-read-only-terminal.md) and, as far as it rests on the recording, [ADR-105](../adr/105-claude-code-view-as-task-default.md); relapse check `tests/platform/test_text_only.py`
 - ID: E-47

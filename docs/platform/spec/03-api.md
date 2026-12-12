@@ -2472,7 +2472,7 @@ requests and `GET /v1/me/devices` keep the eligibility of §4.10.
 >
 > This section describes the state built today.
 
-### 4.16a Central executors **(new, ADR-538 step P1, rule E-62)**
+### 4.16a Central executors **(new, ADR-538 steps P1 and P2, rule E-62)**
 
 A central executor is a platform device the platform log certifies like every other and that a root-signed central
 certificate names (04-crypto.md §4.15a).
@@ -2491,12 +2491,32 @@ judges only the newest of each device, the one with the highest `seq`.
   - Answer: body `{certificate}` → `{stored}`: the signature must verify under the root key, the device must be an active platform device certified at or before `seq`, and `seq` must not lie beyond the platform-log head (`400 params_invalid` otherwise; a bad signature `401 signature_invalid`);
     the same bytes as the device's newest certificate again are `stored: false`, a higher `seq` is stored next to the older ones and takes their place, a `seq` at or below the newest with other bytes `400 params_invalid` (also when a concurrent request stored the same device and `seq` first; the same bytes then are `stored: false`); nothing is changed or deleted (E-66);
     audit `platform_central.put` `{seq, replaced}` with the device; hint `reconcile` to every active platform device
+- Method and path: `POST /v1/device/renewal-handovers` **(step P2)**
+  - Auth, right: device (an active platform device that may read the owner's records, else `403 forbidden`)
+  - Answer: body `{subscription_id, owner_id, base_version, items: [{device, seq, sealed, sig}]}` (1 to 8 items; `seq` the executor's certification whose keys the item is sealed to) → `{handed, confirmed, outcome}`:
+    a runner device hands a renewal of a further subscription it stored but the hub has not confirmed (ADR-092 §2) to the central executors, each item sealed to one executor's device key and signed by the sender (04-crypto.md §4.15c).
+    `handed: false` (nothing stored): no central executor that takes the measurement is eligible for the owner, or the record is gone, primary or another owner's - the device writes the renewal itself as before.
+    Otherwise every item for a central executor of the owner whose signature verifies (`401 signature_invalid` otherwise) is stored once per sender, record, replaced version, executor and the executor's valid certification `seq` (`hub.renewal_handover.executor_seq`;
+    the same again changes nothing, an item for any other device or for an older certification of the executor is passed over, so an executor certified again with new keys gets a new copy); no such item at all: `400 params_invalid`.
+    `confirmed` with its `outcome` once an executor ended it (`written`, `gone`, `superseded`) or the newest copy of every executor is `refused`: the device deletes its row; while one copy is refused and another - of another executor or of the same executor's newer certification - is still open it is `confirmed: false` and the device keeps its row.
+    Audit `renewal_handover.put {subscription, base_version, executors}`; hint `reconcile` to the executors named
+- Method and path: `POST /v1/device/renewal-handovers/confirm` **(step P2)**
+  - Auth, right: device (the central executor that holds the copy - addressed to it and sealed to its valid certification, else `404 not_found`)
+  - Answer: body `{handover_id, outcome}` with `written` (the hub holds the renewed version), `gone` (the record no longer exists), `superseded` (a newer login replaced the renewal) or `refused` (the hand-over does not verify or open on the executor, judged at the hub's platform-log head `central.platform_head` of §6.1) → `{}`:
+    `written`, `gone` and `superseded` confirm every open hand-over of the same sender, record and replaced version, `refused` only the executor's own copy; a confirmation again changes nothing; nothing is deleted (E-66).
+    Audit `renewal_handover.confirm {subscription, base_version, sender, outcome}`; hint `reconcile` to the sender
 
 A valid central executor takes a function once its runner announces the feature of it (`Agent-Features`):
 `requests` (`central.requests`: `GET /v1/me/devices?purpose=` prefers it for every purpose but `request`, §4.1),
-`operations` (`central.operations`: credential operations are routed to it, §8.3) and `pull_outcomes`
+`operations` (`central.operations`: credential operations are routed to it, §8.3), `pull_outcomes`
 (`central.pull_outcomes`: named in the flag; `POST /v1/device/pr-outcomes` accepts the reports of every valid central
-executor for sessions on platform devices, §6.1).
+executor for sessions on platform devices, §6.1) and, since step P2, `measurement` (`central.measurement`: the
+election of the device that measures and renews an owner's subscriptions - `quota_poll_owners` of §6.1, the `quota`
+items and the renewal write of `PUT /v1/device/subscriptions/{id}` - runs among such executors only, for every owner
+one of them is eligible for, online or not: a platform device that is none of them is no candidate then, so while
+every executor of the owner is offline nobody measures; an owner no such executor is eligible for keeps the election
+of before, and a device of an organization stays a candidate as before; the runner devices hand their pending
+renewals over with the two endpoints above).
 The section `central` of `GET /v1/device/state` (§6.1) names the
 functions that run centrally now; a runner of a later step (P2-P4) stops doing what it names.
 The flag is the same for
@@ -2626,7 +2646,7 @@ receive → browser frame: p95 < 300 ms on LAN.
     `prompt_queue` (KOR-46, §4.6.4): pending prompts of this device's sessions received from the author's agent and those whose withdrawal is requested - its presence tells the runner that the hub takes `triggered_by` and `session.prompt_withdrawn`;
     ADR-081 (KOR-50): `sessions[]` also carry `fallback:{own_to_dfx,operator_to_platform}` (the owner's settings) and `model_consent` (the task's consent); `dfx_keys` only for the elected issuer, `dfx_key_held` only for an org device (one per organization it serves);
     a runner sends the items and fields of ADR-081 only to a hub whose state carries `model_fallback.api >= 1` and the cause `renewed` of `session.model_switched` (HOT-26) only with `model_fallback.api >= 2` and the cause `github_quota` of `session_wait` (HOT-52) only with `model_fallback.api >= 3` and its cause `model_retry` (FIX-02 amendment 2026-12-11) only with `model_fallback.api >= 4`;
-    `quota_poll_owners` = subscription owners whose quota this device polls (the eligible online device with the smallest ID).
+    `quota_poll_owners` = subscription owners whose quota this device polls (the eligible online device with the smallest ID; among the central executors that take the measurement only, for every owner one of them is eligible for, §4.16a, ADR-538 step P2).
     After a local store wipe the runner continues its outbox at `last_origin_seq + 1` and never re-delivers the prompts in `delivered_prompt_event_ids`.
     `resume_from` and `context` only on main sessions (§4.6.3).
     `task_closed: true` while the session's task is closed (KOR-43: the runner deletes the task's work VMs at once).
@@ -2664,9 +2684,10 @@ receive → browser frame: p95 < 300 ms on LAN.
     `ci_handovers:[{handover_id,session_id,task_id,wg_id,org_id,object_id,state:"booked"|"running",cancel?}]` – CI checks handed to this device, and `ci_handovers_out:[{handover_id,target_id,state:"booked"|"running"|"ended"|"gone",result,started_at?}]` – the checks this device handed away that are open or ended in the last hour (the hub keeps every one),
     from which it answers the controller's `result` (16-ci-runners.md §18.1 step 5; `started_at` the hub time the target reported `running`, absent: it never started there, so the source may run a `gone` check itself);
     `handover_room:true` – behind `AGENT_HUB_CAPACITY_MOVE`, this device is short for a CI check and another device has room (a hint: the CI area may answer the controller's capacity probe with fits and hand the check over, which may still be refused).
-    `central:{api:1,functions,executor,certificates,operations,routed}` (rule E-62, ADR-538 step P1, §4.16a; `agent_hub.central.device_state`), sent to every active device:
-    `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization), `operations` for a central executor the accepted operations routed to it,
-    `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently.
+    `central:{api:2,functions,executor,certificates,operations,routed,renewals,platform_head?}` (rule E-62, ADR-538 steps P1 and P2, §4.16a; `agent_hub.central.device_state`;
+    `api` 2 since step P2: the function `measurement` and `renewals`), sent to every active device: `functions` the functions that run centrally now (empty for a device of an organization and while no valid central executor announced one), `executor` the device is named in a valid central certificate, `certificates` the valid central certificates (empty for a device of an organization),
+    `operations` for a central executor the accepted operations routed to it, `routed` for the device of the sessions its operations routed to a central executor that are open or ended recently, `renewals` for a central executor the pending renewals runner devices handed to it that nobody confirmed (`[{handover_id,device_id,subscription_id,owner_id,base_version,sealed,sig}]`, oldest first,
+    at most 8), `platform_head` for a central executor the `seq` of the hub's stored platform-log head (it refuses a hand-over whose sender its copy shows decertified or whose signature fails only once its verified copy reached it).
     Each absent: nothing of it
 - Endpoint: `POST /v1/device/platform-join` **(ADR-471)**
   - Right: device
@@ -2800,7 +2821,8 @@ receive → browser frame: p95 < 300 ms on LAN.
   - Request → Response: `?wg_id=` → `{id,owner_id,wg,record}`: the owner's `personal_rules` record of that workgroup by its mirror; `404` when there is none (the runner then uses the general record) or the device is not eligible (ADR-478 §3); the runner uses a record only when its sealed `wg` is the session's workgroup.
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §2 (rule [E-62](../KONZEPT.md#e-62), P4): the central executor reads the record and hands the rules to the guest sealed; a runner device of the platform is no longer eligible
 - Endpoint: `PUT /v1/device/subscriptions/{id}`
-  - Right: as above, while answering a `claude.login` of that user (`request_id`), or without `request_id` to re-seal a further subscription whose stored epoch is older than the owner's current one, or to renew one (ADR-092 §2: the device measures the owner now – `quota_poll_owners` – or wrote the stored version itself)
+  - Right: as above, while answering a `claude.login` of that user (`request_id`), or without `request_id` to re-seal a further subscription whose stored epoch is older than the owner's current one, or to renew one (ADR-092 §2: the device measures the owner now – `quota_poll_owners` – or wrote the stored version itself;
+    the latter no longer for a platform device once a central executor that takes the measurement is eligible for the owner, §4.16a, ADR-538 step P2: it hands its renewal over instead; a central executor that takes the measurement writes such a renewal also when another executor measures - one handed to it, or its own after the duty moved, `expected_version` keeping a stale write out)
   - Request → Response: `{owner_id,record,expected_version,request_id?}` → `{version}`; never the primary record (`403 forbidden`)
 - Endpoint: `GET /v1/device/requests/{id}` / `POST /v1/device/requests/{id}/responses`
   - Right: device addressed

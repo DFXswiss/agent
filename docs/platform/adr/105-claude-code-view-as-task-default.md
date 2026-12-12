@@ -17,7 +17,8 @@ The text below is the decision as it was.
 > shows the recorded TUI (`TerminalView`, xterm.js, the input laid over the TUI's box): there is no recording any
 > more.
 > It shows the task's **text protocol** in the look of Claude Code (dark, terminal font, its colours and
-> symbols) - prompts, outputs, tool calls with their results, hook decisions, file changes - with the one input docked
+> symbols) - prompts, outputs, tool calls (since 2026-12-12 only their facts, no result text), hook decisions, file
+> changes - with the one input docked
 > at the bottom (Enter sends a signed prompt, Esc interrupts).
 > Tab id `terminal` and view type `task.terminal` stay for
 > links.

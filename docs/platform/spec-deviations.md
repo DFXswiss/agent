@@ -790,6 +790,7 @@ ADRs exist in both repositories and are cited by number only.
   - Handling: spec updated
 - §: §10.6 (polling device)
   - As built: The hub picks the online device with the smallest ID among the devices eligible for the owner's `CK` (`device/state.quota_poll_owners`, authoritative); a device that is not online polls for nobody (agent-core: `src/agent_hub/usage/polling.py:7-10,40`).
+    Since ADR-538 step P2 the election runs among the central executors that take the measurement only, for every owner one of them is eligible for (03-api.md §4.16a).
   - Source: agent-core: decisions/HUB-14.md #11
   - Handling: as built
 - §: §11.1 (one active request)
