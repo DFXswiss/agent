@@ -6301,7 +6301,7 @@
     },
     "pr_link_auto_merge": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the hub's ordered merge is open with the workgroup switch on and a merge account, until the device's outcome of it is taken; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
+      "description": "contracts/changes/ADR-695.md: auto-merge of a pull-request link as the hub decides it: the setting of the link (inherit: the working mode auto_merge of the link's task decides), its extra conditions, whether the link is a candidate (effective: the setting or the task's mode wants it, the workgroup switch is on with a merge account, the task is open, the pull request has no outcome and the hub has not stopped or merged it), the state (null for a link nothing wants, for a link of a closed task and for a link whose pull request ended without the hub's merge, only the hub's own merged stays shown, and merging while the outcome of the hub's ordered merge is pending, until the device's outcome of it is taken, also instead of waiting with workgroup_off or no_merge_account; a link its setting or its task's mode wants, while its task is open and its pull request has not ended, shows waiting already before the hub's first decision), the first missing condition or the outcome (reason), the refusals of the current head and the time of the last change of the state",
       "properties": {
         "setting": {
           "type": "string",
@@ -6393,10 +6393,17 @@
     },
     "auto_merge_assignment": {
       "type": "object",
-      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link: the merge account (identity_id, the only identity the device merges with), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet",
+      "description": "contracts/changes/ADR-695.md: the auto_merge of an assignment item of GET /v1/device/pr-watch, present only for a candidate link and for a link whose outcome is pending (the hub ordered a merge and has not taken its outcome): the merge account (identity_id, the only identity the device merges with; null for a link whose outcome is pending while the workgroup switch is off or names no valid merge account), the built-in protected paths of ADR-695 section 4 (globs, ** and * as in .gitignore), the branches that are never an auto-merge base, the extra named checks of the link, and the merge the hub ordered that the device has not reported yet (attempt, only while the link is a candidate that no person's setting restarted since the order; null otherwise, and then pending_attempt names that attempt's ID for the report only: the device never carries it out, reports the outcome it stored for it, and records and reports an attempt it has no row for as outdated; a device that cannot open the link carries out neither attempt nor pending_attempt and reports the attempt either names like a pending one)",
       "properties": {
         "identity_id": {
-          "$ref": "../common.json#/$defs/uuid"
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "protected_paths": {
           "type": "array",
@@ -6432,6 +6439,19 @@
               "type": "null"
             }
           ]
+        },
+        "pending_attempt": {
+          "description": "contracts/changes/ADR-695.md: present only for a link whose outcome is pending and that may not carry it out (attempt null: no candidate, or restarted by a person's setting): the ID of the attempt the hub ordered and has not taken the outcome of, for the report only - never an order",
+          "type": "object",
+          "properties": {
+            "id": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "id"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [
