@@ -7,9 +7,10 @@
 - `POST /volume/invite {}`: a new admin invitation of the volume org (`{"code"}`), joined by a browser user of a
   volume project with the suite's `joinWithCode` (its own passkey and identity).
 - `POST /volume/joined {"user_id"}`: what the joined user needs to see at volume: the notifications (rows of the
-  notifications area, content-free), the platform role `inviter` (the platform invitations screen and the platform
-  overview) and, once per hub, the fleet of the platform overview (`fleet`: further devices, VMs of every group,
-  foreign organizations).
+  notifications area, content-free), the founder's direct messages to the user (`direct_messages`: one conversation of
+  `COUNTS["direct_messages"]` long messages, sealed to the user's key, ADR-1050), the platform role `inviter` (the
+  platform invitations screen and the platform overview) and, once per hub, the fleet of the platform overview
+  (`fleet`: further devices, VMs of every group, foreign organizations).
 - `POST /volume/subscriptions {"user_id"}`: what the Claude subscriptions of the joined user need at volume, after the
   user's own client wrote the records (`web/e2e/volume/fixtures.ts`; a record is sealed under its owner's credential
   key, which this process never holds): their readings, the usage per person and session, and the subscriptions of

@@ -75,8 +75,9 @@ There is no deletion of a message in this version.
 A new message writes one notification row of the new kind `message.direct` to the recipient person (`ref` =
 `<sender>:<message>`), in the storing transaction; after the commit the row goes out as the frame `notification` with
 the recipient's unread count (`publish_rows`), and the frame `direct_message` goes to the sender's and the recipient's
-channels, so every open client of both persons reads the conversation again. No push notification is sent for this
-kind in this version.
+channels, so every open client of both persons reads the conversation again. The row is also pushed to the
+recipient's installed apps (ADR-456) as the variant `message`, whose sentence the service worker has; the push names
+neither the sender nor the text.
 
 ### 5. Reading
 
@@ -247,7 +248,10 @@ Read actions: `direct_messages.conversations`, `direct_messages.list`, `direct_m
 - `hub.notification.kind` and `notification_kind` of `contracts/api/objects.json` gain `message.direct`.
 - `detail`: `{"from": <user>, "message": <id>}` from `ref` `<sender>:<id>` (null for another form).
 - `target`: `{"kind": "messages", "org": <org>, "with": <sender>}`.
-- No push variant in this version.
+- Push (`agent_hub.push.sender.VARIANTS`): `message.direct` → variant `message`, `url` `/notifications`, `tag`
+  `message.direct:<notification>`, urgency normal; the payload is the content-free one of every pushed kind (`v`,
+  `kind`, `variant`, `url`, `tag`, `notification_id`, `lang`, `unread`) and carries neither the row's `ref` (the
+  sender's ID) nor any text; `web/public/sw.js` turns the variant into a fixed sentence.
 
 ### C6. Live frame
 
