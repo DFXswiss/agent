@@ -90,14 +90,6 @@ Eine einladungsbasierte, verschlüsselte Plattform für KI-gestützte Aufgaben. 
 
 ### 4. KI-Laufzeit und Modellzugang
 - <a id="k-4-b1"></a>In Version 1 wird **Claude Code** als einzige Agentensoftware verwendet.
-  *Amended by [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (owner decision 12.12.2026):
-  Neben Claude Code sind **Codex** (OpenAI, Agentenprogramm `codex-app-server`, Providerfamilie `openai`) und die
-  **Antigravity CLI `agy`** (Google, Modell Gemini 4 Neon, Agentenprogramm `antigravity-cli`, Providerfamilie
-  `google`) erlaubte Agentenprogramme, je mit Abo-Login (ChatGPT-Plan bzw. Google AI Pro/Ultra) oder API-Key des
-  Owners. Ein Task behält seine Kombination aus Programm, Familie und Zugangsart für sein ganzes Leben, ohne Fallback;
-  jede Arbeitsgruppe hat eine Standardkombination. Schlüssel und Logins der neuen Familien laufen nie über ein
-  Runner-Gerät, sondern über das zentrale Modell-Relay von ADR-538 §3 (keine Ausnahme von [E-62](#e-62)). Hinter dem
-  Feature-Schalter `multi_agent`; lauffähig erst mit dem Relay-Teil von ADR-538 P3.*
 - <a id="k-4-b2"></a>Nutzer können eigene Claude-Abonnement-Zugangsdaten oder einen Anthropic-API-Key hinterlegen.
 - <a id="k-4-b3"></a>Bestehende SMTP-E-Mail-Login-Automatisierung aus `DFXswiss/agent` soll für Claude-Authentifizierung wiederverwendet werden.
 - <a id="k-4-b4"></a>Ohne eigene Zugangsdaten und ohne eigene Hardware verwendet das System DFX-Server sowie DFX-Modellzugang über **OpenRouter**; initiales Default-Modell: **DeepSeek**.
@@ -2716,6 +2708,37 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   Repositorys ohne `.github/a38.json` (heute lehnt die Plattform dort jeden Bericht ab, wie der Guard mit
   `not_configured`).
 
+<a id="e-81"></a>
+
+### E-81 – Weitere Agentenprogramme: Codex und die Antigravity CLI, je Task fest gewählt, Zugang nur über das zentrale Relay
+
+- **Datum:** 2026-12-12
+- **Regel:** (owner decision 12.12.2026, Pull Request #1027)
+  1. **Keine Ausnahme von [E-62](#e-62).** Schlüssel und Logins von OpenAI und Google laufen nie über ein
+     Runner-Gerät. Sie trägt das zentrale Modell-Relay von ADR-538 §3 (Paket P3); der Runner öffnet, prüft,
+     speichert und liefert sie nie.
+  2. **Weitere Agentenprogramme.** Neben Claude Code sind **Codex** (OpenAI) und die **Antigravity CLI `agy`**
+     (Google, Modell Gemini 4 Neon) erlaubte Agentenprogramme.
+  3. **Neue Providerfamilien** `openai` und `google`, getrennt genau wie `claude` und `openrouter`.
+  4. **Google:** Gemini 4 Neon über `agy`, Zugang per Google-AI-Pro/Ultra-Login oder Gemini-API-Key.
+  5. **OpenAI:** Codex per ChatGPT-Plan-Login oder OpenAI-API-Key.
+  6. **Eine Kombination für das ganze Leben eines Tasks.** Ein Task behält seine Kombination (Programm, Familie,
+     Zugangsart) in jeder Session, bei Resume, Neustart, Neuplatzierung, Nachfolger nach einem Ausfall und in jedem
+     Subagenten; kein Fallback, die bestehenden Fallback-Einstellungen gelten dafür nicht. Kann sie nicht laufen,
+     scheitert der Task sichtbar mit `combination_unavailable` und nennt, was fehlt.
+  7. **Standard je Arbeitsgruppe.** Jede Arbeitsgruppe hat eine Standardkombination (Programm, Familie, Zugangsart,
+     Modell), änderbar von ihren Admins im Dashboard, per CLI und API; ein neuer Task ohne eigene Wahl übernimmt sie
+     bei der Erstellung und behält sie. Die Migration gibt jeder bestehenden Arbeitsgruppe `claude-code` / `claude` /
+     ihre heutige Zugangsart / Modell leer.
+- **Wortlaut:** die Entscheide 1–7 des Auftraggebers vom 12.12.2026, wie sie der Auftrag des Pull Requests #1027
+  festhält (oben sinngleich wiedergegeben).
+- **Bezug:** **Ändert** [§4 Punkt 1](#k-4-b1) (Claude Code nicht mehr einzige Agentensoftware) und erfüllt
+  [§4 Punkt 6](#k-4-b6); hält [E-62](#e-62) ohne Ausnahme; erweitert [E-65](#e-65) (Modellwahl) um die Wahl des
+  Programms und [E-73](#e-73) (der Hub entscheidet den Zugang) um die Route `relay`.
+- **Umsetzung:** offen – [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md), Pull Request
+  #1027, hinter dem Feature-Schalter `multi_agent`; lauffähig erst mit dem Relay-Teil von ADR-538 P3, der einen
+  Modellschlüssel trägt (nicht auf `develop`).
+
 ## Teil C – Auslegungen, bis der Auftraggeber anders entscheidet
 
 **Dies sind Auslegungen, keine Entscheide des Auftraggebers.** Sie lösen Widersprüche zwischen Konzept und Regeln und
@@ -2943,6 +2966,7 @@ ist eine erfasste Ausnahme mit ihrem Grund.
 |---|---|---|
 | [E-11](#e-11) übrige Freigaben | Team-Organisationen brauchen für DFX-Geräte weiter die Freigabe und Plattform-Einladungen die Rolle `inviter`, bis der Auftraggeber nennt, welche Schalter umgelegt werden (gebaut, [ADR-079](adr/079-no-approval-as-precondition.md); ein Startguthaben gibt es nicht, [E-14](#e-14), entschieden 2026-11-25); welche Organisationen die Betreiber-Abos nutzen, entscheidet er (Liste im Plattform-Log); das Betreiber-GitHub-Konto bleibt beim Betreiber | Entscheid des Auftraggebers, KOR-47 |
 | [E-69](#e-69) Token im Gespräch | Seit 2026-12-10 verbindet der eigene Agent des Nutzers den Bot selbst und nimmt das Token auch aus dem Chat entgegen (Nachtrag zu E-69, Regel des Auftraggebers zum eigenen Agenten); die Plattform bringt es weiterhin in kein Gespräch und kein Log | Bestätigung des Auftraggebers, dass der Nachtrag den Satz „dürfen nicht in Gesprächskontexten … erscheinen“ für ein Token, das der Nutzer selbst in den Chat schreibt, ersetzt |
+| [E-81](#e-81) Weitere Agentenprogramme | Nur Claude Code läuft; Codex und `agy` sind hinter dem Schalter `multi_agent` in Arbeit, und das zentrale Modell-Relay von ADR-538 §3, das ihre Schlüssel und Logins tragen muss, ist nicht auf `develop` | [ADR-1027](adr/1027-agent-programs-provider-families-and-access-kinds.md) (Pull Request #1027) und der Relay-Teil von ADR-538 P3, der einen Modellschlüssel trägt |
 | [E-34](#e-34), [A20](#a-20) CI-Runner | Kein CI-Dienst; selbst gehostete GitHub-Actions-Läufe laufen nicht über agent.dfx.swiss | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)) |
 | [E-35](#e-35), [E-36](#e-36) Gemeinsame Kapazität ([A21](#a-21)) | Runner laufen auf eigenen Rechnern neben der Plattform; die Kapazität der Plattform zählt nur RAM | Paket noch nicht vergeben (Entscheide [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions); [§6.6](spec/16-ci-runners.md#66-shared-capacity)) |
 | [E-34](#e-34), [E-35](#e-35) gerätegebundene Läufe | Gerätegebundene Läufe (Deploy) laufen heute auf einem Runner ausserhalb der Plattform; das widerspricht E-34 und E-35, und [A20](#a-20) erfasst sie nicht. Entschieden am 2026-11-27 (D-1 (c), [spec/16-ci-runners.md §13](spec/16-ci-runners.md#13-open-decisions)): signiertes Pull-Deployment – der Zielserver holt sein Update selbst, kein Runner auf ihm | Signiertes Pull-Deployment nach D-1 (c); Paket noch nicht vergeben |

@@ -7,7 +7,7 @@ Status: Accepted (2026-12-12, owner decision 12.12.2026 on pull request #1027, d
 which never landed. Built behind the feature switch `multi_agent` (section 8); the runtime of the new programs needs
 the relay part of ADR-538 P3 (section 7), which is not in `develop` yet.
 
-- [KONZEPT](../KONZEPT.md): [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
+- [KONZEPT](../KONZEPT.md): [E-81](../KONZEPT.md#e-81), [§4 Punkt B1](../KONZEPT.md#k-4-b1), [E-62](../KONZEPT.md#e-62), [E-65](../KONZEPT.md#e-65), [E-73](../KONZEPT.md#e-73), [§5](../KONZEPT.md#k-5)
 - Deviates from DESIGN.md: no
 - Summary: Next to Claude Code two further agent programs are allowed: Codex (`codex-app-server`, provider family `openai`) and the Antigravity CLI `agy` (`antigravity-cli`, provider family `google`, model Gemini 4 Neon), each by a subscription login of the owner or an API key of the owner. A task is pinned at its creation to one combination of agent program, provider family and access kind (taken from the workgroup's default when the creator names none) and keeps it for its whole life - every session, resume, restart, re-placement, failover successor and subagent - without any fallback; a combination that cannot run fails visibly with `combination_unavailable`. The keys and logins of the new families never touch a runner device: the central model relay of ADR-538 §3 carries them, so the feature runs only once that relay is deployed.
 
@@ -24,7 +24,9 @@ Decision of the owner, numbered after its pull request (`adr/README.md`).
 - Pull request #431 by joshuakrueger-dfx (head `7848aa0893e97a51454bbd44c1b212715333da0a`) integrated Codex and a
   Gemini runtime into the guest and the runner. It provisioned the provider keys on the runner device, which E-62
   forbids, and its draft ADR-431 never landed. Pull request #1027 replaces it; section 10 lists what was carried over.
-- On 2026-12-12 the owner decided the seven points of the next section.
+- On 2026-12-12 the owner decided the seven points of the next section. They are rule
+  [E-81](../KONZEPT.md#e-81) of KONZEPT part B, which amends [§4 Punkt B1](../KONZEPT.md#k-4-b1) (part A keeps its
+  wording, KONZEPT part D rule 4).
 
 ## Decision
 
@@ -184,7 +186,7 @@ the owner's and are not decided here; each is applied in its most restrictive re
 | b | Can the relay carry a Google AI Pro/Ultra login technically? `GOOGLE_GEMINI_BASE_URL` redirects only the Gemini API path (`modelProvider` `gemini`, API key); a signed-in `agy` sends its requests with the account session to Google's own service. Carrying the login through the relay would need the token in the VM (against decision 1) or a relay that speaks that service's protocol. | `google` / `subscription` fails with `combination_unavailable` `relay` until the relay supports it; `google` / `api_key` is the path of the first relay. |
 | c | May a ChatGPT plan login (`openai` / `subscription`) be used through a central relay under OpenAI's terms? The documents allow ChatGPT sign-in through an LLM proxy (`requires_openai_auth`), but then Codex itself sends the ChatGPT token, which would put it in the VM. A relay that injects it must hold the login and call the ChatGPT-side service for Codex. | As (b): `openai` / `subscription` waits for a relay that supports it; `openai` / `api_key` is the path of the first relay. |
 | d | Are the logins of both programs (`agy` interactive sign-in, `codex login --device-auth`) allowed from the central executor's login VMs on behalf of the owner? | Built as device requests of the central executor (section 3); used only after the owner's decision. |
-| e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default. |
+| e | Gemini 4 Neon's effort: which of `gemini-4-neon-low`, `-medium`, `-high`, `-xhigh` is the family's default model? | `model_id` null: the program's own default (Medium, `gemini-4-neon-medium`, by Google's model page). |
 
 ## Sources
 
@@ -193,11 +195,13 @@ Read 2026-12-12; official pages of the providers only.
 **Google (Antigravity, `agy`)**
 
 - [Gemini 4 Neon in Google Antigravity](https://antigravity.google/blog/gemini-4-neon-in-google-antigravity/) (blog,
-  2026-11-18): Gemini 4 Neon in the Antigravity app, the Antigravity CLI `agy` and the IDE extensions; for Google AI
-  Pro and Ultra.
-- [Choose a model](https://antigravity.google/docs/models/): model IDs by effort, `gemini-4-neon-low`,
-  `gemini-4-neon-medium`, `gemini-4-neon-high`, `gemini-4-neon-xhigh` (`--model` or `--effort`); `agy models` lists
-  the IDs an account may use.
+  2026-11-18): Gemini 4 Neon in the Antigravity app, the Antigravity CLI `agy` and the IDE extensions, for paid Google
+  AI Pro and Google AI Ultra subscribers (and enterprises through Gemini for business); context window up to 512K
+  tokens.
+- [Choose a model](https://antigravity.google/docs/models/): not on the Free and Plus plans; thinking levels Low,
+  Medium (the default), High and Extra, in the CLI the model IDs `gemini-4-neon-low`, `gemini-4-neon-medium`,
+  `gemini-4-neon-high`, `gemini-4-neon-xhigh` (`--model` or `--effort`); `agy models` lists the IDs an account may
+  use.
 - [Changelog](https://antigravity.google/docs/changelog/): CLI 1.5.12 added Gemini 4 Neon for a `GEMINI_API_KEY`;
   CLI 1.5.13 added it for Application Default Credentials (`AGY_ADC_AUTH`) and enterprise model gateways (gateway URLs
   must be `https://` unless on the same machine). The golden pins `agy` 1.5.13 or later.
