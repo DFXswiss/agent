@@ -327,6 +327,69 @@
               "access": {
                 "$ref": "../common.json#/$defs/access_order",
                 "description": "the access order of the session (ADR-818 section 5; from a hub with subscriptions.api >= 6): the model access the hub decided for it. Absent for a session the hub has not decided yet and from an older hub: a runner that obeys the orders (feature model.access_order) then starts and resumes it on no model access (session failure reason access_order_missing), and a running session keeps what it holds"
+              },
+              "program": {
+                "type": "object",
+                "description": "the hub's decision for a session of a further agent program (agent_hub.agents.programs, ADR-1027, rule E-76), with agent_program only: model_id - the model the session runs, null for the program's own default (model_id_pref and model_required follow it); models_allowed - the allow-list of the pinned provider family (the relay form's models_allowed, which the guest gateway enforces); permitted_kinds and disabled_tools - the tool kinds the guest may allow on a permission request and the program's built-in tools switched off for the session, both passed to the guest's start as tools",
+                "properties": {
+                  "model_id": {
+                    "anyOf": [
+                      {
+                        "$ref": "../common.json#/$defs/model_id"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "models_allowed": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "model_id": {
+                          "$ref": "../common.json#/$defs/model_id"
+                        },
+                        "context_window": {
+                          "type": "integer",
+                          "minimum": 1
+                        }
+                      },
+                      "required": [
+                        "model_id",
+                        "context_window"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "minItems": 1,
+                    "maxItems": 64
+                  },
+                  "permitted_kinds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    "maxItems": 64,
+                    "uniqueItems": true
+                  },
+                  "disabled_tools": {
+                    "type": "array",
+                    "items": {
+                      "type": "string",
+                      "pattern": "^[a-z][a-z0-9_]{0,63}$"
+                    },
+                    "maxItems": 64,
+                    "uniqueItems": true
+                  }
+                },
+                "required": [
+                  "model_id",
+                  "models_allowed",
+                  "permitted_kinds",
+                  "disabled_tools"
+                ],
+                "additionalProperties": false
               }
             },
             "required": [

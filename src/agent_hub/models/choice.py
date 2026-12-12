@@ -71,7 +71,7 @@ from agent_hub.device.features import TASK_MODEL
 from agent_hub.errors import HubError
 from agent_hub.log.platform import PlatformState
 from agent_hub.models import access, limits, quotas
-from agent_hub.models.allowed import check
+from agent_hub.models.allowed import check_task as check
 from agent_hub.scheduler import load
 from agent_hub.sessions import failover, rows, transitions
 from agent_hub.sessions.derive import FAILED, MODEL_OUTDATED

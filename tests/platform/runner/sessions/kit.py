@@ -128,10 +128,17 @@ def wire(item: Desired) -> dict[str, Any]:
         for key, value in item.__dict__.items()
         if (key != "model_required" or value)
         and (key not in ("resume_from", "access", "agent_program") or value is not None)
-        and key not in ("bound_family", "bound_model_id")
+        and key not in ("bound_family", "bound_model_id", "program")
     }
     if item.access is not None:
         found["access"] = order_wire(item.access)
+    if item.program is not None:
+        # the hub's decision for a further program (rule E-76)
+        found["program"] = {
+            "model_id": item.program.model_id,
+            "models_allowed": item.program.models(),
+            **item.program.tools(),
+        }
     if item.bound_family is not None:
         found["binding"] = {"family": item.bound_family, "model_id": item.bound_model_id}
     return found

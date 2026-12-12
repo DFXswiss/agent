@@ -70,8 +70,16 @@ def inside(kind: str, path: str) -> bool:
     return path.startswith("/srv/sessions/s/work/")
 
 
+TOOLS = rt.ToolLists(
+    frozenset({"read", "search", "think", "edit"}),
+    ("run_command", "search_web", "read_url_content", "invoke_subagent"),
+)
+"""Tool lists as the hub sends them (`agent_hub.agents.programs.PROGRAM_TOOLS`, rule E-76); the guest holds none."""
+
+
 def runtime(transport: Any, *, model: str | None = "gemini-4-neon-high", **options: Any) -> rt.AcpRuntime:
     options.setdefault("paths", inside)
+    options.setdefault("tools", TOOLS)
     return rt.AcpRuntime(transport=transport, workspace="/srv/sessions/s/work", token=TOKEN, model_id=model, **options)
 
 
@@ -95,8 +103,7 @@ def test_a_session_starts_runs_a_turn_and_answers_the_programs_requests_by_the_p
     }
     new = notes[1]["session/new"]
     assert new["cwd"] == "/srv/sessions/s/work"
-    assert new["_meta"] == {"agy": {"disabledTools": list(rt.DISABLED_TOOLS)}}
-    assert {"run_command", "search_web", "read_url_content", "invoke_subagent"} <= set(rt.DISABLED_TOOLS)
+    assert new["_meta"] == {"agy": {"disabledTools": list(TOOLS.disabled_tools)}}  # the hub's list, as it came
     # the platform's MCP server exactly as Claude Code gets it (images/mcp.json), with the run's token as bearer
     mcp = json.loads((Path(__file__).parents[4] / "images" / "mcp.json").read_text(encoding="utf-8"))
     claude = mcp["mcpServers"]["platform"]
@@ -116,10 +123,24 @@ def test_a_session_starts_runs_a_turn_and_answers_the_programs_requests_by_the_p
     assert notes[5]["error"]["code"] == rt.METHOD_NOT_FOUND  # no file system for the program
 
 
-def test_without_a_model_the_family_default_is_set(fake: Any) -> None:
+def test_without_a_model_the_program_keeps_its_own_default(fake: Any) -> None:
+    """ADR-1027 section 12 e: the hub named no model - no session/set_model, the guest picks none."""
     agy = fake("ok")
-    runtime(agy.transport, model=None).start()
-    assert agy.notes()[2] == {"set_model": {"sessionId": "acp-session-1", "modelId": "gemini-4-neon-medium"}}
+    assert runtime(agy.transport, model=None).start() == "acp-session-1"
+    notes = agy.notes()
+    assert [next(iter(note)) for note in notes[:2]] == ["initialize", "session/new"]
+    assert not any("set_model" in note for note in notes)
+
+
+def test_the_tool_lists_are_the_hubs(fake: Any) -> None:
+    """Rule E-76: the disabled tools and the permitted kinds come from the start (`tools`), not from the guest."""
+    agy = fake("ok")
+    session = runtime(agy.transport, tools=rt.ToolLists(frozenset({"read"}), ("only_this",)))
+    session.start()
+    session.prompt("Say hello.")
+    notes = agy.notes()
+    assert notes[1]["session/new"]["_meta"] == {"agy": {"disabledTools": ["only_this"]}}
+    assert notes[3]["result"] == {"outcome": {"outcome": "selected", "optionId": "no"}}  # edit: not a permitted kind
 
 
 def test_interrupt_cancels_the_running_turn(fake: Any) -> None:
@@ -161,14 +182,17 @@ def test_a_program_that_ends_fails_the_session(fake: Any) -> None:
     assert error.value.code == "agent_exited"
 
 
-@pytest.mark.parametrize("model", ["gemini-3-pro", "gemini-4-neon", "gemini-4-neon-max", "gemini-4-carbon-high", ""])
-def test_only_the_neon_models_with_a_known_effort_are_accepted(model: str) -> None:
+@pytest.mark.parametrize("model", ["", " gemini", "gemini 4", "-gemini", "a" * 129])
+def test_a_malformed_model_is_refused_and_none_stays_none(model: str) -> None:
+    """Which models a session may run is the hub's list (`agent_hub.agents.programs`); the guest checks the form only
+    and never names a default of its own (ADR-1027 section 12 e)."""
     with pytest.raises(rt.RuntimeFailure) as error:
         rt.model_of(model)
     assert error.value.code == "model_not_allowed"
-    assert rt.model_of(None) == "gemini-4-neon-medium"
+    assert rt.model_of(None) is None
     for effort in ("low", "medium", "high", "xhigh"):
         assert rt.model_of(f"gemini-4-neon-{effort}") == f"gemini-4-neon-{effort}"
+    assert not hasattr(rt, "DEFAULT_MODEL")
 
 
 def test_command_line_environment_and_settings_carry_no_login_and_only_the_gateway() -> None:
@@ -289,7 +313,7 @@ def test_start_fails_without_a_session_id_and_prompt_or_interrupt_need_a_started
     with pytest.raises(rt.RuntimeFailure):
         fresh.prompt("x")
     with pytest.raises(rt.RuntimeFailure) as model:
-        runtime(Scripted(), model="x").start()
+        runtime(Scripted(), model="no such model").start()
     assert model.value.code == "model_not_allowed"
 
 
@@ -470,7 +494,7 @@ def test_a_loaded_conversation_gets_the_same_servers_and_tool_filter() -> None:
     load = transport.sent[1]
     assert load["method"] == "session/load"
     assert load["params"]["sessionId"] == "old"
-    assert load["params"]["_meta"] == {"agy": {"disabledTools": list(rt.DISABLED_TOOLS)}}
+    assert load["params"]["_meta"] == {"agy": {"disabledTools": list(TOOLS.disabled_tools)}}
     assert load["params"]["mcpServers"][0]["headers"] == [{"name": "Authorization", "value": f"Bearer {TOKEN}"}]
 
 
@@ -537,6 +561,7 @@ def test_the_location_check_gets_the_kind_and_the_default_check_allows_nothing()
     assert asked == [("search", "/w/a"), ("search", "/w/b")]
     default = rt.AcpRuntime(transport=Scripted(), workspace="/w", token=TOKEN, model_id=None)
     assert default.paths("read", "/w/a") is False
+    assert default.tools == rt.ToolLists()  # without the hub's lists no kind is permitted
     no_reject = ({"optionId": "yes", "kind": "allow_once"},)
     assert answer_to({"kind": "execute"}, *no_reject) == {"outcome": "cancelled"}
     always = ({"optionId": "y", "kind": "allow_always"}, {"optionId": "n", "kind": "reject_always"})
@@ -580,9 +605,10 @@ def test_path_check_decides_with_the_guest_policy_and_the_program_names(tmp_path
 
 def test_session_builds_the_worker_session_over_the_unit_pipe() -> None:
     pipe = Pipe()
-    built = rt.session(pipe, "/w", TOKEN, model_id=None, access="api_key", paths=inside, instructions="R")
+    built = rt.session(pipe, "/w", TOKEN, model_id=None, access="api_key", paths=inside, instructions="R", tools=TOOLS)
     assert built.instructions == "R"
     assert built.runtime.model_id is None
     assert built.runtime.paths is inside
+    assert built.runtime.tools is TOOLS
     built.teardown()
     assert pipe.closed is True

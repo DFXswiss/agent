@@ -18,7 +18,7 @@
         "codex-app-server",
         "antigravity-cli"
       ],
-      "description": "the agent program of the session (ADR-1027); absent: claude-code. The guest runs exactly this program or refuses the start with 409 combination_unavailable (detail.cause relay or device_runtime), never another one"
+      "description": "the agent program of the session (ADR-1027); absent: claude-code. The guest runs exactly this program or refuses the start with 409 combination_unavailable (detail.cause relay, device_runtime, subagents, profile or restore), never another one"
     },
     "parent_session_id": {
       "anyOf": [
@@ -229,6 +229,35 @@
       "type": "string",
       "description": "The session's folder key (ADR-776 section 4): 64 bytes as base64url without padding, derived by the runner from the task's key. The guest encrypts the new session directory with it (fscrypt v2 policy) and adds it to the file system again on a resume; sent only to a guest with the change GUEST-FSCRYPT.",
       "pattern": "^[A-Za-z0-9_-]{86}$"
+    },
+    "tools": {
+      "type": "object",
+      "description": "the hub's tool lists of a session of a further agent program (the device state's program, ADR-1027, rule E-76): permitted_kinds - the kinds of a permission request the guest may allow (each location still checked against its policy), disabled_tools - the program's built-in tools switched off for the session. Required for every program other than claude-code: without it the guest refuses the start with 409 decision_missing",
+      "properties": {
+        "permitted_kinds": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "maxItems": 64,
+          "uniqueItems": true
+        },
+        "disabled_tools": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "pattern": "^[a-z][a-z0-9_]{0,63}$"
+          },
+          "maxItems": 64,
+          "uniqueItems": true
+        }
+      },
+      "required": [
+        "permitted_kinds",
+        "disabled_tools"
+      ],
+      "additionalProperties": false
     }
   },
   "required": [

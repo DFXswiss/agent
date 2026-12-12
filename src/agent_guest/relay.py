@@ -35,6 +35,8 @@ UNAVAILABLE = "combination_unavailable"
 ``relay`` or ``feature_off``."""
 DETAIL_RELAY = "relay"
 DETAIL_DEVICE_RUNTIME = "device_runtime"
+DETAIL_SUBAGENTS, DETAIL_PROFILE, DETAIL_RESTORE = "subagents", "profile", "restore"
+"""What a further program does not run yet (ADR-1027 section 13, the hub's ``combinations.limit``)."""
 PLAINTEXT_FIELDS = frozenset({"upstream_base_url", "auth_header", "auth_value", "extra_headers"})
 """Fields of a plaintext provider credential (``guest/session-credential.request.json``)."""
 

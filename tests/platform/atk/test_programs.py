@@ -27,6 +27,7 @@ from agent_guest.codex_stdio import CodexStdioSession, ThreadConfig
 from agent_guest.policy import Policy
 from agent_guest.sandbox import settings, unit
 from agent_guest.wires import WireRefused, wire_for
+from agent_hub.agents.programs import PROGRAM_TOOLS
 
 SESSION = "01a1ee56-5e00-7000-8f1b-340691d99a01"
 TOKEN = "c2Vzc2lvbi10b2tlbi1mb3ItdGhlLWF0ay1nYXRl"
@@ -184,6 +185,11 @@ def test_the_third_program_passes_the_hermetic_gate(doubles: Any, tree: dict[str
         token=TOKEN,
         model_id=None,
         paths=antigravity_runtime.path_check(rules),
+        # the hub's tool lists of the program (rule E-76): the gate judges what a real start gets
+        tools=antigravity_runtime.ToolLists(
+            frozenset(PROGRAM_TOOLS["antigravity-cli"].permitted_kinds),
+            PROGRAM_TOOLS["antigravity-cli"].disabled_tools,
+        ),
         timeout=20.0,
     )
     runtime.start()
@@ -272,7 +278,8 @@ def test_configuration_evidence_fails_for_each_weakened_setting() -> None:
 
     new = {
         "mcpServers": [{"type": "http", "url": "http://127.0.0.1:7700/mcp"}],
-        "_meta": {"agy": {"disabledTools": list(antigravity_runtime.DISABLED_TOOLS)}},
+        # the hub's list of the third program (rule E-76): the attack-suite gate judges what the hub sends
+        "_meta": {"agy": {"disabledTools": list(PROGRAM_TOOLS["antigravity-cli"].disabled_tools)}},
     }
     environment = antigravity_runtime.environment(TOKEN)
     agy_settings = json.loads(antigravity_runtime.settings_text())

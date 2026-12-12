@@ -458,6 +458,8 @@ class _Start:
     """Further MCP configurations of the agent (the orchestrator's second server after the claim, 05 section 17.5)."""
     profile: Mapping[str, Any] | None = None
     """The session's rights profile (ADR-094 section 3), None without."""
+    tools: Mapping[str, Any] | None = None
+    """The hub's tool lists of a further program's session (``tools`` of the request, rule E-76), None for the first."""
 
 
 @dataclass(eq=False)
@@ -581,6 +583,22 @@ class SessionManager:
             raise SessionError("state_conflict")
         return found
 
+    def _further_check(self, data: Mapping[str, Any], agent: AgentRuntime) -> None:
+        """The checks of a start of a further program (ADR-1027): what it does not run yet (``further_limit``,
+        section 13: the hub refuses it before, by the detail of its order - a start that comes all the same is the
+        same visible failure, never ``request_invalid``), no model environment, the hub's tool lists (rule E-76:
+        none is chosen here, ``decision_missing`` without them), and the program attested by the golden."""
+        limited = further_limit(data)
+        if limited is not None:
+            raise SessionError(relay.UNAVAILABLE, limited)
+        if data["model"]["env"]:
+            raise SessionError("request_invalid")
+        if data.get("tools") is None:
+            raise SessionError("decision_missing")
+        if self._capability(agent) is None:
+            # ADR-1027: the golden does not attest the program; nothing else runs instead
+            raise SessionError(relay.UNAVAILABLE, relay.DETAIL_DEVICE_RUNTIME)
+
     def _check(self, data: Mapping[str, Any]) -> None:
         if (data["depth"] == 0) != (data["parent_session_id"] is None):
             raise SessionError("request_invalid")
@@ -590,18 +608,7 @@ class SessionManager:
         model = data["model"]
         agent = _agent(data)
         if agent != "claude":
-            if (
-                data["depth"] != 0
-                or data.get("resume_claude_session_id") is not None
-                or data.get("restore") is not None
-                or (agent == "codex" and not isinstance(model["model_id"], str))
-                or model["env"]
-                or data.get("profile") is not None
-            ):
-                raise SessionError("request_invalid")
-            if self._capability(agent) is None:
-                # ADR-1027: the golden does not attest the program; nothing else runs instead
-                raise SessionError(relay.UNAVAILABLE, relay.DETAIL_DEVICE_RUNTIME)
+            self._further_check(data, agent)
         else:
             try:
                 self.driver.model_env(model["access"], model["env"])
@@ -671,6 +678,7 @@ class SessionManager:
             harness_version=rules.version,
             speaker=None if prompt is None else prompt.get("speaker"),
             profile=data.get("profile"),
+            tools=data.get("tools"),
         )
         try:
             self._command(data["session_id"], start)
@@ -1059,6 +1067,7 @@ class SessionManager:
         if running.start.agent == "agy":
             writes = profiles.writes_files(self.profile(session_id))
             rules = Policy(session.workspace, self.paths.harness_file(session_id), writes=writes)
+            tools = running.start.tools or {}
             protocol = antigravity_runtime.session(
                 process.transport,
                 session.workspace,
@@ -1067,10 +1076,13 @@ class SessionManager:
                 access=running.start.access,
                 paths=antigravity_runtime.path_check(rules),
                 instructions=instructions,
+                tools=antigravity_runtime.ToolLists(
+                    permitted_kinds=frozenset(tools.get("permitted_kinds", ())),
+                    disabled_tools=tuple(tools.get("disabled_tools", ())),
+                ),
             )
         else:
-            if not isinstance(model_id, str):
-                raise OSError("Codex model is missing")
+            # no model: the program's own default (ADR-1027 section 12 e; the hub named none)
             protocol = CodexStdioSession(
                 process.transport,
                 ThreadConfig(model_id, session.workspace, instructions),
@@ -2025,6 +2037,19 @@ def program_check(data: Mapping[str, Any]) -> relay.Program:
     except relay.RelayError as error:
         raise SessionError(error.code, error.detail) from None
     return program
+
+
+def further_limit(data: Mapping[str, Any]) -> str | None:
+    """The ``combination_unavailable`` cause of a start a further program does not run yet (ADR-1027 section 13; the
+    hub's ``combinations.limit``): a subagent (``subagents``), a session with a rights profile (``profile``), a resume
+    or restore of a conversation (``restore``); None for every other start."""
+    if data["depth"] != 0:
+        return relay.DETAIL_SUBAGENTS
+    if data.get("profile") is not None:
+        return relay.DETAIL_PROFILE
+    if data.get("resume_claude_session_id") is not None or data.get("restore") is not None:
+        return relay.DETAIL_RESTORE
+    return None
 
 
 def _identity(data: Mapping[str, Any]) -> dict[str, Any]:

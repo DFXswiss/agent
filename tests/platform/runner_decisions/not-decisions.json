@@ -43,6 +43,9 @@
     "agent_guest.catalog": {
       "policy_from": "format"
     },
+    "agent_guest.codex_stdio": {
+      "DEFAULT_TIMEOUT": "transport"
+    },
     "agent_guest.control": {
       "POLL_SECONDS": "transport",
       "SWITCH_SECONDS": "physics"
@@ -96,7 +99,8 @@
     },
     "agent_guest.sessions": {
       "TMUX_CHECK_SECONDS": "physics",
-      "WATCH_INTERVAL_SECONDS": "transport"
+      "WATCH_INTERVAL_SECONDS": "transport",
+      "PIPED_TOOLS_SECONDS": "transport"
     },
     "agent_guest.ticker": {
       "RETRY_SECONDS": "transport",
@@ -501,6 +505,13 @@
     },
     "agent_runner.relay.tasks": {
       "FLUSH_S": "transport"
+    },
+    "agent_guest.codex_runtime": {
+      "MCP_STARTUP_SECONDS": "transport"
+    },
+    "agent_guest.relay_gateway": {
+      "CONNECT_TIMEOUT": "transport",
+      "READ_TIMEOUT": "transport"
     }
   },
   "settings": {}

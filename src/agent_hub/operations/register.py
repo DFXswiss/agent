@@ -64,7 +64,9 @@ registration runs in one transaction:
    (`agent_hub.tasks.requests`, ADR-351; refused `params_invalid` before by H4a when its `person_request` is missing or
    names nobody it may reach) and answers its ID (`request_task_id`). A `subagent.request` of a task pinned to a
    combination (ADR-1027) whose `child_model` lies outside it is `rejected` `params_invalid` by H4b
-   (`_combination_refusal`): the child runs the task's program, family and access kind. An accepted
+   (`_combination_refusal`): the child runs the task's program, family and access kind; one of a task pinned to a
+   further program is `rejected` `combination_unavailable` (detail `subagents`, ADR-1027 section 13: these programs run
+   no subagent yet), before any child or device. An accepted
    `subagent.request` creates the child
    session (`agent_hub.operations.children`; its `github_identity` is the registration's, else the parent session's,
    its `triggered_by` the registration's while it names an active member of the org, else nobody -
@@ -507,10 +509,16 @@ def _combination_refusal(connection: Connection, request: RegistrationRequest, t
     model of them (`combinations.model_allowed`); naming a program, family or kind is no parameter of the type at all
     (the contract refuses it). None for every other request, a task without a pin and while the pin does not hold."""
     known = settings.access()
-    if request.type != SUBAGENT_REQUEST or request.child_model is None or known is None:
+    if request.type != SUBAGENT_REQUEST or known is None:
         return None
     held = pinning.effective(pinning.of_task(connection, task.id), known.features).combination
-    if held is None or combinations.model_allowed(known.catalog, held, str(request.child_model)):
+    if held is not None and combinations.limit(held.program, depth=1, profile=False, continues=False) is not None:
+        # ADR-1027 section 13 (detail `subagents`): a further program runs no subagent yet - refused before any device
+        # is asked, never a child that would fail at its guest
+        return "rejected", combinations.UNAVAILABLE
+    if held is None or request.child_model is None:
+        return None
+    if combinations.model_allowed(known.catalog, held, str(request.child_model)):
         return None
     return "rejected", "params_invalid"
 

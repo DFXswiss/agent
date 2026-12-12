@@ -87,7 +87,9 @@ SPEC_OPERATION_ERRORS = (
     "unknown_type params_invalid repo_not_allowed repo_not_accessible branch_protected branch_exists non_fast_forward"
     " path_invalid secret_detected size_exceeded github_not_connected not_found limit_exceeded budget_exceeded"
     " credit_exhausted"  # 12-billing.md section 6 (contracts/changes/KOR-31.md)
-    " rights_denied hub_unreachable upstream_error timeout model_not_allowed tree_mismatch no_changes"
+    " rights_denied hub_unreachable upstream_error timeout model_not_allowed"
+    " combination_unavailable"  # ADR-1027 section 13: a subagent of a task pinned to a further program
+    " tree_mismatch no_changes"
     " workvm_unavailable"  # 13-work-vm.md section 2 (contracts/changes/KOR-29.md)
     " identity_forbidden identity_unavailable"  # ADR-078 (contracts/changes/KOR-47.md)
     " conflict_markers conflicts_unresolved merge_outdated merge_pending merge_unsupported"

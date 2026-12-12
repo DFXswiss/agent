@@ -173,5 +173,10 @@ def check_model(connection: Connection, task_id: UUID, catalog: ModelCatalog, mo
     """`PUT /v1/tasks/{task}/model` on a pinned task: only a model of its combination (`409 combination_fixed` with the
     pointer `/model_id`); a task that is not pinned and clearing the model always pass."""
     pinned = of_task(connection, task_id)
-    if pinned is not None and not combinations.model_allowed(catalog, pinned, model_id):
+    if pinned is None:
+        # a model of a relayed family only for a task pinned to it (`agent_hub.models.allowed.check_task`)
+        if model_id is not None and not catalog.offered(model_id):
+            raise HubError("params_invalid", detail={"pointers": ["/model_id"]})
+        return
+    if not combinations.model_allowed(catalog, pinned, model_id):
         raise HubError("combination_fixed", detail={"pointers": ["/model_id"]})

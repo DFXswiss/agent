@@ -22,15 +22,19 @@ from agent_guest import antigravity_runtime, relay, sessions, toolsready
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import settings, unit
+from agent_hub.agents import programs
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RULES, SESSION, request
 
 FOLLOW_UP = "01a1ee56-5e00-7008-8f1b-340691d99f08"
+HUB_TOOLS = programs.state_tools("antigravity-cli")
+"""The hub's tool lists of the program (`agent_hub.agents.programs`, rule E-76), as the runner passes them."""
 
 
 def agy_request(**changes: Any) -> dict[str, Any]:
     body = request(
         agent_program="antigravity-cli",
+        tools=HUB_TOOLS,
         model={"access": "api_key", "model_id": "gemini-4-neon-high", "env": {}},
     )
     body.update(changes)

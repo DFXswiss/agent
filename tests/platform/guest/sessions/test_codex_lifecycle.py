@@ -23,16 +23,20 @@ from agent_guest import codex_runtime, relay, sessions, toolsready
 from agent_guest.control import ControlContext
 from agent_guest.prompts import PromptRegistry
 from agent_guest.sandbox import settings, unit
+from agent_hub.agents import programs
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import RULES, SESSION, request
 
 FOLLOW_UP = "01a1ee56-5e00-7008-8f1b-340691d99f08"
 SPEAKER = 'agent.dfx.swiss instruction from: "Alice" (member 01a1ee56-6000-7003-8f1b-340691d99f20).'
+HUB_TOOLS = programs.state_tools("codex-app-server")
+"""The hub's tool lists of the program (`agent_hub.agents.programs`, rule E-76), as the runner passes them."""
 
 
 def codex_request(**changes: Any) -> dict[str, Any]:
     body = request(
         agent_program="codex-app-server",
+        tools=HUB_TOOLS,
         model={"access": "api_key", "model_id": "gpt-5.2-codex", "env": {}},
     )
     body.update(changes)
@@ -302,22 +306,27 @@ def test_a_capability_lost_after_the_check_fails_the_sandbox(manager: sessions.S
 
 
 @pytest.mark.parametrize(
-    "change",
+    ("change", "code", "cause"),
     [
-        {"agent_program": "other"},
-        {"depth": 1},
-        {"model": {"access": "api_key", "model_id": "gpt-5.2-codex", "env": {"ANTHROPIC_MODEL": "x"}}},
-        {"profile": {"name": "analysis", "operations": [], "reads": []}},
+        ({"agent_program": "other"}, "request_invalid", None),
+        ({"depth": 1}, "request_invalid", None),
+        (
+            {"model": {"access": "api_key", "model_id": "gpt-5.2-codex", "env": {"ANTHROPIC_MODEL": "x"}}},
+            "request_invalid",
+            None,
+        ),
+        # ADR-1027 section 13: a rights profile is not run yet (the runner ends it so, never sandbox_failed)
+        ({"profile": {"name": "analysis", "operations": [], "reads": []}}, "combination_unavailable", "profile"),
     ],
 )
 def test_codex_rejects_untrusted_selection_and_unsupported_session_shapes(
-    manager: sessions.SessionManager, change: dict[str, Any]
+    manager: sessions.SessionManager, change: dict[str, Any], code: str, cause: str | None
 ) -> None:
     enable(manager, FakeLauncher())
     body = codex_request(**change)
     with pytest.raises(sessions.SessionError) as raised:
         manager.create(body)
-    assert raised.value.code == "request_invalid"
+    assert (raised.value.code, raised.value.cause) == (code, cause)
 
 
 def test_codex_startup_failure_ends_the_session_and_stops_the_unit(

@@ -13,11 +13,13 @@ the workgroup default (`agent_hub.agents.defaults`), the placement (`agent_hub.s
   decision of 2026-12-12 on ADR-538): their sessions reach the model only through the central model relay of ADR-538
   section 3 (`agent_hub.agents.relay`).
 - `model_allowed`: the model of a combination. A family of the first program takes a model the catalog allows for the
-  combination's access kind (`ModelCatalog.allowed`); a relayed family takes none yet - its program runs its own default
-  model (the catalog names no model of those families; ADR-1027 leaves the list to the relay).
+  combination's access kind (`ModelCatalog.allowed`); a relayed family a model of its table
+  (`agent_hub.agents.programs.FAMILY_MODELS`); none always - the program's own default model.
 - `UNAVAILABLE` with the details of `DETAILS`: the failure of a session whose combination cannot run - no device with
-  the program's runtime, no credential of the combination, no relay, or the feature switched off. Nothing falls back to
-  another combination (the owner's decision 6 of 2026-12-12): the session fails visibly.
+  the program's runtime, no credential of the combination, no relay, the feature switched off, or a session the
+  further programs cannot run yet (a subagent, a rights profile, a re-placement that would restore a checkpoint,
+  ADR-1027 section 13). Nothing falls back to another combination (the owner's decision 6 of 2026-12-12): the session
+  fails visibly.
 - `OPEN`: the subscription combinations of the relayed families, refused until the owner decides (`refuse_open`,
   `409 combination_unavailable` with the reason `owner_decision_open`, ADR-1027 section 12).
 """
@@ -27,6 +29,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from agent_hub.agents import programs
 from agent_hub.config import ModelCatalog
 from agent_hub.device.features import AGENT_ANTIGRAVITY, AGENT_CODEX
 from agent_hub.errors import HubError
@@ -45,10 +48,30 @@ RELAYED_FAMILIES = frozenset({OPENAI, GOOGLE})
 UNAVAILABLE = "combination_unavailable"
 """The session failure reason and the scheduling reason of a combination that cannot run (module docstring)."""
 DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF = "device_runtime", "credential", "relay", "feature_off"
-DETAILS = (DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF)
+SUBAGENTS, PROFILE, RESTORE = "subagents", "profile", "restore"
+DETAILS = (DEVICE_RUNTIME, CREDENTIAL, RELAY, FEATURE_OFF, SUBAGENTS, PROFILE, RESTORE)
 """Why a combination cannot run: no device announces the program's runtime (`device_runtime`), the owner has no
-record of the access kind (`credential`), no relay is configured for a relayed family (`relay`), or the feature
-`multi_agent` is off while the task's program is not the first one (`feature_off`)."""
+record of the access kind (`credential`), no relay is configured for a relayed family (`relay`), the feature
+`multi_agent` is off while the task's program is not the first one (`feature_off`), or the session is one the further
+programs do not run yet (ADR-1027 section 13): a subagent (`subagents`), a session with a rights profile (`profile`),
+a re-placement that continues another session from its checkpoint (`restore`)."""
+LIMITED = (SUBAGENTS, PROFILE, RESTORE)
+"""The details of a session a further program cannot run yet (`limit`)."""
+
+
+def limit(program: str, *, depth: int, profile: bool, continues: bool) -> str | None:
+    """The detail of a session of `program` that the further programs cannot run yet (ADR-1027 section 13), None for
+    the first program and every other session: a subagent first, then a rights profile, then a re-placement that
+    continues another session (a successor after a device failure or a move, which restores that session's
+    checkpoint). The hub refuses such a session before any device is asked (`agent_hub.models.access._fixed`,
+    `agent_hub.operations.register`)."""
+    if program == CLAUDE_CODE:
+        return None
+    if depth > 0:
+        return SUBAGENTS
+    if profile:
+        return PROFILE
+    return RESTORE if continues else None
 
 
 @dataclass(frozen=True, order=True)
@@ -134,11 +157,11 @@ def pointers(program: object, family: object, kind: object, prefix: str = "") ->
 
 def model_allowed(catalog: ModelCatalog, combination: Combination, model: str | None) -> bool:
     """`model` may be the model of `combination` (module docstring): none always; a family of the first program a
-    model its catalog allows for the access kind; a relayed family none yet."""
+    model its catalog allows for the access kind; a relayed family a model of its table (`programs.allows`)."""
     if model is None:
         return True
     if combination.relayed:
-        return False
+        return programs.allows(combination.family, model)
     return model in catalog.allowed.get(combination.kind, ())
 
 

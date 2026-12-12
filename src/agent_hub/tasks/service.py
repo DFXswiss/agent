@@ -86,7 +86,8 @@ from agent_hub.features import MULTI_AGENT, Switches
 from agent_hub.github import identities
 from agent_hub.http.context import HubContext
 from agent_hub.log.events import check_replay
-from agent_hub.models.allowed import check as check_model
+from agent_hub.models.allowed import check as check_catalog_model
+from agent_hub.models.allowed import check_task as check_model
 from agent_hub.modes.choice import choose
 from agent_hub.notifications import rules
 from agent_hub.orgs import rights
@@ -587,19 +588,24 @@ def _pin_for_new_task(
     first_only: bool,
 ) -> tuple[Combination | None, str | None]:
     """The combination a new task is pinned to and its model (ADR-1027, `agent_hub.agents.pinning.for_new_task`):
-    none and the model unchanged while the feature `multi_agent` is off."""
-    if not context.config.features.enabled(MULTI_AGENT):
-        return None, model_id
-    return pinning.for_new_task(
-        connection,
-        wg_id,
-        combination,
-        model_id,
-        context.config.model_catalog,
-        creator=pinning.Creator(user, context.config.platform_root_key),
-        orchestrator=orchestrator,
-        first_only=first_only,
-    )
+    none and the model unchanged while the feature `multi_agent` is off. A model of a relayed family
+    (`check_model`, `agent_hub.models.allowed.check_task`) only for a task pinned to that family: else `400
+    params_invalid` at `/model_id`."""
+    found: tuple[Combination | None, str | None] = (None, model_id)
+    if context.config.features.enabled(MULTI_AGENT):
+        found = pinning.for_new_task(
+            connection,
+            wg_id,
+            combination,
+            model_id,
+            context.config.model_catalog,
+            creator=pinning.Creator(user, context.config.platform_root_key),
+            orchestrator=orchestrator,
+            first_only=first_only,
+        )
+    if found[0] is None or not found[0].relayed:
+        check_catalog_model(context.config.model_catalog, found[1])
+    return found
 
 
 def _store_pin(connection: Connection, task_id: UUID, pinned: Combination | None, now: datetime) -> None:

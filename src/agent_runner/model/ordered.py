@@ -98,7 +98,11 @@ def _base(env: Any, desired: Desired) -> selection.Request:
 
 
 def _served(env: Any, desired: Desired, order: Order) -> selection.Choice:
-    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model."""
+    """The model of the session on the ordered access; `Refused` when its catalog does not serve the model. A session
+    of a further agent program runs the hub's model (`Desired.program`, None: the program's own default) - no catalog
+    of the first program and no choice of the runner applies (rule E-76)."""
+    if desired.program is not None:
+        return selection.Choice(access=str(order.kind), model_id=desired.program.model_id)
     step = "subscription" if order.label == orders.OPERATOR else str(order.kind)
     base = _base(env, desired)
     if order.kind == "platform":
@@ -220,7 +224,7 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     (`relay.ready`). A start on DFX access still makes the check of production logs and of the budget, which need no
     credential (ADR-775 section 3)."""
     kind = str(order.kind)
-    policy: dict[str, Any] = {"models_allowed": provision.models_of(env.catalog, kind)}
+    policy: dict[str, Any] = {"models_allowed": models_allowed(env, desired, kind)}
     if kind == "platform":
         if start:
             await outside(env, desired)
@@ -234,14 +238,27 @@ async def _relay(env: Any, desired: Desired, order: Order, choice: selection.Cho
     return Resolved(choice=choice, credential=relay.placeholder(kind, policy), stamp=stamp, label=label, key=key)
 
 
+def models_allowed(env: Any, desired: Desired, kind: str) -> list[dict[str, Any]]:
+    """`models_allowed` of a provisioning: the hub's allow-list of the pinned family for a session of a further agent
+    program (`Desired.program`, rule E-76), else the catalog's of the access kind."""
+    program = getattr(desired, "program", None)  # a caller's desired entry of an older form names none
+    if program is not None:
+        return list(program.models())
+    return provision.models_of(env.catalog, kind)
+
+
 async def provide(env: Any, desired: Desired, order: Order, *, start: bool = True) -> Resolved:
     """The provisioning of the ordered access after the runner's own check (module docstring). `start` false: a
-    renewal of a running session, whose gateway refuses requests over the budget itself."""
+    renewal of a running session, whose gateway refuses requests over the budget itself. A session of a further agent
+    program (`Desired.program`) runs only in the relay form: on a VM that does not take it the order is refused
+    (`order_invalid`) - no credential of its family exists on a runner."""
     if order.kind is None or (order.label == orders.OPERATOR and env.context is None):
         raise Refused(orders.ORDER_INVALID)
     choice = _served(env, desired, order)
     if await _relayed(env, desired):
         return await _relay(env, desired, order, choice, start=start)
+    if desired.program is not None:
+        raise Refused(orders.ORDER_INVALID)
     if order.kind == "platform":
         return await _platform(env, desired, choice, start=start)
     if order.source == orders.OWN:

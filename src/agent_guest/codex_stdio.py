@@ -93,7 +93,9 @@ class ProtocolFailure:
 class ThreadConfig:
     """Trusted per-unit selection.  Provider, approvals and sandbox are intentionally not fields."""
 
-    model_id: str
+    model_id: str | None
+    """The model the hub named; None: the program's own default (``thread/start`` without ``model``, ADR-1027 section
+    12 e)."""
     workspace: str
     developer_instructions: str | None = None
 
@@ -595,13 +597,14 @@ class CodexStdioSession:
         return params.get("threadId") == active.thread_id and turn_id == active.turn_id
 
     def _thread_params(self) -> dict[str, Any]:
-        params = {
-            "model": self.config.model_id,
+        params: dict[str, Any] = {
             "modelProvider": MODEL_PROVIDER,
             "cwd": self.config.workspace,
             "approvalPolicy": APPROVAL_POLICY,
             "sandbox": SANDBOX_MODE,
         }
+        if self.config.model_id is not None:
+            params["model"] = self.config.model_id
         if self.config.developer_instructions is not None:
             params["developerInstructions"] = self.config.developer_instructions
         return params
@@ -628,8 +631,10 @@ class CodexStdioSession:
                     or self.turn_timeout <= 0
                 )
             )
-            or not isinstance(self.config.model_id, str)
-            or not _MODEL_RE.fullmatch(self.config.model_id)
+            or (
+                self.config.model_id is not None
+                and (not isinstance(self.config.model_id, str) or not _MODEL_RE.fullmatch(self.config.model_id))
+            )
             or not safe_workspace
             or (
                 self.config.developer_instructions is not None

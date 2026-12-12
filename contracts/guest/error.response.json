@@ -16,6 +16,7 @@
         "id_conflict",
         "state_conflict",
         "combination_unavailable",
+        "decision_missing",
         "size_exceeded",
         "path_invalid",
         "sandbox_failed",

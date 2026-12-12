@@ -794,7 +794,9 @@ class Facts:
     kind is the preference and its family the binding (`facts_of`). None for a task without a pin and for one pinned
     to the first program while the feature is off."""
     unavailable: str | None = None
-    """The detail the session fails with whatever is free (`pinning.Effective.unavailable`: `feature_off`)."""
+    """The detail the session fails with whatever is free (`pinning.Effective.unavailable`: `feature_off`; or
+    `combinations.limit`: `subagents`, `profile`, `restore` for a session a further program cannot run yet - the hub
+    refuses it before any device is asked, ADR-1027 section 13)."""
     relay_record: bool = False
     """For a task pinned to a relayed family: its owner holds a usable record of the pinned kind, sealed to a central
     executor (`relay.has_record`, the credential store's `has_usable`); False for every other session."""
@@ -840,7 +842,9 @@ SESSION = (
     " COALESCE(u.fallback_own_to_dfx, false), COALESCE(u.fallback_operator_to_platform, true), t.model_consent,"
     " d.kind = 'platform', %s = ANY(d.features), s.task_id, s.model_id, " + BOUND_FAMILY + ","
     " s.bound_family IS NOT NULL, (SELECT a.wait->>'until' FROM hub.session_access a WHERE a.session_id = s.id),"
-    " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind"
+    " " + LOGS_READ + ", c.agent_program, c.provider_family, c.access_kind,"
+    " COALESCE(s.agent_profile, t.agent_profile) IS NOT NULL,"
+    " s.failover_of IS NOT NULL OR s.moved_from IS NOT NULL"
     " FROM hub.session s JOIN hub.task t ON t.id = s.task_id JOIN hub.device d ON d.id = s.device_id"
     " LEFT JOIN hub.user_settings u ON u.user_id = s.owner_id" + BINDING_JOINS + PINNED_JOIN + " WHERE s.id = %s"
 )
@@ -897,6 +901,10 @@ def facts_of(
     known = bound.access()
     held = pinning.effective(combinations.find(row[18], row[19], row[20]), OFF if known is None else known.features)
     pinned = held.combination
+    # a session a further program cannot run yet (ADR-1027 section 13): a subagent, a profile, a restoring re-placement
+    limited = (
+        None if pinned is None else combinations.limit(pinned.program, depth=row[3], profile=row[21], continues=row[22])
+    )
     relayed = pinned if pinned is not None and pinned.relayed else None
     return Facts(
         session=UUID(str(session_id)),
@@ -920,7 +928,7 @@ def facts_of(
         waiting=None if row[16] is None else parse_time(row[16]),
         logs=bool(row[17]),
         pinned=pinned,
-        unavailable=held.unavailable,
+        unavailable=held.unavailable or limited,
         relay_record=relayed is not None and relay.has_record(connection, row[1], relayed, root_key),
         relay_served=relayed is not None and relay.deployed(connection, relayed, row[2], root_key, relay_online(now)),
     )

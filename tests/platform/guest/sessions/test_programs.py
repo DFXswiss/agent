@@ -15,16 +15,59 @@ import pytest
 from agent_guest import relay, sessions
 from agent_guest.control import ControlContext
 from agent_guest.schema import SchemaSet
+from agent_hub.agents import programs
 from tests.platform.guest.conftest import ControlClient
 from tests.platform.guest.sessions.conftest import SESSION, FakeSystem, request
 
 PROGRAMS = ["codex-app-server", "antigravity-cli"]
+PARENT = "01a1ee56-5e00-7001-8f1b-340691d99f01"
 
 
 def started(program: str, access: str = "api_key") -> dict[str, Any]:
-    body = {**request(), "agent_program": program}
+    body = {**request(), "agent_program": program, "tools": programs.state_tools(program)}
     body["model"] = {**body["model"], "access": access, "env": {}}
     return body
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+def test_a_start_without_the_hubs_tool_lists_is_decision_missing(
+    manager: sessions.SessionManager,
+    control_client: ControlClient,
+    schemas: SchemaSet,
+    context: ControlContext,
+    program: str,
+) -> None:
+    """Rule E-76: the tool lists are the hub's (`agent_hub.agents.programs`); the guest chooses none of its own."""
+    body = {key: value for key, value in started(program).items() if key != "tools"}
+    reply = control_client.request("POST", "/v1/sessions", body)
+    assert (reply.status, reply.json()) == (409, {"error": "decision_missing"})
+    assert schemas.errors("guest/error.response.json", reply.json()) == []
+    assert context.state.session(SESSION) is None
+
+
+@pytest.mark.parametrize("program", PROGRAMS)
+@pytest.mark.parametrize(
+    ("change", "cause"),
+    [
+        ({"depth": 1, "parent_session_id": PARENT}, "subagents"),
+        ({"profile": {"name": "review"}}, "profile"),
+        ({"resume_claude_session_id": "c1"}, "restore"),
+    ],
+)
+def test_what_a_further_program_does_not_run_yet_is_combination_unavailable(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    program: str,
+    change: dict[str, Any],
+    cause: str,
+) -> None:
+    """ADR-1027 section 13: a subagent, a profile and a resume or restore are refused with the hub's cause - never
+    `request_invalid`, so the runner ends such a session `combination_unavailable`, not `sandbox_failed`."""
+    assert sessions.further_limit({**started(program), **change}) == cause
+    with pytest.raises(sessions.SessionError) as refused:
+        manager._check({**started(program), **change})
+    assert (refused.value.code, refused.value.cause) == ("combination_unavailable", cause)
+    assert sessions.further_limit(started(program)) is None
 
 
 @pytest.mark.parametrize("program", PROGRAMS)

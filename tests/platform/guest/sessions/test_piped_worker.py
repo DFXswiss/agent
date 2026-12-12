@@ -13,7 +13,14 @@ from typing import Any
 import pytest
 
 from agent_guest import codex_runtime, relay, sessions
-from agent_guest.codex_stdio import FailureCode, InterruptResult, ProtocolFailure, TurnResult
+from agent_guest.codex_stdio import (
+    CodexStdioSession,
+    FailureCode,
+    InterruptResult,
+    ProtocolFailure,
+    ThreadConfig,
+    TurnResult,
+)
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import control as control_routes
 from agent_guest.prompts import PromptRegistry
@@ -148,12 +155,14 @@ def test_the_worker_returns_early_when_stopped_or_the_session_is_gone(
     assert len(launcher.calls) == 1
 
 
-def test_a_codex_start_without_a_model_is_refused_by_the_worker(manager: sessions.SessionManager) -> None:
-    created(manager)
-    found = running(manager, model_id=None)
-    found.begin.set()
-    with pytest.raises(OSError, match="model"):
-        manager._run_codex_worker(SESSION, found)
+def test_a_codex_start_without_a_model_runs_the_programs_default() -> None:
+    """ADR-1027 section 12 e: the hub named no model - the thread starts without one, the program's own default; the
+    guest names none of its own."""
+    session = CodexStdioSession(object(), ThreadConfig(None, "/srv/sessions/s/work", "RULES"))  # type: ignore[arg-type]
+    assert session._configuration_failure() is None
+    assert "model" not in session._thread_params()
+    named = CodexStdioSession(object(), ThreadConfig("gpt-5.2-codex", "/srv/sessions/s/work"))  # type: ignore[arg-type]
+    assert named._thread_params()["model"] == "gpt-5.2-codex"
 
 
 def test_the_prompt_loop_ends_with_the_process_or_the_session(

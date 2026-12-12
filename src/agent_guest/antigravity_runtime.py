@@ -23,15 +23,17 @@ reaches the VM: ``--login`` is never on the command line, and access kinds other
 2. ``session/new`` with the workspace as ``cwd`` and the platform's MCP server exactly as Claude Code gets it
    (``images/mcp.json``: ``http``, ``/mcp`` of the guest, the session token as bearer; the guest's MCP server serves
    the session's allow-list), or ``session/load`` of the session's conversation when the program offers
-   ``loadSession`` and one is given; both with the built-in tools of ``DISABLED_TOOLS`` filtered out
-   (``_meta.agy.disabledTools``). The session manager delivers no prompt before the program listed the tools.
-3. ``session/set_model`` with the session's model exactly as the program lists it (``gemini-4-neon-<effort>``, efforts
-   ``low``, ``medium``, ``high``, ``xhigh``; none: ``gemini-4-neon-medium``, ADR-1027 section 12 e); a model the program
-   does not list is ``model_not_allowed`` - never another model, never another program (no fallback).
+   ``loadSession`` and one is given; both with the hub's disabled built-in tools filtered out
+   (``_meta.agy.disabledTools``, ``ToolLists``). The session manager delivers no prompt before the program listed the
+   tools.
+3. ``session/set_model`` with the hub's model exactly as the program lists it (the family's allow-list is the hub's,
+   ``agent_hub.agents.programs``); a model the program does not list is ``model_not_allowed`` - never another model,
+   never another program (no fallback). Without a model (the hub named none) no ``session/set_model`` is sent: the
+   program runs its own default (ADR-1027 section 12 e).
 4. ``prompt(text)`` -> ``session/prompt``; its ``stopReason`` ends the turn (``Outcome``). ``interrupt`` sends
    ``session/cancel``; the turn then ends ``cancelled``.
-5. Requests of the program: ``session/request_permission`` is answered from ``PERMITTED_KINDS`` (reading, searching,
-   thinking and editing, as the first program's tool list) and the guest's policy for every location of the call
+5. Requests of the program: ``session/request_permission`` is answered from the hub's permitted kinds (``ToolLists``,
+   rule E-76) and the guest's policy for every location of the call
    (``paths``, ``path_check``: an edit names at least one location strictly inside the workspace, no protected name
    of ``policy`` or ``PROGRAM_PROTECTED``; a read only inside the workspace); executing, fetching, deleting, moving,
    everything else and every refused location take the program's reject option, else ``cancelled``; every other
@@ -81,24 +83,21 @@ MCP_URL = "http://127.0.0.1:7700/mcp"
 SETTINGS_PATH = ".gemini/antigravity-cli/settings.json"
 """The program's settings file below the session home (its ``--app-data-dir`` default)."""
 SETTINGS = {"modelProvider": "gemini", "disableSlashCommands": True}
-MODEL_RE = re.compile(r"gemini-4-neon-(low|medium|high|xhigh)")
-DEFAULT_MODEL = "gemini-4-neon-medium"
-PERMITTED_KINDS = frozenset({"read", "search", "think", "edit"})
-DISABLED_TOOLS: tuple[str, ...] = (
-    "run_command",
-    "manage_task",
-    "invoke_subagent",
-    "run_workflow",
-    "schedule",
-    "search_web",
-    "read_url_content",
-    "generate_image",
-    "ask_question",
-)
-"""The program's built-in tools filtered out of the session (``_meta.agy.disabledTools`` of ``session/new`` and
-``session/load``, antigravity.google changelog "per-session tool filtering"; the names are the documented built-in tool
-names, docs/sdk/tools): command execution, subagents, workflows, schedules, web access, image generation and questions.
-A defence in depth: the permission answer (step 5) refuses the same kinds whether or not the filter applies."""
+MODEL_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,127}")
+"""The form of a model ID (which models a session may run is the hub's list, `agent_hub.agents.programs`)."""
+
+
+@dataclass(frozen=True)
+class ToolLists:
+    """The hub's tool lists of the session (``tools`` of the start, ``agent_hub.agents.programs.PROGRAM_TOOLS``, rule
+    E-76): the kinds a permission request may be allowed for, and the program's built-in tools filtered out of the
+    session (``_meta.agy.disabledTools`` of ``session/new`` and ``session/load``). The guest decides neither list; it
+    checks only each location of an allowed kind against its policy (``path_check``)."""
+
+    permitted_kinds: frozenset[str] = frozenset()
+    disabled_tools: tuple[str, ...] = ()
+
+
 PROGRAM_PROTECTED = frozenset({".agents", ".gemini", ".codex", "gemini.md"})
 """Names below the workspace the programs load as configuration or instructions (``.agents/mcp_config.json``, the
 workspace's MCP servers of antigravity.google/docs/mcp; ``.gemini``; ``.codex``; ``GEMINI.md``), protected for an edit
@@ -155,10 +154,11 @@ class Transport(Protocol):
     def receive(self, timeout: float | None) -> dict[str, Any] | None: ...
 
 
-def model_of(model_id: str | None) -> str:
-    """The program's model ID of a session's model (step 3); anything else is ``model_not_allowed``."""
+def model_of(model_id: str | None) -> str | None:
+    """The program's model ID of a session's model (step 3): the hub's model, None for the program's own default; a
+    malformed one is ``model_not_allowed``."""
     if model_id is None:
-        return DEFAULT_MODEL
+        return None
     if not MODEL_RE.fullmatch(model_id):
         raise RuntimeFailure("model_not_allowed")
     return model_id
@@ -221,6 +221,8 @@ class AcpRuntime:
     paths: PathCheck = lambda kind, path: False
     """The guest's decision for the locations of a permission request (``path_check``); by default none is allowed."""
     access: str = "api_key"
+    tools: ToolLists = field(default_factory=ToolLists)
+    """The hub's tool lists (``ToolLists``); by default no kind is allowed and no tool filtered."""
     timeout: float = 120.0
     conversation: str | None = None
     session_id: str | None = field(default=None, init=False)
@@ -263,7 +265,7 @@ class AcpRuntime:
                 "headers": [{"name": "Authorization", "value": f"Bearer {self.token}"}],
             }
         ]
-        meta = {"agy": {"disabledTools": list(DISABLED_TOOLS)}}
+        meta = {"agy": {"disabledTools": list(self.tools.disabled_tools)}}
         common = {"cwd": self.workspace, "mcpServers": servers, "_meta": meta}
         session_id: object
         if self.conversation is not None and loads:
@@ -275,6 +277,8 @@ class AcpRuntime:
         if not isinstance(session_id, str) or not session_id:
             raise RuntimeFailure("agent_start_failed")
         self.session_id = session_id
+        if model is None:
+            return session_id  # the program's own default model: no session/set_model (ADR-1027 section 12 e)
         available = models.get("availableModels") if isinstance(models, dict) else None
         names = {item.get("modelId") for item in available or () if isinstance(item, dict)}
         if model not in names:
@@ -346,7 +350,7 @@ class AcpRuntime:
 
     def _permitted(self, call: object) -> bool:
         """Step 5: a permitted kind, and every location the guest allows (an ``edit`` names at least one)."""
-        if not isinstance(call, dict) or call.get("kind") not in PERMITTED_KINDS:
+        if not isinstance(call, dict) or call.get("kind") not in self.tools.permitted_kinds:
             return False
         kind = str(call["kind"])
         found = call.get("locations")
@@ -552,11 +556,18 @@ def session(
     access: str,
     paths: PathCheck,
     instructions: str | None = None,
+    tools: ToolLists | None = None,
 ) -> AcpSession:
     """The worker's session over the unit's byte transport; ``paths`` decides the locations of its permission requests
-    (``path_check`` of the session's policy)."""
+    (``path_check`` of the session's policy), ``tools`` are the hub's tool lists."""
     runtime = AcpRuntime(
-        ChunkTransport(pipe), workspace=workspace, token=token, model_id=model_id, access=access, paths=paths
+        ChunkTransport(pipe),
+        workspace=workspace,
+        token=token,
+        model_id=model_id,
+        access=access,
+        paths=paths,
+        tools=tools or ToolLists(),
     )
 
     def close() -> None:

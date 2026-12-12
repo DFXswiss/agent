@@ -292,6 +292,7 @@
         "upstream_error",
         "timeout",
         "model_not_allowed",
+        "combination_unavailable",
         "tree_mismatch",
         "no_changes",
         "workvm_unavailable",
@@ -5460,7 +5461,10 @@
             "device_runtime",
             "credential",
             "relay",
-            "feature_off"
+            "feature_off",
+            "subagents",
+            "profile",
+            "restore"
           ],
           "description": "ADR-1027: with the reason combination_unavailable, why the task's pinned combination cannot run"
         }
