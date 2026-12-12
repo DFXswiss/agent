@@ -2,9 +2,9 @@
 of `browser.state`, the session's Browser tab with its action record and its live picture).
 
 - `parse_state` and `parse_action`: decrypted `browser.state` and `browser.action` bodies checked against
-  13-work-vm.md section 13.5 (every field present, no other field); anything else is None and counted as `invalid` -
-  also an action entry of the old form with a picture (`image`, `image_omitted`): the record is text only, the hub
-  stores no pictures (ADR-085 amendment of 2026-12-12);
+  13-work-vm.md section 13.5 (every field present, no other field); anything else is None and counted as `invalid`.
+  The record is text only, the hub stores no pictures (ADR-085 amendment of 2026-12-12): an older stored action entry
+  is read without its picture fields (`LEGACY_FIELDS`, dropped unread) and shown like any other;
 - `browser list --session|--task`: the browser sessions, the latest `browser.state` per `browser_id`, newest first.
   The events are the task's events of the workgroup scope, opened and verified like the chat; an event of another
   task, session or kind the hub slips in is left out (`unverified`);
@@ -104,6 +104,9 @@ ACTION_SHAPE: Mapping[str, workvm.Check] = {
     "at": workvm._time,
     "duration_ms": _COUNT,
 }
+LEGACY_FIELDS = frozenset({"image", "image_omitted"})
+"""The picture fields a `browser.action` body carried before the hub stored no pictures (ADR-085 amendment of
+2026-12-12): an older stored entry is read without them, like any other entry."""
 LIST_FIELDS = tuple(STATE_SHAPE)
 SHOW_FIELDS = tuple(ACTION_SHAPE)
 
@@ -114,8 +117,12 @@ def parse_state(body: object) -> dict[str, Any] | None:
 
 
 def parse_action(body: object) -> dict[str, Any] | None:
-    """A `browser.action` body, or None when it does not follow 13-work-vm.md section 13.5."""
-    return cast(dict[str, Any], body) if workvm._matches(body, ACTION_SHAPE) else None
+    """A `browser.action` body without the `LEGACY_FIELDS` of an older event (dropped unread, whatever they hold), or
+    None when it does not follow 13-work-vm.md section 13.5."""
+    if not isinstance(body, dict):
+        return None
+    current = {name: value for name, value in body.items() if name not in LEGACY_FIELDS}
+    return current if workvm._matches(current, ACTION_SHAPE) else None
 
 
 # --- reading the events ---

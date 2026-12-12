@@ -86,11 +86,19 @@ def test_bodies_follow_the_specification() -> None:
     assert browser.parse_state(state()) is not None
     assert browser.parse_state({**state(), "extra": 1}) is None
     assert browser.parse_action(action(1)) is not None
-    # the record is text only (ADR-085 amendment of 2026-12-12): every form with a picture field is refused
-    assert browser.parse_action(action(1, image=OLD_PICTURE, image_omitted=None)) is None
-    assert browser.parse_action(action(1, image=None, image_omitted="too_large")) is None
-    assert browser.parse_action(action(1, image=OLD_PICTURE)) is None
-    assert browser.parse_action(action(1, image_omitted="unavailable")) is None
+    assert browser.parse_action([action(1)]) is None
+    assert browser.parse_action({**action(1), "extra": 1}) is None
+    # the record is text only (ADR-085 amendment of 2026-12-12): an older entry is read without its picture fields,
+    # whatever they hold, and is like any other entry
+    for old in (
+        action(1, image=OLD_PICTURE, image_omitted=None),
+        action(1, image=None, image_omitted="too_large"),
+        action(1, image=OLD_PICTURE),
+        action(1, image_omitted="unavailable"),
+        action(1, image="not a picture", image_omitted=7),
+    ):
+        assert browser.parse_action(old) == action(1)
+    assert browser.parse_action({**action(1, image=OLD_PICTURE), "ok": "yes"}) is None
 
 
 def test_list_the_browser_sessions(tool: Tool, hub: HubFake, account: User) -> None:
@@ -155,12 +163,13 @@ def test_show_the_action_record(tool: Tool, hub: HubFake, account: User) -> None
     for body in (action(1), typed, action(1, B, ok=False, error="timeout")):
         device_event(hub, account, device, "browser.action", body, **place)
     device_event(hub, account, device, "browser.action", {**action(3), "extra": "x"}, **place)  # invalid
-    # an entry of the old form with a picture is not shown: invalid like any other body outside the specification
-    old = action(4, image=OLD_PICTURE, image_omitted=None)
-    device_event(hub, account, device, "browser.action", old, **place)
+    # older entries, with a picture and without one: shown like any other, their picture fields dropped unread
+    for old in (action(4, image=OLD_PICTURE, image_omitted=None), action(5, image=None, image_omitted="unavailable")):
+        device_event(hub, account, device, "browser.action", old, **place)
     code, shown = tool.run("browser", "show", "--session", session)
     assert code == 0, shown
-    assert [(item["browser_id"], item["seq"]) for item in shown["actions"]] == [(A, 1), (A, 2), (B, 1)]
+    assert [(item["browser_id"], item["seq"]) for item in shown["actions"]] == [(A, 1), (A, 2), (B, 1), (A, 4), (A, 5)]
+    assert all(set(item) == set(browser.ACTION_SHAPE) for item in shown["actions"])
     first = shown["actions"][0]
     assert set(first) == set(browser.ACTION_SHAPE)
     assert (first["tool"], first["target"], first["ok"], first["url"]) == (
@@ -170,10 +179,10 @@ def test_show_the_action_record(tool: Tool, hub: HubFake, account: User) -> None
         "https://example.org/",
     )
     assert shown["actions"][1]["text"] == "••••"
-    assert (shown["task_id"], shown["browser_id"], shown["invalid"]) == (task, None, 2)
+    assert (shown["task_id"], shown["browser_id"], shown["invalid"]) == (task, None, 1)
     assert b64u_encode(JPEG) not in str(shown)
     only = tool.run("browser", "show", "--session", session, "--browser", A, "--limit", "1", "--fields", "seq,ok")[1]
-    assert (only["actions"], only["limited"], only["browser_id"]) == ([{"seq": 2, "ok": True}], {"actions": 2}, A)
+    assert (only["actions"], only["limited"], only["browser_id"]) == ([{"seq": 5, "ok": True}], {"actions": 4}, A)
     assert tool.run("browser", "show", "--session", session, "--browser", "br-x")[1]["reason"] == "browser_id"
     assert tool.run("browser", "show", "--session", "nope")[1]["error"] == "invalid_argument"
 
