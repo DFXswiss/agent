@@ -107,7 +107,7 @@ The conversion was verified file by file, with the results in the pull request:
 the text with every run of whitespace as one space is identical before and after (for a converted table: identical after the table's own conversion), and the converter is idempotent;
 independently of the converter, the token sequence of every line behind its block quote markers is identical for every file without a converted table, and for a file with one every token of the old file is in the new one;
 the HTML of `markdown-it-py` (CommonMark with tables) is identical modulo whitespace for every file but the seven whose tables held the 99 rows with a pipe inside a code span, which now show the text GitHub dropped.
-Every later reflow of the pull request (the lines the corrected check found, the indentation of point 4) was verified the same way: the text and the HTML of every changed file are identical modulo whitespace.
+Every later reflow of the pull request (the lines the corrected check found, the indentation of point 4) was verified the same way: the text of every changed file is identical modulo whitespace, and so is its HTML, apart from the table of run objects in `docs/local-ci-v1.md`, which became a list because a cell held two sentences.
 
 ### 4. Branches older than the conversion
 
