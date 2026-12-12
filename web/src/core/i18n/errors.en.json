@@ -167,7 +167,7 @@
   "device_failed": {
     "title": "Cancelled because the device failed",
     "body": "The device this ran on failed. The task continues from the last saved checkpoint once the device is back or another suitable device can take it over.",
-    "action": "Nothing to do – the task continues by itself. If it is tied to that device, let the platform choose one automatically."
+    "action": "Nothing to do – the task continues by itself."
   },
   "device_not_assigned": {
     "title": "Device not assigned",
@@ -238,6 +238,11 @@
     "title": "Safety check unavailable",
     "body": "The check that clears every step of the session before it runs could not be reached. The session was ended so that nothing runs unchecked.",
     "action": "Start the task again."
+  },
+  "host_offline": {
+    "title": "Laptop bridge not connected",
+    "body": "The owner's laptop bridge is switched off or has not reached the platform recently, so the command or file operation did not run.",
+    "action": "Run agent-platform host on on the laptop, then try again."
   },
   "hpke_short": {
     "title": "Damaged data",
@@ -571,8 +576,8 @@
   },
   "placement_forbidden": {
     "title": "Device not available",
-    "body": "This device is not assigned to the workgroup or runs no tasks (a central executor of the platform), so tasks of the workgroup cannot run on it.",
-    "action": "Choose another device or “Automatic”."
+    "body": "Only a platform operator chooses a device for a task, a workgroup has no default device, and only a device assigned to the workgroup that runs tasks (no central executor of the platform) can be chosen.",
+    "action": "Let the platform choose (“Automatic”)."
   },
   "placement_full": {
     "title": "Chosen device is full",

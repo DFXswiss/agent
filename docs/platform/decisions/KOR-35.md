@@ -147,7 +147,10 @@ serves the web build). Each stage is a separate signed commit per repository.
    A missing anchor falls back to the nearer end by its last known index; an emptied list starts following again.
 3. **Scroll position by snapshot.** The reading position is kept by a class component's `getSnapshotBeforeUpdate`
    (screen position of the first row that stays, before the DOM changes) and a `scrollBy` of the difference after it,
-   on the nearest scrollable ancestor or the page – exact without `overflow-anchor` (iOS Safari).
+   on the nearest scrollable ancestor or the page – exact without `overflow-anchor` (iOS Safari). Changed 2026-12-12
+   (pull request #1014): the row is the first one that stays and is in view (its bottom below the top edge of that
+   ancestor or of the window), else the first one that stays, and a snapshot is taken whenever the rows change other
+   than at the end: rows can come in below a row above the view (older lines of a session load below its header).
 4. **Heavy content stays once shown.** Content built near the viewport (one screen margin, one shared
    `IntersectionObserver`) is not removed again while its row is rendered: removing it above the viewport would move
    the page in browsers without scroll anchoring, and the window already bounds the rows.

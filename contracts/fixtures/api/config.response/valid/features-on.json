@@ -38,6 +38,7 @@
     "platform": "deepseek/deepseek-v4.1-flash-1017"
   },
   "features": {
-    "work_management": true
+    "work_management": true,
+    "device_retirement": true
   }
 }

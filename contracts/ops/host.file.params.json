@@ -1,0 +1,7 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/ops/host.file.params.json",
+  "title": "operation host.file params",
+  "description": "Parameters of the operation type host.file (03-api.md section 9, ADR-904 section 4); additionalProperties false, integers without booleans.",
+  "$ref": "objects.json#/$defs/params_host_file"
+}

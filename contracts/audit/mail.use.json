@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/mail.use.json",
+  "title": "audit detail mail.use",
+  "description": "detail of audit rows with action mail.use: the hub decided one use of a mailbox by a mail.draft, mail.send or mail.label of a session (ADR-904 stage S2a, rule E-76; the mailbox is target_id, the row names the task, the session and the device): result ok, ok with held true when the hub holds a mail.send for the owner's confirmation (written once, when it starts to hold it), or denied with the reason; never content. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "operation_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "action": {
+      "type": "string",
+      "enum": [
+        "draft",
+        "send",
+        "label"
+      ]
+    },
+    "held": {
+      "type": "boolean"
+    },
+    "reason": {
+      "type": "string",
+      "enum": [
+        "workgroup",
+        "owner",
+        "declined",
+        "unconfirmed"
+      ]
+    }
+  },
+  "required": [
+    "operation_id",
+    "action"
+  ],
+  "additionalProperties": false
+}

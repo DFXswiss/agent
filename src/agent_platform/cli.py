@@ -404,7 +404,7 @@ def cmd_wg_grant(account: Account, args: argparse.Namespace, context: Context) -
 
 def cmd_wg_placement(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
     per_task = None if args.vm_per_task is None else args.vm_per_task == "on"
-    return orgs.wg_placement(account, args.wg, args.device, args.vm, args.auto, vm_per_task=per_task)
+    return orgs.wg_placement(account, args.wg, args.auto, vm_per_task=per_task)
 
 
 def cmd_wg_logs(account: Account, args: argparse.Namespace, context: Context) -> dict[str, Any]:
@@ -793,11 +793,11 @@ def _task_commands(tree: Tree) -> None:
     sub.add_argument("--wg", required=True, help="the workgroup ID (`wg list --org <org_id>`, `status`)")
     sub.add_argument("--text", required=True, help="the prompt, or - to read it from stdin")
     choice = sub.add_mutually_exclusive_group()
-    choice.add_argument("--device", help="run it on this device (a device assigned to the workgroup)")
     choice.add_argument(
-        "--auto", action="store_true", help="let the platform choose (the workgroup default does not apply)"
+        "--device", help="platform operators only: prefer this device (another one when it cannot take the task)"
     )
-    sub.add_argument("--vm", help="and on this VM of the workgroup on that device (needs --device)")
+    choice.add_argument("--auto", action="store_true", help="let the platform choose (the default)")
+    sub.add_argument("--vm", help="platform operators only: and this VM of the workgroup there (needs --device)")
     sub.add_argument("--github-identity", help="the task's GitHub identity (from `github accounts`; default automatic)")
     sub.add_argument(
         "--mode",
@@ -1247,17 +1247,16 @@ def _placement_commands(tree: Tree, wg_group: Any) -> None:
         group,
         "placement",
         writing(cmd_wg_placement),
-        "the workgroup's default device and VM",
+        "the workgroup's placement: automatic, and whether it is a test workgroup",
         example="agent-platform wg placement --wg <wg_id>",
         words="standard gerät vm vorgabe wählen automatisch default device choose pin placement test-workgroup"
         " eigene vm je aufgabe test workgroup own vm per task",
         then="agent-platform task create --wg <wg_id> --text -",
     )
     sub.add_argument("--wg", required=True)
-    choice = sub.add_mutually_exclusive_group()
-    choice.add_argument("--device", help="the default device for new tasks")
-    choice.add_argument("--auto", action="store_true", help="choose automatically (clears the default)")
-    sub.add_argument("--vm", help="the default VM on that device (needs --device)")
+    sub.add_argument(
+        "--auto", action="store_true", help="clear an old default device (no default device is applied any more)"
+    )
     sub.add_argument(
         "--vm-per-task",
         choices=["on", "off"],

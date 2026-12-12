@@ -173,9 +173,9 @@ def test_a_device_without_a_fresh_score_beside_a_full_one_is_not_load_unknown(de
     assert decide(desk) == NoPlacement("capacity_exhausted")
 
 
-def test_a_chosen_device_is_the_only_candidate_whatever_its_score(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
-    """A device a person chose for a task takes it also at 100 % while another device idles; without a fresh score
-    it is not eligible either, and the task waits with `load_unknown`."""
+def test_a_chosen_device_is_a_preference_whatever_its_score(desk: Desk, caplog: pytest.LogCaptureFixture) -> None:
+    """A device an operator chose for a task takes it also at 100 % while another device idles; without a fresh score
+    it is not eligible, and the task goes to the other device instead of waiting (rule E-78 point 6)."""
     loaded, idle = desk.scene.device, desk.scene.other_device
     desk.online(loaded, load=(100, 60))
     desk.online(idle, load=(0, 0))
@@ -184,14 +184,16 @@ def test_a_chosen_device_is_the_only_candidate_whatever_its_score(desk: Desk, ca
     chosen = decide(desk, pin)
     assert chosen == Placement(loaded.id, 3000)
     assert isinstance(chosen, Placement)
-    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100 not_eligible=-"
+    assert chosen.detail == f"score=100 new_vm=yes pinned=yes candidates={loaded.id}:100,{idle.id}:0 not_eligible=-"
     desk.hub.clock.advance(31)
     desk.online(loaded, load=None)
     desk.online(idle, load=(0, 0))
-    waits = decide(desk, pin)
-    assert waits == NoPlacement("load_unknown")
-    assert isinstance(waits, NoPlacement)
-    assert waits.detail == f"not_eligible={loaded.id}:stale(31)"
+    moved = decide(desk, pin)
+    assert moved == Placement(idle.id, 3000)
+    assert isinstance(moved, Placement)
+    assert f"pinned=no preferred={loaded.id}:stale(31)" in moved.detail
+    # a chosen device that is no candidate of the workgroup (not assigned): the choice as without one
+    assert decide(desk, load.Pin("0190f000-0000-7000-8000-0000000000ff")) == Placement(idle.id, 3000)
 
 
 def test_the_stored_load_of_a_row() -> None:

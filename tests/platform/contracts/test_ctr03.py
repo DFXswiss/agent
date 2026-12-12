@@ -109,7 +109,7 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
     # platform key; ADR-478: the personal rules of a workgroup; ADR-544: the device's end of a terminal tunnel; CI-02:
     # one pull-request link of an assigned workgroup for the CI controller; ADR-608: the central conflict watch;
     # ADR-631: the handover of a CI check to a device with room; ADR-650: every operation that touched a pull
-    # request; ADR-706: the state of the owner's Telegram bot)
+    # request; ADR-706: the state of the owner's Telegram bot; ADR-695: the settled auto-merge attempts of a device)
     owners = (
         "KOR-33",
         "KOR-44",
@@ -134,6 +134,8 @@ def test_device_rows_are_complete(index: dict[str, Any], contracts: Contracts) -
         "LOKI-01",  # ADR-775: the hub runs a session's log query
         "LOKI-02",  # ADR-775 section 3: a device claims a start outside the permitted model access
         "ADR-904",  # stage S1a: a device asks for a vault item for one session's task and a tool
+        "ADR-695",  # section 10: a device asks which of its auto-merge attempts the hub no longer awaits
+        "ADR-940",  # the report of a monitor's run and of a delivered wake
     )
     later = {e["path"] for e in index["endpoints"] if e["owner"] in owners}
     assert {e["path"] for e in rows} | later >= {

@@ -320,18 +320,17 @@ NEXT_ACTIONS: Mapping[str, Mapping[str, str]] = MappingProxyType(
 """The next step a person may take on a record (ADR-076 section 8): an answer, approve or decline, connect GitHub,
 assign a computer, continue after an empty balance, continue with DFX access (ADR-081 section 5), the model settings,
 "Try again" only where a new attempt can help; nothing for every other record ("Open task" is always offered).
-`blocked/device_failed` offers "Choose automatically" (`automatic`) only while the task is pinned to the failed device
-(ADR-087 section 3): an unpinned one continues on another device by itself (`next_action`)."""
+`blocked/device_failed` offers nothing: the task continues on another device by itself, also one a platform operator
+chose a device for (ADR-087 section 3 as rule E-78 point 6 changes it)."""
 AUTOMATIC = "automatic"
 WAITING_ACTIONS: Mapping[str, str] = MappingProxyType(
     {"no_device": "assign", "placement_full": AUTOMATIC, "placement_offline": AUTOMATIC}
 )
 """The next step of a task that waits for a place to run (task state `scheduling`, 06-web.md section 4.4): assign a
-device while none is, let the platform choose while the chosen device is full or offline; `device_failed` only while
-the task is pinned to the failed device, and `device_outdated` only while the task is pinned to a device that does not
-run its chosen model (ADR-641 section 2 as amended: another device may run it) (`waiting_action`)."""
-PINNED_ONLY = frozenset({"device_failed", "device_outdated"})
-"""Waiting reasons whose next step is to let the platform choose only while the task is pinned (`waiting_action`)."""
+device while none is; let the platform choose for a task that still waits with `placement_full` or
+`placement_offline` (no longer given since rule E-78, kept for tasks stored with them); nothing for `device_failed`,
+and nothing for `device_outdated` (ADR-641 section 2 as amended: the platform already chooses among every device, a
+chosen one included, so only an updated device or a cleared model helps)."""
 
 
 def agent_state(category: str, reason: str) -> str:
@@ -342,19 +341,15 @@ def agent_state(category: str, reason: str) -> str:
     return reasons.get(reason, reasons[""])
 
 
-def next_action(category: str, reason: str, pinned: bool) -> str | None:
-    """The next step of a record (`NEXT_ACTIONS`); `pinned`: the task has a chosen device."""
-    if category == BLOCKED and reason == "device_failed":
-        return AUTOMATIC if pinned else None
+def next_action(category: str, reason: str) -> str | None:
+    """The next step of a record (`NEXT_ACTIONS`)."""
     return NEXT_ACTIONS.get(category, {}).get(reason)
 
 
-def waiting_action(state: str, reason: str | None, pinned: bool) -> str | None:
+def waiting_action(state: str, reason: str | None) -> str | None:
     """The next step of a task that waits for a place to run (`WAITING_ACTIONS`), None for every other task."""
     if state != "scheduling":
         return None
-    if reason in PINNED_ONLY:
-        return AUTOMATIC if pinned else None
     return WAITING_ACTIONS.get(reason or "")
 
 
@@ -364,7 +359,7 @@ def waits_for(owner: UUID | str, reason: str, ref_id: UUID | str | None) -> UUID
     return ref_id if reason == ASSIGNED[1] else owner
 
 
-def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None, pinned: bool) -> dict[str, Any]:
+def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str | None) -> dict[str, Any]:
     """What the clients show of a record (module docstring), in the form of the `attention_row`: the state word and
     its "since" kind, the overview and the situation of an open task, the next step and the person it waits for."""
     state = agent_state(category, reason)
@@ -374,7 +369,7 @@ def served(category: str, reason: str, *, owner: UUID | str, ref_id: UUID | str 
         "since_kind": SINCE_KINDS[state],
         "overview": overview_of(category, reason),
         "situation": situation_of(category, reason),
-        "next_action": next_action(category, reason, pinned),
+        "next_action": next_action(category, reason),
         "waits_for": None if person is None else str(person),
     }
 

@@ -60,7 +60,9 @@ Status: Accepted (2026-11-23); partly superseded by [ADR-758](758-three-environm
 - **Import boundaries as a test** (`tests/platform/test_import_boundaries.py`, on the source, including imports inside
   functions): the hub imports nothing of runner, guest, doubles, agent tool or legacy CLI and only the legacy
   modules of `00-overview.md` §5; runner and agent tool import nothing of the hub or the legacy hub; guest and
-  doubles use the standard library only; every module the hub reaches lies in `agent_hub`/`agent_core` and every
+  doubles use the standard library only, with one stated exception: `agent_guest/bootkey.py` imports pyca
+  `cryptography` for the guest's boot key ([key model](../key-model.md) KM-37, [ADR-538](538-a-runner-is-only-hardware.md)
+  §3); every module the hub reaches lies in `agent_hub`/`agent_core` and every
   third-party import it reaches is covered by the `hub` extra.
 
 ### 3. Gates

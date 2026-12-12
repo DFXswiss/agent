@@ -28,7 +28,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any
+from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
 import psycopg
@@ -39,6 +39,9 @@ from agent_hub.device.access import DeviceView, device_view
 from agent_hub.errors import HubError
 from agent_hub.events.store import StoredEvent
 from agent_hub.sessions.effects import Effects
+
+if TYPE_CHECKING:
+    from agent_hub.http.readlog import ReadLog
 
 Connection = psycopg.Connection[Any]
 
@@ -53,13 +56,20 @@ class PushContext:
     root_key: bytes
     _view: DeviceView | None = None
     capacity_move: bool = False
-    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers ask for no release while it is off (the end of a
-    session released before still completes its move)."""
+    """The gate of ADR-631 (`AGENT_HUB_CAPACITY_MOVE`): the handlers ask for no release of ADR-631 while it is off (the
+    end of a session released before still completes its move); the end of a turn the queue rule of ADR-953 flagged
+    asks for its release whatever the gate says (`agent_hub.capacity.rebalance.prepare_after_turn`, `after_turn`)."""
     online_seconds: int = 30
     """`AGENT_HUB_DEVICE_ONLINE_SECONDS` (the room of a move counts online devices only)."""
     rooms: dict[tuple[str, str], Any] = field(default_factory=dict)
     """ADR-631 section 1: the rooms the push's session transitions need, computed before the push takes the audit lock
     (`agent_hub.outbox.handlers_session.prepare`), by kind and session."""
+    read_log: ReadLog | None = None
+    """The hub's read log (`agent_hub.http.readlog`): the read rows of `audit` items go through its windows
+    (`agent_hub.outbox.handlers_audit`); without it (a push processed outside the route) every read is appended."""
+    reads: set[tuple[Any, ...]] = field(default_factory=set)
+    """The read keys (`agent_hub.http.readlog.read_key`) whose first row this push appended: an identical read later
+    in the same push is counted in that row's window after the commit, not appended again."""
 
     def view(self) -> DeviceView:
         """What the device may read (`agent_hub.device.access`), loaded once per push from the verified logs."""

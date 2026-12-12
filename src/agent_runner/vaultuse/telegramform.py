@@ -8,7 +8,8 @@ neither imports the client library.
   any other text.
 - `CHAT_RE`: a chat reference of `telegram.find` and `telegram.send` (`me`, `@username`, a chat's ID).
 - `account`: the checked account of an opened item (`PUBLIC`: its address must be a public internet address); `held`:
-  the hub's hold of a send (`held_until`, `retry_after_seconds`, rule E-76; `decision_missing` otherwise).
+  the hub's hold of a send (`held_until`, `retry_after_seconds`, rule E-76; `decision_missing` otherwise), read as for
+  `mail.send` (`agent_runner.operations.hold`).
 - `find_check`, `send_check`: the rules between the fields that the schemas cannot express (step 1 of the formal
   checks, `params_invalid` with pointers): `query` and `before_id` only with `chat`, no control character in `query`;
   a text of at most `MAX_TEXT` UTF-16 code units (Telegram's own count, `utf16_length`) without a lone surrogate.
@@ -23,9 +24,9 @@ import re
 import struct
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime
 from typing import Any
 
+from agent_runner.operations import hold
 from agent_runner.operations.extensions import CheckFailed
 from agent_runner.vaultuse import web
 from agent_runner.vaultuse.item import Opened
@@ -42,8 +43,6 @@ SESSION_RE = re.compile(r"1[A-Za-z0-9_-]{340,380}={0,2}")
 CHAT_RE = re.compile(r"me|@[A-Za-z][A-Za-z0-9_]{3,31}|-?[1-9][0-9]{0,19}")
 SESSION_BYTES = {263: 4, 275: 16}
 """The decoded length of a session and the length of its address (IPv4, IPv6): 1 + address + 2 + 256 bytes."""
-MAX_ASK_AGAIN = 60
-"""The longest wait before asking the hub again the contract allows (`retry_after_seconds`)."""
 PUBLIC: Callable[[str], bool] = web.public
 """Whether the device may connect to an address: the web request's rule (a public internet address only). Checked for
 the session's address when the item is opened (`account`) and again before every connection of the client, to any
@@ -112,20 +111,9 @@ def account(found: Opened) -> Account:
 
 def held(answer: Mapping[str, Any]) -> int | None:
     """The seconds after which the hub wants to be asked again about a held send, None when the device may act now;
-    `upstream_error` (`decision_missing`) for an answer without `held_until`, with a malformed one, or one that holds
-    without a `retry_after_seconds` of 1 to `MAX_ASK_AGAIN` (rule E-76: the schedule is the hub's)."""
-    if "held_until" not in answer:
-        raise CheckFailed("upstream_error", message=NO_DECISION)
-    until, again = answer["held_until"], answer.get("retry_after_seconds")
-    if until is None:
-        return None
-    try:
-        datetime.strptime(str(until), "%Y-%m-%dT%H:%M:%S.%fZ")
-    except ValueError:
-        raise CheckFailed("upstream_error", message=NO_DECISION) from None
-    if type(again) is not int or not 1 <= again <= MAX_ASK_AGAIN:
-        raise CheckFailed("upstream_error", message=NO_DECISION)
-    return again
+    `upstream_error` (`decision_missing`) for an answer that names no decision - the one reading of the hold of both
+    sends (`agent_runner.operations.hold`, rule E-76: the schedule is the hub's)."""
+    return hold.held(answer, lambda: CheckFailed("upstream_error", message=NO_DECISION))
 
 
 def find_check(params: Mapping[str, Any]) -> None:

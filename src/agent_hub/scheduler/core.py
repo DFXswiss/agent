@@ -1,6 +1,6 @@
 """The deterministic scheduler (03-api.md section 4.6.2, ADR-002, ADR-009, ADR-013, ADR-049, ADR-075, ADR-819).
 
-`choose(candidates, now=…, pinned=…)` picks the device for a new session from the devices assigned to the workgroup
+`choose(candidates, now=…, preferred=…)` picks the device for a new session from the devices assigned to the workgroup
 (directly or through the organization). The rule is the owner's (E-71, ADR-819): every device has one load score, the
 session goes to the **eligible device with the lowest stored score**, and the **smallest device ID** wins among equal
 scores. Nothing else orders the devices.
@@ -57,16 +57,22 @@ device the failed start was on is left out of the devices the whole judgment (po
 eligible while another one of them remains, and the placement log names it (`avoided=<device>`); without another
 eligible device it is judged as always. Avoiding a device never makes a strained or failing one eligible.
 
-Nothing eligible: `device_outdated` when no candidate runs the task's model - no device the task may run on: none of
-the workgroup, or the chosen device (`pinned`) while it does not run it although another device may (a device must be
-updated, the task's model cleared, or for a chosen device the platform let choose; the devices that do not run it
-count for no other reason); `device_offline` without an
-online device; `credit_exhausted` when an online device was skipped for
+Nothing eligible: `device_outdated` when no candidate runs the task's model (a device must be updated or the task's
+model cleared; the devices that do not run it count for no other reason, and a chosen device that does not run it is
+left like any other that is not eligible, below); `device_offline` without an online device; `credit_exhausted` when an online device was skipped for
 the credit (the task waits and is placed once credit is added); `load_unknown` when the online devices with the keys
-have no fresh score; `keys_pending` when only devices without the key had room; else `capacity_exhausted`. A chosen
-device (`pinned`) is the only candidate and must be eligible like any other - its score decides nothing; the reasons
-are then `placement_offline`, `keys_pending`, `load_unknown` and `placement_full`, and with a chosen VM
-(`Candidate.pinned_vm`) only that VM's room counts.
+have no fresh score; `keys_pending` when only devices without the key had room; else `capacity_exhausted`.
+
+**A chosen device is a preference, never a bond** (rule E-78 point 6: a platform operator may place a single piece of
+work by hand, and when it fails there the hub gives it to another device). A chosen device (`preferred`, with a chosen
+VM `Candidate.pinned_vm` whose room alone counts there) is taken when it is eligible among all candidates - its score
+decides nothing then. When it is not (offline, closed, without keys, unpaid, without a fresh score, full, refused, or
+strained while another device is not, point 7, so a task placed by hand does not come back to a device the moves of
+ADR-631 take it off), the decision is made among all candidates as without a choice, the chosen device judged without
+its chosen VM, and the
+placement log names the chosen device with the point it failed on (`preferred=<device>:<reason>`). So a session never
+waits for one device; `placement_offline` and `placement_full` are no longer given (kept as known reasons of stored
+tasks).
 
 The same inputs always give the same device (no randomness, no dictionary order; the clock only judges the
 freshness). Every placement names the scores of all candidates and the devices that were not eligible with the first
@@ -122,15 +128,16 @@ WG_VM_LIMIT = "wg_vm_limit"
 """No longer given (the workgroup VM limit is gone, ADR-075 addendum 2); kept as a known reason of stored tasks."""
 KEYS_PENDING = "keys_pending"
 PLACEMENT_OFFLINE = "placement_offline"
+"""No longer given (a chosen device is a preference, rule E-78); kept as a known reason of stored tasks."""
 PLACEMENT_FULL = "placement_full"
+"""No longer given (a chosen device is a preference, rule E-78); kept as a known reason of stored tasks."""
 NO_DEVICE = "no_device"
 PLATFORM_ACCESS_REQUIRED = "platform_access_required"
 LOAD_UNKNOWN = "load_unknown"
 """Devices are online, hold the keys and are paid, but none of them has a fresh load score (ADR-819 section 6)."""
 DEVICE_OUTDATED = "device_outdated"
-"""The task's model is chosen and no device the task may run on announced `task.model` (ADR-641 section 2 as amended
-2026-12-12) - none of the workgroup, or the device chosen for the task: the task waits until such a device is updated,
-its model is cleared or, for a chosen device, the platform may choose (`waiting_action` `automatic`)."""
+"""The task's model is chosen and no device of the workgroup announced `task.model` (ADR-641 section 2 as amended
+2026-12-12): the task waits until such a device is updated or its model is cleared (no `waiting_action`)."""
 DEVICE_FAILED = "device_failed"
 """The task's main session is interrupted because its device failed (ADR-087; set by the task derivation)."""
 RUNNING, STOPPED, OTHER = "running", "stopped", "other"
@@ -591,15 +598,16 @@ def _not_eligible(judged: Judged) -> str:
     return f"not_eligible={','.join(f'{item.device_id}:{reason}' for item, reason in judged.not_eligible) or '-'}"
 
 
-def _placed(judged: Judged, *, pinned: bool) -> str:
+def _placed(judged: Judged, *, pinned: bool, left: str = "") -> str:
     """The placement log's text for the first eligible candidate of `judged` (ADR-819 section 11): its score, whether
-    the session needs a new VM there, whether the device was chosen by a person, every eligible device with the score
-    the decision used in the order of the decision, and every other device with the first point it failed on."""
+    the session needs a new VM there, whether it is the chosen device (`pinned`), the chosen device that was left with
+    the point it failed on (`left`: `preferred=<device>:<reason>`, rule E-78), every eligible device with the score the
+    decision used in the order of the decision, and every other device with the first point it failed on."""
     score_pct, _item, fit = judged.eligible[0]
     listed = ",".join(f"{item.device_id}:{value}" for value, item, _fit in judged.eligible)
     return (
         f"score={score_pct} new_vm={'yes' if fit.new_vm else 'no'} pinned={'yes' if pinned else 'no'}"
-        f" candidates={listed} {_not_eligible(judged)}"
+        f"{f' {left}' if left else ''} candidates={listed} {_not_eligible(judged)}"
     )
 
 
@@ -607,42 +615,60 @@ def _fresh(item: Candidate, now: datetime) -> bool:
     return item.load is not None and item.load.fresh(now)
 
 
-def _reason(items: list[Candidate], now: datetime, *, pinned: bool) -> str:
+def _reason(items: list[Candidate], now: datetime) -> str:
     """Why nothing is eligible (module docstring): `device_outdated` when no candidate runs the task's model, else the
     reason among the candidates that run it - a device that does not counts for no other reason."""
     if items and not any(item.runs_model for item in items):
         return DEVICE_OUTDATED
-    return _reason_among([item for item in items if item.runs_model], now, pinned=pinned)
+    return _reason_among([item for item in items if item.runs_model], now)
 
 
-def _reason_among(items: list[Candidate], now: datetime, *, pinned: bool) -> str:
+def _reason_among(items: list[Candidate], now: datetime) -> str:
     online = [item for item in items if item.online]
     if not online:
-        return PLACEMENT_OFFLINE if pinned else DEVICE_OFFLINE
+        return DEVICE_OFFLINE
     if any(item.unpaid for item in online):
         return CREDIT_EXHAUSTED
     keyed = [item for item in online if item.keys]
     # online, with the keys and paid, but none of them with a fresh score: nothing is known about their load
     if keyed and not any(_fresh(item, now) for item in keyed):
         return LOAD_UNKNOWN
-    if pinned:
-        return PLACEMENT_FULL if keyed else KEYS_PENDING
     if any(not item.keys and item.fit().level > 0 for item in online):
         return KEYS_PENDING
     return CAPACITY_EXHAUSTED
 
 
 def choose(
-    candidates: Iterable[Candidate], *, now: datetime, pinned: bool = False, avoid: str | None = None
+    candidates: Iterable[Candidate], *, now: datetime, preferred: str | None = None, avoid: str | None = None
 ) -> Decision:
-    """The placement of a new session at the hub's time `now` (module docstring): the eligible device with the lowest
-    stored score, the smallest device ID among equal scores; `avoid`: a device the session's failed start was on,
-    left out of the devices the whole judgment found eligible while another one is (module docstring): points 7 and
-    8 are judged over all candidates first, so avoiding a device never makes a strained or failing one eligible."""
+    """The placement of a new session at the hub's time `now` (module docstring): the chosen device `preferred` when
+    it is eligible among all candidates, else the eligible device with the lowest stored score, the smallest device ID
+    among equal scores; `avoid`: a device the session's failed start was on, left out of the devices the whole
+    judgment found eligible while another one is (module docstring): points 7 and 8 are judged over all candidates
+    first, so avoiding a device never makes a strained or failing one eligible. A chosen device the session's failed
+    start was on is no preference for that attempt: it is avoided like any other device (rule E-78 point 6, the log
+    names `preferred=<device>:avoided`)."""
     items = list(candidates)
+    left = ""
+    if preferred is not None and preferred == avoid and any(item.device_id == preferred for item in items):
+        left = f"preferred={preferred}:avoided"
+        # without its chosen VM the chosen device is judged like every other one
+        items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
+    elif any(item.device_id == preferred for item in items):
+        judged = judge(items, now, strain=True)
+        for row in judged.eligible:
+            if row[1].device_id == preferred:
+                # the chosen device first, every other candidate as judged
+                shown = Judged((row, *(other for other in judged.eligible if other is not row)), judged.not_eligible)
+                return Placement(row[1].device_id, row[1].estimate_ms(row[2]), detail=_placed(shown, pinned=True))
+        reason = next(why for item, why in judged.not_eligible if item.device_id == preferred)
+        left = f"preferred={preferred}:{reason}"
+        # without its chosen VM the chosen device is judged like every other one
+        items = [replace(item, pinned_vm=None) if item.device_id == preferred else item for item in items]
     judged = judge(items, now, strain=True)
     if not judged.eligible:
-        return NoPlacement(_reason(items, now, pinned=pinned), detail=_not_eligible(judged))
+        detail = _not_eligible(judged)
+        return NoPlacement(_reason(items, now), detail=f"{left} {detail}" if left else detail)
     note = ""
     rest = tuple(row for row in judged.eligible if row[1].device_id != avoid)
     if avoid is not None and rest and len(rest) < len(judged.eligible):
@@ -650,5 +676,7 @@ def choose(
         note = f" avoided={avoid}"
     _score, item, fit = judged.eligible[0]
     return Placement(
-        device_id=item.device_id, estimate_ms=item.estimate_ms(fit), detail=_placed(judged, pinned=pinned) + note
+        device_id=item.device_id,
+        estimate_ms=item.estimate_ms(fit),
+        detail=_placed(judged, pinned=False, left=left) + note,
     )

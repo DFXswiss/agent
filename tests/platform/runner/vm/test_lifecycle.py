@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import shutil
-from datetime import UTC, datetime, timedelta
+from datetime import timedelta
 from typing import Any
 
 import pytest
@@ -621,7 +621,7 @@ def test_the_admission_refuses_a_workgroup_vm_without_disk_and_keeps_its_place(h
         manager.env.disk_free_mib = lambda: 1024
         with pytest.raises(RunnerError) as caught:
             await manager.ensure_vm(ORG, WG_A, task_id=TASK_OF_START)
-        [entry] = manager.env.admission.report(datetime(2026, 12, 2, tzinfo=UTC))["entries"]
+        [entry] = manager.env.admission.report()["entries"]
         return caught.value.name, dict(await manager.env.admission.waiting()), entry
 
     found_reason, waiting, entry = harness.run(body)
