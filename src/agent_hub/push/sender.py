@@ -3,7 +3,8 @@ how they are sent.
 
 `deliver(rows)` is called by `agent_hub.notifications.rules.publish_rows` after the commit, for every notification row
 the hub publishes. Only the kinds of `VARIANTS` are pushed - a task is done, failed, waits for an answer or a decision,
-is blocked, was assigned to a person, or got a reply on an assigned task - and only to subscriptions of the row's
+is blocked, was assigned to a person, or got a reply on an assigned task, or a direct message arrived (ADR-1050) - and
+only to subscriptions of the row's
 recipient. The work runs on a thread of its own (the push services are on the internet; a slow one never delays the
 notification worker or a request).
 
@@ -40,8 +41,16 @@ SEND_TIMEOUT_SECONDS = 10.0
 ANSWER_REASONS = frozenset({"question", "approval"})
 COMPLETED_REF = "completed"
 """The `ref` of the `task.reply` row written when an assigned task is closed (`agent_hub.notifications.rules`)."""
-VARIANTS = {"task.idle": "done", "task.failed": "failed", "task.attention": None, "task.reply": "reply"}
-"""The pushed kinds and their variant (`task.attention`: by its reference, `variant`)."""
+VARIANTS = {
+    "task.idle": "done",
+    "task.failed": "failed",
+    "task.attention": None,
+    "task.reply": "reply",
+    "message.direct": "message",
+}
+"""The pushed kinds and their variant (`task.attention`: by its reference, `variant`). A direct message (ADR-1050 C5)
+is pushed as the variant `message` with the URL `/notifications`: the payload names neither its sender nor its text
+(the row's `ref` with the sender's ID is not part of it)."""
 _context: dict[str, Any] = {}
 _worker = ThreadPoolExecutor(max_workers=1, thread_name_prefix="push")
 _pending: list[Future[None]] = []

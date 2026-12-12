@@ -57,6 +57,7 @@ their vectors: [key model](../key-model.md)** (§11).
 | Platform key `PK_e` **(new, ADR-470)** | 32 B, epoch e; its X25519 key `HKDF(PK_e, P‖"platform-kem")` | operator CLI, derived from the platform root seed | every platform device the platform log certifies (never a device of an organization); target of ADR-538 (rule E-62): from step P5 new secrets go to a second key family, the central platform key, held only by central executors; runner devices keep this key for reading until the strip (P6) and none afterwards | root-signed certificate of the X25519 public key; wraps only |
 | Invitation code | 16 B | inviting browser / operator CLI | invitee (out of band) | only `invite_id`, `pk_inv`, sealed package; since ADR-060 also the identity proof `id_sig` of a platform registration |
 | Per-event key `k_event` | 32 B | HKDF per event | transient | never |
+| Direct message key `DMK` **(new, ADR-1050)** | 32 B per message | the sender's client | the readers of the message (§4.19): sealed to each in the message header | wraps only (inside the message) |
 | Dedupe key `dk_e` | 32 B | HKDF from `WK_e` | runner | never; tags only |
 | Runner storage key | 32 B | HKDF from device seed | runner memory | never |
 | Guest boot key **(new, ADR-538 §3, step P3)** | X25519 | the guest's control process, at each of its starts | the memory of that process only (§4.15b); its public key with the runner (`runner.session.boot_key`) | never |
@@ -102,6 +103,7 @@ their vectors: [key model](../key-model.md)** (§11).
 | `k_notice` **(new, ADR-608)** | `HKDF(ikm=WK_e, info=P‖"pr-notice-body")`: the AES-256-GCM key of a sealed conflict notice (§4.11b) |
 | `k_head` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-head")`: the HMAC key of the auto-merge head key of a linked pull request (§4.11b) |
 | `k_facts` **(new, ADR-695)** | `HKDF(ikm=WK_e, info=P‖"pr-automerge-facts")`: the HMAC key of the auto-merge facts key of a linked pull request (§4.11b) |
+| `k_dm` **(new, ADR-1050)** | `HKDF(ikm=DMK, salt=header.salt (32 B), info=P‖"direct-message")`: the key of one direct message (§4.19) |
 | `k_att` **(new, ATT-01)** | `HKDF(ikm=WK_e, salt=salt (32 B random per object), info=P‖"attachment\0"‖object_id)`: the key of one attachment of a prompt (§4.14) |
 | storage key **(new)** | `HKDF(ikm=device_sig_seed, info=P‖"runner-storage")` |
 | `PK_e` **(new, ADR-470)** | `HKDF(ikm=root_seed, info=P‖"platform-key\0"‖ascii(e))`: the platform key of epoch e, derived by the operator CLI from the 32-byte Ed25519 seed of the platform root |
@@ -119,7 +121,7 @@ of WebAuthn and needs no PRF-derived key (the agent holds the identity, as after
 `platform-github-delivery\0` **(new, ADR-798 addendum 1, §4.15)**;
 `password-kek\0`, `passphrase-kek\0`, `opaque-cid\0`, `opaque-rid\0`, `opaque-server`, `session-bind\0`,
 `access-key\0`, `bundle-key\0`, `key-login\0`, `key-register\0`, `method-add\0`, `method-proof\0` and `email-verify\0`
-**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**. With ADR-563 the agent labels `agent-account\0` and
+**(new, ADR-563, §4.16–§4.18; built from AUTH-02)**; `dm-sig\0` and `dm-key\0` **(new, ADR-1050, §4.19)**. With ADR-563 the agent labels `agent-account\0` and
 `agent-recover\0` stay readable for the conversion of ADR-563 §15 and are not used for new accounts.
 
 Enrollment text **(new)**: `P‖"enroll\0"‖canonical(enrollment body without enroll_sig and inv_sig)` (body of
@@ -815,6 +817,45 @@ carries it, cannot open it (`agent_guest.bootkey`):
 - **Proof text** (access key in a proof ceremony, §5.14.5): `P‖"method-proof\0"‖canonical({"ceremony":ceremony_id,
   "challenge":b64u(32 B),"key_id":key_id,"user":user_id})`, signed by the access key.
 
+### 4.19 Direct message **(new, ADR-1050)**
+
+A message between two members A (sender) and B (recipient) of an organization O, readable by exactly its readers: A,
+B and the active agents of both in the verified membership log of O (`OrgState.agents_of`). Reference
+`agent_hub.crypto.directmessage` (runner copy `agent_runner.crypto.directmessage`).
+
+```json
+{"header":{"v":1,"alg":"A256GCM-HKDF","id":"<uuidv7>","org":"<org>","author":"<principal>","to":"<user>",
+           "reply_to":"<uuidv7 or ''>","ts":"<time>","keys":{"<reader>":"<b64u wrap>"},"salt":"<32 B>","nonce":"<12 B>"},
+ "ct":"<b64u AES-GCM(k_dm, body, AAD=canonical(header))>",
+ "sig":"<b64u Ed25519_author(P‖'dm-sig\\0'‖canonical(header)‖ct_raw)>"}
+```
+
+- **Message key** `DMK`: 32 random bytes per message, drawn by the sender. `k_dm = HKDF(ikm=DMK, salt=header.salt,
+  info=P‖"direct-message")`.
+- **Wraps** `keys[r]`: `b64u(enc‖ct)`, the HPKE base-mode seal (suite of §1) of `DMK` to the X25519 `kem` key of
+  reader `r` (its key in the verified log), `info = P‖"dm-key\0"‖canonical({"id":header.id,"org":header.org,
+  "recipient":r})`, empty AAD; exactly 80 bytes. `keys` names 2 to 64 readers; the wraps are part of the signed header,
+  so no separate wrap signature exists.
+- **Author**: the sender or one of its active agents; `to` is the recipient person; `reply_to` a message of the same two
+  persons in O, or `""`.
+- **Body** (body JSON): `{"text":…,"v":1}`, exact key set; `text` by the rule of the community's text
+  (`14-community.md` §3, reference `agent_hub.crypto.text`, shared with the community messages); `ct` at most 16 KiB
+  decoded.
+- **Checks**: as §4.3 (key sets, canonical form, field formats `header_invalid`, size `size_exceeded`, signature
+  `signature_invalid`); a reader then opens its wrap and the ciphertext (`decrypt_failed`) and checks the body
+  (`header_invalid`). A reader verifies the signature under the author's key from its own verified log, that the
+  header agrees with the hub's row (`id`, `org`, `author`, `to`, and `reply_to` with `""` for none), that the author
+  acts for the row's sender, the **reader set** - both persons of the row are keys of `header.keys` and every key is
+  one of the two persons or an agent of one of them in its verified log - and, when it asked for the conversation with
+  one person, that the row is a message between itself and that person; a message that fails shows "could not be
+  verified", never its content, and is never answered. The hub checks the format, the signature, that
+  the author is the request's actor and that `keys` names exactly the readers of its verified log (ADR-1050 C4); it
+  holds no key that opens a message.
+- **Vectors**: `contracts/vectors/direct-message.json`, generated by `agent_hub/directmessages/vectors.py` - a
+  message and a reply with every reader's keys and HPKE ephemeral key, reproduced byte for byte and opened by the
+  reference, the runner copy and the web client, and negative vectors for every check (a reader ID that is no UUIDv7
+  is `header_invalid`).
+
 ## 5. Flows
 
 Each flow lists who does what; every step that sends something to the hub names the endpoint of `03-api.md`.
@@ -1273,6 +1314,7 @@ needs a `write` release at `lh` (hub, and the runner for a `prompt`: also at rec
 | Device placement pause (ADR-075 addendum 11): since when a platform operator closed a device for new sessions, which operator (user ID), and the reason the operator wrote (`device.placement_pause_reason`, one line of at most 200 characters; never in an audit detail) | scheduling, the platform overview, audit `device.pause`/`device.resume` |
 | Production logs (ADR-775): which workgroups are released for them, by whom and since when; for every attempt of a session's `loki.query` the LogQL text, the time range, limit, direction, outcome and number of entries, with task, session, task owner, the person of the turn and device (`hub.log_query`; audit `loki.read` with the text's SHA-256). While it runs the query the hub holds the query's result in memory only and relays it to the device; it never stores, caches or logs it - the session's history keeps it sealed under the workgroup key | the hub runs the query with its own read login at the log store; release, bounds, audit |
 | Community metadata of `14-community.md` §2.3 (message IDs, authors, times, sizes, tombstones, key epochs and checks, key requests, members, read positions, mutes, moderators) | community (ADR-069); names and texts are ciphertext under the community key |
+| Direct messages (ADR-1050, §4.19): message IDs, organization, sender person, author, recipient, reply reference and thread, receive and read times, ciphertext sizes, the sender's clock time (`header.ts`), the IDs of the readers of each message (the keys of `header.keys`), the counts of conversations and unread messages | membership, reader and signature checks, conversations, unread counts, notifications, audit; the text and the message key are never seen |
 
 Not visible: everything listed as confidential in `00-overview.md` §3, invitation and recovery codes, PRF
 outputs, scope keys, private keys, credential values, the handover secret of an agent pairing and the label of a person's delegated agent, the name of a main agent

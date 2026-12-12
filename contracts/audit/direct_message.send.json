@@ -1,0 +1,22 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/direct_message.send.json",
+  "title": "audit detail direct_message.send",
+  "description": "detail of audit rows with action direct_message.send: a direct message between two members was stored (ADR-1050; target direct_message); never its text. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "ct_bytes": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 16384
+    },
+    "reply": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "ct_bytes",
+    "reply"
+  ],
+  "additionalProperties": false
+}

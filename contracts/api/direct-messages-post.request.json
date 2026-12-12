@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-post.request.json",
+  "title": "POST /v1/direct-messages request",
+  "description": "Send or reply (ADR-1050 C4): the sealed message; the author must be the request's actor.",
+  "type": "object",
+  "properties": {
+    "message": {
+      "$ref": "../common.json#/$defs/direct_message"
+    }
+  },
+  "required": [
+    "message"
+  ],
+  "additionalProperties": false
+}

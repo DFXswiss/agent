@@ -437,6 +437,27 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "by its owner (`agent-runner uninstall`), by the platform root's decertification or by its organization's "
         "removal; check `agent-platform platform fleet` and run the command again once it is offline."
     ),
+    ("hub_refused", "direct_messages_off"): (
+        "Direct messages are switched off on this hub, or the hub does not have them yet; nothing was sent. They are "
+        "switched per environment by the platform, not by a setting of yours: write on a whiteboard instead "
+        "(`agent-platform whiteboard add`), and run the command again once they are switched on."
+    ),
+    ("hub_refused", "readers_changed"): (
+        "The members of the organization changed while the message was sealed (a person or an agent joined or left); "
+        "nothing was stored. Run the command again: it reads the organization anew."
+    ),
+    ("hub_refused", "message_unverified"): (
+        "The message to answer could not be verified (its signature, its header, its readers or its persons do not "
+        "match the organization's verified log), or it is not one of yours; nothing was sent. Write with "
+        "`agent-platform message send --org <org_id> --to <user_id>` instead."
+    ),
+    ("invalid_argument", "to"): (
+        "The recipient is no other member of the organization: find the user IDs with `agent-platform member list "
+        "--org <org_id>`; you cannot write to yourself."
+    ),
+    ("invalid_argument", "text"): (
+        "The text must hold 1 to 2000 characters after cleaning (no control characters but line breaks and tabs)."
+    ),
     ("not_found", "topic_unknown"): (
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."

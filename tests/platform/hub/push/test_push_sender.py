@@ -102,6 +102,7 @@ def user(hub: HubHarness) -> Actor:
         ("whiteboard.entry", "x", None),
         ("operator.request", "credit_exhausted:x", None),
         ("subscription.attention", "x", None),
+        ("message.direct", "0193002d-0000-7000-8000-000000000042:0193002d-0000-7000-8000-000000000043", "message"),
     ],
 )
 def test_variants(kind: str, ref: str | None, expected: str | None) -> None:
@@ -134,6 +135,32 @@ def test_the_payload_holds_no_content(hub: HubHarness, user: Actor, requests: li
         "unread": 0,
     }
     assert _rows(hub, "SELECT last_used_at FROM hub.push_subscription") == [(hub.clock(),)]
+
+
+def test_a_direct_message_is_pushed_without_sender_or_text(
+    hub: HubHarness, user: Actor, requests: list[httpx.Request]
+) -> None:
+    """ADR-1050 C5: the variant `message`, the URL of the notifications, no sender ID (the row's `ref`) and no text."""
+    browser = Browser(hub, user, lang="en")
+    sender_id, message_id = new_id(), new_id()
+    row = _row(user.id, "message.direct", f"{sender_id}:{message_id}", task=False)
+    with _client(requests) as client:
+        assert sender.send(hub.app.state.hub, [row], client) == 1
+    (request,) = requests
+    assert request.headers["urgency"] == "normal"
+    message = browser.read(request)
+    assert message == {
+        "v": 1,
+        "kind": "message.direct",
+        "variant": "message",
+        "url": "/notifications",
+        "tag": f"message.direct:{row.id}",
+        "notification_id": str(row.id),
+        "lang": "en",
+        "unread": 0,
+    }
+    assert sender_id not in json.dumps(message)
+    assert message_id not in json.dumps(message)
 
 
 def test_only_pushed_kinds_and_the_recipients_browsers(

@@ -14,7 +14,9 @@ A route belongs here only when a success may leave nothing worth a row of its ow
   `POST /v1/device/sessions/{session}/browser/live` (the latest live frame of a watched platform browser, up to five
   per second and replaced by the next; who watches is audited as `read.stream.browser`, KOR-44);
 * it only marks the caller: joining the community and its read position (`POST /v1/community/join`,
-  `PUT /v1/community/read`, KOR-26); the posts, deletions, keys and moderation write their own `community.*` rows; the
+  `PUT /v1/community/read`, KOR-26), and the read time of direct messages (`PUT /v1/direct-messages/read`, ADR-1050;
+  a send writes its own `direct_message.send` row); the posts, deletions, keys and moderation write their own
+  `community.*` rows; the
   laptop bridge's long poll (`POST /v1/me/host/poll`, ADR-904 stage S4a), which marks the bridge seen about every 20
   seconds while it runs - a request it takes writes its own `host.use` row;
 * it is anonymous UI health telemetry: `POST /v1/telemetry/ui` adds to daily counters that name nobody (ADR-086
@@ -39,6 +41,7 @@ GENERIC: frozenset[tuple[str, str]] = frozenset(
         ("POST", "/v1/device/requests/{id}/responses"),
         ("POST", "/v1/community/join"),
         ("PUT", "/v1/community/read"),
+        ("PUT", "/v1/direct-messages/read"),
         ("PUT", "/v1/device/contexts/{object}/chunks/{index}"),
         ("PUT", "/v1/workgroups/{wg}/attachments/{object}/chunks/{index}"),
         ("POST", "/v1/device/sessions/{session}/browser/live"),

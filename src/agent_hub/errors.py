@@ -125,6 +125,7 @@ DETAIL_KEYS = frozenset(
         "reason",
         "modes",
         "conditions",
+        "readers",
     }
 )
 INTERNAL_ERROR = "unavailable"

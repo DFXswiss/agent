@@ -286,6 +286,8 @@ RULES: tuple[TableRule, ...] = (
     TableRule("child_jobs", SESSION_ROWS),
     TableRule("dedupe_slot", WG_ROWS),
     TableRule("whiteboard_entry", ORG_ROWS),
+    # the sealed direct messages between members of the org (ADR-1050)
+    TableRule("direct_message", ORG_ROWS),
     TableRule("session_ping", SESSION_ROWS),
     # the org's notifications and the account notifications of its users (`agent.account_change`, no org; ADR-056)
     TableRule("notification", "org_id = %(org)s OR (org_id IS NULL AND recipient_id = ANY(%(users)s))"),

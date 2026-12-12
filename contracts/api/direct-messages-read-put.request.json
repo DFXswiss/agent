@@ -1,0 +1,24 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-read-put.request.json",
+  "title": "PUT /v1/direct-messages/read request",
+  "description": "Mark the messages from with to the caller as read up to and including until (ADR-1050 C4).",
+  "type": "object",
+  "properties": {
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "with": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "until": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "org",
+    "with",
+    "until"
+  ],
+  "additionalProperties": false
+}

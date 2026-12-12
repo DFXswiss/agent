@@ -2132,7 +2132,8 @@
         "subscription.attention",
         "task.reply",
         "skills.failed",
-        "monitor.alert"
+        "monitor.alert",
+        "message.direct"
       ]
     },
     "notification_ref": {
@@ -2179,6 +2180,11 @@
           "type": "string",
           "pattern": "^(degraded|stale|wake_cap|cost_cap|recovered)$",
           "description": "monitor.alert (ADR-940 section 7): the event of the monitor of task_id"
+        },
+        {
+          "type": "string",
+          "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}:[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$",
+          "description": "message.direct (ADR-1050 C5): <sender person>:<message>"
         },
         {
           "type": "null"
@@ -2535,6 +2541,23 @@
           "additionalProperties": false
         },
         {
+          "type": "object",
+          "description": "message.direct (ADR-1050 C5): the sender person and the message",
+          "properties": {
+            "from": {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            "message": {
+              "$ref": "../common.json#/$defs/uuid"
+            }
+          },
+          "required": [
+            "from",
+            "message"
+          ],
+          "additionalProperties": false
+        },
+        {
           "type": "null"
         }
       ]
@@ -2564,7 +2587,8 @@
             "devices",
             "workgroups",
             "workgroup_settings",
-            "org_skills"
+            "org_skills",
+            "messages"
           ]
         },
         "org": {
@@ -2586,6 +2610,10 @@
         },
         "subscription": {
           "$ref": "../common.json#/$defs/uuid"
+        },
+        "with": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "messages (ADR-1050 C5): the other person of the conversation"
         }
       },
       "required": [
@@ -3680,6 +3708,72 @@
         "deleted",
         "message",
         "actions"
+      ],
+      "additionalProperties": false
+    },
+    "direct_message_row": {
+      "type": "object",
+      "description": "one direct message as the hub stores it (ADR-1050 C4); the client verifies and opens message",
+      "properties": {
+        "id": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "org": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "from": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the sender person"
+        },
+        "author": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the signer: the sender or one of its agents"
+        },
+        "to": {
+          "$ref": "../common.json#/$defs/uuid",
+          "description": "the recipient person"
+        },
+        "reply_to": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/uuid"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "thread": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "created_at": {
+          "$ref": "../common.json#/$defs/time"
+        },
+        "read_at": {
+          "anyOf": [
+            {
+              "$ref": "../common.json#/$defs/time"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "message": {
+          "$ref": "../common.json#/$defs/direct_message"
+        }
+      },
+      "required": [
+        "id",
+        "org",
+        "from",
+        "author",
+        "to",
+        "reply_to",
+        "thread",
+        "created_at",
+        "read_at",
+        "message"
       ],
       "additionalProperties": false
     },

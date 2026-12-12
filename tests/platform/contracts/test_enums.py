@@ -497,6 +497,8 @@ def test_outbox_audit_actions() -> None:
 
 
 DEVICE_RETIRE_AUDIT = "device.retire"
+# ADR-1050: a direct message between two members was stored
+DIRECT_MESSAGES_AUDIT = "direct_message.send"
 """ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""

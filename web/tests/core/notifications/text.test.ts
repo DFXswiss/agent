@@ -10,6 +10,7 @@ import {
   agentChange,
   AGENT_ACTIONS,
   attentionOf,
+  DIRECT_KIND,
   type Names,
   notificationMessage,
   notificationNames,
@@ -20,7 +21,11 @@ import {
   SKILLS_KIND,
   switchedOf,
 } from '../../../src/core/notifications/text';
-import type { NotificationRow, NotificationTarget } from '../../../src/core/store/slices/notifications';
+import {
+  isNotificationRow,
+  type NotificationRow,
+  type NotificationTarget,
+} from '../../../src/core/store/slices/notifications';
 import { notification } from './rows';
 
 const ORG = '0190f000-0000-7000-8000-00000000000a';
@@ -514,5 +519,37 @@ describe('subscriptions that need their owner (2026-12-01)', () => {
       params: {},
     });
     expect(notificationMessage(row(null), NAMES, FALLBACK).key).toBe('notifications.text.subscription.login');
+  });
+});
+
+describe('direct messages (ADR-1050 C5)', () => {
+  const target = { kind: 'messages', org: ORG, with: USER };
+  const row = (detail: Detail) => notification('n1', { kind: DIRECT_KIND, detail, target });
+
+  it('names the sender from the org directory, or falls back', () => {
+    expect(notificationMessage(row({ from: USER, message: 'm1' }), NAMES, FALLBACK)).toEqual({
+      key: 'notifications.text.message.direct',
+      params: { subject: 'Bob', org: 'Acme' },
+    });
+    expect(notificationMessage(row(null), NONE, FALLBACK)).toEqual({
+      key: 'notifications.text.message.direct',
+      params: { subject: 'Someone', org: 'an organization' },
+    });
+    const store = createStore();
+    putEvents(store, ORG, [
+      verified(ORG, { kind: 'member.profile', ref: USER, author: USER }, { display_name: 'Bea' }),
+    ]);
+    expect(notificationNames(store.getState(), row({ from: USER, message: 'm1' })).subject).toBe('Bea');
+    expect(notificationNames(store.getState(), row({ from: DEVICE, message: 'm1' })).subject).toBeNull();
+    expect(notificationNames(store.getState(), row(null)).subject).toBeNull();
+  });
+
+  it('leads to the conversation with the sender, and a row needs the other person of its target', () => {
+    expect(notificationTarget(row({ from: USER, message: 'm1' }))).toBe(`/o/${ORG}/messages/${USER}`);
+    const raw = { ...row(null) } as unknown as Record<string, unknown>;
+    expect(isNotificationRow(raw)).toBe(true);
+    expect(isNotificationRow({ ...raw, target: { kind: 'messages', org: ORG } })).toBe(false);
+    expect(isNotificationRow({ ...raw, target: { kind: 'messages', org: ORG, with: '' } })).toBe(false);
+    expect(isNotificationRow({ ...raw, target: { kind: 'org', org: ORG, with: 5 } })).toBe(false);
   });
 });

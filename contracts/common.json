@@ -1205,6 +1205,15 @@
               "minItems": 1,
               "maxItems": 16
             },
+            "readers": {
+              "type": "array",
+              "description": "conflict with reason readers_changed: the readers of a direct message the hub expects, sorted (ADR-1050 C4)",
+              "items": {
+                "$ref": "#/$defs/uuid"
+              },
+              "minItems": 2,
+              "maxItems": 64
+            },
             "quota": {
               "type": "object",
               "description": "the limit a write reached (quota_exceeded): a context checkpoint or attachment per object or per organisation, in sealed bytes (ADR-072 section 6), or the links of a task, in links (scope task, ADR-455 section 4), or the live objects of work management (ADR-906 section 1): the live workflows (50) and stored workflows (200) and the live resolutions (20) and stored resolutions (100) of an organization (scope org), the live statuses (30) and live transitions (200) of a workflow (scope workflow, with `pointers` naming the list); or the time of one statement of a read that carries a query, in milliseconds (scope query, ADR-906 section 6: the statement was stopped at the limit, used equals limit)",
@@ -1272,7 +1281,8 @@
                 "condition",
                 "in_use",
                 "archived",
-                "moving"
+                "moving",
+                "readers_changed"
               ],
               "description": "orchestrator_unavailable: why the session cannot become the main orchestrator (ADR-082 section 9.6, 11-agent-access.md section 11; `analysis`: a session of an analysis task, ADR-097 section 2), or why POST /v1/tasks creates no hosted orchestrator (`not_private`: outside the user's private organization; `exists`: the user has one already, exactly one per user, ADR-763), or why POST /v1/tasks/{task}/prompts with running_only stores nothing (`not_running`: the task has no main session, its main session is stopping, stopped or failed, or the task is closed; a Telegram text never starts or reopens one, ADR-706); forbidden with `analysis`: the profile of an analysis task is only narrowed (ADR-097 section 2); forbidden with `orchestrator`: the built-in profile `orchestrator` comes only with the creation of a hosted orchestrator, so no task gets it by a change and a task with it never changes it (ADR-320 section 3); unavailable with `device_short`: the registration of an operation while its task moves to a device with room (ADR-631 section 3 step 1), retried after Retry-After; id_conflict with `bot_in_use`: the Telegram bot of a telegram_bot record is claimed by another user (a bot whose token that user's serving device confirmed, ADR-706); version_conflict with `record_outdated`: a device's report (of any state) names another telegram_bot record or another version of it than the stored one (`expected` the stored version; PUT /v1/device/telegram/{owner}, ADR-706); conflict with `revoked`: a write, policy, release into the VMs or confirmation of a session of a revoked vault item (ADR-904 S1a, S1c, S1d); conflict with `vm`: the confirmation of a session of a vault item without a release into the VMs that has not ended (ADR-904 S1d); forbidden with `revoked`, `expired`, `workgroup`, `task`, `tool`, `owner`, `vm`, `kind` or `confirm`: why POST /v1/device/vault/items/{id}/use refuses an item (revoked, expired, its policy names neither the task's workgroup, the task nor the tool, or a personal item asked for a task of another owner or in a workgroup that is not one of the owner's private organization - private, created by the owner, no other user a member - in which the owner is the only member with write access and that has no active write release to support now, ADR-904 decision 13, E-72 point 1B; ADR-101 decision 4; `vm`: a tool of a work or test VM without the owner's release of the item for the task that has not ended, ADR-904 decision 3; `kind`: a tool of a work or test VM for a kind other than api_key, login or secure_note, or the tool ssh for a kind other than ssh_key, ADR-904 S1c and S1d; `confirm`: the tool ssh for a session the owner has not confirmed while the release asks for a confirmation per session, ADR-904 decision 9); forbidden with `kind`, `declined`, `unconfirmed` or `rate` from POST /v1/device/vault/items/{id}/use for the tool telegram (ADR-904 stage S2b): `kind` an item that is no telegram_account, `declined` or `unconfirmed` a held telegram.send its owner declined or did not confirm in time (decision 8), `rate` more telegram.send with the item in the last minute than the hub allows; conflict with `kind` from PUT /v1/vault/items/{id}/send for an item that sends no messages, and with `decided` or `expired` from PUT /v1/vault/items/{id}/confirmations/{operation} for a held message decided otherwise or run out (ADR-904 stage S2b; the one decision of a held send, also of a held mail.send with the mailbox as {id}, stage S2a); forbidden with `workgroup`, `owner`, `declined` or `unconfirmed` from POST /v1/device/mailboxes/{id}/write-use for writing to a mailbox (ADR-904 stage S2a): `workgroup` the mailbox is not released to the task's workgroup or its owner has no access there, `owner` a personal mailbox for another person's task or outside a workgroup of the owner's private organization where the owner alone writes (decision 13), `declined` or `unconfirmed` a held mail.send its owner declined or did not confirm in time (decision 8); POST /v1/device/mailboxes/{id}/use, the provider sign-in of mail.find (stage S2c), refuses with forbidden without a reason; forbidden with `not_owner_only`: PUT /v1/workgroups/{wg}/host releases the laptop bridge only to a workgroup of the caller's private organization in which the caller is the only writer (ADR-904 decision 13); forbidden with `agent_only`: the laptop bridge's switch, poll and answer (/v1/me/host) are the caller's agent tool's, never a browser's (ADR-904 section 4); conflict with `monitor_off`: PUT /v1/tasks/{task}/monitor while the task's mode monitor is off (ADR-940); conflict with `transition`: PUT /v1/tasks/{task}/fields names a status no live transition of the workflow of the task's topic leads to from the task's status; conflict with `condition`: a transition leads there and one of its conditions fails (`conditions` names them); conflict with `exists`: PUT /v1/orgs/{org}/workflows/{workflow} would leave two live transitions between the same two statuses; conflict with `archived`: that request names an archived workflow, which is restored first; conflict with `in_use`: POST /v1/orgs/{org}/workflows/{workflow}/archive for a workflow a topic still uses (ADR-906 section 1); conflict with `moving`: PUT /v1/orgs/{org}/workflows/{workflow} takes back the archive of a status whose tasks still wait for their move, or PUT /v1/orgs/{org}/topics/{topic}/workflow gives a topic back a workflow some of its tasks still wait to leave - retried once the job workflows.moves has moved them (ADR-906 section 1)"
             },
@@ -3922,6 +3932,104 @@
         "ct": {
           "type": "string",
           "description": "AES-256-GCM ciphertext of the body, at most 16 KiB decoded (14-community.md section 3)",
+          "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+          "minLength": 22,
+          "maxLength": 21846
+        },
+        "sig": {
+          "$ref": "#/$defs/b64u_64"
+        }
+      },
+      "required": [
+        "header",
+        "ct",
+        "sig"
+      ],
+      "additionalProperties": false
+    },
+    "direct_message_wrap": {
+      "type": "string",
+      "description": "b64u of the HPKE seal of a direct message's key to one reader (enc 32 B, key 32 B, tag 16 B; ADR-1050 C2)",
+      "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
+      "minLength": 107,
+      "maxLength": 107
+    },
+    "direct_message_header": {
+      "type": "object",
+      "description": "direct message header, exact key set (04-crypto.md section 4.19, ADR-1050 C2)",
+      "properties": {
+        "v": {
+          "type": "integer",
+          "const": 1
+        },
+        "alg": {
+          "type": "string",
+          "const": "A256GCM-HKDF"
+        },
+        "id": {
+          "$ref": "#/$defs/uuid"
+        },
+        "org": {
+          "$ref": "#/$defs/uuid"
+        },
+        "author": {
+          "$ref": "#/$defs/uuid",
+          "description": "the signer: the sender person or one of its agents"
+        },
+        "to": {
+          "$ref": "#/$defs/uuid",
+          "description": "the recipient person"
+        },
+        "reply_to": {
+          "$ref": "#/$defs/uuid_or_empty"
+        },
+        "ts": {
+          "$ref": "#/$defs/time"
+        },
+        "keys": {
+          "type": "object",
+          "description": "reader ID -> wrap of the message key: exactly the two persons and their active agents",
+          "propertyNames": {
+            "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/direct_message_wrap"
+          },
+          "minProperties": 2,
+          "maxProperties": 64
+        },
+        "salt": {
+          "$ref": "#/$defs/b64u_32"
+        },
+        "nonce": {
+          "$ref": "#/$defs/b64u_12"
+        }
+      },
+      "required": [
+        "v",
+        "alg",
+        "id",
+        "org",
+        "author",
+        "to",
+        "reply_to",
+        "ts",
+        "keys",
+        "salt",
+        "nonce"
+      ],
+      "additionalProperties": false
+    },
+    "direct_message": {
+      "type": "object",
+      "description": "sealed direct message (04-crypto.md section 4.19, ADR-1050 C2)",
+      "properties": {
+        "header": {
+          "$ref": "#/$defs/direct_message_header"
+        },
+        "ct": {
+          "type": "string",
+          "description": "AES-256-GCM ciphertext of the body, at most 16 KiB decoded",
           "pattern": "^(?:[A-Za-z0-9_-]{4})*(?:[A-Za-z0-9_-][AQgw]|[A-Za-z0-9_-]{2}[AEIMQUYcgkosw048])?$",
           "minLength": 22,
           "maxLength": 21846

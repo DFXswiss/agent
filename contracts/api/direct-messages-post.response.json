@@ -1,0 +1,32 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/direct-messages-post.response.json",
+  "title": "POST /v1/direct-messages response",
+  "description": "The stored message (ADR-1050 C4); replayed: an identical repeat of a stored message.",
+  "type": "object",
+  "properties": {
+    "id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "org": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "thread": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "created_at": {
+      "$ref": "../common.json#/$defs/time"
+    },
+    "replayed": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "id",
+    "org",
+    "thread",
+    "created_at",
+    "replayed"
+  ],
+  "additionalProperties": false
+}

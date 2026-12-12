@@ -342,6 +342,13 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         "required": ["seq", "ct_bytes"],
     },
     "community.unmute": {"properties": {}, "required": []},
+    "direct_message.send": {
+        "properties": {
+            "ct_bytes": [{"type": "integer", "minimum": 1, "maximum": 16384}],
+            "reply": [{"type": "boolean"}],
+        },
+        "required": ["ct_bytes", "reply"],
+    },
     "credential.delete": {
         "properties": {
             "kind": [
@@ -1969,6 +1976,9 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.community.moderators": {"properties": {}, "required": []},
     "read.community.mutes": {"properties": {}, "required": []},
     "read.community.requests": {"properties": {}, "required": []},
+    "read.direct_messages.conversations": {"properties": {}, "required": []},
+    "read.direct_messages.list": {"properties": {}, "required": []},
+    "read.direct_messages.message": {"properties": {}, "required": []},
     "read.device.attachment.chunk": {"properties": {}, "required": []},
     "read.device.context.chunk": {"properties": {}, "required": []},
     "read.device.context": {"properties": {}, "required": []},

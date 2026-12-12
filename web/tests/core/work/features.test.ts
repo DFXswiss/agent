@@ -3,6 +3,10 @@ import type { PlatformConfig } from '../../../src/core/config/check';
 import { createStore } from '../../../src/core/store';
 import { setConfig } from '../../../src/core/store/slices/config';
 import {
+  DIRECT_MESSAGES,
+  DIRECT_ROUTE,
+  directMessagesOff,
+  directMessagesOn,
   featureCheck,
   featureOn,
   routeFeature,
@@ -54,6 +58,20 @@ describe('the feature switches of the hub (ADR-906 section 11)', () => {
     expect([workManagementOn(store.getState()), workManagementOff(store.getState())]).toEqual([false, true]);
     setConfig(store, older);
     expect([workManagementOn(store.getState()), workManagementOff(store.getState())]).toEqual([false, true]);
+  });
+
+  it('reads direct messages from the configuration in the store (ADR-1050 section 6)', () => {
+    const store = createStore();
+    const state = () => [directMessagesOn(store.getState()), directMessagesOff(store.getState())];
+    expect(state()).toEqual([false, true]);
+    setConfig(store, withFeatures({ direct_messages: true }));
+    expect(state()).toEqual([true, false]);
+    setConfig(store, withFeatures({ direct_messages: false, work_management: true }));
+    expect(state()).toEqual([false, true]);
+    setConfig(store, older);
+    expect(state()).toEqual([false, true]);
+    expect(DIRECT_ROUTE).toEqual({ feature: DIRECT_MESSAGES });
+    expect(routeFeature(DIRECT_ROUTE)).toBe('direct_messages');
   });
 
   it('reads the feature of a route from its handle', () => {

@@ -43,6 +43,20 @@ export interface FeatureHandle {
 /** The `handle` of every route of work management. */
 export const WORK_ROUTE: FeatureHandle = { feature: WORK_MANAGEMENT };
 
+/** Direct messages between members of an organization (ADR-1050 section 6): the same three entry points - a navigation
+ *  entry with `hidden: directMessagesOff`, routes with `handle: DIRECT_ROUTE` and controls that ask
+ *  `directMessagesOn`. */
+export const DIRECT_MESSAGES = 'direct_messages';
+
+/** Whether this hub has direct messages switched on. */
+export const directMessagesOn = (state: StoreState): boolean => featureOn(state.config.config, DIRECT_MESSAGES);
+
+/** `hidden` of the navigation entry of direct messages: hidden while the hub has them switched off. */
+export const directMessagesOff = (state: StoreState): boolean => !directMessagesOn(state);
+
+/** The `handle` of every route of direct messages. */
+export const DIRECT_ROUTE: FeatureHandle = { feature: DIRECT_MESSAGES };
+
 /** The feature a route's `handle` names, null for a route that belongs to none. */
 export function routeFeature(handle: unknown): string | null {
   return isRecord(handle) && typeof handle.feature === 'string' ? handle.feature : null;
