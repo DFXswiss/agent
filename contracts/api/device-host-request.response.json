@@ -1,0 +1,163 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/device-host-request.response.json",
+  "title": "POST /v1/device/host/request response",
+  "description": "Body of a successful response to POST /v1/device/host/request (03-api.md section 6.1, ADR-904 section 4): the bridge's sealed answer (outcome ok), why the request ended without one (outcome failed: the operation error code and a sentence with the remedy, never retryable - a host operation runs at most once), or pending: the hub held the request as long as it holds one and the device asks again with the same body.",
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "ok"
+        },
+        "answer": {
+          "type": "object",
+          "description": "the bridge's sealed answer: an envelope in the event format of 04-crypto.md section 4.3 (kind host.answer, workgroup scope, the request's task, session and operation as ref) under the workgroup key, signed by the owner's agent; never stored as an event, opened only by the session's device",
+          "properties": {
+            "header": {
+              "type": "object",
+              "description": "header of the laptop bridge's sealed answer (the event header of 04-crypto.md section 4.3)",
+              "properties": {
+                "v": {
+                  "type": "integer",
+                  "const": 1
+                },
+                "alg": {
+                  "type": "string",
+                  "const": "A256GCM-HKDF"
+                },
+                "id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "org": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "scope": {
+                  "type": "string",
+                  "const": "wg"
+                },
+                "scope_id": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "epoch": {
+                  "$ref": "../common.json#/$defs/epoch"
+                },
+                "wg": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "task": {
+                  "$ref": "../common.json#/$defs/uuid_or_empty"
+                },
+                "session": {
+                  "$ref": "../common.json#/$defs/uuid_or_empty"
+                },
+                "author": {
+                  "$ref": "../common.json#/$defs/uuid"
+                },
+                "kind": {
+                  "type": "string",
+                  "const": "host.answer"
+                },
+                "ref": {
+                  "$ref": "../common.json#/$defs/uuid_or_empty"
+                },
+                "ts": {
+                  "$ref": "../common.json#/$defs/time"
+                },
+                "lh": {
+                  "$ref": "../common.json#/$defs/seq"
+                },
+                "salt": {
+                  "$ref": "../common.json#/$defs/b64u_32"
+                },
+                "nonce": {
+                  "$ref": "../common.json#/$defs/b64u_12"
+                }
+              },
+              "required": [
+                "v",
+                "alg",
+                "id",
+                "org",
+                "scope",
+                "scope_id",
+                "epoch",
+                "wg",
+                "task",
+                "session",
+                "author",
+                "kind",
+                "ref",
+                "ts",
+                "lh",
+                "salt",
+                "nonce"
+              ],
+              "additionalProperties": false
+            },
+            "ct": {
+              "$ref": "../events/objects.json#/$defs/ct"
+            },
+            "sig": {
+              "$ref": "../common.json#/$defs/b64u_64"
+            }
+          },
+          "required": [
+            "header",
+            "ct",
+            "sig"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "outcome",
+        "answer"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "failed"
+        },
+        "code": {
+          "type": "string",
+          "enum": [
+            "rights_denied",
+            "host_offline",
+            "limit_exceeded",
+            "timeout",
+            "params_invalid",
+            "not_found",
+            "size_exceeded",
+            "upstream_error"
+          ]
+        },
+        "message": {
+          "type": "string",
+          "pattern": "^[ -~]{1,1200}$"
+        }
+      },
+      "required": [
+        "outcome",
+        "code",
+        "message"
+      ],
+      "additionalProperties": false
+    },
+    {
+      "type": "object",
+      "properties": {
+        "outcome": {
+          "const": "pending"
+        }
+      },
+      "required": [
+        "outcome"
+      ],
+      "additionalProperties": false
+    }
+  ]
+}

@@ -328,8 +328,11 @@ Operation types and parameter examples:
 - `security.report` – report the structured result of a security scan you ran with `test.run` (kind `security`):
   `{"type": "security.report", "params": {"repo": "example-org/example-repo", "ref": "fix-typo", "tool": "semgrep", "passed": true, "findings": {"critical": 0, "high": 0, "medium": 1, "low": 2, "info": 0}, "run_id": "tr-0123456789ab"}}`
 - `github.merge` – merge a pull request at exactly `head_sha` when your instruction asks for it; the workgroup may
-  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing:
-  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0"}}`
+  require verdicts of review sessions, green checks or GitHub approvals first, and the refusal names what is missing.
+  `method` (`merge`, the default, `squash` or `rebase`) names the merge method; a base branch that allows only some of
+  them (for example squash only) is refused by GitHub, and the refusal names the methods it allows - request it again
+  with one of them, never with `merge_method`:
+  `{"type": "github.merge", "params": {"repo": "example-org/example-repo", "number": 42, "head_sha": "4c1f0e6a9b2d3c5e7f8091a2b3c4d5e6f7a8b9c0", "method": "squash"}}`
 - `mail.find` – read a mailbox its owner released to this workgroup, named by its name or ID: the newest mails by
   sender, subject, time and folder (`inbox`, `spam`, `all`), or one mail (`id`) with its text and links; with
   `wait_seconds` (up to 300) the platform waits for a new mail for you. Never read a mailbox in a work VM and never
@@ -428,6 +431,18 @@ Operation types and parameter examples:
 - `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
   `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
   `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
+- `host.exec` and `host.file` – act on the task owner's own laptop through its laptop bridge, only where the owner
+  switched it on and released it to this workgroup (the owner's private organization, the owner the only writer, a
+  task running on an own device of it). `host.exec` runs one command in the owner's account (`command`, `cwd` absolute
+  or `~/...`, `timeout_seconds` up to 600, `stdin`); `host.file` reads or writes one file (`action` `read`/`write`,
+  `path`, `content`, `encoding` `utf8`/`base64`, at most 128 KiB). The owner usually confirms each operation on the
+  laptop and may deny it (`rights_denied`). A laptop that is off, asleep or whose bridge is off answers `host_offline`
+  at once: carry on with other work, or pass `wait_seconds` (up to 300) to wait for it; nothing is queued, and a host
+  operation runs at most once - after `timeout` or `hub_unreachable` check its effect before asking again. Never use
+  the bridge for GitHub, model access or SSH to company hosts (those use the operations above); the bridge refuses the
+  known credential tools:
+  `{"type": "host.exec", "params": {"command": "ls -la", "cwd": "~/Documents", "timeout_seconds": 30}}`
+  `{"type": "host.file", "params": {"action": "read", "path": "~/notes/todo.txt"}}`
 - `telegram.find` – read the task owner's own Telegram chats with the owner's account, an item of the agent vault
   (kind `telegram_account`) that you never see: without `chat` the newest dialogs with their IDs; with `chat` (`me`,
   `@username` or an ID of that list) its newest messages, older than `before_id`, containing `query`; `limit` at most
@@ -763,7 +778,8 @@ capture tasks and manage other sessions, and you may look things up read only (p
    A lookup never replaces a task: real work - a change, a review, a test, an investigation of more than a few reads
    - is a task you capture and instruct.
 4. Everything else is forbidden to you and refused by the platform: every other operation (GitHub writes, comments,
-   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, subagents, questions as
+   merges, review verdicts, work VMs, test runs, scans, mail, `dfx.debug`, `loki.query`, `web.request`, `host.exec`,
+   `host.file`, subagents, questions as
    operations), writing files, typing, clicking, downloading or uploading in the browser, members, workgroups,
    devices, whiteboards and billing.
 5. A new directive of the user becomes a task at once: you capture it on agent.dfx.swiss and instruct it with the

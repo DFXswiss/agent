@@ -1,5 +1,5 @@
 // The app's own navigation in both Playwright projects (SCN-08; 06-web.md section 12.1; the navigation tree of
-// ADR-642): from `md` (768 px) the navigation row/sidebar `shell.nav.<id>`, below it the bottom bar `shell.bottom.<id>`
+// ADR-642): from `md` (768 px) the icon rail/sidebar `shell.nav.<id>`, below it the bottom bar `shell.bottom.<id>`
 // (home, orchestrator, tasks, notifications) and the "More" sheet `shell.more.<id>` for every other item. The main
 // navigation shows each category once (`shell.nav.<category>`, `shell.more.<category>`; the category "Tasks" is the
 // bottom bar's Tasks); its pages are the sub-navigation `shell.subnav.<id>` of every page of it. The pages of the
