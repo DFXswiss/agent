@@ -1,4 +1,4 @@
-"""HOT-40: the archive walks of a checkpoint (check, git reduction and expansion) never run in the daemon's process.
+"""HOT-40: the archive walks of a checkpoint (check, strip and expansion) never run in the daemon's process.
 
 `archive.inspect` walks an archive member by member in Python. In a thread of the daemon (before HOT-40) it held the
 interpreter lock the event loop needs: with archives of tens of thousands of files the loop got its turn only every
@@ -24,7 +24,7 @@ from ..prompts.kit import run
 from ..reconcile.rig import Rig
 from .kit import archive as make_archive
 from .test_checkpoint import due_now, objects, prepared
-from .test_gitpart import LIMITS, base, blobs, files_of, workspace, write
+from .test_gitpart import LIMITS, REFERENCE, blobs, files_of, legacy, tree, workspace, write
 
 
 def in_this_process(*_args: Any, **_kwargs: Any) -> archive.Context:
@@ -44,26 +44,29 @@ def test_a_checkpoint_checks_its_archive_outside_the_daemon_process(rig: Rig, mo
     run(rig, body)
 
 
-def test_the_git_reduction_and_expansion_run_outside_the_daemon_process(
+def test_the_strip_and_the_expansion_run_outside_the_daemon_process(
     tmp_path: Any, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """`gitpart.reduce` / `gitpart.expand` (HOT-37) walk the archive like the check: in the worker process, with the
-    daemon's blob store (its shared lock holds across processes)."""
+    """`gitpart.strip` (ADR-072 addendum 2026-12-12) and `gitpart.expand` of a checkpoint sealed before (HOT-37) walk
+    the archive like the check: in the worker process, with the daemon's blob store (its shared lock holds across
+    processes)."""
     source = write(tmp_path, "full.tar", workspace())
-    reduced, full = tmp_path / "reduced.tar", tmp_path / "full-again.tar"
+    stripped, full = tmp_path / "stripped.tar", tmp_path / "full-again.tar"
     store = blobs(tmp_path)
-    monkeypatch.setattr(gitpart, "reduce", in_this_process)
+    sealed = legacy(tmp_path, store, workspace())
+    monkeypatch.setattr(gitpart, "strip", in_this_process)
     monkeypatch.setattr(gitpart, "expand", in_this_process)
 
     async def walk() -> tuple[Any, Any]:
-        measured = await offload.reduce(source, reduced, [base()], store, LIMITS)
-        expanded = await offload.expand(reduced, full, store, LIMITS)
+        measured = await offload.strip(source, stripped, [REFERENCE], tree(), LIMITS)
+        expanded = await offload.expand(sealed, full, store, LIMITS)
         return measured, expanded
 
     measured, expanded = asyncio.run(walk())
-    assert (measured.git_files, measured.stored_files) == (5, 0)
+    assert (measured.workspace_files, measured.unsaved) == (len(workspace()), gitpart.Unsaved())
+    assert files_of(stripped) == {}
     assert expanded is not None
-    assert [found.dir for found in expanded.bases] == [base().dir]
+    assert [found.dir for found in expanded.bases] == [REFERENCE.dir]
     assert files_of(full) == {f"work/{path}": data for path, data in workspace().items()}
 
 

@@ -9,6 +9,7 @@ resume run in the Linux suite (``guest_linux/test_contexts_linux.py``).
 from __future__ import annotations
 
 import errno
+import hashlib
 import io
 import json
 import os
@@ -18,7 +19,7 @@ import tarfile
 import time
 from dataclasses import replace
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
 
@@ -213,33 +214,63 @@ def context_json(**changes: Any) -> bytes:
 # -- export --------------------------------------------------------------------------------------------------------
 
 
-def test_export_holds_context_transcript_and_workspace(
+REPO_DIR = "repos/o/r"
+
+
+def blob(data: bytes, algorithm: str = "sha1") -> str:
+    digest = hashlib.new(algorithm)
+    digest.update(b"blob %d\0" % len(data) + data)
+    return digest.hexdigest()
+
+
+def with_repo(base: Path) -> list[dict[str, Any]]:
+    """A checked-out repository in the workspace of ``base`` and the ``trees`` of the export request: README.md as
+    committed, src/x.py changed, new.txt untracked, gone.txt deleted, an untracked node_modules, and a bundle of
+    ``github.bundle`` outside the repository."""
+    repo = base / "work" / REPO_DIR
+    (repo / "src").mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    (repo / "src" / "x.py").write_bytes(b"x = 2\n")
+    (repo / "new.txt").write_bytes(b"new\n")
+    (repo / "node_modules" / "m").mkdir(parents=True)
+    (repo / "node_modules" / "m" / "index.js").write_bytes(b"js\n")
+    bundle = base / "work" / "bundles" / "o" / "r"
+    bundle.mkdir(parents=True)
+    (bundle / "git.bundle").write_bytes(b"PACK")
+    files = {"README.md": blob(b"# r\n"), "src/x.py": blob(b"x = 1\n"), "gone.txt": blob(b"gone\n")}
+    return [{"dir": REPO_DIR, "files": files}]
+
+
+def tar_names(raw: bytes) -> list[str]:
+    with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
+        return archive.getnames()
+
+
+def test_export_holds_context_and_transcript_never_the_workspace(
     manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
 ) -> None:
+    """ADR-072 addendum 2026-12-12 (rule E-67, the hub stores no copies of code): the archive holds no member of the
+    workspace - no file, no directory, no link - and nothing of a workspace file's content; ``context.json`` names
+    the workspace's counts and, against the request's trees, the paths and counts of what git does not hold."""
     base = build_session(manager, context)
-    reply = export(control_client)
+    trees = with_repo(base)
+    reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
     assert reply.status == 200
     assert reply.headers["Content-Type"] == "application/x-tar"
+    names = tar_names(reply.body)
+    assert not [name for name in names if name == "work" or name.startswith("work/")]
     found = members(reply.body)
-    names = list(found)
     key = cwd_key(str(base / "work"))
-    assert names[0] == "context.json"
     transcript_files = [
         f"projects/{key}/{CID}.jsonl",
         f"projects/{key}/{CID}/subagents/agent-1.jsonl",
         f"projects/{key}/{CID}/tool-results/r1.txt",
         f"todos/{CID}-agent-{CID}.json",
     ]
-    assert names[1:] == [
-        f"transcript/projects/{key}/{CID}.jsonl",
-        f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl",
-        f"transcript/projects/{key}/{CID}/tool-results/r1.txt",
-        f"transcript/todos/{CID}-agent-{CID}.json",
-        "work/a.txt",
-        "work/run.sh",
-        "work/src/b.py",
-    ]
-    assert json.loads(found["context.json"]) == {
+    assert list(found) == ["context.json", *(f"transcript/{name}" for name in transcript_files)]
+    head = json.loads(found["context.json"])
+    contents = [b"alpha\n", b"x = 1\n", b"#!/bin/sh\n", b"# r\n", b"x = 2\n", b"new\n", b"js\n", b"PACK"]
+    assert head == {
         "v": 1,
         "agent_kind": "claude-code",
         "agent_version": context.info.claude_version,
@@ -247,31 +278,71 @@ def test_export_holds_context_transcript_and_workspace(
         "session_id": OLD,
         "task_id": TASK,
         "cwd": str(base / "work"),
-        "created_at": json.loads(found["context.json"])["created_at"],
+        "created_at": head["created_at"],
         "transcript_files": transcript_files,
-        "workspace": "included",
-        "workspace_files": 3,
-        "workspace_bytes": 22,
-        "workspace_omitted": 4,  # AGENTS.md, .git, the link to /etc/passwd, the FIFO
+        "workspace": "none",
+        "workspace_files": len(contents),
+        "workspace_bytes": sum(map(len, contents)),
+        "unsaved": {
+            "changed": 2,
+            "deleted": 1,
+            "outside": 3,
+            "paths": sorted(
+                ["a.txt", "run.sh", "src/b.py", f"{REPO_DIR}/src/x.py", f"{REPO_DIR}/new.txt", f"{REPO_DIR}/gone.txt"]
+            ),
+        },
     }
-    # review no. 5: execute bits, empty directories and links inside the workspace are kept
-    with tarfile.open(fileobj=io.BytesIO(reply.body)) as archive:
-        modes = {member.name: member.mode for member in archive.getmembers() if member.isreg()}
-    assert (modes["work/run.sh"], modes["work/a.txt"]) == (0o755, 0o644)
-    assert others(reply.body) == {
-        "work/abs": ("src/b.py", 0o777),
-        "work/empty": ("dir", 0o755),
-        "work/inside": ("a.txt", 0o777),
-        "work/src": ("dir", 0o755),
-        "work/srclink": ("src", 0o777),
-    }
+    for data in (b"alpha", b"x = 2", b"#!/bin/sh", b"PACK", b"js\n"):
+        assert data not in reply.body
     # review no. 13: the incomplete last line of every transcript file is cut, everything else is verbatim
     conversation = found[f"transcript/projects/{key}/{CID}.jsonl"]
     assert conversation.endswith(b"\n")
-    assert b"assist" not in conversation.split(b"\n")[-1]
     assert len(conversation.splitlines()) == 2
     assert found[f"transcript/projects/{key}/{CID}/subagents/agent-1.jsonl"] == b'{"type":"user"}\n'
     assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
+    # the runner's check takes it: no workspace, the unsaved files counted
+    from agent_runner.contexts import archive as runner_archive  # noqa: PLC0415
+
+    checked = runner_archive.inspect(io.BytesIO(reply.body), runner_archive.limits_for(1 << 30, 1 << 30))
+    assert (checked.workspace_state, checked.unsaved is not None and checked.unsaved.files) == ("git_unsaved", 6)
+
+
+def test_export_for_a_runner_without_trees_names_an_empty_workspace(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """A runner before ``CONTEXT-NO-WORKSPACE`` sends no trees: it gets ``workspace: "empty"`` (its checks accept no
+    other value) and still no member of the workspace; ``workspace_max_bytes`` changes nothing."""
+    build_session(manager, context)
+    for limit in (0, 1 << 30):
+        raw = export(control_client, workspace_max_bytes=limit).body
+        assert not [name for name in tar_names(raw) if name == "work" or name.startswith("work/")]
+        head = json.loads(members(raw)["context.json"])
+        assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("empty", 0, 0)
+        assert "unsaved" not in head
+        assert "workspace_omitted" not in head
+
+
+def test_a_clean_repository_and_a_missing_workspace_leave_nothing_unsaved(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    base = build_session(manager, context, state="stopped")
+    for path in sorted((base / "work").rglob("*"), reverse=True):
+        path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
+    repo = base / "work" / REPO_DIR
+    repo.mkdir(parents=True)
+    (repo / "README.md").write_bytes(b"# r\n")
+    trees = [{"dir": REPO_DIR, "files": {"README.md": blob(b"# r\n")}}]
+    body = {**LIMITS, "trees": trees}
+    head = json.loads(
+        members(control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body)["context.json"]
+    )
+    assert head["unsaved"] == {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+    assert (head["workspace"], head["workspace_files"]) == ("none", 1)
+    shutil.rmtree(base / "work")
+    head = json.loads(
+        members(control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body)["context.json"]
+    )
+    assert (head["workspace"], head["workspace_files"], head["unsaved"]["changed"]) == ("none", 0, 0)
 
 
 def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
@@ -280,65 +351,172 @@ def test_two_exports_of_an_unchanged_session_have_the_same_content_hash(
     control_client: ControlClient,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Review no. 11 with the real export: only `created_at` differs, and the runner's hash ignores it."""
+    """Review no. 11 with the real export: only `created_at` differs, and the runner's hash ignores it; what git does
+    not hold is part of the hash, the content of a workspace file is not (it is not in the archive)."""
     from agent_runner.contexts import archive as runner_archive  # noqa: PLC0415
 
-    build_session(manager, context)
+    base = build_session(manager, context)
+    trees = with_repo(base)
     limits = runner_archive.limits_for(1 << 30, 1 << 30)
-    first = export(control_client).body
+
+    def exported() -> bytes:
+        body = {**LIMITS, "trees": trees}
+        raw: bytes = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", body).body
+        return raw
+
+    first = exported()
     monkeypatch.setattr(context.journal.clock, "now", lambda: 1_900_000_000.0)
-    second = export(control_client).body
+    second = exported()
     assert (
         json.loads(members(first)["context.json"])["created_at"]
         != json.loads(members(second)["context.json"])["created_at"]
     )
     found = [runner_archive.inspect(io.BytesIO(raw), limits) for raw in (first, second)]
     assert found[0].content_sha256 == found[1].content_sha256
-    assert (found[0].workspace_state, found[0].workspace_omitted) == ("partial", 4)
-    base = Path(manager.paths.sessions_root, OLD)
-    (base / "work" / "run.sh").chmod(0o644)
-    third = runner_archive.inspect(io.BytesIO(export(control_client).body), limits)
-    assert third.content_sha256 != found[0].content_sha256
+    (base / "work" / "a.txt").write_text("changed again\n")  # still one unsaved file: the same checkpoint
+    assert runner_archive.inspect(io.BytesIO(exported()), limits).content_sha256 == found[0].content_sha256
+    (base / "work" / "more.txt").write_text("more\n")
+    assert runner_archive.inspect(io.BytesIO(exported()), limits).content_sha256 != found[0].content_sha256
 
 
-def test_an_unreadable_link_and_a_too_deep_directory_are_counted(
+def test_a_workspace_over_the_entry_limit_is_not_counted(
+    manager: sessions.SessionManager,
+    context: ControlContext,
+    control_client: ControlClient,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Above ``files.MAX_ENTRIES`` the walk stops: ``unsaved`` is absent (not counted, the runner's state
+    ``git_unsaved``), the transcript is still exported."""
+    base = build_session(manager, context)
+    trees = with_repo(base)
+    monkeypatch.setattr(files, "MAX_ENTRIES", 3)
+    raw = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees}).body
+    head = json.loads(members(raw)["context.json"])
+    assert head["workspace"] == "none"
+    assert "unsaved" not in head
+    assert head["transcript_files"]
+
+
+def test_the_export_request_refuses_malformed_trees(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    build_session(manager, context)
+    for trees in (
+        [{"dir": "../x", "files": {}}],
+        [{"dir": "d", "files": {"a": "nosha"}}],
+        [{"dir": "d", "files": {}, "format": "md5"}],
+        [{"dir": "d", "files": {}, "extra": 1}],
+    ):
+        reply = control_client.request("POST", f"/v1/sessions/{OLD}/context/export", {**LIMITS, "trees": trees})
+        assert (reply.status, reply.json()["error"]) == (400, "request_invalid")
+
+
+def test_the_unsaved_walk_counts_what_changes_while_it_is_read(
+    manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A directory where a file was seen and a file of another owner are left out; a file that is shorter than its
+    size while it is read counts as changed (its blob is not known)."""
+    base = build_session(manager, context)
+    trees = contexts.trees_of(with_repo(base))
+    session = context.state.session(OLD)
+    assert session is not None
+    walk = contexts._UnsavedWalk(session, str(tmp_path), cast(tarfile.TarFile, None), counter=contexts.Unsaved(trees))
+    directory = os.open(base / "work" / "src", os.O_RDONLY)
+    try:
+        walk.add_file(directory, "src")
+    finally:
+        os.close(directory)
+    foreign = contexts._UnsavedWalk(
+        replace(session, uid=session.uid + 1),
+        str(tmp_path),
+        cast(tarfile.TarFile, None),
+        counter=contexts.Unsaved(trees),
+    )
+    handle = os.open(base / "work" / REPO_DIR / "README.md", os.O_RDONLY)
+    try:
+        foreign.add_file(handle, f"{REPO_DIR}/README.md")
+        real = os.read
+        calls: list[int] = []
+
+        def shrinking(fd: int, size: int) -> bytes:
+            calls.append(size)
+            return real(fd, 1) if len(calls) == 1 else b""  # the file was cut after its first byte
+
+        monkeypatch.setattr(os, "read", shrinking)
+        walk.add_file(handle, f"{REPO_DIR}/README.md")
+        monkeypatch.setattr(os, "read", real)
+    finally:
+        os.close(handle)
+    assert [item["path"] for item in walk.skipped] == ["src"]
+    assert [item["path"] for item in foreign.skipped] == [f"{REPO_DIR}/README.md"]
+    assert walk.counter is not None
+    assert walk.counter.result()["paths"] == [f"{REPO_DIR}/README.md", f"{REPO_DIR}/gone.txt", f"{REPO_DIR}/src/x.py"]
+
+
+def test_the_rules_of_unsaved() -> None:
+    """What counts as unsaved (the rules of the runner's ``gitpart.UnsavedCount``): a tracked ``node_modules`` counts,
+    an untracked one and one outside the repositories do not, nor does a bundle of ``github.bundle``; a deleted path
+    counts only in a directory the workspace has; at most ``UNSAVED_PATHS`` paths, sorted, the counts complete."""
+    tree = contexts.Tree("r", {"vendor/node_modules/a.js": blob(b"a"), "b.txt": blob(b"b")}, "sha1")
+    other = contexts.Tree("s", {"c.txt": blob(b"c")}, "sha1")
+    count = contexts.Unsaved([tree, other])
+    count.present("r")
+    count.present("not-a-repository")
+    count.file("r/vendor/node_modules/a.js", blob(b"changed"))
+    count.file("r/vendor/node_modules/new.js", None)
+    count.file("r/node_modules/x/y.js", None)
+    count.file("node_modules/z.js", None)
+    count.file("bundles/o/n/git.bundle", None)
+    count.file("bundles/o/n/notes.txt", None)
+    count.file("r/b.txt", blob(b"b"))
+    for index in range(contexts.UNSAVED_PATHS + 5):
+        count.file(f"notes/{index:03d}.md", None)
+    found = count.result()
+    assert (found["changed"], found["deleted"], found["outside"]) == (2, 0, contexts.UNSAVED_PATHS + 6)
+    assert len(found["paths"]) == contexts.UNSAVED_PATHS
+    assert found["paths"] == sorted(found["paths"])
+    assert found["paths"][0] == "bundles/o/n/notes.txt"
+    assert contexts.Unsaved([other]).result()["deleted"] == 0  # `s` is not in the workspace
+    assert contexts.trees_of([{"dir": "d", "files": {}, "format": "sha256"}]) == [contexts.Tree("d", {}, "sha256")]
+    assert contexts.trees_of([{"dir": "d", "files": {}}])[0].algorithm == "sha1"
+
+
+def test_a_failing_workspace_walk_fails_the_export(
     manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     base = build_session(manager, context)
-    deep = base / "work" / "deep"
-    (deep / "a" / "b").mkdir(parents=True)
-    monkeypatch.setattr(files, "MAX_DEPTH", 2)
-    real = os.readlink
 
-    def readlink(path: Any, *args: Any, **kwargs: Any) -> str:
-        if str(path) == "inside":
-            raise PermissionError(path)
-        return str(real(path, *args, **kwargs))
+    def broken(self: files._Export, fd: int, prefix: str, depth: int) -> None:
+        raise FilesError("unavailable")
 
-    monkeypatch.setattr(os, "readlink", readlink)
+    monkeypatch.setattr(contexts._UnsavedWalk, "children", broken)
     session = context.state.session(OLD)
     assert session is not None
-    stream = contexts.export_context(
-        session, task_id=TASK, agent_version=VERSION, created_at="x", workspace_max=1 << 20, transcript_max=1 << 20
-    )
-    raw = b"".join(stream)
-    head = json.loads(members(raw)["context.json"])
-    assert head["workspace_omitted"] == 4 + 1 + 1  # the unreadable link and `deep/a/b` (too deep)
-    assert "work/inside" not in others(raw)
-    assert others(raw)["work/deep/a"] == ("dir", 0o755)
-    assert "work/deep/a/b" not in others(raw)
+    with pytest.raises(FilesError):
+        contexts.export_context(
+            session,
+            task_id=TASK,
+            agent_version=VERSION,
+            created_at="x",
+            workspace_max=1,
+            transcript_max=1 << 20,
+            trees=[],
+        )
+    assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
 
 
 def test_entries_that_change_while_they_are_read_are_counted(
     manager: sessions.SessionManager, context: ControlContext, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    """The transcript walk: a directory where a file was seen, a file that cannot be read and a protected name are left
+    out and counted; an entry already handled is not read again."""
     base = build_session(manager, context)
     session = context.state.session(OLD)
     assert session is not None
     stage = tmp_path / "stage"
     stage.mkdir()
     with tarfile.open(tmp_path / "t.tar", mode="w", format=tarfile.PAX_FORMAT) as archive:
-        part = contexts._ContextExport(session, str(stage), archive, workspace=session.workspace)
+        part = contexts._ContextExport(session, str(stage), archive)
         directory = os.open(base / "work" / "src", os.O_RDONLY)
         try:
             part.add_file(directory, "src")  # a directory where a file was seen
@@ -359,9 +537,10 @@ def test_entries_that_change_while_they_are_read_are_counted(
         root = os.open(base / "work", os.O_RDONLY)
         try:
             part.entry(root, "a.txt", "a.txt", 0)  # already handled: not again
+            part.entry(root, "AGENTS.md", "AGENTS.md", 0)  # a protected name: counted
         finally:
             os.close(root)
-    assert part.omitted == 2
+    assert part.omitted == 3
     assert part.files == []
 
 
@@ -377,29 +556,6 @@ def test_link_targets_inside_the_workspace() -> None:
     assert not contexts.staged_link_ok("work/link", "/etc")
     assert not contexts.staged_link_ok("transcript/link", "a")
     assert not contexts.staged_link_ok("work/link", "../x")
-
-
-def test_export_leaves_out_a_workspace_over_the_limit(
-    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
-) -> None:
-    build_session(manager, context)
-    found = members(export(control_client, workspace_max_bytes=5).body)
-    assert not [name for name in found if name.startswith("work/")]
-    head = json.loads(found["context.json"])
-    assert (head["workspace"], head["workspace_files"], head["workspace_bytes"]) == ("omitted_too_large", 0, 0)
-    assert head["transcript_files"]
-
-
-def test_export_of_an_empty_or_missing_workspace(
-    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
-) -> None:
-    base = build_session(manager, context, state="stopped")
-    shutil.rmtree(base / "home" / ".claude" / "todos")
-    for path in sorted((base / "work").rglob("*"), reverse=True):
-        path.unlink() if not path.is_dir() or path.is_symlink() else path.rmdir()
-    assert json.loads(members(export(control_client).body)["context.json"])["workspace"] == "empty"
-    (base / "work").rmdir()
-    assert json.loads(members(export(control_client).body)["context.json"])["workspace"] == "empty"
 
 
 @pytest.mark.parametrize("extra", [-1, 1])
@@ -532,28 +688,6 @@ def test_a_file_that_shrinks_while_it_is_read_is_unavailable(tmp_path: Path) -> 
         assert contexts._Reader(fd, 0).read(3) == b""
     finally:
         os.close(fd)
-
-
-def test_a_failing_workspace_walk_fails_the_export(
-    manager: sessions.SessionManager, context: ControlContext, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    base = build_session(manager, context)
-
-    original = files._Export.children
-
-    def broken(self: files._Export, fd: int, prefix: str, depth: int) -> None:
-        if self.prefix == "work/":
-            raise FilesError("unavailable")
-        original(self, fd, prefix, depth)
-
-    monkeypatch.setattr(files._Export, "children", broken)
-    session = context.state.session(OLD)
-    assert session is not None
-    with pytest.raises(FilesError):
-        contexts.export_context(
-            session, task_id=TASK, agent_version=VERSION, created_at="x", workspace_max=1, transcript_max=1 << 20
-        )
-    assert not [p for p in base.iterdir() if p.name.startswith(".files-")]
 
 
 def test_a_stream_part_shorter_than_its_length_ends_early(tmp_path: Path) -> None:

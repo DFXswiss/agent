@@ -273,7 +273,9 @@ async function expectRestored(
   // platform session ID, inside the same conversation - here also which branch to check out and what git did not hold.
   expect(request, 'the resumed request lacks the session notice').toContain('agent.dfx.swiss session notice: ');
   expect(request, 'the session notice lacks the new session ID').toContain(second);
-  expect(request, 'the session notice lacks the checkout').toContain(`${DIR}: github.checkout of ${REPO} ref ${BRANCH}`);
+  expect(request, 'the session notice lacks the checkout').toContain(
+    `${DIR}: github.checkout of ${REPO} ref ${BRANCH}`,
+  );
   expect(request, 'the session notice lacks what git did not hold').toContain(expected.note);
   expect(request, 'notes.md was never part of the conversation').not.toContain(NOTES_CANARY);
 

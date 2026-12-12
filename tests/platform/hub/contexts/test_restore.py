@@ -105,10 +105,15 @@ def test_the_restore_outcome_reaches_the_session_row_the_frame_and_the_metric(
             ("partial", True, "workspace_partial"),
             ("omitted", False, "workspace_omitted"),
             ("empty", True, None),
+            # a checkpoint without workspace (ADR-072 addendum 2026-12-12): the code comes back from git
+            ("git", False, "workspace_from_git"),
+            ("git_unsaved", False, "workspace_unsaved"),
         ),
         start=2,
     ):
-        detail = {"object_id": object_id, "workspace": workspace, "stale": stale}
+        detail: dict[str, object] = {"object_id": object_id, "workspace": workspace, "stale": stale}
+        if workspace.startswith("git"):
+            detail["unsaved"] = 0 if workspace == "git" else None
         reported.append(detail)
         restored = report(checkpoints, seq, session, "session.context_restored", detail)
         assert outbox.statuses(restored) == [(seq, "ok", None)]
@@ -125,12 +130,16 @@ def test_the_restore_outcome_reaches_the_session_row_the_frame_and_the_metric(
         metric + "restored reason=workspace_partial",
         metric + "restored reason=workspace_omitted",
         metric + "restored reason=none",
+        metric + "restored reason=workspace_from_git",
+        metric + "restored reason=workspace_unsaved",
     ]
     for key, times in (
         (("fallback", "context_invalid"), 1),
         (("restored", "none"), 2),
         (("restored", "workspace_partial"), 1),
         (("restored", "workspace_omitted"), 1),
+        (("restored", "workspace_from_git"), 1),
+        (("restored", "workspace_unsaved"), 1),
     ):
         assert outcomes.COUNTS[key] == before.get(key, 0) + times
 
@@ -140,7 +149,9 @@ def test_the_restore_outcome_reaches_the_session_row_the_frame_and_the_metric(
     [
         ("fallback", None),
         ("fallback", "workspace_partial"),
+        ("fallback", "workspace_from_git"),
         ("restored", "context_missing"),
+        (None, "workspace_unsaved"),
         (None, "workspace_omitted"),
         (None, "context_invalid"),
         ("restored", "other"),

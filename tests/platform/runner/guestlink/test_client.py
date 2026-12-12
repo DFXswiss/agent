@@ -622,7 +622,13 @@ def test_context_export_and_stage() -> None:
     async def body() -> Any:
         async with mock(handler) as client:
             await client.export_context(SESSION, collector(chunks), workspace_max_bytes=5, transcript_max_bytes=6)
-            return await client.stage_context(SESSION, pieces(), 4)
+            staged = await client.stage_context(SESSION, pieces(), 4)
+            # ADR-072 addendum 2026-12-12: a guest with CONTEXT-NO-WORKSPACE gets the repositories' trees
+            trees = [{"dir": "repos/o/r", "files": {"a": "1" * 40}, "format": "sha1"}]
+            await client.export_context(
+                SESSION, collector([]), workspace_max_bytes=5, transcript_max_bytes=6, trees=trees
+            )
+            return staged
 
     assert run(body()) == {"files": 2, "bytes": 4}
     assert b"".join(chunks) == b"tar-bytes"
@@ -631,6 +637,11 @@ def test_context_export_and_stage() -> None:
     assert seen[1].url.path == f"/v1/contexts/{SESSION}/stage"
     assert seen[1].headers["Content-Length"] == "4"
     assert seen[1].content == b"abcd"
+    assert json.loads(seen[2].content) == {
+        "workspace_max_bytes": 5,
+        "transcript_max_bytes": 6,
+        "trees": [{"dir": "repos/o/r", "files": {"a": "1" * 40}, "format": "sha1"}],
+    }
 
 
 def test_a_stage_names_the_folder_key_in_a_header_only() -> None:

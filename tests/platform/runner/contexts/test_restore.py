@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import io
 import json
+import tarfile
 from dataclasses import replace
 from typing import Any
 
@@ -42,7 +43,7 @@ from agent_runner.sync.http import HubRefusal
 from ..prompts.kit import CLAUDE_ID, add_prompt, pull, run
 from ..reconcile.rig import DEVICE, Rig, device_keys, pid, scope_key
 from ..sessions.kit import ORG, TASK, WG, deciding, desired, session_id, wire
-from .kit import TURN, CKit, archive, ckit, context_json, transport_error
+from .kit import CONVERSATION, TURN, CKit, archive, ckit, context_json, transport_error
 from .test_checkpoint import due_now, objects, observe
 
 TS = "2026-11-21T12:00:00.000Z"
@@ -153,14 +154,20 @@ def test_a_new_session_continues_the_conversation_from_the_hub_checkpoint_on_ano
         assert "resume_claude_session_id" not in request
         assert note.startswith("This is your own earlier conversation of this task")
         assert "in a new sandbox on the same VM;" in note  # review no. 22: not "a new VM" on the same VM
-        assert "your workspace was restored as it was" in note
+        assert "your workspace starts empty, because the platform stores no copies of code" in note
         assert STALE_TEXT not in note
         # the harness file never reaches a resumed model: the sentence goes to the guest's notice, not the harness
         markdown = request["harness"]["context_markdown"]
         assert note not in markdown
         assert RESTART_LINE[:30] not in markdown
-        # the guest gets the verified archive exactly as it was exported
-        assert ck.guest.staged[session_id(2)] == data
+        # the guest gets the verified archive as it was sealed: the conversation, never the workspace (ADR-072 addendum
+        # 2026-12-12, the hub stores no copies of code)
+        with tarfile.open(fileobj=io.BytesIO(ck.guest.staged[session_id(2)])) as staged:
+            staged_names = staged.getnames()
+        assert CONVERSATION in staged_names
+        assert not [name for name in staged_names if name == "work" or name.startswith("work/")]
+        with tarfile.open(fileobj=io.BytesIO(data)) as exported:
+            assert "work" in exported.getnames()  # the export of an older guest held it
         names = ck.guest.names()
         assert names.index("stage_context") < names.index("create_session")
         # review no. 16: the audit waits until the guest reports that the restored agent starts

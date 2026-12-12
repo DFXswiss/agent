@@ -2132,6 +2132,11 @@ das genannte Paket setzt sie um (auch in [Teil D](#d-offen) geführt).
   - **Umsetzung:** [ADR-072](adr/072-session-context-resume.md), Nachtrag 2026-12-12: der Gast exportiert kein
     Arbeitsverzeichnis mehr, der Runner lässt jedes Mitglied `work/` aus dem Archiv eines älteren Gasts weg, bevor er
     etwas versiegelt; die fortgesetzte Session checkt ihre Branches mit `github.checkout` wieder aus.
+  - **Noch offen (widerspricht der Regel, wird entfernt, ist keine Erlaubnis):** Die Übergabe eines laufenden
+    `test.run` oder CI-Checks an ein anderes Gerät ([ADR-631](adr/631-a-task-moves-off-a-device-short-of-room.md)
+    §8) lädt noch eine versiegelte Kopie des Arbeitsverzeichnisses als `hub.context_object` der Art `workspace`
+    hoch; ebenso tragen die Journal-Ereignisse `session.file` (Patch) und `session.tool` heute noch Dateiinhalte –
+    diese ändert ein eigener Pull Request.
 
 <a id="e-68"></a>
 

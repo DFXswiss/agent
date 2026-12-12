@@ -247,16 +247,17 @@ def references_text(context: archive.Context) -> str:
 
 
 def _reference_text(item: gitpart.Reference) -> str:
-    if item.branch is None:
-        text = f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
-    else:
-        text = f"{item.dir}: github.checkout of {item.repo} ref {item.branch} (it held {item.commit} at the checkpoint)"
+    """One repository of the note: the checkout to make, after the push of an unpushed commit."""
     if item.head is not None:
-        text += (
-            f" - first github.push of {item.head} to {item.branch or 'your branch'}: you made that commit with"
-            " github.commit but never pushed it, GitHub keeps it only for a while"
+        branch = item.branch or "its branch"
+        return (
+            f"{item.dir}: first github.push of {item.head} to {branch} - you made that commit with github.commit but"
+            f" never pushed it, GitHub keeps it only for a while -, then github.checkout of {item.repo} ref {branch}"
+            f" (the last pushed commit was {item.commit})"
         )
-    return text
+    if item.branch is None:
+        return f"{item.dir}: github.checkout of {item.repo} at {item.commit}"
+    return f"{item.dir}: github.checkout of {item.repo} ref {item.branch} (it held {item.commit} at the checkpoint)"
 
 
 def unsaved_text(unsaved: gitpart.Unsaved | None) -> str:
@@ -278,9 +279,10 @@ def unsaved_text(unsaved: gitpart.Unsaved | None) -> str:
         if number
     ]
     more = unsaved.files - len(unsaved.paths)
-    listed_paths = ", ".join(unsaved.paths) + (f" and {more} more" if more > 0 else "")
+    names = ", ".join(unsaved.paths)
+    listed_paths = "" if not names else f" - {names}" + (f" and {more} more" if more > 0 else "")
     return (
-        f" Lost because git did not hold them (never committed and pushed): {', '.join(counts)} - {listed_paths}; redo"
+        f" Lost because git did not hold them (never committed and pushed): {', '.join(counts)}{listed_paths}; redo"
         " what you still need."
     )
 

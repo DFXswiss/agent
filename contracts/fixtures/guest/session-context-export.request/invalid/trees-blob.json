@@ -1,0 +1,12 @@
+{
+  "workspace_max_bytes": 4294967296,
+  "transcript_max_bytes": 4294967296,
+  "trees": [
+    {
+      "dir": "repos/o/r",
+      "files": {
+        "README.md": "not-a-blob"
+      }
+    }
+  ]
+}

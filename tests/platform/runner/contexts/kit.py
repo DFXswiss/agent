@@ -62,6 +62,13 @@ TURN = (
 CONVERSATION = f"transcript/projects/{SLUG}/{CLAUDE_ID}.jsonl"
 
 
+def bulky(content: bytes, **overrides: Any) -> bytes:
+    """A context archive whose conversation carries `content` (a large tool result of its companion directory): a
+    checkpoint holds no workspace, so a large checkpoint is a large conversation (ADR-072 addendum 2026-12-12)."""
+    extra: list[tuple[str, bytes | None]] = [(f"transcript/projects/{SLUG}/{CLAUDE_ID}/tool-results/blob.bin", content)]
+    return archive(extra=extra, **overrides)
+
+
 def tar_bytes(members: list[tuple[str, bytes | None]]) -> bytes:
     """A PAX tar of `(path, content)`; content None is a directory."""
     out = io.BytesIO()
@@ -87,8 +94,10 @@ def archive(
     extra: list[tuple[str, bytes | None]] | None = None,
     **overrides: Any,
 ) -> bytes:
-    """A context archive as the guest exports it (ADR-072 section 2)."""
-    files = {"notes.txt": b"hello"} if work is None else work
+    """A context archive as an older guest exports it (ADR-072 section 2): with its workspace below `work/`, which the
+    runner leaves out before it seals anything (`gitpart.strip`, ADR-072 addendum 2026-12-12). By default the
+    workspace holds nothing git does not hold: the checkpoint is complete (`git`)."""
+    files = {} if work is None else work
     members: list[tuple[str, bytes | None]] = [
         ("context.json", json.dumps(context if context is not None else context_json(**overrides)).encode()),
         ("transcript", None),
@@ -107,6 +116,8 @@ class ContextGuest(PromptGuest):
     """The folder key each stage named (`taskwipe.folders`, ADR-776 section 4)."""
     export_keys: dict[str, str | None] = field(default_factory=dict)
     """The folder key each export named."""
+    trees: dict[str, list[dict[str, Any]] | None] = field(default_factory=dict)
+    """The `trees` each export named (a guest with `CONTEXT-NO-WORKSPACE`, ADR-072 addendum 2026-12-12)."""
 
     async def export_context(
         self,
@@ -116,9 +127,11 @@ class ContextGuest(PromptGuest):
         workspace_max_bytes: int,
         transcript_max_bytes: int,
         folder_key: str | None = None,
+        trees: list[dict[str, Any]] | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         self.export_keys[sid] = folder_key
+        self.trees[sid] = trees
         data = self.archives[sid]
         for start in range(0, len(data), 65536):
             await write(data[start : start + 65536])

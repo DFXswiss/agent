@@ -1,6 +1,7 @@
-"""U-RUN-contexts (git): a checkpoint keeps only what git does not hold - the reduction, the rebuildable directories,
-the encrypted blob copies and the expansion on restore, which never loses work for a missing blob (HOT-37, ADR-111
-section 1)."""
+"""U-RUN-contexts (git): a checkpoint holds no workspace - the hub stores no copies of code (rule E-67, ADR-072
+addendum 2026-12-12): `strip` leaves every workspace member of an older guest's archive out, writes the reference of
+the repositories and counts what git does not hold; a checkpoint sealed before (`git.json` v1) still expands from the
+encrypted blob copies and never loses work for a missing blob (HOT-37, ADR-111 section 1)."""
 
 from __future__ import annotations
 
@@ -15,7 +16,7 @@ from typing import Any
 import pytest
 
 from agent_runner.contexts import archive, gitpart, restore
-from agent_runner.contexts.gitpart import Blobs
+from agent_runner.contexts.gitpart import Blobs, Reference, Unsaved
 from agent_runner.contexts.gittree import Base, decode, encode
 from agent_runner.github import gitobj, tarsafe
 
@@ -25,6 +26,7 @@ from .kit import context_json
 LIMITS = archive.limits_for(64 * 1024 * 1024, 64 * 1024 * 1024)
 REPO = "repos/example-org/example-repo"
 COMMIT = "a" * 40
+HEAD = "c" * 40
 COMMITTED = {
     "README.md": b"# readme\n",
     "src/app.py": b"print('app')\n",
@@ -32,6 +34,7 @@ COMMITTED = {
     ".gitignore": b"node_modules/\n*.log\n/build\n.env\n",
     "docs/big.bin": os.urandom(3 * gitpart.PIECE + 17),
 }
+REFERENCE = Reference(REPO, "example-org/example-repo", "main", COMMIT)
 
 
 def base(files: dict[str, bytes] | None = None) -> Base:
@@ -40,17 +43,21 @@ def base(files: dict[str, bytes] | None = None) -> Base:
     return Base(REPO, "example-org/example-repo", COMMIT, "main", shas)
 
 
+def tree(files: dict[str, bytes] | None = None) -> dict[str, dict[str, str]]:
+    return {REPO: dict(base(files).files)}
+
+
 def blobs(tmp_path: Path, limit: int = 1 << 30) -> Blobs:
     return Blobs(tmp_path / "blobs", gitpart.blob_key(b"k" * 32), limit)
 
 
-def write(tmp_path: Path, name: str, work: dict[str, bytes]) -> Path:
+def write(tmp_path: Path, name: str, work: dict[str, bytes], **overrides: Any) -> Path:
     path = tmp_path / name
-    path.write_bytes(context_archive(work=work))
+    path.write_bytes(context_archive(work=work, **overrides))
     return path
 
 
-def rewrite(tmp_path: Path, name: str, data: bytes, change: Any) -> Path:
+def rewrite(data: bytes, change: Any) -> bytes:
     """The archive `data` with `change(member)` applied to every member (it may return extra members to add after)."""
     out = io.BytesIO()
     with (
@@ -62,9 +69,21 @@ def rewrite(tmp_path: Path, name: str, data: bytes, change: Any) -> Path:
             written.addfile(member, original.extractfile(member) if member.isfile() else None)
             for info, content in extra:
                 written.addfile(info, None if content is None else io.BytesIO(content))
-    path = tmp_path / name
-    path.write_bytes(out.getvalue())
-    return path
+    return out.getvalue()
+
+
+def no_work(data: bytes) -> bytes:
+    """The archive `data` without its `work` members: the export of a guest with `CONTEXT-NO-WORKSPACE`, or of an
+    older guest that left its workspace out."""
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(data)) as original,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for member in original.getmembers():
+            if member.name != "work" and not member.name.startswith("work/"):
+                written.addfile(member, original.extractfile(member) if member.isfile() else None)
+    return out.getvalue()
 
 
 def members(path: Path) -> dict[str, bytes | None]:
@@ -84,208 +103,351 @@ def workspace(*dropped: str) -> dict[str, bytes]:
     return {f"{REPO}/{path}": data for path, data in COMMITTED.items() if path not in dropped}
 
 
-def test_a_clean_pushed_workspace_leaves_only_transcript_and_reference(tmp_path: Path) -> None:
-    """HOT-37 acceptance: the checkpoint of a session whose workspace equals its pushed commit holds the transcript
-    and the reference, no file of the repository."""
-    source = write(tmp_path, "full.tar", workspace())
-    target = tmp_path / "reduced.tar"
-    store = blobs(tmp_path)
-    measured = gitpart.reduce(source, target, [base()], store, LIMITS)
-    found = members(target)
-    assert [path for path in found if path.startswith("work/") and found[path] is not None] == []
-    assert list(found)[:2] == ["context.json", "git.json"]
-    reference = json.loads(found["git.json"] or b"")
-    assert reference == {
-        "v": 1,
-        "repos": [
-            {
-                "dir": REPO,
-                "repo": "example-org/example-repo",
-                "commit": COMMIT,
-                "branch": "main",
-                "files": dict(sorted(base().files.items())),
-                "deleted": [],
-                "dropped": [],
-            }
-        ],
-    }
-    assert (measured.git_files, measured.stored_files, measured.stored_bytes) == (5, 0, 0)
-    assert measured.workspace_bytes == sum(map(len, COMMITTED.values()))
-    assert "stored_bytes=0" in measured.line()
-    # no content of a committed file is in the archive that is sealed and uploaded
-    raw = target.read_bytes()
-    for data in COMMITTED.values():
-        assert data not in raw
-    # the device keeps them, encrypted
-    for data in COMMITTED.values():
-        sha = gitobj.blob_sha(data)
-        assert store.has(sha)
-        assert data[:16] not in store.path(sha).read_bytes()
+def context_of(path: Path) -> dict[str, Any]:
+    found: dict[str, Any] = json.loads(members(path)["context.json"] or b"")
+    return found
 
 
-def test_changes_new_and_ignored_files_stay_only_rebuildable_directories_go(tmp_path: Path) -> None:
-    """Review HOT-37 no. 1: what a `.gitignore` ignores is not in git and stays; only the fixed rebuildable
-    directories git tracks nothing below are left out, and `git.json` names them."""
-    changed = b"print('changed')\n"
+# --- strip ------------------------------------------------------------------------------------------------------------
+
+
+def older_guest_workspace() -> dict[str, bytes]:
+    """What an older guest exports: changes, new and ignored files, rebuildable directories, files outside the
+    repository and a bundle of `github.bundle`."""
     work = workspace("README.md")
-    work[f"{REPO}/src/app.py"] = changed
+    work[f"{REPO}/src/app.py"] = b"print('changed')\n"
     work[f"{REPO}/new/file.txt"] = b"new\n"
     work[f"{REPO}/.env"] = b"TOKEN=local\n"
-    work[f"{REPO}/debug.log"] = b"log\n"
-    work[f"{REPO}/build/out.o"] = b"\0\1"
     work[f"{REPO}/node_modules/pkg/index.js"] = b"module\n"
-    work[f"{REPO}/web/node_modules/x.js"] = b"x\n"
     work[f"{REPO}/src/__pycache__/app.pyc"] = b"\0pyc"
     work["notes.txt"] = b"outside the repository\n"
     work["node_modules/outside.js"] = b"outside the repository\n"
-    source = write(tmp_path, "full.tar", work)
-    target = tmp_path / "reduced.tar"
-    measured = gitpart.reduce(source, target, [base()], blobs(tmp_path), LIMITS)
-    kept = files_of(target)
-    assert kept == {
-        f"work/{REPO}/src/app.py": changed,
-        f"work/{REPO}/new/file.txt": b"new\n",
-        f"work/{REPO}/.env": b"TOKEN=local\n",
-        f"work/{REPO}/debug.log": b"log\n",
-        f"work/{REPO}/build/out.o": b"\0\1",
-        "work/notes.txt": b"outside the repository\n",
-        "work/node_modules/outside.js": b"outside the repository\n",
-    }
-    [repo] = json.loads(members(target)["git.json"] or b"")["repos"]
-    assert repo["deleted"] == ["README.md"]
-    assert repo["dropped"] == ["node_modules", "src/__pycache__", "web/node_modules"]
-    assert (measured.rebuildable_files, measured.git_files) == (3, 3)
-    assert measured.rebuildable_bytes == len(b"module\n") + len(b"x\n") + len(b"\0pyc")
-    assert measured.stored_bytes == sum(map(len, kept.values()))
-    assert "rebuildable_files=3" in measured.line()
+    work["bundles/example-org/example-repo/git.bundle"] = b"PACK-bundle"
+    return work
 
 
-def test_a_rebuildable_directory_with_tracked_files_and_its_links_and_entries(tmp_path: Path) -> None:
-    """A `node_modules` git tracks a file in stays whole; the directory entry and a link below an untracked
-    rebuildable directory go with it."""
-    files = {"vendor/node_modules/kept.js": b"tracked\n", "README.md": b"r\n"}
-    work = {f"{REPO}/{path}": data for path, data in files.items()}
-    work[f"{REPO}/vendor/node_modules/new.js"] = b"new\n"
-    work[f"{REPO}/.venv/lib/site.py"] = b"site\n"
+def test_strip_leaves_every_workspace_member_of_an_older_guest_out(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-12: whatever an older guest exports - files, directories, links -, the archive that is
+    sealed and uploaded holds no member below `work/` and no byte of a workspace file; it holds the conversation, the
+    reference of the repositories and the paths and counts of what git does not hold."""
+    work = older_guest_workspace()
 
-    def change(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
-        if member.name != f"work/{REPO}/.venv/lib/site.py":
+    def links(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
+        if member.name != "work/notes.txt":
             return []
-        folder = tarfile.TarInfo(f"work/{REPO}/.venv/bin")
+        folder = tarfile.TarInfo("work/empty")
         folder.type, folder.mode = tarfile.DIRTYPE, 0o755
-        link = tarfile.TarInfo(f"work/{REPO}/.venv/bin/python")
-        link.type, link.linkname = tarfile.SYMTYPE, "../lib/site.py"
-        other = tarfile.TarInfo(f"work/{REPO}/latest")
-        other.type, other.linkname = tarfile.SYMTYPE, "README.md"
-        return [(folder, None), (link, None), (other, None)]
+        link = tarfile.TarInfo("work/latest")
+        link.type, link.linkname = tarfile.SYMTYPE, "notes.txt"
+        return [(folder, None), (link, None)]
 
-    source = rewrite(tmp_path, "full.tar", context_archive(work=work), change)
-    target = tmp_path / "reduced.tar"
-    measured = gitpart.reduce(source, target, [base(files)], blobs(tmp_path), LIMITS)
+    source = tmp_path / "older.tar"
+    source.write_bytes(rewrite(context_archive(work=work), links))
+    target = tmp_path / "stripped.tar"
+    measured = gitpart.strip(source, target, [REFERENCE], tree(), LIMITS)
     found = members(target)
-    assert found[f"work/{REPO}/vendor/node_modules/new.js"] == b"new\n"
-    assert not any(".venv" in path for path in found)
-    assert f"work/{REPO}/latest" in found  # a link outside them stays
-    [repo] = json.loads(found["git.json"] or b"")["repos"]
-    assert repo["dropped"] == [".venv"]
-    assert measured.rebuildable_files == 2  # the file and the link
+    assert not [path for path in found if path == "work" or path.startswith("work/")]
+    assert list(found)[:2] == ["context.json", "git.json"]
+    assert all(path.startswith("transcript") for path in list(found)[2:])
+    raw = target.read_bytes()
+    for data in [*work.values(), *COMMITTED.values()]:
+        assert data not in raw
+    assert json.loads(found["git.json"] or b"") == {
+        "v": 2,
+        "repos": [{"dir": REPO, "repo": "example-org/example-repo", "branch": "main", "commit": COMMIT, "head": None}],
+    }
+    head = context_of(target)
+    assert head["workspace"] == "none"
+    assert "workspace_omitted" not in head
+    assert (head["workspace_files"], head["workspace_bytes"]) == (len(work), sum(map(len, work.values())))
+    assert head["unsaved"] == {
+        "changed": 3,
+        "deleted": 1,
+        "outside": 1,
+        "paths": sorted(
+            [f"{REPO}/src/app.py", f"{REPO}/new/file.txt", f"{REPO}/.env", f"{REPO}/README.md", "notes.txt"]
+        ),
+    }
+    assert measured.unsaved == gitpart.parse_unsaved(head["unsaved"])
+    assert (measured.workspace_files, measured.repos) == (len(work), 1)
+    assert "stored_workspace_bytes=0" in measured.line()
+    assert "unsaved=5" in measured.line()
+    # the runner's check of the stripped archive: no workspace, the reference, git does not hold everything
+    with target.open("rb") as handle:
+        checked = archive.inspect(handle, LIMITS)
+    assert (checked.workspace, checked.workspace_state, checked.git) == ("none", "git_unsaved", False)
+    assert checked.references == (REFERENCE,)
+    assert checked.unsaved is not None
+    assert checked.unsaved.files == 5
 
 
-def test_an_executable_file_and_a_workspace_without_known_commit_are_kept(tmp_path: Path) -> None:
-    def change(member: tarfile.TarInfo) -> None:
-        if member.name.endswith("src/app.py"):
-            member.mode = 0o755
-
-    source = rewrite(tmp_path, "full.tar", context_archive(work=workspace()), change)
-    target = tmp_path / "reduced.tar"
-    gitpart.reduce(source, target, [base()], blobs(tmp_path), LIMITS)
-    assert members(target)[f"work/{REPO}/src/app.py"] == COMMITTED["src/app.py"]
-    # another directory than the known one stays whole
-    other = Base("repos/other/repo", "other/repo", COMMIT, None, base().files)
-    reduced = tmp_path / "r2.tar"
-    measured = gitpart.reduce(write(tmp_path, "w.tar", workspace()), reduced, [other], blobs(tmp_path), LIMITS)
-    assert (measured.git_files, measured.repos) == (0, 0)
-    assert "git.json" not in members(reduced)
+def test_a_clean_pushed_workspace_is_held_by_git_and_an_unpushed_commit_is_named(tmp_path: Path) -> None:
+    source = write(tmp_path, "clean.tar", workspace())
+    target = tmp_path / "stripped.tar"
+    reference = replace(REFERENCE, head=HEAD)
+    measured = gitpart.strip(source, target, [reference], tree(), LIMITS)
+    assert measured.unsaved == Unsaved()
+    assert archive.git_state(measured.unsaved) == "git"
+    [repo] = json.loads(members(target)["git.json"] or b"")["repos"]
+    assert repo["head"] == HEAD
+    with target.open("rb") as handle:
+        assert archive.inspect(handle, LIMITS).workspace_state == "git"
 
 
-def test_the_file_history_is_left_out_with_and_without_a_base(tmp_path: Path) -> None:
-    """ADR-072 addendum 2026-12-08: an older guest's archive still carries Claude Code's file history; `reduce` leaves
-    it out whatever the bases, keeps the conversation and the workspace, and counts what it left out."""
+def test_a_sha256_repository_is_compared_with_sha256_blobs(tmp_path: Path) -> None:
+    files = {"a.txt": b"a\n"}
+    long = {REPO: {"a.txt": gitobj.blob_sha(b"a\n", gitobj.SHA256)}}
+    reference = Reference(REPO, "o/r", None, "b" * 64)
+    measured = gitpart.strip(
+        write(tmp_path, "w.tar", {f"{REPO}/a.txt": files["a.txt"]}), tmp_path / "s.tar", [reference], long, LIMITS
+    )
+    assert measured.unsaved == Unsaved()
+
+
+def test_an_archive_of_a_guest_without_a_workspace_keeps_its_unsaved(tmp_path: Path) -> None:
+    """A guest with `CONTEXT-NO-WORKSPACE` counted `unsaved` itself: `strip` keeps it and adds the reference."""
+    unsaved = {"changed": 1, "deleted": 0, "outside": 0, "paths": [f"{REPO}/x"]}
+    source = tmp_path / "new.tar"
+    data = context_archive(work={}, workspace="none", workspace_files=4, workspace_bytes=9, unsaved=unsaved)
+    source.write_bytes(no_work(data))
+    measured = gitpart.strip(source, tmp_path / "s.tar", [REFERENCE], tree(), LIMITS)
+    assert measured.unsaved == Unsaved(1, 0, 0, (f"{REPO}/x",))
+    head = context_of(tmp_path / "s.tar")
+    assert (head["workspace"], head["workspace_files"], head["unsaved"]) == ("none", 4, unsaved)
+    # without the reference no git.json is written, and a guest that counted nothing leaves it unknown
+    plain = tmp_path / "plain.tar"
+    plain.write_bytes(no_work(context_archive(work={}, workspace="none", workspace_files=0, workspace_bytes=0)))
+    nothing = gitpart.strip(plain, tmp_path / "p.tar", [], {}, LIMITS)
+    assert nothing.unsaved is None
+    assert "unsaved=unknown" in nothing.line()
+    assert "git.json" not in members(tmp_path / "p.tar")
+
+
+def test_an_older_guest_that_left_its_workspace_out_is_not_counted(tmp_path: Path) -> None:
+    """An older guest's workspace over its limit (`omitted_too_large`) is not in its export: what git does not hold is
+    unknown (`git_unsaved`); an empty one leaves nothing unsaved."""
+    for state, expected in (("omitted_too_large", None), ("empty", Unsaved())):
+        source = tmp_path / f"{state}.tar"
+        data = context_archive(work={}, workspace=state, workspace_files=0, workspace_bytes=0)
+        source.write_bytes(no_work(data))
+        target = tmp_path / f"{state}-stripped.tar"
+        measured = gitpart.strip(source, target, [], {}, LIMITS)
+        assert measured.unsaved == expected
+        head = context_of(target)
+        assert head["workspace"] == "none"
+        assert ("unsaved" in head) is (expected is not None)
+
+
+def test_the_file_history_is_left_out(tmp_path: Path) -> None:
+    """ADR-072 addendum 2026-12-08: an older guest's archive still carries Claude Code's file history; `strip` leaves
+    it out, keeps the conversation, and counts what it left out."""
     history = [
         ("transcript/file-history", None),
         ("transcript/file-history/cid", None),
         ("transcript/file-history/cid/abc@v1", b"old content\n"),
         ("transcript/file-history/cid/abc@v2", b"newer\n"),
+        ("transcript/file-history-notes", b"x"),
     ]
-    data = context_archive(work=workspace(), extra=history)
-    for bases, name in (([], "none"), ([base()], "one")):
-        source = tmp_path / f"{name}.tar"
-        source.write_bytes(data)
-        target = tmp_path / f"{name}-reduced.tar"
-        measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
-        found = members(target)
-        assert not any(path.startswith(gitpart.HISTORY) for path in found)
-        assert any(path.startswith("transcript/projects/") and path.endswith(".jsonl") for path in found)
-        assert (measured.history_files, measured.history_bytes) == (2, len(b"old content\n") + len(b"newer\n"))
-        assert "history_files=2 history_bytes=18" in measured.line()
-    # without a base the workspace stays whole and no reference is written
-    assert files_of(tmp_path / "none-reduced.tar") == {f"work/{path}": content for path, content in workspace().items()}
-    assert "git.json" not in members(tmp_path / "none-reduced.tar")
-    # a name that only starts like the file history is no part of it
-    other = tmp_path / "other.tar"
-    other.write_bytes(context_archive(work={}, extra=[("transcript/file-history-notes", b"x")]))
-    kept = gitpart.reduce(other, tmp_path / "other-reduced.tar", [], blobs(tmp_path), LIMITS)
-    assert "transcript/file-history-notes" in members(tmp_path / "other-reduced.tar")
-    assert kept.history_files == 0
+    source = tmp_path / "history.tar"
+    source.write_bytes(context_archive(work=workspace(), extra=history))
+    target = tmp_path / "stripped.tar"
+    measured = gitpart.strip(source, target, [], {}, LIMITS)
+    found = members(target)
+    assert not any(path == gitpart.HISTORY or path.startswith(f"{gitpart.HISTORY}/") for path in found)
+    assert "transcript/file-history-notes" in found  # a name that only starts like the file history is no part of it
+    assert any(path.startswith("transcript/projects/") and path.endswith(".jsonl") for path in found)
+    assert (measured.history_files, measured.history_bytes) == (2, len(b"old content\n") + len(b"newer\n"))
+    assert "history_files=2 history_bytes=18" in measured.line()
 
 
-def reduced_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:
+def test_kept_members() -> None:
+    assert gitpart.kept("context.json")
+    assert gitpart.kept("transcript/projects/x/y.jsonl")
+    assert gitpart.kept("transcript/file-history-notes")
+    for path in ("work", "work/a", "git.json", "transcript/file-history", "transcript/file-history/x"):
+        assert not gitpart.kept(path)
+
+
+def test_the_unsaved_count() -> None:
+    """The rules of `UnsavedCount` (and of the guest's `Unsaved`): a tracked `node_modules` counts, an untracked one
+    and one outside the repositories do not, nor does a bundle; a deleted path counts only in a directory the
+    workspace has; at most `UNSAVED_PATHS` paths, sorted, the counts complete."""
+    files = {"vendor/node_modules/a.js": gitobj.blob_sha(b"a"), "b.txt": gitobj.blob_sha(b"b")}
+    count = gitpart.UnsavedCount({"r": files, "s": {"c.txt": gitobj.blob_sha(b"c")}})
+    count.present("r")
+    count.present("not-a-repository")
+    count.file("r/vendor/node_modules/a.js", gitobj.blob_sha(b"changed"))
+    count.file("r/vendor/node_modules/new.js", None)
+    count.file("r/node_modules/x/y.js", None)
+    count.file("node_modules/z.js", None)
+    count.file("bundles/o/n/git.bundle", None)
+    count.file("r/b.txt", gitobj.blob_sha(b"b"))
+    for index in range(gitpart.UNSAVED_PATHS + 5):
+        count.file(f"notes/{index:03d}.md", None)
+    found = count.result()
+    assert (found.changed, found.deleted, found.outside) == (2, 0, gitpart.UNSAVED_PATHS + 5)
+    assert len(found.paths) == gitpart.UNSAVED_PATHS
+    assert list(found.paths) == sorted(found.paths)
+    assert count.owner("r/b.txt") == ("r", "b.txt")
+    assert count.owner("rr/b.txt") is None
+    gone = gitpart.UnsavedCount({"r": files})
+    gone.present("r")
+    assert gone.result() == Unsaved(0, 2, 0, ("r/b.txt", "r/vendor/node_modules/a.js"))
+
+
+def test_unsaved_of_reads_only_workspace_files(tmp_path: Path) -> None:
+    data = context_archive(work={f"{REPO}/README.md": COMMITTED["README.md"], "a": b"x"})
+    found, files, size = gitpart.unsaved_of(io.BytesIO(data), tree(), {REPO: gitobj.SHA1}, LIMITS)
+    assert (files, size) == (2, len(COMMITTED["README.md"]) + 1)
+    assert (found.changed, found.outside, found.deleted) == (0, 1, len(COMMITTED) - 1)
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        b"[]",
+        b'{"v": 2}',
+        b'{"v": 2, "repos": {}}',
+        b'{"v": 2, "repos": [1]}',
+        b'{"v": 2, "repos": [{"dir": "d"}]}',
+        b'{"v": 2, "repos": [{"dir": "../d", "repo": "r", "branch": null, "commit": "'
+        + b"a" * 40
+        + b'", "head": null}]}',
+        b'{"v": 2, "repos": [{"dir": "d", "repo": "", "branch": null, "commit": "' + b"a" * 40 + b'", "head": null}]}',
+        b'{"v": 2, "repos": [{"dir": "d", "repo": "r", "branch": 1, "commit": "' + b"a" * 40 + b'", "head": null}]}',
+        b'{"v": 2, "repos": [{"dir": "d", "repo": "r", "branch": null, "commit": "x", "head": null}]}',
+        b'{"v": 2, "repos": [{"dir": "d", "repo": "r", "branch": null, "commit": "' + b"a" * 40 + b'", "head": "y"}]}',
+    ],
+)
+def test_a_broken_reference_is_refused(broken: bytes) -> None:
+    with pytest.raises(ValueError, match=r"git\.json"):
+        gitpart.parse_references(broken)
+    with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
+        archive.inspect(io.BytesIO(git_json(broken)), LIMITS)
+
+
+def test_a_reference_round_trips_through_inspect() -> None:
+    valid = json.dumps({"v": 2, "repos": [replace(REFERENCE, head=HEAD).json()]}).encode()
+    assert gitpart.git_version(valid) == 2
+    checked = archive.inspect(io.BytesIO(git_json(valid)), LIMITS)
+    assert (checked.git, checked.references) == (False, (replace(REFERENCE, head=HEAD),))
+    assert gitpart.read_git(io.BytesIO(git_json(valid)), LIMITS) is None  # nothing to expand
+
+
+@pytest.mark.parametrize(
+    "broken",
+    [
+        [],
+        {"changed": 0, "deleted": 0, "outside": 0},
+        {"changed": -1, "deleted": 0, "outside": 0, "paths": []},
+        {"changed": True, "deleted": 0, "outside": 0, "paths": []},
+        {"changed": 0, "deleted": 0, "outside": 0, "paths": ["../x"]},
+        {"changed": 0, "deleted": 0, "outside": 0, "paths": ["x"] * (gitpart.UNSAVED_PATHS + 1)},
+    ],
+)
+def test_a_broken_unsaved_is_refused(broken: Any) -> None:
+    with pytest.raises(ValueError, match=r"unsaved|count"):
+        gitpart.parse_unsaved(broken)
+    raw = json.dumps(context_json(workspace="none", unsaved=broken)).encode()
+    with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
+        archive.parse_context(raw)
+
+
+def test_unsaved_belongs_to_an_archive_without_workspace() -> None:
+    empty = {"changed": 0, "deleted": 0, "outside": 0, "paths": []}
+    with pytest.raises(archive.ArchiveInvalid, match="context_invalid"):
+        archive.parse_context(json.dumps(context_json(unsaved=empty)).encode())
+    assert (
+        archive.parse_context(json.dumps(context_json(workspace="none", unsaved=empty)).encode()).unsaved == Unsaved()
+    )
+
+
+# --- a checkpoint sealed before 2026-12-12 (git.json v1) --------------------------------------------------------------
+
+
+def insert_second(data: bytes, info: tarfile.TarInfo, content: bytes | None) -> bytes:
+    out = io.BytesIO()
+    with (
+        tarfile.open(fileobj=io.BytesIO(data)) as original,
+        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
+    ):
+        for index, member in enumerate(original.getmembers()):
+            if index == 1:
+                written.addfile(info, None if content is None else io.BytesIO(content))
+            written.addfile(member, original.extractfile(member) if member.isfile() else None)
+    return out.getvalue()
+
+
+def legacy(
+    tmp_path: Path,
+    store: Blobs,
+    work: dict[str, bytes],
+    *,
+    dropped: tuple[str, ...] = (),
+    extra: list[tuple[str, bytes | None]] | None = None,
+) -> Path:
+    """A checkpoint as the runner sealed it before 2026-12-12: `git.json` v1 and only the workspace files git did not
+    hold; the committed blobs in the device's store."""
+    found = base()
+    inside = {path[len(REPO) + 1 :]: data for path, data in work.items() if path.startswith(f"{REPO}/")}
+    kept = {
+        path: data for path, data in work.items() if found.files.get(path[len(REPO) + 1 :]) != gitobj.blob_sha(data)
+    }
+    repo = {
+        "dir": REPO,
+        "repo": found.repo,
+        "commit": COMMIT,
+        "branch": "main",
+        "files": dict(sorted(found.files.items())),
+        "deleted": sorted(set(found.files) - set(inside)),
+        "dropped": list(dropped),
+    }
+    for data in COMMITTED.values():
+        store.put(gitobj.blob_sha(data), io.BytesIO(data), len(data))
+    content = json.dumps({"v": 1, "repos": [repo]}).encode()
+    info = tarfile.TarInfo("git.json")
+    info.size = len(content)
+    path = tmp_path / "legacy.tar"
+    path.write_bytes(insert_second(context_archive(work=kept, extra=extra), info, content))
+    return path
+
+
+def legacy_with_change(tmp_path: Path, store: Blobs) -> tuple[Path, dict[str, bytes]]:
     work = workspace("README.md")
     work[f"{REPO}/src/app.py"] = b"changed\n"
-    work[f"{REPO}/node_modules/pkg/index.js"] = b"module\n"
-    reduced = tmp_path / "reduced.tar"
-    gitpart.reduce(write(tmp_path, "full.tar", work), reduced, [base()], store, LIMITS)
-    return reduced, work
+    return legacy(tmp_path, store, work, dropped=("node_modules",)), work
 
 
-def test_the_reduced_archive_passes_inspect_and_expands_to_the_workspace(tmp_path: Path) -> None:
+def test_a_checkpoint_sealed_before_expands_to_its_workspace(tmp_path: Path) -> None:
     store = blobs(tmp_path)
-    reduced, work = reduced_with_change(tmp_path, store)
-    with reduced.open("rb") as handle:
+    sealed, work = legacy_with_change(tmp_path, store)
+    with sealed.open("rb") as handle:
         assert archive.inspect(handle, LIMITS).git is True
-    with (tmp_path / "full.tar").open("rb") as handle:
-        assert archive.inspect(handle, LIMITS).git is False
     full = tmp_path / "expanded.tar"
-    expanded = gitpart.expand(reduced, full, store, LIMITS)
+    expanded = gitpart.expand(sealed, full, store, LIMITS)
     assert expanded is not None
     assert expanded.pending == []
     assert expanded.dropped == [f"{REPO}/node_modules"]
     assert [item.commit for item in expanded.bases] == [COMMIT]
     assert expanded.git_files == 3
-    del work[f"{REPO}/node_modules/pkg/index.js"]
     assert files_of(full) == {f"work/{path}": data for path, data in work.items()}
     assert "git.json" not in members(full)
     with full.open("rb") as handle:
         assert archive.inspect(handle, LIMITS).git is False
     # an archive without git.json is complete as it is
-    assert gitpart.expand(tmp_path / "full.tar", tmp_path / "none.tar", store, LIMITS) is None
+    plain = write(tmp_path, "plain.tar", workspace())
+    assert gitpart.expand(plain, tmp_path / "none.tar", store, LIMITS) is None
 
 
 def test_a_directory_entry_after_its_files_is_written_once(tmp_path: Path) -> None:
     store = blobs(tmp_path)
     work = workspace()
     work[f"{REPO}/src/new.py"] = b"new\n"
-
-    def change(member: tarfile.TarInfo) -> list[tuple[tarfile.TarInfo, bytes | None]]:
-        if member.name != f"work/{REPO}/src/new.py":
-            return []
-        folder = tarfile.TarInfo(f"work/{REPO}/src")
-        folder.type, folder.mode = tarfile.DIRTYPE, 0o755
-        return [(folder, None)]
-
-    reduced, full = tmp_path / "reduced.tar", tmp_path / "expanded.tar"
-    gitpart.reduce(rewrite(tmp_path, "full.tar", context_archive(work=work), change), reduced, [base()], store, LIMITS)
-    assert gitpart.expand(reduced, full, store, LIMITS) is not None
+    folder = tarfile.TarInfo(f"work/{REPO}/src")
+    folder.type, folder.mode = tarfile.DIRTYPE, 0o755
+    sealed = legacy(tmp_path, store, work, extra=[(folder.name, None)])
+    full = tmp_path / "expanded.tar"
+    assert gitpart.expand(sealed, full, store, LIMITS) is not None
     with tarfile.open(full) as written:
         names = written.getnames()
     assert names.count(f"work/{REPO}/src") == 1
@@ -304,17 +466,17 @@ def assert_waits(expanded: gitpart.Expanded | None, full: Path) -> None:
 
 
 def test_without_the_committed_files_on_the_device_the_changes_wait_aside(tmp_path: Path) -> None:
-    reduced, _work = reduced_with_change(tmp_path, blobs(tmp_path))
+    sealed, _work = legacy_with_change(tmp_path, blobs(tmp_path))
     elsewhere = Blobs(tmp_path / "other", gitpart.blob_key(b"k" * 32), 1 << 30)  # another device
     full = tmp_path / "expanded.tar"
-    assert_waits(gitpart.expand(reduced, full, elsewhere, LIMITS), full)
+    assert_waits(gitpart.expand(sealed, full, elsewhere, LIMITS), full)
 
 
 @pytest.mark.parametrize("damage", ["evicted", "truncated", "trailing", "tampered"])
 def test_one_evicted_or_damaged_blob_leaves_its_repository_pending(tmp_path: Path, damage: str) -> None:
     """Review HOT-37 no. 2: a missing or broken copy never fails the restore - its repository waits aside."""
     store = blobs(tmp_path)
-    reduced, _work = reduced_with_change(tmp_path, store)
+    sealed, _work = legacy_with_change(tmp_path, store)
     path = store.path(gitobj.blob_sha(COMMITTED["docs/big.bin"]))
     data = path.read_bytes()
     if damage == "evicted":
@@ -326,7 +488,7 @@ def test_one_evicted_or_damaged_blob_leaves_its_repository_pending(tmp_path: Pat
     else:
         path.write_bytes(data[:20] + bytes([data[20] ^ 1]) + data[21:])
     full = tmp_path / "expanded.tar"
-    assert_waits(gitpart.expand(reduced, full, store, LIMITS), full)
+    assert_waits(gitpart.expand(sealed, full, store, LIMITS), full)
 
 
 class _Trusting(Blobs):
@@ -341,7 +503,7 @@ def test_a_blob_that_breaks_after_its_check_still_leaves_only_its_repository_pen
     tmp_path: Path, damage: str
 ) -> None:
     store = blobs(tmp_path)
-    reduced, _work = reduced_with_change(tmp_path, store)
+    sealed, _work = legacy_with_change(tmp_path, store)
     path = store.path(gitobj.blob_sha(COMMITTED["src/lib/util.py"]))
     if damage == "deleted":
         path.unlink()
@@ -349,7 +511,29 @@ def test_a_blob_that_breaks_after_its_check_still_leaves_only_its_repository_pen
         path.write_bytes(b"\0" * len(path.read_bytes()))
     trusting = _Trusting(store.root, gitpart.blob_key(b"k" * 32), 1 << 30)
     full = tmp_path / "expanded.tar"
-    assert_waits(gitpart.expand(reduced, full, trusting, LIMITS), full)
+    assert_waits(gitpart.expand(sealed, full, trusting, LIMITS), full)
+
+
+def test_a_bundle_left_out_of_a_checkpoint_sealed_before_is_named(tmp_path: Path) -> None:
+    """A checkpoint sealed before kept the directories of the bundles it left out; `inspect` names each one to fetch
+    again with `github.bundle`."""
+    tree_members: list[tuple[str, bytes | None]] = [
+        ("work/bundles", None),
+        ("work/bundles/example-org", None),
+        ("work/bundles/example-org/example-repo", None),
+        ("work/bundles/example-org/held", None),
+        ("work/bundles/example-org/held/git.bundle", b"x"),
+    ]
+    data = context_archive(work={}, extra=tree_members)
+    assert archive.inspect(io.BytesIO(data), LIMITS).bundles == ("bundles/example-org/example-repo",)
+    assert gitpart.bundle_dir("work/bundles/o/n/git.bundle") == "bundles/o/n"
+    for other in ("work/bundles/o/git.bundle", "work/x/o/n/git.bundle", "work/bundles/o/n/m/git.bundle"):
+        assert gitpart.bundle_dir(other) is None
+    # `strip` leaves every bundle out with the rest of the workspace
+    source = tmp_path / "bundles.tar"
+    source.write_bytes(data)
+    gitpart.strip(source, tmp_path / "s.tar", [], {}, LIMITS)
+    assert not [path for path in members(tmp_path / "s.tar") if path.startswith("work")]
 
 
 def test_a_blob_whose_content_is_another_blob_is_not_used(tmp_path: Path) -> None:
@@ -449,17 +633,7 @@ def stat_mode(path: Path) -> int:
 
 
 def with_second_member(info: tarfile.TarInfo, content: bytes | None) -> bytes:
-    data = context_archive(work={"notes.txt": b"x"})
-    out = io.BytesIO()
-    with (
-        tarfile.open(fileobj=io.BytesIO(data)) as original,
-        tarfile.open(fileobj=out, mode="w", format=tarfile.PAX_FORMAT) as written,
-    ):
-        for index, member in enumerate(original.getmembers()):
-            if index == 1:
-                written.addfile(info, None if content is None else io.BytesIO(content))
-            written.addfile(member, original.extractfile(member) if member.isfile() else None)
-    return out.getvalue()
+    return insert_second(context_archive(work={"notes.txt": b"x"}), info, content)
 
 
 def git_json(content: bytes) -> bytes:
@@ -475,7 +649,7 @@ REPO_JSON = b'{"dir": "d", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch"
     "broken",
     [
         b"[]",
-        b'{"v": 2, "repos": []}',
+        b'{"v": 3, "repos": []}',
         b'{"v": 1, "repos": [1]}',
         b'{"v": 1, "repos": [{"dir": "../x", "repo": "r", "commit": "' + b"a" * 40 + b'", "branch": null,'
         b' "files": {}, "deleted": [], "dropped": []}]}',
@@ -552,41 +726,6 @@ def test_the_restore_note_names_what_to_check_out_and_what_to_build_again() -> N
         " The checkpoint did not keep these git bundles; request github.bundle again before you clone one: "
         "bundles/o/a/git.bundle, bundles/o/b/git.bundle."
     )
-
-
-def test_a_bundle_of_github_bundle_is_left_out_and_named_at_the_restore(tmp_path: Path) -> None:
-    """Rule E-67: GitHub holds a bundle's commits, and one bundle of a large repository is above the 32 MiB of a
-    checkpoint on its own. `reduce` leaves the file out and keeps its directory; `inspect` of the reduced archive
-    names the bundle a restored session fetches again. A file of another name below `bundles/` stays."""
-    bundle = os.urandom(gitpart.PIECE + 5)
-    tree: list[tuple[str, bytes | None]] = [  # the guest writes every directory before its files
-        ("work/bundles", None),
-        ("work/bundles/notes.txt", b"kept\n"),
-        ("work/bundles/example-org", None),
-        ("work/bundles/example-org/example-repo", None),
-        ("work/bundles/example-org/example-repo/git.bundle", bundle),
-        ("work/bundles/example-org/example-repo/kept.txt", b"kept\n"),
-        ("work/bundles/example-org/other", None),
-        ("work/bundles/example-org/other/git.bundle", b"x"),
-    ]
-    source = tmp_path / "full.tar"
-    source.write_bytes(context_archive(work=workspace(), extra=tree))
-    assert archive.inspect(io.BytesIO(source.read_bytes()), LIMITS).bundles == ()  # the export holds them
-    for bases, name in (([], "none"), ([base()], "one")):
-        target = tmp_path / f"{name}-reduced.tar"
-        measured = gitpart.reduce(source, target, bases, blobs(tmp_path), LIMITS)
-        found = members(target)
-        assert not any(path.endswith("/git.bundle") for path in found)
-        assert "work/bundles/example-org/example-repo" in found
-        assert found["work/bundles/notes.txt"] == b"kept\n"
-        assert found["work/bundles/example-org/example-repo/kept.txt"] == b"kept\n"
-        assert (measured.bundle_files, measured.bundle_bytes) == (2, len(bundle) + 1)
-        assert f"bundle_files=2 bundle_bytes={len(bundle) + 1}" in measured.line()
-        context = archive.inspect(io.BytesIO(target.read_bytes()), LIMITS)
-        assert context.bundles == ("bundles/example-org/example-repo", "bundles/example-org/other")
-    assert gitpart.bundle_dir("work/bundles/o/n/git.bundle") == "bundles/o/n"
-    for other in ("work/bundles/o/git.bundle", "work/x/o/n/git.bundle", "work/bundles/o/n/m/git.bundle"):
-        assert gitpart.bundle_dir(other) is None
 
 
 def test_the_stored_tree_round_trips() -> None:

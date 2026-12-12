@@ -210,9 +210,12 @@ class _Sealed:
 
 
 def _reference(tip: gittree.Tip) -> gitpart.Reference:
-    """The reference a checkpoint carries of one repository directory (`gitpart.Reference`)."""
-    base, head = tip.base, None if tip.head is None else tip.head.commit
-    return gitpart.Reference(base.dir, base.repo, base.branch, base.commit, head)
+    """The reference a checkpoint carries of one repository directory (`gitpart.Reference`): with an unpushed commit
+    its branch is the one that commit was made for (the push target), else the branch of the newest push."""
+    base, head = tip.base, tip.head
+    if head is None:
+        return gitpart.Reference(base.dir, base.repo, base.branch, base.commit)
+    return gitpart.Reference(base.dir, base.repo, head.branch, base.commit, head.commit)
 
 
 async def _strip(tar: Path, target: Path, tips: list[gittree.Tip], limits: Any) -> gitpart.Stripping:

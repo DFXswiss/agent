@@ -40,6 +40,7 @@ class StreamingGuest(ContextGuest):
         workspace_max_bytes: int,
         transcript_max_bytes: int,
         folder_key: str | None = None,
+        trees: list[dict[str, Any]] | None = None,
     ) -> None:
         self._call("export_context", (sid, workspace_max_bytes, transcript_max_bytes))
         await loopprobe.stream(self.archives[sid], write)
