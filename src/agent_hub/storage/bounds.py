@@ -238,9 +238,14 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "dfx_issuer": ("entity", "one per issuing device"),
         "dfx_key": ("entity", "one per DFX key of an org"),
         "mailbox_use": ("entity", "one per released mailbox"),
+        "mailbox_write": ("latest", "the writing settings of a mailbox, replaced by the newest (ADR-904 S2a)"),
         "personal_rules_use": ("entity", "one per personal rules record of a workgroup"),
         "vault_item": ("entity", "one per item of the agent vault (ADR-101), never removed"),
-        "vault_send": ("record", "one per telegram.send and item the hub was asked about (ADR-904 stage S2b)"),
+        "vault_send": (
+            "record",
+            "one per telegram.send and item the hub was asked about (ADR-904 stage S2b) and per mail.send and mailbox"
+            " it held for the owner's confirmation (stage S2a)",
+        ),
         "pr_link": ("entity", "one per pull request of a task"),
         "pr_link_watch": ("entity", "at most one per pull-request link (cascade)"),
         "pr_link_notice": ("entity", "at most one per pull-request link (cascade)"),

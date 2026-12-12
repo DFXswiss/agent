@@ -416,6 +416,18 @@ Operation types and parameter examples:
   SSH and Git over SSH use an SSH key item its owner released likewise: `workvm_exec` takes `ssh_keys`, for example
   `["<item id>"]`; the command gets `SSH_AUTH_SOCK`, an agent connection that signs with the key while the command
   runs, and the key never enters the work VM. Reach production hosts only through the bastion and its rules.
+- `mail.draft` – store a plain-text draft (`to`, `cc`, `bcc`, `subject`, `body`; no attachments) in the drafts folder
+  of a mailbox released to this workgroup, for its owner to finish:
+  `{"type": "mail.draft", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.send` – send a plain-text mail as the mailbox's owner (at most 50 addresses in `to`, `cc` and `bcc`; no
+  attachments). A personal mailbox writes only in its owner's own tasks; a mailbox whose owner asked to confirm every
+  message answers `pending` until the owner confirmed it (within 15 minutes; the owner sees and decides it with the
+  held Telegram messages, `agent-platform vault held` and `vault decide`): tell the person and do not request it
+  again. Give every send an `idempotency_key`, so a repetition never sends twice:
+  `{"type": "mail.send", "params": {"mailbox": "office", "to": ["alice@example.com"], "subject": "Notes", "body": "Hello"}}`
+- `mail.label` – set or clear flags of one mail of a `mail.find` answer (`add`, `remove`: `seen`, `flagged`,
+  `answered` or a keyword) and/or move it (`move`: `inbox`, `spam`, `archive`, `trash`):
+  `{"type": "mail.label", "params": {"mailbox": "office", "id": "inbox:12", "add": ["seen"], "move": "archive"}}`
 - `host.exec` and `host.file` – act on the task owner's own laptop through its laptop bridge, only where the owner
   switched it on and released it to this workgroup (the owner's private organization, the owner the only writer, a
   task running on an own device of it). `host.exec` runs one command in the owner's account (`command`, `cwd` absolute

@@ -265,6 +265,17 @@ export const selectTitle =
     return own ?? index.byTask.get(task) ?? MISSING;
   };
 
+const NO_AUTHORS: readonly string[] = [];
+
+/** The authors of the verified `task.meta` events of `task` in workgroup `wg` in `scope_seq` order (none read yet:
+ *  empty). */
+export const selectMetaAuthors =
+  (wg: string, task: string) =>
+  (state: StoreState): readonly string[] => {
+    const scope = state.events[wg];
+    return scope === undefined ? NO_AUTHORS : (titlesOf(scope).authors.get(task) ?? NO_AUTHORS);
+  };
+
 /**
  * The owner of `task` in workgroup `wg` of `org` (module comment): the author of the task's first verified `task.meta`
  * that a user or an agent of the verified org state wrote; null while none is known.
