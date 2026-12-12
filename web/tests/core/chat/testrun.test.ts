@@ -74,6 +74,13 @@ describe('parseTestRunResult', () => {
     expect(parseTestRun(stored)).toEqual(stored);
   });
 
+  it('accepts the command measures in a body but not in a result', () => {
+    const measures = { command: 'pytest', command_bytes: 9, command_sha256: 'b'.repeat(64), command_lines: 1 };
+    expect(parseTestRun({ ...body(), ...measures })).not.toBeNull();
+    expect(parseTestRun({ ...body(), ...measures, command_bytes: -1 })).toBeNull();
+    expect(parseTestRunResult({ ...result(), command_lines: 1 })).toBeNull();
+  });
+
   it('accepts the operation result and refuses the event body', () => {
     expect(parseTestRunResult(result())).toEqual(result());
     expect(parseTestRunResult(body())).toBeNull();

@@ -54,8 +54,8 @@ cannot be read while a fresh look does not find the volume in place or a look fo
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
 pattern is linear, so untrusted output cannot slow the runner. The tail reaches only the session, with the operation's
-answer: the `test.run` event carries no output and only the command's program name (`operations.contentfree.program`;
-the hub keeps no file contents, owner decision of 2026-12-12).
+answer: the `test.run` event carries no output and only the command's program name with its size, SHA-256 and line
+count (`operations.contentfree.run_command`; the hub keeps no file contents, owner decision of 2026-12-12).
 
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
@@ -979,7 +979,7 @@ class TestRuns:
             "run_id": run.run_id,
             "operation_id": run.operation_id,
             "kind": run.kind,
-            "command": contentfree.program(run.command),
+            **contentfree.run_command(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
             "size": run.size,
             "state": state,

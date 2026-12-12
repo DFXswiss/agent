@@ -2,8 +2,9 @@
 in the session's chat and its log viewer; the work VM panel's own list of runs is gone since ADR-642).
 
 - `parse_run`: a decrypted `test.run` body checked against `contracts/events/objects.json#/$defs/body_test_run`
-  (every field required but the optional `resources` of ADR-390 and the `tail` of events written before 2026-12-12 -
-  the hub stores no output since, owner decision of 2026-12-12 -, no other field); anything else is None and counted
+  (every field required but the optional `resources` of ADR-390, the `tail` of events written before 2026-12-12 and
+  the command's measures of events written since - the hub stores no output and only the program name since, owner
+  decision of 2026-12-12 -, no other field); anything else is None and counted
   as `invalid`;
 - `test list --session|--task`: the runs, the latest `test.run` event per `run_id` (the final one replaces the
   running one), newest start first, without their `tail`, with their `resources` (ADR-390) when the event names
@@ -99,8 +100,10 @@ LIST_FIELDS = tuple(RUN_SHAPE)
 
 def parse_run(body: object) -> dict[str, Any] | None:
     """A `test.run` body, or None when it does not follow the contract (`resources` is optional, ADR-390; `tail` only
-    in events written before 2026-12-12: the hub stores no output since, owner decision of 2026-12-12)."""
-    shape = workvm.optional(body, RUN_SHAPE, {"resources": workvm.RESOURCES, "tail": workvm._text(8192)})
+    in events written before 2026-12-12, the command's measures only in events written since: the hub stores no output
+    and only the program name, owner decision of 2026-12-12)."""
+    extra = {"resources": workvm.RESOURCES, "tail": workvm._text(8192), **workvm.COMMAND_MEASURES}
+    shape = workvm.optional(body, RUN_SHAPE, extra)
     return cast(dict[str, Any], body) if workvm._matches(body, shape) else None
 
 

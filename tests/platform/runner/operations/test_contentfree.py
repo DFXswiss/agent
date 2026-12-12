@@ -63,6 +63,23 @@ def test_a_command_keeps_only_its_program_name(command: str, kept: str) -> None:
     assert len(contentfree.program(command)) <= contentfree.PROGRAM_KEPT
 
 
+def test_a_run_event_keeps_the_program_name_and_the_measures_of_its_command() -> None:
+    command = "cat > a.py <<'EOF'\n" + SECRET + "EOF"
+    assert contentfree.run_command(command) == {
+        "command": "cat",
+        "command_bytes": len(command.encode()),
+        "command_sha256": sha(command),
+        "command_lines": 4,
+    }
+    # a first word that is code itself: the event's required `command` is empty, the measures stay
+    assert contentfree.run_command("'x' >> f.py") == {
+        "command": "",
+        "command_bytes": 11,
+        "command_sha256": sha("'x' >> f.py"),
+        "command_lines": 1,
+    }
+
+
 def test_lines_count_the_lines_of_a_text() -> None:
     counted = [contentfree.lines(text) for text in ("", "a", "a\nb\n", "a\r\nb")]
     assert counted == [0, 1, 2, 2]
@@ -77,7 +94,7 @@ def test_digest_and_size_count_utf8() -> None:
 # -- parameters -------------------------------------------------------------------------------------------------------
 
 
-def test_host_exec_params_keep_the_first_line_and_the_measures() -> None:
+def test_host_exec_params_keep_the_program_name_and_the_measures() -> None:
     command = "cat > a.py <<'EOF'\n" + SECRET + "EOF"
     found = contentfree.params(
         "host.exec", {"command": command, "cwd": "~/", "stdin": SECRET, "timeout_seconds": 5, "wait_seconds": 0}
@@ -141,7 +158,7 @@ def test_test_run_and_web_request_params() -> None:
     contract("stored_params_web_request").check(web)
 
 
-def test_workvm_request_params_keep_the_first_line_of_the_script() -> None:
+def test_workvm_request_params_keep_the_program_name_of_the_script() -> None:
     """`workvm.request` names the script whose resource declaration sizes the VM: a script is content."""
     command = "cat > ci.sh <<'EOF'\n# agent-resources: cpus=8 memory=16GiB\n" + SECRET + "EOF"
     found = contentfree.params("workvm.request", {"command": command, "cwd": "/workspace", "size": "large"})

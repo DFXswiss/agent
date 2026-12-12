@@ -171,10 +171,21 @@ def optional(body: object, shape: Mapping[str, Check], extra: Mapping[str, Check
     return {**shape, **present}
 
 
+COMMAND_MEASURES: Mapping[str, Check] = {
+    "command_bytes": _COUNT,
+    "command_sha256": _pattern(r"[0-9a-f]{64}"),
+    "command_lines": _COUNT,
+}
+"""The whole command's size, SHA-256 and line count beside its program name in a `workvm.run` and a `test.run` body
+(`stored_command`, owner decision of 2026-12-12); absent in events written before."""
+
+
 def parse_run(body: object) -> dict[str, Any] | None:
     """A `workvm.run` body, or None when it does not follow the contract (`log` and `resources` are optional; `output`
-    only in events written before 2026-12-12: the hub stores no output since, owner decision of 2026-12-12)."""
-    shape = optional(body, RUN_SHAPE, {"log": LOG_REF, "resources": RESOURCES, "output": _text(65536)})
+    only in events written before 2026-12-12, the command's measures only in events written since: the hub stores
+    no output and only the program name, owner decision of 2026-12-12)."""
+    extra = {"log": LOG_REF, "resources": RESOURCES, "output": _text(65536), **COMMAND_MEASURES}
+    shape = optional(body, RUN_SHAPE, extra)
     return cast(dict[str, Any], body) if _matches(body, shape) else None
 
 

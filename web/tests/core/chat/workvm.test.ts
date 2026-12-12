@@ -150,6 +150,11 @@ describe('outputTruncated', () => {
     const { output: _, ...stored } = run({ output_bytes: 100_000 });
     expect(parseWorkvmRun(stored)).toEqual(stored);
     expect(outputTruncated(stored as WorkvmRun)).toBe(false);
+    // since 2026-12-12 the command is its program name with the whole command's size, SHA-256 and line count
+    const measured = { ...stored, command: 'npm', command_bytes: 8, command_sha256: 'a'.repeat(64), command_lines: 1 };
+    expect(parseWorkvmRun(measured)).toEqual(measured);
+    expect(parseWorkvmRun({ ...measured, command_sha256: 'npm test' })).toBeNull();
+    expect(parseWorkvmRun({ ...measured, command_lines: -1 })).toBeNull();
   });
 });
 

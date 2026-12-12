@@ -169,9 +169,9 @@ def test_a_failing_run_gets_a_fresh_vm_keeps_its_log_and_the_vm_goes(world: Worl
     assert any(line.startswith("runner.testrun ready run_id=") for line in world.logs)
 
 
-def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
-    """Owner decision of 2026-12-12: the `test.run` events keep the command's program name, never a
-    heredoc's body or a later line."""
+def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) -> None:
+    """Owner decision of 2026-12-12: the `test.run` events keep the command's program name with the whole command's
+    size, SHA-256 and line count, never a heredoc's body or a later line."""
     command = "cat > conftest.py <<'EOF'\nSECRET_FIXTURE = 1\nEOF\npytest -q"
     world.scripts[command] = (PYTEST_FAIL, "exited", 1)
 
@@ -181,6 +181,8 @@ def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> N
     result = world.run(body)
     assert result["tail"].endswith("in 1.20s ====\n")
     assert {event["command"] for event in events(world)} == {"cat"}
+    measures = {(event["command_bytes"], event["command_sha256"], event["command_lines"]) for event in events(world)}
+    assert measures == {(len(command.encode()), hashlib.sha256(command.encode()).hexdigest(), 4)}
     assert "SECRET_FIXTURE" not in json.dumps(events(world))
 
 

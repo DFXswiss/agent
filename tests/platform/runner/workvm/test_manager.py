@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import hashlib
 import io
 import json
 import tarfile
@@ -1475,9 +1476,10 @@ def test_runs_are_recorded_when_they_start_and_end(world: World) -> None:
     assert final["command"] == "make"
 
 
-def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> None:
+def test_a_run_event_keeps_only_the_program_name_of_its_command(world: World) -> None:
     """Owner decision of 2026-12-12: a heredoc's body is file content; the `workvm.run` event keeps the command's
-    program name and no output, while the session's own answer keeps both."""
+    program name with the whole command's size, SHA-256 and line count and no output, while the session's own answer
+    keeps both."""
     command = "cat > secret.py <<'EOF'\nprint('the file content')\nEOF"
     world.scripts[command] = (b"the output\n", "exited", 0)
 
@@ -1490,6 +1492,8 @@ def test_a_run_event_keeps_only_the_first_line_of_its_command(world: World) -> N
     assert answer["output"] == "the output\n"
     runs = [body for _identity, kind, body in world.events if kind == "workvm.run"]
     assert {run["command"] for run in runs} == {"cat"}
+    measures = {(run["command_bytes"], run["command_sha256"], run["command_lines"]) for run in runs}
+    assert measures == {(len(command.encode()), hashlib.sha256(command.encode()).hexdigest(), 3)}
     assert all("output" not in run for run in runs)
     stored = json.dumps(runs)
     assert "the file content" not in stored

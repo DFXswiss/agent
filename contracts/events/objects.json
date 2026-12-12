@@ -3421,7 +3421,7 @@
     },
     "body_workvm_run": {
       "type": "object",
-      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3); no output and only the command's first line (stored_command, owner decision of 2026-12-12)",
+      "description": "a job of a work VM or of a dedicated Mac (workvm_id is then the mac_id), written when it starts and when it ends (13-work-vm.md section 8, 17-dedicated-mac.md section 3); no output and only the command's program name with its size, SHA-256 and line count (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "workvm_id": {
           "anyOf": [
@@ -3445,7 +3445,18 @@
         },
         "command": {
           "type": "string",
+          "description": "the program name (stored_command: the first word, at most 64 characters, empty when it is no plain word); the whole command only in events written before 2026-12-12",
           "maxLength": 4096
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the whole command's size in UTF-8 bytes (absent in events written before 2026-12-12)"
+        },
+        "command_sha256": {
+          "$ref": "../ops/objects.json#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         },
         "state": {
           "type": "string",
@@ -3751,7 +3762,7 @@
     },
     "body_test_run": {
       "type": "object",
-      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080); no output and only the command's first line (stored_command, owner decision of 2026-12-12)",
+      "description": "a test run of the operation test.run, written when it starts and when it ends (13-work-vm.md section 12, ADR-080); no output and only the command's program name with its size, SHA-256 and line count (stored_command, owner decision of 2026-12-12)",
       "properties": {
         "run_id": {
           "$ref": "../ops/objects.json#/$defs/test_run_id"
@@ -3764,7 +3775,18 @@
         },
         "command": {
           "type": "string",
+          "description": "the program name (stored_command: the first word, at most 64 characters, empty when it is no plain word); the whole command only in events written before 2026-12-12",
           "maxLength": 4096
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count",
+          "description": "the whole command's size in UTF-8 bytes (absent in events written before 2026-12-12)"
+        },
+        "command_sha256": {
+          "$ref": "../ops/objects.json#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
         },
         "cwd": {
           "type": "string",

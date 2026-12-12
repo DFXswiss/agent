@@ -481,7 +481,7 @@ code or of a file's content in any form, also not sealed. What the hub needs to 
    `github.get_job_logs` are left out (with the number of excerpts). The session gets the whole result with its
    answer from the device that ran the operation, which keeps it only in its own store sealed with the task's key.
 2. **Runs.** `test.run` and `workvm.run` events carry no output (`tail`, `output`), only its size, and the command's
-   program name as above. A longer output is still kept as the run's `log` object; that object is outside this addendum.
+   program name as above with the whole command's size, SHA-256 and line count. A longer output is still kept as the run's `log` object; that object is outside this addendum.
 3. **The laptop bridge** (ADR-904 addendum 2026-12-12): the device's whole parameters and the bridge's answer pass
    through the hub's memory only.
 4. **What is lost**: a person no longer reads output, patches or contents on the platform's pages; a duplicate on

@@ -863,8 +863,8 @@ machine-id at first boot (cloud-init new instance-id).
 - Event `workvm.run` (scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task`
   set): `{workvm_id, job_id, kind: "exec"|"browse", command, state: "running"|"exited"|"killed"|
   "timed_out"|"lost", exit_code, started_at, ended_at (null while running), duration_ms, output_bytes}`; `command`
-  is the command's program name (its first word, at most 64 characters, `""` when that is no plain word) and there
-  is no `output`:
+  is the command's program name (its first word, at most 64 characters, `""` when that is no plain word), beside it
+  `command_bytes`, `command_sha256` and `command_lines` of the whole command, and there is no `output`:
   the hub stores no file contents (owner decision of 2026-12-12, 03-api.md §10 "Stored forms"; events written before
   carry `output` and the whole command), the session reads the output with `workvm_exec` and `workvm_output`; written when the job starts and when the runner sees it final (a call, the idle pass
   or the teardown).
@@ -1099,7 +1099,8 @@ whose device would not start its VM now may run on another device:
 Scope `wg`, author the device, right `device_assigned_wg_session`, header `session` and `task` set: `{run_id,
 operation_id, kind, command, cwd, size, state, exit_code, started_at, ended_at, duration_ms, ready_ms,
 summary, log, reason}`, written when the run starts (`running`) and when it ends: `command` is its program name (its first
-word, at most 64 characters, `""` when that is no plain word) and there is no `tail` - the hub stores no file contents
+word, at most 64 characters, `""` when that is no plain word), beside it `command_bytes`, `command_sha256` and
+`command_lines` of the whole command, and there is no `tail` - the hub stores no file contents
 (owner decision of 2026-12-12, 03-api.md §10 "Stored forms"); the session gets the tail with the operation's answer, and
 the operation's `operation.result` event holds the result without it. Events written before carry `tail` and the
 whole command.

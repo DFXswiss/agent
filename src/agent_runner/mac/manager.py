@@ -736,12 +736,13 @@ class Macs:
         final: bool,
         log: dict[str, Any] | None = None,
     ) -> None:
-        # no output and only the program name (`operations.contentfree`, owner decision of 2026-12-12)
+        # no output and only the program name with the command's size, SHA-256 and line count
+        # (`operations.contentfree`, owner decision of 2026-12-12)
         body: dict[str, Any] = {
             "workvm_id": run.workvm_id,
             "job_id": job_id,
             "kind": run.kind,
-            "command": contentfree.program(run.command),
+            **contentfree.run_command(run.command),
             "state": state or view.state,
             "exit_code": view.exit_code,
             "started_at": iso(run.started_at),

@@ -15,7 +15,8 @@ every changed body still accepts the old form.
   or the whole parameters for `host.exec`, `host.file`, `test.run`, `workvm.request` and `web.request`; `body_test_run.tail` and
   `body_workvm_run.output` are optional (only in events written before 2026-12-12), and `command` holds the
   `stored_command` (the command's program name only: its first word, at most 64 characters, only when it is a
-  plain word; `""` in a run event, left out of the parameters otherwise).
+  plain word; `""` in a run event, left out of the parameters otherwise); both run bodies take the optional
+  `command_bytes`, `command_sha256` and `command_lines` of the whole command (absent in events written before).
 - `api/device-host-request.request.json`: optional `params`, the whole parameters sealed by the session's device (kind
   `host.params`), sent with the first ask of an attempt; the hub holds it only in memory.
 - `api/me-host-poll.request.json`: optional `relay: true`; `api/me-host-poll.response.json`: the request carries

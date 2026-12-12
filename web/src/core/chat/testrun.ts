@@ -2,8 +2,8 @@
 // VM and writes the event `test.run` when the run starts (`running`) and when it ends.
 //
 // - `parseTestRun`: the decrypted body checked against `contracts/events/objects.json` (`body_test_run`: every field
-//   required but the optional `resources` of ADR-390, no other field); anything else is null and the chat shows a
-//   neutral row instead of content;
+//   required but the optional `resources` of ADR-390, `tail` and the command's measures, no other field); anything
+//   else is null and the chat shows a neutral row instead of content;
 // - `parseTestRunResult`: the operation's result (`result_test_run` of `contracts/ops/objects.json`) for the card;
 // - the timeline keeps the latest item per run through `latestRuns` of `workvm.ts` (the session panel's list of the
 //   runs was a second rendering of them and is gone, ADR-642);
@@ -14,6 +14,8 @@
 //   event, so the operation state wins; ADR-087 section 5).
 import {
   type Check,
+  COMMAND_MEASURES,
+  type CommandMeasures,
   count,
   type LogRef,
   logRef,
@@ -74,8 +76,9 @@ export interface TestRunResult {
   readonly resources?: WorkvmResources;
 }
 
-/** `body_test_run`: the result fields plus the run's parameters and times. */
-export interface TestRun extends TestRunResult {
+/** `body_test_run`: the result fields plus the run's parameters and times; `command` is the program name only since
+ * 2026-12-12, with the whole command's measures (`CommandMeasures`). */
+export interface TestRun extends TestRunResult, CommandMeasures {
   readonly operation_id: string;
   readonly kind: TestKind;
   readonly command: string;
@@ -105,7 +108,9 @@ const RESULT_SHAPE: Readonly<Record<Exclude<keyof TestRunResult, 'resources' | '
 
 const OPTIONAL = { resources, tail: text(8192) };
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources' | 'tail'>, Check>> = {
+const RUN_OPTIONAL = { ...OPTIONAL, ...COMMAND_MEASURES };
+
+const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources' | 'tail' | keyof CommandMeasures>, Check>> = {
   ...RESULT_SHAPE,
   operation_id: uuid,
   kind: oneOf(...TEST_KINDS),
@@ -118,7 +123,7 @@ const RUN_SHAPE: Readonly<Record<Exclude<keyof TestRun, 'resources' | 'tail'>, C
 
 /** A `test.run` body, or null when it does not follow the contract. */
 export const parseTestRun = (body: unknown): TestRun | null =>
-  matches(body, RUN_SHAPE, OPTIONAL) ? (body as unknown as TestRun) : null;
+  matches(body, RUN_SHAPE, RUN_OPTIONAL) ? (body as unknown as TestRun) : null;
 
 /** A `test.run` operation result, or null when it does not follow the contract. */
 export const parseTestRunResult = (result: unknown): TestRunResult | null =>

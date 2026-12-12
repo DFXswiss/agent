@@ -14,7 +14,8 @@ them:
   and the log excerpts of `github.get_job_logs` left out;
 - `program(command)` is what a `test.run`, `workvm.run` or `operation.params` keeps of a command: the program name
   only - its first whitespace-separated word, at most `PROGRAM_KEPT` characters and only when it is a plain word, else
-  nothing - because already a command's first line can be code (owner decision of 2026-12-12).
+  nothing - because already a command's first line can be code (owner decision of 2026-12-12); `run_command` adds the
+  whole command's size, SHA-256 and line count for a run event.
 
 The session still gets everything: its answer is the whole result, given to the session's pending MCP call by the
 device that ran the operation (`pipeline._deliver`) and kept only in the device's store, sealed with the task's key
@@ -64,6 +65,18 @@ def program(command: str) -> str:
 def lines(text: str) -> int:
     """The number of lines of `text` (0 for an empty text)."""
     return len(text.splitlines())
+
+
+def run_command(command: str) -> dict[str, Any]:
+    """What a run event (`test.run`, `workvm.run` of a work VM or a Mac) keeps of its command: the program name
+    (`program`, `""` when the first word is no plain word - the event's `command` is required) with the whole
+    command's size, SHA-256 and line count."""
+    return {
+        "command": program(command),
+        "command_bytes": size(command),
+        "command_sha256": digest(command),
+        "command_lines": lines(command),
+    }
 
 
 def _measured(found: dict[str, Any], name: str, value: Any) -> None:
@@ -230,8 +243,9 @@ def answer(op_type: str, found: Mapping[str, Any]) -> dict[str, Any]:
     digests left out and every missing content marked: an output or a body empty and `truncated`, a `test.run`'s tail
     `ELSEWHERE`, a job's excerpts empty and `cut`, a pull request whose patches were left out `truncated` (the stored
     form sets it, `_pull_request`), a `host.file` read's content empty while `bytes` keeps the size that was read - the
-    contract of `result_host_file` has no other marker, and a non-empty file with an empty content is that marker. A
-    whole result (written before 2026-12-12) stays as it is."""
+    contract of `result_host_file` has no other marker, and a guest checks its answers against that contract
+    (`contract_changes/HOST-BRIDGE.json`), so a non-empty file with an empty content is that marker. A whole result
+    (written before 2026-12-12) stays as it is."""
     out = {key: value for key, value in found.items() if key not in _DIGESTS}
     if op_type == "test.run" and "tail" not in out:
         out["tail"] = ELSEWHERE

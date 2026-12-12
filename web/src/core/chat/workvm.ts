@@ -1,8 +1,9 @@
 // The work VM events of a session (13-work-vm.md sections 8 and 10, ADR-059 decisions 8-10):
 //
 // - `parseWorkvmRun` / `parseWorkvmState`: the decrypted body checked against `contracts/events/objects.json`
-//   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log` and `resources` of a
-//   run and `requested_at` of a state, no other field); anything else is null and the chat shows a neutral row;
+//   (`body_workvm_run`, `body_workvm_state`: every field required except the optional `log`, `resources`, `output`
+//   and command measures of a run and `requested_at` of a state, no other field); anything else is null and the chat
+//   shows a neutral row;
 // - `resourcesText`: the size a job got and why (ADR-390) as a translation key and its values;
 // - `latestRuns`: a job (and a test run, `testrun.ts`) is written when it starts and again when it is final; the
 //   timeline keeps only the latest item per `job_id` / `run_id`, so a running item is replaced by the final one;
@@ -18,6 +19,8 @@ import { parseTime } from '../encoding/time';
 import { isRecord } from '../registry';
 import {
   type Check,
+  COMMAND_MEASURES,
+  type CommandMeasures,
   count,
   flag,
   integer,
@@ -60,7 +63,9 @@ export const VM_REASONS = [
 ] as const;
 export type VmReason = (typeof VM_REASONS)[number];
 
-export interface WorkvmRun {
+/** `body_workvm_run`; `command` is the program name only since 2026-12-12, with the whole command's measures
+ * (`CommandMeasures`). */
+export interface WorkvmRun extends CommandMeasures {
   readonly workvm_id: string;
   readonly job_id: string;
   readonly kind: 'exec' | 'browse';
@@ -101,7 +106,9 @@ const workvmId = pattern(/^wvm-[0-9a-f]{8}$/);
 /** A run's machine: a work VM, or a dedicated Mac (ADR-325: a command on the Mac is a `workvm.run` of its `mac_id`). */
 const machineId = pattern(/^(wvm|mac)-[0-9a-f]{8}$/);
 
-const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources' | 'output'>, Check>> = {
+const RUN_SHAPE: Readonly<
+  Record<Exclude<keyof WorkvmRun, 'log' | 'resources' | 'output' | keyof CommandMeasures>, Check>
+> = {
   workvm_id: machineId,
   job_id: pattern(/^j-[0-9a-f]{12}$/),
   kind: oneOf('exec', 'browse'),
@@ -113,7 +120,7 @@ const RUN_SHAPE: Readonly<Record<Exclude<keyof WorkvmRun, 'log' | 'resources' | 
   duration_ms: count,
   output_bytes: count,
 };
-const RUN_OPTIONAL = { log: logRef, resources, output: text(65536) };
+const RUN_OPTIONAL = { log: logRef, resources, output: text(65536), ...COMMAND_MEASURES };
 
 const STATE_SHAPE: Readonly<Record<Exclude<keyof WorkvmState, 'requested_at'>, Check>> = {
   workvm_id: workvmId,

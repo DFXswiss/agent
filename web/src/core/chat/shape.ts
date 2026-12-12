@@ -120,6 +120,21 @@ const RESOURCES_SHAPE: Readonly<Record<keyof WorkvmResources, Check>> = {
 /** A `workvm_resources` value (the optional `resources` of a `workvm.run` or `test.run` body). */
 export const resources: Check = (value) => matches(value, RESOURCES_SHAPE);
 
+/** The whole command's size, SHA-256 and line count beside its program name in a `workvm.run` or `test.run` body
+ * (`stored_command`, owner decision of 2026-12-12; absent in events written before). */
+export interface CommandMeasures {
+  readonly command_bytes?: number;
+  readonly command_sha256?: string;
+  readonly command_lines?: number;
+}
+
+/** The optional checks of `CommandMeasures`. */
+export const COMMAND_MEASURES: Readonly<Record<keyof CommandMeasures, Check>> = {
+  command_bytes: count,
+  command_sha256: pattern(/^[0-9a-f]{64}$/),
+  command_lines: count,
+};
+
 /** The scope's entries in scope order. */
 export const sortedEntries = (scope: ScopeEvents | undefined) =>
   [...(scope?.entries.values() ?? [])].sort((a, b) => a.scopeSeq - b.scopeSeq);
