@@ -23,8 +23,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from agent_hub.issuetypes.codes import TYPES
 from agent_hub.tasks.query import CODE, ID, NUMBER, TASK, QueryField, QueryFunction, Reader
+from agent_hub.workitems.codes import TYPES
 
 EPIC_SOURCE = (
     "ep",

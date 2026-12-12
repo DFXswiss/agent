@@ -1,4 +1,4 @@
-"""Test support of the issue types suite (U-HUB-issuetypes; ADR-906 section 2, work package WM-03): short forms of
+"""Test support of the issue types suite (U-HUB-workitems; ADR-906 section 2, work package WM-03): short forms of
 the requests an admin and a writer send, and a second workgroup."""
 
 from __future__ import annotations

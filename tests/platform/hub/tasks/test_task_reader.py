@@ -18,6 +18,7 @@ from agent_hub.config import HubConfig
 from agent_hub.registry import RegistryError
 from agent_hub.stream.publish import MemoryPublisher
 from agent_hub.tasks import fields, reader
+from agent_hub.workitems.task_reader import children
 from tests.platform.hub.conftest import FixedClock, start_hub, switched_off
 from tests.platform.hub.orgs.support import Actor, new_id
 from tests.platform.hub.tasks.support import Desk, frames
@@ -70,7 +71,7 @@ def test_the_app_discovers_both_registries_when_it_is_built(
     fields._state.clear()
     reader._state.clear()
     with contextlib.contextmanager(start_hub)(hub_config, hub_pool, clock):
-        assert list(fields._state["fields"]) == [
+        assert list(fields._state["fields"])[:6] == [
             "status",
             "urgency",
             "assignee_id",
@@ -78,7 +79,8 @@ def test_the_app_discovers_both_registries_when_it_is_built(
             "status_id",
             "resolution_id",
         ]
-        assert reader._state["fields"] == {}
+        # the progress of the children (ADR-906 section 2, WM-03): the first area that registers a field
+        assert reader._state["fields"] == {"children": children}
     # a registration out of form stops the build of the app instead of failing a request
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(reader, "merge_mappings", lambda _point: {"task_id": _watching})
@@ -87,13 +89,20 @@ def test_the_app_discovers_both_registries_when_it_is_built(
         patch.setattr(fields, "merge_mappings", lambda _point: {"Bad Name": 1})
         with pytest.raises(RegistryError, match=r"task_fields\.py FIELDS"):
             create_app(hub_config, pool=hub_pool, clock=clock, run_jobs=False)
-    assert list(fields.configure()) == ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
+    assert list(fields.configure())[:6] == [
+        "status",
+        "urgency",
+        "assignee_id",
+        "topic_id",
+        "status_id",
+        "resolution_id",
+    ]
 
 
-def test_no_area_registers_a_field_yet() -> None:
-    assert reader.configure() == {}
+def test_the_areas_register_their_fields() -> None:
+    assert reader.configure() == {"children": children}
     reader._state.clear()
-    assert reader.registered() == {}
+    assert reader.registered() == {"children": children}
     assert reader.registered() is reader.registered()
 
 
@@ -101,11 +110,12 @@ def test_no_area_registers_a_field_yet() -> None:
 def test_a_field_out_of_form_is_refused(found: Any) -> None:
     with pytest.raises(RegistryError, match="must map field names other than task_id to functions"):
         reader.configure(found)
-    assert reader.registered() == {}
+    assert reader.registered() == {"children": children}
 
 
 def test_the_object_and_the_answer_fields_exist_with_this_package_alone(desk: Desk) -> None:
-    """Switched on, both answers carry the object, empty but for `task_id` (the contract takes nothing else)."""
+    """Switched on, both answers carry the object, empty but for `task_id` while no area registers a field."""
+    reader.configure({})
     assert _list(desk.scene.writer, desk)["readers"] == []
     first, second = _capture(desk), _capture(desk)
     assert _get(desk.scene.writer, first)["reader"] == {"task_id": first}

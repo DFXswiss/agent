@@ -76,7 +76,7 @@ TASK_FIELDS = ExtensionPoint("task_fields", "FIELDS")
 TASK_SETTLE = ExtensionPoint("task_fields", "settle")
 """An area's check of a whole request (`settle(connection, task, current, changes, on)`, beside its `FIELDS`): the
 fields of one request that only together have a meaning - a type with its parent, a parent with its topic (ADR-906
-section 2, `agent_hub.issuetypes.task_fields`) - and the request as it is then applied; `on` says whether the feature
+section 2, `agent_hub.workitems.task_fields`) - and the request as it is then applied; `on` says whether the feature
 `work_management` is on."""
 TASK_AFTER = ExtensionPoint("task_fields", "after_update")
 """An area's step after a request changed a task (`after_update(connection, task, changed, now, actor, effects)`): the

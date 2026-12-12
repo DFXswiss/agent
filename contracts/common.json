@@ -702,7 +702,7 @@
     },
     "issue_icon": {
       "type": "string",
-      "description": "the closed list of icon codes an issue type takes (ADR-906 sections 2 and 10); each built-in type has the icon of its own code; the hub refuses any other code (agent_hub.issuetypes.codes.ICONS)",
+      "description": "the closed list of icon codes an issue type takes (ADR-906 sections 2 and 10); each built-in type has the icon of its own code; the hub refuses any other code (agent_hub.workitems.codes.ICONS)",
       "enum": [
         "epic",
         "story",

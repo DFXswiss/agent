@@ -1,4 +1,4 @@
-"""U-HUB-issuetypes (ADR-906 section 2; work package WM-03): the hierarchy in three levels within one workgroup -
+"""U-HUB-workitems (ADR-906 section 2; work package WM-03): the hierarchy in three levels within one workgroup -
 type, parent and colour of `PUT /v1/tasks/{task}/fields`, the guards of the row for every writer, the topic of a
 sub-task, the epic of a row, the progress of the children and the condition over them."""
 
@@ -10,9 +10,12 @@ from typing import Any
 import psycopg
 import pytest
 
-from agent_hub.issuetypes import task_fields
 from agent_hub.stream.publish import MemoryPublisher
-from tests.platform.hub.issuetypes.support import (
+from agent_hub.workitems import task_fields
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import Desk, frames
+from tests.platform.hub.workflows.support import Flow, assign, move
+from tests.platform.hub.workitems.support import (
     audited,
     capture,
     fields,
@@ -26,9 +29,6 @@ from tests.platform.hub.issuetypes.support import (
     tree,
     typed,
 )
-from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import Desk, frames
-from tests.platform.hub.workflows.support import Flow, assign, move
 
 HIERARCHY = (409, "conflict", {"reason": "hierarchy"})
 

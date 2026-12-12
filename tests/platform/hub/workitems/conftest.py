@@ -1,4 +1,4 @@
-"""Fixtures of the issue types suite (U-HUB-issuetypes; ADR-906 section 2): those of the tasks suites, and the
+"""Fixtures of the issue types suite (U-HUB-workitems; ADR-906 section 2): those of the tasks suites, and the
 registries the suite reads discovered anew for every test."""
 
 from __future__ import annotations

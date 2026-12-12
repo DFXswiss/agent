@@ -331,7 +331,7 @@ has `SELECT`, `INSERT`, `UPDATE` on the four tables, and every overwritten value
 
 | Table | Columns | Notes |
 |---|---|---|
-| `issue_type` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `level` text NOT NULL CHECK in (`epic`,`standard`,`subtask`), `icon` text NOT NULL CHECK in the closed list of icon codes (`agent_hub.issuetypes.codes.ICONS`, `issue_icon` of `contracts/common.json`), `color` text NULL CHECK in the eight label colours, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `issue_type_org` (`org_id`, `id` DESC) | an own issue type of an organization; `level` is set once; an archived type stays on its tasks and is offered no more; at most 50 live and 100 stored per organization |
+| `issue_type` | `id` uuid PK (UUIDv7 chosen by the client), `org_id` uuid NOT NULL, `level` text NOT NULL CHECK in (`epic`,`standard`,`subtask`), `icon` text NOT NULL CHECK in the closed list of icon codes (`agent_hub.workitems.codes.ICONS`, `issue_icon` of `contracts/common.json`), `color` text NULL CHECK in the eight label colours, `created_by` uuid NOT NULL, `created_at` timestamptz NOT NULL, `archived_at` timestamptz NULL; index `issue_type_org` (`org_id`, `id` DESC) | an own issue type of an organization; `level` is set once; an archived type stays on its tasks and is offered no more; at most 50 live and 100 stored per organization |
 | `topic_type` | `id` uuid PK (the hub's), `topic_id` uuid NOT NULL, `org_id` uuid NOT NULL, `issue_type` text NOT NULL CHECK in (`epic`,`story`,`task`,`bug`,`subtask`,`custom`), `type_id` uuid NULL FK `issue_type`, `position` integer NOT NULL CHECK ≥ 0, `hidden_at` timestamptz NULL; CHECK `topic_type_custom` (`type_id` set exactly for `custom`); unique index `topic_type_one` (`topic_id`, `issue_type`, COALESCE(`type_id`, the nil UUID)); index `topic_type_topic` (`topic_id`, `position`, `id`) | the types a topic offers, in their order; a topic without rows offers the five built-in types; a type taken out of the offer is hidden, never removed; at most 105 rows per topic (one per built-in and stored own type) |
 | `topic_key_counter` | `topic_id` uuid PK, `org_id` uuid NOT NULL, `last` bigint NOT NULL DEFAULT 0 CHECK ≥ 0, `adopted` integer NOT NULL DEFAULT 0 CHECK ≥ 0, `started_by` uuid NOT NULL, `started_at` timestamptz NOT NULL; index `topic_key_counter_org` (`org_id`, `topic_id` DESC) | exists from the start of a topic's keys; `last` is the highest number given, `adopted` the number of tasks the start named with their numbers; a cursor, its history is `task_key` |
 | `task_key` | (`topic_id`, `number`) PK, `number` bigint NOT NULL CHECK ≥ 1, `task_id` uuid NOT NULL FK `task`, `org_id` uuid NOT NULL, `assigned_at` timestamptz NOT NULL, `ended_at` timestamptz NULL; unique index `task_key_open` (`task_id`) WHERE `ended_at` IS NULL; index `task_key_task` (`task_id`, `assigned_at`) | every key number a task was given in a topic; a number is never given twice; a task that leaves the topic ends its key, which keeps resolving to it |
@@ -354,7 +354,7 @@ switch says (ADR-906 §12, invariants 6 and 10):
   inserts later (the restore of a backup) is checked by the foreign key at the end of the statement.
 - `task_subtask_topic` (AFTER UPDATE OF `topic_id`) gives the sub-tasks of a moved task its topic.
 - `task_key_assign` (AFTER INSERT OR UPDATE OF `topic_id`, acting when a task enters or leaves a topic) takes the
-  organization's advisory lock of its keys (`agent_hub.issuetypes.store.KEY_LOCK`, which every start of keys takes
+  organization's advisory lock of its keys (`agent_hub.workitems.store.KEY_LOCK`, which every start of keys takes
   first), ends the task's open key of another topic and, when the new topic has a counter, gives the next number.
 
 The history triggers `issue_type_history`, `topic_type_history`, `task_key_history` and `task_history_tree` (watching
@@ -561,7 +561,10 @@ S4a, `20261212012623_host_bridge`),
 `workflow`, `workflow_status`, `workflow_transition`, `resolution`, `topic_workflow` (ADR-906 §1: archived or
 overwritten by their next change, `20261211180655_workflows`), `task` again (trigger `task_history_workflow`,
 w `status_id`, `resolution_id`: also overwritten by the row's trigger and by a change of configuration),
-`community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
+`issue_type`, `topic_type`, `task_key` (ADR-906 §2: an own type archived, a type of a topic hidden, a key ended,
+`20261212172315_issue_types`), `task` again (trigger `task_history_tree`, w `issue_type`, `type_id`, `parent_id`,
+`color`, `topic_id`: also changed by the row's triggers - a sub-task follows its parent's topic, a colour stays only on
+an epic), `community_member` (w `muted_at`, `muted_by`), `community_moderator`, `community_request` (– `wrap`, `wrap_sig`: the
 columns the hub sets to NULL).
 
 **Pattern A – `<table>_removed`** (migration `20261210092541_removed_archives`) for `context_object`, `context_chunk`,

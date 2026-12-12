@@ -7,7 +7,7 @@ the task as the request leaves it:
 
 - **Type.** `issue_type` is a built-in code or `custom` with `type_id`, an own type of the organization; naming a
   built-in code clears `type_id`. A type the task does not hold yet must be offered by the task's topic (its list, or
-  the five built-in and the live own types without one; `agent_hub.issuetypes.store.offered`): `400 request_invalid`
+  the five built-in and the live own types without one; `agent_hub.workitems.store.offered`): `400 request_invalid`
   at `/issue_type` (or `/type_id`). A type the task holds stays, also when its topic no longer offers it.
 - **Hierarchy** (three levels, one workgroup). `parent_id` names a task of the task's own workgroup - one of another
   workgroup is answered like an unknown one, `400 request_invalid` at `/parent_id` (invariant 2) -, never the task
@@ -33,12 +33,12 @@ from uuid import UUID
 
 from agent_hub.errors import HubError
 from agent_hub.features import WORK_MANAGEMENT
-from agent_hub.issuetypes import store
-from agent_hub.issuetypes.codes import COLORS, CUSTOM, DEFAULT, EPIC, SUBTASK, TYPES, above
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
 from agent_hub.sessions.taskstate import Actor, TaskRow, audit
 from agent_hub.tasks.fields import Connection, TaskField, check_code, optional_id
+from agent_hub.workitems import store
+from agent_hub.workitems.codes import COLORS, CUSTOM, DEFAULT, EPIC, SUBTASK, TYPES, above
 
 ISSUE_TYPE, TYPE_ID, PARENT_ID, COLOR, TOPIC = "issue_type", "type_id", "parent_id", "color", "topic_id"
 CHILDREN_MAX = 500

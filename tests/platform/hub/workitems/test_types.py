@@ -1,4 +1,4 @@
-"""U-HUB-issuetypes (ADR-906 section 2; work package WM-03): the built-in and own issue types of an organization and
+"""U-HUB-workitems (ADR-906 section 2; work package WM-03): the built-in and own issue types of an organization and
 the types a topic offers - their routes, rights, bounds, audit rows and the switch."""
 
 from __future__ import annotations
@@ -7,17 +7,17 @@ from typing import Any
 
 import pytest
 
-from agent_hub.issuetypes import codes, store
+from agent_hub.workitems import codes, store
 from tests.platform.hub.conftest import switched_off
-from tests.platform.hub.issuetypes.support import audited, capture, fields, offer, own_type, refusal, topic, typed
 from tests.platform.hub.orgs.support import new_id
 from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import audited, capture, fields, offer, own_type, refusal, topic, typed
 
 OFF_CONTRACT: dict[str, Any] = {"extensions": {"contract": False}}
 
 
 def test_the_closed_lists_equal_the_migration_and_the_contract() -> None:
-    """The icon codes, the colour names and the type codes of `agent_hub.issuetypes.codes` are the checks of the
+    """The icon codes, the colour names and the type codes of `agent_hub.workitems.codes` are the checks of the
     migration and the enums of `contracts/common.json`."""
     import json  # noqa: PLC0415
     from pathlib import Path  # noqa: PLC0415

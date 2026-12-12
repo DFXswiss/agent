@@ -115,15 +115,6 @@ class Field:
 
 
 HUB_FIELDS: Mapping[str, Field] = {
-    # (first: the registry of the hub discovers its areas in sorted order, `issuetypes` before `tasks`)
-    # the type, the own type, the parent, the epic and the number of the current key of a task (ADR-906 section 2,
-    # WM-03): a parent and an epic are tasks, named by their ID or their key (`names` table `tasks`, which the command
-    # fills with the tasks the hub resolves the query's keys to); a key written for `key` names its task
-    "type": Field(CODE, codes=ISSUE_TYPES, row="issue_type", group=True),
-    "own_type": Field(ID, nullable=True, row="type_id", group=True, names="types"),
-    "parent": Field(ID, nullable=True, row="parent_id", group=True, names="tasks"),
-    "epic": Field(ID, nullable=True, row="epic_id", names="tasks"),
-    "key": Field(NUMBER, nullable=True, row="key.number"),
     "task": Field(TASK, row="task_id"),
     "number": Field(NUMBER, row="number", order=True),
     "workgroup": Field(ID, row="wg_id", group=True, names="workgroups"),
@@ -143,6 +134,14 @@ HUB_FIELDS: Mapping[str, Field] = {
     "workflow_status": Field(ID, nullable=True, row="status_id", group=True, names="statuses"),
     "resolution": Field(ID, nullable=True, row="resolution_id", group=True, names="resolutions"),
     "status_changed": Field(TIME, row="status_at", order=True),
+    # the type, the own type, the parent, the epic and the number of the current key of a task (ADR-906 section 2,
+    # WM-03): a parent and an epic are tasks, named by their ID or their key (`names` table `tasks`, which the command
+    # fills with the tasks the hub resolves the query's keys to); a key written for `key` names its task
+    "type": Field(CODE, codes=ISSUE_TYPES, row="issue_type", group=True),
+    "own_type": Field(ID, nullable=True, row="type_id", group=True, names="types"),
+    "parent": Field(ID, nullable=True, row="parent_id", group=True, names="tasks"),
+    "epic": Field(ID, nullable=True, row="epic_id", names="tasks"),
+    "key": Field(NUMBER, nullable=True, row="key.number"),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),
@@ -209,7 +208,6 @@ class Function:
 
 _DAY = Function(TIME, args=(DURATION,), optional=1, reader=True)
 FUNCTIONS: Mapping[str, Function] = {
-    "childrenOf": Function(TASK, args=(TASK,), is_list=True),
     "currentUser": Function(USER, reader=True),
     "now": Function(TIME, reader=True),
     "startOfDay": _DAY,
@@ -217,6 +215,7 @@ FUNCTIONS: Mapping[str, Function] = {
     "startOfWeek": _DAY,
     "endOfWeek": _DAY,
     "linkedTasks": Function(TASK, args=(TASK, CODE), optional=1, codes=LINK_KINDS, is_list=True),
+    "childrenOf": Function(TASK, args=(TASK,), is_list=True),
 }
 _FUNCTION_NAMES = {name.lower(): name for name in FUNCTIONS}
 

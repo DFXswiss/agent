@@ -308,11 +308,11 @@ the contract changes `contracts/changes/WM-03.md`).
 - **Types.** A task's type is `task.issue_type`: `epic`, `story`, `task` (the column's default, so every existing task
   is a Task without a rewrite of its row), `bug`, `subtask`, or `custom` with `task.type_id` naming an own type
   (`hub.issue_type`: level, icon code, colour name). The closed list of icon codes is
-  `agent_hub.issuetypes.codes.ICONS` (16 codes, the five built-in types' own among them), checked by the migration and
+  `agent_hub.workitems.codes.ICONS` (16 codes, the five built-in types' own among them), checked by the migration and
   by the route; the colour names are the eight of the labels. An own type's level is set once. A topic's offer is
   `hub.topic_type`, a full list written whole; a type is hidden, never removed. A type a task does not hold yet must be
   offered by its topic; a type it holds stays.
-- **Hierarchy.** `task.parent_id`, judged with the type of one request together (`agent_hub.issuetypes.task_fields.settle`,
+- **Hierarchy.** `task.parent_id`, judged with the type of one request together (`agent_hub.workitems.task_fields.settle`,
   through the new hook `TASK_SETTLE` of the fields route, beside its `TASK_AFTER`): a parent of the task's own workgroup
   exactly one level above; a sub-task always has a parent and its parent's topic; an epic has none; a task with
   children keeps its level. Refusals use existing codes: `400 request_invalid` at the field, `409 conflict` with

@@ -9,8 +9,8 @@ belongs to the feature `work_management`: while it is off in the hub's environme
   existing number list.
 - `GET /v1/orgs/{org}/topics/{topic}/keys/{number}` (`org:member`): the task a key names, for a caller who reads it.
 
-A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.issuetypes.task_fields`),
-never here. The writes and reads live in `agent_hub.issuetypes.store`; a write runs in one transaction. Unknown,
+A task's type, parent and colour are written by `PUT /v1/tasks/{task}/fields` (`agent_hub.workitems.task_fields`),
+never here. The writes and reads live in `agent_hub.workitems.store`; a write runs in one transaction. Unknown,
 malformed and forbidden IDs of a read answer `404 not_found` alike.
 """
 
@@ -28,8 +28,8 @@ from agent_hub.events.routes import parse_uuid
 from agent_hub.features import WORK_MANAGEMENT
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import HubRouter
-from agent_hub.issuetypes import store
 from agent_hub.workgroups.routes import path_id
+from agent_hub.workitems import store
 
 router = HubRouter()
 NUMBER_MAX = 2**53 - 1

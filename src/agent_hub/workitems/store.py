@@ -43,9 +43,9 @@ from agent_hub.audit.recorder import unchanged
 from agent_hub.crypto.encoding import format_time
 from agent_hub.crypto.ids import is_uuid7, uuid7
 from agent_hub.errors import HubError
-from agent_hub.issuetypes.codes import BUILT_IN, COLORS, CUSTOM, ICONS, LEVELS
 from agent_hub.orgs import rights
 from agent_hub.tasks.fields import topic_known
+from agent_hub.workitems.codes import BUILT_IN, COLORS, CUSTOM, ICONS, LEVELS
 
 Connection = psycopg.Connection[Any]
 LIVE_TYPES, STORED_TYPES = 50, 100

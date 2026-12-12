@@ -515,11 +515,10 @@ def test_place_and_its_statuses(desk: Desk) -> None:
 
 def test_the_condition_catalog_is_an_extension_point() -> None:
     found = conditions.configure()
-    # the catalog of every area (the hierarchy adds `children_done`, ADR-906 section 2): this area's entries are its own
+    # the catalog of every area: this area's two, then the hierarchy's `children_done` (ADR-906 section 2, WM-03)
     assert {code: found[code] for code in transition_conditions.CONDITIONS} == transition_conditions.CONDITIONS
-    assert list(transition_conditions.CONDITIONS) == ["assignee_required", "resolution_required"]
-    assert [entry.field for entry in transition_conditions.CONDITIONS.values()] == ["assignee_id", "resolution_id"]
-    assert list(found) == ["children_done", "assignee_required", "resolution_required"]
+    assert list(found) == ["assignee_required", "resolution_required", "children_done"]
+    assert [entry.field for entry in found.values()] == ["assignee_id", "resolution_id", None]
     conditions._state.clear()
     assert conditions.registered() == found
     for bad in ({"Assignee": found["assignee_required"]}, {1: found["assignee_required"]}, {"points_given": len}):
@@ -587,19 +586,8 @@ def test_a_condition_without_a_field_is_answered_so(desk: Desk) -> None:
 
 def test_the_fields_of_the_workflows_area() -> None:
     found = task_fields.configure()
-    # areas in sorted order: the issue types (ADR-906 section 2), the tasks, the workflows
-    assert list(found) == [
-        "issue_type",
-        "type_id",
-        "parent_id",
-        "color",
-        "status",
-        "urgency",
-        "assignee_id",
-        "topic_id",
-        "status_id",
-        "resolution_id",
-    ]
+    # areas in sorted order: the tasks, the workflows, the hierarchy (ADR-906 section 2, WM-03)
+    assert list(found)[:6] == ["status", "urgency", "assignee_id", "topic_id", "status_id", "resolution_id"]
     for name, entry in workflow_fields.FIELDS.items():
         assert found[name] is entry
         assert (entry.feature, entry.after_status, entry.types) == ("work_management", True, (str,))
@@ -713,7 +701,7 @@ def test_the_row_carries_the_fields_only_while_the_hub_serves_the_feature(desk: 
             rows.bind(desk.hub.config.features)
     assert on is not None
     assert off is not None
-    # with the fields of the hierarchy (ADR-906 section 2, WM-03), whose own test is in tests/platform/hub/issuetypes
+    # with the fields of the hierarchy (ADR-906 section 2, WM-03), whose own test is in tests/platform/hub/workitems
     assert set(on) - set(off) >= {"status_id", "resolution_id", "status_at"}
     assert {"filter.profile", "workflow.profile", "resolution.profile"} <= SWITCHED_OFF.off_kinds()
     assert desk.hub.config.features.off_kinds() == frozenset()

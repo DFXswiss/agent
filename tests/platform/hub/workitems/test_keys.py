@@ -1,4 +1,4 @@
-"""U-HUB-issuetypes (ADR-906 section 2; work package WM-03): the keys of a topic - the start with the adoption of an
+"""U-HUB-workitems (ADR-906 section 2; work package WM-03): the keys of a topic - the start with the adoption of an
 existing number list, the numbering of every task that enters the topic for every writer, the end of a key that keeps
 resolving, the resolution of a key for its readers only, and a start racing inserts and moves."""
 
@@ -7,7 +7,9 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from tests.platform.hub.issuetypes.support import (
+from tests.platform.hub.orgs.support import new_id
+from tests.platform.hub.tasks.support import Desk
+from tests.platform.hub.workitems.support import (
     audited,
     capture,
     fields,
@@ -20,8 +22,6 @@ from tests.platform.hub.issuetypes.support import (
     task_of,
     topic,
 )
-from tests.platform.hub.orgs.support import new_id
-from tests.platform.hub.tasks.support import Desk
 
 
 def _in_topic(desk: Desk, subject: str, wg: str | None = None) -> str:

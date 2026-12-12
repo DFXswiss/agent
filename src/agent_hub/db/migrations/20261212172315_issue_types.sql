@@ -165,7 +165,7 @@ BEGIN
       OR (TG_OP = 'INSERT' AND NEW.topic_id IS NULL) THEN
     RETURN NULL;
   END IF;
-  -- the organization's lock of its keys, which every start of keys takes first (`agent_hub.issuetypes.store.KEY_LOCK`):
+  -- the organization's lock of its keys, which every start of keys takes first (`agent_hub.workitems.store.KEY_LOCK`):
   -- a start and an insert or a move run one wholly before the other, so no task of a started topic stays unnumbered
   PERFORM pg_advisory_xact_lock(906002, hashtext(NEW.org_id::text));
   UPDATE hub.task_key SET ended_at = date_trunc('milliseconds', now())
