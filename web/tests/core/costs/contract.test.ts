@@ -67,6 +67,14 @@ describe('the requests of the client', () => {
       expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);
     }
   });
+
+  it("are requests of one person's models the contract allows, in every order of the models", () => {
+    const check = schema('api/org-costs-person.request.json');
+    for (const sort of MODEL_SORTS) {
+      const target = personTarget(ORG, ADA, query, null, null, sort);
+      expect(check(params(target)), JSON.stringify(check.errors)).toBe(true);
+    }
+  });
 });
 
 describe('the shared fixtures of the contract', () => {

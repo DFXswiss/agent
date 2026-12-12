@@ -116,6 +116,13 @@ export interface CostRates {
   readonly priceListVersions: readonly number[];
 }
 
+/** The caps of the hub's lists: at most this many rows of each (null: the answer names none). */
+export interface CostLimits {
+  readonly people: number | null;
+  readonly tasks: number | null;
+  readonly models: number | null;
+}
+
 /** What both answers share: the span the hub summed, the totals, the split by type, by model and the course. */
 export interface CostView {
   readonly orgId: string;
@@ -135,6 +142,10 @@ export interface CostView {
   readonly models: readonly ModelRow[];
   /** The span has more models than the hub lists (`models_truncated`, at most 1000 listed). */
   readonly modelsTruncated: boolean;
+  /** How many models have a cost in the span, before the hub's cut (`models_count`; 0 where it names none). */
+  readonly modelsCount: number;
+  /** The caps of the hub's lists (`limits`), for the hints of a cut list. */
+  readonly limits: CostLimits;
   readonly series: CostSeries;
   /** The rates in force in the span (the overview's; null for one person's page, which names none). */
   readonly rates: CostRates | null;
@@ -348,6 +359,12 @@ function rates(value: unknown): CostRates | null {
   };
 }
 
+/** The hub's caps of its lists (`limits`); a cap it does not name is null (no hint can name it then). */
+function limitsOf(value: unknown): CostLimits {
+  const found = isRecord(value) ? value : {};
+  return { people: amount(found.people), tasks: amount(found.tasks), models: amount(found.models) };
+}
+
 /** The fields both answers share, or `unavailable`. */
 function view(body: unknown, overview: boolean): CostView & { readonly raw: Record<string, unknown> } {
   if (!isRecord(body)) throw new HubError('unavailable', 200);
@@ -373,7 +390,9 @@ function view(body: unknown, overview: boolean): CostView & { readonly raw: Reco
     totals: found,
     byType: { computed: rows(types.computed, typeRow), real: rows(types.real, typeRow) },
     models: rows(body.models, modelRow),
+    modelsCount: amount(body.models_count) ?? 0,
     modelsTruncated: body.models_truncated === true,
+    limits: limitsOf(body.limits),
     series: course,
     rates: rates(body.rates),
     raw: body,
@@ -468,9 +487,11 @@ export function personTarget(
   query: CostQuery,
   before: string | null = null,
   sort: TaskSort | null = null,
+  modelsSort: ModelSort | null = null,
 ): string {
   const params = queryParams(query);
   if (sort !== null && sort !== 'computed_desc') params.set('sort', sort);
+  if (modelsSort !== null && modelsSort !== 'computed_desc') params.set('models_sort', modelsSort);
   if (before !== null) params.set('before', before);
   return `${orgPath(org)}/people/${encodeURIComponent(user)}?${params.toString()}`;
 }
@@ -504,6 +525,7 @@ export function loadPerson(
   query: CostQuery,
   before: string | null = null,
   sort: TaskSort | null = null,
+  modelsSort: ModelSort | null = null,
 ): Promise<PersonView> {
-  return readPerson(context, personTarget(org, user, query, before, sort));
+  return readPerson(context, personTarget(org, user, query, before, sort, modelsSort));
 }

@@ -161,6 +161,19 @@ describe('the overview', () => {
     expect(parsePerson(personAnswer(ADA, [])).modelsTruncated).toBe(false);
   });
 
+  it("reads the hub's caps and count of models in both answers; absent: none", () => {
+    const found = parseOverview(overview());
+    expect(found.limits).toEqual({ people: 10_000, tasks: 1_000, models: 1_000 });
+    expect(found.modelsCount).toBe(2);
+    const person = parsePerson({ ...personAnswer(ADA, []), models_count: 7 });
+    // a person's answer names no cap of people
+    expect([person.modelsCount, person.limits]).toEqual([7, { people: null, tasks: 50, models: 1_000 }]);
+    const bare = parsePerson({ ...personAnswer(ADA, []), limits: undefined, models_count: undefined });
+    expect([bare.limits, bare.modelsCount]).toEqual([{ people: null, tasks: null, models: null }, 0]);
+    const partial = parseOverview({ ...overview(), limits: { people: 'many', models: 5 } });
+    expect(partial.limits).toEqual({ people: null, tasks: null, models: 5 });
+  });
+
   it('marks the full lists the hub cut, and reads absent counts of more rows as none', () => {
     const found = parseOverview(
       overview({ extra: { people_truncated: true, tasks_truncated: true, people_more: null, tasks_more: 'x' } }),
@@ -387,6 +400,11 @@ describe('the requests', () => {
       `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich&sort=real_asc&before=c+1`,
     );
     expect(personTarget(ORG, ADA, WEEK, null, 'computed_desc')).toBe(personTarget(ORG, ADA, WEEK));
+    // the person's models in an order: `models_sort`, the default order leaves the address as it is
+    expect(personTarget(ORG, ADA, WEEK, null, null, 'tokens_asc')).toBe(
+      `/v1/orgs/${ORG}/costs/people/${ADA}?period=7d&tz=Europe%2FZurich&models_sort=tokens_asc`,
+    );
+    expect(personTarget(ORG, ADA, WEEK, null, null, 'computed_desc')).toBe(personTarget(ORG, ADA, WEEK));
     expect([sortOf(TASK_SORTS, 'number_desc'), sortOf(TASK_SORTS, 'tasks_desc'), sortOf(PEOPLE_SORTS, '')]).toEqual([
       'number_desc',
       'computed_desc',

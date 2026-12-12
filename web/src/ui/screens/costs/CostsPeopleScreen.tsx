@@ -8,7 +8,7 @@ import { PEOPLE_SORTS, type PeopleSort } from '../../../core/costs/costs';
 import { FullListPage } from '../../calm/FullListPage';
 import { useI18n } from '../../i18n';
 import { type PersonItem, personAttributes, personKey, PersonRow, personText, useHubSort, usePeople } from './lists';
-import { costsPath, PeriodBar, ReadState } from './parts';
+import { costsPath, PeriodBar, ReadState, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
 
 export function CostsPeopleScreen() {
@@ -36,11 +36,7 @@ export function CostsPeopleScreen() {
       intro={
         <>
           <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
-          {answer?.peopleTruncated === true && (
-            <p className="text-sm text-gray-600" data-testid="costs.people.truncated">
-              {t('costs.people.truncated')}
-            </p>
-          )}
+          {answer?.peopleTruncated === true && <Truncated cap={answer.limits.people} testId="costs.people.truncated" />}
         </>
       }
       empty={

@@ -5,42 +5,11 @@
 // holds; the period of the overview kept in the address.
 import { useParams } from 'react-router-dom';
 import { MODEL_SORTS, type ModelRow, type ModelSort } from '../../../core/costs/costs';
-import { formatCompact } from '../../../core/i18n';
 import { FullListPage } from '../../calm/FullListPage';
-import { UsageBar } from '../../calm/UsageBar';
 import { useI18n } from '../../i18n';
-import type { RowProps } from '../../lists/WindowedList';
-import { useHubSort } from './lists';
-import { costsPath, modelKey, PeriodBar, ReadState, useMoney } from './parts';
+import { modelAttributes, ModelLine, useHubSort } from './lists';
+import { costsPath, modelKey, PeriodBar, ReadState, Truncated } from './parts';
 import { useCostOverview, useCostPeriod } from './useCosts';
-
-/** One model: its name, the amounts apart and labeled, the hub's share of the computed token costs, the tokens. */
-function ModelLine({ item }: RowProps<ModelRow>) {
-  const { t, locale } = useI18n();
-  const money = useMoney();
-  const name = item.modelId ?? t('costs.models.unknown');
-  return (
-    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.model.row">
-      <span className="min-w-0 break-words" data-testid="costs.model.name">
-        {name}
-      </span>
-      <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-4 text-sm">
-        <span data-testid="costs.row.computed">
-          {t('costs.row.computed', { amount: money(item.computedMicroUsd) })}
-        </span>
-        <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.realMicroUsd) })}</span>
-        <span className="text-gray-600" data-testid="costs.model.tokens">
-          {t('costs.quantities', { tokens: formatCompact(item.tokens, locale) })}
-        </span>
-        <span className="flex w-28 shrink-0">
-          <UsageBar share={item.share} label={t('costs.share.model', { model: name })} testId="costs.model.share" />
-        </span>
-      </span>
-    </div>
-  );
-}
-
-const modelAttributes = (row: ModelRow) => ({ 'data-model': row.modelId ?? '' });
 
 export function CostsModelsScreen() {
   const { org } = useParams() as { org: string };
@@ -67,11 +36,7 @@ export function CostsModelsScreen() {
       intro={
         <>
           <PeriodBar state={state} bucket={answer?.bucket ?? null} refused={read.refused} />
-          {answer?.modelsTruncated === true && (
-            <p className="text-sm text-gray-600" data-testid="costs.models.truncated">
-              {t('costs.models.truncated')}
-            </p>
-          )}
+          {answer?.modelsTruncated === true && <Truncated cap={answer.limits.models} testId="costs.models.truncated" />}
         </>
       }
       empty={

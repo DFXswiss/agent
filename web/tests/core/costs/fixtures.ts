@@ -150,6 +150,8 @@ export function shared(real = 12_340_000, computed = 56_780_000, overview = true
       { model_id: 'model-large', tokens: 4_000_000, computed_micro_usd: 25_000_000, share: 0.83, real_micro_usd: real },
       { model_id: null, tokens: 500_000, computed_micro_usd: 5_000_000, share: 0.17, real_micro_usd: 0 },
     ],
+    models_count: 2,
+    limits: { people: 10_000, tasks: 1_000, models: 1_000 },
     series: {
       buckets: ['2026-12-10T00:00:00.000Z', '2026-12-11T00:00:00.000Z'],
       computed: {
@@ -194,7 +196,14 @@ export function overview(
 
 /** The answer of one person's tasks (it names no rates). */
 export function personAnswer(user: string, tasks: readonly unknown[], next: string | null = null) {
-  const body: Record<string, unknown> = { ...shared(1_000_000, 2_000_000, false), user_id: user, tasks, next };
+  const body: Record<string, unknown> = {
+    ...shared(1_000_000, 2_000_000, false),
+    user_id: user,
+    tasks,
+    next,
+    // the caps of a person's answer: its tasks per page and its models
+    limits: { tasks: 50, models: 1_000 },
+  };
   delete body.rates;
   return body;
 }

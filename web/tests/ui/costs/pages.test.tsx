@@ -29,7 +29,9 @@ describe('every person', () => {
     expect(paramsOf(targets()[0]!)).toMatchObject({ period: '7d', people: 'all' });
     expect(screen.getByTestId('costs.people.page.title')).toHaveTextContent('Costs per person');
     expect(screen.getByTestId('costs.people.page.back')).toHaveAttribute('href', `${COSTS}?period=7d`);
-    expect(screen.getByTestId('costs.people.truncated')).toHaveTextContent('The list ends at 10,000 people.');
+    expect(screen.getByTestId('costs.people.truncated')).toHaveTextContent(
+      'The list shows the first 10,000 in this order.',
+    );
     expect(screen.getByTestId('costs.period.7d')).toHaveAttribute('aria-checked', 'true');
     const links = screen.getAllByTestId('costs.person.link');
     expect(links.map((link) => [link.textContent, link.getAttribute('href')])).toEqual([
@@ -54,11 +56,15 @@ describe('every person', () => {
 
 describe('every task', () => {
   it('lists every task of the period with its responsible person and its link where readable', async () => {
-    const { targets } = open(`${COSTS}/tasks?period=30d`, () => overview({ extra: { tasks_truncated: true } }));
+    // each list has its own cap: the hint names the one of the tasks
+    const limits = { people: 10_000, tasks: 1_000, models: 2_500 };
+    const { targets } = open(`${COSTS}/tasks?period=30d`, () => overview({ extra: { tasks_truncated: true, limits } }));
     await waitFor(() => expect(screen.getAllByTestId('costs.task.row')).toHaveLength(2));
     expect(paramsOf(targets()[0]!)).toMatchObject({ period: '30d', tasks: 'all' });
     expect(screen.getByTestId('costs.tasks.page.title')).toHaveTextContent('Costs per task');
-    expect(screen.getByTestId('costs.tasks.truncated')).toHaveTextContent('1,000 most expensive tasks');
+    expect(screen.getByTestId('costs.tasks.truncated')).toHaveTextContent(
+      'The list shows the first 1,000 in this order.',
+    );
     const rows = screen.getAllByTestId('costs.task.row');
     expect(within(rows[0]!).getByTestId('costs.task.link')).toHaveAttribute(
       'href',

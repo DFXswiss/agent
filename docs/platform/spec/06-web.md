@@ -2731,8 +2731,9 @@ task by its number and, where the caller reads it, its title.
      tokens, runtime - each segment the hub's `share`, with amount and percent in a `ResponsiveTable` below (type,
      amount, share, quantity with unit; "without a price" for `unpriced_quantity`). The hub lists only the types with a
      quantity or an amount in the span (`by_type`); a type it leaves out is not shown. Tokens open "By model" in a
-     `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" to `/o/:org/costs/models`; on the page
-     of one person, itself a full list, every row).
+     `Disclosure` (the hub's `models`, the first five rows, then "Show all {n}" with n = the hub's `models_count`, the
+     models with a cost in the span before the hub's cut, to `/o/:org/costs/models`; on the page of one person the same
+     with the person's `models_count`, to `/o/:org/costs/people/:user/models`).
   3. "Course": one stacked bar chart of the computed costs per bucket, one series per type in the type colours,
      and below it one of the real costs (tokens, runtime) - the chart conventions of the subscription charts (`Chart`
      with legend, tooltip, data table toggle and sparkline on a phone, `RangeSwitch`-like period above,
@@ -2748,10 +2749,15 @@ task by its number and, where the caller reads it, its title.
      readable for you", without a title and without a link. "Show all" leads to `/o/:org/costs/tasks`.
 - **Search and order of the full lists** (C4 of §12.3c). The order is the hub's: the `FullListPage` order control
   (`?sort=` in the address) offers the hub's orders (03-api.md §4.11b: `people_sort` - computed or real costs, number of
-  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; `models_sort` - computed or
-  real costs, tokens; each descending or ascending), sends the chosen one to the hub (the default `computed_desc` is not sent) and shows the rows as the hub
-  answers them; the client orders nothing. The search (`#q=`) filters the rows the page holds, as every full list does:
-  the hub reads no name and no title - people by their name, tasks by "Task N" and the responsible person's name.
+  tasks; `tasks_sort` and `sort` of one person - computed or real costs, the task's number; `models_sort` of the
+  overview and of one person - computed or real costs, tokens; each descending or ascending), sends the chosen one to
+  the hub (the default `computed_desc` is not sent) and shows the rows as the hub answers them; the client orders
+  nothing. The search (`#q=`) filters the rows the page holds, as every full list does: the hub reads no name and no
+  title - people by their name, tasks by "Task N" and the responsible person's name, models by their name. A full list
+  the hub cut at its cap (`people_truncated`, `tasks_truncated`, `models_truncated`) says so in one quiet line, "The list
+  shows the first {n} in this order." - the hub cuts in the chosen order, so the line names no measure; n is the hub's
+  cap of that list (`limits.people`, `limits.tasks`, `limits.models`), formatted with `formatNumber`, never a number
+  of the client ("The list shows only the first entries in this order." where the answer names no cap).
 - **Every person** (`/o/:org/costs/people`, `?people=all`): `FullListPage` with the same columns as 4, the period of the
   overview kept in the address, the hub's order.
 - **One person** (`/o/:org/costs/people/:user`): the person's two headline figures, split by type and course (each in a
@@ -2763,10 +2769,11 @@ task by its number and, where the caller reads it, its title.
 - **Every task** (`/o/:org/costs/tasks`, `?tasks=all`): `FullListPage` of the tasks of the period by cost.
 - **Every model** (`/o/:org/costs/models`): `FullListPage` of the hub's `models` of the period in its order (the most
   computed first, the model not known last), each with the computed and the real amount, the hub's share as a
-  `UsageBar` and the tokens; a search by the model's name; "The list shows the 1,000 models with the highest costs"
-  while the hub cut them (`models_truncated`, also on the page of one person, which lists every model); the period of
-  the overview kept in the address; the order
-  control as on the other full lists, sent as `models_sort` (computed or real costs, tokens).
+  `UsageBar` and the tokens; a search by the model's name; the line of a cut list while the hub cut them
+  (`models_truncated`); the period of the overview kept in the address; the order control as on the other full lists,
+  sent as `models_sort` (computed or real costs, tokens).
+- **Every model of one person** (`/o/:org/costs/people/:user/models`): the same list of the person route's `models`,
+  its order sent as the person route's `models_sort`, back to the person's page with the period kept.
 - **Who sees it.** Every active member of the organization; for anyone else, and while the feature is off, the hub
   answers `404 not_found` and the page shows "not found" like any unknown address.
 - **The formulas** (the (i) of each headline figure and of each type, texts of the client, figures of the hub's
@@ -2779,7 +2786,7 @@ task by its number and, where the caller reads it, its title.
   period" and the headline figures at 0.
 - Volume: every list of the overview is bounded by the hub (10 rows, five shown); the full lists are windowed like the task list
   (100 rows at first, 50 per move, at most 200 rendered). View types of the UI health report: `costs`,
-  `costs.people`, `costs.person`, `costs.tasks`, `costs.models`.
+  `costs.people`, `costs.person`, `costs.tasks`, `costs.models`, `costs.person-models`.
 
 ## 10. Build, reproducibility, CSP, SRI, security page
 

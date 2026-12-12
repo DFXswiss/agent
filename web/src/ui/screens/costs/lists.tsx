@@ -5,8 +5,8 @@
 // apart and labeled, the hub's share as a bar and the hub's number of tasks. The order is the hub's.
 import { useCallback, useMemo } from 'react';
 import { SORT_KEY } from '../../../core/calm/query';
-import { formatNumber } from '../../../core/i18n';
-import { type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
+import { formatCompact, formatNumber } from '../../../core/i18n';
+import { type ModelRow, type PersonCosts, type PersonTask, sortOf, type TopTask } from '../../../core/costs/costs';
 import type { SortDef } from '../../calm/FullListPage';
 import { useQueryParam } from '../../calm/useQuery';
 import { UsageBar } from '../../calm/UsageBar';
@@ -29,6 +29,35 @@ export interface TaskItem {
   /** The responsible person (the overview's tasks; null on a person's page, whose tasks are all that person's). */
   readonly responsible: { readonly id: string; readonly name: string; readonly to: string } | null;
 }
+
+/** One model of a full list of models: its name, the amounts apart and labeled, the hub's share of the computed token
+ *  costs, the tokens. */
+export function ModelLine({ item }: RowProps<ModelRow>) {
+  const { t, locale } = useI18n();
+  const money = useMoney();
+  const name = item.modelId ?? t('costs.models.unknown');
+  return (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-4" data-testid="costs.model.row">
+      <span className="min-w-0 break-words" data-testid="costs.model.name">
+        {name}
+      </span>
+      <span className="ml-auto flex min-w-0 flex-wrap items-center gap-x-4 text-sm">
+        <span data-testid="costs.row.computed">
+          {t('costs.row.computed', { amount: money(item.computedMicroUsd) })}
+        </span>
+        <span data-testid="costs.row.real">{t('costs.row.real', { amount: money(item.realMicroUsd) })}</span>
+        <span className="text-gray-600" data-testid="costs.model.tokens">
+          {t('costs.quantities', { tokens: formatCompact(item.tokens, locale) })}
+        </span>
+        <span className="flex w-28 shrink-0">
+          <UsageBar share={item.share} label={t('costs.share.model', { model: name })} testId="costs.model.share" />
+        </span>
+      </span>
+    </div>
+  );
+}
+
+export const modelAttributes = (row: ModelRow) => ({ 'data-model': row.modelId ?? '' });
 
 /** A row keeps its place: the hub has ordered the list (the client orders nothing, E-58). */
 const hubOrder = (): number => 0;

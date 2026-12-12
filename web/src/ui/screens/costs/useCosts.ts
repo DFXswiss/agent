@@ -215,17 +215,19 @@ function readFirst(
   );
 }
 
-/** One person's figures and tasks for `query`:the first page read as the overview is, further pages on request
+/** One person's figures and tasks for `query`: the first page read as the overview is, further pages on request
  *  ("Load more" with the hub's cursor). While more than the first page is shown the page is not read again by itself
- *  (that would drop the pages the viewer asked for); a change of the period or "Reload" starts at the first page. */
+ *  (that would drop the pages the viewer asked for); a change of the period or "Reload" starts at the first page.
+ *  `modelsSort`: the hub's order of the person's models (the full list of the person's models). */
 export function useCostPerson(
   org: string,
   user: string,
   query: CostQuery | null,
   sort: TaskSort | null = null,
+  modelsSort: ModelSort | null = null,
 ): PersonRead {
   const { app } = useAppEnv();
-  const target = query === null ? null : personTarget(org, user, query, null, sort);
+  const target = query === null ? null : personTarget(org, user, query, null, sort, modelsSort);
   const [pages, setPages] = useState<Keyed<Pages> | null>(null);
   const [error, setError] = useState<Keyed<Failure> | null>(null);
   const [loadingMore, setLoadingMore] = useState(false);
@@ -250,7 +252,7 @@ export function useCostPerson(
   }, [app, target, paged]);
   const before = current?.next ?? null;
   // the next page in the same order: a cursor belongs to the order it was read in
-  const more = query === null || before === null ? null : personTarget(org, user, query, before, sort);
+  const more = query === null || before === null ? null : personTarget(org, user, query, before, sort, modelsSort);
   // "Load more" is offered only while the hub names a further page of the period read (`hasMore`): `more` and the
   // period's `target` are set then
   const loadMore = () => {

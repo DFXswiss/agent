@@ -170,6 +170,21 @@ test('the cost overview of 7 days and the drill-down person -> tasks -> consumpt
     .toBe(listed);
   if (SCREENS !== undefined) await page.screenshot({ path: join(SCREENS, 'costs-person-desktop-tasks-in-view.png') });
 
+  // the person's models: the hub's models_count and its full list, its order sent to the hub as models_sort
+  expect(own.models_count).toBe(1);
+  const personPath = new URL(page.url()).pathname;
+  await navigateInApp(page, `${personPath}/models?period=7d`);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  const byTokens = answer(page, 'models_sort=tokens_asc');
+  await page.getByTestId('costs.person.models.page.sort').selectOption('tokens_asc');
+  expect((await byTokens).models_count).toBe(1);
+  await expect(page.getByTestId('costs.model.name')).toHaveText([MODEL]);
+  await shoot(page, 'costs-person-models-desktop');
+  // back to the person's page, the period kept
+  await page.getByTestId('costs.person.models.page.back').click();
+  await expect(page).toHaveURL(new RegExp(`${personPath}\\?period=7d$`));
+  await expect(page.getByTestId('costs.person.page.title')).toHaveText('Costs of Ada Lovelace');
+
   // -> the task's consumption
   await page.getByTestId('costs.task.link').first().click();
   await expect(page).toHaveURL(new RegExp(`/t/${task}\\?tab=consumption$`));

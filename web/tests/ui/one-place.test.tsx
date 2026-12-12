@@ -326,6 +326,10 @@ const SUB_PAGES: Readonly<
   '/o/:org/costs/people/:user': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsPersonScreen.tsx' },
   '/o/:org/costs/tasks': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsTasksScreen.tsx' },
   '/o/:org/costs/models': { landing: '/o/:org/costs', module: 'src/ui/screens/costs/CostsModelsScreen.tsx' },
+  '/o/:org/costs/people/:user/models': {
+    landing: '/o/:org/costs',
+    module: 'src/ui/screens/costs/CostsPersonModelsScreen.tsx',
+  },
   '/platform/fleet/all': {
     landing: '/platform/fleet',
     module: 'src/ui/screens/platform-fleet/PlatformFleetScreen.tsx',

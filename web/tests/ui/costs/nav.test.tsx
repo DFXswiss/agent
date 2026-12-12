@@ -1,4 +1,4 @@
-// U-WEB-ui-costs (ADR-1010 section 6, 06-web.md section 9.3): the four routes of the cost monitoring belong to the
+// U-WEB-ui-costs (ADR-1010 section 6, 06-web.md section 9.3): the routes of the cost monitoring belong to the
 // feature `cost_monitoring` - the router leaves them out while the hub has it off - and the navigation entry "Costs"
 // stands right below "Monitoring" in the category "Monitoring and audit", hidden while the feature is off.
 import { act, renderHook } from '@testing-library/react';
@@ -19,10 +19,11 @@ const PATHS = [
   '/o/:org/costs/people/:user',
   '/o/:org/costs/tasks',
   '/o/:org/costs/models',
+  '/o/:org/costs/people/:user/models',
 ];
 
 describe('the routes of the cost monitoring', () => {
-  it('are the four pages, each of the feature', () => {
+  it('are its six pages, each of the feature', () => {
     expect(routes.map((route) => route.path)).toEqual(PATHS);
     for (const route of routes) expect(route.handle).toBe(COST_ROUTE);
   });

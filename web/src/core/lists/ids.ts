@@ -62,8 +62,9 @@ export const LIST_IDS = [
   'costs.people',
   'costs.person.tasks',
   'costs.tasks',
-  // the models of the token costs of the period (ADR-1010)
+  // the models of the token costs of the period, and of one person (ADR-1010)
   'costs.models',
+  'costs.person.models',
 ] as const;
 
 export type ListId = (typeof LIST_IDS)[number];

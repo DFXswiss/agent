@@ -505,12 +505,11 @@ export function useModelColumns(): Column<ModelRow>[] {
 /** The key of a model row (the model not known: ''). */
 export const modelKey = (row: ModelRow): string => row.modelId ?? '';
 
-/** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" to the full
- *  list (`allTo`); without `allTo` (a page that is a full list itself) every row. */
-function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string | null }) {
+/** The split by model of the token costs: the hub's rows, the first `MODELS_SHOWN`, then "Show all {n}" (n: the
+ *  hub's `models_count`, the models with a cost in the span) to the full list `allTo`. */
+function Models({ view, allTo }: { readonly view: CostView; readonly allTo: string }) {
   const { t } = useI18n();
   const columns = useModelColumns();
-  const limit = allTo === null ? view.models.length : MODELS_SHOWN;
   return (
     <Disclosure summary={t('costs.models.title')} urlKey="models" testId="costs.models">
       {view.models.length === 0 ? (
@@ -518,24 +517,13 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
           {t('costs.models.none')}
         </p>
       ) : (
-        <Overview
-          total={view.models.length}
-          limit={limit}
-          {...(allTo !== null && { allTo })}
-          testId="costs.models.overview"
-        >
-          {/* every model here (a page that is a full list itself): say where the hub cut them, as on the full list */}
-          {allTo === null && view.modelsTruncated && (
-            <p className={QUIET} data-testid="costs.models.truncated">
-              {t('costs.models.truncated')}
-            </p>
-          )}
+        <Overview total={view.modelsCount} limit={MODELS_SHOWN} allTo={allTo} testId="costs.models.overview">
           <ResponsiveTable
             label={t('costs.models.title')}
             columns={columns}
             rows={view.models}
             getKey={modelKey}
-            limit={limit}
+            limit={MODELS_SHOWN}
             testId="costs.models.table"
           />
         </Overview>
@@ -544,10 +532,21 @@ function Models({ view, allTo }: { readonly view: CostView; readonly allTo: stri
   );
 }
 
+/** The line of a full list the hub cut at its cap (`limits`): "The list shows the first {n} in this order." - the hub
+ *  cuts in the chosen order, so the line names no measure; without a cap of the hub the line names no number. */
+export function Truncated({ cap, testId }: { readonly cap: number | null; readonly testId: string }) {
+  const { t, locale } = useI18n();
+  return (
+    <p className={QUIET} data-testid={testId}>
+      {cap === null ? t('costs.truncated.some') : t('costs.truncated', { count: formatNumber(cap, locale) })}
+    </p>
+  );
+}
+
 /** "By cost type": the computed and the real split, each with amount, share, quantity; tokens by model and the
- *  quantities on request. `modelsTo`: the full list of the models (null: every model here). The disclosure that holds
- *  it names it; the section carries the name for assistive technology. */
-export function ByType({ view, modelsTo }: { readonly view: CostView; readonly modelsTo: string | null }) {
+ *  quantities on request. `modelsTo`: the full list of the models. The disclosure that holds it names it; the section
+ *  carries the name for assistive technology. */
+export function ByType({ view, modelsTo }: { readonly view: CostView; readonly modelsTo: string }) {
   const { t } = useI18n();
   return (
     <section className="flex min-w-0 flex-col gap-3" aria-label={t('costs.types.title')} data-testid="costs.types">

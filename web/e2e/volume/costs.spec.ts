@@ -1,7 +1,7 @@
 // Volume gate (ADR-086 §4) and calm-page guard (ADR-796): the cost monitoring of the org (ADR-1010, 06-web.md section
 // 9.3) - the overview over 30 days, its full lists of every person, every task and every model of the period, and the page of one
 // person (the founder of the data set; a person without costs answers zeros, so the page stands also where the data set
-// has none) with its tasks.
+// has none) with its tasks and the full list of its models.
 import { orgPath, test } from './fixtures.ts';
 import { openView } from './views.ts';
 
@@ -15,6 +15,8 @@ export const COVERS = [
   'list:costs.tasks',
   'route:/o/:org/costs/models',
   'list:costs.models',
+  'route:/o/:org/costs/people/:user/models',
+  'list:costs.person.models',
 ];
 
 /** Loaded: the page shows the hub's answer (the headline figures, the full list's count, or its empty line). */
@@ -27,6 +29,16 @@ test('route:/o/:org/costs/models', async ({ volume }, info) => {
     ready: (page) => page.locator(MODELS_LOADED).first(),
     primary: (page) => page.getByTestId('costs.period.7d'),
     also: ['list:costs.models'],
+  });
+});
+
+test('route:/o/:org/costs/people/:user/models', async ({ volume }, info) => {
+  await openView(volume, info, {
+    id: 'route:/o/:org/costs/people/:user/models',
+    path: orgPath(volume.data, `/costs/people/${volume.data.founder}/models?period=30d`),
+    ready: (page) => page.locator(MODELS_LOADED).first(),
+    primary: (page) => page.getByTestId('costs.period.7d'),
+    also: ['list:costs.person.models'],
   });
 });
 
