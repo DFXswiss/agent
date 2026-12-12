@@ -263,6 +263,11 @@ RULES: tuple[TableRule, ...] = (
     TableRule("task_link", ORG_ROWS),
     # the tasks a person pinned to the top of "Who started whom" (ADR-715), open and ended ones: the org's rows
     TableRule("task_pin", ORG_ROWS),
+    # the central repository overview (ADR-1035): the watched list of the org and what its reader reported
+    TableRule("repo_watch", ORG_ROWS),
+    TableRule("repo_snapshot", ORG_ROWS),
+    TableRule("repo_item", ORG_ROWS),
+    TableRule("repo_change", ORG_ROWS, append_only=True),
     # who watches the org's tasks, open and ended watches, and whom a text of a task mentions (ADR-906 section 9)
     TableRule("task_watcher", ORG_ROWS),
     TableRule("task_mention", ORG_ROWS, append_only=True),
