@@ -218,6 +218,18 @@ def installation_key(app_id: int, installation: int, repository: str | None, per
     return "installation:" + hashlib.sha256(seed.encode("utf-8")).hexdigest()
 
 
+def app_gate(app_id: int) -> str:
+    """The rate gate's key of an App's own JWT requests, `app:<numeric App ID>`: one key for the central executors
+    (`ops.jwt_client`) and the CI controller (`ci.github.AppGitHub`), so the hub adds their requests up (ADR-1051)."""
+    return f"app:{app_id}"
+
+
+def installation_gate(installation: int) -> str:
+    """The rate gate's key of an App installation's tokens, `installation:<numeric installation ID>`: one key for the
+    central executors (`ops.app_client`) and the CI controller (`ci.github.AppGitHub`, ADR-1051)."""
+    return f"installation:{installation}"
+
+
 def lane_of(method: str, kind: str) -> str:
     """The lane of a request (module docstring, "Budget scheduler"): `write` for every write method and for every
     request of a step that already sent a write to a repository or a GraphQL mutation (`Note.wrote`, set by the client;

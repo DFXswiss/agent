@@ -1848,7 +1848,14 @@
    "MAX_EVENTS": "answer",
    "MAX_OWNERS": "answer",
    "MAX_SESSIONS": "answer",
-   "SECONDS_MAX": "integer"
+   "SECONDS_MAX": "integer",
+   "limit": "external"
+  },
+  "src/agent_hub/github_budgets/store.py": {
+   "limit": "external"
+  },
+  "src/agent_hub/github_budgets/view.py": {
+   "limit": "external"
   }
  },
  "slices": {
@@ -1888,6 +1895,9 @@
   },
   "src/agent_hub/http/readlog.py": {
    "hashlib.sha256(urlencode(pairs).encode('latin-1')).hexdigest()[:32]": "size"
+  },
+  "src/agent_runner/github/budgets.py": {
+   "hashlib.sha256(key.encode('utf-8')).hexdigest()[:32]": "size"
   },
   "src/agent_hub/http/writelog.py": {
    "route[:256]": "size"

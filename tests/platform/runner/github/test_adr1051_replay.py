@@ -24,29 +24,30 @@ def show(label: str, found: replay.Result) -> None:
     )
 
 
-def test_the_measured_hour_is_the_hour_github_reported() -> None:
-    """The calibration: 1 343 operations, about 5.2 counted requests per operation and 8.6 with the background work and
-    the CI controller, so the 6 750 were used up 35 minutes into the hour (14:42 of 14:07-15:07)."""
-    hourly = replay.per_hour(replay.MEASURED)
+def test_the_calibrated_hour_gives_the_total_github_reported() -> None:
+    """The calibration (only the total is measured): 1 343 operations, about 5.2 counted requests per operation and 8.6
+    with the background work and the CI controller, so the 6 750 were used up 35 minutes into the hour (14:42 of
+    14:07-15:07)."""
+    hourly = replay.per_hour(replay.CALIBRATED)
     total = sum(hourly.values())
     assert replay.OPERATIONS == 1343
-    assert 5.0 <= replay.MEASURED.mean <= 7.0  # inside the range of `BEFORE`
+    assert 5.0 <= replay.CALIBRATED.mean <= 7.0  # inside the range of `BEFORE`
     assert 8.4 < total / replay.OPERATIONS < 8.8
     assert 33 < replay.LIMIT / total * 60 < 37
-    assert hourly["write"] == pytest.approx(3103 + 122 * replay.MEASURED.ci_writes)
+    assert hourly["write"] == pytest.approx(3103 + 122 * replay.CALIBRATED.ci_writes)
     assert 2.0 <= replay.CUT.mean <= 2.5  # 59 % fewer counted requests, inside the range of `AFTER`
-    statuses = 122 * replay.MEASURED.ci_writes  # the CI controller's status writes are not #1052's
+    statuses = 122 * replay.CALIBRATED.ci_writes  # the CI controller's status writes are not #1052's
     cut = sum(replay.per_hour(replay.CUT).values()) - statuses
     assert cut == pytest.approx((total - statuses) * (1 - replay.CUT_SHARE))
 
 
 def test_the_cost_scales_with_its_mean() -> None:
-    doubled = replay.MEASURED.scaled(2)
+    doubled = replay.CALIBRATED.scaled(2)
     assert doubled.per_operation["github.comment"] == 16
-    assert doubled.background == 2 * replay.MEASURED.background
-    assert doubled.ci_writes == replay.MEASURED.ci_writes  # the controller's status writes per head stay
+    assert doubled.background == 2 * replay.CALIBRATED.background
+    assert doubled.ci_writes == replay.CALIBRATED.ci_writes  # the controller's status writes per head stay
     assert replay.at_mean(2.5).mean == pytest.approx(2.5)
-    assert replay.at_mean(6.0).background == pytest.approx(replay.MEASURED.background * 6.0 / replay.MEASURED.mean)
+    assert replay.at_mean(6.0).background == pytest.approx(replay.CALIBRATED.background * 6.0 / replay.CALIBRATED.mean)
 
 
 @pytest.mark.parametrize("mean", replay.AFTER)
@@ -83,9 +84,9 @@ def test_before_the_cuts_the_hour_s_reads_need_more_than_the_budget(mean: float)
     assert found.refused == 0
 
 
-def test_the_measured_hour_holds_reads_never_writes() -> None:
-    found = replay.replay(replay.MEASURED)
-    show("measured x1 6750", found)
+def test_the_calibrated_hour_holds_reads_never_writes() -> None:
+    found = replay.replay(replay.CALIBRATED)
+    show("calibrated x1 6750", found)
     assert found.waits["write"] == 0.0
     assert found.waits["ci"] == 0.0
     assert found.refused == 0

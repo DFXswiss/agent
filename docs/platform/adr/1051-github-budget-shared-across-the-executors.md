@@ -35,10 +35,12 @@ The platform's operation journal by type (all devices): `get_pull_request` 302, 
 `merge_base` 45, others about 126 - 1 343 operations. 6 750 counted requests in 35 minutes is about 11 550 an hour,
 some 8.6 per operation with the background work (the keeper, the conflict watch, the outcome reads) and the CI
 controller (section 6); about 600 of them were write methods in the busiest hour, about 3 100 an hour in the write
-lane once every request of a writing operation counts there (section 3). The split the replay uses
-(`tests/platform/runner/github/replay.py`, `MEASURED`): 6 996 requests of operations (5.2 per operation; write lane
-3 103, read lane 3 893), 4 310 of background work, a quarter of it the CI controller's polls, and 244 status writes
-of the CI controller (two per pushed head) - 11 550 an hour.
+lane once every request of a writing operation counts there (section 3). Only the operations per type and that total
+are measured (6 750 used up 35 minutes in, about 11 550 an hour extrapolated). The split the replay uses
+(`tests/platform/runner/github/replay.py`, `CALIBRATED`) is calibrated to that total, its parts are estimates from the
+code paths (follow-up 3): 6 996 requests of operations (5.2 per operation; write lane 3 103, read lane 3 893), 4 310 of
+background work, a quarter of it the CI controller's polls, and 244 status writes of the CI controller (two per pushed
+head).
 
 ## Options and their effect
 
@@ -124,7 +126,7 @@ when the writes do):
 
 | Requests per operation | Load | Budget | Write | Read | GitHub at 0 |
 |---|---|---:|---:|---:|---|
-| 5.2 (measured) | 1x | 6 750 | 0 s | 2 867 s (615 of 855 reads) | never |
+| 5.2 (calibrated to the measured total, split estimated) | 1x | 6 750 | 0 s | 2 867 s (615 of 855 reads) | never |
 | 5 / 6 / 7 | 1x | 6 750 | 0 s | 1 998 / 3 600 / 3 600 s | never |
 | 5 / 6 / 7 | 2x | 6 750 | 0 / 1 346 / 2 629 s | 3 600 s | 5: never; 6, 7: yes - the writes alone are 7 636 and 8 827 an hour |
 | 5 / 6 / 7 | 3x | 6 750 | 3 340 / 3 599 / 3 599 s | 3 600 s | yes - the writes alone are 9 667 and more |
@@ -161,12 +163,16 @@ needs a second installation or Enterprise Cloud - no scheduler makes the reads a
 The CI controller (`agent_runner.ci`, the App `dfx-agent`, formerly `dfx-agent-ci`) acts through the same installation
 and polls every repository every minute (open pull requests up to ten pages, the newest comments, the Review 1
 comments), with rate gates and a cache of its own: none of it reached the executors' figures. Its gates are now keyed
-like the executors' (`installation:<id>`, `app:<client id>` for its JWT), its requests are the type of work `ci` -
-background work, so its polls wait below the hub's floors while its status and check-run writes are writes by their
-method - and every tick (10 s) it reports its budgets through the local socket to the runner's CI area
-(`budgets`), which sends them to the hub like an executor's own report and hands the view back
-(`agent_runner.ci.budgets`). A runner without the operation, or a hub out of reach, leaves the controller on its own
-word, as for every executor.
+exactly like the executors' (`installation:<id>` with the numeric installation ID, `app:<id>` with the App's numeric
+ID for its JWT - from its configuration's `app.app_id`, else from its first `GET /app` - never the App's client ID),
+so the hub adds its requests to theirs; its requests are the type of work `ci` - background work, so its polls wait
+below the hub's floors while its status and check-run writes are writes by their method - and a background task of
+its own (`agent_runner.ci.budgets.Budgets.run`, like the daemon's `budgets.run`) reports its budgets every 10 s, or
+the period the hub named, through the local socket to the runner's CI area (`budgets`), which sends them to the hub
+like an executor's own report and hands the view back. Each report has a time limit of its own
+(`ci.budgets.REPORT_TIMEOUT_S`, 15 s): the controller's polls, its steps and its status writes never wait for the
+runner or the hub. A runner without the operation, a hub out of reach or a report over its time limit leaves the
+controller on its own word, as for every executor.
 
 ### 7. Webhook alarms
 

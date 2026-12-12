@@ -107,6 +107,8 @@ __all__ = [
 CI_KIND = "ci"
 """The type of work of the controller's requests (`quota.CALLER`): background work (`quota.BACKGROUND_KINDS`), its
 status and check-run writes in the write lane by their method (ADR-1051)."""
+APP_PENDING = "app:pending"
+"""The gate of the App's JWT while its numeric ID is not known yet (`AppGitHub.gates`)."""
 SHA = gitobj.OID_RE
 REF = re.compile(r"[A-Za-z0-9._/-]{1,255}")
 ARCHIVE_MAX = 2 * 1024**3
@@ -372,8 +374,12 @@ class AppGitHub:
     tokens: dict[int, tuple[str, float]] = field(default_factory=dict)
     gates: dict[str, RateGate] = field(default_factory=dict)
     """The rate gates by the quota they count against (ADR-1051): `installation:<id>` for an installation token, the
-    App's own (`app:<client id>`) for its JWT - the keys the central executors use for the same installation, so the
-    hub's view adds the controller's requests to theirs (`budgets.collect`)."""
+    App's own (`app:<numeric App ID>`) for its JWT - the keys the central executors use for the same installation and
+    App (`github.ops.app_client`, `github.ops.jwt_client`), so the hub's view adds the controller's requests to theirs
+    (`budgets.collect`). The App ID comes from the configuration (`app.app_id`) or, in an older one, from the first
+    `GET /app` (`app_id`); until then the JWT's gate is `APP_PENDING` and moves to its numeric key then."""
+    app_id: int | None = None
+    """The App's numeric ID as `GET /app` named it (`app_slug`); the configuration's `app.app_id` comes first."""
     cache: quota.ResponseCache = field(default_factory=quota.ResponseCache)
     events: list[str] | None = None
     """The webhook events of the App as `GET /app` named them last (`app_slug`), None before the first read."""
@@ -424,11 +430,25 @@ class AppGitHub:
         named = budgets.app_events(answer)
         self.events = None if named is None else named[1]  # ADR-1051 section 5: the webhook's events, for the hub
         self.slug = slug
+        self._learn_app_id(answer.data.get("id"))
         return slug
 
+    def _learn_app_id(self, value: object) -> None:
+        """The App's numeric ID of `GET /app` (`app_id`), kept once; the JWT's gate so far moves to its key."""
+        if self.config.app_id is not None or self.app_id is not None:
+            return
+        if not isinstance(value, int) or isinstance(value, bool) or value < 1:
+            return
+        self.app_id = value
+        pending = self.gates.pop(APP_PENDING, None)
+        if pending is not None:
+            self.gates.setdefault(self._app_gate(), pending)
+
     def _app_gate(self) -> str:
-        """The gate of the App's own JWT requests (`gates`)."""
-        return f"app:{self.config.client_id}"
+        """The gate of the App's own JWT requests (`gates`): `app:<numeric App ID>`, the key of the central executors
+        (`github.ops.jwt_client`); `APP_PENDING` while the ID is not known yet."""
+        known = self.config.app_id if self.config.app_id is not None else self.app_id
+        return APP_PENDING if known is None else quota.app_gate(known)
 
     async def token(self, installation_id: int) -> str:
         """An installation token (module docstring)."""
@@ -447,7 +467,7 @@ class AppGitHub:
         caller = quota.CALLER.set((CI_KIND, None))  # background work, its writes in the write lane (ADR-1051)
         try:
             token = await self.token(repository.installation_id)
-            async with self._client(token, f"installation:{repository.installation_id}") as client:
+            async with self._client(token, quota.installation_gate(repository.installation_id)) as client:
                 return await act(client)
         except TextRefused:
             # ADR-657: a status or release text with a vendor or model name of AI was refused before it was sent; the

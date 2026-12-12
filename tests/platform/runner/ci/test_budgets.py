@@ -16,7 +16,7 @@ import pytest
 from agent_runner.ci import budgets as ci_budgets
 from agent_runner.ci import controller
 from agent_runner.ci.area import Area
-from agent_runner.ci.github import CI_KIND, GitHubUnavailable
+from agent_runner.ci.github import APP_PENDING, CI_KIND, GitHubUnavailable
 from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.github import budgets as github_budgets
 from agent_runner.github import quota
@@ -50,18 +50,57 @@ def seen(budget: quota.Budget) -> None:
     budget.limit, budget.remaining, budget.reset = 6750, 4000, 9999999999.0
 
 
+APP_ID = 4242
+"""The App's numeric ID (`agent_doubles.ci.github` answers it to `GET /app`)."""
+
+
+def with_app_id() -> dict[str, Any]:
+    return {"client_id": "Iv23-test", "app_id": APP_ID, "key_file": "/nonexistent/app.pem"}
+
+
 def test_the_controller_counts_against_the_installation_and_its_polls_are_background_work() -> None:
     assert CI_KIND in quota.BACKGROUND_KINDS
     double = _github()
-    app = _app(double)
+    app = _app(double, app=with_app_id())
     repository = config().repositories[0]
     asyncio.run(app.open_pulls(repository))
     asyncio.run(app.status(repository, SHA, state="pending", context="agent/unit", description="queued"))
     installation = app.gates["installation:11"].budget("core")
     assert installation.counted == {"background": 1, "write": 1}
-    assert app.gates[f"app:{config().client_id}"].budget("core").counted == {"write": 1}  # the token's mint
+    assert app.gates[f"app:{APP_ID}"].budget("core").counted == {"write": 1}  # the token's mint, by the numeric ID
     assert quota.CALLER.get() == ("other", None)  # the type of work ends with the call
     assert app.owners() == [{"owner": REPO.split("/")[0].lower(), "open": 2}]
+
+
+def test_the_controller_s_keys_are_the_executors_keys_of_the_same_app_and_installation() -> None:
+    """The hub adds the controller's requests to the executors' only under the same identity: the executors key an
+    App's JWT `app:<numeric App ID>` and its tokens `installation:<numeric ID>` (`github.ops`, `quota.app_gate`,
+    `quota.installation_gate`), never the App's client ID, which `identity_of` would only report as a digest."""
+    double = _github()
+    app = _app(double, app=with_app_id())
+    repository = config().repositories[0]
+    asyncio.run(app.open_pulls(repository))
+    asyncio.run(app.app_slug())
+    executors = {quota.app_gate(APP_ID), quota.installation_gate(11)}
+    assert set(app.gates) == executors
+    assert {github_budgets.identity_of(key) for key in app.gates} == executors  # plain, not `key:<digest>`
+    assert all(not key.startswith("key:") for key in map(github_budgets.identity_of, app.gates))
+    assert str(config().client_id) not in "".join(app.gates)
+
+
+def test_without_the_app_id_in_its_configuration_the_controller_learns_it_from_get_app() -> None:
+    """An older configuration names only the client ID: the JWT's gate waits as `APP_PENDING` and moves, with its
+    counts, to `app:<numeric App ID>` once `GET /app` named the ID; a later answer changes nothing."""
+    double = _github()
+    app = _app(double)
+    asyncio.run(app.open_pulls(config().repositories[0]))  # the token's mint before the ID is known
+    assert app.gates[APP_PENDING].budget("core").counted == {"write": 1}
+    asyncio.run(app.app_slug())
+    assert APP_PENDING not in app.gates
+    assert app.gates[quota.app_gate(APP_ID)].budget("core").counted == {"write": 1, "background": 1}
+    double.faults["/app"] = [(200, {"id": 7, "slug": "dfx-agent"})]
+    asyncio.run(app.app_slug())
+    assert set(app.gates) == {quota.app_gate(APP_ID), quota.installation_gate(11)}
 
 
 def test_the_owners_add_up_their_repositories() -> None:
@@ -202,12 +241,84 @@ def test_the_runner_s_ci_area_sends_the_controller_s_report_to_the_hub() -> None
         asyncio.run(area(None).handle("budgets", body))
 
 
-def test_the_service_reports_every_tick_and_a_failed_report_is_one_line() -> None:
-    lines: list[str] = []
+class Hanging:
+    """A runner whose hub does not answer: the call never returns (the runner's own wait is 60 s and a resend)."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+
+    async def call(self, op: str, **body: Any) -> Mapping[str, Any]:
+        self.calls += 1
+        await asyncio.Event().wait()
+        raise AssertionError("unreachable")
+
+
+def test_a_report_the_runner_does_not_answer_ends_at_its_time_limit_and_gives_its_counts_back() -> None:
+    found, _link, lines, budget = reporter(ANSWER)
+    found.link, found.timeout = Hanging(), 0.05
+    assert ci_budgets.REPORT_TIMEOUT_S < 60  # below the runner's wait for a hub that does not answer
+    assert asyncio.run(asyncio.wait_for(found.report(), 5)) is None
+    assert lines == ["ci.budgets unanswered=timeout"]
+    assert budget.counted == {"background": 1}  # carried by the next report
+    assert budget.shared is None
+
+
+class Service:
+    """A controller of `serve` that counts its ticks; `stop_after` ticks end the service."""
+
+    def __init__(self, budgets: Any, stopping: asyncio.Event, stop_after: int) -> None:
+        self.config = type("Config", (), {"poll_seconds": 3600.0})()
+        self.metrics = type("Metrics", (), {"commit": "c"})()
+        self.heads: dict[Any, Any] = {}
+        self.build_rules: list[Any] = []
+        self.budgets = budgets
+        self.lines: list[str] = []
+        self.stopping, self.stop_after, self.ticks = stopping, stop_after, 0
+
+    def log(self, text: str) -> None:
+        self.lines.append(text)
+
+    def clock(self) -> float:
+        return 0.0
+
+    async def poll(self) -> None:
+        return None
+
+    async def advance(self) -> None:
+        self.ticks += 1
+        if self.ticks >= self.stop_after:
+            self.stopping.set()
+
+
+def test_a_hanging_hub_never_delays_the_controller_s_ticks() -> None:
+    """The report runs in a task of its own (`Budgets.run`): while the runner does not answer, the controller ticks on
+    at its own pace - 20 ticks of 10 ms take far less than one report's time limit - and stopping ends the report."""
+    found, _link, _lines, budget = reporter(ANSWER)
+    hanging = Hanging()
+    found.link = hanging
+
+    async def main() -> Service:
+        stopping = asyncio.Event()
+        service = Service(found, stopping, stop_after=20)
+        await asyncio.wait_for(
+            controller.serve(service, stopping=stopping, textfile_dir=None, tick_s=0.01),  # type: ignore[arg-type]
+            2.0,
+        )
+        return service
+
+    service = asyncio.run(main())
+    assert service.ticks == 20
+    assert hanging.calls == 1  # the report was under way the whole time
+    assert service.lines == ["ci.started commit=c"]
+    assert budget.shared is None
+
+
+def test_the_reports_run_every_period_and_a_failed_report_is_one_line(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(github_budgets, "PERIOD_S", 0.0)
     stopping = asyncio.Event()
     calls = 0
 
-    class Budgets:
+    class Failing(ci_budgets.Budgets):
         async def report(self) -> None:
             nonlocal calls
             calls += 1
@@ -215,25 +326,25 @@ def test_the_service_reports_every_tick_and_a_failed_report_is_one_line() -> Non
                 stopping.set()
             raise GitHubUnavailable("boom")
 
-    class Controller:
-        config = type("Config", (), {"poll_seconds": 3600.0})()
-        metrics = type("Metrics", (), {"commit": "c"})()
-        heads: dict[Any, Any] = {}  # noqa: RUF012
-        build_rules: list[Any] = []  # noqa: RUF012
-        budgets = Budgets()
+    lines: list[str] = []
+    found = Failing(_app(_github()), Link(ANSWER), lines.append)
 
-        def log(self, text: str) -> None:
-            lines.append(text)
-
-        def clock(self) -> float:
-            return 0.0
-
-        async def poll(self) -> None:
-            return None
-
-        async def advance(self) -> None:
-            return None
-
-    asyncio.run(controller.serve(Controller(), stopping=stopping, textfile_dir=None, tick_s=0.0))  # type: ignore[arg-type]
+    asyncio.run(asyncio.wait_for(found.run(stopping), 5))
     assert calls == 2
-    assert lines.count("ci.budgets_failed error=GitHubUnavailable") == 2
+    assert lines == ["ci.budgets_failed error=GitHubUnavailable"] * 2
+
+
+def test_the_next_report_comes_after_the_period_the_hub_named() -> None:
+    found, link, _lines, _budget = reporter({**ANSWER, "next": 1})
+    stopping = asyncio.Event()
+
+    async def main() -> None:
+        task = asyncio.create_task(found.run(stopping))
+        await asyncio.sleep(0.5)
+        assert len(link.calls) == 1  # the hub named 1 s
+        await asyncio.sleep(0.8)
+        assert len(link.calls) == 2
+        stopping.set()
+        await asyncio.wait_for(task, 1)
+
+    asyncio.run(main())

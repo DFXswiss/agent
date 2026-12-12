@@ -308,7 +308,8 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "github_owner_word": ("latest", "one row per executor and GitHub owner with an active hook (ADR-1051)"),
         "github_budget_count": (
             "record",
-            "the executors' GitHub requests per identity, resource and minute: a few rows an hour (ADR-1051, E-66)",
+            "the executors' GitHub requests: one row per identity, resource and minute a report arrived - 60 rows an"
+            " hour per reported budget, 1 440 a day, kept (ADR-1051, E-66)",
         ),
         "github_budget_window": (
             "record",

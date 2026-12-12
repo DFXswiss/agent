@@ -11,9 +11,11 @@ reset.
 **What an operation costs** (`Cost`): the counted `core` requests per operation of a type - `read` the requests of a
 type that only reads, `write` those of a type that writes (`quota.WRITE_KINDS`, all in the write lane) - the
 background requests per hour (the branch keeper, the conflict watch, the outcome reads and the CI controller's polls,
-`CI_SHARE` of them) and the CI controller's status and check-run writes per pushed head (`ci_writes`). `MEASURED` is
-calibrated to the hour: 1 343 operations, about 5.2 counted requests per operation and 8.6 with the background work,
-so the budget of 6 750 was used up 35 minutes into the hour as GitHub reported. `at_mean` scales its profile of the
+`CI_SHARE` of them) and the CI controller's status and check-run writes per pushed head (`ci_writes`). `CALIBRATED`
+is calibrated to the hour, not measured by type: only the operations per type (the journal) and the total are
+measured - GitHub's 6 750 used up 35 minutes into the hour, about 11 550 an hour extrapolated. Its requests per type,
+the background total, `CI_SHARE` and `ci_writes` are estimates from the code paths, chosen so that 1 343 operations at
+about 5.2 counted requests each and 8.6 with the background work give that total. `at_mean` scales its profile of the
 types and its background work to another mean cost per operation: `BEFORE` (5, 6 and 7 counted requests per
 operation, the code before #1052) and `AFTER` (2, 2.5 and 3, after it); `CUT` is #1052's
 request's measured cut of 59 % of the counted requests on a test load (ADR-1051, "Options").
@@ -97,7 +99,7 @@ class Cost:
         return sum(COUNTS[kind] * self.per_operation[kind] for kind in COUNTS) / OPERATIONS
 
 
-MEASURED = Cost(
+CALIBRATED = Cost(
     {
         "github.get_pull_request": 6,
         "github.bundle": 4,
@@ -114,18 +116,20 @@ MEASURED = Cost(
     },
     background=4310,
 )
-"""The hour as GitHub counted it: 6 996 requests of operations, 4 310 of background work and 244 status writes of the
-CI controller, 11 550 an hour."""
+"""The hour calibrated to GitHub's total (module docstring): an estimated split of 6 996 requests of operations, 4 310
+of background work and 244 status writes of the CI controller into the 11 550 an hour extrapolated from the measured
+6 750 in 35 minutes. Only that total and the operations per type are measured; the requests per type, the background
+total, `CI_SHARE` and `ci_writes` are estimates (ADR-1051, follow-up 3)."""
 
 
 def at_mean(mean: float) -> Cost:
-    """`MEASURED`'s profile of the types and its background work scaled to `mean` counted requests per operation."""
-    return MEASURED.scaled(mean / MEASURED.mean)
+    """`CALIBRATED`'s profile of the types and its background work scaled to `mean` counted requests per operation."""
+    return CALIBRATED.scaled(mean / CALIBRATED.mean)
 
 
 CUT_SHARE = 0.59
 """#1052's measured cut of the counted requests on a test load."""
-CUT = at_mean(MEASURED.mean * (1 - CUT_SHARE))
+CUT = at_mean(CALIBRATED.mean * (1 - CUT_SHARE))
 BEFORE = (5.0, 6.0, 7.0)
 """Counted requests per operation before #1052."""
 AFTER = (2.0, 2.5, 3.0)

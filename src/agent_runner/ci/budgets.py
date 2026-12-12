@@ -1,7 +1,7 @@
 """The CI controller's GitHub budgets in the hub's shared view (ADR-1051 sections 2 and 5).
 
 The controller acts through the same App installation as the central executors (the App `dfx-agent`), with rate gates
-of its own (`ci.github.AppGitHub.gates`). Every tick (`controller.serve`) `Budgets.report` collects them like an
+of its own (`ci.github.AppGitHub.gates`). Every period (`run`) `Budgets.report` collects them like an
 executor does (`github.budgets.collect`) together with the App's webhook events (`GET /app` with the App's JWT at the
 start and hourly, `read_events`, `AppGitHub.events`) and the open pull requests per GitHub owner of the repositories
 it polls (`AppGitHub.owners`), and hands them over the local socket to the CI area of the runner (`budgets`,
@@ -9,13 +9,20 @@ it polls (`AppGitHub.owners`), and hands them over the local socket to the CI ar
 budget is kept on the controller's gates (`github.budgets.take`): its polls are background work and wait below the
 hub's floors, its status and check-run writes never.
 
-A report the runner did not take (an older runner without the operation, the hub out of reach, the socket down) gives
-its counts back (`github.budgets.give_back`); the controller then goes by GitHub's word alone. A change of that state
-is one log line (`ci.budgets unanswered=<code>`, `ci.budgets answered`).
+The reports run in a background task of their own (`run`, started by `controller.serve`, like the daemon's
+`github.budgets.run`): every `github.budgets.PERIOD_S`, or the period the hub's last answer named. The controller's
+polls, steps and writes never wait for a report, and a report waits for the runner at most `REPORT_TIMEOUT_S`: the
+runner waits for the hub up to its control deadline and one resend, and a hung hub must not hold the next report.
+
+A report the runner did not take (an older runner without the operation, the hub out of reach, the socket down, no
+answer within `REPORT_TIMEOUT_S`) gives its counts back (`github.budgets.give_back`); the controller then goes by
+GitHub's word alone. A change of that state is one log line (`ci.budgets unanswered=<code>`, `ci.budgets answered`).
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -25,6 +32,10 @@ from agent_runner.ci.link import LinkDown, LinkRefused
 from agent_runner.github import budgets
 
 OP = "budgets"
+REPORT_TIMEOUT_S = 15.0
+"""How long one report waits for the runner's answer (module docstring): longer than a hub that answers at all needs,
+far below the runner's wait for a hub that does not (its control deadline of 60 s and one resend)."""
+TIMEOUT = "timeout"
 
 
 @dataclass
@@ -38,6 +49,8 @@ class Budgets:
     """Why the last report was not taken (None: it was)."""
     events_at: float = float("-inf")
     """When the App's webhook events were last read (`read_events`)."""
+    timeout: float = REPORT_TIMEOUT_S
+    """The time limit of one report's call to the runner (`REPORT_TIMEOUT_S`)."""
 
     def body(self) -> tuple[dict[str, Any], list[budgets.Taken]]:
         """The report and what it took of each budget."""
@@ -71,7 +84,7 @@ class Budgets:
         if not body["budgets"] and not body["apps"] and not body["owners"]:
             return None
         try:
-            answer = await self.link.call(OP, **body)
+            answer = await asyncio.wait_for(self.link.call(OP, **body), self.timeout)
         except LinkRefused as refused:
             budgets.give_back(taken)
             self._state(refused.code)
@@ -80,7 +93,25 @@ class Budgets:
             budgets.give_back(taken)
             self._state("link_down")
             return None
+        except TimeoutError:
+            budgets.give_back(taken)
+            self._state(TIMEOUT)
+            return None
         found: Mapping[str, Any] = answer
         budgets.take(taken, found, self.github.wall())
         self._state(None)
         return found
+
+    async def run(self, stopping: asyncio.Event) -> None:
+        """The background task of the reports (module docstring) until `stopping`; a report that fails is one log line
+        (`ci.budgets_failed`) and the next period tries again."""
+        while not stopping.is_set():
+            period = budgets.PERIOD_S
+            try:
+                answer = await self.report()
+                if answer is not None:
+                    period = budgets.period_of(answer)
+            except Exception as error:  # the task stays; the log names the class only
+                self.log(f"ci.budgets_failed error={type(error).__name__}")
+            with contextlib.suppress(TimeoutError):
+                await asyncio.wait_for(stopping.wait(), period)
