@@ -1520,6 +1520,58 @@
     {
       "action": "read.me.host",
       "group": "read"
+    },
+    {
+      "action": "workflow.put",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.archive",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.put",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.archive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.workflow",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.workflows",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow",
+      "group": "read"
+    },
+    {
+      "action": "read.org.resolutions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topics.work",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.work",
+      "group": "read"
+    },
+    {
+      "action": "read.task.transitions",
+      "group": "read"
     }
   ]
 }

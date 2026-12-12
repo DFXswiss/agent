@@ -79,7 +79,9 @@ All of them are read fresh right before the merge call; the driver passes `head_
 2. The A38 guard's status of the head is `success`. That status already carries the defect-free Review 1 comment
    counted on this head, a Review 2 comment without blocking defects (one review for an opener in
    `one_review_authors`), the local CI report started after Review 1 or its waiver, and the policy and migration
-   checks.
+   checks. For a repository in `a38.guard_removed` of the approval policy (today `DFXswiss/agent`), which runs no guard,
+   the condition is the gate's verdict instead: the newest check run `agent/approval` on the head from the App
+   `check_app_id` is `success` (ADR-871, second addendum of 2026-12-11).
 3. Stricter than the guard: the newest second-run comment counted on this head reports `defects` 0. The guard lets a
    second run with defects that do not block the merge (`blocks_merge` false) pass; auto-merge does not, because no
    person looks at such defects before the merge. For an opener in `one_review_authors` without a second run this
@@ -226,7 +228,8 @@ device chooses, admits or schedules anything for auto-merge, and no working-mode
    lifecycle reconciliation reads it; whether the base is listed in `auto_merge.bases` of the trusted
    `.github/pr-guard.json` on the default branch (default `["develop"]`), whether it is a release branch the hub named,
    the default branch, a base of `a38.exclude`, or a base of a release rule; the state of the A38 guard's status on the
-   head; the newest counted second-run comment of the head (`clean` with defects 0, `defects`, `missing`, or
+   head (for a repository in `a38.guard_removed`, the state of the gate's `agent/approval` from the App `check_app_id`
+   instead, point 2 of section 3); the newest counted second-run comment of the head (`clean` with defects 0, `defects`, `missing`, or
    `waived` for an opener in `one_review_authors` without a second run); the state of the head's and the merge
    commit's checks as Ready reads them and of `agent/migrations`; `mergeable` with `mergeable_state` `clean`; a still
    current `CHANGES_REQUESTED`; whether the workgroup's merge criteria and separate duties of ADR-094 hold for the merge

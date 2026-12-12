@@ -477,6 +477,35 @@ agent-platform task unlink --task <task_id> --link <link_id>
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
 ```
 
+Workflows, statuses and resolutions (work management; where the hub has it switched off every command below ends with
+`work_management_off`). The three statuses `todo`, `inProgress`, `completed` are the categories of a status: a topic
+uses the built-in default workflow, whose statuses are the three categories, or a workflow of its own with further
+statuses, transitions and conditions, which the hub enforces. `task edit --status` moves a task to the default status
+of a category; `task move` to any status of the workflow of its topic.
+
+```sh
+agent-platform task transitions --task <task_id>   # the moves the task may take now and what blocks each
+agent-platform task move --task <task_id> --to "In review"            # a status by name or ID
+agent-platform task move --task <task_id> --to Done --resolution "Won't do"   # or --resolution none
+# refused: transition_not_allowed, or condition_failed with `conditions` (assignee_required, resolution_required)
+agent-platform workflow list --org <org_id>                           # --archived: the archived ones as well
+agent-platform workflow show --org <org_id> --workflow <workflow_id>
+# admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
+# conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
+agent-platform workflow save --org <org_id> --file workflow.json
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # only while no topic uses it
+agent-platform workflow unarchive --org <org_id> --workflow <workflow_id>
+agent-platform resolution list --org <org_id>
+agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # stays on the tasks that hold it
+agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
+agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
+agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
+# --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+# names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
+```
+
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
 encrypted here; the hub sees only IDs, codes and the links between task IDs. A value of a unique field that another
 task of the topic holds is refused (`unique_taken`); while another task of the topic has values this tool cannot open,
@@ -536,10 +565,13 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
 # current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
-# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state|workflow_status|resolution:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
-#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation, and with work
+#   management workflow_status (a task's own status by name or ID; empty in the default status of its category,
+#   which is asked as status = todo AND workflow_status IS EMPTY), resolution (empty also for the built-in one) and
+#   status_changed (the time of the last status change)
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
 #   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
@@ -795,7 +827,8 @@ agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch 
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
-once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
+approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
 mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
 auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the

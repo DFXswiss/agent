@@ -150,6 +150,31 @@ def test_the_state_is_imported_into_a_running_main_session_of_the_new_vm(
     assert orch.mcp_socket(SESSION_ID) == str(context.config.orch_mcp_socket)
 
 
+def test_the_moved_orchestrator_serves_its_tools_and_takes_telegram_again(
+    orch: Orchestrator, context: ControlContext, tool: FakeTool, reloads: Reloads, session: Session
+) -> None:
+    """ADR-320 section 4 (2026-12-12): on the new VM, before the hub-ordered restore, the session has no orchestrator -
+    no MCP socket (only its read tools) and a Telegram text is refused; after the import the tool's MCP server serves,
+    the session's agent is reloaded with it (the write tools are back) and a Telegram text becomes a prompt again."""
+    task = "0193000a-0000-7000-8000-00000000000e"
+    answer = {"event_id": "0193000a-0000-7000-8000-0000000000e1", "scope_seq": 3, "session_id": SESSION_ID}
+    orch.task = {SESSION_ID: task}.get
+    tool.answers["telegram-prompt --session"] = {"ok": True, **answer}
+    set_state(context, "idle")
+    with pytest.raises(OrchestratorError) as before:
+        orch.mcp_socket(SESSION_ID)
+    assert code(before) == "not_found"
+    with pytest.raises(OrchestratorError) as refused:
+        orch.telegram(SESSION_ID, "hello", "0193000a-0000-7000-8000-0000000000a1")
+    assert code(refused) == "not_found"
+    orch.import_state(SESSION_ID, STATE)
+    assert tool.serving
+    assert reloads.calls == [SESSION_ID]
+    assert orch.mcp_socket(SESSION_ID) == str(context.config.orch_mcp_socket)
+    assert orch.telegram(SESSION_ID, "hello", "0193000a-0000-7000-8000-0000000000a1") == answer
+    assert tool.inputs[-1]["task_id"] == task
+
+
 def test_an_import_only_where_it_fits(
     orch: Orchestrator,
     context: ControlContext,

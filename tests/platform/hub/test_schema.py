@@ -125,6 +125,10 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("device_id", U),  # KOR-57, migration 0032 (ADR-082 section 6)
         ("device_sig", B),
         ("handover_sig", B),
+        ("vm_claim", T),  # ADR-320 section 4, migration 20261212103500_orchestrator_vm_claim
+        ("vm_claim_at", TS),
+        ("vm_claim_outcome", T),
+        ("vm_claim_missing_since", TS),
     ],
     # the owner of the key, for the export (rule E-66, migration 20261210092541_removed_archives)
     "request_nonce": [("key_id", T), ("nonce", T), ("seen_at", TS), ("owner_kind", T), ("owner_id", U)],
@@ -331,6 +335,11 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("model_id", T),  # ADR-641, migration 0094_task_model: the model chosen for the task
         ("moved_at", TS),  # ADR-631, migration 0103_task_move_marks: the cooldown of capacity.rebalance
         ("move_after_turn", TS),
+        # ADR-906 section 1, migration 20261211180655_workflows: the own status in the workflow of the task's topic
+        # (NULL: the default status of the category), the resolution and the time of the last status change
+        ("status_id", U),
+        ("resolution_id", U),
+        ("status_at", TS),
         ("handling", T),  # ADR-1012, migration 20261212092241_task_handling: todo, session or orchestrator
         ("model_by_role", BOOL),  # the same migration: the hub stored the role model as the task's model
     ],
@@ -346,6 +355,54 @@ EXPECTED: dict[str, list[tuple[str, str]]] = {
         ("kind", T),
         ("created_by", U),
         ("created_at", TS),
+    ],
+    # workflows with their statuses and transitions, the resolutions of an organization and the workflow a topic
+    # uses (ADR-906 section 1, migration 20261211180655_workflows): IDs, codes, positions and times; names are sealed
+    "workflow": [
+        ("id", U),
+        ("org_id", U),
+        ("version", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+        ("archived_by", U),
+    ],
+    "workflow_status": [
+        ("id", U),
+        ("workflow_id", U),
+        ("org_id", U),
+        ("category", T),
+        ("position", INT),
+        ("category_default", BOOL),
+        ("archived_at", TS),
+        ("archived_by", U),
+        ("move_to", U),
+    ],
+    "workflow_transition": [
+        ("id", U),
+        ("workflow_id", U),
+        ("org_id", U),
+        ("from_status_id", U),
+        ("to_status_id", U),
+        ("conditions", J),
+        ("position", INT),
+        ("archived_at", TS),
+    ],
+    "resolution": [
+        ("id", U),
+        ("org_id", U),
+        ("position", INT),
+        ("created_by", U),
+        ("created_at", TS),
+        ("archived_at", TS),
+    ],
+    "topic_workflow": [
+        ("topic_id", U),
+        ("org_id", U),
+        ("workflow_id", U),
+        ("mapping", J),
+        ("updated_by", U),
+        ("updated_at", TS),
     ],
     # the tasks a person pinned to the top of "Who started whom" (ADR-715, migration 0096_task_pins): IDs and the
     # times; an unpin ends the row, the hub does not delete it (E-66)
@@ -1779,6 +1836,7 @@ def test_only_the_hub_schema_and_the_trigger_functions_exist(owner: psycopg.Conn
             ("session_binding_fixed",),
             ("task_number",),
             ("task_status",),
+            ("task_workflow_status",),
             ("vault_send_subject",),
             *((f"{table}_removed",) for table in ARCHIVED),
         ]
@@ -2279,7 +2337,14 @@ def test_writer_rights(migrated_db: HubDatabase, owner: psycopg.Connection[Any])
             "monitor_run",
             "monitor_hit",
             "monitor_wake",
+            "workflow",
+            "workflow_status",
+            "workflow_transition",
+            "resolution",
+            "topic_workflow",
         ):
+            # workflows, statuses, transitions and resolutions are archived and a topic's workflow is replaced, never
+            # deleted (E-66; ADR-906 section 1, migration 20261211180655_workflows);
             # a pin is ended, never deleted (E-66; ADR-715, migration 0096_task_pins); the current access order of a
             # session is replaced by its newest one, never deleted (ADR-818, migration 20261210100509_access_decisions);
             # a vault item is revoked by a mark, never deleted (ADR-904 S1a, migration 20261210225037_vault_items); a
@@ -2342,6 +2407,7 @@ def test_public_has_no_rights(migrated_db: HubDatabase, owner: psycopg.Connectio
         "task_number",
         "session_agent_path",
         "task_status",
+        "task_workflow_status",
         "prune_terminal",
         "prune_browser",
         "device_presence_kept",

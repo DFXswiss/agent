@@ -35,7 +35,10 @@ MAX_SEQ = 10**16 - 1
 KINDS = frozenset(rule.kind for rule in KIND_RULES)
 ROUTED_ONLY = "session.input"
 """A kind of the log no route takes any more (ADR-484): readable where it is stored, never appended."""
-_KINDS_RE = re.compile(r"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,31}")
+_KINDS_RE = re.compile(r"[a-z_]+(\.[a-z_]+)?(,[a-z_]+(\.[a-z_]+)?){0,63}")
+"""`kinds` of a scope read: at most 64 kinds - every kind of the matrix fits in one read, which the web client's pull
+after `resync` names (all kinds but the bulk ones, `web/src/core/store/focus.ts` `OTHER_KINDS`); the text is at most
+1024 characters (the contract's `maxLength`)."""
 
 
 class EventItem(BaseModel):

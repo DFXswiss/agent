@@ -4881,6 +4881,32 @@
           "user"
         ],
         "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "workflow.profile",
+        "right": "org_admin",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
+          "ref": "set",
+          "task": "empty",
+          "wg": "empty"
+        },
+        "kind": "resolution.profile",
+        "right": "org_admin",
+        "scope": "org"
+      },
+      {
+        "authors": [
+          "user"
+        ],
+        "header": {
           "ref": "entry",
           "task": "empty",
           "wg": "empty"

@@ -378,6 +378,7 @@ def test_item_kinds_match_the_table_check() -> None:
         "access_observation",
         "access_refused",
         "job_memory",
+        "orchestrator_claim",
     }
     for kind in ITEM_KINDS:
         assert f"'{kind}'" in widened
