@@ -297,16 +297,29 @@ def test_a_5_hour_window_without_a_reset_resets_at_the_latest_5_hours_after_its_
     assert _course(row) == ([NOW, NOW + 4 * H, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
 
 
-def test_a_window_without_a_reset_whose_latest_reset_passed_is_free_again_just_after_now() -> None:
-    """Read 6 hours ago, its 5 hours have reset by now at the latest: the page still shows the reading (50 %), the
-    preview 100 % just after now."""
-    row = record("f6", (Window("five_hour", 50, None),), read=NOW - 6 * H)
+@pytest.mark.parametrize("ago", [6 * H, 5 * H], ids=["passed", "exactly-now"])
+def test_a_window_without_a_reset_whose_latest_reset_passed_is_free_again_just_after_now(ago: int) -> None:
+    """Read 6 hours ago (or exactly 5), its 5 hours have reset by now at the latest: the page still shows the reading
+    (50 %), the preview 100 % just after now - never at now itself, which is the page's point."""
+    row = record("f6", (Window("five_hour", 50, None),), read=NOW - ago)
     assert summary.outlook(row, NOW) == summary.Outlook(None, None, (Window("five_hour", 50, NOW + summary.SETTLE_MS),))
     assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [50.0, 100.0, 100.0])
 
 
-def test_a_deferral_that_already_ended_counts_just_after_now() -> None:
-    row = summary.file_row(file_entry("seat-late", "deferred", 30, NOW + 2 * H, until=summary.when(NOW - MINUTE)))
+def test_the_moments_of_a_subscription_lie_in_now_exclusive_to_the_end_inclusive() -> None:
+    """`outlook_moments` names the moments in `(now, now + length]`: a reset exactly at now is no moment (the point at
+    now is the page's figure, which already counts it free), a reset exactly at the end is one."""
+    row = record("m1", (Window("five_hour", 40, NOW), Window("seven_day", 60, NOW + D)))
+    assert summary.moments_of(row, NOW, D) == {NOW + D}
+    assert summary.changes([row], NOW, D) == [NOW + D]
+    assert summary.moments_of(row, NOW, D - 1) == set()
+    x, values = _course(row)
+    assert (x, values) == ([NOW, NOW + D, NOW + summary.PREVIEW_MS], [40.0, 100.0, 100.0])
+
+
+@pytest.mark.parametrize("ended", [NOW - MINUTE, NOW], ids=["passed", "exactly-now"])
+def test_a_deferral_that_already_ended_counts_just_after_now(ended: int) -> None:
+    row = summary.file_row(file_entry("seat-late", "deferred", 30, NOW + 2 * H, until=summary.when(ended)))
     assert summary.outlook(row, NOW) == summary.Outlook(
         None, NOW + summary.SETTLE_MS, (Window(summary.FULLEST, 30, NOW + 2 * H),)
     )
@@ -316,14 +329,18 @@ def test_a_deferral_that_already_ended_counts_just_after_now() -> None:
     )
 
 
-def test_a_used_up_subscription_whose_used_up_window_already_reset_is_held_without_a_known_end() -> None:
-    """Used up without a release, and its only window at 100 % has reset already: that window is free now and does
-    not hold it, so nothing foreseeable ends what does - held (`unknown_release`), as the rule of `outlook` says."""
-    row = record("r0", (Window("seven_day", 100, NOW - H),), state="exhausted")
+@pytest.mark.parametrize("reset", [NOW - H, NOW], ids=["passed", "exactly-now"])
+def test_a_used_up_subscription_whose_used_up_window_already_reset_is_held_without_a_known_end(reset: int) -> None:
+    """Used up without a release, and its only window at 100 % has reset already (or resets exactly at now, where
+    `free_percent` counts it free): that window does not hold it, so nothing foreseeable ends what does - held
+    (`unknown_release`), as the rule of `outlook` says; it counts at now (0 %) and leaves the line just after it."""
+    row = record("r0", (Window("seven_day", 100, reset),), state="exhausted")
     found = summary.outlook(row, NOW)
     assert found is not None
     assert (found.held, found.release) == (summary.HELD_UNKNOWN, None)
-    assert summary.preview([row], LINES[:1], NOW)["lines"][0]["held"] == [{"reason": "unknown_release", "count": 1}]
+    line = summary.preview([row], LINES[:1], NOW)["lines"][0]
+    assert line["held"] == [{"reason": "unknown_release", "count": 1}]
+    assert _course(row) == ([NOW, NOW + summary.SETTLE_MS, NOW + summary.PREVIEW_MS], [0.0, None, None])
 
 
 def test_a_used_up_subscription_without_a_release_waits_for_the_last_of_its_used_up_windows() -> None:
