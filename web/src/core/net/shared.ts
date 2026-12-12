@@ -8,10 +8,13 @@
 //   wait in the lock's queue; their channel reads a stream made of the relayed frames, so `LiveChannel` runs unchanged
 //   in every tab: each tab keeps its own cursors, pulls its own gaps and loads its own data from the hub (push is a
 //   hint, pull is the truth) – only the frames travel between the tabs, never a hub answer.
-// - A follower's stream asks the leader for its newest `hello` (`join`); the leader answers with the heads raised by
-//   every `event` frame it relayed since, so a tab whose stored cursors are newer than the stream's first `hello` keeps
-//   them (the channel would set a cursor above its head back to the head). With it the follower pulls what it lacks and
-//   is live. The leader's channel state reaches every follower (`report`): while the leader waits to reconnect, every
+// - A follower's stream asks the leader for its newest `hello` (`join`). The answer, to that tab only, is a replay of
+//   that `hello` (`replayHello`): its heads raised by every `event` frame relayed since, its `hub_time` moved forward
+//   by the time since the leader got it (so the joining tab's hub clock offset is the leader's). A relayed or
+//   replayed `hello` can still name a head below a cursor that came from a pull to the hub head (seqs never sent as
+//   `event` frames, frames dropped before a `resync`, or another tab's pull: the profile's tabs share the stored
+//   cursors); `LiveChannel` then asks the hub before it moves a cursor back, so only a restored hub resets one. With
+//   it the follower pulls what it lacks and is live. The leader's channel state reaches every follower (`report`): while the leader waits to reconnect, every
 //   follower's stream ends with the same code and the time of the leader's next attempt (`down`), so all tabs show
 //   the same state, "too many open windows or devices" after `429 rate_limited` included.
 // - Hand-over: the lock is released when the leader's channel stops (sign-out, org switch, another query), when its
@@ -29,7 +32,7 @@ import { Handover, type LiveState, type SseItem, SseParser } from './sse';
 import { HubError, type SignedClient } from './signedFetch';
 
 /** The protocol of lock and channel names (a new relay format takes a new version). */
-export const SHARE_PROTOCOL = 'agent-live.v1';
+export const SHARE_PROTOCOL = 'agent-live.v2';
 
 /** What the shared stream needs of `navigator.locks`. */
 export interface ShareLocks {
@@ -127,6 +130,25 @@ export function helloOf(text: string): { data: Record<string, unknown>; heads: R
   return { data, heads };
 }
 
+/** A `hello` the leader got at `at` (ms of its clock), with the heads raised since. */
+export interface KeptHello {
+  readonly data: Record<string, unknown>;
+  readonly heads: Record<string, number>;
+  readonly at: number;
+}
+
+/**
+ * The replay of a kept `hello` for a tab that joins at `now`: the current heads and a `hub_time` moved forward by the
+ * time since the leader got the `hello`, so the joining tab's hub clock offset is the leader's (a `hub_time` that is
+ * no time stays as it is). Its heads can still be below a cursor the tab pulled to the hub head; the channel then asks
+ * the hub before it moves a cursor back (`LiveChannel`).
+ */
+export function replayHello(hello: KeptHello, now: number): string {
+  const hubTime = typeof hello.data.hub_time === 'string' ? Date.parse(hello.data.hub_time) : Number.NaN;
+  const moved = Number.isFinite(hubTime) ? { hub_time: new Date(hubTime + now - hello.at).toISOString() } : {};
+  return JSON.stringify({ ...hello.data, heads: hello.heads, ...moved });
+}
+
 /** Raises the head of an `event` frame's scope to its `scope_seq` (a malformed frame changes nothing). */
 export function raiseHead(heads: Record<string, number>, text: string): void {
   const data = parsed(text);
@@ -165,10 +187,10 @@ interface Member {
   /** The leader's requests of the real stream. */
   readonly streams: Set<AbortController>;
   /**
-   * Leader: the newest `hello` of the open stream, its `heads` raised by every relayed `event` frame since, so a tab
-   * that joins later never moves its cursors back below what the stream already delivered.
+   * Leader: the newest `hello` of the open stream, when it came, its `heads` raised by every relayed `event` frame
+   * since; a tab that joins gets its replay (`replayHello`).
    */
-  hello: { readonly data: Record<string, unknown>; readonly heads: Record<string, number> } | null;
+  hello: KeptHello | null;
   /** Leader: its channel waits to reconnect (or stopped for good). */
   down: Down | null;
 }
@@ -423,8 +445,10 @@ export class SharedStream {
       member.channel.postMessage({ kind: 'comment' } satisfies Message);
       return;
     }
-    if (item.event === 'hello') member.hello = helloOf(item.data);
-    else if (item.event === 'event' && member.hello !== null) raiseHead(member.hello.heads, item.data);
+    if (item.event === 'hello') {
+      const hello = helloOf(item.data);
+      member.hello = hello === null ? null : { ...hello, at: this.#now() };
+    } else if (item.event === 'event' && member.hello !== null) raiseHead(member.hello.heads, item.data);
     member.channel.postMessage({ kind: 'frame', event: item.event, data: item.data } satisfies Message);
   }
 
@@ -446,10 +470,10 @@ export class SharedStream {
     for (const body of member.bodies) body.enqueue(bytes);
   }
 
-  /** A tab joined: it gets the newest `hello` of the open stream with the current heads, or the leader's wait. */
+  /** A tab joined: it gets the replay of the open stream's newest `hello` (`replayHello`), or the leader's wait. */
   #answer(member: Member, to: string): void {
     if (member.hello !== null) {
-      const data = JSON.stringify({ ...member.hello.data, heads: member.hello.heads });
+      const data = replayHello(member.hello, this.#now());
       member.channel.postMessage({ kind: 'frame', event: 'hello', data, to } satisfies Message);
     } else if (member.down !== null) {
       member.channel.postMessage({ kind: 'down', ...member.down, to } satisfies Message);

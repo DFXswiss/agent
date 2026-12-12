@@ -271,6 +271,36 @@ describe('live wiring', () => {
     leader.stop();
   });
 
+  it('a tab whose cursor came from its own pull beyond the last relayed event keeps it when it joins', async () => {
+    const locks = new FakeLocks();
+    const bus = new FakeBus();
+    const share = { locks, channel: bus.channel, lifecycle: null };
+    const a = setup({ [SCOPE]: 1 });
+    const leader = await connectLive({ ...a.wiring, share, user: 'u' });
+    await settle();
+    const c = a.client.last;
+    c.frame('hello', { stream_id: ORG, heads: { [SCOPE]: 1 }, hub_time: '' });
+    for (const seq of [2, 3]) c.frame('event', { scope_id: SCOPE, ...stored(seq) });
+    await settle();
+    // seqs 4-7 are `browser.action` events (never sent as `event` frames); the new tab's stored cursor 7 came from a
+    // pull to the hub head (the browser profile's IndexedDB is shared), above every head the leader saw
+    const b = setup({ [SCOPE]: 7 });
+    const late = await connectLive({ ...b.wiring, share, user: 'u' });
+    await settle();
+    expect(b.store.getState().connection.status).toBe('live');
+    // the replay's head (3) is below the cursor: one pull from the cursor asks the hub, whose head is 7 - kept
+    expect(b.client.pulls).toEqual([`${SCOPE}:7`]);
+    expect(b.ingested).toEqual([]);
+    c.frame('event', { scope_id: SCOPE, ...stored(8) });
+    await settle();
+    expect(b.ingested.map(([scope, items]) => [scope, items.map((i) => i.scope_seq)])).toEqual([[SCOPE, [8]]]);
+    b.timers.advance(SAVE_INTERVAL_MS);
+    await settle();
+    expect(b.saved).toEqual([{ [SCOPE]: 8 }]);
+    late.stop();
+    leader.stop();
+  });
+
   it('works with the defaults (system timers, no frame listener)', async () => {
     const t = setup();
     const { timers: _timers, onFrame: _onFrame, random: _random, now: _now, ...wiring } = t.wiring;

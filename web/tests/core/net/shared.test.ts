@@ -9,6 +9,7 @@ import {
   helloOf,
   messageOf,
   raiseHead,
+  replayHello,
   SHARE_PROTOCOL,
   shareName,
   SharedStream,
@@ -34,6 +35,8 @@ const state = (patch: Partial<LiveState>): LiveState => ({
 function world() {
   const locks = new FakeLocks();
   const bus = new FakeBus();
+  /** The clock of every tab (one machine). */
+  const clock = { now: NOW };
   const tab = (id: string, lifecycle: FakeLifecycle | null = null) => {
     const client = new FakeLiveClient();
     const leads: number[] = [];
@@ -42,7 +45,7 @@ function world() {
       share: { locks, channel: bus.channel, lifecycle },
       user: USER,
       id,
-      now: () => NOW,
+      now: () => clock.now,
       onLead: () => leads.push(1),
     });
     const open = async (target = TARGET, abort = new AbortController()) => {
@@ -52,7 +55,7 @@ function world() {
     };
     return { client, shared, open, leads };
   };
-  return { locks, bus, tab };
+  return { locks, bus, tab, clock };
 }
 
 describe('names and messages', () => {
@@ -110,6 +113,26 @@ describe('names and messages', () => {
     for (const malformed of ['x', '{"scope_seq":9}', '{"scope_id":"a","scope_seq":-1}', '{"scope_id":"a"}'])
       raiseHead(hello.heads, malformed);
     expect(hello.heads).toEqual({ a: 5, n: 2 });
+  });
+
+  it('replays a kept hello with the current heads and the hub time moved by the time since', () => {
+    const at = Date.parse('2026-12-12T10:00:00.000Z');
+    const kept = {
+      data: { stream_id: 'x', heads: { a: 1 }, hub_time: '2026-12-12T09:59:58.000Z' },
+      heads: { a: 4 },
+      at,
+    };
+    // two hours later: the hub clock moved two hours as well (the leader's offset of -2 s stays)
+    expect(JSON.parse(replayHello(kept, at + 7_200_000))).toEqual({
+      stream_id: 'x',
+      heads: { a: 4 },
+      hub_time: '2026-12-12T11:59:58.000Z',
+    });
+    // a hub time that is no time, or none, stays as it is
+    for (const hub_time of ['soon', 7, undefined]) {
+      const replayed = JSON.parse(replayHello({ ...kept, data: { hub_time } }, at + 1000)) as Record<string, unknown>;
+      expect(replayed).toEqual({ hub_time, heads: { a: 4 } });
+    }
   });
 });
 
@@ -171,6 +194,7 @@ describe('shared stream', () => {
     expect(own.text).toBe(': hi\n\nevent: hello\ndata: {"heads":{"s":1}}\n\nevent: task\ndata: {"id":"t"}\n\n');
     expect(relayed.text).toBe(':\n' + frameText('hello', '{"heads":{"s":1}}') + frameText('task', '{"id":"t"}'));
     const late = await c.open();
+    // the replay of the stream's hello, for the late tab only
     expect(late.text).toBe(frameText('hello', '{"heads":{"s":1}}'));
     // the answer to the late tab's join is for it only
     expect(relayed.text).toBe(':\n' + frameText('hello', '{"heads":{"s":1}}') + frameText('task', '{"id":"t"}'));
@@ -204,6 +228,20 @@ describe('shared stream', () => {
     const c = w.tab('c');
     const waiting = await c.open();
     expect(waiting.text).toBe('');
+  });
+
+  it('a tab that joins two hours later gets the hub clock of now, not of the first hello', async () => {
+    const w = world();
+    const a = w.tab('a');
+    const b = w.tab('b');
+    await a.open();
+    a.client.last.frame('hello', { stream_id: 'x', heads: {}, hub_time: new Date(NOW + 3000).toISOString() });
+    await settle();
+    w.clock.now = NOW + 7_200_000;
+    const late = await b.open();
+    const data = JSON.parse(late.text.split('\n')[1]!.slice('data: '.length)) as { hub_time: string };
+    // the leader's offset (+3 s) is the joining tab's offset
+    expect(Date.parse(data.hub_time) - w.clock.now).toBe(3000);
   });
 
   it("the leader's wait reaches every follower with its time, also a tab that joins during it", async () => {
@@ -297,6 +335,7 @@ describe('shared stream', () => {
     b.client.last.frame('hello', { heads: {} });
     await settle();
     expect(lead.text).toBe('event: hello\ndata: {"heads":{}}\n\n');
+    // a live hello of the new leader's stream reaches the followers unchanged (it still detects a restored hub)
     expect(third.text).toBe(frameText('hello', '{"heads":{}}'));
     // the last tab closes: nobody holds or waits for the lock
     b.shared.close();

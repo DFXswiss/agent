@@ -31,6 +31,9 @@
 // so the banner says why (06-web.md section 12.5). A `Handover` (the tab of the browser profile's shared stream changed,
 // `core/net/shared.ts`) reconnects at once, without counting a failed attempt; `retryNow` ends a waiting backoff when
 // this tab becomes the leader, but never the wait of a refused stream (the hub's `Retry-After` holds for every tab).
+// A `hello` head below a cursor moves the cursor back only when the hub's own head (a pull from the cursor) is below it
+// too (a restored hub): a `hello` relayed or replayed by the shared stream can be older than a cursor this tab, or
+// another tab of the profile, pulled to the hub head.
 import { HubError, type SignedClient } from './signedFetch';
 import { Cursors } from './cursors';
 
@@ -179,8 +182,9 @@ export const SYSTEM_TIMERS: Timers = {
  * The wait after a refused stream (`429 rate_limited`, the bound of open streams) when the hub's `Retry-After` is
  * missing or invalid: the hub names 15 s, its heartbeat, because a closed stream frees its place by its next heartbeat
  * (03-api.md section 5). Not `RATE_RETRY_FALLBACK_S` of `core/credentials/subscriptions.ts` (1 s): that one waits for
- * the request bucket of a session key, which refills ten requests a second; a stream place frees far more slowly. The
- * header itself is read by `retryAfterOf` of `signedFetch.ts`, as for every signed request.
+ * the request bucket of a session key, which refills ten requests a second; nor `RETRY_FALLBACK_S` of
+ * `core/community/engine.ts` (6 s, one refill of the posting bucket): a stream place frees only when another stream
+ * ends. The header itself is read by `retryAfterOf` of `signedFetch.ts`, as for every signed request.
  */
 export const STREAM_RETRY_FALLBACK_S = 15;
 /** The longest `Retry-After` the channel honours for a stream (a larger value waits this long and asks again). */
@@ -510,12 +514,22 @@ export class LiveChannel {
       const head = heads[scope];
       if (!isSeq(head)) continue;
       const cursor = cursors.get(scope);
-      if (cursor === undefined || head < cursor) {
-        // a new scope starts at its head; a head below the cursor means the hub was restored: start over there
+      if (cursor === undefined) {
+        // a new scope starts at its head
         cursors.reset(scope, head);
         this.#ahead.delete(scope);
       } else if (head > cursor) {
         await this.#pull(scope, generation, signal);
+      } else if (head < cursor) {
+        // a head below the cursor: a restored hub, or a head older than the cursor (a `hello` relayed or replayed by
+        // the browser profile's shared stream, `core/net/shared.ts`, while this tab's cursor came from a pull to the
+        // hub head - its own or another tab's, the stored cursors are shared): the hub's own head decides. It is below
+        // the cursor only on a restored hub, which starts over there; any other head the pull has reached already
+        const actual = await this.#pull(scope, generation, signal);
+        if (actual !== null) {
+          cursors.reset(scope, actual);
+          this.#ahead.delete(scope);
+        }
       }
     }
     this.#live();
@@ -577,16 +591,22 @@ export class LiveChannel {
     const handle = this.#timers.setTimeout(() => {
       // `#close` cancels every repair, so the generation is still current here
       this.#repairs.delete(scope);
-      this.#task(generation, (signal) => this.#pull(scope, generation, signal));
+      this.#task(generation, async (signal) => void (await this.#pull(scope, generation, signal)));
     }, REPAIR_DELAY_MS);
     this.#repairs.set(scope, handle);
   }
 
   /**
    * Pulls a scope from its cursor up to the hub's head (skipping ahead beyond `MAX_BACKFILL`); with `kinds` only these
-   * kinds, without skipping ahead (`resync`, module comment).
+   * kinds, without skipping ahead (`resync`, module comment). Gives the hub's head of the last page (null for a scope
+   * that is no longer readable).
    */
-  async #pull(scope: string, generation: number, signal: AbortSignal, kinds?: readonly string[]): Promise<void> {
+  async #pull(
+    scope: string,
+    generation: number,
+    signal: AbortSignal,
+    kinds?: readonly string[],
+  ): Promise<number | null> {
     const cursors = this.#options.cursors;
     // every pulled scope has a cursor: `hello`/`resync` pull known scopes, a gap frame set one in `#accept`
     let after = cursors.get(scope)!;
@@ -605,7 +625,7 @@ export class LiveChannel {
           cursors.forget(scope);
           this.#ahead.delete(scope);
           this.#cancelRepair(scope);
-          return;
+          return null;
         }
         throw error;
       }
@@ -628,12 +648,12 @@ export class LiveChannel {
         cursors.advance(scope, head);
         this.#cancelRepair(scope);
         const ahead = this.#ahead.get(scope);
-        if (ahead === undefined) return;
+        if (ahead === undefined) return head;
         for (const seq of ahead) if (seq <= head) ahead.delete(seq);
         // frames beyond a stale head leave a gap: repair again later
         if (ahead.size === 0) this.#ahead.delete(scope);
         else this.#scheduleRepair(scope, generation);
-        return;
+        return head;
       }
       after = Math.max(after, page.next_after);
     }

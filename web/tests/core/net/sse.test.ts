@@ -163,6 +163,35 @@ describe('live channel', () => {
     expect(t.states.map((s) => s.status)).toEqual(['connecting', 'syncing', 'live']);
   });
 
+  it('asks the hub before it moves a cursor back: an older hello keeps the cursor, a restored hub resets it', async () => {
+    const SCOPE_C = '01930000-0000-7000-8000-00000000000c';
+    const t = setup({ cursors: { [SCOPE_A]: 7, [SCOPE_B]: 2, [SCOPE_C]: 9 } });
+    // the hub: A's head is 8 (A's cursor 7 came from a pull to the hub head, seqs never sent as frames included),
+    // B's head 3, C was restored to 4
+    const hubHeads: Record<string, number> = { [SCOPE_A]: 8, [SCOPE_B]: 3, [SCOPE_C]: 4 };
+    t.client.pull = (scope, after) => {
+      const head = hubHeads[scope]!;
+      return { events: head > after ? [stored(head)] : [], next_after: null, head };
+    };
+    t.channel.start();
+    await settle();
+    // a relayed or replayed hello, older than A's cursor
+    t.client.last.frame('hello', hello({ [SCOPE_A]: 3, [SCOPE_B]: 3, [SCOPE_C]: 2 }));
+    await settle();
+    expect(t.client.pulls).toEqual([`${SCOPE_A}:7`, `${SCOPE_B}:2`, `${SCOPE_C}:9`]);
+    // A keeps its cursor and gets what the hub holds beyond it; C starts over at the hub's own head, not the hello's
+    expect(t.cursors.snapshot()).toEqual({ [SCOPE_A]: 8, [SCOPE_B]: 3, [SCOPE_C]: 4 });
+    expect(t.seqs()).toEqual(['a8', 'b3']);
+    expect(t.status()).toBe('live');
+    // a scope the hub no longer lets this user read is forgotten, as on any pull
+    t.client.pull = () => {
+      throw new HubError('not_found', 404);
+    };
+    t.client.last.frame('hello', hello({ [SCOPE_A]: 1 }));
+    await settle();
+    expect(t.cursors.get(SCOPE_A)).toBeUndefined();
+  });
+
   it('ignores malformed heads and does not pull a scope that is up to date', async () => {
     const t = setup({ cursors: { [SCOPE_A]: 4 } });
     t.channel.start();
@@ -279,6 +308,8 @@ describe('live channel', () => {
 
   it('starts over at the head when the hub reports a head below the cursor (restored hub)', async () => {
     const t = setup({ cursors: { [SCOPE_A]: 9 } });
+    // the restored hub's own head, read with a pull from the cursor, is below the cursor too
+    t.client.pull = () => ({ events: [], next_after: null, head: 4 });
     t.channel.start();
     await settle();
     t.client.last.frame('hello', hello({ [SCOPE_A]: 4 }));
