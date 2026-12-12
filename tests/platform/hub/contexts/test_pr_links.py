@@ -137,7 +137,11 @@ def test_a_device_link_carries_its_sealed_body_and_is_listed(checkpoints: Checkp
     single = {key: value for key, value in row.items() if key not in ("epoch", "tag")}
     assert error(scene.reader.browser.get(f"{links(checkpoints)}/1/{TAG}")) == (200, single)
     for client in (scene.reader.browser, agent_client(hub, UUID(scene.reader.id))):
-        assert error(client.get(links(checkpoints))) == (200, {"items": [row], "next_cursor": None})
+        # `titles`: the listed task has no title event yet (PR-LIST-OPEN)
+        assert error(client.get(links(checkpoints))) == (
+            200,
+            {"items": [row], "next_cursor": None, "titles": {task: None}},
+        )
     for client in (scene.stranger.browser, agent_client(hub, UUID(scene.stranger.id))):
         assert error(client.get(links(checkpoints))) == (404, {"error": "not_found"})
     # a body that is not of the sealed form is refused at its pointer, as an older hub refuses the field
@@ -500,7 +504,7 @@ def test_the_hub_produces_the_shared_fixture_of_outcomes(checkpoints: Checkpoint
     # `auto_merge` (ADR-695 section 10 point 7)
     watched = [{**item, "watch": None, "auto_merge": NO_AUTO_MERGE} for item in expected]
     status, page = error(scene.reader.browser.get(links(checkpoints), params={"task": task}))
-    assert (status, page) == (200, {"items": watched, "next_cursor": None})
+    assert (status, page) == (200, {"items": watched, "next_cursor": None, "titles": {task: None}})
     merged = {key: value for key, value in expected[0].items() if key not in ("epoch", "tag")}
     found = error(scene.reader.browser.get(f"{links(checkpoints)}/1/{expected[0]['tag']}"))
     assert found == (200, {**merged, "watch": None, "auto_merge": NO_AUTO_MERGE})

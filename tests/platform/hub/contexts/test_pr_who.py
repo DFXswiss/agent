@@ -164,6 +164,25 @@ def test_each_task_names_its_assignee_and_the_events_that_opened_it(checkpoints:
     assert tasks[other]["opened"] == []
 
 
+def test_the_list_names_the_newest_title_of_each_listed_task(checkpoints: Checkpoints, ops: Ops) -> None:
+    """PR-LIST-OPEN: `GET /v1/workgroups/{wg}/pr-links` carries `titles` - per task of the page its newest `task.meta`
+    exactly as stored (null without one) - so a client names the listed tasks without reading every title event of the
+    workgroup."""
+    scene, desk = ops.scene, ops.desk
+    task, _main, _review = created(checkpoints, ops)  # two title events
+    titled(ops, task, 1)
+    path = f"/v1/workgroups/{scene.wg}/pr-links"
+    status, page = error(scene.reader.browser.get(path, params={"state": "open"}))
+    assert status == 200
+    newest = desk.rows("SELECT max(scope_seq) FROM hub.event WHERE task_id = %s AND kind = 'task.meta'", UUID(task))
+    assert list(page["titles"]) == [task]
+    assert page["titles"][task]["scope_seq"] == newest[0][0]
+    assert page["titles"][task]["event"]["header"]["task"] == task
+    # an empty page names no title
+    empty = error(scene.reader.browser.get(path, params={"state": "open", "task": new_id()}))[1]
+    assert (empty["items"], empty["titles"]) == ([], {})
+
+
 def test_a_workgroup_the_caller_does_not_read_is_never_looked_at(checkpoints: Checkpoints, ops: Ops) -> None:
     scene, desk = ops.scene, ops.desk
     hidden = hidden_workgroup(ops)

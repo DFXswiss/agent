@@ -1779,7 +1779,9 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   device. A row reads by itself only a link whose kept state the hub does not call current ("Updating…" beside it),
   one without a kept state and a kept conflict ("Fix conflicts" needs the pull request itself, a fork is not fixable;
   `readsByItself`); the read runs in the background and its answer replaces the kept state in the row as it arrives,
-  while a failed read leaves the kept state with the failure's reason.
+  while a failed read leaves the kept state with the failure's reason. When the platform's own watch reads a pull
+  request (the device of the task's session, ADR-608) and its state changes, the hub sends the live frame `pr_watch`
+  to the readers of the workgroup and the row shows the new kept state at once (`core/store/slices/pulls.ts` `frames`).
 - **Fix conflicts** (users with `task:write`, only for a conflict in the same repository) posts the fixed platform
   instruction v1 (`core/pulls/instruction.ts`, equal to `agent_platform/pulls.py`) as an ordinary prompt to the
   linked task (`POST /v1/tasks/{task}/prompts`), so the task's own conversation resumes (ADR-072). After the send it

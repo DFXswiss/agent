@@ -36,6 +36,26 @@ and a `checking` one ten seconds more, before it printed anything. `--limit` cut
   conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves
   it, with the reason). A row whose `watch` is not of the `pr_watch` form is refused like a malformed outcome.
 
+## The titles of the listed tasks
+`pr list` named its tasks by reading and verifying every title event of the workgroup (about 0.8 ms each in the tool:
+450 ms of a 665 ms run with 400 tasks, growing with the workgroup's whole history).
+- `GET /v1/workgroups/{wg}/pr-links` adds `titles` (`api/workgroup-pr-links.response.json`, optional for an older
+  hub): per task of the page its newest `task.meta` event exactly as stored, or null; one indexed query
+  (`agent_hub.contexts.store.titles`).
+- `agent-platform` verifies only these, once: a verified title is kept in `titles.json` of the tool's state (`0600`,
+  checked like `state.json`), keyed by the SHA-256 of the task and the exact stored event, so an unchanged title needs
+  no verification and a changed or new one is verified; `--fresh` verifies every one again. Without `titles` (an older
+  hub) it reads every title event as before.
+
+## Live state of the rows
+- New browser frame `pr_watch` `{wg_id, epoch, tag, watch}` (`ws/sse/pr_watch.json`, `objects.json#/$defs/
+  frame_pr_watch`; fixtures `ws/sse/pr_watch/`, `ws/sse/frame/valid/pr-watch.json`, two invalid frames): sent after a
+  device's watch report (`POST /v1/device/pr-watch`) that changed what a reader is shown of a link - a first report,
+  another state, another conflict, or a state the hub no longer called current read again -, only to the readers of
+  the link's workgroup; a `checking` of a stored state and a report that only confirms a current state send nothing.
+- The web client applies it to a link it holds (`core/store/slices/pulls.ts` `frames`): the row of the open "Pull
+  requests" view shows the new kept state at once.
+
 ## Who is responsible for a pull request
 Owner addition of 2026-12-12: enter a pull request, get the responsible task (number, title, link) and person within
 100 ms at the hub.

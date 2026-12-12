@@ -39,6 +39,7 @@ import {
 } from '../../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../../src/core/store/slices/tasks';
 import { createStore } from '../../../src/core/store';
+import { applyFrame } from '../../../src/core/net/frames';
 import { taskRow, taskWorld } from '../tasks/world';
 
 const REF = { repo: 'Org/Repo', number: 4 };
@@ -484,6 +485,46 @@ describe('slice pulls', () => {
     expect(lastState(ready())).toEqual(state());
     expect(lastState(null)).toBeNull();
     expect(lastState({ status: 'checking' })).toBeNull();
+  });
+
+  it('takes the kept state of a pr_watch frame for a link it holds, and nothing else (PR-LIST-OPEN)', () => {
+    const store = createStore();
+    listPage(store, listKey(WGID, null), [link('a')], null, true);
+    const id = `${WGID} 1 a`;
+    const watch = {
+      state: 'conflict',
+      checked_at: '2026-12-12T10:00:00.000Z',
+      conflict_since: null,
+      told_at: null,
+      current: true,
+    };
+    const frame = { wg_id: WGID, epoch: 1, tag: 'a', watch };
+    expect(applyFrame(store, 'pr_watch', frame, 0)).toBe(1);
+    expect(store.getState().pulls.links[id]!.watch).toEqual({
+      state: 'conflict',
+      checkedAt: '2026-12-12T10:00:00.000Z',
+      current: true,
+    });
+    // malformed frames, and a link the browser does not hold, change nothing
+    const before = store.getState().pulls;
+    for (const bad of [
+      null,
+      { ...frame, wg_id: 5 },
+      { ...frame, tag: 5 },
+      { ...frame, epoch: 1.5 },
+      { ...frame, watch: { ...watch, state: 'dirty' } },
+      { ...frame, watch: { ...watch, checked_at: 5 } },
+      { ...frame, watch: { ...watch, current: 'yes' } },
+      { ...frame, watch: 'x' },
+    ]) {
+      applyFrame(store, 'pr_watch', bad, 0);
+    }
+    expect(store.getState().pulls).toBe(before);
+    applyFrame(store, 'pr_watch', { ...frame, tag: 'b' }, 0);
+    expect(store.getState().pulls).toBe(before);
+    // no report any more: the row has no kept state
+    applyFrame(store, 'pr_watch', { ...frame, watch: null }, 0);
+    expect('watch' in store.getState().pulls.links[id]!).toBe(false);
   });
 });
 

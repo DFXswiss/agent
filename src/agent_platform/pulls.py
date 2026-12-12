@@ -64,6 +64,8 @@ the fields): the tool prints them as the hub serves them (contracts/changes/PR-L
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 import re
 import time
 from collections.abc import Iterator
@@ -335,9 +337,17 @@ def _older_hub(error: PlatformError) -> bool:
     return error.fields.get("hub_error") == "request_invalid" and not error.detail
 
 
-def _pages(account: Account, wg: str, task: str | None, open_only: bool = False) -> Iterator[dict[str, Any]]:
+def _pages(
+    account: Account,
+    wg: str,
+    task: str | None,
+    open_only: bool = False,
+    titles: dict[str, Any] | None = None,
+) -> Iterator[dict[str, Any]]:
     """The rows of the workgroup's list, page by page; `open_only`: only the links the hub keeps as open
-    (`state=open`, PR-LIST-OPEN), or every link from a hub before it."""
+    (`state=open`, PR-LIST-OPEN), or every link from a hub before it. `titles` collects the hub's `titles` of every
+    page (the newest stored `task.meta` of each listed task) and is emptied with `None` under `OLDER` when a page has
+    none (a hub before it)."""
     cursor: str | None = None
     state = {"state": "open"} if open_only else {}
     while True:
@@ -349,6 +359,12 @@ def _pages(account: Account, wg: str, task: str | None, open_only: bool = False)
                 raise
             state = {}
             continue
+        if titles is not None:
+            sent = answer.get("titles")
+            if isinstance(sent, dict):
+                titles.update(sent)
+            else:
+                titles[OLDER] = None
         yield from rows_of(answer, "items")
         following = answer.get("next_cursor")
         if not isinstance(following, str) or not following or following == cursor:
@@ -356,29 +372,77 @@ def _pages(account: Account, wg: str, task: str | None, open_only: bool = False)
         cursor = following
 
 
-def _titled(account: Account, org: str, wg: str, items: list[dict[str, Any]], task: str | None = None) -> None:
-    """Each item's verified task title; with `task` only that task's title events are read."""
-    if items:
+OLDER = ""
+"""The mark in the collected titles of a list page without `titles` (a hub before PR-LIST-OPEN)."""
+
+
+def title_key(task_id: str, stored: dict[str, Any]) -> str:
+    """The key of a verified title in `titles.json` (`state.Home.load_titles`): the SHA-256 of the task and the exact
+    stored event, so another event, or the same one named for another task, is another key and is verified."""
+    text = json.dumps([task_id, stored], sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _titled(
+    account: Account,
+    org: str,
+    wg: str,
+    items: list[dict[str, Any]],
+    task: str | None = None,
+    *,
+    sent: dict[str, Any] | None = None,
+    fresh: bool = False,
+) -> None:
+    """Each item's verified task title. From the hub's `titles` of the list (`sent`, PR-LIST-OPEN): only the listed
+    tasks' newest title events, each verified once and then taken from `titles.json` while it is unchanged (`fresh`
+    verifies every one again); an event that does not verify names no title. Without them (a hub before it, or a
+    single link) every title event of the workgroup is read (with `task` only that task's)."""
+    if not items:
+        return
+    if sent is None or OLDER in sent:
         found = tasks.titles(account, org, wg, task)
         for item in items:
             item["title"] = found.get(item["task_id"])
+        return
+    known = account.home.load_titles()
+    learned = False
+    names: dict[str, str | None] = {}
+    for task_id in dict.fromkeys(str(item["task_id"]) for item in items):
+        stored = sent.get(task_id)
+        if not isinstance(stored, dict):
+            names[task_id] = None
+            continue
+        key = title_key(task_id, stored)
+        if not fresh and key in known:
+            names[task_id] = known[key]
+            continue
+        title = involvement.open_title(account, (org, wg), task_id, stored)
+        names[task_id] = title
+        if title is not None:
+            known.pop(key, None)
+            known[key], learned = title, True
+    if learned:
+        account.home.save_titles(known)
+    for item in items:
+        item["title"] = names[str(item["task_id"])]
 
 
 def wg_links(
-    account: Account, org: str, wg: str, task: str | None, *, open_only: bool = False
+    account: Account, org: str, wg: str, task: str | None, *, open_only: bool = False, fresh: bool = False
 ) -> tuple[list[dict[str, Any]], int]:
     """The opened links of a workgroup (of one task; `open_only`: those the hub keeps as open) and the number of rows
-    left out."""
+    left out, each with its task's title (`_titled`)."""
     ring = account.keys(org)
     items: list[dict[str, Any]] = []
     skipped = 0
-    for row in _pages(account, wg, task, open_only):
+    sent: dict[str, Any] = {}
+    for row in _pages(account, wg, task, open_only, sent):
         opened = open_row(org, wg, row.get("epoch"), row.get("tag"), row, ring=ring)
         if opened is None or (task is not None and opened["task_id"] != task):
             skipped += 1
             continue
         items.append(opened)
-    _titled(account, org, wg, items, task)
+    _titled(account, org, wg, items, task, sent=sent, fresh=fresh)
     return items, skipped
 
 
@@ -556,7 +620,7 @@ def pr_list(
     links: list[dict[str, Any]] = []
     skipped = 0
     for place_org, place_wg in groups:
-        items, left_out = wg_links(account, place_org, place_wg, task, open_only=not every)
+        items, left_out = wg_links(account, place_org, place_wg, task, open_only=not every, fresh=fresh)
         if status:
             _with_states(account, (place_org, place_wg, task), items, seconds, fresh=fresh, read_stale=False)
         links.extend(items)

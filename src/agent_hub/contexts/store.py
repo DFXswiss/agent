@@ -134,6 +134,7 @@ from agent_hub.crypto.encoding import b64u_decode, b64u_encode, canonical, forma
 from agent_hub.crypto.errors import CryptoError
 from agent_hub.device.access import DeviceView
 from agent_hub.errors import HubError
+from agent_hub.events.read import stored_json
 from agent_hub.handover import runs
 from agent_hub.sessions import rows
 from agent_hub.sessions.effects import Effects
@@ -834,7 +835,26 @@ def list_links(
             for row in rows[:limit]
         ],
         "next_cursor": None if last is None else _cursor(last[6], last[0], last[1]),
+        "titles": titles(connection, wg_id, list(dict.fromkeys(row[3] for row in rows[:limit]))),
     }
+
+
+_TITLES = (
+    "SELECT t.id, e.scope_seq, e.received_at, e.header_text, e.ct, e.sig FROM hub.task t"
+    " LEFT JOIN LATERAL (SELECT scope_seq, received_at, header_text, ct, sig FROM hub.event"
+    " WHERE task_id = t.id AND scope_id = t.wg_id AND kind = 'task.meta' ORDER BY scope_seq DESC LIMIT 1) e ON true"
+    " WHERE t.id = ANY(%s) AND t.wg_id = %s"
+)
+
+
+def titles(connection: Connection, wg_id: UUID, tasks: list[UUID]) -> dict[str, Any]:
+    """`titles` of the list (PR-LIST-OPEN): per task of the page its newest `task.meta` event exactly as stored, null
+    without one - a client names the listed tasks from these instead of reading every title event of the workgroup.
+    One indexed query (`event (task_id, scope_seq)`); the hub never reads the title."""
+    if not tasks:
+        return {}
+    rows = connection.execute(_TITLES, (tasks, wg_id)).fetchall()
+    return {str(row[0]): None if row[1] is None else stored_json(row[1:6]) for row in rows}
 
 
 def _user_audit(

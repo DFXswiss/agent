@@ -71,6 +71,8 @@ class Index:
     """How often `GET /v1/me/pr-involvement` was asked."""
     who_edit: Callable[[Json], Json] | None = None
     """Changes the answer of `GET /v1/me/pr-involvement` (a hub that answers other forms)."""
+    older_titles: bool = False
+    """A hub before PR-LIST-OPEN: the list answers no `titles`."""
     older_responsible: bool = False
     """A hub before PR-LIST-OPEN: the task rows of `GET /v1/me/pr-involvement` carry no `assignee_id` and `opened`."""
     older_list: bool = False
@@ -201,6 +203,20 @@ def selected(found: Index, query: dict[str, str], wg: str) -> list[Json] | tuple
     return rows
 
 
+def newest_title(hub: HubFake, task_id: str) -> Json | None:
+    """The task's newest `task.meta` event as the double stores it, None without one or for an unknown task."""
+    task = hub.tasks.get(task_id)
+    if task is None:
+        return None
+    row = task["task"]
+    stored = [
+        item
+        for item in hub.events.get(row["wg_id"], [])
+        if item["event"]["header"]["kind"] == "task.meta" and item["event"]["header"]["task"] == task_id
+    ]
+    return stored[-1] if stored else None
+
+
 def install(hub: HubFake) -> None:
     found = index(hub)
 
@@ -227,7 +243,10 @@ def install(hub: HubFake) -> None:
         start, limit = int(request.query.get("cursor", "0")), int(request.query.get("limit", "100"))
         page = rows[start : start + limit]
         following = str(start + limit) if start + limit < len(rows) else None
-        return 200, {"items": [listed(r) for r in page], "next_cursor": following}
+        answer: Json = {"items": [listed(r) for r in page], "next_cursor": following}
+        if not found.older_titles:  # PR-LIST-OPEN: the newest stored title event of each listed task
+            answer["titles"] = {r["task_id"]: newest_title(hub, r["task_id"]) for r in page}
+        return 200, answer
 
     def create(request: Request, body: Json, wg: str) -> tuple[int, Any]:
         refused = place(request, wg, True)

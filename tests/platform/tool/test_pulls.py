@@ -8,6 +8,7 @@ from __future__ import annotations
 import base64
 import json
 import re
+import stat
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, cast
@@ -21,6 +22,7 @@ from agent_runner.crypto.ids import uuid7
 from agent_runner.crypto.log.state import WG
 
 from .conftest import Tool
+from .fakes import pulls as pulls_fake
 from .fakes.pulls import device_link, index
 from .fakes.relay import opened, relay
 from .hubfake import HubFake, User
@@ -522,9 +524,13 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     listed = tool.run("pr", "list", "--task", task)[1]["links"]
     assert [(i["number"], i["title"]) for i in listed] == [(6, "Fix the login bug")]
     assert index(hub).list_queries[-1] == {"limit": "200", "task": task, "state": "open"}
+    # a hub without the list's `titles`: `--task` reads only that task's title events
+    index(hub).older_titles = True
+    assert tool.run("pr", "list", "--task", task)[1]["links"][0]["title"] == "Fix the login bug"
     titles = [r.query for r in hub.requests if r.path == f"/v1/scopes/{wg}/events"]
     assert titles
     assert titles[-1].get("task") == task
+    index(hub).older_titles = False
     index(hub).older_list = True
     before = len(index(hub).list_queries)
     older = tool.run("pr", "list", "--wg", wg)[1]["links"]
@@ -540,6 +546,60 @@ def test_the_open_list_and_an_older_hub(tool: Tool, hub: HubFake, account: User)
     )
     assert tool.run("pr", "list", "--wg", wg)[1]["hub_error"] == "request_invalid"
     assert tool.run("pr", "list", "--wg", wg, "--all")[1]["links"] == []
+
+
+def test_the_listed_tasks_are_named_from_the_hubs_titles_each_verified_once(
+    tool: Tool, hub: HubFake, account: User, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """PR-LIST-OPEN: `pr list` names its tasks from the list's `titles` (the newest stored title of each listed task)
+    instead of reading every title event of the workgroup; a title verified once is taken from `titles.json` while its
+    event is unchanged, a changed one is verified again, `--fresh` verifies every one, and one that does not verify
+    names no title and is not kept."""
+    _org, wg, _device, task = setup(tool, hub, account)
+    other = new_task(tool, wg, "Other work")
+    device_link(hub, account, task, "Octo/Repo", 5)
+    device_link(hub, account, other, "Octo/Repo", 6)
+    opened: list[str] = []
+    real = pulls.involvement.open_title
+
+    def counted(account_: Any, place: Any, task_id: str, item: object) -> str | None:
+        opened.append(task_id)
+        return real(account_, place, task_id, item)
+
+    monkeypatch.setattr(pulls.involvement, "open_title", counted)
+    reads = len([r for r in hub.requests if r.path == f"/v1/scopes/{wg}/events"])
+    names = {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert names == {5: "Fix the login bug", 6: "Other work"}
+    assert sorted(opened) == sorted([task, other])
+    assert len([r for r in hub.requests if r.path == f"/v1/scopes/{wg}/events"]) == reads  # no title read at all
+    cache = Path(tool.env["AGENT_PLATFORM_HOME"]) / "titles.json"
+    assert stat.S_IMODE(cache.stat().st_mode) == 0o600
+    assert "Fix the login bug" in cache.read_text()
+    # the same events again: nothing is verified
+    opened.clear()
+    assert {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]} == names
+    assert opened == []
+    # --fresh verifies every one again (its device reads find no device here)
+    assert {i["title"] for i in tool.run("pr", "list", "--wg", wg, "--fresh")[1]["links"]} == set(names.values())
+    assert sorted(opened) == sorted([task, other])
+    # a changed event is another key: verified again; one that does not verify names no title and is not kept
+    opened.clear()
+    stored = pulls_fake.newest_title(hub, other)
+    assert stored is not None
+    stored["event"]["ct"] = stored["event"]["ct"][:-4] + "AAAA"
+    found = {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found, opened) == ({5: "Fix the login bug", 6: None}, [other])
+    assert len(json.loads(cache.read_text())["titles"]) == 2
+    # a cache of another form is ignored, one of another mode is refused like every file of the state
+    cache.write_text("not json")
+    opened.clear()
+    found = {i["number"]: i["title"] for i in tool.run("pr", "list", "--wg", wg)[1]["links"]}
+    assert (found[5], task in opened) == ("Fix the login bug", True)
+    cache.chmod(0o644)
+    assert tool.run("pr", "list", "--wg", wg)[1]["error"] == "state_damaged"
+    cache.chmod(0o600)
+    cache.write_text(json.dumps({"titles": ["x"]}))
+    assert tool.run("pr", "list", "--wg", wg)[0] == 0
 
 
 def test_a_failed_batch_names_only_its_own_links(tool: Tool, hub: HubFake, account: User) -> None:

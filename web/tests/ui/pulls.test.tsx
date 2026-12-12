@@ -12,6 +12,7 @@ import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
@@ -408,6 +409,37 @@ describe('row variants', () => {
     act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
     await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
     expect(shown(A)).toEqual(['open', 'clean', 'platform']);
+  });
+
+  it('updates a row live when the hub sends the new kept state of its link (pr_watch)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
+    const reads = t.client.of('GET /v1/me/devices').length;
+    // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
+    const watch = { ...kept, state: 'conflict', conflict_since: ENDED_AT };
+    act(() => {
+      applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
+    });
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'conflict'));
+    expect(item(A)).toHaveAttribute('data-source', 'platform');
+    // a state the hub no longer calls current says that it is being read
+    act(() => {
+      applyFrame(
+        t.store,
+        'pr_watch',
+        { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch: { ...watch, current: false } },
+        0,
+      );
+    });
+    expect(reads).toBe(0); // the page loaded without asking a device
+    // a state the hub no longer calls current is read again in the background; the kept state stays meanwhile
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {

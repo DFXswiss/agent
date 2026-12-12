@@ -371,7 +371,7 @@ def read(
     }
 
 
-def _title(account: Account, place: tuple[str, str], task_id: str, item: object) -> str | None:
+def open_title(account: Account, place: tuple[str, str], task_id: str, item: object) -> str | None:
     """The title of the task's newest `task.meta` event the hub sent, None when it does not verify or is locked."""
     org, wg = place
     opened = open_item(account, org, (WG, wg), item) if isinstance(item, dict) else None
@@ -496,7 +496,7 @@ def _tasks(
         place = (str(mine[0]["org_id"]), str(mine[0]["wg_id"]))
         owner = owners.get(task_id)
         if owner is not None and (owner.get("org_id"), owner.get("wg_id")) == place:
-            title = _title(account, place, task_id, owner.get("title"))
+            title = open_title(account, place, task_id, owner.get("title"))
             person, number = _person(account, place[0], owner, names), _number(owner)
         else:
             if place not in titles:

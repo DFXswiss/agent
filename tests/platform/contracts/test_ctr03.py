@@ -32,6 +32,7 @@ SPEC_SSE_FRAMES = (
     "hello event task session operation log wraps notification device_response metrics community resync"
     " attention"
     " browser_action browser_live"  # 13-work-vm.md section 13.6 (KOR-44)
+    " pr_watch"  # contracts/changes/PR-LIST-OPEN.md: the kept merge state of a link, live
 )
 # 04-crypto.md section 4.7 (membership-log entry types) and section 4.8 (platform-log entry types).
 SPEC_MEMBERSHIP_TYPES = (
