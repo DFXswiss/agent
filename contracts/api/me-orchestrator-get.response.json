@@ -162,7 +162,7 @@
               "$ref": "../common.json#/$defs/time"
             },
             "reason": {
-              "description": "the failure reason (ended), the pause reason (paused) or the task's waiting reason (starting), else null",
+              "description": "the failure reason (ended), the pause reason (paused), the task's waiting reason (starting) or claim_missing (connecting: the agent is active and its claim is missing in the session's VM after a move, the hub restores it, ADR-320 section 4: the page waits and does not pair anew), else null",
               "oneOf": [
                 {
                   "type": "null"

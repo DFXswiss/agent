@@ -128,6 +128,11 @@ HUB_FIELDS: Mapping[str, Field] = {
     "state": Field(CODE, codes=STATES, row="state", group=True),
     "overview": Field(CODE, codes=OVERVIEWS, nullable=True, row="attention.overview"),
     "situation": Field(CODE, codes=SITUATIONS, nullable=True, row="attention.situation"),
+    # the three task columns of workflows (ADR-906 section 1, WM-02): the own status - empty in the default status
+    # of a category, its one stored form -, the resolution and the time of the last status change
+    "workflow_status": Field(ID, nullable=True, row="status_id", group=True, names="statuses"),
+    "resolution": Field(ID, nullable=True, row="resolution_id", group=True, names="resolutions"),
+    "status_changed": Field(TIME, row="status_at", order=True),
 }
 CLIENT_FIELDS: Mapping[str, Field] = {
     "title": Field(TEXT, CLIENT, nullable=True, row="title", aliases=("summary",), sort=True),

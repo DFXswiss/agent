@@ -22,12 +22,16 @@ These are the checks a client makes before it opens the record (`openSubscriptio
 `activeAgentKey`, `deviceKeys` and `credReaders`), as far as they need no secret key; whether the client holds the key
 of the epoch is not asked: that is the client's display. The writers are looked up once per read (`verdicts`): the
 readers of the owner's `CK` once (the verified logs are cached by their head, so they are always the database's),
-every other author once.
+every other author once. The result of the signature check of step 3 is kept by a digest of the exact stored bytes
+and the key (`_signed_epoch`); the key and the epochs are read at every verdict.
 """
 
 from __future__ import annotations
 
+import hashlib
 import json
+import threading
+from collections import OrderedDict
 from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
@@ -35,7 +39,14 @@ from uuid import UUID
 
 import psycopg
 
-from agent_hub.credentials.records import SUBSCRIPTION, Identity, identity_key, load_identity, record_json
+from agent_hub.credentials.records import (
+    IDENTITY_COLUMNS,
+    SUBSCRIPTION,
+    Identity,
+    identity_key,
+    identity_of,
+    record_json,
+)
 from agent_hub.crypto import credential as credential_format
 from agent_hub.crypto.encoding import b64u_decode
 from agent_hub.crypto.errors import CryptoError
@@ -45,14 +56,38 @@ from agent_hub.orgs.logs import member_orgs, verified_log
 
 Connection = psycopg.Connection[Any]
 VERIFIED, UNVERIFIABLE = "verified", "unverifiable"
+SIGNED_KEPT = 8192
+"""The most signature checks kept (`_signed_epoch`): each by a 32-byte digest with the epoch the check found, never the
+record's bytes - about 2 MB at most per hub process, whatever size the stored records have."""
+_SIGNED: OrderedDict[bytes, Any] = OrderedDict()
+_SIGNED_LOCK = threading.Lock()
+
+
+def _identities(connection: Connection, records: list[UUID]) -> dict[UUID, Identity]:
+    """The stored subscription records among `records`, by ID (`load_identity` of each, in one read)."""
+    if not records:
+        return {}
+    rows = connection.execute(
+        f"SELECT {IDENTITY_COLUMNS} FROM hub.credential WHERE id = ANY(%s::uuid[]) AND kind = %s",
+        (records, SUBSCRIPTION),
+    ).fetchall()
+    return {identity.id: identity for identity in map(identity_of, rows)}
 
 
 def _epochs(connection: Connection, owner: UUID) -> set[int]:
     """The epochs of the owner's `CK` the hub holds."""
+    return _epochs_of(connection, [owner]).get(owner, set())
+
+
+def _epochs_of(connection: Connection, owners: list[UUID]) -> dict[UUID, set[int]]:
+    """The epochs of the `CK` of every owner of `owners` the hub holds, in one read."""
     rows = connection.execute(
-        "SELECT epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = %s", (owner,)
+        "SELECT scope_id, epoch FROM hub.scope_epoch WHERE scope = 'cred' AND scope_id = ANY(%s::uuid[])", (owners,)
     ).fetchall()
-    return {int(row[0]) for row in rows}
+    found: dict[UUID, set[int]] = {}
+    for owner, epoch in rows:
+        found.setdefault(owner, set()).add(int(epoch))
+    return found
 
 
 def _author_key(connection: Connection, owner: UUID, author: str, writers: Writers) -> bytes | None:
@@ -120,11 +155,42 @@ def verdict(
     key = (writers or Writers(connection, identity.owner.id, platform)).key(author)
     if key is None:
         return UNVERIFIABLE
+    epoch = _signed_epoch(identity.header_text, identity.ct, identity.sig, key)
+    return VERIFIED if epoch is not None and epoch in epochs else UNVERIFIABLE
+
+
+def _signed_digest(header_text: str, ct: bytes, sig: bytes, key: bytes) -> bytes:
+    """The SHA-256 over the stored header, ciphertext and signature and the key, each prefixed with its length, so no
+    two different sets of parts give the same input (`_signed_epoch`)."""
+    digest = hashlib.sha256()
+    for part in (header_text.encode("utf-8"), ct, sig, key):
+        digest.update(len(part).to_bytes(8, "big"))
+        digest.update(part)
+    return digest.digest()
+
+
+def _signed_epoch(header_text: str, ct: bytes, sig: bytes, key: bytes) -> Any:
+    """The epoch the header of a stored record names when its signature verifies under `key`, else None (step 3 of
+    the module docstring). Kept by the digest of the exact stored bytes and the key (`_signed_digest`, the last
+    `SIGNED_KEPT` checks): the check of the same bytes under the same key always gives the same answer, while the
+    list, the figures and the hours of every page load ask it for every record again (owner rule 2026-12-12: the page
+    loads within 100 ms). Which key is the author's and which epochs count are read from the database at every
+    verdict, so a changed key or a removed epoch takes effect at once."""
+    found = _signed_digest(header_text, ct, sig, key)
+    with _SIGNED_LOCK:
+        if found in _SIGNED:
+            _SIGNED.move_to_end(found)
+            return _SIGNED[found]
     try:
-        checked = credential_format.verify_credential(record_json(identity.header_text, identity.ct, identity.sig), key)
+        epoch = credential_format.verify_credential(record_json(header_text, ct, sig), key).get("epoch")
     except CryptoError:
-        return UNVERIFIABLE
-    return VERIFIED if checked.get("epoch") in epochs else UNVERIFIABLE
+        epoch = None
+    with _SIGNED_LOCK:
+        _SIGNED[found] = epoch
+        _SIGNED.move_to_end(found)
+        while len(_SIGNED) > SIGNED_KEPT:
+            _SIGNED.popitem(last=False)
+    return epoch
 
 
 def _author(identity: Identity) -> str | None:
@@ -147,7 +213,13 @@ def verdicts(
     connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None
 ) -> dict[UUID, str]:
     """The verdict of every given record of the owner, by record ID; `platform` the verified platform state."""
-    epochs = _epochs(connection, owner)
+    return _verdicts(connection, owner, identities, platform, _epochs(connection, owner))
+
+
+def _verdicts(
+    connection: Connection, owner: UUID, identities: list[Identity], platform: PlatformState | None, epochs: set[int]
+) -> dict[UUID, str]:
+    """`verdicts` with the owner's epochs read already (`_epochs_of`)."""
     writers = Writers(connection, owner, platform)
     return {identity.id: verdict(connection, identity, epochs, writers) for identity in identities}
 
@@ -160,13 +232,16 @@ def of_records(
     plan that places sessions on them (`agent_hub.models.access`, ADR-818 section 3). A record the hub does not hold
     as the owner's subscription is `unverifiable`."""
     owners: dict[UUID, list[Identity]] = {}
-    asked: list[UUID] = []
-    for record, owner in records:
-        asked.append(record)
-        identity = load_identity(connection, record, SUBSCRIPTION)
+    pairs = list(records)
+    asked = [record for record, _owner in pairs]
+    # every record in one read (owner rule 2026-12-12: the page loads within 100 ms, also with hundreds of them)
+    stored = _identities(connection, asked)
+    for record, owner in pairs:
+        identity = stored.get(record)
         if identity is not None and identity.owner.id == owner:
             owners.setdefault(owner, []).append(identity)
+    epochs = _epochs_of(connection, list(owners)) if owners else {}
     found: dict[UUID, str] = {}
     for owner, identities in owners.items():
-        found.update(verdicts(connection, owner, identities, platform))
+        found.update(_verdicts(connection, owner, identities, platform, epochs.get(owner, set())))
     return {record: found.get(record, UNVERIFIABLE) for record in asked}

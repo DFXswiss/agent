@@ -1,0 +1,21 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-workflows.response.json",
+  "title": "GET /v1/orgs/{org}/workflows response",
+  "description": "The live workflows of the organization, with archived=true the archived ones as well, newest first (workflow_id descending); at most 200, the stored bound, so the answer is whole. Each with the hub's numbers of its live statuses and transitions and of the topics that use it.",
+  "type": "object",
+  "properties": {
+    "workflows": {
+      "type": "array",
+      "items": {
+        "$ref": "objects.json#/$defs/workflow_summary"
+      },
+      "minItems": 0,
+      "maxItems": 200
+    }
+  },
+  "required": [
+    "workflows"
+  ],
+  "additionalProperties": false
+}
