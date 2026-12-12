@@ -535,7 +535,7 @@ Added, each because nothing does its job:
 - The three columns (`src/agent_hub/db/migrations/20261212091414_device_retirement.sql:14`) and the trigger
   `device_retired_final` (`:22`, `:34`) - nothing records who retired a device and keeps it retired; the projection
   guards (`src/agent_hub/platform/projection.py:69`, `:97`).
-- The audit row `device.retire`: `src/agent_hub/audit/actions.py:150`, `src/agent_hub/audit/detail_schemas.py:429`,
+- The audit row `device.retire`: `src/agent_hub/audit/actions.py:154`, `src/agent_hub/audit/detail_schemas.py:429`,
   `contracts/audit/device.retire.json:7`, `contracts/enums/audit-actions.json:341`.
 - The contracts: `contracts/api/INDEX.json:3718` (`platform-device-retire.{request,response}.json`),
   `features.device_retirement` of `contracts/api/config.response.json:162`, `$defs/device_retirement`
