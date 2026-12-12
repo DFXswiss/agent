@@ -35,6 +35,12 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
    input, at most 256 characters. `duration_ms` is the difference of the two entries' timestamps (0 if unknown or
    negative). A `tool_use` without result when the session ends is written with `is_error: true` and the result
    `interrupted`, so the chat never shows a call that is still "running" forever.
+   *Status 2026-12-12:* `input` and `result_summary` carry no content any more and nothing is cut at 64 KiB
+   ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, `agent_guest.contentfree.tool_record`):
+   `input` holds the facts of the call by an allow-list, `input_summary` the first path, pattern, URL, query, type,
+   description or command of them, `result_summary` only what a failure may keep, `result_lines` the line count of the
+   whole result. The text and duration rules above describe the decision as it was where they speak of contents; the
+   duration and `interrupted` still hold.
 6. **No duplicates with the PostToolUse hook.** GST-03 journals `session.tool` for successful `Write`/`Edit` calls
    from the hook. The follower holds these pairs up to `HOOK_GRACE_SECONDS` (5 s) and writes them only if no record
    with that `tool_use_id` is in the journal by then (the hook may have failed: fail-open, 05 section 5.5). Failed

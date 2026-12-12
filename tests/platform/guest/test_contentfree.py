@@ -153,6 +153,46 @@ def test_lines_count_texts_and_lists() -> None:
     assert cf.first_line("a\ud800b", 10) == "a?b"  # valid UTF-8 for the journal
 
 
+def test_every_kept_text_is_valid_utf8() -> None:
+    """A lone surrogate (a transcript line can carry one) becomes ``?`` in a path, a URL, a summary and a passed-through
+    text, so the journal can encode the record (it would raise UnicodeEncodeError and lose its whole batch)."""
+    lone = "\ud800"
+    built = cf.tool_record(f"t{lone}", f"Read{lone}", {}, "", is_error=False, duration_ms=1)
+    assert (built["tool_use_id"], built["name"]) == ("t?", "Read?")
+    read = cf.tool_record("t", "Read", {"file_path": f"a{lone}.py"}, "", is_error=False, duration_ms=1)
+    assert (read["input_summary"], json.loads(read["input"])) == ("a?.py", {"file_path": "a?.py"})
+    fetch = cf.tool_record("t", "WebFetch", {"url": f"https://x/{lone}"}, "", is_error=False, duration_ms=1)
+    assert (fetch["input_summary"], json.loads(fetch["input"])) == ("https://x/?", {"url": "https://x/?"})
+    assert cf.input_summary({"path": lone * 300}) == "?" * cf.SUMMARY_CHARS
+    older = {**record("Read", {"file_path": "a"}), "tool_use_id": f"t{lone}"}
+    assert cf.tool_body(older)["tool_use_id"] == "t?"
+    summary = {"path": f"d{lone}", "op": "summary", "files": 2, "paths": [f"d{lone}/a", 3], "reason": "bulk"}
+    assert cf.file_body(summary) == {**summary, "path": "d?", "paths": ["d?/a", 3]}
+    for body in (built, read, fetch, cf.tool_body(older), cf.file_body(summary)):
+        json.dumps(body, ensure_ascii=False).encode("utf-8")  # never raises
+
+
+def test_a_kernel_refusal_is_kept_as_a_fact_before_the_text_goes() -> None:
+    """KOR-60: a failed shell command keeps only its exit code, so the refusal is taken from the whole result."""
+    output = f"{SECRET}\ncat: locked.txt: Permission denied\nExit code 1"
+    built = cf.tool_record("t", "Bash", {"command": "cat locked.txt"}, output, is_error=True, duration_ms=1)
+    assert (built["result_summary"], built[cf.REFUSED_BY_KERNEL]) == ("", True)
+    assert cf.tool_body(built) == built  # kept by every further reduction
+    # a record of an older guest: taken from its result text before that text is reduced
+    raw = record("Bash", {"command": "cat x"}, "Exit code 1\nEPERM: operation not permitted", is_error=True)
+    older = cf.tool_body(raw)
+    assert (older["result_summary"], older[cf.REFUSED_BY_KERNEL]) == ("Exit code 1", True)
+    assert SECRET not in json.dumps(built)
+    for name, result, failed in (
+        ("Bash", "Exit code 1\nno such file", True),  # another error
+        ("Bash", "Permission denied", False),  # a success that quotes it
+        ("mcp__platform__workvm_exec", '{"error": "unavailable", "message": "EACCES"}', True),  # not the session's
+    ):
+        assert cf.REFUSED_BY_KERNEL not in cf.tool_record("t", name, {}, result, is_error=failed, duration_ms=1)
+        assert cf.REFUSED_BY_KERNEL not in cf.tool_body(record(name, {}, result, is_error=failed))
+    assert cf.REFUSED_BY_KERNEL not in cf.tool_body({**record("Read", {}), cf.REFUSED_BY_KERNEL: "yes"})
+
+
 def test_response_lines_count_the_patch_of_a_structured_response() -> None:
     patch = [{"lines": [" a", "-b", "+c"]}, {"lines": ["+d"]}, {"lines": "no list"}, "no hunk"]
     assert cf.response_lines({"structuredPatch": patch, "originalFile": "a\nb\nc\nd\n"}) == 4

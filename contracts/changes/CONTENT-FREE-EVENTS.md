@@ -31,6 +31,10 @@ The keys stay; their content changes:
   `Write`/`Edit` counts the lines of the patch of its structured response, so the hook and the transcript give the same
   count. A record of an older guest has none and keeps none after its reduction: its result text (cut at 64 KiB, or the
   one-line JSON of a hook's response) is not counted.
+- new optional `refused_by_kernel` (`const: true`): a failed call of a tool other than `mcp__*` whose whole result names
+  a refusal of the kernel (`EACCES`, `EPERM` or their texts), taken by the guest before the text is dropped; the guest
+  metric `sandbox_denials` (KOR-60) counts it. Absent otherwise.
+- every kept text is valid UTF-8 (a lone surrogate becomes `?`).
 
 Fixtures: `valid/basic.json` (empty `result_summary`, `result_lines`), `valid/failed.json` (a failed shell command),
 `invalid/result-text.json` (257 characters), `invalid/negative-result-lines.json` (guest journal and event).
@@ -63,6 +67,8 @@ Deploy the **runners before the hub**.
   `outbox_item_rejected` and goes on) until the runner is updated. The session goes on without those tool and file
   lines in the chat; every other item is stored.
 - **An older guest image in a running VM** keeps writing contents into its journal; the newer runner reduces each record
-  before it seals it, so nothing of it leaves the device and the session goes on.
+  before it seals it, so nothing of it leaves the device and the session goes on. A record whose `input` that guest cut
+  at 64 KiB is no JSON any more and keeps no fact (`input` `{}`, empty `input_summary`, no path): the safe choice. Its
+  `refused_by_kernel` comes from its result text before the reduction; it has no `result_lines`.
 - **Readers** (web, runners, an older web client) do not check the `ref` of these kinds: events stored before stay
   readable, and new ones read on an older web client show their head line without result text or patch.

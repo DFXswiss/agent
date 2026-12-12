@@ -210,7 +210,8 @@ SPEC_JOURNAL = {
 JOURNAL_ADDITIONS = {
     "session.state": "harness_version stop_error",  # contracts/changes/FIX-02.md (a turn a model error ended)
     "session.output": "truncated",
-    "session.tool": "result_lines",  # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text)
+    # contracts/changes/CONTENT-FREE-EVENTS.md (a count instead of the result text, the kernel's refusal as a fact)
+    "session.tool": "result_lines refused_by_kernel",
     "session.hook": "rule counts tools from to",  # contracts/changes/KOR-35.md (summary of routine calls)
     # contracts/changes/GST-04.md, HOT-26.md, CONTEXT-OVERFLOW.md, FIX-02-retry
     "usage": "provider_outside_allowlist refusal context_answered retry_after",

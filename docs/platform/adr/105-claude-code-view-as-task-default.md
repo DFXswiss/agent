@@ -119,8 +119,8 @@ What the event stream does not yet carry in full (2026-12-01):
 | What | Where | Today |
 | --- | --- | --- |
 | assistant text | `agent_guest/transcript.py` `MAX_TEXT`, `cut` | cut at 64 KiB per message, `truncated: true` |
-| tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
-| non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
+| tool input and result | `agent_guest/contentfree.py` `tool_record` (called by `transcript.py` `_tool`) | since 2026-12-12 (ADR-025 addendum) no content at all: the facts of the input and the line count of the whole result, no 64 KiB cut |
+| non-text tool results (images) | `agent_guest/contentfree.py` `result_text` | a placeholder `[image]`, counted as one line |
 | thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
 | text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52)) | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
 | compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |

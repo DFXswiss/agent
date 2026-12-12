@@ -42,6 +42,14 @@ counts and paths of a summary (``files``, ``deleted``, ``bytes``, ``paths``, ``r
   reduction of a record (``tool_body``) keeps a valid count and otherwise leaves the optional field out - a record of
   an older guest has none, and its result text (cut at 64 KiB, or the one-line JSON of a hook's response) cannot give
   a right one.
+* ``refused_by_kernel`` - ``true`` when a failed call of a tool other than ``mcp__*`` names a refusal of the kernel
+  (``KERNEL_REFUSALS``: ``EACCES``, ``EPERM`` or their texts) anywhere in its whole result, taken before the result
+  text is dropped; left out otherwise. A fact, no text: the guest's metric ``sandbox_denials`` (KOR-60) counts it,
+  since a failed shell command keeps no text a refusal could be found in. A record of an older guest gets it from its
+  result text before that text is reduced.
+
+Every kept text is valid UTF-8: a lone surrogate (which a transcript line can carry) becomes ``?`` (``_safe``), so the
+journal can always encode a record and a batch with it is never lost.
 
 The reduction is idempotent - a reduced record reduces to itself - so the guest, its journal and the runner can each
 apply it. A count already in a record as a valid count is kept (a reduced record: its source is gone, already a count
@@ -78,6 +86,14 @@ PLATFORM_PREFIX = "mcp__platform__"
 
 FILE_KEYS = ("path", "op", "sha256", "size", "files", "deleted", "bytes", "paths", "reason")
 """The keys a ``session.file`` record keeps (each variant of ``guest/journal/record.json#/$defs/body_session_file``)."""
+REFUSED_BY_KERNEL = "refused_by_kernel"
+KERNEL_REFUSALS = re.compile(r"\bEACCES\b|\bEPERM\b|[Pp]ermission denied|[Oo]peration not permitted")
+"""The texts with which the kernel's refusals (EACCES, EPERM) reach a tool result: Node's error codes and messages
+(Read, Write, Edit, Glob, Grep of Claude Code) and the C library's strerror texts (a shell command's output). A text
+match, so an error that merely quotes such a text counts too (KOR-60, decision D16)."""
+MCP_PREFIX = "mcp__"
+"""Tools of MCP servers answer from the runner or elsewhere, not from the session's own file system: never a refusal
+of the session's kernel."""
 TOOL_KEYS = ("tool_use_id", "name", "is_error", "duration_ms")
 """The keys of a ``session.tool`` record that are passed through as they are (no content)."""
 
@@ -221,10 +237,23 @@ def facts_of(name: str) -> tuple[str, ...] | None:
     return FACTS.get(name)
 
 
+def _safe(text: str) -> str:
+    """``text`` as valid UTF-8: each lone surrogate becomes ``?`` (as ``transcript.cut`` does)."""
+    return text.encode("utf-8", "replace").decode("utf-8")
+
+
+def _kept(value: object) -> object:
+    """A value passed through as it is, its texts made valid UTF-8 (``_safe``)."""
+    if isinstance(value, str):
+        return _safe(value)
+    if isinstance(value, list):
+        return [_safe(item) if isinstance(item, str) else item for item in value]
+    return value
+
+
 def first_line(text: str, limit: int) -> str:
     """The first line of ``text``, at most ``limit`` characters, as valid UTF-8 (lone surrogates replaced)."""
-    line = text.split("\n", 1)[0].split("\r", 1)[0][:limit]
-    return line.encode("utf-8", "replace").decode("utf-8")
+    return _safe(text.split("\n", 1)[0].split("\r", 1)[0][:limit])
 
 
 def lines(value: object) -> int:
@@ -251,9 +280,9 @@ def program(command: str) -> str | None:
 
 def _text(key: str, value: str) -> str | None:
     if key in PATH_KEYS:
-        return value[:PATH_CHARS]
+        return _safe(value[:PATH_CHARS])
     if key in URL_KEYS:
-        return value[:URL_CHARS]
+        return _safe(value[:URL_CHARS])
     if key in COMMAND_KEYS:
         return program(value)
     return first_line(value, TEXT_CHARS)
@@ -297,7 +326,7 @@ def input_summary(facts: Mapping[str, Any]) -> str:
     for key in SUMMARY_KEYS:
         value = facts.get(key)
         if isinstance(value, str) and value:
-            return value[:SUMMARY_CHARS]
+            return _safe(value[:SUMMARY_CHARS])
     return ""
 
 
@@ -384,9 +413,9 @@ def tool_record(
     """The ``session.tool`` body of a call from its raw input and its whole result text; ``result_lines`` a count the
     caller took already (``response_lines``), else the lines of ``result``."""
     facts = input_facts(name, tool_input)
-    return {
-        "tool_use_id": tool_use_id,
-        "name": name,
+    record: dict[str, Any] = {
+        "tool_use_id": _safe(tool_use_id),
+        "name": _safe(name),
         "input_summary": input_summary(facts),
         "input": canonical(facts),
         "result_summary": error_text(name, result, is_error),
@@ -394,6 +423,17 @@ def tool_record(
         "is_error": is_error,
         "duration_ms": duration_ms,
     }
+    if kernel_refusal(name, result, is_error):
+        record[REFUSED_BY_KERNEL] = True
+    return record
+
+
+def kernel_refusal(name: str, result: str, is_error: bool) -> bool:
+    """Whether a failed call of a tool other than ``mcp__*`` names a refusal of the kernel in ``result``
+    (``KERNEL_REFUSALS``); its whole result, before the text is dropped."""
+    if not is_error or name.startswith(MCP_PREFIX):
+        return False
+    return KERNEL_REFUSALS.search(result) is not None
 
 
 def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:
@@ -404,25 +444,29 @@ def tool_body(body: Mapping[str, Any]) -> dict[str, Any]:
     name = raw_name if isinstance(raw_name, str) else ""
     result = body.get("result_summary")
     text = result if isinstance(result, str) else ""
-    out = {key: body[key] for key in TOOL_KEYS if key in body}
+    is_error = body.get("is_error") is True
+    out = {key: _kept(body[key]) for key in TOOL_KEYS if key in body}
     facts = input_facts(name, _parsed(body.get("input")))
     if "input_summary" in body:
         out["input_summary"] = input_summary(facts)
     if "input" in body:
         out["input"] = canonical(facts)
     if "result_summary" in body:
-        out["result_summary"] = error_text(name, text, body.get("is_error") is True)
+        out["result_summary"] = error_text(name, text, is_error)
     known = body.get("result_lines")
     if _count(known):
         out["result_lines"] = known
     # Without a valid count (a record of an older guest) the field stays out: its result text may be cut at 64 KiB or
     # be the one-line JSON of a hook's response, so a count of it would be wrong.
+    if body.get(REFUSED_BY_KERNEL) is True or kernel_refusal(name, text, is_error):
+        # kept as reduced, or taken from an older guest's result text before that text is reduced
+        out[REFUSED_BY_KERNEL] = True
     return out
 
 
 def file_body(body: Mapping[str, Any]) -> dict[str, Any]:
-    """A ``session.file`` body with the keys of ``FILE_KEYS`` only (no ``patch``)."""
-    return {key: body[key] for key in FILE_KEYS if key in body}
+    """A ``session.file`` body with the keys of ``FILE_KEYS`` only (no ``patch``), its texts valid UTF-8."""
+    return {key: _kept(body[key]) for key in FILE_KEYS if key in body}
 
 
 def record_body(kind: str, body: Mapping[str, Any]) -> Mapping[str, Any]:

@@ -83,6 +83,14 @@ companion change for ADR-072 and ADR-111 §1.
     new file), so both records give the same count. The field is optional: the reduction of a record of an older guest
     (guest journal, runner) keeps a valid count and otherwise leaves it out, since that record's result text may be
     cut at 64 KiB or be the one-line JSON of a hook's response; the web then shows such an event by its stored text.
+  - `refused_by_kernel`: `true` when a failed call of a tool other than `mcp__*` names a refusal of the kernel
+    (`EACCES`, `EPERM`, "Permission denied", "Operation not permitted") anywhere in its whole result, taken before
+    the text is dropped; left out otherwise. A fact, no text: the guest metric `sandbox_denials` (KOR-60, R-10.12)
+    counts it, since a failed shell command keeps only its exit code. A record of an older guest gets it from its
+    result text before that text is reduced; a record journaled before still counts by its text.
+
+  Every kept text is valid UTF-8: a lone surrogate, which a transcript line can carry, becomes `?` (as the 64 KiB cut
+  of the assistant text does), so the journal can always encode a record and the batch it is written in.
 
 **Shell commands.** A command can carry code: a heredoc body, a `python -c` script, `echo … > file`, a pipe. Owner
 rule: no code in any form, no exceptions. So `Bash` and `mcp__platform__workvm_exec` keep only the **program name** -
@@ -99,7 +107,9 @@ most its first line. They are what the session asked for, not what a file or a p
 reduces every `session.tool` and `session.file` record once more before it writes it (`Journal.insert`): whatever a
 producer hands in, no content enters the journal. (2) The runner reduces every such record again before it seals the
 event (`agent_runner.sessions.journal`): a guest image of before this change, still running in a VM, keeps journaling
-contents, which never leave the device; its session goes on. The reduction is idempotent, so applying it twice changes
+contents, which never leave the device; its session goes on. Such a record whose `input` that guest cut at 64 KiB is no
+JSON any more: it keeps no fact at all (`input` `{}`, empty `input_summary`, also no path) - the safe choice, since a
+fact cannot be told from content in a cut text. The reduction is idempotent, so applying it twice changes
 nothing. (3) The runner marks such an event with the header `ref` `content-free:1` (signed and part of the AAD); the hub
 cannot read a sealed body (ADR-003) and so cannot strip one, but it refuses these kinds without the mark at receipt
 with `409 client_outdated` (`agent_hub.events.store.content_free`, `contracts/events/kinds.json` `receipt_ref`): a runner

@@ -215,6 +215,10 @@
         },
         "duration_ms": {
           "$ref": "../../common.json#/$defs/count"
+        },
+        "refused_by_kernel": {
+          "const": true,
+          "description": "present for a failed call of a tool other than mcp__* whose whole result names a refusal of the kernel (EACCES, EPERM or their texts), taken by the guest before the result text is dropped; a fact, no text; counted by the guest metric sandbox_denials (KOR-60)"
         }
       },
       "required": [

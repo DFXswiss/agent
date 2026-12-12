@@ -263,8 +263,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   platform access, built as the clients build it (real identities, log batches through `append_batch`, every event
   sealed, signed and stored through `append_events`; rows without content inserted directly): one task with 10 000
   items of each chat kind (prompts, messages, tool calls, files and file groups, denied hooks, status items, operation
-  cards and results, subagent items), items at the contracts' bounds (64 KiB texts and lines, a 64 KiB tool input and
-  result, an operation result of about 160 KB), 10 000 terminal chunks, a task with 1 000 items per kind (scaling
+  cards and results, subagent items), items at the contracts' bounds (64 KiB texts and lines, a tool call whose result
+  counts 64 Ki lines and a file change of 64 KiB - a tool or file event carries no content since 2026-12-12, ADR-025
+  addendum, so there is no 64 KiB tool input or result any more -, an operation result of about 160 KB), 10 000 terminal chunks, a task with 1 000 items per kind (scaling
   check), 5 000 tasks in the workgroup, 2 000 notifications, 200 members, 150 org devices, 200 open org and 1 000
   open platform invitations, 300 whiteboard entries on each level and 200 versions of one 64 KiB entry, a subagent
   chain deeper than the hub's limit with more siblings than it allows, and the audit rows of all of it. Each volume

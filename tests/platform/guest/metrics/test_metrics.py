@@ -18,6 +18,7 @@ from typing import Any
 
 import pytest
 
+from agent_guest import contentfree as cf
 from agent_guest import metrics, sessions
 from agent_guest.control import ControlContext
 from agent_guest.control_routes import metrics as route
@@ -304,16 +305,29 @@ def usage(**counts: int) -> dict[str, Any]:
     return body
 
 
-def tool_record(result: str, is_error: bool) -> dict[str, Any]:
+def tool_record(result: str, is_error: bool, name: str = "Read") -> dict[str, Any]:
+    """A raw record as an older guest journaled it (the journal reduces it on insert)."""
     return {
         "tool_use_id": "toolu_1",
-        "name": "Read",
+        "name": name,
         "input_summary": "x",
         "input": "{}",
         "result_summary": result,
         "is_error": is_error,
         "duration_ms": 3,
     }
+
+
+def test_a_kernel_refusal_counts_by_its_fact_and_a_stored_record_by_its_text() -> None:
+    counters = metrics.JournalCounters()
+    refused = cf.tool_record("t", "Bash", {}, "Exit code 1\nPermission denied", is_error=True, duration_ms=1)
+    assert refused["result_summary"] == ""  # before the reduction: the fact, no text
+    counters.count(SESSION_ID, "session.tool", refused)
+    counters.count(SESSION_ID, "session.tool", cf.tool_body(refused))  # after the reduction: the same
+    # a record journaled before the fact existed (its text unreduced) still counts by its text
+    counters.count(SESSION_ID, "session.tool", tool_record("cat: x: Permission denied", True, "Bash"))
+    counters.count(SESSION_ID, "session.tool", {**tool_record("EACCES", True), "name": 5, "result_summary": None})
+    assert counters.of(SESSION_ID)["sandbox_denials"] == 3
 
 
 def test_journal_counters_count_each_record_once(context: ControlContext) -> None:
@@ -339,15 +353,22 @@ def test_journal_counters_count_each_record_once(context: ControlContext) -> Non
     )
     journal.append("session.state", {"state": "idle", "at": "2026-11-21T10:00:00.000Z"}, SESSION_ID)
     # Kernel refusals that reach a tool result (KOR-60): only errors naming EACCES/EPERM or their texts count.
-    for result, is_error in (
-        ("EACCES: permission denied, open '/srv/sessions/x/work/locked.txt'", True),
-        ("EPERM: operation not permitted, open '/srv/sessions/x/work/dev'", True),
-        ("cat: locked.txt: Permission denied", True),
-        ("Operation not permitted", True),
-        ("File does not exist.", True),
-        ("Permission denied", False),
+    # A failed shell command keeps only its exit code after the reduction: the refusal counts as the fact
+    # `refused_by_kernel` the guest took from its whole output before that (contentfree).
+    for result, is_error, name in (
+        ("EACCES: permission denied, open '/srv/sessions/x/work/locked.txt'", True, "Read"),
+        ("EPERM: operation not permitted, open '/srv/sessions/x/work/dev'", True, "Write"),
+        ("Exit code 1\ncat: locked.txt: Permission denied", True, "Bash"),
+        ("Exit code 1\nOperation not permitted", True, "Bash"),
+        ("File does not exist.", True, "Read"),
+        ("Exit code 1\nno such file", True, "Bash"),
+        ("Permission denied", False, "Bash"),
     ):
-        journal.append("session.tool", tool_record(result, is_error), SESSION_ID)
+        journal.append("session.tool", tool_record(result, is_error, name), SESSION_ID)
+    tools = [record["body"] for record in journal.read(0, 1000)[0] if record["kind"] == "session.tool"]
+    # after the reduction: the Bash refusals carry the fact and no text of their output
+    assert [tool.get("refused_by_kernel") for tool in tools if tool["name"] == "Bash"] == [True, True, None, None]
+    assert "Permission denied" not in str([tool for tool in tools if tool["name"] == "Bash"])
     platform_error = {**tool_record("GitHub: Permission denied", True), "name": "mcp__platform__request_operation"}
     journal.append("session.tool", platform_error, SESSION_ID)
     counters = metrics.JournalCounters()

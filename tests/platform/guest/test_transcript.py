@@ -510,6 +510,22 @@ def test_the_follower_counts_the_complete_lines_it_read(follower: TranscriptFoll
     assert follower.lines_read == 3  # nothing new: the count stays
 
 
+def test_a_lone_surrogate_in_a_tool_call_never_loses_the_batch(
+    context: ControlContext, follower: TranscriptFollower, project: Path
+) -> None:
+    # A transcript line can carry a lone surrogate (JSON "\ud800"); every kept text is made valid UTF-8, so the batch
+    # of this step - the answer and the tool call - is journaled, not rolled back with its keys already taken.
+    path = f"/srv/sessions/{SID}/work/a\ud800b.txt"
+    call = tool_use("toolu_s", "Read", {"file_path": path})
+    answer = assistant("msg_s", text("answer \ud800"), call)
+    write(project / f"{CLAUDE}.jsonl", prompt("go"), answer, result("toolu_s", "x"))
+    assert follower.step() == 2
+    (output,) = [record["body"] for record in journal(context, "session.output")]
+    assert output["text"] == "answer ?"
+    (tool,) = [record["body"] for record in journal(context, "session.tool")]
+    assert (tool["input_summary"], json.loads(tool["input"])["file_path"]) == (path.replace("\ud800", "?"),) * 2
+
+
 def test_follower_journals_the_transcript_and_names_the_claude_session(
     context: ControlContext, follower: TranscriptFollower, project: Path, ticks: Ticks
 ) -> None:
