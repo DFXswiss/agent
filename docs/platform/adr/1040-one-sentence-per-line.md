@@ -76,8 +76,9 @@ A sentence that ends with `:` or `;` has no boundary by design.
 Exemptions, each named in the check:
 
 - **Protected names** (`EXEMPT_NAMES`): every file named `agents.md` in any case (`AGENTS.md`, `docs/platform/agents.md`, `web/public/agents.md`), which a platform session can neither check out nor write nor commit (ADR-045, ADR-492).
-- **Legacy files** (`EXEMPT_FILES`, `EXEMPT_PREFIXES`): the 21 Markdown files outside the platform areas of ADR-001 that `tests/platform/test_legacy_untouched.py` freezes:
-  `README.md`, `PROTOCOL.md`, `KEY-PROTOCOL.md`, `RECORD-PROTOCOL.md`, six files of `docs/` (`a38-job-adapters.md`, `conflict-mandate.md`, `device-protocol.md`, `github-accounts.md`, `github-app-company-identity.md`, `team-record.md`), the six legacy skills (`skills/session-store/SKILL.md`, `src/agent_cli/skills/*/SKILL.md`) and the Browser Use pilot `pilots/browser_use/`.
+- **Legacy files** (`EXEMPT_FILES`, `EXEMPT_PREFIXES`): the 27 Markdown files outside the platform areas of ADR-001 that `tests/platform/test_legacy_untouched.py` freezes, 16 named files and the 11 of the pilot:
+  `README.md`, `PROTOCOL.md`, `KEY-PROTOCOL.md`, `RECORD-PROTOCOL.md`, six files of `docs/` (`a38-job-adapters.md`, `conflict-mandate.md`, `device-protocol.md`, `github-accounts.md`, `github-app-company-identity.md`, `team-record.md`),
+  the six legacy skills (`skills/session-store/SKILL.md`, `src/agent_cli/skills/*/SKILL.md`) and the 11 tracked Markdown files of the Browser Use pilot `pilots/browser_use/` (six of them `bench/prompts/*.md`).
   The task asked for every tracked Markdown file; these stay because that test refuses any change of them, and converting one needs an `ORDERED_*` entry for it in that test.
   Frozen, they get no parallel changes and so no conflicts of parallel pull requests; the Browser Use pilot also keeps the exact prompt bytes its recorded results were measured with.
   A file leaves the list in the change that converts it.
@@ -128,6 +129,6 @@ On #982 (the case of the context) the merge of the conversion conflicted in `spe
 - Every new or changed Markdown text follows the rules; the required check `platform-pr-check` fails with `file:line` and the rule's name otherwise, before the merge of every pull request.
   The guide (`src/agent_platform/guide.md`) and `CONTRIBUTING.md` state the rule for everyone who writes documentation.
 - The step in `.github/workflows/platform-pr-check.yml` is a change of a workflow file and needs a person's review (ADR-692, ADR-902 section "limits").
-- Open: the 21 legacy files of `EXEMPT_FILES` and `EXEMPT_PREFIXES` stay as they are until an `ORDERED_*` entry of `tests/platform/test_legacy_untouched.py` lets one change.
+- Open: the 27 legacy files of `EXEMPT_FILES` (16 named files) and `EXEMPT_PREFIXES` (the 11 of the pilot) stay as they are until an `ORDERED_*` entry of `tests/platform/test_legacy_untouched.py` lets one change.
 - Tests that read Markdown read it without its line breaks where a sentence or an entry may now span lines: the digest of part A of `KONZEPT.md` covers the wording with every run of whitespace as one space (`test_konzept.py`), an ADR's index entries may continue on indented lines (`test_docs.py`), and the summary of ADR-902 is read with its continuation lines (`test_ci_start_rule.py`).
   Tests that read a table as data read its list through `tests/platform/doc_rows.py` (`test_agent_parity.py`, `test_without_person.py`, `test_runner_decisions.py`, `test_konzept.py`, `test_key_model.py`, `test_prerequisites.py`, `monitoring/test_assets.py`, `test_konzept_part_d.py`, `test_runner_only_hosts_vms.py`).

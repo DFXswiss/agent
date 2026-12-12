@@ -114,6 +114,7 @@ same 20.
    GitHub's image has and the CI image lacks (PostgreSQL 16, Node.js of `web/.nvmrc`, Rust for the OPAQUE binding,
    Chromium) and runs the tests as an account `ci` (PostgreSQL's `initdb` refuses root; the Linux guest tests run as
    root, as the guest workflow runs them with `sudo`).
+   One exception to those path filters: the check `static` also runs for a change of Markdown files alone (`MARKDOWN_PATHS` of `scripts/agent_ci_check.py`), because it runs the Markdown check of ADR-1040.
    Tried in a work VM as the controller runs it: the `static`
    suite passed in 2 min 8 s on 8 CPUs, and from GitHub's archive of this pull request's head, merged with that day's
    `develop`, in 1 min 21 s on 4 CPUs; the platform suite's setup took 161 s, its PostgreSQL 2 s, and three targeted
