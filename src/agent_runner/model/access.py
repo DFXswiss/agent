@@ -154,6 +154,9 @@ class Stamp:
     budget: tuple[float, float] | None = None
     operator: tuple[str, operator.Identity] | None = None
     """Name and identity of the operator's token file the provisioning was built from (KOR-23)."""
+    grant: str | None = None
+    """The session grant of the central model relay the provisioning carried (ADR-538 section 3a, `model.relay`): a
+    provisioning in the relay form holds no secret and is renewed when the hub lists another grant."""
 
 
 @dataclass
@@ -284,6 +287,13 @@ def _select(env: Any, request: selection.Request) -> Choice | None:
         return selection.select(request, catalog=env.catalog, strategies=env.strategies)
     except RunnerError:
         return None
+
+
+async def platform_budget_of(env: Any, org_id: str, vm_id: str | None = None) -> dict[str, Any] | None:
+    """The organization's daily platform budget as `platform_body` carries it, without any key (the relay form of
+    ADR-538 section 3a)."""
+    desired = env.desired
+    return await uncounted.budget(env, desired, provision.platform_budget(desired, org_id), org_id, vm_id)
 
 
 async def platform_body(

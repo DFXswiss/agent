@@ -1,0 +1,267 @@
+"""The HTTP side of the central model relay (ADR-538 sections 3 and 3a; 05-runner.md section 10.2a).
+
+`POST <relay>/<wire>/<path>` from the gateway of a session's guest, with `Authorization: Bearer <grant token>`:
+
+1. **Grant** - the bearer token's SHA-256 names a grant of this executor that is the hub's newest for a session the
+   hub still lists (`book.Book.find`): else `401` (`grant_unknown`, `grant_ended`) in the wire's error shape.
+2. **Wire and route** - `<wire>` is the wire of the session's family and `<path>` one of its routes: else `404`.
+3. **Order** - the session's current access order names an access whose credential the executor opened
+   (`book.Served`): else `503` with the reason (an order without an access or with a wait, a check that refused it;
+   the loop reported `access_refused` for the latter). The relay takes no other access.
+4. **Forward** - the body unchanged to `<upstream><path>` plus the query parameters `FORWARDED_QUERY`, with the
+   headers of `families.upstream_headers` (the session's own credential-like headers removed, the injection added)
+   and `Accept-Encoding: identity`; a provider that cannot be reached is `502`.
+5. **Stream back unchanged** - status, the end-to-end headers and the body in chunks of at most 64 KiB as they
+   arrive. An error answer (`>= 400`) is also kept, up to `ERROR_BYTES`, for the wire's refusal check.
+6. **Report** - every `401`, `403`, `429`, `402` and refused model becomes an observation of the session's order, and
+   the quota windows an answer carries become a reading of the access (`book.Reports`, written by the loop).
+
+Secrets: the credential exists in the request to the provider only; the token, the credential and the bodies are never
+logged. A log line names the session, the status and the reason.
+"""
+
+from __future__ import annotations
+
+import http.client
+import ssl
+import threading
+from collections.abc import Callable
+from datetime import UTC, datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from typing import Any
+from urllib.parse import parse_qsl, urlencode, urlsplit
+
+from agent_runner.relay import book as books
+from agent_runner.relay import families, grants, wires
+
+PREFIX = "/relay/v1/"
+CHUNK = 64 * 1024
+MAX_BODY = 32 * 1024 * 1024
+ERROR_BYTES = 1024 * 1024
+CONNECT_TIMEOUT = 30.0
+READ_TIMEOUT = 600.0
+FORWARDED_QUERY = frozenset({"beta", "alt"})
+"""Query parameters forwarded to the provider: the Messages wire's `beta`, the Gemini wire's `alt=sse` (ADR-1027)."""
+OBSERVED = frozenset({401, 403, 429, 402})
+DROPPED = frozenset(
+    {
+        "connection",
+        "keep-alive",
+        "transfer-encoding",
+        "content-length",
+        "trailer",
+        "upgrade",
+        "proxy-authenticate",
+        "set-cookie",
+        "server",
+        "date",
+    }
+)
+"""Response headers the relay does not pass on (it frames the body itself)."""
+
+
+def time_text(moment: datetime) -> str:
+    return moment.strftime("%Y-%m-%dT%H:%M:%S.") + f"{moment.microsecond // 1000:03d}Z"
+
+
+class Relay:
+    """The relay's request handling, independent of the socket server (tests call `handle` directly)."""
+
+    def __init__(
+        self,
+        book: books.Book,
+        reports: books.Reports,
+        *,
+        tls: Callable[[], ssl.SSLContext] = ssl.create_default_context,
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+        log: Callable[[str], None] = lambda _text: None,
+        connect_timeout: float = CONNECT_TIMEOUT,
+        read_timeout: float = READ_TIMEOUT,
+    ) -> None:
+        self.book = book
+        self.reports = reports
+        self.tls = tls
+        self.now = now
+        self.log = log
+        self.connect_timeout = connect_timeout
+        self.read_timeout = read_timeout
+
+    def handle(self, handler: BaseHTTPRequestHandler) -> None:
+        target = urlsplit(handler.path)
+        wire_name, _, rest = target.path[len(PREFIX) :].partition("/") if target.path.startswith(PREFIX) else ("", "", "")
+        wire = wires.WIRES.get(wire_name, wires.ANTHROPIC_MESSAGES)
+        path = "/" + rest
+        found = self.book.find(grants.bearer(handler.headers.get("Authorization")))
+        if isinstance(found, str):
+            self._refuse(handler, wire, 401, "authentication_error", found, None)
+            return
+        if wire_name != found.family.wire.name or not wire.route(handler.command, path):
+            self._refuse(handler, wire, 404, "not_found_error", "relay_route", found)
+            return
+        if found.secret is None or found.injection is None or found.upstream is None:
+            self._refuse(handler, wire, 503, "api_error", found.refusal or books.NO_ACCESS, found)
+            return
+        size = handler.headers.get("Content-Length")
+        if size is None or not size.isdigit() or int(size) > MAX_BODY:
+            self._refuse(handler, wire, 400, "invalid_request_error", "body_length", found)
+            return
+        body = handler.rfile.read(int(size))
+        query = {name: value for name, value in parse_qsl(target.query) if name in FORWARDED_QUERY}
+        self._forward(handler, wire, found, path + (f"?{urlencode(query)}" if query else ""), body)
+
+    def _refuse(
+        self,
+        handler: BaseHTTPRequestHandler,
+        wire: wires.Wire,
+        status: int,
+        kind: str,
+        reason: str,
+        served: books.Served | None,
+    ) -> None:
+        session = "-" if served is None else served.session_id
+        self.log(f"relay.refused session_id={session} status={status} reason={reason}")
+        payload = wire.error(status, kind, f"The model relay refused the request ({reason}).")
+        handler.send_response(status)
+        handler.send_header("Content-Type", "application/json")
+        handler.send_header("Content-Length", str(len(payload)))
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.wfile.write(payload)
+        handler.close_connection = True
+
+    def _connect(self, upstream: str) -> tuple[http.client.HTTPConnection, str]:
+        base = urlsplit(upstream)
+        connection: http.client.HTTPConnection
+        if base.scheme == "https":
+            connection = http.client.HTTPSConnection(
+                str(base.hostname), base.port, timeout=self.connect_timeout, context=self.tls()
+            )
+        else:
+            connection = http.client.HTTPConnection(str(base.hostname), base.port, timeout=self.connect_timeout)
+        connection.connect()
+        assert connection.sock is not None
+        connection.sock.settimeout(self.read_timeout)
+        return connection, base.path.rstrip("/")
+
+    def _forward(
+        self, handler: BaseHTTPRequestHandler, wire: wires.Wire, served: books.Served, path: str, body: bytes
+    ) -> None:
+        assert served.injection is not None and served.secret is not None and served.upstream is not None
+        connection: http.client.HTTPConnection | None = None
+        try:
+            connection, base = self._connect(served.upstream)
+            connection.putrequest("POST", base + path, skip_host=False, skip_accept_encoding=True)
+            for name, value in families.upstream_headers(handler.headers.items(), served.injection, served.secret):
+                connection.putheader(name, value)
+            connection.putheader("Accept-Encoding", "identity")
+            connection.putheader("Content-Length", str(len(body)))
+            connection.endheaders(body)
+            upstream = connection.getresponse()
+        except (OSError, http.client.HTTPException, ValueError):
+            if connection is not None:
+                connection.close()
+            self._refuse(handler, wire, 502, "api_error", "upstream_unreachable", served)
+            return
+        try:
+            kept = self._stream(handler, upstream)
+        finally:
+            connection.close()
+        self._observe(wire, served, upstream, path, body, kept)
+
+    def _stream(self, handler: BaseHTTPRequestHandler, upstream: http.client.HTTPResponse) -> bytes:
+        """Send the answer on unchanged; the start of an error answer is returned for the refusal check."""
+        handler.send_response(upstream.status)
+        for name, value in upstream.getheaders():
+            if name.lower() not in DROPPED:
+                handler.send_header(name, value)
+        length = upstream.getheader("Content-Length")
+        if length is not None and length.isdigit():
+            handler.send_header("Content-Length", length)
+        handler.send_header("Connection", "close")
+        handler.end_headers()
+        handler.close_connection = True
+        kept = bytearray()
+        try:
+            while chunk := upstream.read1(CHUNK):
+                if upstream.status >= 400 and len(kept) < ERROR_BYTES:
+                    kept.extend(chunk[: ERROR_BYTES - len(kept)])
+                handler.wfile.write(chunk)
+                handler.wfile.flush()
+        except (OSError, http.client.HTTPException):
+            pass  # the provider or the gateway broke off: what was sent stays sent, the status is still a fact
+        return bytes(kept)
+
+    def _observe(
+        self,
+        wire: wires.Wire,
+        served: books.Served,
+        upstream: http.client.HTTPResponse,
+        path: str,
+        body: bytes,
+        kept: bytes,
+    ) -> None:
+        now = self.now()
+        record: dict[str, Any] = {"status": upstream.status}
+        refusal = wire.refusal_of(upstream.status, kept)
+        if refusal is not None:
+            record["refusal"] = refusal
+            record["model"] = wire.model_of(path, body)
+        wait = (upstream.getheader("Retry-After") or "").strip()
+        if upstream.status >= 400 and wait.isdigit() and len(wait) <= 9:
+            record["retry_after"] = int(wait)
+        windows = tuple(wire.windows(dict(upstream.getheaders()), now))
+        if refusal is None and upstream.status not in OBSERVED and not windows:
+            return
+        self.reports.add(
+            books.Observation(
+                session_id=served.session_id,
+                seq=served.seq,
+                record=record,
+                at=time_text(now),
+                windows=windows,
+                owner_id=served.owner_id,
+                subscription_id=served.subscription_id,
+                kind=served.kind,
+            )
+        )
+        self.log(f"relay.answer session_id={served.session_id} status={upstream.status}")
+
+
+def handler_class(relay: Relay) -> type[BaseHTTPRequestHandler]:
+    """A request handler class bound to `relay`."""
+
+    class Handler(BaseHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+        server_version = "agent-relay"
+        sys_version = ""
+
+        def do_POST(self) -> None:  # noqa: N802 - the name http.server calls
+            relay.handle(self)
+
+        def do_GET(self) -> None:  # noqa: N802
+            relay.handle(self)
+
+        def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 - the signature of the base class
+            del format, args  # never the request line: the path names nothing secret, but nothing is logged twice
+
+    return Handler
+
+
+class Server:
+    """The relay's listening socket in a thread of its own (`start`, `stop`)."""
+
+    def __init__(self, relay: Relay, host: str, port: int) -> None:
+        self.http = ThreadingHTTPServer((host, port), handler_class(relay))
+        self.http.daemon_threads = True
+        self._thread = threading.Thread(target=self.http.serve_forever, name="agent-relay", daemon=True)
+
+    @property
+    def port(self) -> int:
+        return int(self.http.server_address[1])
+
+    def start(self) -> None:
+        self._thread.start()
+
+    def stop(self) -> None:
+        self.http.shutdown()
+        self.http.server_close()

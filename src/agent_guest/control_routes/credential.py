@@ -23,7 +23,7 @@ from __future__ import annotations
 import threading
 from typing import Any
 
-from agent_guest import sessions
+from agent_guest import relay_grant, sessions
 from agent_guest.control import ControlContext
 from agent_guest.gateway_credentials import CredentialInvalid, parse_credential
 from agent_guest.routing import HttpError, Request, Response, Route, json_response
@@ -69,17 +69,46 @@ def _active(context: ControlContext) -> set[str]:
     return {session.id for session in context.state.sessions() if session.state not in INACTIVE_STATES}
 
 
+BOOT_KEY = "boot_key"
+"""The attribute of the control context that holds the boot key of this start (step P3 part 1, ``bootkey.BootKey``);
+absent on a guest that has none."""
+
+
+def _relay(context: ControlContext, session_id: str, data: dict[str, Any]) -> dict[str, Any] | Response:
+    """The provisioning body of the relay form (``relay_grant``), or the answer ``{grant: "stale", boot_key}`` when
+    the boot key of this start does not open the grant: the runner reports that key and provisions the next grant."""
+    key = getattr(context, BOOT_KEY, None)
+    if key is None:
+        raise HttpError("request_invalid", detail=["/relay"])
+    relay = data["relay"]
+    try:
+        grant = relay_grant.open_grant(key, session_id, str(relay["grant_id"]), str(relay["sealed"]))
+    except relay_grant.GrantStale:
+        return json_response({"grant": "stale", "boot_key": key.public_text})
+    except relay_grant.GrantInvalid:
+        raise HttpError("request_invalid", detail=["/relay/sealed"]) from None
+    return relay_grant.credential_body(grant, data)
+
+
 def provision(context: ControlContext, request: Request) -> Response:
     session_id = request.params["id"]
     if session_id not in _active(context):
         raise HttpError("not_found")
+    body: dict[str, Any] = request.data
+    answer: dict[str, Any] = {}
+    if "relay" in body:
+        found = _relay(context, session_id, body)
+        if isinstance(found, Response):
+            return found
+        body = found
+        answer = {"grant": "opened", "boot_key": getattr(context, BOOT_KEY).public_text}
     try:
-        parse_credential(request.data)
+        parse_credential(body)
     except CredentialInvalid as error:
         raise HttpError("request_invalid", detail=[error.pointer]) from None
-    handoff(context).offer(session_id, request.data)
+    handoff(context).offer(session_id, body)
     sessions.credential_provisioned(context, session_id)
-    return json_response({})
+    return json_response(answer)
 
 
 def take(context: ControlContext, args: dict[str, Any]) -> dict[str, Any]:

@@ -1,0 +1,132 @@
+"""How the central executor opens the credential of a session's access order for the relay (ADR-538 section 3a,
+"Access kinds and credentials"; ADR-818 section 5: the check of the order, executed at the relay).
+
+- `own` (`subscription`, `api_key`): the owner's record of the injection's kind through the executor's credential
+  cache (`credentials.cache.opened`, the platform key of ADR-470 section 3); a body of a further subscription is no
+  own access (`missing`).
+- `shared` (`subscription`): the further subscription `subscription_id`, fetched and verified
+  (`credentials.subscriptions`), its token current (`expires_at`), and its **sealed** use allowing the session's
+  organization (`orgs` names it, or `pool` while the platform log grants the organization the operator's
+  subscriptions, `pool_allowed`): else `sealed_use`.
+- `file` (`subscription`): an operator subscription of the pool of this executor by name (`OPERATOR_SUBSCRIPTION_DIR`
+  of the central executor's host, never of a runner device) until the operator imported it as a further subscription
+  with `use: pool` (ADR-538 section 5).
+- `platform`: the platform model key of the executor (`platform_key`, the operator's record or until its import the
+  executor's `OPENROUTER_KEY_FILE`).
+
+Every failure is a reason of `access_refused` (`model.orders`): `missing`, `unreadable`, `record_invalid`,
+`sealed_use`, `token_expired`, `order_invalid`. Nothing here chooses another access.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from datetime import UTC, datetime
+from typing import Any
+
+from agent_runner.credentials import cache, subscriptions
+from agent_runner.model import orders, provision
+from agent_runner.model.access import upstream_anthropic
+from agent_runner.orgs.db import session as store_session
+from agent_runner.relay import book as books
+from agent_runner.relay import families
+
+DEFAULT_UPSTREAM_OPENROUTER = "https://openrouter.ai/api"
+
+
+def _expired(value: object, now: datetime) -> bool:
+    if not isinstance(value, str):
+        return False
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    return moment <= now
+
+
+def sealed_use_allows(use: object, org_id: str, pool_allowed: bool) -> bool:
+    """The sealed `use` of a further subscription allows the organization (ADR-090 section 3, ADR-788)."""
+    if not isinstance(use, dict):
+        return False
+    orgs = use.get("orgs")
+    if isinstance(orgs, list) and org_id in orgs:
+        return True
+    return use.get("pool") is True and pool_allowed
+
+
+class ExecutorResolver:
+    """The `loop.Resolver` of a central executor (module docstring)."""
+
+    def __init__(
+        self,
+        context: Any,
+        *,
+        platform_key: Callable[[], str | None],
+        pool_allowed: Callable[[str], bool],
+        file_token: Callable[[str], str | None],
+        now: Callable[[], datetime] = lambda: datetime.now(UTC),
+    ) -> None:
+        self.context = context
+        self.platform_key = platform_key
+        self.pool_allowed = pool_allowed
+        self.file_token = file_token
+        self.now = now
+
+    def upstream(self, injection: families.Injection) -> str | None:
+        config = getattr(self.context, "config", None)
+        if injection.upstream == "MODEL_UPSTREAM_ANTHROPIC":
+            return upstream_anthropic(self.context)
+        if injection.upstream == "MODEL_UPSTREAM_OPENROUTER":
+            value = getattr(config, "model_upstream_openrouter", None)
+            return value if isinstance(value, str) else DEFAULT_UPSTREAM_OPENROUTER
+        return None
+
+    async def secret(self, listed: books.Listed, injection: families.Injection) -> families.Secret | str:
+        access = listed.access or {}
+        source = access.get("source")
+        if injection.credential_kind == "platform_model_key":
+            key = self.platform_key()
+            return orders.UNREADABLE if key is None else families.Secret(key)
+        if source == "own":
+            return await self._own(listed.owner_id, injection.credential_kind)
+        if source == "shared" and injection.credential_kind == "claude_subscription":
+            record = access.get("subscription_id")
+            return await self._shared(str(record), listed.org_id) if isinstance(record, str) else orders.ORDER_INVALID
+        if source == "file" and injection.credential_kind == "claude_subscription":
+            name = access.get("file")
+            token = self.file_token(name) if isinstance(name, str) else None
+            return orders.ABSENT if token is None else families.Secret(token)
+        return orders.ORDER_INVALID
+
+    async def _own(self, owner: str, kind: str) -> families.Secret | str:
+        try:
+            async with cache.opened(self.context, owner, kind) as body:
+                if provision.further(kind, body):
+                    return orders.ABSENT
+                secret = provision.owner_secret(kind, body)
+        except cache.CredentialUnavailable as exc:
+            return orders.ABSENT if exc.reason == "missing" else orders.UNREADABLE
+        return orders.UNREADABLE if secret is None else families.Secret(secret, {"owner_id": owner})
+
+    async def _shared(self, record_id: str, org_id: str) -> families.Secret | str:
+        async with store_session(self.context.pool) as conn:
+            found = await subscriptions.cached(conn, record_id)
+        try:
+            if found is None:
+                found = await subscriptions.fetch(self.context, record_id)
+        except Exception:  # noqa: BLE001 - a failed fetch is no access now, whatever failed
+            return orders.UNREADABLE
+        if found is None or found.primary:
+            return orders.ABSENT
+        try:
+            async with subscriptions.opened(self.context, found) as body:
+                token, use, expires = body.get("token"), body.get("use"), body.get("expires_at")
+        except cache.CredentialUnavailable:
+            return orders.RECORD_INVALID
+        if not isinstance(token, str) or not token:
+            return orders.RECORD_INVALID
+        if not sealed_use_allows(use, org_id, self.pool_allowed(org_id)):
+            return orders.SEALED_USE
+        if _expired(expires, self.now()):
+            return orders.TOKEN_EXPIRED
+        return families.Secret(token, {"owner_id": found.owner})

@@ -100,19 +100,30 @@ def platform_credential(
     *, key: str, upstream: str, catalog: Catalog, budget: Mapping[str, Any] | None
 ) -> dict[str, Any]:
     """The `PUT /v1/sessions/{id}/credential` body of the platform access kind."""
-    policy = catalog.policy("platform")
     body: dict[str, Any] = {
         "upstream_base_url": upstream.rstrip("/"),
         "auth_header": "authorization",
         "auth_value": f"Bearer {key}",
         "extra_headers": [],
-        "provider_allowlist": list(policy.providers_allowed),
         "access": "platform",
         "models_allowed": _models(catalog, "platform"),
     }
-    if budget is not None:
-        body["budget"] = dict(budget)
+    body.update(platform_policy(catalog, budget))
     return body
+
+
+def platform_policy(catalog: Catalog, budget: Mapping[str, Any] | None) -> dict[str, Any]:
+    """The policy fields of the platform access without its key: the provider allow-list and the daily budget (also
+    the relay form of ADR-538 section 3a, `model.relay`)."""
+    policy: dict[str, Any] = {"provider_allowlist": list(catalog.policy("platform").providers_allowed)}
+    if budget is not None:
+        policy["budget"] = dict(budget)
+    return policy
+
+
+def models_of(catalog: Catalog, kind: str) -> list[dict[str, Any]]:
+    """The catalog's allow-list of an access kind with each model's context window."""
+    return _models(catalog, kind)
 
 
 def _models(catalog: Catalog, kind: str) -> list[dict[str, Any]]:

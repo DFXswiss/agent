@@ -202,9 +202,10 @@ changing the relay). Nothing in it decides an access: the hub's access order of
 5. *Open.* The guest's control process opens `sealed` with its boot key, checks that the document names this session,
    and hands the API process a credential whose upstream is `<relay>/<wire>` and whose header is
    `Authorization: Bearer <token>`. The gateway keeps every check of 05-runner.md §10.2 (session token, turn gate,
-   allow-list, budget, usage journal) and adds no provider header: the injection is the relay's. A sealed grant the
-   boot key cannot open answers `409 grant_stale {boot_key}` with the key of the current start, which the runner
-   reports as in step 1 (the renewal after a restart of the control process: a new boot key, a new grant).
+   allow-list, budget, usage journal) and adds no provider header: the injection is the relay's. The answer names
+   the key of the current start, `{grant: "opened" | "stale", boot_key}`: a grant the boot key cannot open is
+   `stale`, and the runner reports that key as in step 1 (the renewal after a restart of the control process: a new
+   boot key, a new grant).
 6. *Relay.* The relay at the central executor (`CENTRAL_EXECUTOR=on`, listening on `RELAY_LISTEN`, reached at
    `RELAY_URL` through the host's TLS front) takes `POST <relay>/<wire>/<path>`, finds the grant by the hash of the
    bearer token, checks that the grant is the hub's newest for a session the hub still lists, that the wire is its
@@ -241,9 +242,9 @@ access. An order without an access or with a wait refuses every request until th
 
 **The interface for further families.** A *family* is the unit of ADR-791 (a session is bound to one); a *wire* is the
 HTTP protocol between the agent program and the provider. The relay holds a registry of families
-(`agent_runner.central.relay.families.FAMILIES`), each with exactly one wire and, per access kind, an *injection*:
+(`agent_runner.relay.families.FAMILIES`), each with exactly one wire and, per access kind, an *injection*:
 the credential kind it opens, the upstream setting it forwards to and the headers it sets from the opened record. A
-wire (`agent_runner.central.relay.wires`) defines its routes, where the model of a request is (body or path), its
+wire (`agent_runner.relay.wires`) defines its routes, where the model of a request is (body or path), its
 usage meter (JSON and server-sent events), its refusals (`model_not_in_plan`, context overflow), its window headers
 and its error shape. The relay's grant check, order, credential resolution, streaming and reporting are the same for
 every family; adding a family is a registry entry plus, for a new wire, one wire module and the guest gateway's routes

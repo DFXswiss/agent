@@ -287,9 +287,11 @@ class GuestClient:
         extra = {"timeout": RESTORE_CREATE_TIMEOUT_S} if request.get("restore") is not None else {}
         return await self._json("sessions", "POST", "/v1/sessions", json=dict(request), **extra)
 
-    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> None:
+    async def put_credential(self, session_id: str, credential: Mapping[str, Any]) -> dict[str, Any]:
+        """The answer: empty for the direct form, `{grant, boot_key}` for the relay form (ADR-538 section 3a)."""
         path = f"/v1/sessions/{_segment(session_id, 'credential')}/credential"
-        await self._json("credential", "PUT", path, json=dict(credential))
+        answer = await self._json("credential", "PUT", path, json=dict(credential))
+        return answer if isinstance(answer, dict) else {}
 
     async def register_prompt(
         self, session_id: str, prompt_id: str, text: str, speaker: str | None = None

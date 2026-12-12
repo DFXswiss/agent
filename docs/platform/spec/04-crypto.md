@@ -702,7 +702,7 @@ do not stop at an unknown entry type (`agent_hub.crypto.central`):
 
 The token with which the gateway of one session reaches the central model relay; issued by the central executor,
 sealed to the guest's boot key (§4.15b, step P3 part 1), carried by the runner, which cannot open it
-(`agent_runner.central.relay.grants`, `agent_guest.relay_grant`):
+(`agent_runner.relay.grants`, `agent_guest.relay_grant`):
 
 - **Document.** Body JSON (§1) `{"device_id", "executor", "family", "grant_id", "issued_at", "relay", "session_id",
   "token", "v": 1, "wire"}`: `grant_id`, `session_id`, `device_id` (the session's runner device) and `executor` (the issuing

@@ -1,0 +1,7 @@
+{
+  "summary": "PUT /v1/sessions/{id}/credential takes the relay form: a session grant sealed to the guest's boot key, opened by the control process, with the central model relay as the gateway's upstream; the answer names whether it opened and the current boot key (ADR-538 section 3a).",
+  "parts": [
+    "contracts/guest/session-credential.request.json",
+    "contracts/guest/session-credential.response.json"
+  ]
+}

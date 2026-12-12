@@ -401,25 +401,25 @@ class Resumer:
             async with env.transaction() as conn:
                 await records.update(conn, session.id, model_access=choice.access, model_id=choice.model_id)
             made.append(row.id)
-            await self._create(guest, session, request)
+            boot_key = await self._create(guest, session, request)
             if moved:
                 async with env.transaction() as conn:
                     await records.update(conn, session.id, vm_id=row.id)
-            await self.starter._provision(guest, session.id, credential)
+            await self.starter._provision(guest, session.id, credential, boot_key)
         await env.vms.touch(row.id)
 
     @staticmethod
-    async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> None:
-        """`POST /v1/sessions` of the resume. A session left `resuming` by an earlier attempt whose request the guest
-        already took may be answered `id_conflict` (a name in the context changed meanwhile): the credential that
-        follows still starts it."""
+    async def _create(guest: Any, session: LocalSession, request: Mapping[str, Any]) -> str | None:
+        """`POST /v1/sessions` of the resume; the boot key its answer names (ADR-538 section 3), or None. A session
+        left `resuming` by an earlier attempt whose request the guest already took may be answered `id_conflict` (a
+        name in the context changed meanwhile): the credential that follows still starts it."""
         try:
             answer = await guest.create_session(request)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestRefused as exc:
             if exc.error == "id_conflict" and session.state == "resuming":
-                return
+                return None
             details = failure.guest_details("create_session", exc, restore=failure.restored_object(request))
             raise StartFailed("sandbox_failed", details) from None
         except GuestError as exc:
@@ -427,6 +427,8 @@ class Resumer:
             raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
+        key = answer.get("boot_key")
+        return key if isinstance(key, str) else None
 
     async def _fail(self, session_id: str, reason: str, details: Mapping[str, object] | None = None) -> str:
         env = self.env

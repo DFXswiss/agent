@@ -90,6 +90,9 @@ class Credential:
     auth_value: str
     extra_headers: tuple[tuple[str, str], ...]
     policy: ModelPolicy
+    relay: bool = False
+    """The upstream is the central model relay (ADR-538 section 3a, ``relay_grant``): the header carries the session
+    grant, and the relay - not the gateway - injects the provider's headers (no ``oauth`` beta here)."""
 
     def __repr__(self) -> str:
         return f"Credential(access={self.policy.access!r}, upstream={self.scheme}://{self.host}, auth=<redacted>)"
@@ -111,7 +114,7 @@ class Credential:
                 betas.extend(part.strip() for part in value.split(",") if part.strip())
             elif lower not in STRIPPED_HEADERS and lower not in extra:
                 out.append((name, value))
-        if self.policy.access == "subscription" and OAUTH_BETA not in betas:
+        if self.policy.access == "subscription" and not self.relay and OAUTH_BETA not in betas:
             betas.append(OAUTH_BETA)
         if betas:
             out.append(("anthropic-beta", ",".join(betas)))
@@ -130,7 +133,8 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
     if target.username is not None or target.query or target.fragment or not target.hostname:
         raise CredentialInvalid("/upstream_base_url")
     access, auth_header, auth_value = str(body["access"]), str(body["auth_header"]), str(body["auth_value"])
-    if (auth_header == "x-api-key") != (access == "api_key") or (
+    relay = body.get("relay") is True
+    if (not relay and (auth_header == "x-api-key") != (access == "api_key")) or (relay and auth_header != "authorization") or (
         auth_header == "authorization" and not auth_value.startswith("Bearer ")
     ):
         raise CredentialInvalid("/auth_header")
@@ -151,6 +155,7 @@ def parse_credential(body: Mapping[str, Any]) -> Credential:
         auth_value=auth_value,
         extra_headers=tuple(extra),
         policy=policy_from(body),
+        relay=relay,
     )
 
 
