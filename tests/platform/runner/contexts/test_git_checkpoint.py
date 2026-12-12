@@ -516,7 +516,8 @@ def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history
             (f"transcript/file-history/{sid}/f@v1", history),
         ]
         ck.guest.archives[sid] = archive(work={"notes.txt": b"hello"}, extra=extra)
-        stored = uploaded(ck, await checkpoint_object(ck, sid))
+        object_id = await checkpoint_object(ck, sid)
+        stored = uploaded(ck, object_id)
         names = list(entries(stored))
         assert not any(name.startswith(gitpart.HISTORY) for name in names)
         assert history not in stored
@@ -525,6 +526,14 @@ def test_a_checkpoint_without_a_repository_leaves_out_workspace_and_file_history
         [line] = [item for item in ck.lines if "checkpoint_taken" in item]
         assert f"history_files=1 history_bytes={len(history)} repos=0 unsaved=1" in line
         assert "workspace_files=1 workspace_bytes=5 stored_workspace_bytes=0" in line
+        # Review 2 of #1042 at f6342778: the restore stages an empty `work/` also without a repository, so the
+        # guest replaces a workspace the sandbox still has (A -> B -> A); no references file without references
+        await forget_cache(ck)
+        name_context(ck, 2, object_id)
+        await start(ck)
+        staged = entries(ck.guest.staged[session_id(2)])
+        assert [name for name in staged if name.startswith("work")] == ["work"]
+        assert real_stage(session_id(2), ck.guest.staged[session_id(2)])["files"] >= 1  # the guest's own stage
 
     run(rig, body)
 

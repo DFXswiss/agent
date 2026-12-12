@@ -886,14 +886,17 @@ class Restorer:
         self, context: archive.Context, tar: Path, seal: sealfile.Seal | None
     ) -> tuple[Path, gitpart.Expanded | None]:
         """The archive the guest stages: a checkpoint sealed before 2026-12-12 expanded from the device's copies
-        (HOT-37; a blob the device lacks leaves its repository pending), one with the reference of today without its
-        `git.json` (the guest's stage takes no other top-level member; the reference stays here) and with
-        `gitpart.REFERENCES_FILE` for the workspace (every repository to check out, `references_file_text`), any
-        other as it is."""
+        (HOT-37; a blob the device lacks leaves its repository pending), one without workspace (since 2026-12-12)
+        without its `git.json` (the guest's stage takes no other top-level member; the reference stays here), always
+        with an empty `work/` (the guest's restore then replaces a workspace the sandbox still has) and with
+        `gitpart.REFERENCES_FILE` when it names repositories (`references_file_text`), any other as it is."""
         if context.git:
             staged = tar.with_name("expanded.tar")
             return staged, await offload.expand(tar, staged, self.env.blobs, self._limits(), seal=seal)
-        if context.referenced:
+        if context.workspace == gitpart.WORKSPACE_NONE:
+            # with or without references an empty `work/` is staged, so a restore into a sandbox that still has a
+            # workspace (a suspended session restored under its own ID, A -> B -> A) replaces it: "your workspace
+            # starts empty" holds
             staged = tar.with_name("unreferenced.tar")
             text = references_file_text(context) if context.references else None
             await offload.unreferenced(tar, staged, self._limits(), references=text, seal=seal)

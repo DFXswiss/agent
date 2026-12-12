@@ -216,6 +216,11 @@ def _ended(code: str, why: str, *, nothing: frozenset[str], first: bool) -> _Sto
     return _Stop(why)
 
 
+def _encoded_bytes(trees: list[dict[str, Any]]) -> int:
+    """The bytes the `trees` take as compact JSON; `TREE_REQUEST_BYTES` leaves the margin for the rest of the body."""
+    return len(json.dumps(trees, separators=(",", ":")).encode())
+
+
 class _TreesRefused(Exception):
     """The guest refused an export request that carried trees with `size_exceeded`: the body may have been too large
     for it (`EXPORT_REQUEST_BYTES`), which says nothing about the conversation - the export is asked again without the
@@ -395,7 +400,7 @@ class Checkpointer:
             }
             for tip in tips
         ]
-        if len(json.dumps(trees, separators=(",", ":")).encode()) > TREE_REQUEST_BYTES:
+        if await asyncio.to_thread(_encoded_bytes, trees) > TREE_REQUEST_BYTES:  # up to 100 000 paths: off the loop
             # long paths: the request would pass the guest's body limit and be refused `size_exceeded`
             self.env.line(f"checkpoint_uncounted session_id={sid} repos={len(tips)} reason=size")
             return tips, None, False

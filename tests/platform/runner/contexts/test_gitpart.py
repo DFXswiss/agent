@@ -184,7 +184,8 @@ def test_strip_leaves_every_workspace_member_of_an_older_guest_out(tmp_path: Pat
     assert (checked.referenced, checked.references) == (True, (REFERENCE,))
     unreferenced = tmp_path / "unreferenced.tar"
     gitpart.unreferenced(target, unreferenced, LIMITS)
-    assert list(members(unreferenced)) == [name for name in found if name != "git.json"]
+    # and with an empty `work/`, so the guest replaces a workspace the sandbox still has (Review 2 at f6342778)
+    assert list(members(unreferenced)) == [*(name for name in found if name != "git.json"), "work"]
     assert members(unreferenced)["context.json"] == found["context.json"]
 
 

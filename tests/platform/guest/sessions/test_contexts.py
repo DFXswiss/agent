@@ -1583,6 +1583,39 @@ def test_a_suspended_session_restored_under_its_own_id_gets_the_staged_state(
     assert fake_system.users[unit.user_name(SESSION)] == session.uid
 
 
+def test_a_suspended_session_restored_from_a_checkpoint_without_workspace_starts_empty(
+    manager: sessions.SessionManager, context: ControlContext, control_client: ControlClient
+) -> None:
+    """Review 2 of #1042 at f6342778 (A -> B -> A): a checkpoint without workspace that names no repository - as the
+    runner stages it, with an empty `work/` (`gitpart.unreferenced`) - replaces the workspace the sandbox still has:
+    the note says the workspace starts empty, and no stale file stays. Without the `work/` member the old workspace
+    would stay (the guest replaces it only when the staged context has one)."""
+    staged_from_export(manager, context, control_client)
+    assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
+    manager.stop(SESSION)
+    session = context.state.session(SESSION)
+    assert session is not None
+    suspended = Session(SESSION, session.uid, "0" * 64, "suspended", session.workspace, CID, "x")
+    context.state.save_session(suspended)
+    work = Path(manager.paths.sessions_root, SESSION) / "work"
+    (work / "stale.txt").write_text("from before the move\n")
+    (work / "sub").mkdir(exist_ok=True)
+    (work / "sub" / "old.txt").write_text("old\n")
+    transcript = (f"transcript/projects/{cwd_key(str(work))}/{CID}.jsonl", line(prompt("elsewhere", str(work))))
+    head = ("context.json", context_json(session_id=SESSION, cwd=str(work), workspace="none"))
+    assert stage_raw(control_client, tar_of(head, transcript, ("work", None))).status == 200
+    reply = control_client.request("POST", "/v1/sessions", restore_request())
+    assert (reply.status, reply.json()["state"]) == (200, "sandbox_ready"), reply.body
+    assert list(work.iterdir()) == []  # the code comes back from git; nothing of the old workspace stays
+    # the defect the runner's empty `work/` closes: an archive without it leaves the old workspace in place
+    manager.stop(SESSION)
+    context.state.save_session(suspended)
+    (work / "stale.txt").write_text("from before the move\n")
+    assert stage_raw(control_client, tar_of(head, transcript)).status == 200
+    assert control_client.request("POST", "/v1/sessions", restore_request()).status == 200
+    assert (work / "stale.txt").exists()
+
+
 def test_a_suspended_session_whose_claude_directory_is_a_link_is_not_restored(
     manager: sessions.SessionManager,
     context: ControlContext,

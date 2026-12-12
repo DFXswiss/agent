@@ -165,7 +165,8 @@ def test_a_new_session_continues_the_conversation_from_the_hub_checkpoint_on_ano
         with tarfile.open(fileobj=io.BytesIO(ck.guest.staged[session_id(2)])) as staged:
             staged_names = staged.getnames()
         assert CONVERSATION in staged_names
-        assert not [name for name in staged_names if name == "work" or name.startswith("work/")]
+        # only an empty `work/`, which replaces a workspace the sandbox still has; no file of the workspace
+        assert [name for name in staged_names if name == "work" or name.startswith("work/")] == ["work"]
         with tarfile.open(fileobj=io.BytesIO(data)) as exported:
             assert "work" in exported.getnames()  # the export of an older guest held it
         names = ck.guest.names()

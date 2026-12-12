@@ -72,7 +72,7 @@ Every hunk of the diff ffdd2a3..ceded4c of the device packages (`src/agent_runne
 - risk: low
 
 ### DW-05  The device skips a session's checkpoint upload by a limit an earlier refusal named
-- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (263), `Checkpointer.upload` (633-641), `Checkpointer._send` (643-681); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
+- where: `src/agent_runner/contexts/checkpoint.py` `_object_limit` (268), `Checkpointer.upload` (638-646), `Checkpointer._send` (648-686); `src/agent_runner/contexts/env.py` `ContextEnv.object_limits` (63)
 - names: `agent_runner.contexts.checkpoint:_object_limit`, `agent_runner.contexts.env:ContextEnv.object_limits`
 - kind: admit, local-state, fallback
 - decides: that after a `quota_exceeded` of scope `object` naming `detail.quota.limit`, every later checkpoint of the same session with a larger sealed size is not sent and ends `refused` (`upload_skipped`), staying only on this device; the first oversized checkpoint of every other session is still sent.
