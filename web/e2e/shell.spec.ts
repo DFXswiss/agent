@@ -207,8 +207,14 @@ test('the main navigation is an icon rail from md to lg that never wraps, and th
       expect(box.height).toBeGreaterThanOrEqual(44);
       if (index > 0) expect(box.y).toBeGreaterThanOrEqual(all[index - 1]!.y + all[index - 1]!.height);
     }
+    // the name of every entry is exactly its label, which is also its tooltip; without a badge it has no description
+    for (const link of await links.all()) {
+      const title = (await link.getAttribute('title'))!;
+      expect(title.length).toBeGreaterThan(0);
+      await expect(link).toHaveAccessibleName(title);
+    }
     await expect(page.getByTestId('shell.nav.work')).toHaveAttribute('title', 'Tasks');
-    await expect(page.getByTestId('shell.nav.work')).toHaveAccessibleName('Tasks');
+    await expect(page.getByTestId('shell.nav.work')).toHaveAccessibleDescription('');
     expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
   }
   await page.setViewportSize({ width: 1280, height: 900 });

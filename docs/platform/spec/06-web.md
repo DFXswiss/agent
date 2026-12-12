@@ -2784,8 +2784,9 @@ Run while signed in and unlocked; serialized per org; status visible in a small 
   Monitoring and audit, Platform – and the security page are full-width rows in the More sheet; settings stays in the
   header account entry. From `md` to `lg` the main navigation is a 72 px full-height white icon rail at the left, below
   the header, that never wraps: one column with one entry per row, each its 20 px icon centred in a target of at least
-  44 × 44 px, the label as the link's accessible name (visually hidden) and as its tooltip (`title`, as the account
-  entry of the header), a badge as its count on the icon's corner, the current item marked (`aria-current="page"`);
+  44 × 44 px, the label as the link's accessible name, exactly (visually hidden), and as its tooltip (`title`, as the
+  account entry of the header), a badge as its count on the icon's top-right corner (the number hidden from screen
+  readers, a phrase such as "3 new" the link's description), the current item marked (`aria-current="page"`);
   the workgroups are left out there. The content column (notices, banners, the sub-navigation of a category and the
   screen) stands next to the rail. From `lg` the same column is a 240 px full-height white sidebar with a 64 px brand
   row, 20 px icons with their labels, the top level and then the active org's workgroups; the content column has its

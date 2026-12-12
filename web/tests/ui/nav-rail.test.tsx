@@ -3,7 +3,7 @@
 // (visually hidden) and as its tooltip, the badges on the icon's corner, the current page marked – and from `lg` the
 // same column is the full sidebar with the labels, as before. The geometry at 768, 900, 1023 and 1280 px is checked by
 // `e2e/shell.spec.ts`.
-import { render, screen, within } from '@testing-library/react';
+import { cleanup, render, screen, within } from '@testing-library/react';
 import { createMemoryRouter, RouterProvider } from 'react-router-dom';
 import { describe, expect, it } from 'vitest';
 import { createI18n } from '../../src/core/i18n';
@@ -17,11 +17,13 @@ import { Nav } from '../../src/ui/shell/Nav';
 
 const ME = '0190f000-0000-7000-8000-0000000000e1';
 
-/** A badge component of an entry (as Home's count of decisions, KOR-39). */
+/** A badge component of an entry, built like Home's count of decisions (KOR-39, `AttentionBadge`): the number for
+ *  the eye, a phrase for screen readers. */
 function Decisions({ org }: { readonly org: string }) {
   return (
     <span className="ml-1" data-testid="decisions" data-org={org}>
-      7
+      <span aria-hidden="true">7</span>
+      <span className="sr-only">7 waiting</span>
     </span>
   );
 }
@@ -37,14 +39,16 @@ const ENTRIES: NavEntry[] = [
   { id: 'audit', order: 61, to: '/o/:org/audit', labelKey: 'shell.page.audit', category: 'watch', badge: () => 120 },
 ];
 
-function rail(path: string) {
+function rail(path: string, options: { org?: string | null; entries?: NavEntry[] } = {}) {
   const store = createStore();
   setSession(store, ME, { keyId: 'k', expiresAt: Date.now() + 3_600_000 });
   setPhase(store, 'unlocked');
-  setActiveOrg(store, 'o1');
-  const element = <Nav entries={ENTRIES} />;
+  const org = options.org === undefined ? 'o1' : options.org;
+  if (org !== null) setActiveOrg(store, org);
+  const element = <Nav entries={options.entries ?? ENTRIES} />;
   const router = createMemoryRouter(
     [
+      { path: '/x', element },
       { path: '/o/:org', element },
       { path: '/o/:org/*', element },
     ],
@@ -83,7 +87,8 @@ describe('the icon rail between md and lg', () => {
       expect(within(link).getByTestId(`shell.icon.${id}`)).toHaveAttribute('aria-hidden', 'true');
       expect(within(link).getByTestId(`shell.nav.${id}.label`)).toHaveClass('sr-only', 'lg:not-sr-only');
       expect(link).toHaveAttribute('title', label(id));
-      expect(link).toHaveAccessibleName(new RegExp(`^${label(id)!}`));
+      // the name is exactly the label: a badge's number never joins it
+      expect(link).toHaveAccessibleName(label(id)!);
       // a 44 px target, centred in the rail, the full row from `lg`
       expect(link).toHaveClass('min-h-11', 'min-w-11', 'justify-center', 'lg:justify-start', 'lg:px-3');
     }
@@ -92,16 +97,53 @@ describe('the icon rail between md and lg', () => {
   it('keeps the badges on the corner of the icon, from `lg` after the label', () => {
     rail('/o/o1/tasks');
     const community = screen.getByTestId('shell.nav.community.badges');
-    expect(community).toHaveClass('absolute', 'right-0.5', 'top-0.5', 'lg:static', 'lg:ml-auto');
-    expect(within(community).getByTestId('shell.nav.community.badge')).toHaveTextContent('3');
-    // a category shows the sum of its pages' counts, capped at 99+
-    expect(screen.getByTestId('shell.nav.watch.badge')).toHaveTextContent('99+');
-    // the badge component of an entry sits in the same corner, without its own margin in the rail
+    // anchored to the icon's wrapper (the icon's size), not to the whole link; from `lg` the wrapper dissolves
+    const anchor = screen.getByTestId('shell.nav.community.anchor');
+    expect(anchor).toHaveClass('relative', 'inline-flex', 'lg:contents');
+    expect(community.parentElement).toBe(anchor);
+    expect(within(anchor).getByTestId('shell.icon.community')).toBeInTheDocument();
+    expect(screen.getByTestId('shell.nav.community')).not.toHaveClass('relative');
+    expect(community).toHaveClass('absolute', '-top-2', 'left-3', 'lg:static', 'lg:order-last', 'lg:ml-auto');
+    // the number for the eye only, its phrase as the link's description
+    const badge = within(community).getByTestId('shell.nav.community.badge');
+    expect(badge).toHaveTextContent(/^3$/);
+    expect(badge).toHaveAttribute('aria-hidden', 'true');
+    expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleName('Community');
+    expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleDescription('3 new');
+    // a category shows the sum of its pages' counts, capped at 99+ for the eye, the full count for screen readers
+    expect(screen.getByTestId('shell.nav.watch.badge')).toHaveTextContent(/^99\+$/);
+    expect(screen.getByTestId('shell.nav.watch')).toHaveAccessibleName('Monitoring and audit');
+    expect(screen.getByTestId('shell.nav.watch')).toHaveAccessibleDescription('120 new');
+    // the badge component of an entry sits in the same corner, without its own margin in the rail; its phrase is the
+    // description as well
     const home = screen.getByTestId('shell.nav.home.badges');
     expect(home).toHaveClass('max-lg:[&>span]:ml-0');
     expect(within(home).getByTestId('decisions')).toHaveAttribute('data-org', 'o1');
+    expect(screen.getByTestId('shell.nav.home')).toHaveAccessibleName('Home');
+    expect(screen.getByTestId('shell.nav.home')).toHaveAccessibleDescription('7 waiting');
     expect(screen.queryByTestId('shell.nav.home.badge')).toBeNull();
+    // without a badge the description is empty: the tooltip does not repeat the name as a description
     expect(screen.queryByTestId('shell.nav.work.badge')).toBeNull();
+    expect(screen.getByTestId('shell.nav.work')).toHaveAttribute('title', 'Tasks');
+    // its description points at the empty badge container (jsdom's accname library then falls back to `title`,
+    // Chromium and Playwright do not: `e2e/shell.spec.ts` checks the empty description in the browser)
+    const work = screen.getByTestId('shell.nav.work');
+    const empty = screen.getByTestId('shell.nav.work.badges');
+    expect(work).toHaveAttribute('aria-describedby', empty.id);
+    expect(empty).toBeEmptyDOMElement();
+  });
+
+  it('describes nothing and renders no badge component while no organization is active', () => {
+    const nav = rail('/x', { org: null });
+    // the entries that need an org are left out; Community's count still describes it
+    expect(within(nav).getAllByRole('link').map((link) => link.dataset.testid)).toEqual(['shell.nav.community']);
+    expect(screen.getByTestId('shell.nav.community')).toHaveAccessibleDescription('3 new');
+    // an entry with a badge component but no org: neither the component nor a description
+    cleanup();
+    rail('/x', { org: null, entries: [{ id: 'lone', order: 1, to: '/x', labelKey: 'community.nav', Badge: Decisions }] });
+    expect(screen.queryByTestId('decisions')).toBeNull();
+    expect(screen.getByTestId('shell.nav.lone.badges')).toBeEmptyDOMElement();
+    expect(screen.getByTestId('shell.nav.lone')).toHaveAccessibleName('Community');
   });
 
   it('marks the current page', () => {
