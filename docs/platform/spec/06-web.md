@@ -1820,7 +1820,12 @@ of its VM and **"Watch live"**, which opens the session's **Browser** tab. The o
   commits. Read from the same operation events as the feedback, no further hub request.
 - **Where.** The workgroup view `/o/:org/pulls` (default workgroup) and `/o/:org/w/:wg/pulls` with a workgroup bar,
   which lists the open pull requests of the workgroup (`GET /v1/workgroups/{wg}/pr-links?state=open`, PR-LIST-OPEN; the
-  task tab lists all links of its task),
+  task tab lists all links of its task) and offers every reader "Who is responsible for a pull request?"
+  (`ui/pulls/Responsible.tsx`, `core/pulls/responsible.ts`): a pasted address answers as it is submitted, from one
+  `GET /v1/me/pr-involvement` over every workgroup of the organization the user reads, with the responsible task
+  (number, title, link; the one that created the pull request, else the linked one) and person (the assignee, else who
+  opened the task - an agent account shown as its person), then the other tasks; a person that cannot be resolved is
+  flagged with its reason and the request to report it, never shown as unknown; no linked task is said so,
   the page "Pull requests" of the category "Tasks" (its sub-navigation; on phones the bar's Tasks, then the
   sub-navigation, ADR-642); the task tab "Pull requests"; in the situation view
   (§4.0) an entry whose task has links shows a compact line per pull request with "Fix conflicts" (states read only

@@ -36,6 +36,24 @@ and a `checking` one ten seconds more, before it printed anything. `--limit` cut
   conflict, in the background, and its answer replaces the kept state in the row as it arrives (a failed read leaves
   it, with the reason). A row whose `watch` is not of the `pr_watch` form is refused like a malformed outcome.
 
+## Who is responsible for a pull request
+Owner addition of 2026-12-12: enter a pull request, get the responsible task (number, title, link) and person within
+100 ms at the hub.
+- `GET /v1/me/pr-involvement` (ADR-930; `api/me-pr-involvement.response.json`): every task row adds `assignee_id`
+  (uuid or null) and `opened` (at most 3 stored `task.meta` events, oldest first), both optional for an older hub.
+  Fixtures: `valid/responsible.json`, `invalid/opened-too-many.json`, `invalid/assignee-not-uuid.json`. The hub reads
+  them with one extra indexed query (`agent_hub.contexts.who._OPENED`, the index `event (task_id, scope_seq)`).
+- The rule, the same in `agent-platform pr responsible` (`prwho.pr_responsible`, `involvement.responsible`) and the web
+  client (`core/pulls/responsible.ts`): the responsible task is the one whose session created or adopted the pull
+  request, else the task of a device's link, else of a person's link; the others follow. The responsible person is the
+  task's assignee, else the first signed author of `opened` that is a person or an agent account (a device's title is
+  skipped), an agent account resolved to its person through the verified log, as "only mine" does. When none resolves
+  the answer names why (`older_hub`, `assignee_unresolved`, `opener_unresolved`, `task_unread`) and asks to report it;
+  it never shows an unknown person. No linked task is said explicitly. Only workgroups the user reads are named; the
+  hub answers no other. No device and no GitHub request.
+- `tests/platform/hub/contexts/test_pr_who.py` (timing) holds the route to 100 ms at the 95th percentile with 6000
+  links and 6000 involvement rows of other pull requests over 1000 other tasks.
+
 ## Rollout
 The hub is released before the clients that send `state=open` (the web client comes with the hub). An older hub
 refuses the unknown parameter without a pointer (`request_invalid`, 03-api.md section 1): `agent-platform` then lists

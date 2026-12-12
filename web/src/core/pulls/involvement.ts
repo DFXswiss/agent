@@ -105,14 +105,16 @@ function originOf(row: Record<string, unknown>): string | null {
   return null;
 }
 
-interface Place {
+/** A tag of the pull request under one epoch of a workgroup, with that epoch's key. */
+export interface Place {
   readonly wg: string;
   readonly epoch: number;
   readonly tag: string;
   readonly key: Secret;
 }
 
-async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
+/** A row of an answer opened and bound to its place, null when it does not verify (module comment). */
+export async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
   const origin = originOf(row);
   if (
     origin === null ||

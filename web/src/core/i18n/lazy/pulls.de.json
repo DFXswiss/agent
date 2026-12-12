@@ -145,5 +145,13 @@
   "auto-merge.invalid.checks": "Höchstens 20 Namen von Checks, jeder ohne Leerzeichen am Anfang oder Ende.",
   "auto-merge.invalid.quietMinutes": "Gib eine ganze Zahl von 0 bis 1440 ein.",
   "auto-merge.save": "Speichern",
-  "auto-merge.saved": "Gespeichert."
+  "auto-merge.saved": "Gespeichert.",
+  "responsible.lookup": "Wer ist für einen Pull Request zuständig?",
+  "responsible.submit": "Zuständige anzeigen",
+  "responsible.loading": "Suche die zuständige Aufgabe …",
+  "responsible.none": "Mit diesem Pull Request ist keine Aufgabe der Workgroups verknüpft, die du lesen kannst.",
+  "responsible.others": "Weitere beteiligte Aufgaben",
+  "responsible.person.assignee": "Zuständig: {name} (zugewiesen)",
+  "responsible.person.opener": "Zuständig: {name} (hat die Aufgabe eröffnet)",
+  "responsible.unresolved": "Die zuständige Person konnte nicht ermittelt werden ({code}). Bitte melde das."
 }

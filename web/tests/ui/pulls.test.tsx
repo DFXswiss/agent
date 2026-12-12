@@ -875,6 +875,102 @@ describe('situation view line', () => {
   });
 });
 
+describe('Who is responsible (PR-LIST-OPEN)', () => {
+  const SUB_SESSION = '0190f000-0000-7000-8000-0000000000e2';
+
+  it('answers the responsible task and person as the person submits, says when none is linked, flags no person', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    const row = (extra: Record<string, unknown>) => ({
+      task_id: TASK,
+      org_id: t.org,
+      wg_id: t.wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.me.id,
+      owner_kind: 'user',
+      person_id: t.me.id,
+      title: null,
+      opened: [],
+      ...extra,
+    });
+    const pushed = {
+      id: '0190f000-0000-7000-8000-0000000000e1',
+      task_id: OTHER,
+      session_id: SUB_SESSION,
+      user_id: null,
+      role: 'pushed',
+      at: '2026-12-12T10:00:00.000Z',
+      sealed: await sealPrLink(await prLinkBodyKey(wgKey(t)), {
+        wgId: t.wg,
+        epoch: 1,
+        tag: link.tag,
+        taskId: OTHER,
+        origin: `device:${SUB_SESSION}`,
+        repo: A.repo,
+        number: A.number,
+      }),
+    };
+    let answer: unknown = {
+      places: [
+        {
+          wg_id: t.wg,
+          org_id: t.org,
+          epoch: 1,
+          tag: link.tag,
+          answer: { link, involved: [pushed], truncated: false, tasks: [] },
+        },
+      ],
+      tasks: [row({ assignee_id: t.me.id }), row({ task_id: OTHER, number: 42, assignee_id: t.me.id })],
+      unread: [],
+    };
+    t.client.on('GET /v1/me/pr-involvement', () => answer);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    const input = await screen.findByTestId('pulls.responsible.input');
+    fireEvent.change(input, { target: { value: 'not an address' } });
+    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    expect(await screen.findByTestId('pulls.responsible.invalid')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
+    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    const task = await screen.findByTestId('pulls.responsible.task');
+    expect(task).toHaveAttribute('data-task', TASK);
+    expect(within(task).getByTestId('pulls.responsible.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(within(task).getByTestId('pulls.responsible.link')).toHaveTextContent('#41');
+    const person = within(task).getByTestId('pulls.responsible.person');
+    expect([person.dataset.user, person.dataset.rule]).toEqual([t.me.id, 'assignee']);
+    expect(person).toHaveTextContent('(assignee)');
+    const [other] = screen.getAllByTestId('pulls.responsible.other');
+    expect(other).toHaveAttribute('data-task', OTHER);
+    expect(within(other!).getByTestId('pulls.responsible.link')).toHaveTextContent('#42');
+    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0); // no device is asked
+    // a person that cannot be resolved is flagged, never shown as unknown
+    answer = { ...(answer as object), tasks: [row({ assignee_id: null })] };
+    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    const flagged = await within(await screen.findByTestId('pulls.responsible.task')).findByTestId(
+      'pulls.responsible.unresolved',
+    );
+    expect(flagged).toHaveAttribute('data-code', 'opener_unresolved');
+    expect(flagged).toHaveTextContent('Please report this');
+    // the other task, whose row the answer no longer holds, is flagged as well
+    expect(
+      within(screen.getByTestId('pulls.responsible.other')).getByTestId('pulls.responsible.unresolved'),
+    ).toHaveAttribute('data-code', 'task_unread');
+    // no linked task
+    answer = { places: [], tasks: [], unread: [] };
+    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    expect(await screen.findByTestId('pulls.responsible.none')).toHaveTextContent('No task of the workgroups you read');
+    // a failed read
+    t.client.on('GET /v1/me/pr-involvement', () => {
+      throw new HubError('unavailable', 503);
+    });
+    fireEvent.click(screen.getByTestId('pulls.responsible.submit'));
+    expect(await screen.findByTestId('pulls.responsible.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+});
+
 describe('Who worked on it (ADR-650)', () => {
   const REVIEW = '0190f000-0000-7000-8000-0000000000b1';
   const SUB = '0190f000-0000-7000-8000-0000000000a1';

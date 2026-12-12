@@ -145,5 +145,13 @@
   "auto-merge.invalid.checks": "At most 20 check names, each without spaces at its start or end.",
   "auto-merge.invalid.quietMinutes": "Enter a whole number from 0 to 1440.",
   "auto-merge.save": "Save",
-  "auto-merge.saved": "Saved."
+  "auto-merge.saved": "Saved.",
+  "responsible.lookup": "Who is responsible for a pull request?",
+  "responsible.submit": "Show who is responsible",
+  "responsible.loading": "Looking up the responsible task…",
+  "responsible.none": "No task of the workgroups you read is linked to this pull request.",
+  "responsible.others": "Other tasks that took part",
+  "responsible.person.assignee": "Responsible: {name} (assignee)",
+  "responsible.person.opener": "Responsible: {name} (opened the task)",
+  "responsible.unresolved": "The responsible person could not be resolved ({code}). Please report this."
 }
