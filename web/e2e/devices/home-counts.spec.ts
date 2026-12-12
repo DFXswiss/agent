@@ -12,6 +12,7 @@ import { test } from '../fixtures/test.ts';
 import { mainSession, walk } from '../helpers/director.ts';
 import { openDetail, openMoreTiles, showTile } from '../helpers/home.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
+import { navigateInApp } from '../helpers/onboard.ts';
 import { operation } from '../helpers/operations.ts';
 import { freshUser, sendPrompt, START_STEPS } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
@@ -152,6 +153,28 @@ test('the start page shows one overview of all tasks, each counted once, a tile 
   await expect(titles(page, 'situation:working')).toHaveCount(0);
   await showTile(page, 'result');
   await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
+  // two entries: nothing more to show, so no link to the sub-page of the situation
+  await expect(page.getByTestId('attention.overview.show-all')).toHaveCount(0);
+  await expect(page.getByTestId('attention.more')).toHaveCount(0);
+
+  // the sub-page of a situation (`/o/:org/situation?show=…`): the same tasks with a search over their titles and the
+  // order by title, and the way back to the start page with the situation shown
+  await navigateInApp(page, `/o/${user.org}/situation?show=result`);
+  const all = page.getByTestId('home.situation');
+  await expect(all.getByTestId('home.situation.title')).toHaveText('Result ready');
+  await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build', 'Rest after the work']);
+  await all.getByTestId('calm.filter.search').fill('nightly');
+  await expect(titles(page, 'situation:result')).toHaveText(['Run the nightly build']);
+  await all.getByTestId('calm.filter.search').fill('no such title');
+  await expect(all.getByTestId('attention.none')).toBeVisible();
+  await all.getByTestId('calm.filter.search').fill('');
+  await all.getByTestId('home.situation.sort').selectOption('title');
+  await expect(page).toHaveURL(/[?&]sort=title(&|$)/);
+  await expect(titles(page, 'situation:result')).toHaveText(['Rest after the work', 'Run the nightly build']);
+  expect(await layoutProblems(page)).toEqual([]);
+  await all.getByTestId('home.situation.back').click();
+  await expect(page).toHaveURL(new RegExp(`/o/${user.org}\\?show=result$`));
+  await expect(tile(page, 'result')).toHaveAttribute('aria-pressed', 'true');
   // back to the first tile: the address names none
   await showTile(page, 'answer');
   await expect(page).toHaveURL(new RegExp(`/o/${user.org}$`));
