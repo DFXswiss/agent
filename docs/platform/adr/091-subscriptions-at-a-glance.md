@@ -13,7 +13,9 @@ the hub's summary (§3e); §3d changed 2026-12-07 (the switch is called "Preview
 subscriptions, the three levels with every (i) are its full list `/subscriptions/all` (with a search over the names;
 "Sorted by" is its control "Sort by"), the charts stand behind a disclosure; every figure stays the hub's; amended by
 [ADR-896](896-workspace-members-see-the-use-of-the-workspace.md) (2026-12-10): §5 - every member of a workspace sees
-the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category;
+the whole use of its subscriptions, and the bar chart "Token use per hour" counts everybody's use per category (ADR-896
+§8, 2026-12-12: with the feature `workspace_usage` every session of the active workspace on any access, per person or
+per access kind, not only the subscriptions the page lists);
 amended by the owner's decision of 2026-12-11 ([ADR-796](796-calm-pages.md) section 8): §3 and §3c - on
 `/subscriptions` the two charts stand open directly below the figures (one below the other in the full width, ADR-796 section 8 point 6), up to three
 of the subscriptions the figure "Action needed" counts below them, the milestones of §3d folded behind their line and

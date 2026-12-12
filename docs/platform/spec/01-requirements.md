@@ -1685,10 +1685,11 @@ interpretations A1–A21 (part C) have no rows of their own; the rows above and 
 - ID: E-75
   - Ref: [E-75](../KONZEPT.md#e-75)
   - Rule (short): Every member of a workspace sees the whole use of the workspace's subscriptions (another owner's subscription the member's sessions may use through one of the member's organizations, including the operator's pool granted to it) by the sessions of those organizations: the total, every person with their name and their sessions;
-    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category.
+    the bar chart "Token use per hour" counts everybody's use of the subscriptions the page lists, per category; with the feature `workspace_usage` (ADR-896 §8, 2026-12-12) it counts every session of the active workspace on any access, the operator's token files included (as pool), per person or per access kind.
     Subscriptions outside the workspace keep the member's own use only; another organization's use of a pool subscription stays hidden.
   - Status: gebaut
-  - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`; the operator's token files have no rows of use
+  - Where: [ADR-896](../adr/896-workspace-members-see-the-use-of-the-workspace.md): `agent_hub.subscriptions.usage` (`workspace`), `agent_hub.subscriptions.hours` (`lines`), the web's "Who used how much" and `HoursChart`, `agent-platform subscriptions usage` and `hours`;
+    the operator's token files have no rows of use there (amended by ADR-896 §8: `agent_hub.subscriptions.tokens`, `hub.token_usage`, the web's `WorkspaceHoursChart` and `agent-platform subscriptions workspace-hours` count every session of the active workspace on any access, token files as pool)
 - ID: E-76
   - Ref: [E-76](../KONZEPT.md#e-76)
   - Rule (short): A device of the platform (the runner on its host and the guest agent in each of its VMs) contains no logic beyond carrying out what the hub gives it: every choice, ranking, estimate, fallback, retry policy, admission or refusal by a rule of its own, schedule, election and every time limit or threshold that is policy is made centrally and sent as a result;

@@ -30,7 +30,10 @@ installation tokens of a GitHub App share one key per installation, repository a
 (`installation_key`, ADR-809 section 1): GitHub renews them every hour, and each new token reaches exactly what the
 one before reached. What carries over to the next token is what needs no request - objects named by their SHA, fresh
 answers, reads on their way and kept archives; GitHub's `ETag` follows the token, so the first conditional read of a
-new token is counted (`200`) and keeps the new `ETag`.
+new token is counted (`200`) and keeps the new `ETag`. Every operation type of an App reads a repository with the one
+read token of its installation and repository (`app.AppTokens.reader`), so all of them share one such key, one
+`ETag` per answer and one fresh window. The repository's answer of an App is fresh whatever its `push` says (`keeps`
+with `app`): an App writes what its installation grants (`fork.app_writes_itself`).
 
 **Budget scheduler** (ADR-798 section 3, `Budget.hold`, asked by the client before every request): every request
 has a lane - `write` (every write method, and every further request of a step that sent a write to a repository or a
@@ -114,6 +117,8 @@ OUTCOMES = ("counted", "not_modified", "cached", "fresh", "coalesced", "batched"
 RESOURCES = ("core", "graphql", "search", "code_search")
 SHA_RE = gitobj.OID_RE
 _IMMUTABLE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/(git/(blobs|trees|commits)|commits)/{gitobj.OID}$")
+_CONTENTS_RE = re.compile(r"^/repos/[^/]+/[^/]+/contents(/[^?#]*)?$")
+_COMPARE_RE = re.compile(rf"^/repos/[^/]+/[^/]+/compare/{gitobj.OID}\.\.\.{gitobj.OID}$")
 _REPO_RE = re.compile(r"^/repos/[^/]+/[^/]+")
 _REPO_ONLY_RE = re.compile(r"^/repos/[^/]+/[^/]+$")
 _CHECKS_RE = re.compile(rf"^/repos/[^/]+/[^/]+/commits/({gitobj.OID})/(check-runs|status)$")
@@ -161,8 +166,19 @@ def endpoint_of(method: str, path: str) -> str:
 
 
 def immutable(method: str, path: str, params: Mapping[str, Any] | None) -> bool:
-    """A `GET` of an object named by its SHA (module docstring); `recursive` is the only query it may carry."""
-    return method == "GET" and bool(_IMMUTABLE_RE.match(path)) and set(params or {}) <= {"recursive"}
+    """A `GET` of an object named by its SHA (module docstring); `recursive` is the only query it may carry. Also the
+    contents of a path at a commit named by its SHA (`contents/<path>?ref=<sha>`, the only query) and the comparison
+    of two commits named by their SHAs (`compare/<sha>...<sha>`, no query): the A38 guard's reads of `REVIEW.md` and
+    `CONTRIBUTING.md` at the base and of its compares (`a38.GuardApi`), which never change either."""
+    if method != "GET":
+        return False
+    given = dict(params or {})
+    if _IMMUTABLE_RE.match(path):
+        return set(given) <= {"recursive"}
+    if _CONTENTS_RE.match(path):
+        ref = given.pop("ref", None)
+        return not given and isinstance(ref, str) and bool(SHA_RE.fullmatch(ref))
+    return not given and bool(_COMPARE_RE.match(path))
 
 
 def token_key(token: str | None) -> str:
@@ -224,10 +240,12 @@ def scope_of(path: str) -> str | None:
     return None if found is None else f"sha:{found.group(1).lower()}"
 
 
-def keeps(path: str, raw: bytes) -> bool:
+def keeps(path: str, raw: bytes, *, app: bool = False) -> bool:
     """Whether a kept answer may be fresh at all: the repository's answer only while it grants push - a person may grant
-    the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798)."""
-    if not _REPO_ONLY_RE.match(path):
+    the right after `repo_read_only`, and the next pre-check must see it at once (Review 2 of ADR-798). An `app`
+    client's always: an App writes what its installation grants, never by the answer's `push`
+    (`fork.app_writes_itself`), and its read token holds no `contents: write`."""
+    if app or not _REPO_ONLY_RE.match(path):
         return True
     try:
         found = json.loads(raw)

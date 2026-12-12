@@ -444,7 +444,7 @@ Event kinds, scopes and allowed authors (hub and readers enforce; bodies in `03-
 - Kind: `session.output`, `session.tool`, `session.hook`, `session.file`, `session.terminal`, `session.status`
   - Scope: wg
   - Author: device
-  - Right required at `lh` and at receipt: assigned to wg, and the session runs on this device
+  - Right required at `lh` and at receipt: assigned to wg, and the session runs on this device; at the hub also: a `session.tool` or `session.file` carries the `ref` `content-free:1`, by which the runner states it reduced the body to metadata (`409 client_outdated` otherwise; ADR-025 addendum of 2026-12-12, `contracts/events/kinds.json` `receipt_ref`, 03-api.md §10); readers do not check it
 - Kind: `session.output`, `session.tool`, `session.status` of a local session (its text log, written by its starter's agent on the starter's own computer, which is no device; ADR-308 second revision)
   - Scope: wg
   - Author: user (an agent: as its user)
@@ -1747,6 +1747,12 @@ the session belongs to the author device (hub), and for `ci.check` the binding o
 the event's workgroup (`scope_id`) - for a task created in the same request the workgroup it is created in, while no
 stored event of another workgroup names that task ID (hub, §4.3, `header_invalid`); E8 sizes: `ct` ≤ 256 KiB decoded (terminal chunks ≤ 64 KiB);
 E9 `id` unique (same `id` + identical bytes → idempotent success; different bytes → `event_conflict`).
+At receipt the hub also checks the `receipt_ref` of a kind (`contracts/events/kinds.json`): a `session.tool` or
+`session.file` carries the `ref` `content-free:1`, else `409 client_outdated` (`agent_hub.events.store.content_free`,
+check 6a; ADR-025 addendum of 2026-12-12, 03-api.md §10).
+The hub cannot read the sealed body, so this mark is the
+runner's signed statement that it reduced the body to metadata; runners and browsers do not check it, so events stored
+before stay readable.
 The author's keys and `platform_seq` at `lh` must be the ones it has in the current state of the log (every checker,
 `author_not_writer`): a device that rejoined with new keys (§4.7) or was assigned again under a later certification
 (§6.2) authors nothing with its earlier keys, its history included (CRY-02 no. 8).

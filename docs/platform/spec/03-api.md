@@ -287,14 +287,15 @@ The hub is operated as exactly one process
     Only an agent of the user switches (`403 forbidden`, `detail.reason` `agent_only` for a browser; `agent-platform host on|off`); off ends every open request of the user at once (reason `off`); audit `host.switch {enabled}`, read audit `read.me.host`
 - Endpoint: `POST /v1/me/host/poll` **(ADR-904 stage S4a)**
   - Right: user (an agent of the user, else `403 agent_only`)
-  - Request → Response: `{}` → `{enabled, request}`: the bridge's long poll, held up to 20 s (`hostbridge.routes.HOLD`): it marks the bridge seen and hands over the oldest waiting request of the user `{operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id, created_at}` - never parameters,
-    which the bridge reads from the session's sealed `operation.params` event and verifies as the session device's - or `null`; first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s; also requests the device abandoned, so none blocks the bridge or the limit);
-    a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
+  - Request → Response: `{relay: true}` → `{enabled, request}`: the bridge's long poll, held up to 20 s (`hostbridge.routes.HOLD`): it marks the bridge seen and hands over the oldest waiting request of the user `{operation_id, attempt, type, org_id, wg_id, task_id, session_id, device_id, created_at, params}` - `params` the whole parameters the session's device sealed for it (kind `host.params`),
+    handed over from the hub's memory and never stored (owner decision of 2026-12-12, `hostbridge.relay`); the bridge opens them as the session device's and runs them only when their stored form (§10 "Stored forms") is the `params` of the session's sealed `operation.params` event - or `null`;
+    a poll without `relay` (a bridge older than that rule, which would read the stored form) gets no request, and a waiting one ends `outdated`; a request whose parameters the hub no longer holds (a restart) ends `params_lost` (nothing ran); first the user's requests whose time ran out end (`host_offline` not taken by its time, `timeout` taken and not answered within 900 s;
+    also requests the device abandoned, so none blocks the bridge or the limit); a request whose operation is no longer open, whose session ended or whose task closed ends `closed`, one whose workgroup no longer passes the release or the owner-only rule `released` - each audited, never handed over; audit `host.use` (outcome `taken`); `enabled` false: the bridge is switched off
 - Endpoint: `POST /v1/me/host/answer` **(ADR-904 stage S4a)**
   - Right: user (an agent of the user, else `403 agent_only`)
-  - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent;
-    else `400 request_invalid`) and a reason of the closed list (`denied`, `refused_tool`, `unverified`, `invalid`, `not_found`, `no_permission`, `too_large`, `failed`, `hub_error` - the parameters could not be read from the hub, `upstream_error`; no laptop text passes the hub); `recorded: false` for a request that ended meanwhile or that another agent took; `404` for an unknown one;
-    audit `host.use` with the outcome and the duration
+  - Request → Response: `{operation_id, attempt, answer | reason}` → `{recorded}`: exactly one of the sealed answer (the event format of `04-crypto.md` §4.3, kind `host.answer`, the request's organization, workgroup, task, session and operation as `ref`, under the workgroup key and signed by the agent; else `400 request_invalid`;
+    held only in the hub's memory until the device's next ask takes it, never stored - `hub.host_request.sealed` is no longer written, owner decision of 2026-12-12) and a reason of the closed list (`denied`, `refused_tool`, `unverified`, `invalid`, `not_found`, `no_permission`, `too_large`, `failed`, `hub_error` - the parameters could not be read from the hub, `upstream_error`;
+    no laptop text passes the hub); `recorded: false` for a request that ended meanwhile or that another agent took; `404` for an unknown one; audit `host.use` with the outcome and the duration
 
 ### 4.1a Sign-in methods **(new, ADR-563, rule E-55; names and shapes, the schemas follow with AUTH-03 … AUTH-06)**
 
@@ -570,8 +571,8 @@ New audit actions: `auth.method_add`,
 - Endpoint: `POST /v1/tasks`
   - Right: wg:write
   - Request → Response: `{task_id,wg_id,events:[task.meta,prompt],placement?:{device_id,vm_id?}|"automatic",github_identity?,model_id?}` → `{task,session:{session_id,state,device_id,estimate_ms},events:[…]}`;
-    `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`;
-    null is no model ID: `400 request_invalid`), behind the device feature `task.model` (`409 peer_outdated` while an active device of the organization has not announced it), and a repetition names the same (`409 id_conflict`); without it the owner's default applies; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7;
+    `model_id` (KONZEPT E-65, ADR-641 §1): the task's model, stored as `task.model_id` (also for a captured task, for its first start), a model the catalog allows for some access kind (`400 params_invalid` at `/model_id`; null is no model ID: `400 request_invalid`;
+    a device without the feature `task.model` refuses nothing: the task's sessions go only to a device that announced it, else it waits `device_outdated`, §4.6.2, ADR-641 §2 as amended 2026-12-12), and a repetition names the same (`409 id_conflict`); without it the owner's default applies; the task is always created – without a device it waits `scheduling` with a reason of §4.6.2 (ADR-075 §7;
     `409 no_device` is no longer answered).
     `placement` (else automatic; `"automatic"` the same, one request – a repetition compares it with no stored choice): a device only from a platform operator (rule E-78 point 6), a preference the scheduler leaves when that device cannot take the task (§4.6.2), audited as `task.placement`;
     `403 placement_forbidden` for a caller without the platform role `operator` or a device that is not a candidate of the workgroup, `409 placement_invalid` for a device a platform operator closed for new sessions (pointer `/placement/device_id`, ADR-075 addendum 11) or a VM that is not a live VM of the workgroup on that device (pointer `/placement/vm_id`);
@@ -601,7 +602,12 @@ New audit actions: `auth.method_add`,
 - Endpoint: `PUT /v1/tasks/{task}/model`
   - Right: task:write
   - Request → Response: `{model_id|null}` → `{}`: the task's owner chooses the task's model or clears it (null: the owner's default `settings.model_id`; any other writer `403 forbidden`: the task runs on its owner's accesses); a model the catalog allows for some access kind (the union of `/v1/config.models`), else `400 params_invalid` at `/model_id`;
-    choosing one needs the device feature `task.model` of every active device of the organization (`409 peer_outdated` with the devices);
+    choosing one is never refused for a device that has not announced the device feature `task.model` - the task's sessions are placed only on a device that announced it, else the task waits `device_outdated` (§4.6.2, ADR-641 §2 as amended 2026-12-12),
+    and a main session of the task placed on a device without it whose start the hub has not seen begin (`requested`) is ended `failed` with the hub's reason `model_outdated` (no start failure of the device, no automatic attempt;
+    hint `reconcile` to that device) and continued by a successor with a new session ID placed for the model - also for a start without a prompt (`start: true`) that nobody interrupted -, whose first transition `requested` and audit `session.requested` carry the reason `model_outdated` (no device failure;
+    it takes over the undelivered prompts, §4.6.3), which acts for the author of the first prompt it takes, else for the person the ended start was for (`triggered_by`), and whose `session_row` names `failover_of` with `model_outdated: true` - unless the ended start itself continued an earlier session (`failover_of` set, e.g. the successor of a session lost with its device):
+    then the successor takes over its `failover_of` and pinned checkpoint, continues that session (listed in `failovers` with `from_session` = it, §6.1) and its row says `model_outdated: false` (a start the device already began may still run there briefly until it reconciles; its later reports are refused);
+    a subagent accepted before the choice that still waits to start (`requested`) on such a device is ended the same way and not continued - its parent reads it `failed`;
     audit `task.model {model_id}` (none for an unchanged value), the `task` frame and the hint `reconcile {}` to the devices of the task's live sessions: the task's next main session runs on the new model (a running session keeps the model it is bound to, ADR-791, superseding ADR-641 §3), every subagent that names no model of its own on its next start (KONZEPT E-65, ADR-641 §1–3)
 - Endpoint: `PUT /v1/tasks/{task}/github-identity`
   - Right: wg:write
@@ -1158,6 +1164,15 @@ With a new order for a runner that obeys, the hub writes the session's wait (`se
 `dfx_choice`, `wait_at`), the audit `session.model_switched` (actor `hub`) with the notification `model.switched`,
 and `cause.former {access, why, until}` of the order: what the session ran on, why it leaves it (`exhausted`,
 `removed`, `unusable`, `released`, `model`) and until when it is used up.
+A task whose model is chosen (`task.model_id`, ADR-641 §2 as amended 2026-12-12) is placed - new, as a follow-up, a
+resume, a move off a failed or full device, a child elsewhere - only on a device that announced the feature
+`task.model`; a device that did not is not eligible (`outdated` in the placement log; a chosen device that did not is
+left like any other that is not eligible), and while no device of the workgroup runs the model the task waits
+`device_outdated` (no waiting action).
+A subagent of a parent whose device has not announced `task.model` is refused
+until the device is updated or the model cleared: whatever `AGENT_HUB_CAPACITY_MOVE` says, the `subagent.request` is
+`denied` with `model_not_allowed` and no child is created, neither on the parent's device nor on another one (such a
+runner predates the remote children of ADR-631 §7).
 No candidate: task stays `scheduling` with reason `device_offline`, `load_unknown` (devices are online, hold the keys
 and are paid, but none of them has a fresh score; the hub also logs `scheduler.waiting session= reason=load_unknown
 not_eligible=…` once per change of the reason) or `capacity_exhausted`; the hub re-runs the
@@ -1200,7 +1215,8 @@ of ADR-538 §4a, step P7: a runner device of the platform is judged by the seale
 announces and by a central executor holding the workgroup's current key, not by holding the workgroup key itself),
 `no_device` (no active device assigned), `platform_access_required` (no device assigned, the org has no device of
 its own and no platform access) and `load_unknown` (no device reports its load: the online devices with the keys have
-no fresh load score, ADR-819 §6) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
+no fresh load score, ADR-819 §6) and `device_outdated` (the task's model is chosen and no device of the workgroup
+announced `task.model`: a device must be updated or the model cleared) → `waiting_for_device`; `credit_exhausted` (KOR-31: the org's credit is used up and
 only platform devices could take it) → `waiting_for_credit`.
 A new VM also needs, when the device reports
 `disk_free_mib`, at least 20480 MiB free.
@@ -1341,7 +1357,10 @@ session, one `stopping`/`stopped`/`failed` or a closed task is `409 orchestrator
 is stored, decided under the task's locks in the transaction of the write.
 A new main session the hub creates
 **continues the same conversation** (ADR-072): its device state names `resume_from` = the task's previous main
-session once it had ended (a session refused for lack of capacity before it worked is skipped) and `context
+session once it had ended (a session that ended before it worked with a reason meaning no agent ran is skipped -
+refused for lack of capacity, ended `model_outdated` for the task's chosen model, or moved off a failed device while it
+still started, `device_failed`; for a new task there is then none; the same predecessor rule decides the previous
+start of `context_refused` below) and `context
 {object_id,session_id,created_at,size}` = the task's newest complete context checkpoint, unless a start from that
 checkpoint failed (`agent_hub.contexts.start_failures`, 05-runner.md §6.6): then the entry carries `context_refused
 {object_id}` instead of `context` - when the task's previous start failed from it, or always after two such failures -
@@ -1377,7 +1396,7 @@ Prompts a main session did not deliver before it ended `stopping`/`stopped` are 
 session of the task and delivered first, in event order; a `failed` session keeps them ("Retry" sends the newest
 prompt again), except that a session whose first transition names one of `agent_hub.sessions.prompts.RETRY_REASONS`
 takes them over: the hub's attempt after a refusal for lack of capacity (§4.6.2), after the owner connected model
-access (ADR-079) and after a failure the platform is responsible for (HOT-51, §4.6.6), the successor after a device failure (ADR-087 section 3) and the session the conflict watch starts
+access (ADR-079) and after a failure the platform is responsible for (HOT-51, §4.6.6), the successor after a device failure (ADR-087 section 3), the successor of a start the hub ended `model_outdated` (first transition `requested` with `model_outdated`, ADR-641 §2 as amended) and the session the conflict watch starts
 (`platform_branch`, ADR-608, `POST /v1/device/pr-watch`); the next session of a move (below) takes them over as well.
 When the device itself ends the newest main session of an open task `stopped` after it delivered a prompt and prompts
 are still pending there, the hub creates the next main session at once, placed like a
@@ -1858,6 +1877,18 @@ A token file of a platform device has no rows there, adds nothing and makes no l
 The span as `range` of the usage overview (`since` required, `until` default now, at most 92 days); `minute` (`0` to `55` in steps of 5, default `0`) the minute after the full UTC hour at which the viewer's hours begin (`30` at UTC+05:30).
 `since` of the answer is the start of the hour that holds the requested `since`; every hour from it that begins before `until` is listed, oldest first, also an hour without use (`tokens` 0); a five-minute slot lies in exactly one hour, the last hour counts only the slots before `until`.
 Numbers only: no person, session or subscription.
+Malformed query: `400 request_invalid` with the pointer.
+While the feature `workspace_usage` is on the web client reads `GET /v1/orgs/{org}/usage/hours` of the active organization instead, which counts every session of the workspace on any access, token files included (ADR-896 §8) |
+| `GET /v1/orgs/{org}/usage/hours` | org:member | `?since[&until][&minute]` → `{since,until,minute,total,hours:[{start,tokens}],people:[{user_id,total,tokens:[…]}],categories:[{category,total,tokens:[…]}],people_rest:{count,total,tokens:[…]}\|null,categories_rest:{count,total,tokens:[…]}\|null}`:
+the token use per hour of a whole workspace (WS-HOURS, ADR-896 §8), only while the feature `workspace_usage` is on (off: `404 not_found` like an unknown path).
+Per hour the sum of the four token counts of every row of `hub.token_usage` of the organization's sessions – every `usage` item on any access, attributed to the person whose prompt caused it, else the session's owner (the rule of `subscription_usage`) –; a person's use in another organization never counts.
+`people`: one line per person who used tokens in the span, the largest `total` first (then by ID); `categories`: one line per access kind that holds tokens, in the order `pool` (the operator's subscriptions and token files), `shared` (a member's subscription released to the organization), `own_subscription`, `own_key` (a member's API key), `platform` (the platform's model access),
+`unknown` (an older runner that names no access); every line one value per hour of `hours` and its `total`; the lines of each split add up to `hours[].tokens`, the hours to `total`.
+A bar has at most four parts (the four series colours of the web theme): `people_rest` / `categories_rest` is the hub's sum of every line after the first three of a split with more than four lines (`count` ≥ 2 lines, their `total` and tokens per hour), null while the split has at most four; the first three lines and it add up to the hours as well.
+Per organization: the subscription part equals the use by this organization's sessions that `GET /v1/me/subscriptions/usage` shows (that answer has no organization filter, so for a person active in several organizations it shows more); the use on any other access comes on top.
+The span, `minute` and the hours as `GET /v1/me/subscriptions/usage/hours`.
+Every active member reads it; anybody else, an unknown or a malformed organization `404 not_found`.
+Read log `read.org.usage.hours`.
 Malformed query: `400 request_invalid` with the pointer |
 | `GET /v1/subscriptions/{id}` | user | → `{owner_id,primary,record}` for an own subscription record; otherwise `404` |
 | `PUT /v1/subscriptions/{id}` | user | `{record,expected_version,use?:{pool,orgs}}` (0 = create) → `{version}` (`use`: the plaintext mirror of the sealed use, ADR-090 §3; absent: the mirror stays): an own further subscription sealed under the caller's `CK`, author the caller or its own-identity agent; a new record is never primary;
@@ -2588,8 +2619,9 @@ receive → browser frame: p95 < 300 ms on LAN.
     `orchestrator_kept: true` on the main session of a hosted orchestrator's task (ADR-320 §4: a suspend keeps its orchestrator, so the runner's golden switch may pause it to move its VM).
     `logs_read: true` once `hub.log_query` holds an attempt of the session's task with outcome `ok` or none yet (LOKI-01, ADR-775 §3): the hub orders no model access outside the permitted one for a session of that task (ADR-818), and the runner's check refuses such an order (`access_refused` `logs_read`);
     the record is never deleted, so the mark outlives the task's close, the runner's wipe of a closed task and a move to another device.
-    ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371):
-    the accepted instruction of `from_session` is handed over once more; when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
+    ADR-087 (KOR-58, §4.6.5): `failover_seconds` (the hub's deadline) and `failovers:[{session_id,from_session,cancelled_runs}]` (this device's live main sessions that continue a session of a failed device, or the hub's attempt after a failure of its own that repeats the interrupted instruction of `from_session`, also through a chain of attempts that delivered nothing (ADR-371);
+    never the successor of a start the hub ended `model_outdated` - no device failed and that start ran no agent, ADR-641 §2 as amended - unless that start itself continued an earlier session: its successor takes over the start's marks and is listed with `from_session` = that session: the accepted instruction of `from_session` is handed over once more;
+    when `from_session` is the session it continues, no wait for its final checkpoint and the failover notice); such a session's `context` is the checkpoint pinned at the move while it is complete.
     GitHub identities (KOR-47, ADR-078 §3): `github_identity` = the session's own, `task_github_identity` = the task's, `github_defaults` = the defaults of the organizations and workgroups the device is assigned to; `github_enablement` = the workgroups among them each company record is enabled for (ADR-113; a runner keeps the rule of ADR-078 while a hub never sent it);
     `credentials_changed` also names organizations whose company records changed.
     `subscriptions:{api:6,shared:[{subscription_id,owner_id,orgs}]}` (KOR-69, ADR-090): the hub accepts `quota.subscription_id` and the subscription endpoints of this section (api 1), `usage.subscription_id` (2, ADR-103), `quota.account_ref` (3, HOT-39) and `quota.need` (4, SUB-NEED, 05-runner.md §10.6a: what a subscription needs, `{cause,blocker}`, on either form of `quota`;
@@ -2933,8 +2965,11 @@ receive → browser frame: p95 < 300 ms on LAN.
     A session that is not the device's, unknown or ended is `404 not_found`
 - Endpoint: `POST /v1/device/host/request` **(ADR-904 stage S4a, §4 and decisions 5 and 13)**
   - Right: device:session
-  - Request → Response: `{operation_id, session_id, attempt, wait_seconds}` (`attempt` 1–4, `wait_seconds` 0–300 as the session asked) → `{outcome:"ok", answer}` (the bridge's sealed answer, which the device verifies as the task owner's answer to this operation and opens), `{outcome:"failed", code, message}` (never retryable:
-    a host operation runs at most once) or `{outcome:"pending"}` (the hub held the request up to 20 s; the device asks again with the same body): one attempt of a session's `host.exec` or `host.file`, without its parameters (they stay in the sealed `operation.params` event).
+  - Request → Response: `{operation_id, session_id, attempt, wait_seconds, params?}` (`attempt` 1–4, `wait_seconds` 0–300 as the session asked;
+    `params` with the first ask of an attempt: the whole parameters `{operation_id, type, params}` sealed by the device under the workgroup key, kind `host.params`, held only in the hub's memory until the bridge takes the request - owner decision of 2026-12-12;
+    an admission without them, or with an envelope that does not name this request, is `upstream_error` and nothing ran) → `{outcome:"ok", answer}` (the bridge's sealed answer from the hub's memory, which the device verifies as the task owner's answer to this operation and opens;
+    after a restart of the hub `upstream_error` with the reason `answer_lost`: it ran, check its effect - a request answered before the owner decision of 2026-12-12 gets the answer its row still holds, E-66), `{outcome:"failed", code, message}` (never retryable: a host operation runs at most once) or `{outcome:"pending"}` (the hub held the request up to 20 s;
+    the device asks again with the same body): one attempt of a session's `host.exec` or `host.file`; the sealed `operation.params` event holds only the parameters' stored form (§10 "Stored forms").
     An operation that is unknown, no host operation of that session or not of the asking device is `404 not_found`.
     The hub decides every use (`agent_hub.hostbridge.service.admit`, audit `host.use` `denied` with the code): another attempt of an operation that has a request (`rights_denied`), an operation not `accepted`/`executing`, an ended session or a closed task (`rights_denied`), a workgroup the task owner did not release the bridge to,
     or one outside the owner's private organization or with another writer (`rights_denied`, decision 13), a session on a device that is no own device of the task's organization (`rights_denied`, decision 5), a bridge that is not connected while `wait_seconds` is 0 (`host_offline`, naming when it was last seen), more than 4 open requests of the owner (`limit_exceeded`).
@@ -3274,11 +3309,17 @@ JSON bodies except tar streams.
 - Kind: `session.output`
   - Body: `{message_id,role:"assistant",text,turn,stop_reason?}` (from the transcript)
 - Kind: `session.tool`
-  - Body: `{tool_use_id,name,input_summary,input,result_summary,is_error,duration_ms}` (input/result truncated to 64 KiB each)
+  - Body: `{tool_use_id,name,input_summary,input,result_summary,result_lines?,is_error,duration_ms}`: metadata only, never the content of a file, a command's output or the free input of an unknown tool (owner decision of 2026-12-12, ADR-025 addendum; `agent_guest/contentfree.py`).
+    `input` is the JSON text of the input's facts by an allow-list per tool (paths, patterns, flags, numbers; of a shell command - `Bash`, `mcp__platform__workvm_exec` - only its program name: the first whitespace-separated word, at most 64 characters, and only when it is a plain word of `[A-Za-z0-9._/+-]`, else nothing;
+    line counts such as `content_lines`, `old_lines`, `new_lines`, `command_lines` in place of contents; `{}` for a tool not on the list); `input_summary` its first path, pattern, URL, query, type, description or command; `result_summary` empty for a successful call;
+    for a failed call the first line of the error (≤ 200 characters) of a built-in file tool, only `Exit code <n>` of `Bash` or the fixed code `refused` for a refusal of Claude Code itself (no command ran; its text may quote a hook's message), only the error code of a platform tool (its message may quote a job's output or a page), nothing for every other tool;
+    `interrupted` for a call without result; `result_lines` the line count of the whole result (a successful `Write`/`Edit`: the lines of the patch of its structured response, the same from hook and transcript; missing in a record of an older guest, also after its reduction);
+    `refused_by_kernel` (only `true`, else absent) for a failed call of a tool other than `mcp__*` whose whole result names `EACCES`/`EPERM` or their texts, taken before the text is dropped and counted as `sandbox_denials` (KOR-60); every kept text valid UTF-8 (a lone surrogate becomes `?`)
 - Kind: `session.hook`
   - Body: `{event,tool?,decision:"allow"|"deny"|"block"|"none",reason?,path?}`; or the summary of routine calls `{event:"summary",decision:"allow",counts:{PreToolUse?,PostToolUse?},tools:{<tool>:n},from,to}` (`PreToolUse` allow and `PostToolUse` none counted per session, written at most every 10 s and before any other hook or state record; KOR-35, 05-runner.md §5.2)
 - Kind: `session.file`
-  - Body: `{path,op:"write"|"edit"|"delete",sha256,size,patch?}` (patch ≤ 64 KiB); or a summary of many files `{path,op:"summary",files,deleted,bytes,paths,reason:"bulk"|"limit"}` (no patches, `paths` ≤ 20; HOT-06, 05-runner.md §6.4)
+  - Body: `{path,op:"write"|"edit"|"delete",sha256,size}` (no patch, no content: owner decision of 2026-12-12, ADR-025 addendum); or a summary of many files `{path,op:"summary",files,deleted,bytes,paths,reason:"bulk"|"limit"}` (`paths` ≤ 20; HOT-06, 05-runner.md §6.4).
+    The guest's journal reduces every `session.tool` and `session.file` record to this form before it writes it, and the runner again before it seals it (an older guest image's record with content loses it there)
 - Kind: `session.terminal`
   - Body: `{offset_ms_start,frames:[[t_ms,"o",data]],cols,rows}` (asciicast v2 output events, ≤ 16 KiB data per event, body JSON ≤ 60 KiB per record; written after 100 ms of quiet, under sustained output at the latest after 1 s; 05-runner.md §7)
 - Kind: `session.tools_ready`
@@ -4078,7 +4119,7 @@ the new `source`/`scopes` fields and show such a connection as unverifiable unti
 Result delivery: the runner writes `operation.result` (encrypted) via the outbox, then the
 `operation_transition`, then answers the pending MCP call.
 For `duplicate` the runner returns the original
-operation's result (decrypted from its `operation.result` event) with `status:"duplicate"`.
+operation's result (decrypted from its `operation.result` event, in the type's result contract: a stored form (§10) has its content empty and `truncated`, `agent_runner.operations.contentfree.answer`) with `status:"duplicate"`.
 An original counts only
 when it belongs to the same workgroup and carries the duplicate's own dedupe tag (its local row's tag, or `dedupe_tag`
 of its `operation.result` event); any other original the hub names is never answered.
@@ -4086,6 +4127,25 @@ If the original is not yet final, the MCP call waits for it within its wait time
 A result without `dedupe_tag` (written by a runner before this rule) is no original: its duplicates stay `pending` with `duplicate_of` as long as the hub holds the dedupe slot.
 
 ## 10. Event bodies (inside the ciphertext)
+
+**Stored forms** (owner decision of 2026-12-12, verbatim: "agent hub soll keine code kopieren speichern, das macht git"; ADR-111 addendum 2026-12-12).
+Every event reaches the hub's tables, sealed or not, so no event carries file contents; the session gets the whole result with its answer from the device that ran the operation, which keeps it only in its own store, sealed with the task's key.
+Texts a person or a session writes for a reader are no file contents and stay: the bodies of pull requests, issues, comments and reviews, commit messages, the prompts of subagents, the texts of mails, Telegram messages and `person.request`, the queries of `loki.query` and `telegram.find`.
+`agent_runner.operations.contentfree` makes the stored forms (`contracts/ops/objects.json` `stored_*`):
+
+- `operation.params`: `host.exec` keeps `command` reduced to the program name (the command's first word, at most 64 characters, only when it is a plain word) - already a first line can be code (`python3 -c`, `echo '...' >> f.py`, `sed -i`, `printf`), so nothing after the program name is kept, and a first word that is no plain word (`[A-Za-z0-9._/+-]`) leaves `command` out - with `command_bytes`,
+  `command_sha256` and `command_lines` of the whole command, and `stdin_bytes`/`stdin_sha256` instead of `stdin`; `host.file` `content_bytes`/`content_sha256` instead of `content`; `test.run` and `workvm.request` (the script whose resource declaration sizes the VM) their `command` like `host.exec`; `web.request` `body_bytes`/`body_sha256` instead of `body`.
+  The size limit of the event is checked on the whole parameters.
+- `operation.result`: `github.get_pull_request` keeps every file's `path`, `status`, `additions`, `deletions`, never its `patch` (git holds the code: `github.checkout` or `github.bundle` of the head show it again); `github.get_job_logs` keeps the runs and each failed job's steps, conclusion, `log` and `cut` with `excerpt_count` instead of `excerpts`;
+  `host.exec` the sizes, flags and `stdout_sha256`/`stderr_sha256` instead of the output; `host.file` a read's `content_sha256` instead of `content`; `web.request` status, headers, `body_bytes` and `body_sha256` instead of `body`; `test.run` its result without `tail`.
+- `test.run` and `workvm.run`: no `tail` and no `output` (only `output_bytes`; a longer output is the run's `log` object), `command` reduced as above (`""` when the first word is no plain word) with `command_bytes`, `command_sha256` and `command_lines` of the whole command.
+
+A result another device stored reaches a session in its stored form: the original of a duplicate on another device and a `test.run` handed to another device (ADR-631 §8) answer without the content, every missing content marked (an output or a body empty and `truncated`, a pull
+request whose patches were left out `truncated` - the stored form sets it -, a job's excerpts empty and `cut`, a
+`host.file` read's content empty while `bytes` keeps its size, a `tail` that says the output stayed on the device that
+ran it).
+An operation routed to a central executor (§4.16a) would reach its session only through the hub: before the runners hand such operations over (ADR-538 step P4), its content needs a path through the hub's memory like the laptop bridge's (`hostbridge.relay`).
+Events written before 2026-12-12 keep their content (E-66); the contracts accept both forms.
 
 - Kind: `org.profile`
   - Body: `{name,description?}`
@@ -4152,9 +4212,10 @@ A result without `dedupe_tag` (written by a runner before this rule) is no origi
     `waiting_for` `github_connection` (the owner has no usable GitHub connection) or `github_access` (the owner's connection does not reach the repository, KOR-65: with `next {action, owner, url?}`, the one step, `url` built by the runner from its configured GitHub web URL); `for_user` = the task owner (05-runner.md §12 step 3; an older runner named the person who gave the instruction);
     `repo` is left out for types without one; `until` = receipt + 15 min; only platform-checked values, never text of the session; or `{state:"skills",outcome,origin,repo,ref,manifest,sha,skills,error}`: the organization's skill set of one start of the session (ADR-433 §5), loaded with the commit it was pinned to and the names of the skills, or failed with its `skill_error`
 - Kind: `operation.params`
-  - Body: `{operation_id,type,params,idempotency_key?}`
+  - Body: `{operation_id,type,params,idempotency_key?}`; `params` in the stored form ("Stored forms" above)
 - Kind: `operation.result`
-  - Body: `{operation_id,status,connection_of?,dedupe_tag?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the task owner, never anybody else (HOT-14, ADR-070 as amended by ADR-636); `dedupe_tag` = the tag of the operation's dedupe slot (`04-crypto.md` §4.10) when its registration had one (§9 "Result delivery")
+  - Body: `{operation_id,status,connection_of?,dedupe_tag?,result?,error?}`; `connection_of` = the user whose own personal connection (GitHub) the executed operation used - the task owner, never anybody else (HOT-14, ADR-070 as amended by ADR-636); `dedupe_tag` = the tag of the operation's dedupe slot (`04-crypto.md` §4.10) when its registration had one (§9 "Result delivery");
+    `result` in the stored form ("Stored forms" above)
 - Kind: `platform.read`
   - Body: `{tool,arguments,result_count}`
 - Kind: `ci.check`

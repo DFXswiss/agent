@@ -149,16 +149,30 @@ Decision:
 
 What the event stream does not yet carry in full (2026-12-01):
 
-| What | Where | Today |
-| --- | --- | --- |
-| assistant text | `agent_guest/transcript.py` `MAX_TEXT`, `cut` | cut at 64 KiB per message, `truncated: true` |
-| tool input and result | `agent_guest/transcript.py` `_tool` | each cut at 64 KiB, no marker of its own |
-| non-text tool results (images) | `agent_guest/transcript.py` `_result_text` | a placeholder `[image]` |
-| thinking blocks, side chains (Claude Code's own subagents) | `agent_guest/transcript.py` `TranscriptParser.feed` | not journaled |
-| text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52)) | `agent_guest/transcript.py` `_user` (only counts the turn) | not journaled |
-| compaction and other system entries | `agent_guest/transcript.py` `_other` | not journaled |
-| the body as a whole beyond 256 KiB sealed | `agent_runner/sessions/clip.py` `clip` | largest field clipped with a marker |
-| model, context use and cost of the session | no session event | not in the tab; the costs are in the tab Costs |
+- What: assistant text
+  - Where: `agent_guest/transcript.py` `MAX_TEXT`, `cut`
+  - Today: cut at 64 KiB per message, `truncated: true`
+- What: tool input and result
+  - Where: `agent_guest/contentfree.py` `tool_record` (called by `transcript.py` `_tool`)
+  - Today: since 2026-12-12 (ADR-025 addendum) no content at all: the facts of the input and the line count of the whole result, no 64 KiB cut
+- What: non-text tool results (images)
+  - Where: `agent_guest/contentfree.py` `result_text`
+  - Today: a placeholder `[image]`, counted as one line
+- What: thinking blocks, side chains (Claude Code's own subagents)
+  - Where: `agent_guest/transcript.py` `TranscriptParser.feed`
+  - Today: not journaled
+- What: text typed straight into a session's pane ([E-52](../KONZEPT.md#e-52))
+  - Where: `agent_guest/transcript.py` `_user` (only counts the turn)
+  - Today: not journaled
+- What: compaction and other system entries
+  - Where: `agent_guest/transcript.py` `_other`
+  - Today: not journaled
+- What: the body as a whole beyond 256 KiB sealed
+  - Where: `agent_runner/sessions/clip.py` `clip`
+  - Today: largest field clipped with a marker
+- What: model, context use and cost of the session
+  - Where: no session event
+  - Today: not in the tab; the costs are in the tab Costs
 
 The full text stays in the session's transcript in the guest (`<session base>/home/.claude/projects/...`), and the
 context checkpoints carry it (`agent_guest.contexts`, ADR-072).
@@ -274,6 +288,10 @@ Decision (E-46 stays: text only, nothing of a screen is recorded or transferred)
   least 44 pixels high: while it holds only the spinner line, the input stands 4 pixels lower than Claude Code's line
   grid would put it; Claude Code's header line "◐ medium · /effort" and its tips are left
   out.
+  Since the owner's decision of 2026-12-12 (ADR-025 addendum: the hub stores no copy of code, git does) a new
+  event keeps no result text and no patch, so below a successful call the tab shows "N lines of output" (for `Read`
+  "Read N lines") instead of the output, and a written or edited file `⎿ Wrote path` / `⎿ Updated path` instead of the
+  diff rows; an event stored before that decision shows its output and diff as stored.
   The text of a queued message comes from the loaded part of the timeline: while
   its prompt is not loaded yet (a long queue, the first load), the bar shows `❯` without text above its line
   `⎿ Queued · <sender> · <state>`.

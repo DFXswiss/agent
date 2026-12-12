@@ -97,6 +97,12 @@ Small decisions of the hook package (05-runner.md sections 5.2–5.5, 4.6 nos. 2
     with a valid `tool_use_id`.
     **Interface for GST-05:** the transcript reader must not journal a second
     `session.tool` for a `Write`/`Edit` `tool_use_id` already recorded by the hook.
+    *Status 2026-12-12:* the record carries no `tool_input` and no `tool_response` text any more
+    ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, `agent_guest.contentfree.tool_record`):
+    `input` holds the path and line counts, `result_summary` is empty and `result_lines` counts the lines of the
+    response's `structuredPatch`, as the transcript does; "each cut at 64 Ki characters" describes the decision as it
+    was.
+    The interface for GST-05 still holds.
 14. **File hint `file_changed(session, path)`** (`hooks.file_changed` → op `file.changed`): queues the absolute path
     (relative paths joined to the workspace) in `control_routes.hooks.FILE_HINTS` (per session, ordered, without
     repeats, at most 1024).

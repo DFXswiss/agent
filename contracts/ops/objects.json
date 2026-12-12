@@ -5763,6 +5763,785 @@
         "moved_to"
       ],
       "additionalProperties": false
+    },
+    "stored_digest": {
+      "type": "string",
+      "description": "the SHA-256 of a text in UTF-8, 64 lowercase hex digits (a stored form, 03-api.md section 10)",
+      "pattern": "^[0-9a-f]{64}$"
+    },
+    "stored_command": {
+      "type": "string",
+      "description": "what the hub stores of a command (owner decision of 2026-12-12): its program name only - the first whitespace-separated word, at most 64 characters, only when it is a plain word; already a first line can be code. Empty in a run event when the first word is no plain word; left out of stored parameters then",
+      "pattern": "^[A-Za-z0-9._/+-]{0,64}$",
+      "maxLength": 64
+    },
+    "stored_params_host_exec": {
+      "type": "object",
+      "description": "host.exec as the operation.params event stores it (owner decision of 2026-12-12, 03-api.md section 10 'Stored forms'): the command's program name with the whole command's size, SHA-256 and line count, the size and SHA-256 of the standard input instead of it; the laptop bridge gets the whole parameters sealed by the session's device through the hub's memory (ADR-904 addendum 2026-12-12)",
+      "properties": {
+        "cwd": {
+          "type": "string",
+          "description": "the working directory (default ~/)",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the command is stopped after this many seconds (default 60)",
+          "minimum": 1,
+          "maximum": 600
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "command": {
+          "$ref": "#/$defs/stored_command"
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "command_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "stdin_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "stdin_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "command_bytes",
+        "command_sha256",
+        "command_lines"
+      ],
+      "additionalProperties": false
+    },
+    "stored_params_host_file": {
+      "type": "object",
+      "description": "host.file as the operation.params event stores it (owner decision of 2026-12-12): the size and SHA-256 of the content to write instead of it",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "description": "an absolute path on the laptop or one that starts with ~/ (the owner's home), printable, no NUL",
+          "pattern": "^(/|~/)[^\u0000-\u001f]{0,1022}$",
+          "maxLength": 1024
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "wait_seconds": {
+          "type": "integer",
+          "description": "seconds to wait for the owner's laptop when its bridge is not connected (default 0: host_offline at once); never queued for later",
+          "minimum": 0,
+          "maximum": 300
+        },
+        "content_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "content_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "action",
+        "path"
+      ],
+      "additionalProperties": false
+    },
+    "stored_params_test_run": {
+      "type": "object",
+      "properties": {
+        "kind": {
+          "$ref": "#/$defs/test_run_kind"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 86400
+        },
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "vault": {
+          "$ref": "../common.json#/$defs/vault_vm_items"
+        },
+        "command": {
+          "$ref": "#/$defs/stored_command"
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "command_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "required": [
+        "kind",
+        "command_bytes",
+        "command_sha256",
+        "command_lines"
+      ],
+      "additionalProperties": false,
+      "description": "test.run as the operation.params event stores it (owner decision of 2026-12-12): the command's program name with the whole command's size, SHA-256 and line count"
+    },
+    "stored_params_web_request": {
+      "type": "object",
+      "description": "web.request as the operation.params event stores it (owner decision of 2026-12-12): the size and SHA-256 of the request body instead of it",
+      "properties": {
+        "item": {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        "url": {
+          "type": "string",
+          "description": "the https address: a host name or IPv4 address, no user part, no fragment; its origin must be the one the item's url names",
+          "pattern": "^https://[!-~]{1,2040}$",
+          "maxLength": 2048
+        },
+        "method": {
+          "type": "string",
+          "description": "default GET",
+          "enum": [
+            "GET",
+            "HEAD",
+            "POST",
+            "PUT",
+            "PATCH",
+            "DELETE"
+          ]
+        },
+        "place": {
+          "type": "string",
+          "description": "where the secret goes, a choice among the places the item's owner named: header or query (api_key; the header and the query parameter are the item's header and query fields, Authorization with 'Bearer ' when it names neither) or basic (login, its only place); default the owner's first",
+          "enum": [
+            "header",
+            "query",
+            "basic"
+          ]
+        },
+        "headers": {
+          "type": "object",
+          "description": "further headers of the request",
+          "maxProperties": 20,
+          "propertyNames": {
+            "pattern": "^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$"
+          },
+          "additionalProperties": {
+            "type": "string",
+            "description": "printable ASCII without a space at either end, or empty",
+            "pattern": "^([!-~]([ -~]{0,1022}[!-~])?)?$"
+          }
+        },
+        "timeout_seconds": {
+          "type": "integer",
+          "description": "the whole request including the answer (default 30)",
+          "minimum": 1,
+          "maximum": 60
+        },
+        "body_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "body_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "item",
+        "url"
+      ],
+      "additionalProperties": false
+    },
+    "stored_params_workvm_request": {
+      "type": "object",
+      "properties": {
+        "size": {
+          "$ref": "#/$defs/workvm_size"
+        },
+        "scope": {
+          "$ref": "#/$defs/workvm_scope"
+        },
+        "cwd": {
+          "type": "string",
+          "pattern": "^/[^\u0000]*$",
+          "maxLength": 4096,
+          "description": "the working directory of command in the VM (default /workspace)"
+        },
+        "command": {
+          "$ref": "#/$defs/stored_command"
+        },
+        "command_bytes": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "command_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "command_lines": {
+          "$ref": "../common.json#/$defs/count"
+        }
+      },
+      "additionalProperties": false,
+      "description": "workvm.request as the operation.params event stores it (owner decision of 2026-12-12): the program name of the script the VM is for with the whole script's size, SHA-256 and line count",
+      "required": [
+        "command_lines",
+        "command_bytes",
+        "command_sha256"
+      ]
+    },
+    "stored_actions_job": {
+      "type": "object",
+      "description": "a failed job of a GitHub Actions run as the operation.result event stores it (owner decision of 2026-12-12): its steps and conclusion and how many log excerpts the session got, never the excerpts",
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "run_id": {
+          "$ref": "#/$defs/github_id"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 1024
+        },
+        "conclusion": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[a-z_]{1,32}$"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "html_url": {
+          "$ref": "#/$defs/url"
+        },
+        "steps": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 1024
+              },
+              "conclusion": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "pattern": "^[a-z_]{1,32}$"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              }
+            },
+            "required": [
+              "name",
+              "conclusion"
+            ],
+            "additionalProperties": false
+          }
+        },
+        "log": {
+          "type": "string",
+          "enum": [
+            "read",
+            "missing",
+            "skipped"
+          ]
+        },
+        "cut": {
+          "type": "boolean"
+        },
+        "excerpt_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 150
+        }
+      },
+      "required": [
+        "id",
+        "run_id",
+        "name",
+        "conclusion",
+        "html_url",
+        "steps",
+        "log",
+        "cut"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_github_get_pull_request": {
+      "type": "object",
+      "description": "github.get_pull_request as the operation.result event stores it (owner decision of 2026-12-12): every changed file with path, status, additions and deletions, never its patch - git holds the code, and the session got the patches with its answer",
+      "properties": {
+        "number": {
+          "$ref": "#/$defs/number"
+        },
+        "mergeable": {
+          "anyOf": [
+            {
+              "type": "boolean"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "mergeable_state": {
+          "type": "string",
+          "description": "GitHub's word (clean, dirty, draft, unknown, blocked, behind, unstable, has_hooks, ...); display only",
+          "pattern": "^[a-z_]{1,32}$"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "body": {
+          "anyOf": [
+            {
+              "type": "string",
+              "maxLength": 262144
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "state": {
+          "type": "string",
+          "enum": [
+            "open",
+            "closed"
+          ]
+        },
+        "draft": {
+          "type": "boolean"
+        },
+        "head": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "$ref": "#/$defs/branch"
+            },
+            "sha": {
+              "$ref": "#/$defs/sha"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "additionalProperties": false
+        },
+        "base": {
+          "type": "object",
+          "properties": {
+            "ref": {
+              "$ref": "#/$defs/branch"
+            },
+            "sha": {
+              "$ref": "#/$defs/sha"
+            }
+          },
+          "required": [
+            "ref",
+            "sha"
+          ],
+          "additionalProperties": false
+        },
+        "url": {
+          "$ref": "#/$defs/url"
+        },
+        "files": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "$ref": "#/$defs/rel_path"
+              },
+              "status": {
+                "type": "string",
+                "enum": [
+                  "added",
+                  "removed",
+                  "modified",
+                  "renamed",
+                  "copied",
+                  "changed",
+                  "unchanged"
+                ]
+              },
+              "additions": {
+                "$ref": "../common.json#/$defs/count"
+              },
+              "deletions": {
+                "$ref": "../common.json#/$defs/count"
+              }
+            },
+            "required": [
+              "path",
+              "status",
+              "additions",
+              "deletions"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 3000
+        },
+        "comments": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "$ref": "#/$defs/github_id"
+              },
+              "author": {
+                "$ref": "#/$defs/github_login"
+              },
+              "body": {
+                "type": "string",
+                "maxLength": 262144
+              },
+              "created_at": {
+                "$ref": "#/$defs/github_time"
+              }
+            },
+            "required": [
+              "id",
+              "author",
+              "body",
+              "created_at"
+            ],
+            "additionalProperties": false
+          },
+          "minItems": 0,
+          "maxItems": 10000
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "brief": {
+          "const": true,
+          "description": "the brief answer (brief true or absent) - body null, files and comments empty, truncated only for a cut title; checks set unless GitHub refused reading them"
+        },
+        "checks": {
+          "type": "object",
+          "description": "brief only: the state of the head's check runs and statuses as github.get_checks gives it; missing when GitHub refused reading them (the state is unknown)",
+          "properties": {
+            "state": {
+              "type": "string",
+              "enum": [
+                "success",
+                "failure",
+                "pending",
+                "none"
+              ]
+            }
+          },
+          "required": [
+            "state"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "number",
+        "title",
+        "body",
+        "state",
+        "draft",
+        "head",
+        "base",
+        "url",
+        "files",
+        "comments",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_github_get_job_logs": {
+      "type": "object",
+      "description": "github.get_job_logs as the operation.result event stores it (owner decision of 2026-12-12): the runs and the failed jobs with their steps, never the log excerpts",
+      "properties": {
+        "head_sha": {
+          "$ref": "#/$defs/sha"
+        },
+        "runs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/actions_run"
+          }
+        },
+        "jobs": {
+          "type": "array",
+          "maxItems": 20,
+          "items": {
+            "$ref": "#/$defs/stored_actions_job"
+          }
+        },
+        "truncated": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "head_sha",
+        "runs",
+        "jobs",
+        "truncated"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_host_exec": {
+      "type": "object",
+      "description": "host.exec as the operation.result event stores it (owner decision of 2026-12-12): the sizes of the output streams and the SHA-256 of what the session got of each, never the output",
+      "properties": {
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": -255,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "stdout_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stderr_bytes": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "timed_out": {
+          "type": "boolean"
+        },
+        "duration_ms": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "stdout_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        },
+        "stderr_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "exit_code",
+        "stdout_bytes",
+        "stderr_bytes",
+        "truncated",
+        "timed_out",
+        "duration_ms",
+        "stdout_sha256",
+        "stderr_sha256"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_host_file": {
+      "type": "object",
+      "description": "host.file as the operation.result event stores it (owner decision of 2026-12-12): a read's size and the SHA-256 of the content the session got, never the content",
+      "properties": {
+        "action": {
+          "type": "string",
+          "enum": [
+            "read",
+            "write"
+          ]
+        },
+        "path": {
+          "type": "string",
+          "maxLength": 1024
+        },
+        "bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 131072
+        },
+        "encoding": {
+          "type": "string",
+          "enum": [
+            "utf8",
+            "base64"
+          ]
+        },
+        "content_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "action",
+        "path",
+        "bytes"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_web_request": {
+      "type": "object",
+      "description": "web.request as the operation.result event stores it (owner decision of 2026-12-12): status, headers, the body's size and the SHA-256 of the body the session got, never the body",
+      "properties": {
+        "status": {
+          "type": "integer",
+          "minimum": 100,
+          "maximum": 999
+        },
+        "headers": {
+          "type": "array",
+          "maxItems": 50,
+          "items": {
+            "type": "array",
+            "description": "[name, value]",
+            "items": {
+              "type": "string",
+              "maxLength": 1024
+            },
+            "minItems": 2,
+            "maxItems": 2
+          }
+        },
+        "body_bytes": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 1048576
+        },
+        "truncated": {
+          "type": "boolean"
+        },
+        "masked": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "body_sha256": {
+          "$ref": "#/$defs/stored_digest"
+        }
+      },
+      "required": [
+        "status",
+        "headers",
+        "body_bytes",
+        "truncated",
+        "masked"
+      ],
+      "additionalProperties": false
+    },
+    "stored_result_test_run": {
+      "type": "object",
+      "properties": {
+        "run_id": {
+          "$ref": "#/$defs/test_run_id"
+        },
+        "state": {
+          "$ref": "#/$defs/test_run_state"
+        },
+        "exit_code": {
+          "anyOf": [
+            {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 255
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "duration_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "ready_ms": {
+          "$ref": "../common.json#/$defs/count"
+        },
+        "summary": {
+          "$ref": "#/$defs/test_run_summary"
+        },
+        "log": {
+          "$ref": "#/$defs/log_ref"
+        },
+        "reason": {
+          "$ref": "#/$defs/test_run_reason"
+        },
+        "resources": {
+          "$ref": "#/$defs/workvm_resources"
+        }
+      },
+      "required": [
+        "run_id",
+        "state",
+        "exit_code",
+        "duration_ms",
+        "ready_ms",
+        "summary",
+        "log",
+        "reason"
+      ],
+      "additionalProperties": false,
+      "description": "test.run as the operation.result event stores it (owner decision of 2026-12-12): the run's outcome without the output's tail, which only the session got"
+    },
+    "stored_result": {
+      "description": "the result as the operation.result event stores it (owner decision of 2026-12-12, 03-api.md section 10 'Stored forms'): the stored form of a type whose result carries content, else the result itself; events written before 2026-12-12 carry the whole result and stay as they are (E-66)",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/stored_result_github_get_pull_request"
+        },
+        {
+          "$ref": "#/$defs/stored_result_github_get_job_logs"
+        },
+        {
+          "$ref": "#/$defs/stored_result_host_exec"
+        },
+        {
+          "$ref": "#/$defs/stored_result_host_file"
+        },
+        {
+          "$ref": "#/$defs/stored_result_web_request"
+        },
+        {
+          "$ref": "#/$defs/stored_result_test_run"
+        },
+        {
+          "$ref": "#/$defs/result"
+        }
+      ]
     }
   }
 }

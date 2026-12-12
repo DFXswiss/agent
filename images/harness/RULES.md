@@ -127,7 +127,8 @@ starting services and containers are allowed there without asking.
    with `mcp__platform__workvm_output`, stop it with `mcp__platform__workvm_kill`, and see the VM and its jobs with
    `mcp__platform__workvm_status`.
 2. Run tests, lint and formatting checks with the operation `test.run` (below): each run gets a fresh VM with a copy
-   of your workspace, and its result, complete log and exit code are kept and visible to the user.
+   of your workspace, and its state, summary, exit code and complete log are kept and visible to the user (the tail
+   of its output reaches only you).
    The command must
    install what it needs (`npm ci && npm test`, `pip install -e . && pytest`).
    When you changed files inside the

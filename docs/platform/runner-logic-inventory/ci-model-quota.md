@@ -57,10 +57,11 @@
 ## Items
 
 ### MQ-01  The CI controller polls GitHub and drives every check on its own clock
-- where: `src/agent_runner/ci/controller.py` `serve` (1069), `Controller.poll` (503), `Controller.advance` (755); `src/agent_runner/ci/repos.py` `parse` (245)
-- names: `agent_runner.ci.controller:serve`, `agent_runner.ci.controller:Controller.poll`, `agent_runner.ci.controller:Controller.advance`, `agent_runner.ci.controller:TICK_S`, `agent_runner.ci.repos:POLL_DEFAULT`, `agent_runner.ci.repos:POLL_MIN`, `agent_runner.ci.repos:POLL_MAX`, `agent_runner.ci.github:AppGitHub.open_pulls`
-- kind: schedule, threshold, local-state
-- decides: when the open pull requests are read (every `poll_seconds` of the device's file, at most 10 pages) and when queued checks are advanced (every 10 s).
+- where: `src/agent_runner/ci/controller.py` `serve` (1069), `Controller.poll` (503), `Controller.advance` (755); `src/agent_runner/ci/repos.py` `parse` (245); `src/agent_runner/ci/github.py` `open_pulls_query` (379), `AppGitHub.open_pulls` (513)
+- names: `agent_runner.ci.controller:serve`, `agent_runner.ci.controller:Controller.poll`, `agent_runner.ci.controller:Controller.advance`, `agent_runner.ci.controller:TICK_S`, `agent_runner.ci.repos:POLL_DEFAULT`, `agent_runner.ci.repos:POLL_MIN`, `agent_runner.ci.repos:POLL_MAX`, `agent_runner.ci.github:AppGitHub.open_pulls`, `agent_runner.ci.github:open_pulls_query`
+- kind: schedule, threshold, local-state, fallback
+- decides: when the open pull requests are read (every `poll_seconds` of the device's file, at most 10 pages) and when queued checks are advanced (every 10 s);
+  and that the list is read with one GraphQL query per hundred (`query CiOpenPulls`, ADR-1052 section 5), with REST's pages as the fallback when the query cannot answer or the `graphql` budget is used up (`GitHubClient.graphql_try`: no wait for it, ADR-1052 section 6).
 - inputs: the controller's configuration file, its own monotonic clock, GitHub's answers.
 - hub knows today: nothing of the schedule; only the outcome as audit rows `ci.job` and sealed `ci.check` events.
 - two devices differ: two pool devices with the same repository both poll and both run the checks; different `poll_seconds` give different reaction times; all followed heads are memory only, so a restart re-accepts every head with a new run ID.

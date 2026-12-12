@@ -71,6 +71,8 @@ sessions: control 21 threads at 2 sessions, 55 to 64 at 14; api 1 to 28, back to
   (`release`).
   A file beyond its session's share is reported without a patch on its next change, as a file beyond
   `TEXT_CACHE_FILE` always was.
+  *Status 2026-12-12:* the text cache is removed: a `session.file` carries no patch any
+  more, so the scanner keeps no file contents at all, only mtime, size and digest (ADR-025 addendum, ADR-057).
 - `memory.py`: `malloc_trim(0)` every 60 s in both processes; the units set `MALLOC_ARENA_MAX=2`.
 - `routing.parse_json`: model bodies above 1 MiB are parsed at most two at a time; hook bodies never wait for that
   gate (their decision is due within the hook timeout).

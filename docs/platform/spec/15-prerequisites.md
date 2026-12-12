@@ -293,6 +293,12 @@ packages that add them.
   - Why it is needed: a session runs on an execution device; an offline device cannot run it
   - Handling: the step the platform starts (E-05): the task waits and starts by itself when an assigned device connects; the situation view names it (`device_unreachable`) and the owner is notified once per workgroup
   - Started by: hub scheduler
+- Code: `device_outdated`
+  - Where: task wait
+  - Class: `technical`
+  - Why it is needed: a task whose model is chosen runs only on a device whose runner announced `task.model` (ADR-641 §2 as amended 2026-12-12): an older runner reads past the required model and would run the access default; no device of the workgroup announced it (a chosen device is only a preference, rule E-78)
+  - Handling: the step the platform starts (E-05): the task waits and starts by itself once such a device is updated and connects, or once the task's model is cleared; no waiting action
+  - Started by: hub scheduler, user
 - Code: `device_shutdown`
   - Where: session failure
   - Class: `technical`
@@ -588,9 +594,16 @@ packages that add them.
 - Code: `model_not_allowed`
   - Where: operation, session failure
   - Class: `option`
-  - Why it is needed: the model is not allowed for the access kind in the catalog; as a session failure: the session was served across provider families - its binding names a model its family does not serve, or its access refused a model of the other family (ADR-791 §5: one model and provider family per session, never mixed)
-  - Handling: the step the platform starts (E-05): the agent chooses an allowed model; a session that failed with it has ended, and a prompt starts the task again in a new session with its own binding
+  - Why it is needed: the model is not allowed for the access kind in the catalog; as a session failure: the session was served across provider families - its binding names a model its family does not serve, or its access refused a model of the other family (ADR-791 §5: one model and provider family per session, never mixed);
+    as an operation also a `subagent.request` of a task whose model is chosen while its parent runs on a device without `task.model`: a subagent of such a parent is refused until the device is updated or the model cleared (ADR-641 §2 as amended 2026-12-12; no child is created, neither on the parent's device nor on another one)
+  - Handling: the step the platform starts (E-05): the agent chooses an allowed model; a session that failed with it has ended, and a prompt starts the task again in a new session with its own binding; for a refused subagent the device its parent runs on is updated or the task's model cleared
   - Started by: agent, hub, user
+- Code: `model_outdated`
+  - Where: session failure (hub)
+  - Class: `technical`
+  - Why it is needed: a task whose model is chosen runs only on a device whose runner announced `task.model` (ADR-641 §2 as amended 2026-12-12); a main session that still waited to start on another device when the model was chosen would start there on the access default
+  - Handling: the step the platform starts (E-05): the platform ends it there; the task continues in a new session on a device that runs the model - by itself when an instruction was waiting (else it waits `device_outdated` until such a device exists), otherwise with the user's next prompt; no start failure of the device and no automatic attempt of its own
+  - Started by: hub, user
 - Code: `model_quota_exhausted`
   - Where: session suspension, session failure (a subagent)
   - Class: `technical`

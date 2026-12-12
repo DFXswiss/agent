@@ -335,7 +335,7 @@
 - risk: medium
 
 ### GB-23  Re-reading `mergeable`
-- where: `src/agent_runner/github/pulls.py` `read_pull` (142-152)
+- where: `src/agent_runner/github/pulls.py` `read_pull` (144-159)
 - names: `agent_runner.github.pulls:read_pull`, `agent_runner.github.pulls:REREAD_DELAYS`
 - kind: retry-policy, threshold
 - decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.

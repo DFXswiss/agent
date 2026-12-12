@@ -44,16 +44,18 @@ After a restart (`reconcile`, before the work VM reconciliation deletes the VMs 
 still `running` ends `error` (`restart`) with its final event, and the pipeline fails the operation found `executing`
 (`timeout`): a run never runs twice. **The log stays** (ADR-087 section 5): when the run's VM is still `running`, its
 job (the newest of the VM's jobs with the run's command) is killed and its output kept like in step 5 (`_keep`: tail,
-counts and the log of kind `log` with the run ID as `ref`, within `CAPTURE_TIMEOUT`), and the result and the final
-event carry `log`, `tail` and `summary`; only then is the VM deleted (`restart`). When the VM is gone, does not answer
-or the capture fails, the run ends as before without log. While the volume of the slot homes is away this waits
-(`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run whose job list cannot be
-read while a fresh look does not find the volume in place or a look found it away since the list was asked for
+counts and the log of kind `log` with the run ID as `ref`, within `CAPTURE_TIMEOUT`), the result carries `log`, `tail`
+and `summary` and the final event `log` and `summary`; only then is the VM deleted (`restart`). When the VM is gone,
+does not answer or the capture fails, the run ends as before without log. While the volume of the slot homes is away
+this waits (`reconcile` answers None, HOT-25) and the daemon task asks again every round; so does a run whose job list
+cannot be read while a fresh look does not find the volume in place or a look found it away since the list was asked for
 (`WorkVms.volume_gone`): the run stays `running` with its VM.
 
 `summary` counts tests from the last summary line of the output tail the runner recognises (`summarize`: pytest,
 vitest/jest, go test, cargo test, mocha, ESLint/ruff problems); the tail is at most `TAIL_CHARS` characters and every
-pattern is linear, so untrusted output cannot slow the runner.
+pattern is linear, so untrusted output cannot slow the runner. The tail reaches only the session, with the operation's
+answer: the `test.run` event carries no output and only the command's program name with its size, SHA-256 and line
+count (`operations.contentfree.run_command`; the hub keeps no file contents, owner decision of 2026-12-12).
 
 Memory (JOB-TIMELINE): before the VM goes, the memory timeline of the run's job - sampled inside the VM by the job
 helper every 5 s from start to end, with its peak and OOM kills - goes to the hub under the run ID
@@ -77,6 +79,7 @@ from pathlib import Path
 from typing import Any
 
 from agent_runner import bulkio, sealfile
+from agent_runner.operations import contentfree
 from agent_runner.operations.extensions import CheckFailed, OperationContext, OperationFailed
 from agent_runner.sessions.records import LocalSession
 from agent_runner.vaultuse import vm as vault_vm
@@ -957,8 +960,8 @@ class TestRuns:
 
     async def _end(self, run: Run, state: str) -> None:
         # the row keeps the run's outcome without its output (`tail`): the output is the operation's
-        # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches the hub as the run
-        # event; a plaintext copy here would outlive the task's wipe as dead row versions
+        # result, sealed with the task's key (`operations.records`, ADR-776 section 2a), and reaches only the session
+        # (never the hub, `_event`); a plaintext copy here would outlive the task's wipe as dead row versions
         kept = {key: value for key, value in (run.result or {}).items() if key not in RESULT_OUTPUT}
         async with self.store.db.connection() as conn:
             await conn.execute(
@@ -970,11 +973,13 @@ class TestRuns:
     async def _event(self, run: Run, state: str) -> None:
         final = state in FINAL_STATES
         result = run.result if final else {}
+        # no output (`tail`) and only the program name: the hub keeps no file contents, the session got the
+        # output with its answer (`operations.contentfree`, owner decision of 2026-12-12)
         body = {
             "run_id": run.run_id,
             "operation_id": run.operation_id,
             "kind": run.kind,
-            "command": run.command[:RUN_COMMAND_LIMIT],
+            **contentfree.run_command(run.command),
             "cwd": run.cwd[:RUN_COMMAND_LIMIT],
             "size": run.size,
             "state": state,
@@ -985,7 +990,6 @@ class TestRuns:
             "ready_ms": run.ready_ms,
             "summary": result.get("summary"),
             "log": result.get("log"),
-            "tail": result.get("tail", ""),
             "reason": result.get("reason"),
         }
         if run.resources is not None:  # a run taken up after a restart does not know it

@@ -668,7 +668,8 @@ time of the transaction.
   - Notes: the workgroups a user released the own laptop bridge to (ADR-904 decision 13: only workgroups of the user's private organization where the user alone writes, checked at the release and at every use); taking it back keeps the row
 - Table: `host_request`
   - Columns: (`operation_id`, `attempt` 1–4) PK, `type` (`host.exec`, `host.file`), `org_id`, `wg_id`, `task_id`, `session_id`, `device_id`, `owner_id`, `agent_id` NULL, `state` (`waiting`, `taken`, `answered`, `failed`), `outcome` NULL, `sealed` jsonb NULL, `created_at`, `take_by`, `taken_at` NULL, `finished_at` NULL; indexes (`owner_id`, `created_at`) WHERE open, (`task_id`, `created_at` DESC)
-  - Notes: one row per attempt of a host operation the hub admitted: who and where, the state, the outcome (`ok` or a reason, never a text of the laptop) and the bridge's sealed answer (`sealed`, opened only by the session's device; the hub holds no command, path or output); a request not taken by `take_by` ends `host_offline`, one not answered within 900 s `timeout`.
+  - Notes: one row per attempt of a host operation the hub admitted: who and where, the state, the outcome (`ok` or a reason, never a text of the laptop); `sealed` is no longer written since the owner decision of 2026-12-12 (the hub stores no file contents: the device's sealed parameters and the bridge's sealed answer pass through the hub's memory only, `agent_hub.hostbridge.relay`;
+    rows written before keep theirs, E-66), so the hub holds no command, path, input or output; a request not taken by `take_by` ends `host_offline`, one not answered within 900 s `timeout`.
     Never deleted
 - Table: `auto_merge_release`
   - Columns: `wg_id` PK, `org_id`, `enabled`, `identity_id` uuid NULL, `set_by`, `set_at`; index (`org_id`)
@@ -793,6 +794,13 @@ time of the transaction.
   - Notes: the tokens of each person on each Claude subscription per five-minute slot and session (KOR-75, hub migration 0042, ADR-103 §1): added from `usage` items with `subscription_id`, kept only when the record may serve the session; the person is `triggered_by` (a prompt author of the task) or the session's owner; counts only, no content.
     Read per session as well (ADR-103 §5): `GET /v1/sessions/{session}`, the session rows of `GET /v1/tasks/{task}/consumption` and `by_session` of `GET /v1/me/subscriptions/usage` sum the rows of a session per record;
     the runner names the record of a pool session also after its binding was dropped (the stored `model_label`/`model_key`, runner migration `0068_session_model_label`), so its last requests are kept too
+- Table: `token_usage`
+  - Columns: (`slot`,`session_id`,`user_id`,`access`,`model_id`) PK; `slot` timestamptz (a five-minute slot), `session_id`, `org_id`, `user_id` uuid, `access` CHECK in (`pool`,`shared`,`own_subscription`,`own_key`,`platform`,`unknown`), `model_id` text (≤ 200, `''`: none known), `requests`, `input_tokens`, `output_tokens`, `cache_read_tokens`, `cache_write_tokens`, `cost_micro_usd` (bigint ≥ 0);
+    index (`org_id`,`slot`)
+  - Notes: the tokens of every session per five-minute slot, person, access kind and model (ADR-896 §8, hub migration `20261212095519_token_usage`):
+    every `usage` item adds its delta, whatever served it - the slot and the person of `subscription_usage`, the access kind from the record it names (pool, the owner's primary record, a record released to the session's organization) else from the runner's `access_origin` and the session's `model_access` (`agent_hub.subscriptions.tokens`);
+    the migration took the rows of `subscription_usage` over slot by slot (no cost, the session's model).
+    Read per organization and span by `GET /v1/orgs/{org}/usage/hours`
 - Table: `mailbox_use`
   - Columns: `credential_id` PK → `credential` ON DELETE CASCADE, `owner_id`, `wgs` jsonb (non-empty array of workgroup IDs), `set_at`
   - Notes: the plaintext mirror of a mailbox's sealed release (KOR-74, hub migration 0040, ADR-099 §3), sent by the owner's client; it only decides which mailboxes a device is answered for a workgroup (`GET /v1/device/mailboxes`), the runner acts on the sealed release;
@@ -1059,7 +1067,7 @@ turns a delete of the previous hub code into nothing.
   - Tables: `event_audit_cover`, `scope_head`, `device_stream`, `task_counter`
 - Class: `additive`
   - Meaning: an update only adds
-  - Tables: `usage_daily`, `usage_model_counter`, `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`)
+  - Tables: `usage_daily`, `usage_model_counter`, `token_usage` (ADR-896 §8), `reservation_counter`, `metric_total`, `charge_daily`, `charge_person_daily` (every charge is in `charge`), `credit_account` (every booking is in `credit_entry`), `ui_health_daily`, `github_delivery_count` (`0100_github_webhooks`)
 - Class: `kept`
   - Meaning: the hub never deletes or overwrites the row
   - Tables: `operation` (`executor_id` set once with the decision, `20261210111730_central_executor`), `session_ping`, `device_request`, `device_response`, `device_enrollment`, `context_start_failure`, `community_epoch`, `community_wrap`, `community_reject`, `platform_key`, `platform_key_wrap`, `support_access`, `task_pin` (an unpin sets `unpinned_at`, pinning again adds a row;
@@ -1329,6 +1337,12 @@ the live `runner.operation` rows) and added columns are listed in
 Journal kinds: `session.state`, `session.output`, `session.tool`, `session.hook`, `session.file`,
 `session.terminal`, `session.tools_ready`, `session.pr_missing`, `usage`, `operation.request`, `platform.query`, `ping.delivered`, `platform.read`, `platform.refused`, `metrics`, `guest.error`.
 Bodies are defined in `03-api.md` §7.2.
+A `session.tool` or `session.file` body is reduced to metadata before it is
+written (`agent_guest.contentfree`, owner decision of 2026-12-12, ADR-025 addendum): no file content, command output or
+patch ever enters the journal, and the workspace scanner keeps no file contents in memory either (only mtime, size and
+digest per file).
+On the hub, `hub.event.ref` of such an event is `content-free:1` (§2.3, 03-api.md §10); the events
+stored before keep their `ref` and their sealed bodies (E-66: nothing is deleted).
 The draft pull request watch (`agent_guest.draftpr`, contracts/changes/DRAFT-PR.md)
 keeps its per-task state in `guest_meta` under the key `draft_pr:<task_id>` (`{repos: [<owner/name> a main session was
 told of], prs: [<owner/name> with a known pull request], journaled: [<owner/name> with a session.pr_missing record],

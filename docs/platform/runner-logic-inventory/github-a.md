@@ -188,11 +188,11 @@
 - risk: medium
 
 ### GA-12  Waiting, holding or failing a GitHub request for the account's rate limit
-- where: `src/agent_runner/github/client.py` `GitHubClient._gate_wait` (469), `_note_limit` (477), `_admit` (520), `_refusal` (547), `_ask` (626-674), `RateGate` (215), constants (82-84)
-- names: `agent_runner.github.client:RATE_WAIT_MAX_S`, `agent_runner.github.client:DEFAULT_RETRY_AFTER_S`, `agent_runner.github.client:RETRY_AFTER_MAX_S`, `agent_runner.github.client:GitHubClient._gate_wait`, `agent_runner.github.client:GitHubClient._admit`, `agent_runner.github.client:GitHubClient._note_limit`, `agent_runner.github.client:GitHubClient._refusal`,
-  `agent_runner.github.client:RateGate`, `agent_runner.github.client:GitHubClient.low`
+- where: `src/agent_runner/github/client.py` `GitHubClient._gate_wait` (469), `_note_limit` (477), `_admit` (520), `_refusal` (547), `_ask` (626-674), `RateGate` (215), constants (82-84), `graphql_try` (791, ADR-1052 section 6)
+- names: `agent_runner.github.client:GitHubClient.graphql_try`, `agent_runner.github.client:RATE_WAIT_MAX_S`, `agent_runner.github.client:DEFAULT_RETRY_AFTER_S`, `agent_runner.github.client:RETRY_AFTER_MAX_S`, `agent_runner.github.client:GitHubClient._gate_wait`, `agent_runner.github.client:GitHubClient._admit`, `agent_runner.github.client:GitHubClient._note_limit`,
+  `agent_runner.github.client:GitHubClient._refusal`, `agent_runner.github.client:RateGate`, `agent_runner.github.client:GitHubClient.low`
 - kind: admit, schedule, retry-policy, threshold, measure-decide, local-state
-- decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
+- decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time - a GraphQL query with a REST fallback (`graphql_try`) never waits and leaves no hold time in the step's note when it fails; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
 - inputs: the rate-limit headers this device saw, per-daemon budgets per account, the device clock, the caller lane (`quota.CALLER`).
 - hub knows today: nothing; the budget lives in each daemon's memory (a monitoring textfile sample only).
 - two devices differ: one GitHub account's quota is shared by all devices but each device budgets it alone: two devices each admit "their" 70 %, exhaust the account together, and the keeper of one starves the person's writes on another.

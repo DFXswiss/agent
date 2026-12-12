@@ -192,8 +192,13 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - State: done
 - Action: subscriptions-hours
   - Screen: screens/subscriptions, the bar chart "Token use per hour" below the chart "net free" (per hour of the range of that chart everybody's use of the subscriptions the page lists – every use of the own ones and of the workspace's by the sessions of the user's organizations –, one stacked part per line of the course – \"DFX Workspace\",
-    \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896)
+    \"View only\" – and provider and the user's own use of other subscriptions as a last part, the hub's `lines`; hours of the viewer's clock, also an hour without use; summed by the hub; SUB-HOURS, ADR-896; while the feature `workspace_usage` is on and an organization is active the page draws the whole workspace instead, the next row, ADR-896 §8)
   - Command: `subscriptions hours --range --minute`
+  - State: done
+- Action: subscriptions-workspace-hours
+  - Screen: screens/subscriptions, the bar chart "Token use per hour" of the whole active workspace (feature `workspace_usage`; per hour the tokens of every session of the organization on any access – pool, a member's shared or own subscription, a member's API key, the DFX model access –, split per person or per access kind, at most four parts a bar with the hub's sum of the further lines,
+    the total of the range and the first people above the bars; every member reads it; summed by the hub; WS-HOURS, ADR-896 §8)
+  - Command: `subscriptions workspace-hours --org --range --minute`
   - State: done
 - Action: subscriptions-preview
   - Screen: screens/subscriptions, the switch "Preview" of the chart at the top (on by default: how each line recovers over the next R of the chosen range R if nothing more is used, the axis `[now − R, now + R]` with "now" in the middle – steps at the resets and releases, the line "now" – and below the chart when each line reaches 50,
@@ -688,7 +693,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Command: `task create --github-identity`, `task github-identity --task --identity --none`
   - State: done
 - Action: task-model
-  - Screen: screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; choosing one waits for devices that announced `task.model`; ADR-641)
+  - Screen: screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; the task then runs only on a device that announced `task.model`, else it waits `device_outdated`; ADR-641)
   - Command: `task create --model`, `task start --model`, `window new --model`, `task model --task --model`
   - State: done
 - Action: models-list
@@ -1149,6 +1154,8 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
   - Actions: subscriptions-summary, subscriptions-history, subscriptions-preview, subscriptions-list
 - Route: `GET /v1/me/subscriptions/usage/hours`
   - Actions: subscriptions-hours
+- Route: `GET /v1/orgs/{org}/usage/hours`
+  - Actions: subscriptions-workspace-hours
 - Route: `GET /v1/subscriptions/{id}`
   - Actions: subscriptions-list, subscriptions-edit, subscriptions-use, subscriptions-logout
 - Route: `PUT /v1/subscriptions/{id}`

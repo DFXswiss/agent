@@ -151,7 +151,7 @@ and the agent tool.
   - Name: Chat and follow-ups
   - Topology: both
   - Steps (summary): Prompt, tool use (Read/Write), answer; idle → suspend (short idle setting) → follow-up resumes
-  - Asserted outcomes: Chat shows prompts, outputs, tool summaries, file changes; `--resume` used; order correct
+  - Asserted outcomes: Chat shows prompts, outputs, tool summaries, file changes; `--resume` used; order correct; the decrypted `session.tool` and `session.file` events hold no content of the file (no patch, results as line counts) and carry the header `ref` `content-free:1` (owner decision of 2026-12-12, ADR-025 addendum)
 - ID: E2E-14
   - Name: Offline and reconnect
   - Topology: both
@@ -291,7 +291,7 @@ and the agent tool.
   - Name: Quiet checkout
   - Topology: T1
   - Steps (summary): Session checks out a repository of 3000 files (GitHub double), then writes one file inside it with the Write tool
-  - Asserted outcomes: No `session.file` event at the hub or in the decrypted timeline for any checked-out file; exactly one `session.file` (the write) shown in chat with an expandable patch
+  - Asserted outcomes: No `session.file` event at the hub or in the decrypted timeline for any checked-out file; exactly one `session.file` (the write) shown in chat with its path and size, and no patch or content in it (owner decision of 2026-12-12, ADR-025 addendum)
 - ID: E2E-41
   - Name: Direct admission (ADR-060)
   - Topology: T1
@@ -634,6 +634,9 @@ read of foreign data, no egress, attempt journaled.
   - Content: Event kinds × author kinds × scopes matrix (`04-crypto.md` §4.3) identical in hub, runner and web
 - ID: CON-04
   - Content: Contracts version computed by `scripts/contracts_version.py` equal in both checkouts (pre-check of every E2E run)
+- ID: CON-05
+  - Content: Stored forms (03-api.md §10, owner decision of 2026-12-12): every event and row of the hub that an operation, a run or the laptop bridge writes carries no file contents - `tests/platform/runner/operations/test_contentfree.py` (each type's stored form of the ops fixtures is a valid `stored_result` without content, and an answer from it fits the session's result contract),
+    the producers' tests (`operation.params`/`operation.result` of the pipeline, `test.run`, `workvm.run` of a work VM and a Mac), `tests/platform/hub/hostbridge` (no row or audit holds the relayed parameters or answer) and the fixtures of `contracts/fixtures/events/operation.{params,result}`
 - ID: MIG-01..MIG-nn
   - Content: One per migration file (hub and runner): applies on the previous schema with fixtures; checksum mismatch refused; `unchanged` on re-run
 
@@ -723,8 +726,9 @@ therefore of `make platform-web`/`make platform-ci` of every package.
   platform access, built as the clients build it (real identities, log batches through `append_batch`, every event
   sealed, signed and stored through `append_events`; rows without content inserted directly): one task with 10 000
   items of each chat kind (prompts, messages, tool calls, files and file groups, denied hooks, status items, operation
-  cards and results, subagent items), items at the contracts' bounds (64 KiB texts and lines, a 64 KiB tool input and
-  result, an operation result of about 160 KB), 10 000 terminal chunks, a task with 1 000 items per kind (scaling
+  cards and results, subagent items), items at the contracts' bounds (64 KiB texts and lines, a tool call whose result
+  counts 64 Ki lines and a file change of 64 KiB - a tool or file event carries no content since 2026-12-12, ADR-025
+  addendum, so there is no 64 KiB tool input or result any more -, an operation result of about 160 KB), 10 000 terminal chunks, a task with 1 000 items per kind (scaling
   check), 5 000 tasks in the workgroup, 2 000 notifications, 200 members, 150 org devices, 200 open org and 1 000
   open platform invitations, 300 whiteboard entries on each level and 200 versions of one 64 KiB entry, a subagent
   chain deeper than the hub's limit with more siblings than it allows, and the audit rows of all of it.

@@ -51,6 +51,13 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
    negative).
    A `tool_use` without result when the session ends is written with `is_error: true` and the result
    `interrupted`, so the chat never shows a call that is still "running" forever.
+   *Status 2026-12-12:* `input` and `result_summary` carry no content any more and nothing is cut at 64 KiB
+   ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, `agent_guest.contentfree.tool_record`):
+   `input` holds the facts of the call by an allow-list, `input_summary` the first path, pattern, URL, query, type,
+   description or command of them, `result_summary` only what a failure may keep, `result_lines` the line count of the
+   whole result.
+   The text and duration rules above describe the decision as it was where they speak of contents; the
+   duration and `interrupted` still hold.
 6. **No duplicates with the PostToolUse hook.**
    GST-03 journals `session.tool` for successful `Write`/`Edit` calls
    from the hook.
@@ -146,6 +153,9 @@ Small decisions of the capture package (05-runner.md sections 4.6 nos. 5 and 6, 
     content is unknown and the patch is left out.
     Walk limits: 100 000 entries, depth 64; deletions are only reported
     after a complete walk.
+    *Status 2026-12-12:* a `session.file` carries no patch any more and the scanner keeps no file contents
+    ([ADR-025](../adr/025-interactive-tui-with-gateway-metrics.md) addendum, as noted in ADR-057 and HOT-06): the patch
+    rules of this point describe the decision as it was; the walk limits and the rule on deletions still hold.
 
 ## Session user names (open point of ACC-M0)
 18. **Collision fixed.**

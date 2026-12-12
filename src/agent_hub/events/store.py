@@ -27,6 +27,13 @@ Per event, in order (the first failing check gives the code, 03-api.md section 1
    binding of its run to the author device and task (`ci_run_binding`, ADR-691; `author_not_writer`). A person
    of the support roster of the verified platform log (ADR-096) may author the support kinds of a workgroup released
    with `write`; its event is stored with author kind `user` and audited as `support.write`;
+6a. a `session.tool` or `session.file` event carries the header `ref` `CONTENT_FREE_REF` (`409 client_outdated`
+   otherwise, `content_free`). The owner's decision of 2026-12-12: the hub stores no copy of code or of file contents,
+   in no form, also not encrypted. The hub cannot read a sealed body (ADR-003), so it cannot strip one; the runner
+   reduces the body to metadata before it seals it (`agent_guest.contentfree`, applied by
+   `agent_runner.sessions.journal`) and states so with this `ref`, which the signature and the AAD cover. An event of
+   an older runner, which still carries file contents, is refused: in the outbox that one item is `rejected` and the
+   session goes on. Readers do not check the `ref` of these kinds, so the events stored before stay readable;
 7. a task-bound kind (`TASK_KINDS`: `prompt`, `task.meta`, `task.fields`, `task.agent_name`) names a task of the
    event's workgroup: the stored task's workgroup, or for a task the caller creates in the same transaction
    (`created_tasks`) the workgroup it creates it in, is the header's `scope_id`, and no stored event of another scope
@@ -98,6 +105,10 @@ their `task` names a task of the event's workgroup (module docstring, check 7)."
 TASK_CREATE_LOCK = 742180202
 """The first key of the two-key advisory lock of check 7 for a task the call creates (the second is a hash of the task
 ID): two creations of one ID - a task and a refused `person.request` - see each other's committed rows."""
+CONTENT_FREE_KINDS = frozenset({"session.tool", "session.file"})
+CONTENT_FREE_REF = "content-free:1"
+"""The header `ref` of a `session.tool` or `session.file` event whose body its runner reduced to metadata (check 6a;
+`agent_guest.contentfree.MARK`, the same text)."""
 CRYPTO_FALLBACK = {"log_fork": "header_invalid"}
 """Reader-only codes and their hub form (an `lh` beyond the hub's head is a malformed header at the hub)."""
 
@@ -299,6 +310,14 @@ def _task_in_scope(connection: Connection, header: Mapping[str, object], created
         raise HubError("header_invalid")
 
 
+def content_free(header: Mapping[str, object]) -> None:
+    """Check 6a: a `session.tool` or `session.file` event carries the header `ref` `CONTENT_FREE_REF`, by which its
+    runner states that it reduced the body to what may be stored (module docstring); any other is
+    `409 client_outdated`."""
+    if header["kind"] in CONTENT_FREE_KINDS and header["ref"] != CONTENT_FREE_REF:
+        raise HubError("client_outdated")
+
+
 def _check(
     connection: Connection,
     index: int,
@@ -329,6 +348,7 @@ def _check(
         support=roster,
         off=switched_off(),
     )
+    content_free(header)
     if header["kind"] == CI_CHECK:
         ci_run_binding(connection, header)
     _task_in_scope(connection, header, created)

@@ -399,8 +399,8 @@ covers that.
   - Risk: high
   - Verdict: moves
   - Kind: admit, schedule, retry-policy, threshold, measure-decide, local-state
-  - Where: `src/agent_runner/github/client.py` `GitHubClient._gate_wait` (469), `_note_limit` (477), `_admit` (520), `_refusal` (547), `_ask` (626-674), `RateGate` (215), constants (82-84)
-  - Decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
+  - Where: `src/agent_runner/github/client.py` `GitHubClient._gate_wait` (469), `_note_limit` (477), `_admit` (520), `_refusal` (547), `_ask` (626-674), `RateGate` (215), constants (82-84), `graphql_try` (791, ADR-1052 section 6)
+  - Decides: whether a request is sent now, waited for (up to 60 s), or failed `rate_limited` with a hold time - a GraphQL query with a REST fallback (`graphql_try`) never waits and leaves no hold time in the step's note when it fails; which failures are retryable; the lane admission of `quota.Budget.hold` (writes always, background above 30 %, reads above 5 %).
   - Package: WP-30
 - ID: GA-16
   - Risk: high
@@ -2143,9 +2143,9 @@ covers that.
 - ID: MQ-01
   - Risk: medium
   - Verdict: moves
-  - Kind: schedule, threshold, local-state
-  - Where: `src/agent_runner/ci/controller.py` `serve` (1069), `Controller.poll` (503), `Controller.advance` (755); `src/agent_runner/ci/repos.py` `parse` (245)
-  - Decides: when the open pull requests are read (every `poll_seconds` of the device's file, at most 10 pages) and when queued checks are advanced (every 10 s).
+  - Kind: schedule, threshold, local-state, fallback
+  - Where: `src/agent_runner/ci/controller.py` `serve` (1069), `Controller.poll` (503), `Controller.advance` (755); `src/agent_runner/ci/repos.py` `parse` (245); `src/agent_runner/ci/github.py` `open_pulls_query` (379), `AppGitHub.open_pulls` (513)
+  - Decides: when the open pull requests are read (every `poll_seconds` of the device's file, at most 10 pages) and when queued checks are advanced (every 10 s); and that the list is one GraphQL query per hundred (ADR-1052 section 5), REST's pages the fallback when the query cannot answer or its `graphql` budget is used up (no wait, ADR-1052 section 6).
   - Package: WP-20
 - ID: MQ-06
   - Risk: medium
@@ -3276,9 +3276,9 @@ covers that.
 - ID: GB-23
   - Risk: low
   - Verdict: moves
-  - Kind: retry-policy, threshold
-  - Where: `src/agent_runner/github/pulls.py` `read_pull` (142-152)
-  - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on.
+  - Kind: retry-policy, threshold, fallback
+  - Where: `src/agent_runner/github/pulls.py` `read_pull` (144-159); `src/agent_runner/github/pullquery.py` `brief`, `checks_state` (ADR-1052 section 2); `src/agent_runner/github/pullbatch.py` `pull`, `Batch.settle` (ADR-1052 section 3)
+  - Decides: that an open pull request whose `mergeable` is null is read again after 1 s and 2 s, then null is passed on - with REST, with the brief GraphQL query, or with the background round's query, the delays always `pulls.REREAD_DELAYS` - and that a query that cannot answer, or whose `graphql` budget is used up (no wait, no wait left in the step's note), leaves the read to REST.
   - Package: WP-27
 - ID: GB-25
   - Risk: low
@@ -3432,7 +3432,7 @@ covers that.
   - Verdict: moves
   - Kind: threshold, policy-check
   - Where: `src/agent_runner/sessions/clip.py` `cap`, `clip`
-  - Decides: that tool input, result and file patches keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound.
+  - Decides: that tool input and result keep at most 8192 characters, and how an oversized body is cut to fit the 256 KiB event bound (a file change carries no patch to cap since 2026-12-12; the reduction of tool and file records to metadata before it is the contract's form, `agent_guest.contentfree`, no decision of the device).
   - Package: WP-06
 - ID: SE-23
   - Risk: low
@@ -4392,6 +4392,8 @@ covers that.
   - Items: none - time and IDs
 - Module: `src/agent_guest/config.py`
   - Items: GU-16, GU-26, GU-29
+- Module: `src/agent_guest/contentfree.py`
+  - Items: none - the contract's form of a tool or file record: metadata, no file content (owner decision of 2026-12-12; format)
 - Module: `src/agent_guest/contexts.py`
   - Items: GU-21, GU-27, GU-35
 - Module: `src/agent_guest/contract_version.py`
@@ -5033,7 +5035,9 @@ covers that.
 - Module: `src/agent_runner/github/pull_update.py`
   - Items: none - carries out parameters
 - Module: `src/agent_runner/github/pullbatch.py`
-  - Items: none - batches the keeper's GitHub reads, transport
+  - Items: GB-23
+- Module: `src/agent_runner/github/pullquery.py`
+  - Items: GB-23
 - Module: `src/agent_runner/github/pulls.py`
   - Items: GB-17, GB-23, GB-24, GB-25
 - Module: `src/agent_runner/github/push.py`
@@ -5353,6 +5357,8 @@ covers that.
   - Items: SE-51
 - Module: `src/agent_runner/operations/consumers.py`
   - Items: SE-41, SE-48
+- Module: `src/agent_runner/operations/contentfree.py`
+  - Items: none - format: the stored form of an operation's parameters and result without file contents (sizes, SHA-256, a command's program name; owner decision of 2026-12-12) and its answer form; `PROGRAM_KEPT` is the contract's bound (format, bound)
 - Module: `src/agent_runner/operations/dedupe.py`
   - Items: SE-50
 - Module: `src/agent_runner/operations/drain.py`

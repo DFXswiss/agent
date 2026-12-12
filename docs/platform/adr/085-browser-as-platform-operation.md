@@ -116,8 +116,8 @@ Until then this decision holds as written.
   tool, action, target, text, url, title, tab, ok, error, notice, at, duration_ms, image}`.
   `text` is what was typed,
   replaced by `"••••"` for password fields (a sign-in must not put the password into the record, the picture shows
-  the field masked as well; the session's own `session.tool` record still holds the tool input, like every input of
-  the session).
+  the field masked as well; since 2026-12-12 the session's own `session.tool` record of `browser_type` keeps only
+  `target`, `clear` and `submit`, never the typed text - ADR-025 addendum, `agent_guest.contentfree`).
   `image` is the viewport after the action: JPEG `{type, width, height, data}` (at most 960 px wide and
   100 KiB, quality lowered and then 640 px until it fits, else null with `image_omitted`), so an event stays well below
   the 256 KiB limit (E8).

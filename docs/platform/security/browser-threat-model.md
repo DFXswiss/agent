@@ -79,7 +79,7 @@ about the VM boundary holds for a browser VM, which is a work VM of scope `brows
 - #: B14
   - Threat: The record shows a password typed into a sign-in form to every reader of the browser view
   - Control: The runner replaces the typed text of a password field by `••••` in `browser.action`; the picture shows the field masked as the page does.
-    Not a protection against readers of the workgroup in general: the session's `session.tool` record holds the tool input like every input of the session (its own content, ADR-016).
+    The session's `session.tool` record of `browser_type` keeps only `target`, `clear` and `submit`, never the typed text (since 2026-12-12, ADR-025 addendum, `agent_guest.contentfree`); the session's own transcript in its VM still holds the input (its own content, ADR-016).
     Target of [ADR-538](../adr/538-a-runner-is-only-hardware.md) §4a (rule [E-62](../KONZEPT.md#e-62), last steps of P7): the browser VM's guest, which builds the record then, replaces the typed text
   - Verified by: runner tests, E2E-66
 - #: B15
