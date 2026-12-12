@@ -329,7 +329,7 @@ counts as "no limit" (the behaviour before this ADR).
 >   after a refusal (ADR-049), the re-scheduling of waiting sessions, the move after a device failure (ADR-087 §3.1,
 >   which takes the scheduler's candidates: a closed device is never a target). Because it is the offline rule itself,
 >   the reasons are exactly those of offline devices: when every candidate of a workgroup is closed the task waits
->   `device_offline`; a task whose chosen device (§6: its own choice or the workgroup default) is closed waits
+>   `device_offline`; *(changed by rule E-78 point 6, pull request #960: a task whose chosen device is closed goes to another device, and a workgroup default is never applied; the rest of this sentence describes the time before)* a task whose chosen device (§6: its own choice or the workgroup default) is closed waits
 >   `placement_offline` with the action "Choose automatically" - an existing choice is kept, as a choice of an offline
 >   device is. A **new** choice of a closed device (`POST /v1/tasks` `placement`, `PUT /v1/tasks/{task}/placement`,
 >   `PUT /v1/workgroups/{wg}/placement`) is refused `409 placement_invalid` with the pointer of `device_id`, so nobody
@@ -479,8 +479,16 @@ belongs to exactly one workgroup for its life). Unassigning or archiving a workg
   that org until they update).
 
 ### 6. Choosing device and VM
-> Rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11) take precedence: a customer and a
-> customer's agent choose no device. What follows is what is built, an open deviation, and no permission.
+> **Changed by rules [E-78](../KONZEPT.md#e-78) and [E-79](../KONZEPT.md#e-79) (2026-12-11), built with pull request
+> #960:** a customer and a customer's agent choose no device. Only a platform operator (platform role `operator`)
+> names a device for a single task (`POST /v1/tasks`, `PUT /v1/tasks/{task}/placement`; anyone else `403
+> placement_forbidden`; "automatic" stays open to every writer). A chosen device is a preference, never a bond: the
+> scheduler takes it while it is eligible among all candidates (strain counts against it while another device is not strained) and otherwise chooses among all candidates
+> (`placement_offline` and `placement_full` are no longer given), a failover or a move of ADR-631 takes the task off
+> it like every other task, and a child of the task is placed without it. A workgroup has no default device: `PUT
+> /v1/workgroups/{wg}/placement` with a device is `403 placement_forbidden` for everyone, a default stored before is
+> never applied (`effective_placement` null, `default_stale` true while one is stored). A stored choice counts only while the actor of the task's newest `task.placement` audit row holds the role `operator` (a `POST /v1/tasks` with a device writes that row as well), so a device a member stored before rule E-78 counts as no choice. The
+> text below is the decision of its day; where it says otherwise, this note holds.
 
 - `POST /v1/tasks` takes an optional `placement {device_id, vm_id?}` or `placement: "automatic"` (the scheduler
   chooses and the workgroup default does not apply); without one the workgroup's default applies
@@ -513,9 +521,9 @@ and the hub places it by itself as soon as possible (signals of presence, capaci
 | `capacity_exhausted` | `waiting_for_capacity` | every candidate is full; starts by itself |
 | `wg_vm_limit` | `waiting_for_capacity` | the workgroup reached `AGENT_HUB_VMS_PER_WG`; starts when one of its VMs has room or the operator raises the setting |
 | `device_offline` | `waiting_for_device` | assigned devices are offline; starts when one connects |
-| `placement_full` | `waiting_for_capacity` | the chosen device (or VM) is full; action "Choose automatically" |
+| `placement_full` | `waiting_for_capacity` | the chosen device (or VM) is full; action "Choose automatically" (no longer given since rule E-78 point 6, pull request #960: the task goes to another device; kept for tasks stored with it) |
 | `no_device` | `waiting_for_device` | no device is assigned; the task view offers "Assign a device" (admins) with the candidates, everyone else sees who can; the org's admins see it in their lists of waiting tasks |
-| `placement_offline` | `waiting_for_device` | the chosen device is offline; action "Choose automatically" |
+| `placement_offline` | `waiting_for_device` | the chosen device is offline; action "Choose automatically" (no longer given since rule E-78 point 6, pull request #960: the task goes to another device; kept for tasks stored with it) |
 | `keys_pending` | `waiting_for_device` | the only devices with room are assigned through the organization and lack the workgroup key; a key holder's client adds it (catch-up) and the task starts |
 | `credit_exhausted` | `waiting_for_credit` | the organization's credit is used up (KOR-31); platform devices are skipped, own devices still run; starts once credit is added |
 | `platform_access_required` | `waiting_for_device` | no own device and the organization has no access to the operator's devices; the operator sees it (`agent-hub platform waiting`) |

@@ -236,7 +236,7 @@ def target(
     )
     if not found.candidates:
         return None
-    decision = choose(found.candidates, now=now, pinned=found.pinned)
+    decision = choose(found.candidates, now=now, preferred=found.preferred)
     return decision if isinstance(decision, Placement) else None
 
 

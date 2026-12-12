@@ -19,7 +19,9 @@ line that starts like a requirement but is not exactly one stem is refused.
 `load` refuses a file that breaks one of these rules with `MigrationFileError`, whose `rule` and `name` name the rule
 and the file (never its content): `name` (not `<version>_<name>.sql`), `encoding` (not UTF-8), `duplicate` (a version
 twice), `gap` (the numbers are not 1, 2, ... without a gap) or `requires` (a malformed requirement line, or a required
-migration that is missing, in another series or not older).
+migration that is missing, in another series or not older). `names` holds every file that breaks the rule - for
+`duplicate` each file with that version, in name order - and `files` the same as file names, so a refusal names all of
+them (the hub release of 2026-12-10 stopped with only `failed files` for two hub migrations numbered 0106).
 """
 
 from __future__ import annotations
@@ -48,12 +50,19 @@ RULE_REQUIRES = "requires"
 
 
 class MigrationFileError(Exception):
-    """A migration file breaks a rule; `rule` is the rule, `name` the file name or its stem."""
+    """A migration file breaks a rule; `rule` is the rule, `name` the file name or its stem, `names` every file name or
+    stem that breaks it (`name` alone unless given; for `duplicate` all files of the version, `name` among them)."""
 
-    def __init__(self, rule: str, name: str) -> None:
-        super().__init__(f"{rule}: {name}")
+    def __init__(self, rule: str, name: str, names: tuple[str, ...] = ()) -> None:
         self.rule = rule
         self.name = name
+        self.names = names or (name,)
+        super().__init__(f"{rule}: {' '.join(self.names)}")
+
+    @property
+    def files(self) -> tuple[str, ...]:
+        """`names` as file names: a stem gets its `.sql` (every migration file ends with it)."""
+        return tuple(item if item.endswith(".sql") else f"{item}.sql" for item in self.names)
 
 
 class Entry(Protocol):
@@ -155,7 +164,8 @@ def check_series(files: Iterable[MigrationFile]) -> list[MigrationFile]:
     expected = 1
     for item in ordered:
         if item.version in seen:
-            raise MigrationFileError(RULE_DUPLICATE, item.stem)
+            same = tuple(other.stem for other in ordered if other.version == item.version)
+            raise MigrationFileError(RULE_DUPLICATE, item.stem, same)
         seen.add(item.version)
         if not item.is_id:
             if item.version != expected:

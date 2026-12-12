@@ -734,6 +734,44 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
         },
         "required": ["tool", "rule"],
     },
+    "host.release": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "host.switch": {"properties": {"enabled": [{"type": "boolean"}]}, "required": ["enabled"]},
+    "host.use": {
+        "properties": {
+            "operation_id": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "attempt": [{"type": "integer", "minimum": 1, "maximum": 4}],
+            "type": [{"type": "string", "enum": ["host.exec", "host.file"]}],
+            "outcome": [
+                {
+                    "type": "string",
+                    "enum": [
+                        "started",
+                        "taken",
+                        "ok",
+                        "rights_denied",
+                        "host_offline",
+                        "limit_exceeded",
+                        "timeout",
+                        "off",
+                        "released",
+                        "closed",
+                        "denied",
+                        "refused_tool",
+                        "unverified",
+                        "invalid",
+                        "not_found",
+                        "no_permission",
+                        "too_large",
+                        "failed",
+                    ],
+                }
+            ],
+            "duration_ms": [{"type": "integer", "minimum": 0, "maximum": 9007199254740991}],
+        },
+        "required": ["operation_id", "attempt", "type", "outcome"],
+    },
     "invite.create": {
         "properties": {
             "invite_id": [{"type": "string", "pattern": "^[A-Za-z0-9_-]{21}[AQgw]$"}],
@@ -1054,6 +1092,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1117,6 +1156,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1180,6 +1220,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1243,6 +1284,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1306,6 +1348,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1369,6 +1412,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1432,6 +1476,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1495,6 +1540,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1558,6 +1604,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
                         "mode_not_instructed",
                         "mode_needs",
                         "device_short",
+                        "host_offline",
                     ],
                 },
                 {"type": "null"},
@@ -1949,6 +1996,7 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
     "read.me.credentials": {"properties": {}, "required": []},
     "read.me.devices": {"properties": {}, "required": []},
     "read.me.github_identities": {"properties": {}, "required": []},
+    "read.me.host": {"properties": {}, "required": []},
     "read.me.invitees": {"properties": {}, "required": []},
     "read.me": {"properties": {}, "required": []},
     "read.me.mailboxes": {"properties": {}, "required": []},
@@ -2970,6 +3018,21 @@ DETAIL_SCHEMAS: dict[str, dict[str, Any]] = {
             "cut": [{"type": "boolean"}],
         },
         "required": ["from_device", "to_device", "reason", "cut"],
+    },
+    "task.queue_wait": {
+        "properties": {
+            "device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"}
+            ],
+            "waited_s": [{"type": "integer", "minimum": 0}],
+            "outcome": [{"type": "string", "enum": ["moving", "no_room", "moved_lately", "held"]}],
+            "need_mib": [{"type": "integer", "minimum": 0}, {"type": "null"}],
+            "to_device": [
+                {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$"},
+                {"type": "null"},
+            ],
+        },
+        "required": ["device", "waited_s", "outcome", "need_mib", "to_device"],
     },
     "task.placement": {
         "properties": {

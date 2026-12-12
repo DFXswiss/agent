@@ -79,6 +79,13 @@ RUN = (
 or local-report comment of an accepted author or platform App, a completed run of a release pull request or of a
 light run dispatched after Review 1."""
 SWEEP = "(github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.all_open))"
+REPOSITORY_RUN = RUN.replace(
+    "((github.event.workflow_run.event == 'pull_request'",
+    "(((github.event.workflow_run.event == 'pull_request' || github.event.workflow_run.event == 'push')",
+)
+"""This repository's guard: the light checks of its release pull requests are the push runs of their heads (ADR-957),
+so a successful push run of develop or staging is a release head's run as well; the example keeps `RUN`."""
+RUNS = {"examples/a38-guard.yml": RUN, ".github/workflows/a38-guard.yml": REPOSITORY_RUN}
 
 
 def test_example_guard_runs_its_job_only_for_trusted_review_comments_and_runs_after_review_1() -> None:
@@ -116,10 +123,11 @@ def test_the_guard_keeps_one_group_per_pull_request(relative: str) -> None:
         "format('{0}:{1}', github.event.workflow_run.head_repository.full_name, github.event.workflow_run.head_branch)"
         in group
     )
-    # a run with nothing to do (any other comment, a cancelled or skipped run, a push run) gets a group of its own,
-    # so it never replaces a waiting run, and its job is skipped
+    # a run with nothing to do (any other comment, a cancelled or skipped run, a push run other than a release head's)
+    # gets a group of its own, so it never replaces a waiting run, and its job is skipped
+    run = RUNS[relative]
     assert group.startswith(
-        "${{ " + SWEEP + " && format('a38-pr-guard-sweep-{0}', github.repository) || (" + RUN + ") && "
+        "${{ " + SWEEP + " && format('a38-pr-guard-sweep-{0}', github.repository) || (" + run + ") && "
     )
     assert group.endswith(" || format('a38-pr-guard-idle-{0}', github.run_id) }}")
-    assert workflow["jobs"]["guard"]["if"] == "${{ github.event_name == 'schedule' || " + RUN + " }}"
+    assert workflow["jobs"]["guard"]["if"] == "${{ github.event_name == 'schedule' || " + run + " }}"
