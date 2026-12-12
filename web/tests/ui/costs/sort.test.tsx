@@ -78,6 +78,28 @@ describe('every task', () => {
   });
 });
 
+describe("one person's tasks, in another order", () => {
+  it('are read again from the first page: the cursor of the former order is dropped', async () => {
+    const { targets } = open(`${COSTS}/people/${ADA}`, (target) => {
+      const { before, sort } = paramsOf(target);
+      if (before === 'c2') return personAnswer(ADA, [personTask(task(2), 2, true)], null);
+      return sort === 'number_desc'
+        ? personAnswer(ADA, [personTask(task(9), 9, true)], 'n9')
+        : personAnswer(ADA, [personTask(task(1), 1, true)], 'c2');
+    });
+    await waitFor(() => expect(numbers()).toEqual(['1']));
+    fireEvent.click(screen.getByTestId('costs.person.page.rows.load-more'));
+    await waitFor(() => expect(numbers()).toEqual(['1', '2']));
+    fireEvent.change(screen.getByTestId('costs.person.page.sort'), { target: { value: 'number_desc' } });
+    await waitFor(() => expect(numbers()).toEqual(['9']));
+    const last = paramsOf(targets().at(-1)!);
+    expect(last.sort).toBe('number_desc');
+    expect(last.before).toBeUndefined();
+    // the next page of the new order goes on from the new order's cursor
+    expect(screen.getByTestId('costs.person.page.rows.load-more')).toBeVisible();
+  });
+});
+
 describe("one person's tasks", () => {
   it('ask the hub for the order, and the next page in the same order', async () => {
     const { targets } = open(`${COSTS}/people/${ADA}?sort=real_asc`, (target) =>
