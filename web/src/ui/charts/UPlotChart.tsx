@@ -254,8 +254,8 @@ export default function UPlotChart(props: ChartProps) {
   });
   const { data, yMax, bars } = props;
   const labels = props.labels.join('\n');
-  // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the legend
-  // names the foreseen part when it is built, the canvas draws the caption and "now"; its start (`from`) is new data
+  // the chart is built again when a preview comes or goes or one of its texts changes (a new language): the series of
+  // the foreseen part carry the mark, the canvas draws the caption and "now"; its start (`from`) is new data
   const from = props.preview?.from ?? null;
   const ahead = from !== null;
   const texts = [props.preview?.mark, props.preview?.caption, props.preview?.short, props.preview?.now].join('\n');
