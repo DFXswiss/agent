@@ -1017,28 +1017,29 @@ def _keys(links: list[tuple[UUID, int, str]], online: datetime) -> dict[str, Any
 def _reread(
     connection: Connection, scanned: list[tuple[UUID, int, str]], *, now: datetime, online: datetime
 ) -> list[tuple[tuple[Any, ...], dict[str, Any]]]:
-    """The links the scan of `untold_pass` named, read again under the audit lock with their watch rows held
-    `FOR SHARE SKIP LOCKED` (`untold_pass`): `(row, untold)` of those still past the bound, in the order of the links.
-    The pass never waits for a row: a report that holds a link's watch row (a report without a conflict item takes no
-    audit lock, locks its rows in the device's order and may want the audit lock after them) would otherwise deadlock
-    with it. Such a link is left out - neither audited nor framed now - and the next pass, a minute later, takes it; a
-    link without a watch row (never reported) has no row to hold and is read again as it is."""
+    """The links the scan of `untold_pass` named, read again under the audit lock with their `hub.pr_link` rows held
+    `FOR UPDATE SKIP LOCKED` in key order (`untold_pass`): `(row, untold)` of those still past the bound, in the order
+    of the links.
+
+    Every writer of a link's watch row holds a lock on the link's row first: a report takes `FOR KEY SHARE` on the
+    rows of all its links before anything else (`_lock`), also a first report that inserts the watch row of a link
+    never reported, and `contexts.store.link_pr` (`forget_task`) and `pr unlink` (the row's cascade) lock the link's
+    row. `FOR UPDATE` conflicts with each of these, so a link a writer holds right now is left out - neither audited
+    nor framed - and the next pass, a minute later, takes it; a writer that comes after the lock waits for the pass's
+    commit, and its frame follows the pass's. The pass never waits for a row: a report without a conflict item takes
+    no audit lock, locks its links' rows and may want the audit lock after them, so waiting would deadlock. The writers
+    that update a link's row (`POST /v1/device/pr-outcomes`, `completion.settle_watched`, `link_pr`, `pr unlink`,
+    auto-merge's `set_link`) wait at most for the pass's commit: none of them can hold the audit lock while the pass
+    holds it, and the pass takes no other lock after it."""
     keys = _keys(scanned, online)
-    locked = {
+    taken = [
         (row[0], row[1], row[2])
         for row in connection.execute(
-            f"SELECT wg_id, epoch, tag FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})"
-            ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR SHARE SKIP LOCKED',
+            f"SELECT wg_id, epoch, tag FROM hub.pr_link WHERE (wg_id, epoch, tag) IN ({_SCANNED})"
+            ' ORDER BY wg_id, epoch, tag COLLATE "C" FOR UPDATE SKIP LOCKED',
             keys,
         ).fetchall()
-    }
-    present = {
-        (row[0], row[1], row[2])
-        for row in connection.execute(
-            f"SELECT wg_id, epoch, tag FROM hub.pr_link_watch WHERE (wg_id, epoch, tag) IN ({_SCANNED})", keys
-        ).fetchall()
-    }
-    taken = [key for key in scanned if key in locked or key not in present]
+    ]
     if not taken:
         return []
     keys = _keys(taken, online)
@@ -1060,14 +1061,14 @@ def untold_pass(
     session itself: it cannot read the notice.
 
     The scan over every link runs before the audit lock and only names the links past the bound. Under the lock, their
-    watch rows are held `FOR SHARE SKIP LOCKED` and the links the pass holds are read again (`_reread`: `_UNTOLD` for
-    just these keys, then their `watch`): a report that told a session, or settled the link, between the scan and the
-    lock has committed by then (a report with a conflict item takes the audit lock first), so the pass never audits
-    `untold` after `told` and never sends a frame with a reason after the report's frame that cleared it. The pass
-    never waits for a row: a link whose watch row a report holds right now is left to the next pass (one minute later),
-    and a report that comes later waits for the commit, so its frame follows this one. One query (`_AUDITED`) then
-    finds the links audited already; the check stays exact because the lock is held from that query to the commit, so
-    a concurrent pass sees these audits."""
+    `hub.pr_link` rows are held `FOR UPDATE SKIP LOCKED` and the links the pass holds are read again (`_reread`:
+    `_UNTOLD` for just these keys, then their `watch`). Every report locks its links' rows first, also the first report
+    of a link never reported, which has no watch row yet: a report that committed between the scan and the lock is
+    seen by the re-read, a report in flight makes the pass leave its link to the next pass (one minute later), and a
+    report that comes after the lock waits for the pass's commit, so its frame follows the pass's. So the pass never
+    audits `untold` after `told` and never sends a frame with a reason after the frame of a report that cleared it.
+    The pass never waits for a row (`_reread`). One query (`_AUDITED`) then finds the links audited already; the check
+    stays exact because the lock is held from that query to the commit, so a concurrent pass sees these audits."""
     online = load.online_after(now, online_seconds)
     rows = connection.execute(_UNTOLD.format(scope="TRUE"), {"online": online})
     tasks = [

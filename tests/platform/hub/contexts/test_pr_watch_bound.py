@@ -513,9 +513,10 @@ def test_the_job_never_waits_for_a_row_a_report_holds(
 ) -> None:
     """Review 1 of the bound, round 4: the job held the watch rows of the links past the bound `FOR SHARE` after it
     took the audit lock, while a report without a conflict item locks its watch rows in the device's order and may want
-    the audit lock after them - two links locked in reverse key order deadlocked. Now the job skips a row a report
-    holds (`FOR SHARE SKIP LOCKED`): it does not wait, it audits and frames only the links it holds, and the next pass
-    takes the skipped link. A transaction holds the watch row of the link a report in reverse key order locks first."""
+    the audit lock after them - two links locked in reverse key order deadlocked. Now the job skips a link a report
+    holds (its `hub.pr_link` row `FOR UPDATE SKIP LOCKED`, round 5): it does not wait, it audits and frames only the
+    links it holds, and the next pass takes the skipped link. Transactions hold what a report in flight holds of the
+    links a report in reverse key order locks first: the key share of the link's row and its watch row."""
     desk, hub = checkpoints.outbox.desk, checkpoints.outbox.hub
     context = SimpleNamespace(pool=hub.pool, clock=hub.clock, config=SimpleNamespace(device_online_seconds=120))
     online(checkpoints)
@@ -530,8 +531,10 @@ def test_the_job_never_waits_for_a_row_a_report_holds(
         return [row[2] for row in audit_rows(desk, "pr.conflict") if row[3]["event"] == "untold"]
 
     def hold(tag: str) -> psycopg.Connection[Any]:
-        """A report's transaction that holds the link's watch row (it locked it, and goes on with other rows)."""
+        """A report's transaction in flight: it took the key share of the link's row (`watch._lock`) and holds the
+        link's watch row (it locked it, and goes on with other rows)."""
         report_tx: psycopg.Connection[Any] = hub.pool.getconn()
+        report_tx.execute("SELECT 1 FROM hub.pr_link WHERE tag = %s FOR KEY SHARE", (tag,)).fetchall()
         report_tx.execute("SELECT 1 FROM hub.pr_link_watch WHERE tag = %s FOR UPDATE", (tag,)).fetchall()
         return report_tx
 
@@ -562,6 +565,47 @@ def test_the_job_never_waits_for_a_row_a_report_holds(
     assert jobs.pr_watch_untold(context) == 1  # the next pass takes the skipped link
     assert untold_audits() == [free, held]
     assert jobs.pr_watch_untold(context) == 0  # each once per reason
+
+
+def test_a_first_report_after_the_jobs_reread_waits_for_its_commit(
+    checkpoints: Checkpoints, published: publish.MemoryPublisher, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 1 of the bound, round 5: a link never reported has no watch row, so the job held nothing of it; a first
+    report without a conflict item (no audit lock) inserted the watch row and committed while the job held the audit
+    lock, and the job's frame with `unreported` came after the report's frame that cleared it. Now the job holds the
+    link's row `FOR UPDATE SKIP LOCKED`, which every report takes `FOR KEY SHARE` first: a report that starts after the
+    job's re-read waits for the job's commit, so the last frame a page gets is the report's, as the hub holds it."""
+    context = SimpleNamespace(pool=checkpoints.outbox.hub.pool, clock=checkpoints.outbox.hub.clock)
+    context.config = SimpleNamespace(device_online_seconds=120)
+    online(checkpoints)
+    scene(checkpoints)
+    later(checkpoints, hub_watch.BOUND_S)
+    assert untold(checkpoints)["reason"] == "unreported"  # never reported: no watch row
+    published.clear()
+    reread = hub_watch._reread
+    started: list[threading.Thread] = []
+    answers: list[tuple[int, Any]] = []
+    waiting: list[bool] = []
+
+    def reread_then_report(connection: Any, scanned: Any, **options: Any) -> Any:
+        found = reread(connection, scanned, **options)
+        # the device's first report of the link (`clean`: no conflict item, no audit lock) after the re-read
+        first = threading.Thread(target=lambda: answers.append(report(checkpoints, item("clean"))))
+        first.start()
+        first.join(timeout=3)
+        waiting.append(first.is_alive())  # it waits for the job's commit
+        started.append(first)
+        return found
+
+    monkeypatch.setattr(hub_watch, "_reread", reread_then_report)
+    assert jobs.pr_watch_untold(context) == 1  # `unreported`, true when the job read it
+    for first in started:
+        first.join()
+    assert waiting == [True]
+    assert [status for status, _body in answers] == [200]
+    shown = [dict(entry.data)["untold"] for entry in published.items() if entry.frame == hub_watch.FRAME]
+    assert [None if value is None else value["reason"] for value in shown] == ["unreported", None]
+    assert untold(checkpoints) is None  # the last frame is what the hub holds
 
 
 def test_a_closed_tasks_link_is_watched_for_the_open_task_that_works_on_it(checkpoints: Checkpoints) -> None:
