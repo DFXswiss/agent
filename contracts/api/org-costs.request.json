@@ -69,6 +69,18 @@
         "number_asc"
       ],
       "description": "the order of top_tasks: the computed or real amount or the task's number; default computed_desc; ties as for people_sort"
+    },
+    "models_sort": {
+      "type": "string",
+      "enum": [
+        "computed_desc",
+        "computed_asc",
+        "real_desc",
+        "real_asc",
+        "tokens_desc",
+        "tokens_asc"
+      ],
+      "description": "the order of models: the computed or real amount or the tokens; default computed_desc; the tokens of no known model (model_id null) always last; ties by the computed and real amounts (descending), then the model ID"
     }
   },
   "additionalProperties": false

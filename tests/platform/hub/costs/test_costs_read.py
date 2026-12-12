@@ -488,6 +488,39 @@ def test_the_hub_orders_every_list(costs: Costs, monkeypatch: pytest.MonkeyPatch
     assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/sort"]})
 
 
+def test_the_hub_orders_the_models(costs: Costs) -> None:
+    """`models_sort` (the full list of models, C4): computed, real or tokens, either way; the tokens of no known model
+    always last; ties by the computed and real amounts (descending), then the model ID."""
+    _task, session = costs.session()
+    hour = datetime(2026, 11, 21, 11, tzinfo=UTC)
+    with costs.hub.pool.connection() as connection, connection.transaction():
+        for model, tokens, value in (
+            ("alpha/a", 10, 300),
+            ("beta/b", 5, 300),
+            ("able/c", 50, 100),  # the first ID: only the computed tie-break puts it after alpha and delta
+            ("delta/d", 10, 300),
+            ("", 900, 1000),  # no model known: the largest, and still last
+        ):
+            record.add(connection, session, hour, "tokens", tokens, model=model, value=value)
+    costs.charge_without_task(50, 7, model="beta/b", at=hour)
+    a, b, c, d = "alpha/a", "beta/b", "able/c", "delta/d"
+
+    def models(sort: str | None = None) -> list[str | None]:
+        params = {} if sort is None else {"models_sort": sort}
+        return [row["model_id"] for row in costs.overview(period="7d", **params)["models"]]
+
+    assert models() == [b, a, d, c, None]
+    assert models("computed_desc") == models()
+    assert models("computed_asc") == [c, b, a, d, None]
+    assert models("real_desc") == [b, a, d, c, None]
+    assert models("real_asc") == [a, d, c, b, None]
+    assert models("tokens_desc") == [c, a, d, b, None]
+    assert models("tokens_asc") == [b, a, d, c, None]
+    for wrong in ("number_desc", "tokens", "tokens_sideways"):
+        response = costs.get(contract=False, params={"models_sort": wrong})
+        assert (response.status_code, response.json()["detail"]) == (400, {"pointers": ["/models_sort"]})
+
+
 def test_a_price_replaced_at_the_start_of_the_span_is_not_listed(costs: Costs) -> None:
     """`rates.market_prices` (review 1, defect 3): a price whose successor is valid from exactly the span's start was
     never in force in the span."""

@@ -78,6 +78,7 @@ async def get_costs(
     tasks: str | None = None,
     people_sort: str | None = None,
     tasks_sort: str | None = None,
+    models_sort: str | None = None,
 ) -> dict[str, Any]:
     org_id = path_id(org)
     found = span(period=period, start=start, end=end, bucket=bucket, tz=tz, now=context.clock())
@@ -86,6 +87,7 @@ async def get_costs(
         "all_tasks": _all(tasks, "/tasks"),
         "people_sort": read.parse_sort(people_sort, read.PEOPLE_SORTS, "/people_sort"),
         "tasks_sort": read.parse_sort(tasks_sort, read.TASK_SORTS, "/tasks_sort"),
+        "models_sort": read.parse_sort(models_sort, read.MODEL_SORTS, "/models_sort"),
     }
     user = cast(UUID, principal.principal_id)
     return await asyncio.to_thread(functools.partial(_overview, context, user, org_id, found, **choices))

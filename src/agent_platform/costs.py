@@ -14,10 +14,10 @@ and `--tz`. `--from` and `--to` take any ISO-8601 instant with a time zone (`202
 one without a zone as `invalid_argument`. Everything else goes to the hub unchanged: the hub checks it (`400
 request_invalid` with the pointer of the option) and names the span it summed in `from` and `to`.
 
-The order of a list is the hub's too: `--people-sort` and `--tasks-sort` of the overview and `--sort` of a person's
-tasks (`<key>_<desc|asc>`; computed, real, the number of tasks of a person or the number of a task; default
-`computed_desc`). Searching by a name or a title is no hub parameter: the hub reads neither (names come from the
-member list, titles are sealed); filter the printed rows.
+The order of a list is the hub's too: `--people-sort`, `--tasks-sort` and `--models-sort` of the overview and `--sort`
+of a person's tasks (`<key>_<desc|asc>`; computed, real, the number of tasks of a person, the number of a task or the
+tokens of a model; default `computed_desc`). Searching by a name or a title is no hub parameter: the hub reads neither
+(names come from the member list, titles are sealed); filter the printed rows.
 
 Every figure is the hub's, summed in SQL; the tool sums nothing and prints the answer as the hub sends it. It adds only
 what a reader needs beside it: `labels` (the names of the two kinds of cost), `headline` (both totals as USD text,
@@ -54,7 +54,8 @@ BUCKETS = ("hour", "day")
 KINDS = ("real", "computed")
 PEOPLE_SORTS = tuple(f"{key}_{way}" for key in ("computed", "real", "tasks") for way in ("desc", "asc"))
 TASK_SORTS = tuple(f"{key}_{way}" for key in ("computed", "real", "number") for way in ("desc", "asc"))
-"""The orders the hub offers (03-api.md section 4.11b): `people_sort`, and `tasks_sort` / `sort`."""
+MODEL_SORTS = tuple(f"{key}_{way}" for key in ("computed", "real", "tokens") for way in ("desc", "asc"))
+"""The orders the hub offers (03-api.md section 4.11b): `people_sort`, `tasks_sort` / `sort` and `models_sort`."""
 LABELS = {"real": "Real costs (charged)", "computed": "Computed costs (equivalent at market prices)"}
 """The names of the two kinds of cost (ADR-1010 section 1), as the web page shows them."""
 Work = Callable[[Account, Any, Any], dict[str, Any]]
@@ -216,7 +217,8 @@ def _given(**options: str | None) -> dict[str, str]:
 
 
 def _overview(account: Account, args: Any, context: Context) -> dict[str, Any]:
-    query = {**period_query(args), **_given(people_sort=args.people_sort, tasks_sort=args.tasks_sort)}
+    orders = _given(people_sort=args.people_sort, tasks_sort=args.tasks_sort, models_sort=args.models_sort)
+    query = {**period_query(args), **orders}
     return overview(account, args.org, query, args.all_people, args.all_tasks)
 
 
@@ -257,6 +259,7 @@ def register(tree: Tree) -> None:
     sub.add_argument("--all-tasks", action="store_true", help="up to 1000 tasks instead of the top 10")
     sub.add_argument("--people-sort", choices=PEOPLE_SORTS, help="order of the people (default computed_desc)")
     sub.add_argument("--tasks-sort", choices=TASK_SORTS, help="order of the tasks (default computed_desc)")
+    sub.add_argument("--models-sort", choices=MODEL_SORTS, help="order of the models (default computed_desc)")
     sub = tree.command(
         group,
         "person",

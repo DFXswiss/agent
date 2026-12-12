@@ -199,6 +199,8 @@ def test_overview_passes_every_period_option_and_the_full_lists(tool: Tool, on: 
         "tasks_asc",
         "--tasks-sort",
         "number_desc",
+        "--models-sort",
+        "tokens_asc",
     )
     assert code == 0, shown
     # the instants in the hub's form (UTC, milliseconds, a finer fraction cut), the orders as given
@@ -213,6 +215,7 @@ def test_overview_passes_every_period_option_and_the_full_lists(tool: Tool, on: 
             "tasks": "all",
             "people_sort": "tasks_asc",
             "tasks_sort": "number_desc",
+            "models_sort": "tokens_asc",
         }
     ]
     SCHEMAS.validate("api/org-costs.request.json", route.queries[0])
@@ -307,6 +310,7 @@ def test_overview_of_the_shared_fixtures_and_queries_of_the_contract(
         ("--period", "range", "--from", "2026-12-01T00:00:00.000Z", "--to", "2026-12-08T00:00:00.000Z"),
         ("--period", "7d", "--bucket", "hour", "--tz", "Europe/Zurich", "--all-people", "--all-tasks"),
         ("--all-people", "--people-sort", "real_asc", "--all-tasks", "--tasks-sort", "number_asc"),
+        ("--models-sort", "real_desc"),
     ):
         code, shown = tool.run("costs", "overview", "--org", org, *argv)
         assert code == 0, shown
@@ -444,6 +448,7 @@ def test_refusals_of_the_hub(tool: Tool, on: HubFake, account: User) -> None:
         ("overview", "--org", "{org}", "--period", "range", "--from", "2026-12-01T00:00:00Z", "--to", "soon"),
         ("overview", "--org", "{org}", "--people-sort", "number_asc"),
         ("overview", "--org", "{org}", "--tasks-sort", "tasks_desc"),
+        ("overview", "--org", "{org}", "--models-sort", "number_desc"),
         ("person", "--org", "{org}", "--user", "{org}", "--sort", "name_asc"),
     ],
 )

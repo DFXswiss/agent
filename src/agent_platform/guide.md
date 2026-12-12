@@ -1469,7 +1469,8 @@ else the opener's) with their figures, 50 per page; `--before <next_before>` giv
 read has `readable: false` and its figures only. `--period` is `today` (default), `7d`, `30d` or `range` with
 `--from`/`--to` (at most 92 days; any ISO-8601 instant with a time zone, sent as UTC with milliseconds; `--to` is
 excluded); `--bucket hour` only for at most 7 days; `--tz` the zone of today and the days. The hub orders every list:
-`--people-sort` (`computed`, `real` or `tasks`), `--tasks-sort` and `--sort` (`computed`, `real` or `number`), each
+`--people-sort` (`computed`, `real` or `tasks`), `--tasks-sort` and `--sort` (`computed`, `real` or `number`),
+`--models-sort` (`computed`, `real` or `tokens`; a model that is not known stays last), each
 `_desc` or `_asc`, default `computed_desc`; a `--before` cursor belongs to the `--sort` it came with. There is no
 search by name or title on the hub (it reads neither): filter the printed rows.
 Hours before `recorded_since` are an even spread of earlier totals; egress after `egress_through` is not in yet. While

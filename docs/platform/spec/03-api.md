@@ -1154,6 +1154,7 @@ The orders (the hub orders every list, the clients none; CONTRIBUTING, E-58):
 |---|---|---|
 | `people_sort` | overview (`by_person`) | key `computed` (default `computed_desc`), `real` or `tasks` (the number of tasks) |
 | `tasks_sort` | overview (`top_tasks`) | key `computed` (default `computed_desc`), `real` or `number` (the task's number) |
+| `models_sort` | overview (`models`) | key `computed` (default `computed_desc`), `real` or `tokens`; `model_id` null always last, ties by the model ID |
 | `sort` | person (`tasks`) | as `tasks_sort` |
 
 Every order goes on by `computed_micro_usd` (descending), `real_micro_usd` (descending) and the ID, so it is total;
@@ -1209,7 +1210,8 @@ the day before, so `from` is the next whole hour (`to` = `from` until then), and
 ```
 
 `by_person` and `top_tasks` are ordered by `people_sort` and `tasks_sort` (default `computed_micro_usd` descending,
-then `real_micro_usd` descending, then the ID); `models` by `computed_micro_usd`. With `?people=all` the answer carries every person (at most 10 000,
+then `real_micro_usd` descending, then the ID); `models` by `models_sort` (default `computed_micro_usd` descending, the
+unknown model last). With `?people=all` the answer carries every person (at most 10 000,
 `people_truncated` beyond) for the sub-page "every person"; with `?tasks=all` up to 1000 tasks (`tasks_truncated`).
 The shares of a person are over the organization's real and computed totals of the span; `real_share` counts the
 charges without a task in the whole.
@@ -1232,10 +1234,10 @@ costs in the span answers zeros, not `404`):
 after it in that order. A task of a workgroup the caller does not read has `readable: false` and
 no further fields than its ID, number, workgroup and figures (no `state`, no `status`). Errors: `400 request_invalid`
 (pointer of the parameter: `/period`, `/from`, `/to`, `/bucket`, `/tz`, `/people`, `/tasks`, `/people_sort`,
-`/tasks_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
+`/tasks_sort`, `/models_sort`, `/sort`, `/before`) for a malformed or contradictory period, a `people`/`tasks` other than `all`, an
 unknown order or a malformed cursor; `404 not_found` for a caller who is no active member, an unknown or malformed
 organization or a malformed user ID, and for both paths while the feature is off. CLI: `agent-platform costs overview
---org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort]`,
+--org <org> [--period] [--from] [--to] [--bucket] [--tz] [--all-people] [--all-tasks] [--people-sort] [--tasks-sort] [--models-sort]`,
 `agent-platform costs person --org <org> --user <user> [same period options] [--sort] [--before]`; `--from`/`--to`
 take any ISO-8601 instant with a zone and are sent in the hub's form (UTC with milliseconds); both end as
 `hub_refused` with `reason` `cost_monitoring_off` while the hub has the feature off.

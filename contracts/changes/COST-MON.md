@@ -18,13 +18,14 @@ reads as "cost monitoring is off": the switch is the hub's (ADR-906 section 11),
 ## The routes (03-api.md section 4.11b)
 
 - `GET /v1/orgs/{org}/costs` (`org:member`, read log `read.org.costs`): `api/org-costs.request.json` (query `period`,
-  `from`, `to`, `bucket`, `tz`, `people=all`, `tasks=all`, `people_sort`, `tasks_sort`) and
+  `from`, `to`, `bucket`, `tz`, `people=all`, `tasks=all`, `people_sort`, `tasks_sort`, `models_sort`) and
   `api/org-costs.response.json`.
 - `GET /v1/orgs/{org}/costs/people/{user}` (`org:member`, read log `read.org.costs.person`):
   `api/org-costs-person.request.json` (the same period parameters, `sort` and `before`, an opaque cursor) and
   `api/org-costs-person.response.json`.
 - The orders are the hub's (`<key>_desc|asc`; fixtures `valid/sorted.json`, `invalid/people-sort-by-number.json`,
-  `invalid/tasks-sort-by-name.json`, `invalid/sort-by-tasks.json`). There is no search parameter: the hub reads no
+  `invalid/tasks-sort-by-name.json`, `invalid/sort-by-tasks.json`, `valid/models-sorted.json`,
+  `invalid/models-sort-by-number.json`). There is no search parameter: the hub reads no
   name and no title, so a client searches the rows it holds (`#q=`, D-796-4).
 - Errors are existing codes: `400 request_invalid` with the pointer of the parameter, `404 not_found` for a caller who
   is no active member, an unknown or a malformed organization.

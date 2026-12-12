@@ -110,9 +110,13 @@ _MODELS = (
     " GROUP BY model_id) c"
     " FULL JOIN (SELECT coalesce(model, '') AS key, sum(amount) AS amount FROM rp WHERE kind = 'tokens'"
     " GROUP BY coalesce(model, '')) r ON r.key = c.key"
-    " ORDER BY coalesce(c.key, r.key) = '', coalesce(c.amount, 0) DESC, coalesce(r.amount, 0) DESC,"
+    " ORDER BY coalesce(c.key, r.key) = '', {key} {direction}, coalesce(c.amount, 0) DESC, coalesce(r.amount, 0) DESC,"
     " coalesce(c.key, r.key) LIMIT %(models)s"
 )
+"""The split per model in the order `models_sort` (`MODEL_SORTS`): the tokens of no known model always last, ties by
+the computed and real amounts (descending), then the model ID."""
+MODEL_SORTS = {"computed": "coalesce(c.amount, 0)", "real": "coalesce(r.amount, 0)", "tokens": "coalesce(c.tokens, 0)"}
+"""The orders of the models (`models_sort` of the overview): their computed or real amount or their tokens."""
 _PEOPLE = (
     " SELECT user_id, sum(real), sum(computed), count(*),"
     + ", ".join(f"sum({name})" for name in _SPLIT.split(", "))
@@ -295,7 +299,14 @@ def _series(connection: Connection, base: str, params: Mapping[str, Any], span: 
     }
 
 
-def _models(connection: Connection, base: str, params: Mapping[str, Any], tokens_total: int) -> list[dict[str, Any]]:
+def _models(
+    connection: Connection,
+    base: str,
+    params: Mapping[str, Any],
+    tokens_total: int,
+    sort: tuple[str, str] = DEFAULT_SORT,
+) -> list[dict[str, Any]]:
+    statement = _MODELS.format(key=MODEL_SORTS[sort[0]], direction=DIRECTIONS[sort[1]])
     return [
         {
             "model_id": model,
@@ -305,7 +316,7 @@ def _models(connection: Connection, base: str, params: Mapping[str, Any], tokens
             "real_micro_usd": int(real),
         }
         for model, tokens, computed, real in connection.execute(
-            base + _MODELS, {**params, "models": MODELS_MAX}
+            base + statement, {**params, "models": MODELS_MAX}
         ).fetchall()
     ]
 
@@ -335,9 +346,10 @@ def overview(
     all_tasks: bool = False,
     people_sort: tuple[str, str] = DEFAULT_SORT,
     tasks_sort: tuple[str, str] = DEFAULT_SORT,
+    models_sort: tuple[str, str] = DEFAULT_SORT,
 ) -> dict[str, Any]:
-    """The answer of `GET /v1/orgs/{org}/costs` (module docstring); `people_sort` and `tasks_sort` are `(key,
-    direction)` of `PEOPLE_SORTS` / `TASK_SORTS` and `DIRECTIONS` (`parse_sort`)."""
+    """The answer of `GET /v1/orgs/{org}/costs` (module docstring); `people_sort`, `tasks_sort` and `models_sort` are
+    `(key, direction)` of `PEOPLE_SORTS` / `TASK_SORTS` / `MODEL_SORTS` and `DIRECTIONS` (`parse_sort`)."""
     base, params = _base(False), _params(org, span, None)
     figures = Figures(connection, base, params)
     totals = figures.totals() | {
@@ -383,7 +395,7 @@ def overview(
         **_head(connection, span, now),
         "totals": totals,
         "by_type": figures.by_type(),
-        "models": _models(connection, base, params, figures.amount("tokens")),
+        "models": _models(connection, base, params, figures.amount("tokens"), models_sort),
         "by_person": by_person,
         "people_more": figures.people - len(by_person),
         "series": _series(connection, base, params, span),
