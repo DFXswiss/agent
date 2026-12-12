@@ -1,0 +1,18 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-resolution-put.request.json",
+  "title": "PUT /v1/orgs/{org}/resolutions/{resolution} request",
+  "description": "Body of PUT /v1/orgs/{org}/resolutions/{resolution} (03-api.md section 4.6.7, ADR-906 section 1): the position of a new resolution under the client-chosen UUIDv7 of the path, or the new position of a stored one.",
+  "type": "object",
+  "properties": {
+    "position": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 9999
+    }
+  },
+  "required": [
+    "position"
+  ],
+  "additionalProperties": false
+}

@@ -15,7 +15,9 @@ Discovered with `registry.discover` (areas in sorted order), so other areas add 
   (`checkpoint_due`, `checkpoint_missing`, `workspace_incomplete`). `Retire.checkpoints` answers for every session: a
   session no hook vouches for is held (the first reason a hook named, else `checkpoint_missing`); a failing hook is
   logged and vouches for nobody. Without such a hook no paused session ever moves (`vm.golden_switch`); the reason
-  `checkpoint_impossible` (HOT-24) names a session that can never be checkpointed on this VM.
+  `checkpoint_impossible` (HOT-24) names a session that can never be checkpointed on this VM. A hook with `binds`
+  True names reasons that bind: such a reason holds its session whatever another hook answers (the orchestrator's
+  state that a move would lose, ADR-320 section 4).
   `fallbacks(context, row, session_ids) -> {session_id: time | None}` (optional, HOT-24) says for such sessions when
   the checkpoint was taken that they would continue from after a switch by hand (None: they start fresh);
   `Retire.fallbacks` takes the first answer per session, a failing hook is logged and answers nothing.
@@ -71,6 +73,8 @@ class RetireHook:
     pause: Pause | None = None
     release: Release | None = None
     rests: Release | None = None
+    binds: bool = False
+    """The hold reasons of `checkpoints` bind: no other hook's vouch moves such a session (module docstring)."""
 
 
 def retire_hooks(package: str = registry.ROOT_PACKAGE) -> list[RetireHook]:
@@ -90,6 +94,7 @@ def retire_hooks(package: str = registry.ROOT_PACKAGE) -> list[RetireHook]:
                 or (item.pause is not None and not callable(item.pause))
                 or (item.release is not None and not callable(item.release))
                 or (item.rests is not None and not callable(item.rests))
+                or not isinstance(item.binds, bool)
             ):
                 raise RunnerError("registry_invalid", f"{area}.vm_retire")
             if item.name in seen:
@@ -141,6 +146,7 @@ class Retire:
     async def checkpoints(self, row: VmRow, session_ids: list[str]) -> dict[str, str | None]:
         """Per paused session: None when a hook vouches for its checkpoint, else the hold reason (module docstring)."""
         found: dict[str, str | None] = {}
+        bound: set[str] = set()
         for hook in self.hooks:
             if hook.checkpoints is None:
                 continue
@@ -150,10 +156,13 @@ class Retire:
                 self.log("vm.retire_failed", {"vm_id": row.id, "hook": hook.name, "error": type(exc).__name__})
                 continue
             for session_id in session_ids:
-                if session_id not in answer:
+                if session_id not in answer or session_id in bound:
                     continue
                 reason = answer[session_id]
-                if reason is None or session_id not in found:
+                if hook.binds and reason is not None:
+                    found[session_id] = reason  # a binding reason holds whatever any other hook answers
+                    bound.add(session_id)
+                elif reason is None or session_id not in found:
                     found[session_id] = reason  # a vouching hook wins, else the first reason named
         return {session_id: found.get(session_id, MISSING) for session_id in session_ids}
 

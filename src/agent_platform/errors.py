@@ -457,6 +457,37 @@ NEXT_FOR_REASON: dict[tuple[str, str], str] = {
         "The organization has no topic with this ID: find it with `agent-platform topic list --org <org_id>`, or "
         "create one with `agent-platform topic create`."
     ),
+    ("hub_refused", "transition_not_allowed"): (
+        "The workflow of the task's topic has no transition from the task's status to that status; nothing was "
+        "changed. `agent-platform task transitions --task <task_id>` lists the moves the task may take now."
+    ),
+    ("hub_refused", "condition_failed"): (
+        "A transition leads to that status, but a condition of it fails for the task (`conditions` names the codes: "
+        "`assignee_required` needs an assignee, `resolution_required` a resolution given with the move, "
+        "`--resolution`); nothing was changed. `agent-platform task transitions --task <task_id>` shows what blocks "
+        "each move."
+    ),
+    ("invalid_argument", "status_map_invalid"): (
+        "A `--map OLD=NEW` of `topic workflow` is not two statuses joined by `=`, or names a status by a name that no "
+        "status, or more than one, of the topic's current workflow (OLD) or of the new one (NEW) has: name the "
+        "statuses by their IDs (`agent-platform workflow show --org <org_id> --workflow <workflow_id>`); nothing was "
+        "changed."
+    ),
+    ("invalid_argument", "names_locked"): (
+        "The newest names of this workflow cannot be opened with the keys held here (a key of an older epoch is "
+        "missing), so they are not overwritten from here; nothing was changed. A member who holds that key (or that "
+        "member's agent) can save the workflow."
+    ),
+    ("hub_refused", "moves_pending"): (
+        "Tasks still wait to be moved by an earlier change of this workflow or of the topic's workflow, and this "
+        "change would leave them where they no longer belong; nothing was changed. The hub moves them within seconds "
+        "(up to a minute for many thousands): run the command again shortly."
+    ),
+    ("hub_refused", "workflow_in_use"): (
+        "A topic still uses the workflow, so it is not archived; nothing was changed. Give each topic another "
+        "workflow first: `agent-platform topic work --org <org_id> --workflow <workflow_id>` lists them, "
+        "`agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <id or default>` changes one."
+    ),
     ("not_found", "link_unknown"): "The link is not known: list the task's links with `agent-platform task links`.",
     ("hub_refused", "link_exists"): (
         "The two tasks are linked with this kind already, in this direction or the other way round (every kind refuses "

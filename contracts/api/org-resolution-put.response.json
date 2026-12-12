@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-resolution-put.response.json",
+  "title": "PUT /v1/orgs/{org}/resolutions/{resolution} response",
+  "description": "The stored resolution after the change.",
+  "type": "object",
+  "properties": {
+    "resolution": {
+      "$ref": "objects.json#/$defs/resolution"
+    }
+  },
+  "required": [
+    "resolution"
+  ],
+  "additionalProperties": false
+}
