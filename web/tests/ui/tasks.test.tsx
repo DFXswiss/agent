@@ -1000,6 +1000,40 @@ describe('task list and home', () => {
     expect(search).toHaveValue('');
     await waitFor(() => expect(titles()).toEqual(['Second opinion', 'First draft']));
     expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    // the ticket status is the third control of the bar: the hub filters by it, and it is a chip of the bar
+    const targets = () => t.client.of(`GET /v1/workgroups/${t.wg}/tasks`).map((call) => call.target);
+    const status = () =>
+      screen.getAllByTestId('tasks.bar.select').find((node) => node.dataset.key === 'status') as HTMLSelectElement;
+    expect(screen.getAllByTestId('tasks.bar.select').map((node) => node.dataset.key)).toEqual(['state', 'status']);
+    fireEvent.change(status(), { target: { value: 'inProgress' } });
+    await waitFor(() => expect(targets().some((target) => target.includes('status=inProgress'))).toBe(true));
+    expect(status()).toHaveValue('inProgress');
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveAttribute('data-key', 'status');
+    expect(screen.getByTestId('tasks.bar.chip')).toHaveTextContent('Ticket status: Begun');
+    // the other ticket filters stand behind "More filters", which names how many of them are set; each is a chip
+    const more = screen.getByTestId('tasks.filters.more');
+    expect(more).toHaveAttribute('data-open', 'false');
+    expect(within(more).getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
+    expect(screen.queryByTestId('tickets.filter.urgency')).toBeNull();
+    fireEvent.click(within(more).getByTestId('tasks.filters.more.toggle'));
+    expect(screen.queryByTestId('tickets.filter.status')).toBeNull();
+    fireEvent.change(screen.getByTestId('tickets.filter.urgency'), { target: { value: 'high' } });
+    await waitFor(() =>
+      expect(targets().some((target) => target.includes('status=inProgress&urgency=high'))).toBe(true),
+    );
+    expect(within(more).getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters1 active$/);
+    const chip = screen.getByTestId('tasks.active-filters.item');
+    expect(chip).toHaveAttribute('data-key', 'urgency');
+    expect(chip).toHaveTextContent('Urgency: High');
+    // one "Reset" per job: the bar offers it while one of its own controls is set …
+    expect(screen.queryByTestId('tasks.active-filters.reset')).toBeNull();
+    fireEvent.change(status(), { target: { value: '' } });
+    expect(screen.queryByTestId('tasks.bar.reset')).toBeNull();
+    // … and the line of chips while only filters behind "More filters" are set
+    fireEvent.click(screen.getByTestId('tasks.active-filters.reset'));
+    expect(screen.getByTestId('tickets.filter.urgency')).toHaveValue('');
+    expect(screen.queryByTestId('tasks.active-filters')).toBeNull();
+    expect(within(more).getByTestId('tasks.filters.more.toggle')).toHaveTextContent(/^More filters$/);
   });
 
   it('waits on the sub-page of all tasks for the verified log and hides an unreadable workgroup', async () => {
