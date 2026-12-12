@@ -158,6 +158,10 @@
       "properties": {
         "work_management": {
           "type": "boolean"
+        },
+        "workspace_usage": {
+          "type": "boolean",
+          "description": "the token use per hour of a whole workspace (ADR-896 section 8, contracts/changes/WS-HOURS.md); absent from a hub before it, which a client reads as off"
         }
       },
       "required": [

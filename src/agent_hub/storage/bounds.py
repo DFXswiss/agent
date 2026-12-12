@@ -274,6 +274,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
             "one per certificate the root issued to a platform device named a central executor, all kept (ADR-538)",
         ),
         "subscription_usage": ("record", "tokens per person and five-minute slot (ADR-103)"),
+        "token_usage": ("record", "tokens per session, person, access kind and five-minute slot (ADR-896 section 8)"),
         # --- records kept by decision ---
         "audit": ("record", "the audit chain (ADR-063: repeats within 300 s are one row; never shortened)"),
         "audit_checkpoint": ("record", "the signed checkpoints of the audit chain"),

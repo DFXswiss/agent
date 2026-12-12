@@ -1,0 +1,183 @@
+"""The token use of every session per five-minute slot, person and access kind (`hub.token_usage`, ADR-896 section 8,
+hub migration `20261212095519_token_usage`), and the answer of `GET /v1/orgs/{org}/usage/hours` read from it: the token
+use per hour of a whole workspace.
+
+**Recording.** Every `usage` item adds its delta to the row of its slot (the five-minute slot of its request time, the
+slot of `hub.subscription_usage`), session, person (`triggered_by` when that person wrote a prompt of the task, else the
+session's owner - the rule of `subscription_usage`), access kind and model (`record`). The access kind (`access_of`):
+
+- a Claude subscription record named by the item (`subscription_id`): `pool` when its use names the operator's pool,
+  `own_subscription` when it is the primary record of the session's owner, `shared` when its use names the session's
+  organization - in this order, the rule by which `subscription_usage` keeps a row;
+- else whose access the runner reports (`access_origin`): `operator` is `pool` (the operator's token files, which
+  `subscription_usage` never holds, ADR-896 section 7), `platform` is `platform`, `own` is the session's access kind
+  (`subscription`: `own_subscription`, else `own_key`);
+- else (an older runner) the session's reported access kind (`api_key`: `own_key`, `subscription`:
+  `own_subscription`, `platform`: `platform`), a provider's cost without one counts as `platform` (the rule of
+  `agent_hub.usage.outbox.platform_work`), anything else `unknown`.
+
+Nothing is dropped: tokens a record that may not serve the session reports count by the runner's access.
+
+**The answer** (`answer`): per hour of the span (the span and hours of `GET /v1/me/subscriptions/usage/hours`,
+`agent_hub.subscriptions.hours.checked`) the tokens - the sum of the four token counts - of every session of the
+organization, on any access: `hours[].tokens` the hour's total, `people` one line per person with the person's tokens
+per hour and `total`, the largest first (then by ID), `categories` one line per access kind that holds tokens, in the
+order of `ACCESS`, and `total` the span's sum. Every line adds up to its `total`, the lines of each split add up to
+the hours, and the hours to `total`: the hub sums, the client sums nothing. The use of a person's sessions in another
+organization never counts here (`org_id`), so a member's own subscription stays private outside the workspace.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Any
+from uuid import UUID
+
+import psycopg
+
+from agent_hub.crypto.encoding import format_time
+from agent_hub.subscriptions.hours import HOUR, Query
+
+Connection = psycopg.Connection[Any]
+POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN = (
+    "pool",
+    "shared",
+    "own_subscription",
+    "own_key",
+    "platform",
+    "unknown",
+)
+ACCESS = (POOL, SHARED, OWN_SUBSCRIPTION, OWN_KEY, PLATFORM, UNKNOWN)
+"""The access kinds of `hub.token_usage`, in the order of the lines of `categories`."""
+COUNTS = ("requests", "input_tokens", "output_tokens", "cache_read_tokens", "cache_write_tokens", "cost_micro_usd")
+_ADD = ", ".join(f"{name} = hub.token_usage.{name} + EXCLUDED.{name}" for name in COUNTS)
+UPSERT = (
+    f"INSERT INTO hub.token_usage (slot, session_id, org_id, user_id, access, model_id, {', '.join(COUNTS)})"
+    f" VALUES (%s, %s, %s, %s, %s, %s, {', '.join(['%s'] * len(COUNTS))})"
+    f" ON CONFLICT (slot, session_id, user_id, access, model_id) DO UPDATE SET {_ADD}"
+)
+RECORD = (
+    "SELECT COALESCE(u.pool, false), c.is_primary AND c.owner_id = %(owner)s, COALESCE(u.orgs ? %(org)s, false)"
+    " FROM hub.credential c LEFT JOIN hub.subscription_use u ON u.credential_id = c.id"
+    " WHERE c.id = %(record)s AND c.kind = 'claude_subscription'"
+)
+"""What decides the access kind of a named record: its use names the pool, it is the primary record of the session's
+owner, its use names the session's organization."""
+SUM = "u.input_tokens + u.output_tokens + u.cache_read_tokens + u.cache_write_tokens"
+HOURS = (
+    "SELECT floor(extract(epoch FROM u.slot - %(since)s) / 3600)::int AS hour, u.user_id, u.access, sum("
+    + SUM
+    + ") FROM hub.token_usage u WHERE u.org_id = %(org)s AND u.slot >= %(since)s AND u.slot < %(until)s"
+    " GROUP BY 1, 2, 3"
+)
+"""Per hour of the span (its index from `since`), person and access kind the tokens of the organization's sessions, by
+the index `token_usage_org` (organization and slot)."""
+
+
+BY_ORIGIN = {"operator": POOL, "platform": PLATFORM}
+"""The access kind of a runner's `access_origin` other than `own` (whose kind is the session's)."""
+BY_SESSION = {"api_key": OWN_KEY, "subscription": OWN_SUBSCRIPTION, "platform": PLATFORM}
+"""The access kind of a session's reported `model_access`, for an item of an older runner."""
+
+
+def _of_record(pooled: bool, primary: bool, released: bool) -> str | None:
+    """The access kind of a named record by the rule `subscription_usage` keeps a row by; None: it may not serve."""
+    if pooled:
+        return POOL
+    if primary:
+        return OWN_SUBSCRIPTION
+    return SHARED if released else None
+
+
+def access_of(
+    record: tuple[bool, bool, bool] | None,
+    origin: str | None,
+    session_access: str | None,
+    cost_basis: str,
+) -> str:
+    """The access kind of a `usage` item (module docstring): `record` the pool, primary-of-owner and organization flags
+    of the record it names (None: it names none, or none the hub keeps), `origin` its `access_origin`, `session_access`
+    the session's reported `model_access`, `cost_basis` the item's."""
+    found = None if record is None else _of_record(*record)
+    if found is not None:
+        return found
+    if origin == "own":
+        return OWN_SUBSCRIPTION if session_access == "subscription" else OWN_KEY
+    if origin in BY_ORIGIN:
+        return BY_ORIGIN[origin]
+    if session_access is None and cost_basis == "provider":
+        return PLATFORM
+    return BY_SESSION.get(session_access or "", UNKNOWN)
+
+
+def record(
+    connection: Connection,
+    *,
+    slot: datetime,
+    session: tuple[UUID, UUID, UUID, str | None, str | None],
+    person: str | None,
+    body: Any,
+) -> None:
+    """Add the delta of the `usage` item `body` to its row (module docstring). `session`: the session's ID,
+    organization, owner, reported access kind and model; `person` the attributed person (None: the session's owner)."""
+    session_id, org, owner, session_access, session_model = session
+    found = None
+    if body.subscription_id is not None:
+        row = connection.execute(RECORD, {"owner": owner, "org": str(org), "record": body.subscription_id}).fetchone()
+        found = None if row is None else (bool(row[0]), bool(row[1]), bool(row[2]))
+    access = access_of(found, body.access_origin, session_access, body.cost_basis)
+    delta = body.delta
+    connection.execute(
+        UPSERT,
+        (
+            slot,
+            session_id,
+            org,
+            person or owner,
+            access,
+            # the base handler kept the same model in `usage_model_counter` (1-200 characters), or none
+            body.model or session_model or "",
+            *(getattr(delta, name) for name in COUNTS),
+        ),
+    )
+
+
+def _line(values: dict[int, int], count: int) -> list[int]:
+    return [values.get(index, 0) for index in range(count)]
+
+
+def answer(connection: Connection, org: UUID, query: Query) -> dict[str, Any]:
+    """`GET /v1/orgs/{org}/usage/hours` (module docstring) for the checked span `query`."""
+    params = {"org": org, "since": query.since, "until": query.until}
+    people: dict[str, dict[int, int]] = {}
+    kinds: dict[str, dict[int, int]] = {}
+    hours: dict[int, int] = {}
+    for hour, user, access, tokens in connection.execute(HOURS, params).fetchall():
+        index, value = int(hour), int(tokens)
+        person = people.setdefault(str(user), {})
+        person[index] = person.get(index, 0) + value
+        kind = kinds.setdefault(access, {})
+        kind[index] = kind.get(index, 0) + value
+        hours[index] = hours.get(index, 0) + value
+    count = -(-(query.until - query.since) // HOUR)  # every hour that begins before `until`
+    totals = {user: sum(values.values()) for user, values in people.items()}
+    order = sorted(people, key=lambda user: (-totals[user], user))
+    return {
+        "since": format_time(query.since),
+        "until": format_time(query.until),
+        "minute": query.minute,
+        "total": sum(hours.values()),
+        "hours": [
+            {"start": format_time(query.since + index * HOUR), "tokens": hours.get(index, 0)} for index in range(count)
+        ],
+        "people": [
+            {"user_id": user, "total": totals[user], "tokens": _line(people[user], count)}
+            for user in order
+            if totals[user] > 0
+        ],
+        "categories": [
+            {"category": kind, "total": sum(kinds[kind].values()), "tokens": _line(kinds[kind], count)}
+            for kind in ACCESS
+            if kind in kinds and any(kinds[kind].values())
+        ],
+    }

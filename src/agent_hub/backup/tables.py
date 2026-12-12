@@ -307,6 +307,8 @@ RULES: tuple[TableRule, ...] = (
     # the consumption of the org's tasks (ADR-477): per session and model, and the folded CPU and memory per session
     # and work VM - kept after the rollups, so a restore keeps it too
     TableRule("usage_model_counter", SESSION_ROWS),
+    # the tokens of the org's sessions per slot, person and access kind (ADR-896 section 8)
+    TableRule("token_usage", SESSION_ROWS),
     TableRule("metric_total", SESSION_ROWS),
     # the capacity the org's sessions reserved with the price of its time (ADR-477 section 7)
     TableRule("reservation_counter", SESSION_ROWS),

@@ -598,6 +598,23 @@ overview with the list of its chosen tile, the composer, the subscriptions.
   reads it. A person whose page lists no subscription (none of their own, none of another owner their sessions may
   use, no token file) has no course: the chart is shown alone, with the range switch of its own, and counts that
   person's use of other people's subscriptions (`subscriptions.hours.note.own`).
+  **The whole workspace** (WS-HOURS, ADR-896 §8; the owner, 2026-12-12: "Ich will hier beim Tokenverbrauch den
+  Gesamtverbrauch sehen, nicht nur meinen."): while the hub has the feature `workspace_usage` on (`GET /v1/config`;
+  `TokenUseChart`) and an organization is active, the chart counts every session of that organization on any access –
+  the DFX pool, a member's shared or own subscription, an own API key, the DFX model access – and reads `GET
+  /v1/orgs/{org}/usage/hours` instead (`WorkspaceHoursChart`, `data-scope="workspace"`). Above the bars the hub's total
+  of the range ("Tokens of the workspace in this range") and the first five people of the hub's order with their
+  tokens, each named from the organization's member list (oneself "You"), and the link "Who used how much" to its list
+  of every person (`/subscriptions/usage/people`; "– all n people" when more than five used something). Below them a
+  switch "Split the bars by": "Person" (the default: one stacked part per person, the largest first, named so in the
+  legend, the tooltip and the data table) or "Access" (one part per access kind: "DFX pool", "Shared subscription of a
+  member", "Own subscription", "Own API key", "DFX model access", "Access not reported"). The tooltip and the data table
+  also name the hub's total of the hour ("Total", a column of its own); the browser sums nothing. The note behind the
+  (i) (`subscriptions.hours.workspace.note`) says that a member's use for tasks of other workspaces is not counted and
+  that use without a subscription is counted since the hub records it (hub migration `20261212095519_token_usage`).
+  The bars keep the time axis and the range switch of the chart they replace; the parts are no lines of the course,
+  so they take the colours of their positions. Off, or without an active organization, the chart is the one above,
+  unchanged.
   **Never "not readable"** (SUB-NEED, 2026-12-01: ""nicht lesbar" darf es nicht geben"): a subscription that cannot
   be measured, or soon will not be, shows on the page what is to be done, with its button
   and since when (`NeedLine`) – "Login needed – log in now · for 13 h", "Check needed – pass the check now", or "Login

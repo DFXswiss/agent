@@ -6,6 +6,7 @@
 | `GET /v1/me/subscriptions/usage` | `user`: who used how much (`usage.answer`, ADR-103, ADR-896) |
 | `GET /v1/me/subscriptions/summary` | `user`: the figures of "My subscriptions" (`summary`, ADR-091 §3e) |
 | `GET /v1/me/subscriptions/usage/hours` | `user`: the tokens per hour (`hours.answer`, SUB-HOURS) |
+| `GET /v1/orgs/{org}/usage/hours` | `org:member`: a workspace's tokens per hour (`tokens.answer`, ADR-896 §8) |
 | `GET /v1/subscriptions/{id}` | `user`: an own subscription record |
 | `PUT /v1/subscriptions/{id}` | `user`: an own further subscription (never the primary record) |
 | `DELETE /v1/subscriptions/{id}` | `user`: an own subscription record (also the primary one) |
@@ -52,16 +53,19 @@ from agent_hub.credentials.eligibility import holds, is_eligible
 from agent_hub.credentials.routes import user_author
 from agent_hub.device.keys import ActiveDevice, device_id
 from agent_hub.errors import HubError
+from agent_hub.features import WORKSPACE_USAGE
 from agent_hub.http.context import Context, CurrentPrincipal, HubContext
 from agent_hub.http.routing import EVENT_BATCH_BYTES, HubRouter
 from agent_hub.models import occasions
 from agent_hub.notifications.rules import Notification, publish_rows_async
+from agent_hub.orgs import rights
 from agent_hub.orgs.logs import platform_state
 from agent_hub.orgs.routes import parse_id, user_id
 from agent_hub.requests.store import authorizes_write
-from agent_hub.subscriptions import hours, store, summary, usage
+from agent_hub.subscriptions import hours, store, summary, tokens, usage
 from agent_hub.usage import binding
 from agent_hub.usage.polling import polls_for
+from agent_hub.workgroups.routes import path_id
 from agent_hub.wraps.rules import cred_epoch
 
 router = HubRouter()
@@ -187,6 +191,34 @@ async def get_subscriptions_usage_hours(
     def work(connection: Any) -> dict[str, Any]:
         platform = platform_state(connection, context.config.platform_root_key)
         return hours.answer(connection, user, query, platform)
+
+    return await _in_transaction(context, work)
+
+
+@router.get(
+    "/v1/orgs/{org}/usage/hours",
+    auth="browser",
+    right="org:member",
+    read_resource="org.usage.hours",
+    feature=WORKSPACE_USAGE,
+)
+async def get_workspace_usage_hours(
+    context: Context,
+    principal: CurrentPrincipal,
+    org: str,
+    *,
+    since: str | None = None,
+    until: str | None = None,
+    minute: str | None = None,
+) -> dict[str, Any]:
+    """The token use per hour of the workspace `org` (`tokens.answer`, ADR-896 section 8): every active member reads
+    it; anybody else gets `404 not_found`, as for an unknown organization."""
+    user, found = user_id(principal), path_id(org)
+    query = hours.checked(since, until, minute, context.clock())
+
+    def work(connection: Any) -> dict[str, Any]:
+        rights.require(connection, user, rights.ORG_MEMBER, org_id=found)
+        return tokens.answer(connection, found, query)
 
     return await _in_transaction(context, work)
 

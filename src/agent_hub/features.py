@@ -48,7 +48,11 @@ PATH = Path(__file__).with_name("features.json")
 LOCAL = "local"
 ENVIRONMENTS = ("dev", "stg", "prd", LOCAL)
 WORK_MANAGEMENT = "work_management"
-FEATURES = (WORK_MANAGEMENT,)
+WORKSPACE_USAGE = "workspace_usage"
+"""The token use per hour of a whole workspace (ADR-896 section 8): the route `GET /v1/orgs/{org}/usage/hours` and the
+bar chart that reads it. The recording of `hub.token_usage` is not behind it: it only adds rows, and a period switched
+on later must already have its history."""
+FEATURES = (WORK_MANAGEMENT, WORKSPACE_USAGE)
 """The features the hub knows: the file names exactly these, and a route or a field names one of them."""
 KIND_FEATURES: Mapping[str, str] = MappingProxyType({"filter.profile": WORK_MANAGEMENT})
 """The sealed event kinds that belong to a feature (ADR-906 section 12, invariant 10): while the feature is off in

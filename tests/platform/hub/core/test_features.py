@@ -29,8 +29,13 @@ from tests.platform.hub.conftest import switched_off as hub_switched_off
 HOSTS = load_json(CONTRACTS / "vectors" / "environment" / "hosts.json")["cases"]
 FILE: dict[str, Any] = {
     "schema": "features/v1",
-    "features": {"work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}}},
+    "features": {
+        "work_management": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+        "workspace_usage": {"environments": {"dev": True, "stg": False, "prd": False, "local": True}},
+    },
 }
+BOTH = frozenset({"work_management", "workspace_usage"})
+NONE_ON = {"work_management": False, "workspace_usage": False}
 
 
 def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) -> dict[str, Any]:
@@ -49,12 +54,15 @@ def changed(path: tuple[str, ...], value: object = None, *, drop: bool = False) 
 # ------------------------------------------------------------------------------------------------- the feature file
 
 
-def test_the_versioned_file_switches_work_management_on_in_dev_and_locally_only() -> None:
-    """The decision of ADR-906 section 11: DEV on, STG off, production off; a hub outside the three is on."""
+@pytest.mark.parametrize("feature", [features.WORK_MANAGEMENT, features.WORKSPACE_USAGE])
+def test_the_versioned_file_switches_each_feature_on_in_dev_and_locally_only(feature: str) -> None:
+    """The decisions of ADR-906 section 11 and ADR-896 section 8: DEV on, STG off, production off; a hub outside the
+    three is on."""
     found = features.load()
     assert json.loads(features.PATH.read_text(encoding="utf-8")) == FILE
-    assert found.switches == {"work_management": {"dev": True, "stg": False, "prd": False, "local": True}}
-    assert {name: found.of(name).enabled(features.WORK_MANAGEMENT) for name in features.ENVIRONMENTS} == {
+    assert found.switches[feature] == {"dev": True, "stg": False, "prd": False, "local": True}
+    assert set(found.switches) == BOTH
+    assert {name: found.of(name).enabled(feature) for name in features.ENVIRONMENTS} == {
         "dev": True,
         "stg": False,
         "prd": False,
@@ -65,12 +73,12 @@ def test_the_versioned_file_switches_work_management_on_in_dev_and_locally_only(
 def test_switches_of_an_environment() -> None:
     found = features.parse(FILE)
     on, off = found.of("dev"), found.of("prd")
-    assert (on.environment, on.on) == ("dev", frozenset({"work_management"}))
+    assert (on.environment, on.on) == ("dev", BOTH)
     assert (off.environment, off.on) == ("prd", frozenset())
-    assert on.published() == {"work_management": True}
-    assert off.published() == {"work_management": False}
+    assert on.published() == {"work_management": True, "workspace_usage": True}
+    assert off.published() == NONE_ON
     assert not on.enabled("unknown")
-    assert features.OFF.published() == {"work_management": False}
+    assert features.OFF.published() == NONE_ON
     with pytest.raises(FeaturesInvalid, match="'qa' is no environment"):
         found.of("qa")
 
@@ -83,7 +91,8 @@ def test_switches_of_an_environment() -> None:
         (changed(("schema",), drop=True), "features file misses keys: schema"),
         (changed(("schema",), "features/v2"), "schema must be features/v1"),
         (changed(("features",), []), "features must be an object"),
-        (changed(("features",), {}), "features misses keys: work_management"),
+        (changed(("features",), {}), "features misses keys: work_management, workspace_usage"),
+        (changed(("features", "workspace_usage"), drop=True), "features misses keys: workspace_usage"),
         (changed(("features", "other"), {}), "features has unknown keys: other"),
         (changed(("features", "work_management"), True), "features.work_management must be an object"),
         (changed(("features", "work_management", "orgs"), []), "features.work_management has unknown keys: orgs"),
@@ -127,6 +136,7 @@ def test_load_reads_the_file_and_refuses_what_it_cannot_read(tmp_path: Path) -> 
         features.load(path)
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "prd"), True)), "utf-8")
     assert features.load(path).of("prd").enabled("work_management")
+    assert not features.load(path).of("prd").enabled("workspace_usage")
     assert features.switches("https://agent.example.org", path) == Switches("prd", frozenset({"work_management"}))
     assert features.switches("https://stg-agent.example.org", path) == Switches("stg")
 
@@ -149,9 +159,9 @@ def test_the_vectors_name_every_environment() -> None:
 
 
 def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path) -> None:
-    assert load_config(hub_environ()).features == Switches("local", frozenset({"work_management"}))
+    assert load_config(hub_environ()).features == Switches("local", BOTH)
     for url, expected in (
-        ("https://dev-agent.example.org", Switches("dev", frozenset({"work_management"}))),
+        ("https://dev-agent.example.org", Switches("dev", BOTH)),
         ("https://stg-agent.example.org", Switches("stg")),
         ("https://agent.example.org", Switches("prd")),
     ):
@@ -159,7 +169,7 @@ def test_the_configuration_reads_the_switches_of_its_environment(tmp_path: Path)
     # the file is the switch: another file, another answer for the same host
     path = tmp_path / "features.json"
     path.write_text(json.dumps(changed(("features", "work_management", "environments", "local"), False)), "utf-8")
-    assert load_config(hub_environ(), features_path=path).features == Switches("local")
+    assert load_config(hub_environ(), features_path=path).features == Switches("local", frozenset({"workspace_usage"}))
 
 
 def test_a_feature_file_out_of_form_stops_the_start(tmp_path: Path) -> None:
@@ -193,13 +203,13 @@ def test_a_configuration_built_without_the_file_has_every_feature_off(hub_config
 
 def test_config_publishes_the_switches(hub: HubHarness) -> None:
     """A client reads the switch from the hub and holds none of its own (ADR-906 section 11)."""
-    assert hub.anon.get("/v1/config").json()["features"] == {"work_management": True}
+    assert hub.anon.get("/v1/config").json()["features"] == {"work_management": True, "workspace_usage": True}
 
 
 @hub_switched_off
 def test_config_publishes_a_switched_off_feature(hub: HubHarness) -> None:
     assert hub.config.features is SWITCHED_OFF
-    assert hub.anon.get("/v1/config").json()["features"] == {"work_management": False}
+    assert hub.anon.get("/v1/config").json()["features"] == NONE_ON
 
 
 # ------------------------------------------------------------------------------------ the routes of a feature
