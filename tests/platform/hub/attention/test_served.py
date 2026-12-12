@@ -37,7 +37,7 @@ TIMES = ("since", "updated_at", "wait_until")
 IDS = ("task_id", "ref_id")
 
 
-def _raw(attention: dict[str, Any], owner: str, pinned: bool) -> tuple[Any, ...]:
+def _raw(attention: dict[str, Any], owner: str) -> tuple[Any, ...]:
     """The stored columns of a fixture's record in the order of `store.ROW_COLUMNS`."""
 
     def column(name: str) -> Any:
@@ -48,7 +48,7 @@ def _raw(attention: dict[str, Any], owner: str, pinned: bool) -> tuple[Any, ...]
             return parse_time(value)
         return UUID(value) if name in IDS else value
 
-    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner), pinned)
+    return (*(column(name) for name in store.ROW_FIELDS), UUID(owner))
 
 
 def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:
@@ -56,9 +56,8 @@ def test_the_hub_produces_every_value_of_the_shared_fixture() -> None:
     assert {item["attention"]["agent_state"] for item in items} == set(SINCE_KINDS)
     for item in items:
         task, attention = item["task"], item["attention"]
-        pinned = "placement" in task
-        assert store.attention_json(_raw(attention, task["owner_id"], pinned)) == attention, task["task_id"]
-        assert waiting_action(task["state"], task["state_reason"], pinned) == task.get("waiting_action")
+        assert store.attention_json(_raw(attention, task["owner_id"])) == attention, task["task_id"]
+        assert waiting_action(task["state"], task["state_reason"]) == task.get("waiting_action")
 
 
 BY_RECORD = {
@@ -112,53 +111,52 @@ def test_every_record_has_one_state_word_with_its_since_line() -> None:
 
 
 @pytest.mark.parametrize(
-    ("category", "reason", "pinned", "expected"),
+    ("category", "reason", "expected"),
     [
-        ("needs_decision", "question", False, "answer"),
-        ("needs_decision", "approval", False, "approve"),
-        ("needs_decision", "connection_missing", False, "connect"),
-        ("needs_decision", "device_missing", False, "assign"),
-        ("needs_decision", "credit_empty", False, "continue"),
-        ("needs_decision", "quota_choice", False, "consent"),
-        ("needs_decision", "assigned", False, None),
-        ("needs_decision", "later", False, None),
-        ("blocked", "model_access_missing", False, "model"),
-        ("blocked", "session_failed", True, "retry"),
-        ("blocked", "guest_error", False, "retry"),
-        ("blocked", "device_unreachable", False, "retry"),
-        ("blocked", "no_capacity", False, "retry"),
-        ("blocked", "vm_set_aside", False, "retry"),
-        ("blocked", "operation_refused", False, None),
+        ("needs_decision", "question", "answer"),
+        ("needs_decision", "approval", "approve"),
+        ("needs_decision", "connection_missing", "connect"),
+        ("needs_decision", "device_missing", "assign"),
+        ("needs_decision", "credit_empty", "continue"),
+        ("needs_decision", "quota_choice", "consent"),
+        ("needs_decision", "assigned", None),
+        ("needs_decision", "later", None),
+        ("blocked", "model_access_missing", "model"),
+        ("blocked", "session_failed", "retry"),
+        ("blocked", "guest_error", "retry"),
+        ("blocked", "device_unreachable", "retry"),
+        ("blocked", "no_capacity", "retry"),
+        ("blocked", "vm_set_aside", "retry"),
+        ("blocked", "operation_refused", None),
         # the admins must fix the organization's skill source first; a retry alone fails the same way (ADR-433)
-        ("blocked", "skills_unavailable", False, None),
+        ("blocked", "skills_unavailable", None),
         # it continues by itself: nothing to do
-        ("blocked", "quota_wait", False, None),
-        # only a task pinned to the failed device waits for it; an unpinned one moves by itself (ADR-087 section 3)
-        ("blocked", "device_failed", True, "automatic"),
-        ("blocked", "device_failed", False, None),
-        ("working", "working", True, None),
-        ("done", "idle", False, None),
+        ("blocked", "quota_wait", None),
+        # it moves by itself, also with a device chosen by hand (rule E-78 point 6, ADR-087 section 3)
+        ("blocked", "device_failed", None),
+        ("working", "working", None),
+        ("done", "idle", None),
     ],
 )
-def test_the_next_step_of_a_record(category: str, reason: str, pinned: bool, expected: str | None) -> None:
-    assert next_action(category, reason, pinned) == expected
+def test_the_next_step_of_a_record(category: str, reason: str, expected: str | None) -> None:
+    assert next_action(category, reason) == expected
 
 
 @pytest.mark.parametrize(
-    ("state", "reason", "pinned", "expected"),
+    ("state", "reason", "expected"),
     [
-        ("scheduling", "no_device", False, "assign"),
-        ("scheduling", "placement_full", True, "automatic"),
-        ("scheduling", "placement_offline", True, "automatic"),
-        ("scheduling", "device_failed", True, "automatic"),
-        ("scheduling", "device_failed", False, None),
-        ("scheduling", "capacity_exhausted", False, None),
-        ("scheduling", None, False, None),
-        ("working", "no_device", False, None),
+        ("scheduling", "no_device", "assign"),
+        # no longer given (rule E-78), kept for tasks stored with them
+        ("scheduling", "placement_full", "automatic"),
+        ("scheduling", "placement_offline", "automatic"),
+        ("scheduling", "device_failed", None),
+        ("scheduling", "capacity_exhausted", None),
+        ("scheduling", None, None),
+        ("working", "no_device", None),
     ],
 )
-def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | None, pinned: bool, expected: str) -> None:
-    assert waiting_action(state, reason, pinned) == expected
+def test_the_step_of_a_task_that_waits_for_a_place(state: str, reason: str | None, expected: str) -> None:
+    assert waiting_action(state, reason) == expected
 
 
 def test_a_record_waits_for_the_owner_or_the_assigned_person() -> None:
@@ -202,19 +200,19 @@ def test_a_choice_of_device_sends_the_record_again(situation: Situation, publish
     with a later `updated_at`; a task without a record sends nothing."""
     scene, wg = situation.scene, situation.desk.wg
     task = situation.insert_task(wg, scene.writer.id, state="idle")
-    situation.insert_record(task, wg, scene.writer.id, ("blocked", "device_failed"), situation.hub.clock())
+    recorded = situation.hub.clock()
+    situation.insert_record(task, wg, scene.writer.id, ("blocked", "device_failed"), recorded)
     browser = scene.writer.browser
-    situation.hub.clock.advance(1)
-    response = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": scene.device.id, "vm_id": None})
-    assert response.status_code == 200, response.text
-    pinned = attention_frames(published)[-1][1]
-    assert (pinned["task_id"], pinned["next_action"]) == (task, "automatic")
+    # a device only a platform operator chooses (rule E-78); a choice stored before it, released by the writer
+    situation.desk.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", scene.device.id, task)
+    refused = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": scene.device.id, "vm_id": None})
+    assert refused.status_code == 403
     situation.hub.clock.advance(1)
     released = browser.put(f"/v1/tasks/{task}/placement", json={"device_id": None, "vm_id": None})
     assert released.status_code == 200, released.text
     free = attention_frames(published)[-1][1]
-    assert free["next_action"] is None
-    assert parse_time(free["updated_at"]) > parse_time(pinned["updated_at"])
+    assert (free["task_id"], free["next_action"]) == (task, None)
+    assert parse_time(free["updated_at"]) > recorded
     sent = len(attention_frames(published))
     effects = Effects()
     with situation.hub.pool.connection() as connection, connection.transaction():

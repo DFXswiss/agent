@@ -1,0 +1,20 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/platform-device-retire.request.json",
+  "title": "POST /v1/platform/devices/{device}/retire request",
+  "description": "Retire an offline device for good (ADR-1006): the operator's reason (the rule of the pause reason) and confirm, the device ID of the path again in the same lower-case form; a confirm that differs is 400 request_invalid with the pointer /confirm.",
+  "type": "object",
+  "properties": {
+    "reason": {
+      "$ref": "../common.json#/$defs/placement_pause_reason"
+    },
+    "confirm": {
+      "$ref": "../common.json#/$defs/uuid"
+    }
+  },
+  "required": [
+    "reason",
+    "confirm"
+  ],
+  "additionalProperties": false
+}

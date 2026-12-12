@@ -26,3 +26,6 @@ Additive changes (ADR-027 section 3). ADR-075 addendum 11, 03-api.md sections 4.
 
 Rollout: hub migration `0091_device_placement_pause`, then the hub code; the CLI (`agent-platform device pause` and
 `device resume`) after the hub. An older hub answers the new route `404`. The runner and the guest are not changed.
+
+> Changed by [E-78-A.md](E-78-A.md) (rule E-78, pull request #960): a workgroup default device is refused and never
+> applied, and a task whose chosen device is closed goes to another device instead of waiting `placement_offline`.

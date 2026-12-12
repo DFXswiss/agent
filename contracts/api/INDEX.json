@@ -3731,6 +3731,25 @@
     },
     {
       "method": "POST",
+      "path": "/v1/platform/devices/{device}/retire",
+      "name": "platform-device-retire",
+      "section": "4.11",
+      "auth": "browser",
+      "rights": [
+        "platform:operator"
+      ],
+      "path_params": {
+        "device": "uuid"
+      },
+      "request_kind": "body",
+      "request": "api/platform-device-retire.request.json",
+      "response": "api/platform-device-retire.response.json",
+      "read_resource": null,
+      "streaming": false,
+      "owner": "DEVICE-RETIRE"
+    },
+    {
+      "method": "POST",
       "path": "/v1/github/webhooks",
       "name": "github-webhooks",
       "section": "4.17",

@@ -305,7 +305,7 @@ agent-platform device assign --wg <wg_id>               # a DFX execution device
 agent-platform device assign --org <org_id> [--device <device_id>]   # a device for every workgroup (admins)
 agent-platform device unassign --org <org_id> --device <device_id>  # end that (rotates the keys it held)
 agent-platform device list [--org <org_id>]             # devices, their VMs, sessions, load and limits
-agent-platform wg placement --wg <wg_id> [--device <device_id> [--vm <vm_id>] | --auto]  # default for new tasks
+agent-platform wg placement --wg <wg_id> [--auto] [--vm-per-task on|off]  # clear an old default device; test workgroup
 agent-platform wg vm-switch --wg <wg_id> --vm <vm_id> [--preview]  # move a VM to the newest version now
 agent-platform github connect                           # opens GitHub for your user (see below)
 ```
@@ -316,20 +316,19 @@ provisional) until the person's own name replaces it, which happens by itself wh
 name with `org member-name`. An admitted account's open invitation is closed by `org admit` itself.
 
 Leave the choice of a device to the platform: a customer orders compute, never a certain device (rules E-78 and E-79
-of the platform). The commands and options of this guide that still choose one (`wg placement --device`, `--device` and
-`--vm` of a task, `--device` of `device assign` but for your organization's own device) are going away: do not use them. Assigning devices to an organization or a workgroup is how the
-platform works today and is going away as well.
+of the platform). Only a platform operator places a single task on a device by hand (`task create … --device
+<device_id> [--vm <vm_id>]`; anyone else gets `placement_forbidden`), and even then the platform takes another device
+when that one cannot take the task. A workgroup has no default device: `wg placement --device` is refused, and an
+old default is never applied (`wg placement` prints it as `placement` with `effective_placement` null and
+`default_stale: true`; `--auto` clears it). `--device` of `device assign` but for your organization's own device is
+going away: do not use it. Assigning devices to an organization or a workgroup is how the platform works today and is
+going away as well.
 
 A device given to the whole organization runs tasks of every workgroup, also of later ones, and therefore holds
 the keys of all of them: it can read their tasks, chats and whiteboards and the credentials of their members. Give a
-device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself; the
-form going away that chooses them for one task is `task create --wg <wg_id> --text <prompt> --device <device_id> [--vm <vm_id>]`
-(`device list` shows the IDs), and `task create … --auto` to let the platform choose for one task although the
-workgroup has a default device. A task is always created: when every device is full or none is assigned it waits
-(`task show` prints `waiting` with the reason, `diagnose --task` the next step) and starts by itself.
-`wg placement` prints the stored default (`placement`) and the one new tasks really get (`effective_placement`, as the
-hub decides it: a default whose device is no longer assigned counts as automatic, one whose VM is gone as the device
-alone; `default_stale: true` then). `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
+device to single workgroups (`--wg`) to keep the others off it. The platform picks a device and a VM by itself. A task
+is always created: when every device is full or none is assigned it waits (`task show` prints `waiting` with the
+reason, `diagnose --task` the next step) and starts by itself. `wg vm-switch --preview` prints the hub's `status` of an outdated VM (`moves`,
 `switching`, `held`) and `without_state`, the sessions a switch now would continue without the VM's state.
 
 **Tasks.** When your user says "put this into agent.dfx.swiss as a task":
@@ -636,6 +635,7 @@ agent-platform device profile --device <device_id> --target control --vm arp-48c
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
 agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
+agent-platform device retire --device <device_id> --reason "Mac mini broken for good"  # an offline device that will not return, for good (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
@@ -653,6 +653,15 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
+`hub_refused` `device_retirement_off` and nothing is sent): `device retire` is for an offline device that will never
+come back, and it cannot be undone. The hub refuses the device from then on, ends its sessions, marks its VMs deleted,
+revokes its keys at the hub and takes it out of every list; the device can only return as a new device with a new
+enrollment. An online device is refused (`device_online`): use `device pause` for maintenance. What the hub cannot sign
+stays owed and is named in `owed` and `next`: for a platform device the platform root's `agent-hub platform decertify`,
+for a device of an organization `agent-platform member remove --org <org_id> --user <device_id>`, run by an admin of
+that organization. `device list` leaves a retired device out and shows such an admin the owed removal under `retired`.
 
 **A cloud task in your terminal** (KONZEPT E-51 and E-56, ADR-484, ADR-544): `window install` puts the program "DFX
 Cloud Task" on your user's desktop. A double click asks nothing: it starts a new task on the platform and, once its
@@ -719,7 +728,7 @@ session has not ended). `task show` names the state of
 the task's agent exactly as the web shows it - the hub derives it (`agent_state`: `working`, `result` ready, a
 `question` for a person, waiting for the `merge`, waiting for the `assigned` person, `starting`, `failed`, `paused`,
 `closed`, `none` started; null while the hub has sent no attention record) -, the record's next step (`next_action`:
-`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `automatic`, `retry`, or null), the step of a
+`answer`, `approve`, `connect`, `assign`, `model`, `continue`, `consent`, `retry`, or null), the step of a
 task waiting for a place to run (`waiting_action`: `assign` a device or let the platform choose, `automatic`), the
 number of its linked pull requests and of those without an outcome the platform knows (`pr_links`, `pr_open`: an open
 pull request, or one nobody reported, such as a person's link) and the task's `last_change` (the hub's
@@ -1731,7 +1740,7 @@ agent-platform diagnose --task <task_id>
 ```
 
 `diagnose` answers "why does my task not start?" with a `reason` and a `next` step (for example: no device assigned,
-the Claude login expired, the device is offline, every device is full, the chosen device is full or offline).
+the Claude login expired, the device is offline, every device is full; a task that still waits for a device chosen before the platform stopped binding tasks to devices: choose automatically).
 
 `agent_revoked`: you were revoked explicitly - your user disconnected you in the settings or with `agents revoke`, or
 your platform session ended. Another pairing never disconnects you. The one step: pair again, only if your user asks

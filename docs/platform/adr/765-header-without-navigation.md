@@ -15,7 +15,8 @@ The owner, 2026-12-07: "die 3 optionen machen für mich oben rechts bei der plat
 
 ## Context
 
-The main navigation is the sidebar from `lg`, the row from `md` and the bottom bar with "More" on a phone (ADR-642 §2).
+The main navigation is the sidebar from `lg`, the row from `md` (an icon rail since the amendment of ADR-642 of
+2026-12-12) and the bottom bar with "More" on a phone (ADR-642 §2).
 Next to the organization and the bell the header carried three text links: "Platform invitations" (`/platform/invites`,
 06-web.md §7.4, for inviters and, while `open_platform_invites` is on, every user), "Devices and VMs"
 (`/platform/fleet`, §7.6, for platform admins: the roles `operator` or `inviter`) and "Settings" (`/settings`, the

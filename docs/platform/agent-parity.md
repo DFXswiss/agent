@@ -197,7 +197,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | tasks-list | screens/tasks | `task list` | done |
 | tasks-overview | screens/tasks (overview of an org; one loaded set in one view switch's List \| Table \| Board modes, whose board columns are the hub attention `overview`) | `task overview --org --state --mine --search` (the three modes are web presentations of the same rows) | done |
 | tasks-dashboard | screens/tasks (the task dashboard over every organization and workgroup: one List \| Table \| Board switch, counters of the hub's nine situations (`by_situation`), and board columns for the hub attention `overview` values waiting, working and no agent plus "closed"; per status and urgency; filters by organization, workgroup, state, overview, status, urgency, person, topic, GitHub organisation, repository, "only mine" and title; order; ADR-108) | `task overview [--org\|--wg] --state --mine --search --overview --status --urgency --assignee --topic --github-org --repo --order`, `task list --org\|--wg` with the same filters | done |
-| task-create | screens/home, screens/tasks | `task create --device --vm --auto --github-identity` | done |
+| task-create | screens/home, screens/tasks | `task create --auto --github-identity`; `--device --vm` only for platform operators (rule E-78; the web offers no device) | done |
 | task-github-identity | screens/home, screens/tasks, screens/task (the task's GitHub identity at creation and changed later, ADR-078 section 3) | `task create --github-identity`, `task github-identity --task --identity --none` | done |
 | task-model | screens/home, screens/tasks, screens/task (the model picker of the form "New task" and of the tab "Details": the task's model at creation and changed later by the task's owner only, "Default (settings)" clears it; choosing one waits for devices that announced `task.model`; ADR-641) | `task create --model`, `task start --model`, `window new --model`, `task model --task --model` | done |
 | models-list | screens/home, screens/tasks, screens/task (the list of the model picker: per model and access whether it is offered now and why not, the models the provider does not offer, the default; ADR-641 section 4) | `models --org` | done |
@@ -241,6 +241,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
 | platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, the VMs of one device on `/platform/fleet/:device`) | `platform fleet` | done |
+| platform-device-retire | screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`) | `device retire --device --reason` | done |
 | task-model-access | screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079) | `task show`, `claude connect` | done |
 | task-auto-assign | screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079) | `task create` | done |
 | security | screens/security | `security` | done |
@@ -405,6 +406,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/passkeys/register/begin` | register, passkey-add |
 | `POST /v1/passkeys/register/finish` | register, passkey-add, recover |
 | `DELETE /v1/passkeys/{credential}` | passkey-remove |
+| `POST /v1/platform/devices/{device}/retire` | platform-device-retire |
 | `GET /v1/platform/fleet` | platform-fleet |
 | `GET /v1/platform/invites` | platform-invites |
 | `POST /v1/platform/invites` | platform-invites |

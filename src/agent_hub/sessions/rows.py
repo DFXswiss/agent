@@ -297,7 +297,7 @@ def _task(row: tuple[Any, ...]) -> dict[str, Any]:
         found["completed_by"] = completed_by
     if first_change is not None:
         found["no_pr_at"] = as_json(first_change + NO_PR_AFTER)
-    action = waiting_action(found["state"], found["state_reason"], device is not None)
+    action = waiting_action(found["state"], found["state_reason"])
     if action is not None:
         found["waiting_action"] = action
     found["pr_links"], found["pr_open"] = links, unended

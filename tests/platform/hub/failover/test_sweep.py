@@ -21,13 +21,15 @@ from agent_hub.errors import HubError
 from agent_hub.events import store
 from agent_hub.failover import jobs as failover_jobs
 from agent_hub.failover import sweep as failover
+from agent_hub.scheduler import load
 from agent_hub.sessions import prompts
 from agent_hub.sessions.effects import Effects
 from agent_hub.stream import presence
 from agent_hub.stream.publish import MemoryPublisher
 from tests.platform.hub.device.support import Fleet, org_device_scene
 from tests.platform.hub.kept import history
-from tests.platform.hub.orgs.support import Actor, World
+from tests.platform.hub.orgs.support import Actor, World, new_id
+from tests.platform.hub.placement.test_placement import operator_choice
 from tests.platform.hub.tasks.support import CAPACITY, Desk, audit_rows, hints
 
 FAILOVER = DEFAULT_DEVICE_FAILOVER_SECONDS
@@ -288,13 +290,33 @@ def test_a_full_device_takes_nothing(two: Desk) -> None:
     assert two.task(task)["state_reason"] == "device_failed"
 
 
-def test_a_task_pinned_to_the_failed_device_waits_until_automatic(two: Desk) -> None:
+def test_a_task_pinned_to_the_failed_device_moves_as_well(two: Desk, fleet: Fleet) -> None:
+    """Rule E-78 point 6: a device an operator chose binds nothing; the hub gives the work to another device."""
     task, _lost = working(two)
-    two.execute("UPDATE hub.task SET placement_device_id = %s WHERE id = %s", two.scene.device.id, task)
+    operator_choice(two, fleet, task, two.scene.device.id)
     fail(two, two.scene.device)
-    assert sweep(two) == 0
-    two.execute("UPDATE hub.task SET placement_device_id = NULL WHERE id = %s", task)
     assert sweep(two) == 1
+    assert mains(two, task)[1][3] == two.scene.other_device.id
+
+
+def test_a_move_takes_the_chosen_device_while_it_is_another_one(two: Desk, fleet: Fleet) -> None:
+    """The chosen device stays the preference of a move when it is not the failed device (`load.elsewhere`)."""
+    task, _lost = working(two)
+    operator_choice(two, fleet, task, two.scene.other_device.id)
+    args: dict[str, Any] = {"task_id": task, "owner": two.scene.writer.id, "online_seconds": 30}
+    with two.hub.pool.connection() as connection:
+        failed = load.Source(two.scene.device.id, "platform", None)
+        found = load.elsewhere(connection, two.wg, failed, two.hub.clock(), **args)
+        assert found.preferred == two.scene.other_device.id
+        # the chosen device is the failed one: no preference
+        same = load.Source(two.scene.other_device.id, "platform", None)
+        assert load.elsewhere(connection, two.wg, same, two.hub.clock(), **args).preferred is None
+        # an organization's own source keeps to that organization's devices: the chosen device is filtered out
+        foreign = load.Source(two.scene.device.id, "org", new_id())
+        assert load.elsewhere(connection, two.wg, foreign, two.hub.clock(), **args) == load.Inputs([], None)
+    fail(two, two.scene.device)
+    assert sweep(two) == 1
+    assert mains(two, task)[1][3] == two.scene.other_device.id
 
 
 def test_running_test_runs_of_the_lost_session_are_cancelled(two: Desk, fleet: Fleet) -> None:
