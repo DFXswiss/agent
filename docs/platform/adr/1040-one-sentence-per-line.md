@@ -99,9 +99,10 @@ It changes line breaks, and the prefix of lazy continuation lines, only:
 2. A prose line with a sentence boundary is split there; the new line keeps the block quote markers and the indentation of the list item's content.
 3. A prose line still longer than the bound is split at the last clause boundary that fits: after `;`, `:` or `,`, before an en or em dash between spaces, at a space, and as the last resort at a space inside a code span (a line break inside a code span renders as a space).
    It never splits inside a link destination or an HTML tag and never where the next line would start a block of its own.
-4. A lazy continuation line (a line of the paragraph of a list item or block quote without that container's indentation or markers) gets the prefix of its paragraph's continuation lines, unless it would then become a setext underline or a table's delimiter row.
+4. A lazy continuation line (a line of the paragraph of a list item or block quote without that container's indentation or markers) gets the prefix of its paragraph's continuation lines, unless it would then become a setext underline or a table's delimiter row, or it starts with an HTML tag.
+   Anchor lines such as `<a id="a-1"></a>` so stay at the start of the line, where part C of `KONZEPT.md` and its test keep them.
    It renders the same.
-   The first conversion read every list item numbered 2 or higher after the paragraph of the item before as that paragraph's continuation and left the lines it split there without indentation; 3,276 such lines in 340 files got their indentation afterwards, and a reflow of an older version of a file now gives the lines of the converted file, which `--resolve` (section 4) needs.
+   The first conversion read every list item numbered 2 or higher after the paragraph of the item before as that paragraph's continuation and left the lines it split there without indentation; 3,253 such lines in 340 files got their indentation afterwards, and a reflow of an older version of a file now gives the lines of the converted file, which `--resolve` (section 4) needs.
 
 The conversion was verified file by file, with the results in the pull request:
 the text with every run of whitespace as one space is identical before and after (for a converted table: identical after the table's own conversion), and the converter is idempotent;
