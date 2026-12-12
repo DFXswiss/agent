@@ -10,7 +10,9 @@
 -- Rule E-66 (the hub does not delete): a row is never deleted or changed; the one change is `read_at`, set once from
 -- null. The trigger refuses everything else, also under `session_replication_role = replica` (`ENABLE ALWAYS`).
 --
--- `notification.kind` gains `message.direct` (ADR-1050 C5).
+-- `notification.kind` gains `message.direct` (ADR-1050 C5). As in `20261211180947_work_watchers`, the migration
+-- reads the kinds the check admits in the database it runs on and adds its one to them, so a kind another migration
+-- admitted (whatever its ID) stays. NOT VALID as before: the existing rows are not scanned.
 --
 -- Additive: the previous hub code starts on this schema and ignores the new table.
 
@@ -57,10 +59,19 @@ ALTER TABLE hub.direct_message ENABLE ALWAYS TRIGGER direct_message_no_truncate;
 REVOKE ALL ON hub.direct_message FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE ON hub.direct_message TO {writer};
 
-ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
-ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (
-  'whiteboard.entry', 'task.idle', 'task.failed', 'task.attention', 'invite.accepted', 'rotation.required',
-  'agent.account_change', 'org.admitted', 'operator.request', 'device.needed', 'model.switched',
-  'prompt.waiting_for_device', 'support.release', 'support.access', 'support.people', 'subscription.attention', 'task.reply',
-  'skills.failed', 'monitor.alert', 'message.direct'))
-  NOT VALID;
+DO $kinds$
+DECLARE
+  admitted text;
+BEGIN
+  SELECT string_agg(quote_literal(kind), ', ' ORDER BY kind) INTO STRICT admitted FROM (
+    SELECT named[1] AS kind
+      FROM pg_constraint c, regexp_matches(pg_get_constraintdef(c.oid), '''([a-z_.]+)''::text', 'g') AS named
+     WHERE c.conrelid = 'hub.notification'::regclass AND c.conname = 'notification_kind_check'
+    UNION
+    SELECT 'message.direct'
+  ) kinds;
+  ALTER TABLE hub.notification DROP CONSTRAINT notification_kind_check;
+  EXECUTE 'ALTER TABLE hub.notification ADD CONSTRAINT notification_kind_check CHECK (kind IN (' || admitted
+    || ')) NOT VALID';
+END
+$kinds$;
