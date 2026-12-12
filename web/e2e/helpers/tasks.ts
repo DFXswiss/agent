@@ -64,6 +64,23 @@ export async function openChat(page: Page): Promise<void> {
   await expect(page.getByTestId('chat')).toBeVisible();
 }
 
+/**
+ * Opens "More filters" of the filter bar of a task list (ADR-796 C5), unless it is open: the sheet with every filter
+ * the bar does not show – filters of the bar and the ones with their own controls.
+ */
+export async function openMoreFilters(page: Page): Promise<void> {
+  const sheet = page.getByTestId('calm.filter.sheet');
+  if (await sheet.isVisible()) return;
+  await page.getByTestId('calm.filter.more').click();
+  await expect(sheet).toBeVisible();
+}
+
+/** Closes "More filters" with "Done": the sheet is modal, so the list behind it is used once it is closed. */
+export async function closeMoreFilters(page: Page): Promise<void> {
+  await page.getByTestId('calm.filter.done').click();
+  await expect(page.getByTestId('calm.filter.sheet')).toHaveCount(0);
+}
+
 /** No spinner anywhere in the countdown panel (06-web.md sections 1 and 4.4). */
 export async function expectNoSpinner(page: Page): Promise<void> {
   const panel = page.getByTestId('countdown.panel');

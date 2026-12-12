@@ -8,7 +8,7 @@ import { test } from '../fixtures/test.ts';
 import { addAuthenticator } from '../helpers/authenticator.ts';
 import { joinWithCode } from '../helpers/members.ts';
 import { onboard } from '../helpers/onboard.ts';
-import { freshUser, sendPrompt } from '../helpers/tasks.ts';
+import { closeMoreFilters, freshUser, openMoreFilters, sendPrompt } from '../helpers/tasks.ts';
 import { PageUser } from '../helpers/user.ts';
 import { openPage } from '../helpers/nav.ts';
 
@@ -154,8 +154,7 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await expect(rows.getByTestId('tasks.row.owner')).toHaveText([bobName, 'Ada Lovelace', 'Ada Lovelace']);
   // Ada's readable workgroups (the route's organization first), then Bob's own; never "Secret" (the filters by
   // organization and workgroup stand behind "More filters")
-  await page.getByTestId('tasks.filters.more.toggle').click();
-  await expect(page.getByTestId('tasks.filters.more')).toHaveAttribute('data-open', 'true');
+  await openMoreFilters(page);
   await expect(page.getByTestId('tasks.filter.wg').locator('option')).toHaveText([
     'All workgroups',
     adaDefault,
@@ -171,17 +170,20 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await mine.selectOption('1');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Weekly report for the team']);
   await mine.selectOption('');
+  await closeMoreFilters(page);
   await page.getByTestId('calm.filter.search').fill('report');
   await expect(rows.getByTestId('tasks.row.title')).toHaveText([
     'Weekly report for the team',
     'Market report for Switzerland',
   ]);
+  await openMoreFilters(page);
   await page.getByTestId('tasks.filter.wg').selectOption(research);
   await expect(rows.getByTestId('tasks.row.title')).toHaveText(['Market report for Switzerland']);
-  // the workgroup filter behind "More filters" is named as a chip above the list
-  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="workgroup"]')).toContainText(
-    'Privat Ada Lovelace · Research',
-  );
+  await closeMoreFilters(page);
+  // the workgroup filter behind "More filters" is counted there and named as a chip of the bar above the list
+  const workgroupChip = page.locator('[data-testid="calm.filter.chip"][data-key="workgroup"]');
+  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (1 active)');
+  await expect(workgroupChip).toContainText('Privat Ada Lovelace · Research');
   await page.getByTestId('calm.filter.search').fill('launch');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
   // the state of the list stands in its address: the workgroup in the query, the search text in the fragment, which
@@ -192,14 +194,15 @@ test('a member sees the tasks of the workgroups they can read, never those of an
   await page.reload();
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('calm.filter.search')).toHaveValue('launch');
-  await expect(page.getByTestId('tasks.filter.wg')).toHaveValue(research);
+  await expect(workgroupChip).toContainText('Privat Ada Lovelace · Research');
   await expect(page.getByTestId('tasks.empty')).toContainText('No task matches the filters.');
-  // "Reset" of the chips line clears the search and every filter
-  await page.getByTestId('tasks.active-filters.reset').click();
+  // the one "Reset" of the bar clears the search and every filter
+  await expect(page.getByTestId('calm.filter.reset')).toHaveCount(1);
+  await page.getByTestId('calm.filter.reset').click();
   await expect(rows).toHaveCount(3);
   await expect(page.getByTestId('calm.filter.search')).toHaveValue('');
-  await expect(page.getByTestId('tasks.filter.wg')).toHaveValue('');
-  await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(0);
+  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(0);
+  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters');
   await expect(page).not.toHaveURL(/[?&]wg=|#q=/);
   await page.getByTestId('tickets.capture.open').click();
   await page.getByTestId('tickets.capture.title').fill(longTitle);

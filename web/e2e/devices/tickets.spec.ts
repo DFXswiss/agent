@@ -7,7 +7,7 @@ import { expect, type Page } from '@playwright/test';
 import { test } from '../fixtures/test.ts';
 import { mainSession, TASK_PATH } from '../helpers/director.ts';
 import { layoutProblems } from '../helpers/layout-checks.ts';
-import { freshUser } from '../helpers/tasks.ts';
+import { closeMoreFilters, freshUser, openMoreFilters } from '../helpers/tasks.ts';
 import { openPage } from '../helpers/nav.ts';
 
 /**
@@ -21,15 +21,6 @@ async function openTasks(page: Page): Promise<void> {
   await expect(page.getByTestId('tasks.landing')).toBeVisible();
   await page.getByTestId('tasks.summary.link.total').click();
   await expect(page.getByTestId('tasks.overview')).toBeVisible();
-}
-
-/** Opens the disclosure "More filters" that owns the secondary task filters, unless it is open. */
-async function openMoreFilters(page: Page): Promise<void> {
-  const more = page.getByTestId('tasks.filters.more');
-  await expect(more).toBeVisible();
-  if ((await more.getAttribute('data-open')) === 'true') return;
-  await page.getByTestId('tasks.filters.more.toggle').click();
-  await expect(more).toHaveAttribute('data-open', 'true');
 }
 
 /** The page 375 px wide (a small phone): no layout problem and no horizontal scroll; then the size of before. */
@@ -134,16 +125,21 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   await page.getByTestId('tickets.filter.github-org').fill('');
   await page.getByTestId('tickets.filter.github-repo').fill('acme/web');
   await expect(page.getByTestId('tasks.empty')).toBeVisible();
-  // the filters behind "More filters" that are set are chips above the list; "Reset" clears them all
-  await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(2);
-  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="status"]')).toContainText('To do');
-  await expect(page.locator('[data-testid="tasks.active-filters.item"][data-key="githubRepo"]')).toContainText(
-    'acme/web',
-  );
-  await page.getByTestId('tasks.active-filters.reset').click();
-  await expect(page.getByTestId('tasks.active-filters.item')).toHaveCount(0);
-  await expect(page.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+  // the filters behind "More filters" that are set are counted there and are chips of the bar above the list; its
+  // one "Reset" clears them all
+  await closeMoreFilters(page);
+  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters (2 active)');
+  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(2);
+  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="status"]')).toContainText('To do');
+  await expect(page.locator('[data-testid="calm.filter.chip"][data-key="githubRepo"]')).toContainText('acme/web');
+  await expect(page.getByTestId('calm.filter.reset')).toHaveCount(1);
+  await page.getByTestId('calm.filter.reset').click();
+  await expect(page.getByTestId('calm.filter.chip')).toHaveCount(0);
+  await expect(page.getByTestId('calm.filter.more')).toHaveText('More filters');
   await expect(rows).toHaveCount(2);
+  await openMoreFilters(page);
+  await expect(page.getByTestId('tickets.filter.github-repo')).toHaveValue('');
+  await closeMoreFilters(page);
 
   // the task page opens on its tab "Details": the fields, "Edit", the status choice and "Start agent"
   await rows.filter({ hasText: 'Review the invoices' }).getByRole('link').click();
@@ -215,20 +211,24 @@ test('captures tasks without an agent, filters them, edits one and starts its ag
   // the summary of the workgroup: the hub's counters per ticket status
   await expect(page.getByTestId('tasks.summary.figure.total')).toContainText('3');
   await expect(page.getByTestId('tasks.summary.figure.completed')).toContainText('1');
-  // the workgroup's full list filters by the ticket status in its bar, the other ticket filters behind "More filters"
+  // the workgroup's full list holds the ticket status and the other ticket filters behind "More filters" of its bar
   await page.goto(`/o/${user.org}/w/${wg}/all`);
   await page.getByTestId('login.submit').click();
   await expect(page.getByTestId('tasks.all')).toBeVisible();
   await expect(listRows).toHaveCount(3);
+  await openMoreFilters(page);
   await page.locator('[data-testid="calm.filter.select"][data-key="status"]').selectOption('completed');
   await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Review the invoices of October']);
+  await closeMoreFilters(page);
   await page.getByTestId('calm.filter.reset').click();
   await expect(listRows).toHaveCount(3);
   await openMoreFilters(page);
+  await expect(page).toHaveURL(/\/all\?filters=1$/);
   await expect(page.getByTestId('tickets.filter.status')).toHaveCount(0);
   await page.getByTestId('tickets.filter.urgency').selectOption('low');
   await expect(listRows.getByTestId('tasks.row.title')).toHaveText(['Plan the launch']);
-  const chip = page.locator('[data-testid="tasks.active-filters.item"][data-key="urgency"]');
+  await closeMoreFilters(page);
+  const chip = page.locator('[data-testid="calm.filter.chip"][data-key="urgency"]');
   await expect(chip).toContainText('Low');
   await chip.click();
   await expect(listRows).toHaveCount(3);
