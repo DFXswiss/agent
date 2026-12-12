@@ -67,7 +67,7 @@ from psycopg_pool import PoolTimeout
 from agent_runner.errors import RunnerError
 from agent_runner.guestlink.client import GuestClient
 from agent_runner.guestlink.errors import GuestError, GuestProtocolError, GuestRefused, GuestUnreachable
-from agent_runner.model import access, ordered, selection
+from agent_runner.model import access, ordered, relay, selection
 from agent_runner.operations import records as operation_records
 from agent_runner.prompts import speaker
 from agent_runner.queries import refetch
@@ -351,8 +351,8 @@ class Starter:
             self.observe(sid, "model")
             request = await self._request(desired, choice)
             guest_made[0] = True
-            await self._create(guest, request, row.id)
-            await self._provision(guest, sid, credential)
+            reported = await self._create(guest, request, row.id)
+            await self._provision(guest, sid, credential, reported)
             # 05 section 6.1 step 4: the sandbox is ready once the session exists and holds its credential
             await self._step(sid, "sandbox_ready")
             self.observe(sid, "sandbox")
@@ -397,8 +397,8 @@ class Starter:
                 # the access is resolved anew (and claimed, ADR-775 section 3): stored before the guest session exists,
                 # as a first start does, so the next transition names the access the session runs on
                 await self._set(sid, model_access=choice.access, model_id=choice.model_id)
-                await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
-                await self._provision(guest, sid, credential)
+                reported = await self._create(guest, await self._request(desired, choice, vm_id=row.id), row.id)
+                await self._provision(guest, sid, credential, reported)
         except StartFailed as exc:
             env.line(f"start_restart_failed session_id={sid} code={exc.reason}")
             if exc.reason == access.CLAIM_UNANSWERED:
@@ -598,7 +598,9 @@ class Starter:
             await amender.amend(env.context, session, request)
         return request
 
-    async def _create(self, guest: GuestClient, request: Mapping[str, Any], vm_id: str) -> None:
+    async def _create(self, guest: GuestClient, request: Mapping[str, Any], vm_id: str) -> str | None:
+        """Create the guest session; keep the boot key its answer names in `runner.session.boot_key` (`boot_key`,
+        `sessions.bootkey`, ADR-538 section 3) and return it for the relay form's grant (`_provision`), or None."""
         try:
             try:
                 answer = await guest.create_session(request)
@@ -615,15 +617,30 @@ class Starter:
             raise StartFailed("sandbox_failed", details) from None
         if answer.get("state") != "sandbox_ready":
             raise StartFailed("sandbox_failed")
-        await self._set(str(request["session_id"]), boot_key=boot_key(answer))
+        reported = boot_key(answer)
+        await self._set(str(request["session_id"]), boot_key=reported)
+        return reported
 
-    async def _provision(self, guest: GuestClient, session_id: str, credential: Mapping[str, Any]) -> None:
+    async def _provision(
+        self, guest: GuestClient, session_id: str, credential: Mapping[str, Any], reported: str | None = None
+    ) -> None:
+        """Put the session's credential to its guest; the relay form (ADR-538 section 3a, `model.relay`) waits for the
+        hub's grant for the boot key the guest `reported` (`sessions.bootkey`) first and fails the start
+        `model_access_unavailable` without one."""
+        if "relay" in credential:
+            try:
+                credential = await relay.ready(self.env, session_id, credential, reported)
+            except relay.NoGrant:
+                raise StartFailed(access.UNAVAILABLE) from None
         try:
-            await guest.put_credential(session_id, credential)
+            answer = await guest.put_credential(session_id, credential)
         except GuestUnreachable:
             raise StartFailed("guest_unreachable") from None
         except GuestError as error:
             raise StartFailed("sandbox_failed", failure.guest_details("credential", error)) from None
+        if "relay" in credential and not await relay.answered(self.env, session_id, answer):
+            # the guest's control process started again between the answer and the provisioning: a new key, a new grant
+            raise StartFailed(access.UNAVAILABLE)
 
     async def _stop_guest(self, session_id: str) -> None:
         with contextlib.suppress(Exception):
