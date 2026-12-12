@@ -18,11 +18,12 @@ export function formatNumber(value: number, locale: Locale): string {
 }
 
 /** A short form of a large number, for the axis of a chart: "2B", "2 Mrd.", "1.25B" – up to two decimals, so a tick at
- *  1.25 B on a step of 250 M reads as the value it stands at. */
+ *  1.25 B on a step of 250 M reads as the value it stands at; grouping always, so a German axis prints "2.500" next
+ *  to "10.000" as the tooltip does, not "2500". */
 export function formatCompact(value: number, locale: Locale): string {
   return numberFormat(
     `${locale} compact`,
-    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2 }),
+    () => new Intl.NumberFormat(locale, { notation: 'compact', maximumFractionDigits: 2, useGrouping: 'always' }),
   ).format(value);
 }
 

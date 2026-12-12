@@ -113,8 +113,8 @@ describe('formats', () => {
     expect(formatCompact(1_250_000_000, 'en')).toBe('1.25B');
     expect(formatCompact(125_000_000, 'en')).toBe('125M');
     expect(formatCompact(1_250_000_000, 'de').replace(/\s/g, ' ')).toBe('1,25 Mrd.');
-    // unchanged by the decimals: German does not shorten thousands and prints them in full
-    expect(formatCompact(1234, 'de')).toBe('1234');
+    // German does not shorten thousands; they are grouped like every other German number
+    expect(formatCompact(1234, 'de')).toBe('1.234');
     expect(formatCompact(10_250, 'de')).toBe('10.250');
   });
 
