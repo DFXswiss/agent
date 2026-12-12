@@ -19,6 +19,7 @@ from urllib.parse import urlencode
 
 from agent_platform.account import Account, Names, check_package_head, needs_platform, unverified
 from agent_platform.batch import Built, build_batch, make_wrap
+from agent_platform.deviceretire import retired_devices
 from agent_platform.errors import PlatformError
 from agent_platform.hub import anon_request, lookup_body, segment
 from agent_runner.crypto import agent as agent_crypto
@@ -149,6 +150,8 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
     state = log.state
     names = account.names(org)
     me = state.member(account.user_id)
+    # ADR-1006 C6: a device the hub marks retired is in no list or count, although the log still names it
+    retired = retired_devices(account, org)
     members = [
         {
             "principal_id": p.id,
@@ -160,8 +163,9 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
             "name_given_by": names.sources.get(p.id, {}).get("by"),
         }
         for p in sorted(state.principals.values(), key=lambda p: p.joined_seq)
-        if p.active
+        if p.active and not (p.kind == DEVICE and p.id in retired)
     ]
+    devices = [p.id for p in state.principals.values() if p.kind == DEVICE and p.id not in retired]
     workgroups = [
         {
             "wg_id": wg.id,
@@ -172,9 +176,7 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
             "my_access": state.wg_access(account.user_id, wg.id),
             # read only because the user is an admin of the org (ADR-058), not by an own grant
             "my_access_inherited": state.inherited(account.user_id, wg.id),
-            "devices": sorted(
-                p.id for p in state.principals.values() if p.kind == DEVICE and state.assigned(p.id, wg.id)
-            ),
+            "devices": sorted(device for device in devices if state.assigned(device, wg.id)),
         }
         for wg in sorted(state.workgroups.values(), key=lambda wg: wg.created_seq)
     ]
@@ -199,7 +201,9 @@ def org_show(account: Account, org: str) -> dict[str, Any]:
         "role": None if me is None else me.role,
         "members": members,
         "workgroups": workgroups,
-        "org_devices": sorted(p.id for p in state.principals.values() if state.org_assigned(p.id)),
+        "org_devices": sorted(
+            p.id for p in state.principals.values() if state.org_assigned(p.id) and p.id not in retired
+        ),
         "open_invites": invites,
         **({"invites": invite_states(account, org, state, names)} if me is not None and me.role == "admin" else {}),
     }

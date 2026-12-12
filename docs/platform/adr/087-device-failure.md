@@ -1,6 +1,8 @@
 # ADR-087: Device failure – interrupted cloud sessions continue on another device, temporary VMs start again
 
-Status: Accepted (2026-11-25)
+Status: Accepted (2026-11-25); amended by ADR-1006 (2026-12-12): a device a platform operator retired (`retired_at`)
+has failed at once, whatever `offline_since` says (§1), and its sessions end `stopped` with `device_failed` instead of
+waiting when no placement is found (§3 point 2), since a retired device never comes back
 
 - [KONZEPT](../KONZEPT.md): [Idee 44](../KONZEPT.md#k-idee-44), [§16 Punkt 5](../KONZEPT.md#k-16-b5) and [§16 Punkt 7](../KONZEPT.md#k-16-b7), [Idee 38](../KONZEPT.md#k-idee-38), [E-02](../KONZEPT.md#e-02), [E-04](../KONZEPT.md#e-04), [E-05](../KONZEPT.md#e-05), [E-19](../KONZEPT.md#e-19)
 - Deviates from DESIGN.md: no
@@ -45,6 +47,9 @@ ADR-083 (ordered prompt queue) and ADR-049 (the hub's next attempt after a refus
   device clock; a hub outage does not age devices (the expiry after a hub restart writes the restart time, and devices
   reconnect within seconds).
 - A device has **failed** while it is not online and `offline_since <= now - AGENT_HUB_DEVICE_FAILOVER_SECONDS`.
+  Exception (ADR-1006): a device a platform operator retired (`retired_at` set) has failed at once, whatever its
+  presence and `offline_since` say; its offline time (the detail of `session.interrupted`) is `offline_since`, else
+  the time of its retirement. The signal `device.retired` runs the sweep right after the retirement.
 
 ### 2. Interrupted sessions (state "interrupted - device failed")
 - The job `failover.sweep` (every 15 s, in every hub process) works task by task, each in its own transaction: the
@@ -76,12 +81,15 @@ For every task whose newest main session is live on a failed device (interrupted
    **without the failed device**. When the failed device belongs to an organization (`device.kind = 'org'`), only
    other devices of **that organization** qualify: a session on own hardware moves only to the organization's further
    own devices, never to DFX devices. A session on a DFX device moves to any candidate. A task pinned to the failed
-   device moves as well (changed by rule [E-78](../KONZEPT.md#e-78) point 6, pull request #960: a chosen device is a
-   preference, and when the work fails there the hub gives it to another device; before, such a task waited). The rule binds
+   device has no candidate: it waits for that device (choosing "Automatic" moves it at the next sweep; a retired device
+   is waited for by no task, point 2). The rule binds
    the hub's own move; a later follow-up is placed by the scheduler as any new session.
 2. `choose` of ADR-075 decides. **No placement** (only one device, others full or offline): nothing changes; the task
    stays `scheduling/device_failed` (active session) or `idle` (idle session: a follow-up waits for the device as
-   before, KOR-46), and the next sweep tries again.
+   before, KOR-46), and the next sweep tries again. Exception (ADR-1006): when the failed device is retired, the
+   task's live sessions on it end `stopped` with `device_failed` at once, without a successor, their prompts carried
+   over without a new session and their operations ended (§4), as in the case of a closed task - the task does not
+   wait for a device that never comes back.
 3. **Placement:** in one transaction the hub ends the lost main session `stopped` with the reason **`device_failed`**
    (audit `session.stopped`, actor the hub) and every other live session of the task on the failed device (its
    subagents) the same way, ends their operations (§4), sends the device the hint `reconcile` (dropped while it is

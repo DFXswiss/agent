@@ -12,7 +12,9 @@
   hardware name its runner proposed (`name_hint`) and, for a platform device, `serves` (ADR-471: the organizations it
   serves, whether it joined this one by itself, its sessions and VMs), and a device the log does not know is not
   shown. For an admin a
-  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`).
+  device without a label gets that proposal as its label once, without a question (`label_unnamed`, `named`). A device
+  whose hub row carries a retirement mark (`retired`, ADR-1006) is in no row; an admin gets each retired org device
+  still in the log under `retired` with the `member remove` that takes it out (`next`).
 - `device unassign`: `device_unassign` plus the rotation of R (`membership.submit`), then the credential-key check;
   with `--org` instead of `--wg` the end of an assignment to the whole organization (`device_unassign_org`, ADR-075).
 - `device rename`: a new `device.profile` event (org scope, `ref` = device) sealed with the current org key.
@@ -28,7 +30,7 @@ import argparse
 from datetime import UTC, datetime, timedelta
 from typing import Any, cast
 
-from agent_platform import credkey, membership
+from agent_platform import credkey, deviceretire, membership
 from agent_platform.account import Account, unverified
 from agent_platform.batch import build_batch
 from agent_platform.commands import Context, Tree
@@ -122,28 +124,38 @@ def _hub_row(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _hub_rows(account: Account, org: str) -> dict[str, dict[str, Any]]:
-    answer = account.call("GET", f"/v1/orgs/{segment(org)}/devices")
-    rows = answer.get("devices")
-    if not isinstance(rows, list) or not all(isinstance(row, dict) and "device_id" in row for row in rows):
-        raise unverified("response_invalid")
-    return {str(row["device_id"]): _hub_row(row) for row in rows}
+def _hub_rows(account: Account, org: str) -> tuple[dict[str, dict[str, Any]], dict[str, dict[str, str]]]:
+    """The hub's rows by device and the retirement marks of the retired devices among them."""
+    rows = deviceretire.org_rows(account, org)
+    marks = {str(row["device_id"]): deviceretire.retirement(row) for row in rows}
+    retired = {device: mark for device, mark in marks.items() if mark is not None}
+    return {str(row["device_id"]): _hub_row(row) for row in rows}, retired
 
 
 def _order(state: OrgState) -> list[str]:
     return sorted(state.workgroups, key=lambda wg: (wg != state.default_wg, wg))
 
 
-def device_rows(account: Account, org: str) -> list[dict[str, Any]]:
+def device_rows(account: Account, org: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """The device rows of the org's list and its retired org devices (ADR-1006 C6, C10): a device of the verified log
+    whose hub row carries a retirement mark is in no row; a retired org device still in the log is named with its
+    mark and the removal an admin owes (`next`). A retired platform device is only left out: the platform root's
+    decertification takes it out of the org's log by itself (C9)."""
     state = account.org_log(org).state
     platform = account.platform() if account.platform_root else None
     excluded = frozenset() if platform is None else platform.excluded(state)
-    hub = _hub_rows(account, org)
+    hub, marks = _hub_rows(account, org)
     names = labels(account, org)
-    devices = sorted(
+    members = sorted(
         (p for p in state.principals.values() if p.kind == DEVICE and p.active),
         key=lambda p: (-p.joined_seq, p.id),
     )
+    devices = [p for p in members if p.id not in marks]
+    retired = [
+        {"device_id": p.id, "retired": marks[p.id], "next": deviceretire.remove_command(org, p.id)}
+        for p in members
+        if p.id in marks and p.platform_seq is None
+    ]
     return [
         {
             "device_id": p.id,
@@ -156,7 +168,7 @@ def device_rows(account: Account, org: str) -> list[dict[str, Any]]:
             "hub": hub.get(p.id),
         }
         for p in devices
-    ]
+    ], retired
 
 
 def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> list[str]:
@@ -184,9 +196,16 @@ def label_unnamed(account: Account, org: str, rows: list[dict[str, Any]]) -> lis
 
 
 def _org_devices(account: Account, org: str) -> dict[str, Any]:
-    rows = device_rows(account, org)
+    rows, retired = device_rows(account, org)
     named = label_unnamed(account, org, rows)
-    return {"org_id": org, "devices": rows, **({"named": named} if named else {})}
+    # the retired org devices only for an admin, who alone can remove them (ADR-1006 C10)
+    owed = retired if retired and account.org_log(org).state.is_admin(account.user_id) else []
+    return {
+        "org_id": org,
+        "devices": rows,
+        **({"named": named} if named else {}),
+        **({"retired": owed} if owed else {}),
+    }
 
 
 def device_list(account: Account, org: str | None) -> dict[str, Any]:

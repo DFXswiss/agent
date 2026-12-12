@@ -26,6 +26,9 @@ import {
   loadOrgDevices,
   memoryFigures,
   renameDevice,
+  RETIRED_MAX_PAGES,
+  retiredDeviceIds,
+  retiredOrgDevices,
   selectDeviceLabels,
   unassignOrgPlan,
   unassignPlan,
@@ -38,6 +41,8 @@ import { putEvents } from '../../../src/core/store/slices/events';
 import { orgEntry, setPlatform } from '../../../src/core/store/slices/orgs';
 import type { Store } from '../../../src/core/store/store';
 import figures from '../../../../contracts/fixtures/api/org-devices.response/valid/capacity-figures.json';
+import retiredFixture from '../../../../contracts/fixtures/api/org-devices.response/valid/retired.json';
+import retiredWithoutReason from '../../../../contracts/fixtures/api/org-devices.response/invalid/retired-without-reason.json';
 import type { Actor } from '../log/world';
 import { idOf } from '../log/world';
 import { holds, orgWorld, type OrgWorld } from './world';
@@ -60,6 +65,9 @@ const FIGURES = {
   load: null,
   session_limit: null,
 } as const;
+
+/** The retirement mark of a device a platform operator retired (ADR-1006). */
+const RETIRED = { at: '2026-12-12T10:15:30.123Z', by: '01930003-0000-7000-8000-000000000009', reason: 'broken' };
 
 const hubRow = (id: string, extra: Partial<HubDevice> = {}): HubDevice => ({
   device_id: id,
@@ -342,6 +350,46 @@ describe('the hub list', () => {
     }
   });
 
+  it('reads the retirement mark of a row (ADR-1006 C6) and refuses a malformed one', async () => {
+    const { w } = await setup();
+    const rows = [hubRow('d1', { retired: RETIRED }), hubRow('d2', { retired: null }), hubRow('d3')];
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: rows }));
+    expect((await loadOrgDevices(w.context, w.org)).rows).toEqual(rows);
+    for (const retired of ['yes', { ...RETIRED, at: 'yesterday' }, { ...RETIRED, by: null }]) {
+      w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [{ ...hubRow('d'), retired }] }));
+      expect(await refusal(loadOrgDevices(w.context, w.org))).toBe('unavailable');
+    }
+    // the shared fixtures of the contract (contracts/fixtures/api/org-devices.response)
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => retiredFixture);
+    const read = (await loadOrgDevices(w.context, w.org)).rows;
+    expect(read.map((row) => row.retired)).toEqual([retiredFixture.devices[0]!.retired, null]);
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, () => retiredWithoutReason);
+    expect(await refusal(loadOrgDevices(w.context, w.org))).toBe('unavailable');
+  });
+
+  it('collects the retired devices over every page, at most the pages of the hub cap (ADR-1006 C6)', async () => {
+    const { w } = await setup();
+    const pages: Record<string, unknown> = {
+      first: { devices: [hubRow('d1', { retired: RETIRED }), hubRow('d2', { retired: null })], next_before: 'c1' },
+      c1: { devices: [hubRow('d3'), hubRow('d4', { retired: RETIRED })] },
+    };
+    w.client.on(`GET /v1/orgs/${w.org}/devices`, (_body, target) => {
+      const before = new URL(target, 'https://hub.example').searchParams.get('before');
+      return pages[before ?? 'first'];
+    });
+    expect([...(await retiredDeviceIds(w.context, w.org))]).toEqual(['d1', 'd4']);
+    expect(w.client.of(`GET /v1/orgs/${w.org}/devices`)).toHaveLength(2);
+    // a list that never ends: the reads stop at the hub's cap
+    const endless = await setup();
+    endless.w.client.on(`GET /v1/orgs/${endless.w.org}/devices`, () => ({
+      devices: [hubRow('d1', { retired: RETIRED })],
+      next_before: 'again',
+    }));
+    expect([...(await retiredDeviceIds(endless.w.context, endless.w.org))]).toEqual(['d1']);
+    expect(endless.w.client.of(`GET /v1/orgs/${endless.w.org}/devices`)).toHaveLength(RETIRED_MAX_PAGES);
+    expect(RETIRED_MAX_PAGES).toBe(50);
+  });
+
   it('reads pages of 200 below a cursor', async () => {
     const { w } = await setup();
     w.client.on(`GET /v1/orgs/${w.org}/devices`, () => ({ devices: [hubRow('d3')], next_before: 'c2' }));
@@ -400,6 +448,26 @@ describe('device rows', () => {
     for (const id of [a.dev1!.id, a.pdev!.id]) principals.set(id, { ...principals.get(id)!, joinedSeq: 1 });
     const same = deviceRows(state.with({ principals }), platform, [], new Map()).map((row) => row.id);
     expect(same).toEqual([a.dev1!.id, a.pdev!.id].sort());
+  });
+
+  it('leaves retired devices out and names the retired org devices that are still members (ADR-1006)', async () => {
+    const { w, a } = await setup({ private: true });
+    const platform = w.hub.platform!.state;
+    const hub = [
+      hubRow(a.dev1!.id, { retired: RETIRED }),
+      hubRow(a.dev2!.id, { retired: null }),
+      hubRow(a.pdev!.id, { kind: 'platform', retired: RETIRED }),
+    ];
+    const labels = new Map([[a.dev1!.id, 'Old Mac']]);
+    // in no list, so in no count and no choice built from the rows
+    expect(deviceRows(w.world.state, platform, hub, labels).map((row) => row.id)).toEqual([a.dev2!.id]);
+    // the admins owe the removal of the org device only; a retired platform device is only left out
+    const owed = retiredOrgDevices(w.world.state, platform, hub, labels);
+    expect(owed.map((item) => item.row.id)).toEqual([a.dev1!.id]);
+    expect(owed[0]).toMatchObject({ row: { label: 'Old Mac', kind: 'org' }, retired: RETIRED });
+    // nothing retired: nothing owed, every device listed
+    expect(retiredOrgDevices(w.world.state, platform, [], labels)).toEqual([]);
+    expect(deviceRows(w.world.state, platform, [], labels)).toHaveLength(3);
   });
 
   it('reads labels from verified device.profile events, the newest winning', () => {

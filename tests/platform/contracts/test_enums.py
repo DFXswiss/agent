@@ -483,6 +483,8 @@ def test_outbox_audit_actions() -> None:
     assert document["actions"] == expand(SPEC_OUTBOX_AUDIT)
 
 
+DEVICE_RETIRE_AUDIT = "device.retire"
+"""ADR-1006 (contracts/changes/DEVICE-RETIRE.md): a platform operator retired a device that will not return."""
 CONTEXT_OVERFLOW_AUDIT = "session.context_fact"
 """ADR-064 section 1a (contracts/changes/CONTEXT-OVERFLOW.md): a fact of a conversation that no longer fits."""
 NOT_CHANGE_AUDIT = frozenset({"SPEC_OUTBOX_AUDIT"})

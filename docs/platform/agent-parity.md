@@ -241,6 +241,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | platform-invites | screens/platform-invites (every user while the switch `open_platform_invites` is on, ADR-079) | `platform invite\|list\|revoke` | done |
 | platform-settings | screens/platform-invites (whether the user may invite: role or switch of the verified platform log, ADR-079) | `platform settings` | done |
 | platform-fleet | screens/platform-fleet (every device and VM of the platform for platform admins, role operator or inviter; names only where the admin decrypts them; calm pages, ADR-796: the hub's summary and ten devices on `/platform/fleet`, every device on `/platform/fleet/all`, the VMs of one device on `/platform/fleet/:device`) | `platform fleet` | done |
+| platform-device-retire | screens/platform-fleet (retire an offline device that will not return, for platform operators, at the end of `/platform/fleet/:device`, confirmed with a reason; ADR-1006, feature `device_retirement`) | `device retire --device --reason` | done |
 | task-model-access | screens/task (the card that connects the Claude subscription after `model_access_unavailable`; the hub continues the task, ADR-079) | `task show`, `claude connect` | done |
 | task-auto-assign | screens/home (an admin's first task in a workgroup without a device assigns a platform device, ADR-079) | `task create` | done |
 | security | screens/security | `security` | done |
@@ -403,6 +404,7 @@ main orchestrator needs the fresh proof of a sign-in method of the account for e
 | `POST /v1/passkeys/register/begin` | register, passkey-add |
 | `POST /v1/passkeys/register/finish` | register, passkey-add, recover |
 | `DELETE /v1/passkeys/{credential}` | passkey-remove |
+| `POST /v1/platform/devices/{device}/retire` | platform-device-retire |
 | `GET /v1/platform/fleet` | platform-fleet |
 | `GET /v1/platform/invites` | platform-invites |
 | `POST /v1/platform/invites` | platform-invites |

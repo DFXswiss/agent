@@ -355,6 +355,11 @@ counts as "no limit" (the behaviour before this ADR).
 > - **No drain.** The switch stops and moves nothing. To evacuate a device the operator stops its runner service; after
 >   `AGENT_HUB_DEVICE_FAILOVER_SECONDS` the move of ADR-087 continues its tasks elsewhere (runbook
 >   `device-certification.md` §5).
+  *Amended 2026-12-12 by [ADR-1006](1006-retiring-a-device-that-will-not-return.md): next to the pause the platform
+  operator has a second device control, the retirement of an offline device that will not return (`POST
+  /v1/platform/devices/{device}/retire`, `agent-platform device retire`): it sets the state `removed` for good, ends the
+  device's sessions through the move of ADR-087 at once, also when no other device can take them, and takes the device
+  out of every list. The pause columns of a retired device stay as they are.*
 > - Open follow-ups: an alert for a device closed longer than a limit; showing the pause in the web's platform overview
 >   (06-web.md §7.6); the moves of ADR-631 (a device short of room) must take the same candidates when they are built.
 > - Not chosen: a new `device.state` value (every reader of the state - log projection, keys, presence, the device's

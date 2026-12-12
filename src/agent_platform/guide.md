@@ -603,6 +603,7 @@ agent-platform device profile --device <device_id> --target control --vm arp-48c
 agent-platform device profile --device <device_id> --target control --vm <vm_id> --seconds 30  # py-spy (operators)
 agent-platform device pause --device <device_id> --reason "hardware maintenance"  # no new sessions there; running ones go on (operators)
 agent-platform device resume --device <device_id>             # the device takes new sessions again (operators)
+agent-platform device retire --device <device_id> --reason "Mac mini broken for good"  # an offline device that will not return, for good (operators)
 agent-platform window install                    # this Mac: "DFX Cloud Task" on the desktop, the web's tmux button
 agent-platform window new                        # a new task on the platform; its Claude Code opens in this terminal
 agent-platform window new --model <model_id>     # the same on a chosen model (the desktop program asks nothing)
@@ -620,6 +621,15 @@ agent-platform browser show --session <session_id> [--browser <browser_id>] [--l
 agent-platform browser frames --session <session_id> --output pictures                     # the recorded pictures
 agent-platform browser frames --session <session_id> --output live --follow [--kbps 1000] [--seconds 60]   # watch live
 ```
+
+**Retiring a device** (ADR-1006, platform operators, only while the hub has `device_retirement` switched on; else
+`hub_refused` `device_retirement_off` and nothing is sent): `device retire` is for an offline device that will never
+come back, and it cannot be undone. The hub refuses the device from then on, ends its sessions, marks its VMs deleted,
+revokes its keys at the hub and takes it out of every list; the device can only return as a new device with a new
+enrollment. An online device is refused (`device_online`): use `device pause` for maintenance. What the hub cannot sign
+stays owed and is named in `owed` and `next`: for a platform device the platform root's `agent-hub platform decertify`,
+for a device of an organization `agent-platform member remove --org <org_id> --user <device_id>`, run by an admin of
+that organization. `device list` leaves a retired device out and shows such an admin the owed removal under `retired`.
 
 **A cloud task in your terminal** (KONZEPT E-51 and E-56, ADR-484, ADR-544): `window install` puts the program "DFX
 Cloud Task" on your user's desktop. A double click asks nothing: it starts a new task on the platform and, once its
