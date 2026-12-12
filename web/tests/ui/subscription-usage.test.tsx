@@ -246,6 +246,8 @@ describe('who used how much: the landing page', () => {
     onUsage(t, () => answer('five_hour', [entry(t), foreign(t), near, pool], people));
     open(t);
     await waitFor(() => expect(persons()).toHaveLength(2));
+    // the names of the own subscriptions follow once their records are opened (owner rule 2026-12-12)
+    await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
     expect(t.client.of(USAGE)[0]!.target).toBe('/v1/me/subscriptions/usage?period=five_hour');
     // the figures of the people, as the hub counts them
     expect([...screen.getByTestId('subusage.overview.figures').children].map((node) => node.textContent)).toEqual([
@@ -552,6 +554,8 @@ describe('who used how much: the full list', () => {
     onUsage(t, () => ({ period: 'five_hour', subscriptions: list(t) }));
     const { router } = open(t, '/subscriptions/usage/all');
     await waitFor(() => expect(screen.getByTestId('subusage.all.rows')).toHaveAttribute('data-total', '4'));
+    // the names of the own subscriptions follow once their records are opened (owner rule 2026-12-12)
+    await screen.findByText('Team');
     expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Usage of all subscriptions');
     const back = screen.getByTestId('subusage.all.back');
@@ -702,7 +706,8 @@ describe('who used how much: the rest of the people and the subscriptions', () =
     expect(screen.getByTestId('subusage.overview.remainder')).toHaveTextContent('Show 2 unused subscriptions');
     fireEvent.click(screen.getByTestId('subusage.people.detail.toggle'));
     expect(screen.getAllByTestId('subusage.people.sub')).toHaveLength(1);
-    expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^Team$/);
+    // the name follows once the record is opened (owner rule 2026-12-12)
+    await waitFor(() => expect(screen.getByTestId('subusage.people.sub.link')).toHaveTextContent(/^Team$/));
   });
 
   it('orders people of equal tokens on the full list by the hub, refuses an invalid span and waits for the subscriptions', async () => {
@@ -744,7 +749,8 @@ describe('who used how much: one subscription', () => {
     const { router } = open(t, `/subscriptions/usage/${SUB}`);
     await waitFor(() => expect(people()).toHaveLength(2));
     expect(screen.getByRole('main')).toHaveAttribute('data-calm-page', 'full-list');
-    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Team$/);
+    // the name follows once the record is opened (owner rule 2026-12-12)
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Team$/));
     expect(screen.getByTestId('subusage.detail.back')).toHaveAttribute('href', '/subscriptions/usage');
     expect(screen.getByTestId('subusage.detail.rows').closest('[data-list]')).toHaveAttribute(
       'data-list',
@@ -1010,7 +1016,8 @@ describe('the pages of "Who used how much"', () => {
     cleanup();
     mount(t, routes as never, `/subscriptions/usage/${SUB}`);
     expect(await screen.findByTestId('subusage.detail')).toBeVisible();
-    expect(await screen.findByRole('heading', { level: 1 })).toHaveTextContent('Team');
+    // the name follows once the record is opened (owner rule 2026-12-12)
+    await waitFor(() => expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Team'));
   });
 
   it('is linked from "My subscriptions", which reads no usage overview, and links back', async () => {

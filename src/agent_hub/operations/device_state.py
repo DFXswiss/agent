@@ -1,7 +1,7 @@
 """The sections `limits` and `remote_children` of `GET /v1/device/state` (ADR-088 section 2, ADR-631 section 7;
 extension point `<area>/device_state.py:SECTION`).
 
-- `limits`: `{"api": 1, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
+- `limits`: `{"api": 2, "subagent_max_depth", "subagent_max_running", "subagent_max_total",
   "subagent_max_runtime_seconds"}` - the subagent limits of this hub (`AGENT_HUB_SUBAGENT_*`, 0 = no limit). It is the
   one source of the runner: its pre-check of `subagent.request`, the runtime end of children, `get_context.limits` and
   the harness context. A runner that gets no section (an older hub) does no local pre-check and shows the limits as
@@ -23,7 +23,9 @@ from typing import Any
 from agent_hub.device.state import Section, StateRequest
 from agent_hub.operations import remote
 
-API = 1
+API = 2
+"""1: the limits (ADR-088); 2: the hub also takes `label_ci` in a registration and refuses the types that set labels
+without it (ADR-983, `agent_hub.operations.labels`)."""
 
 
 def provide(request: StateRequest) -> Mapping[str, Any]:

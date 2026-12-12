@@ -9,6 +9,10 @@
     {
       "name": "auto_merge",
       "file": "modes/auto_merge.json"
+    },
+    {
+      "name": "monitor",
+      "file": "modes/monitor.json"
     }
   ]
 }

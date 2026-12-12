@@ -329,6 +329,11 @@
     "body": "Diese Art von Eintrag ist für diesen Autor oder an diesem Ort nicht erlaubt.",
     "action": "Wenn es wieder passiert, melde dich mit dem Fehlercode beim Support."
   },
+  "label_forbidden": {
+    "title": "Das Label ci erst nach Review 1",
+    "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+    "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
+  },
   "last_admin": {
     "title": "Letzte Administration",
     "body": "Die Organisation braucht mindestens eine Administratorin oder einen Administrator.",

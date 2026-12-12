@@ -297,10 +297,11 @@ def _record(path: Path, operation_id: str, moment: datetime) -> bool:
 
 class OffWatch:
     """Whether the bridge was switched off while a question or a command runs: the local marker (`host off` on this
-    computer) at every look, the hub's switch (`hub_on`, another computer or the web) asked every `HUB_CHECK_SECONDS`
-    in a thread of its own, whose last answer `off` only reads - a hub that hangs (up to its request timeouts) never
-    delays the local marker, the command's timeout or the question's end (Review 1 pass 5 of #998). A hub that reports
-    the bridge off is written to the local marker as well, so a LaunchAgent's restart stays off."""
+    computer) at every look, the hub's switch (`hub_on`: `host off` with the agent tool on another computer) asked
+    every `HUB_CHECK_SECONDS` in a thread of its own, whose last answer `off` only reads - a hub that hangs (up to its
+    request timeouts) never delays the local marker, the command's timeout or the question's end (Review 1 pass 5 of
+    #998). A hub that reports the bridge off is written to the local marker as well, so a LaunchAgent's restart stays
+    off."""
 
     def __init__(self, home: Home, hub_on: Any = None, clock: Any = time.monotonic) -> None:
         self.home = home

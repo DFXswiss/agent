@@ -74,7 +74,7 @@ def test_the_catalogue_lists_the_test_mode_only_where_configured(ops: Ops) -> No
     response = ops.scene.reader.browser.get("/v1/modes")
     assert response.status_code == 200, response.text
     assert response.json() == {"modes": catalog.offered(True)}
-    assert [entry["name"] for entry in response.json()["modes"]] == ["test", "auto_merge"]
+    assert [entry["name"] for entry in response.json()["modes"]] == ["test", "auto_merge", "monitor"]
     state = ops.hub.app.state
     state.hub = replace(state.hub, config=replace(state.hub.config, modes_test=False))
     # auto_merge (ADR-695) is offered everywhere; only the test mode needs the test configuration

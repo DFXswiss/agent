@@ -1,0 +1,34 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/topic.workflow.json",
+  "title": "audit detail topic.workflow",
+  "description": "detail of audit rows with action topic.workflow: an admin gave a topic another workflow (ADR-906 section 1); the target is the topic. The workflow it uses now and the one before, null for the built-in default workflow. The tasks the hub moved with it each have a row task.fields with cause workflow_change. Metadata only (02-data-model.md section 2.9); every value is flat (string of printable ASCII up to 256 characters, integer, boolean or null) like the generic detail of api/org-audit.response.json.",
+  "type": "object",
+  "properties": {
+    "workflow_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "from_workflow_id": {
+      "anyOf": [
+        {
+          "$ref": "../common.json#/$defs/uuid"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "workflow_id",
+    "from_workflow_id"
+  ],
+  "additionalProperties": false
+}

@@ -283,8 +283,10 @@ agent-platform subscriptions summary            # add --fable for what is left f
 ```
 
 and quote its `lines` and figures as they are: they are the figures of the page "My subscriptions", computed by the
-hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, and
-every subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
+hub ("net x% free", "usable now: x of y", the next release, when each category is 50, 75 and 100 % free again, the
+subscriptions that do not recover without an action - "not recovering without an action (left out of the preview):
+3 refused by the provider (a new login), 1 not usable without a known end", as data `not_recovering` - and every
+subscription with its own figure). Never add up, average or multiply the windows of `subscriptions list`, the
 shares of `subscriptions usage` or anything else into a figure of your own: the hub counts what you cannot see (which
 subscriptions count, the token files of the platform, the rule of the windows), so a figure of your own is wrong.
 
@@ -444,7 +446,43 @@ agent-platform task link --task <task_id> --to <other_task_id> --kind blocks
 # kinds: relates, blocks, blocked-by, duplicates, duplicated-by; shown on both tasks
 agent-platform task links --task <task_id>
 agent-platform task unlink --task <task_id> --link <link_id>
+agent-platform task watch --task <task_id>      # you are told of its changes (status, person, urgency, topic)
+agent-platform task unwatch --task <task_id>    # its creator, each assignee and each mentioned person watch by themselves
+agent-platform task watchers --task <task_id> [--limit N] [--before <next_before>]   # who watches, with the hub's total
+agent-platform task watchers --task <task_id> --add <user_id>   # another person watches (needs the right to write)
+agent-platform task mention --task <task_id> --user <user_id> --text "@[Ada](user:<user_id>) please look"
+# sends the text as a prompt and tells the hub whom it mentions (the hub cannot read the text): they watch the task
+# and are notified. For a text you wrote before: --event <event_id> (the event_id `whiteboard add` answers)
 agent-platform task history --task <task_id>    # who changed which field when, old and new value, oldest first
+```
+
+Workflows, statuses and resolutions (work management; where the hub has it switched off every command below ends with
+`work_management_off`). The three statuses `todo`, `inProgress`, `completed` are the categories of a status: a topic
+uses the built-in default workflow, whose statuses are the three categories, or a workflow of its own with further
+statuses, transitions and conditions, which the hub enforces. `task edit --status` moves a task to the default status
+of a category; `task move` to any status of the workflow of its topic.
+
+```sh
+agent-platform task transitions --task <task_id>   # the moves the task may take now and what blocks each
+agent-platform task move --task <task_id> --to "In review"            # a status by name or ID
+agent-platform task move --task <task_id> --to Done --resolution "Won't do"   # or --resolution none
+# refused: transition_not_allowed, or condition_failed with `conditions` (assignee_required, resolution_required)
+agent-platform workflow list --org <org_id>                           # --archived: the archived ones as well
+agent-platform workflow show --org <org_id> --workflow <workflow_id>
+# admins: a workflow as a JSON file {name, statuses: [{name, category, default?}], transitions: [{from, to, name?,
+# conditions?}]}; exactly one default status per category; --workflow writes the next version of a stored one
+agent-platform workflow save --org <org_id> --file workflow.json
+agent-platform workflow archive --org <org_id> --workflow <workflow_id>      # only while no topic uses it
+agent-platform workflow unarchive --org <org_id> --workflow <workflow_id>
+agent-platform resolution list --org <org_id>
+agent-platform resolution save --org <org_id> --name "Won't do"       # --resolution <id> renames or moves one
+agent-platform resolution archive --org <org_id> --resolution <resolution_id>   # stays on the tasks that hold it
+agent-platform resolution unarchive --org <org_id> --resolution <resolution_id>
+agent-platform topic work --org <org_id> --topic <topic_id>           # the workflow a topic uses
+agent-platform topic workflow --org <org_id> --topic <topic_id> --workflow <workflow_id>   # or --workflow default
+# --map "<old status>=<new status>" names the status that takes over the tasks of a status of the old workflow
+# names_locked: true where the newest names cannot be opened here - every name is then unknown, not missing
+# moves_pending (workflow save, topic workflow): tasks still wait to be moved by an earlier change; run it again shortly
 ```
 
 `task show` prints the fields of the task's topic and its labels. Field names, values, label and view names are
@@ -506,17 +544,20 @@ agent-platform task search --org <org_id> --query "assignee = currentUser() AND 
 # --wg <wg_id> instead of --org: one workgroup; --tz <zone>: the days of the query - UTC or a region's zone such as
 # Europe/Zurich (default: this machine's zone, the answer names it as tz; tz_invalid: name the zone under its
 # current name, --tz Asia/Kolkata and not the old Asia/Calcutta, which the hub does not list); an instant is written
-# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state:
+# "2026-12-11T10:00:00.000Z" and lies, like a day, in the years 1900 to 2999; --state <task state>; --group-by workgroup|topic|status|priority|assignee|reporter|state|workflow_status|resolution:
 # also the hub's count per value (a query without a client part); a field under its name or an alias (project)
 # fields the hub evaluates: task (#12 or an ID), number, workgroup, topic (project), status, priority (urgency),
-#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation
+#   assignee, reporter (owner), created, updated (activity), closed, state, overview, situation, and with work
+#   management workflow_status (a task's own status by name or ID; empty in the default status of its category,
+#   which is asked as status = todo AND workflow_status IS EMPTY), resolution (empty also for the built-in one) and
+#   status_changed (the time of the last status change)
 # fields evaluated here over the rows the hub answers: title (summary), description, text, label (labels),
 #   repository (repo), github_org, cf["<custom field>"] (or cf[<name>] for a name of letters, digits, _ . -)
 # operators: = != < <= > >= ; IN (a, b) / NOT IN ; IS EMPTY / IS NOT EMPTY ; ~ and !~ (contains, texts only)
 # values: names or IDs (a text with spaces or a keyword in quotes), numbers, days 2026-12-01, durations -7d +2w 3h 30m
 #   (now moved by them), currentUser(), now(), and startOfDay(), endOfDay(), startOfWeek(), endOfWeek() - these
-#   four with an optional duration, startOfDay(-1d) - and after IN the list linkedTasks(#12[, relates|blocks|
-#   duplicates]); tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
+#   four with an optional duration, startOfDay(-1d) - and after IN the lists linkedTasks(#12[, relates|blocks|
+#   duplicates]) and watchedBy(<person>|currentUser()), the tasks a person watches; tokens are separated by spaces, tabs or line breaks; at most eight brackets and one function
 #   inside a function; now is taken once per search here, and by the hub at each of its requests
 # a sealed value that is not of the type of its field (a number where a text stands, a text that names no day) is
 #   no value, like a missing one: every comparison with it is false, also != , NOT IN and !~ ; IS EMPTY finds it.
@@ -753,9 +794,10 @@ first.
 **Pull requests** (the pull requests your user's tasks created, and those linked to a task by their address):
 
 ```sh
-agent-platform pr list --wg <wg_id>                    # or --task <task_id>, --org <org_id>; --no-status, --fresh
+agent-platform pr list --wg <wg_id>                    # the open ones with the kept state, at once; or --task, --org; --all, --fresh (slow: asks a device)
 agent-platform pr show https://github.com/<owner>/<name>/pull/<n>          # every task and session on it, roles, state; also owner/name#n
 agent-platform pr who https://github.com/<owner>/<name>/pull/<n>           # who made it: person, task, session; others; else its GitHub author
+agent-platform pr responsible https://github.com/<owner>/<name>/pull/<n>   # the responsible task (number, title, link) and person (assignee, else who opened it), at once
 agent-platform pr link https://github.com/<owner>/<name>/pull/<n> --task <task_id>
 agent-platform pr unlink https://github.com/<owner>/<name>/pull/<n>        # only links a person made
 agent-platform pr fix-conflicts https://github.com/<owner>/<name>/pull/<n> # the task's session merges the base in
@@ -764,7 +806,8 @@ agent-platform wg auto-merge --wg <wg_id>              # the workgroup's switch 
 ```
 
 **Auto-merge** (ADR-695): the platform, never a session, merges a pull request into an allowed base such as `develop`
-once every condition holds on its current head (the A38 guard green, a second review without defects, the checks, no
+once every condition holds on its current head (the A38 guard green, or in a repository without the guard the
+approval gate's `agent/approval`, a second review without defects, the checks, no
 conflict, the merge criteria). It is never on by default and only a person switches it on: for a task with the working
 mode `auto_merge` (`task create --auto-merge`, short for `--mode auto_merge`), or for one pull request with `pr
 auto-merge ... on` (`off` stops it, `inherit` follows the task; the pull request wins). Nothing merges while the
@@ -1178,11 +1221,14 @@ the time the bridge was last seen; with `wait_seconds` (at most 300) it waits th
 never queued for later. One-time setup on a Mac: a LaunchAgent in your login session (AppleScript, Chrome and your
 files are reachable only from there), for example `~/Library/LaunchAgents/<label>.plist` with `ProgramArguments`
 `agent-platform host on --respect-off`, `RunAtLoad` and `KeepAlive` true, loaded with `launchctl load`. Switching the
-bridge off - `host off` here, or at the hub from another computer or the web - stops a running command or question
-and leaves the off marker on this computer: at once for `host off` here, within seconds for a switch at the hub once
-the hub answers (it is asked in the background, so a hub that is slow or out of reach never delays `host off` here or
-the command's own timeout; while it does not answer, the command runs to its own timeout unless you run `host off`
-here); while the marker is there, every start with `--respect-off` ends at once and switches nothing on. Only your own `host on` (without `--respect-off`) switches it on again.
+bridge off - `host off` here, or `host off` with the agent tool on another computer (the hub's switch; a browser
+cannot switch it) - stops a running command or question and leaves the off marker on this computer: at once for
+`host off` here, within seconds for a switch at the hub once the hub answers (it is asked in the background, so a hub
+that is slow or out of reach never delays `host off` here or the command's own timeout; while it does not answer, the
+command runs to its own timeout unless you run `host off` here). A start with `--respect-off` never switches the
+bridge on: it ends at once while the marker is there, and otherwise asks the hub first - off there (also a `host off`
+on another computer while this one was asleep) writes the marker and ends, and while the hub cannot be asked it serves
+nothing and asks again. Only your own `host on` (without `--respect-off`) switches it on again.
 
 What the question shows is what runs: the whole command and directory, the size and the first 2000 characters of
 standard input or of a file's new content, with every newline, tab, control, invisible or direction-changing character
@@ -1371,6 +1417,7 @@ whole platform (`limit_exceeded`).
 ```sh
 agent-platform notifications list [--unread]                     # each row with the hub's detail and target
 agent-platform notifications read --all                          # or --id <id> (repeatable); unread: the hub's count after it
+agent-platform notifications settings [--set status=off]         # your switch per kind of work management (KEY=on|off)
 agent-platform notifications push-devices                        # apps and browsers that get push notifications
 agent-platform notifications push-remove --id <subscription_id>  # stop push notifications to one of them
 agent-platform quotas                                            # unreadable_since: the login may not read them
@@ -1380,7 +1427,7 @@ agent-platform subscriptions summary --fable --sort least-free   # only Fable; s
 agent-platform subscriptions list                                # every Claude subscription: status, use, readings; `summary` lines
 agent-platform subscriptions usage --period week                # per subscription: who used how much of it in the window
 agent-platform subscriptions usage --period week --task <task_id>  # only that task's sessions (or --session <session_id>)
-agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days
+agent-platform subscriptions history --range 7d [--fable] [--preview]   # "net free" per category over time, the next 7 days (per line its points, milestones, held)
 agent-platform subscriptions hours --range 24h [--minute 30]     # tokens per hour of the local clock (0: no use)
 agent-platform subscriptions add --name "Team" [--note "..."]    # logged in on a platform device; answers the link
 agent-platform subscriptions add --name "Mail" --automatic [--email <address>]  # through the mailbox, no browser

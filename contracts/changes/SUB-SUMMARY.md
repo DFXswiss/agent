@@ -26,3 +26,14 @@ and the agent tool show the same (ADR-091 section 3e). Replaces the route of SUB
 ## Audit
 Action `read.me.subscriptions.summary` (group `read`) replaces `read.me.subscriptions.history` (no route writes it any
 more; the audit detail contract and its fixtures move to the new action).
+
+## Amendment 2026-12-12 (ADR-091 section 3d, "Every subscription recovers, or is named apart")
+ADR-027 section 3, additive. `api/subscriptions-summary.response.json`, `$defs/preview`: every line of `preview` and
+of `ahead` may carry `held`, the subscriptions of the line that do not recover without an action, per reason - an array
+of at most two `{reason, count}`, `reason` one of `blocked` (the provider refused it: a new login or reading is needed)
+and `unknown_release` (not usable without any known end), `count` an integer of at least 1; a reason without such a
+subscription is left out, a line without any has `[]`. They count at `from`, as on the page, and are left out of every
+later point. The field is optional: an answer of an older hub has none, and the page (`parseSummary`) and the agent
+tool (`subscriptions summary`, `subscriptions history --preview`) then name none. Fixture
+`fixtures/api/subscriptions-summary.response/valid/fixed-readings.json` written again by the hub's test (it adds
+`held: []` to every line); `valid/shared.json` and `valid/empty.json` stay valid without it.

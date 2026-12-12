@@ -135,6 +135,10 @@ AGENT_WATCHED = (
     "revoked_reason",
     "device_id",
     "device_sig",
+    "vm_claim",
+    "vm_claim_at",
+    "vm_claim_outcome",
+    "vm_claim_missing_since",
 )
 """Every column of `agent` but its secrets and `last_used_at` (moved by every use)."""
 DEVICE_WATCHED = (
@@ -333,16 +337,63 @@ HISTORY: Mapping[str, tuple[Kept, ...]] = MappingProxyType(
         "wg_placement": (Kept(WG, ("wg_id",)),),
         # the production-log release of a workgroup: a switch overwrites enabled, set_by and set_at (loki/release.py)
         "logs_release": (Kept(WG, ("wg_id",)),),
-        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row (its
-        # last poll `seen_at` is no change worth a row), a release overwrites enabled and set_at (hostbridge/service.py)
-        "host_bridge": (Kept(_user(), ("user_id",), watched=("agent_id", "enabled", "switched_at")),),
+        # the laptop bridge (ADR-904 stage S4a, 20261212012623_host_bridge): a switch overwrites the owner's row; a poll
+        # (`seen_at` and the polling agent `agent_id`) is no change worth a row - two agents of one owner polling in
+        # turn would write rows without end (Review 2 of #998 at 4652180, defect 2; the trigger since
+        # 20261212134333_host_bridge_history_polls); a release overwrites enabled and set_at (hostbridge/service.py)
+        "host_bridge": (Kept(_user(), ("user_id",), watched=("enabled", "switched_at")),),
         "host_release": (Kept(WG, ("user_id", "wg_id")),),
         "wg_vm_policy": (Kept(WG, ("wg_id",)),),
         # --- tasks and pull requests ---
         # a task is never deleted (its states are in task_transition, its field changes in the audit); the move marks
         # of 0103_task_move_marks are replaced by the next move or cleared by a new request without an audit row
-        "task": (Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),),
+        # the own status and the resolution are also changed by the row's trigger (a repair for a writer that knows
+        # only the status code) and by a change of configuration; every overwrite is kept (ADR-906 section 1)
+        "task": (
+            Kept((("task", "id"),), ("id",), watched=("moved_at", "move_after_turn"), events="UPDATE"),
+            Kept(
+                (("task", "id"),),
+                ("id",),
+                watched=("status_id", "resolution_id"),
+                events="UPDATE",
+                suffix="history_workflow",
+            ),
+        ),
+        # --- workflows, statuses, transitions and resolutions (ADR-906 section 1): archived, never deleted ---
+        "workflow": (Kept(ORG, ("id",)),),
+        "workflow_status": (Kept(ORG, ("id",)),),
+        "workflow_transition": (Kept(ORG, ("id",)),),
+        "resolution": (Kept(ORG, ("id",)),),
+        "topic_workflow": (Kept(ORG, ("topic_id",)),),
         "task_mode": (Kept(TASK, ("task_id", "mode"), watched=("reason", "driver_state")),),
+        # a monitor's state and settings, replaced by a person, a report or the sweep (ADR-940, monitor/store.py)
+        "monitor": (
+            Kept(
+                TASK,
+                ("task_id",),
+                watched=(
+                    "state",
+                    "reason",
+                    "interval_s",
+                    "wakes_per_hour",
+                    "daily_cost_cap_micro_usd",
+                    "check_version",
+                    "last_error_code",
+                    "paused_by",
+                    "cap_since",
+                    "cost_day",
+                    "cost_base_micro_usd",
+                ),
+            ),
+        ),
+        # a hit of a monitor: a changed fingerprint or severity, an acknowledgement, a mute and a wake overwrite it
+        "monitor_hit": (
+            Kept(
+                TASK,
+                ("id",),
+                watched=("fingerprint", "severity", "acked", "muted_until", "told_at", "told_wake"),
+            ),
+        ),
         "task_link": (Kept(ORG, ("id",)),),
         "hosted_orchestrator": (Kept(TASK, ("user_id",)),),
         "hosted_orchestrator_task": (Kept(TASK, ("task_id",)),),
@@ -450,6 +501,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
         "platform_key_wrap": ("kept", "never deleted or changed"),
         "support_access": ("kept", "never deleted or changed"),
         "task_pin": ("kept", "never deleted; an unpin sets unpinned_at, pinning again adds a row (0096_task_pins)"),
+        "task_watcher": (
+            "kept",
+            "never deleted; ending a watch sets ended_at and ended_by once, watching again adds a row, and every"
+            " opened and ended watch is audited (task.watch, task.unwatch; 20261211180947_work_watchers,"
+            " watchers/store.py)",
+        ),
+        "task_mention": (
+            "kept",
+            "never deleted or changed: the writer may only insert, a repeated mention changes nothing (ON CONFLICT DO"
+            " NOTHING; 20261211180947_work_watchers, watchers/mentions.py)",
+        ),
         "telegram_bot_use": (
             "kept",
             "never deleted; a removed or replaced bot keeps its row with removed_at, every change of the state, the"
@@ -490,6 +552,17 @@ EXEMPT: Mapping[str, tuple[str, str]] = MappingProxyType(
             "never deleted or changed: the writer may only read and insert, a repeated item of the same job changes"
             " nothing (ON CONFLICT DO NOTHING) and no job prunes a row (20261210090918_cpu_health,"
             " outbox/handlers_job_memory.py)",
+        ),
+        "monitor_run": (
+            "kept",
+            "never deleted; the outcome, the times, the counts and the sealed parts are set once by the report or the"
+            " sweep, `woke` once with the wake (20261211141501_monitor, monitor/store.py)",
+        ),
+        "monitor_wake": (
+            "kept",
+            "never deleted; delivered_at and delivered_by are set once by the device's report, or cancelled_at once"
+            " when the mode went off or the task closed; the order is audited (monitor.wake; 20261211141501_monitor,"
+            " monitor/store.py)",
         ),
         "log_query": (
             "kept",

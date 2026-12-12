@@ -105,14 +105,22 @@ function originOf(row: Record<string, unknown>): string | null {
   return null;
 }
 
-interface Place {
+/** A tag of the pull request under one epoch of a workgroup, with that epoch's key. */
+export interface Place {
   readonly wg: string;
   readonly epoch: number;
   readonly tag: string;
   readonly key: Secret;
 }
 
-async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
+/** The key of a place among answers read before (`readInvolvement`'s `prefetched`, `responsible.ts` `readPull`). */
+export const placeKey = (wg: string, epoch: number, tag: string): string => `${wg} ${epoch} ${tag}`;
+
+/** The answer of a tag nothing names (the one read of `GET /v1/me/pr-involvement` leaves such a place out). */
+const NOTHING: Record<string, unknown> = { link: null, involved: [], truncated: false, tasks: [] };
+
+/** A row of an answer opened and bound to its place, null when it does not verify (module comment). */
+export async function openEntry(place: Place, row: Record<string, unknown>): Promise<Entry | null> {
   const origin = originOf(row);
   if (
     origin === null ||
@@ -137,6 +145,8 @@ async function openEntry(place: Place, row: Record<string, unknown>): Promise<En
     at: row.at,
   };
 }
+
+const listOf = (value: unknown): readonly unknown[] => (Array.isArray(value) ? value : []);
 
 /** The hub's answer for one tag; null from an older hub without the route (module comment). */
 async function answerOf(
@@ -220,12 +230,15 @@ function linkEntry(link: PullLink, entries: readonly Entry[]): Entry | null {
   return { taskId: link.taskId, sessionId: link.sessionId, userId: null, role, at: link.createdAt };
 }
 
-/** Every task and session involved in the pull request of `target` in `wg` (module comment). */
+/** Every task and session involved in the pull request of `target` in `wg` (module comment); `prefetched`: the
+ *  answers of the one read over every readable workgroup (`responsible.ts` `readPull`) by `placeKey` - a place it does
+ *  not hold is one nothing names - instead of one read per tag. */
 export async function readInvolvement(
   context: TasksContext,
   org: string,
   wg: string,
   target: Target,
+  prefetched?: ReadonlyMap<string, Record<string, unknown>>,
 ): Promise<Involvement> {
   const entries: Entry[] = [];
   const links = new Map<string, PullLink>();
@@ -241,7 +254,10 @@ export async function readInvolvement(
   let ownCounted = false;
   const read = await places(context, org, wg, target);
   for (const place of read) {
-    const answer = await answerOf(context, wg, place.epoch, place.tag);
+    const answer =
+      prefetched === undefined
+        ? await answerOf(context, wg, place.epoch, place.tag)
+        : (prefetched.get(placeKey(wg, place.epoch, place.tag)) ?? NOTHING);
     if (answer === null) continue;
     answered += 1;
     if (isLinkRow(answer.link)) {
@@ -252,12 +268,13 @@ export async function readInvolvement(
       if (link.code === null || link.code === 'legacy') links.set(`${place.epoch}/${place.tag}`, link);
       else unverified += 1;
     }
-    for (const row of (answer.involved as unknown[]).filter(isRecord)) {
+    // an answer of the one read is not checked as a whole (`readPull`): rows that are no list are none
+    for (const row of listOf(answer.involved).filter(isRecord)) {
       const entry = await openEntry(place, row);
       if (entry === null) unverified += 1;
       else entries.push(entry);
     }
-    for (const row of (answer.tasks as unknown[]).filter(isRecord)) {
+    for (const row of listOf(answer.tasks).filter(isRecord)) {
       hubTasks.set(row.task_id, row);
       truncated ||= row.sessions_truncated === true;
     }

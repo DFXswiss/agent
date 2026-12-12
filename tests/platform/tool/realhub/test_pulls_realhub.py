@@ -37,8 +37,11 @@ def test_link_list_show_fix_and_unlink(real: RealHub) -> None:
     ]
     assert listed["unverified"] == 0
     assert run_ok(ada.tool, "pr", "list", "--task", other, "--no-status")["links"] == []
-    # without a device the state is not read, the list still comes
-    assert run_ok(ada.tool, "pr", "list", "--org", org)["links"][0]["status_error"] == "no_device"
+    # the open list from the hub alone (`state=open`, PR-LIST-OPEN): no device is asked, the list comes at once
+    plain = run_ok(ada.tool, "pr", "list", "--org", org)["links"]
+    assert [(i["number"], i["merge_state"], i["status_error"]) for i in plain] == [(42, None, None)]
+    # only --fresh reads the state through a device: without one, the list still comes
+    assert run_ok(ada.tool, "pr", "list", "--org", org, "--fresh")["links"][0]["status_error"] == "no_device"
     shown = run_ok(ada.tool, "pr", "show", address, "--no-status")
     assert [item["task_id"] for item in shown["links"]] == [task]
     assert run_ok(ada.tool, "pr", "show", "Octo-Org/Login.Service#43", "--no-status")["links"] == []

@@ -3,7 +3,14 @@
 // requests (a status that is not `ready` keeps the last checked state). Kept apart from the slice registration so
 // that they load with the pull-request code, not with the first screen (06-web.md section 12.2).
 import '../i18n/lazy/pulls';
-import type { AutoMerge, LinkList, PullLink, PullsState, PullStatus } from '../store/slices/pulls';
+import {
+  type AutoMerge,
+  type LinkList,
+  type PullLink,
+  type PullsState,
+  type PullStatus,
+  supersede,
+} from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { PullState } from './checks';
 
@@ -43,7 +50,8 @@ export function listFailed(store: Store, key: string, code: string): void {
   }));
 }
 
-/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. */
+/** A page of a list: the links enter `links`; the first page replaces the IDs, a further one appends. A link whose
+ *  kept state changed supersedes the device answer of its pull request (`supersede`). */
 export function listPage(
   store: Store,
   key: string,
@@ -53,10 +61,19 @@ export function listPage(
 ): void {
   store.update('pulls', (state) => {
     const links = { ...state.links };
-    for (const item of items) links[idOf(item)] = item;
+    let status = state.status;
+    for (const item of items) {
+      status = supersede(status, links[idOf(item)], item);
+      links[idOf(item)] = item;
+    }
     const before = first ? [] : linkList(state, key).ids;
     const ids = [...new Set([...before, ...items.map(idOf)])];
-    return { ...state, links, lists: { ...state.lists, [key]: { ids, nextCursor, status: 'ready', code: null } } };
+    return {
+      ...state,
+      links,
+      status,
+      lists: { ...state.lists, [key]: { ids, nextCursor, status: 'ready', code: null } },
+    };
   });
 }
 
@@ -114,6 +131,11 @@ export function setStatuses(store: Store, wg: string, entries: readonly (readonl
 }
 
 const NONE: PullStatus | null = null;
+
+/** Whether a pull request counts as unread: never asked for, or its answer gave way to a newer kept state
+ *  (`superseded`, PR-LIST-OPEN). */
+export const unread = (status: PullStatus | null): boolean =>
+  status === null || (status.status === 'ready' && status.superseded === true);
 
 /** The status of a pull request of a workgroup, null while it was never asked for. */
 export function pullStatus(state: PullsState, wg: string, key: string): PullStatus | null {

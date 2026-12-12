@@ -187,11 +187,53 @@ class Estate:
                     {"session": self.session, "id": new_id()},
                 )
 
+    def _monitor(self, now: datetime) -> list[tuple[str, tuple[object, ...]]]:
+        """The task's monitor (ADR-940, migration 20261211141501_monitor): its record, a sealed check version, a run
+        that opened a hit, the wake that told it and that telling."""
+        scene, run, hit, wake = self.scene, new_id(), new_id(), new_id()
+        digest = "D" * 43
+        return [
+            (
+                "INSERT INTO hub.monitor (task_id, org_id, wg_id, state, interval_s, wakes_per_hour,"
+                " daily_cost_cap_micro_usd, check_version, last_started_at, last_ok_at, cost_day, cost_base_micro_usd,"
+                " state_at, created_at, updated_at) VALUES (%s, %s, %s, 'running', 180, 6, 10000000, 1, %s, %s, %s, 0,"
+                " %s, %s, %s)",
+                (self.task, scene.org, scene.wg, now, now, now.date(), now, now, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_check (task_id, version, sealed, sha256, size, set_by_session, set_at)"
+                " VALUES (%s, 1, %s, %s, 6, %s, %s)",
+                (self.task, b"sealed", "a" * 64, self.session, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_run (id, task_id, session_id, device_id, check_version, state, timeout_s,"
+                " ordered_at, started_at, ended_at, reported_at, operations, hits, woke, result_sealed, state_sealed)"
+                " VALUES (%s, %s, %s, %s, 1, 'ok', 90, %s, %s, %s, %s, 2, 1, true, %s, %s)",
+                (run, self.task, self.session, scene.device.id, now, now, now, now, b"result", b"state"),
+            ),
+            (
+                "INSERT INTO hub.monitor_hit (id, task_id, digest, fingerprint, severity, state, opened_run, opened_at,"
+                " told_at, told_wake) VALUES (%s, %s, %s, %s, 'warn', 'open', %s, %s, %s, %s)",
+                (hit, self.task, digest, digest, run, now, now, wake),
+            ),
+            (
+                "INSERT INTO hub.monitor_wake (id, task_id, run_id, kind, new_hits, changed_hits, cleared_hits,"
+                " ordered_at) VALUES (%s, %s, %s, 'hits', 1, 0, 0, %s)",
+                (wake, self.task, run, now),
+            ),
+            (
+                "INSERT INTO hub.monitor_tell (wake_id, hit_id, task_id, before_at, before_wake, told_at)"
+                " VALUES (%s, %s, %s, NULL, NULL, %s)",
+                (wake, hit, self.task, now),
+            ),
+        ]
+
     def _rows(self) -> None:
         scene, now = self.scene, self.hub.clock()
         writer, device, wg, org = scene.writer, scene.device, scene.wg, scene.org
         operation, request, context_object, company = new_id(), new_id(), new_id(), new_id()
         attachment_object, captured = new_id(), new_id()
+        workflow, statuses = new_id(), (new_id(), new_id())
         credential_key = secrets.token_bytes(32)
         statements: list[tuple[str, tuple[object, ...]]] = [
             (
@@ -252,6 +294,7 @@ class Estate:
                 " VALUES (%s, 'test', 1, 'on', %s, 'web', %s, %s)",
                 (self.task, writer.id, now, writer.id),
             ),
+            *self._monitor(now),
             (
                 # a captured task of the workgroup and its link to the task (ADR-455 section 4)
                 "INSERT INTO hub.task (id, org_id, wg_id, owner_id, state, created_at, state_at, last_activity_at)"
@@ -264,10 +307,49 @@ class Estate:
                 " VALUES (%s, %s, %s, %s, 'blocks', %s, %s)",
                 (new_id(), org, captured, self.task, writer.id, now),
             ),
+            # a workflow of the org with a status and a transition, a resolution and a topic that uses the workflow
+            # (ADR-906 section 1)
+            (
+                "INSERT INTO hub.workflow (id, org_id, created_by, created_at) VALUES (%s, %s, %s, %s)",
+                (workflow, org, writer.id, now),
+            ),
+            *(
+                (
+                    "INSERT INTO hub.workflow_status (id, workflow_id, org_id, category, position, category_default)"
+                    " VALUES (%s, %s, %s, 'todo', %s, %s)",
+                    (status, workflow, org, position, position == 0),
+                )
+                for position, status in enumerate(statuses)
+            ),
+            (
+                "INSERT INTO hub.workflow_transition (id, workflow_id, org_id, from_status_id, to_status_id, position)"
+                " VALUES (%s, %s, %s, %s, %s, 0)",
+                (new_id(), workflow, org, *statuses),
+            ),
+            (
+                "INSERT INTO hub.resolution (id, org_id, position, created_by, created_at) VALUES (%s, %s, 0, %s, %s)",
+                (new_id(), org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.topic_workflow (topic_id, org_id, workflow_id, updated_by, updated_at)"
+                " VALUES (%s, %s, %s, %s, %s)",
+                (new_id(), org, workflow, writer.id, now),
+            ),
             (
                 # the writer's pin of the task (ADR-715)
                 "INSERT INTO hub.task_pin (id, user_id, task_id, org_id, pinned_at) VALUES (%s, %s, %s, %s, %s)",
                 (new_id(), writer.id, self.task, org, now),
+            ),
+            (
+                # the writer watches the task and was named as mentioned in one of its events (ADR-906 section 9)
+                "INSERT INTO hub.task_watcher (id, task_id, org_id, user_id, since, source)"
+                " VALUES (%s, %s, %s, %s, %s, 'creator')",
+                (new_id(), self.task, org, writer.id, now),
+            ),
+            (
+                "INSERT INTO hub.task_mention (id, org_id, task_id, event_id, user_id, by_id, at)"
+                " VALUES (%s, %s, %s, %s, %s, %s, %s)",
+                (new_id(), org, self.task, new_id(), writer.id, writer.id, now),
             ),
             (
                 "INSERT INTO hub.session_transition (session_id, seq, state, at, received_at, reported_by)"

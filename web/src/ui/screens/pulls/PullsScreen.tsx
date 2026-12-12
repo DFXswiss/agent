@@ -3,8 +3,9 @@
 // first (`PullRow`: state, conflict state, link to GitHub, the task, "Fix conflicts" for writers), "Load more" while
 // the hub has further pages, and for users who may write in the workgroup "Paste a pull-request address" with the
 // choice of the task; for every reader "Who worked on a pull request?" (ADR-650, `InvolvedLookup`) for any pasted
-// address, also of a pull request without a link. The states are read by one device request for the rows on the
-// screen. A workgroup the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
+// address, also of a pull request without a link, which answers first who is responsible - the task and the person
+// across every workgroup the user reads (PR-LIST-OPEN) - from the same one read. The states are read by one device
+// request for the rows on the screen. A workgroup the user cannot read is "not found" (existence is not revealed, 03-api.md section 1).
 import { Link, useParams } from 'react-router-dom';
 import { WG } from '../../../core/log/state';
 import { levelCurrent } from '../../../core/pulls/view';

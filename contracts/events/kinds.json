@@ -122,6 +122,30 @@
       "device_pull": false
     },
     {
+      "kind": "workflow.profile",
+      "body": "events/workflow.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
+      "kind": "resolution.profile",
+      "body": "events/resolution.profile.json",
+      "scopes": [
+        "org"
+      ],
+      "authors": [
+        "user"
+      ],
+      "max_ct_bytes": 262144,
+      "device_pull": false
+    },
+    {
       "kind": "whiteboard.entry",
       "body": "events/whiteboard.entry.json",
       "scopes": [

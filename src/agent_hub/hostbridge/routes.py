@@ -75,7 +75,17 @@ class AnswerRequest(BaseModel):
     attempt: int = Field(ge=1, le=4)
     answer: dict[str, Any] | None = None
     reason: (
-        Literal["denied", "refused_tool", "unverified", "invalid", "not_found", "no_permission", "too_large", "failed"]
+        Literal[
+            "denied",
+            "refused_tool",
+            "unverified",
+            "invalid",
+            "not_found",
+            "no_permission",
+            "too_large",
+            "failed",
+            "hub_error",
+        ]
         | None
     ) = None
 

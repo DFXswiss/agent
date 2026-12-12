@@ -12,13 +12,14 @@ import { b64uDecode } from '../../src/core/encoding/b64u';
 import { fromUtf8 } from '../../src/core/encoding/bytes';
 import { openEvent } from '../../src/core/crypto/event';
 import { createI18n } from '../../src/core/i18n';
+import { applyFrame } from '../../src/core/net/frames';
 import { HubError } from '../../src/core/net/signedFetch';
 import { type PullRef, pullKey } from '../../src/core/pulls/address';
 import { fixConflictsInstruction } from '../../src/core/pulls/instruction';
 import type { PullState } from '../../src/core/pulls/checks';
 import { type EventEntry, putEvents } from '../../src/core/store/slices/events';
 import { addKeys, setLog } from '../../src/core/store/slices/orgs';
-import { type PullStatus, setStatuses } from '../../src/core/pulls/state';
+import { type PullStatus, pullStatus, setStatuses } from '../../src/core/pulls/state';
 import { putTasks, type TaskRow } from '../../src/core/store/slices/tasks';
 import { useStore } from '../../src/ui/hooks/useStore';
 import { I18nProvider } from '../../src/ui/i18n';
@@ -256,7 +257,7 @@ describe('Pull requests screen', () => {
     expect(await screen.findByTestId('pulls.error.list')).toHaveAttribute('data-code', 'unavailable');
     t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
     fireEvent.click(screen.getByTestId('pulls.reload'));
-    expect(await screen.findByTestId('pulls.empty')).toHaveTextContent('No pull request is linked');
+    expect(await screen.findByTestId('pulls.empty')).toHaveTextContent('No open pull request is linked');
     act(() => names(t as never, {}, { [t.wg]: 'Main' }));
     const levels = screen.getAllByTestId('pulls.level');
     expect(levels.map((node) => node.dataset.wg)).toEqual([t.wg, one]);
@@ -358,6 +359,144 @@ describe('row variants', () => {
     await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
     await waitFor(() => expect(item(A)).toHaveAttribute('data-state', 'merged'));
     expect(within(item(A)).getByTestId('pulls.state')).toHaveAttribute('data-at', ENDED_AT);
+  });
+
+  it('shows the state the platform keeps at once and lets a device read replace it when it arrives', async () => {
+    // PR-LIST-OPEN: the row never waits for a device - the kept state (`watch`) shows at once; only a state the hub does
+    // not call current, a missing one and a kept conflict are read through a device, in the background
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const C: PullRef = { repo: 'Org/Cli', number: 9 };
+    const D: PullRef = { repo: 'Org/Doc', number: 10 };
+    const watch = (value: string, current: boolean) => ({
+      state: value,
+      checked_at: ENDED_AT,
+      conflict_since: null,
+      told_at: null,
+      current,
+    });
+    const items = [
+      { ...(await sealedRow(t, { task: TASK, ref: A })), watch: watch('clean', true) },
+      { ...(await sealedRow(t, { task: TASK, ref: B })), watch: watch('clean', false) },
+      { ...(await sealedRow(t, { task: TASK, ref: C })), watch: watch('conflict', true) },
+      { ...(await sealedRow(t, { task: TASK, ref: D })), watch: null },
+    ];
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items, next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(screen.getAllByTestId('pulls.item')).toHaveLength(4));
+    const shown = (ref: PullRef) => [item(ref).dataset.state, item(ref).dataset.conflict, item(ref).dataset.source];
+    const marked = (ref: PullRef, id: string) => within(item(ref)).queryByTestId(id) !== null;
+    expect(shown(A)).toEqual(['open', 'clean', 'platform']);
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
+    expect(shown(C)).toEqual(['open', 'conflict', 'platform']);
+    expect(within(item(A)).getByTestId('pulls.github')).toHaveAttribute('href', 'https://github.com/Org/App/pull/7');
+    expect([marked(A, 'pulls.kept-updating'), marked(A, 'pulls.kept-failed')]).toEqual([false, false]);
+    // the current clean state is not read again; the others are queued for one device request
+    const pulls = () => t.store.getState().pulls;
+    expect(pullStatus(pulls(), t.wg, pullKey(A))).toBeNull();
+    for (const ref of [B, C, D]) expect(pullStatus(pulls(), t.wg, pullKey(ref))).not.toBeNull();
+    // a state the hub does not call current says it is being read; a read that fails (no device here) leaves it
+    expect(marked(B, 'pulls.kept-updating') || marked(B, 'pulls.kept-failed')).toBe(true);
+    await waitFor(() => expect(marked(B, 'pulls.kept-failed')).toBe(true));
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
+    expect(marked(C, 'pulls.kept-updating')).toBe(false);
+    // a device without GitHub: the kept state stays, with "Connect GitHub"
+    act(() => statuses(t, [[B, { status: 'failed', code: 'github_not_connected' }]]));
+    await waitFor(() => expect(marked(B, 'pulls.connect')).toBe(true));
+    expect(within(item(B)).getByTestId('pulls.kept-failed')).toHaveAttribute('data-code', 'github_not_connected');
+    expect(shown(B)).toEqual(['open', 'clean', 'platform']);
+    // the device's answer replaces the kept state in the row, live
+    act(() => statuses(t, [[B, ready(B, { mergeable: false })]]));
+    await waitFor(() => expect(shown(B)).toEqual(['open', 'conflict', 'device']));
+    expect(shown(A)).toEqual(['open', 'clean', 'platform']);
+  });
+
+  it('updates a row live when the hub sends the new kept state of its link (pr_watch)', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'clean'));
+    const reads = t.client.of('GET /v1/me/devices').length;
+    // the device's watch report found a conflict: the hub's frame reaches the open page through the live channel
+    const watch = { ...kept, state: 'conflict', conflict_since: ENDED_AT };
+    act(() => {
+      applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
+    });
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-conflict', 'conflict'));
+    expect(item(A)).toHaveAttribute('data-source', 'platform');
+    // a state the hub no longer calls current says that it is being read
+    act(() => {
+      applyFrame(
+        t.store,
+        'pr_watch',
+        { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch: { ...watch, current: false } },
+        0,
+      );
+    });
+    expect(reads).toBe(0); // the page loaded without asking a device
+    // a state the hub no longer calls current is read again in the background; the kept state stays meanwhile
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
+  });
+
+  it('lets a newer kept state from the live channel win over an older device answer', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'clean', checked_at: ENDED_AT, conflict_since: null, told_at: null, current: true };
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch: kept }], next_cursor: null }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    // a device answered: a conflict
+    act(() => statuses(t, [[A, ready(A, { mergeable: false })]]));
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    expect(item(A)).toHaveAttribute('data-conflict', 'conflict');
+    const frame = (watch: Record<string, unknown>) =>
+      act(() => {
+        applyFrame(t.store, 'pr_watch', { wg_id: t.wg, epoch: row.epoch, tag: row.tag, watch }, 0);
+      });
+    // the same kept state again changes nothing: the device's answer is newer
+    frame(kept);
+    expect(item(A)).toHaveAttribute('data-source', 'device');
+    // the conflict was solved and the platform's newer read says clean: the row shows it, without a device read
+    frame({ ...kept, checked_at: '2026-11-25T09:00:00.000Z' });
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    expect(item(A)).toHaveAttribute('data-conflict', 'clean');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    // the device's state stays as the last checked one (the fix feedback reads its head branch)
+    const status = pullStatus(t.store.getState().pulls, t.wg, pullKey(A));
+    expect(status).toMatchObject({ status: 'ready', superseded: true, state: { head_ref: 'feature' } });
+    // a newer kept state the hub does not call current is read again in the background, as an unread row is
+    frame({ ...kept, state: 'merged', checked_at: '2026-11-25T10:00:00.000Z', current: false });
+    await waitFor(() => expect(t.client.of('GET /v1/me/devices').length).toBeGreaterThan(0));
+    expect(item(A)).toHaveAttribute('data-state', 'merged');
+  });
+
+  it('lets a newer kept state from a reloaded list win over an older device answer', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    const row = await sealedRow(t, { task: TASK, ref: A });
+    const kept = { state: 'conflict', checked_at: ENDED_AT, conflict_since: ENDED_AT, told_at: null, current: true };
+    let watch: Record<string, unknown> = kept;
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [{ ...row, watch }], next_cursor: null }));
+    // the device answered for the kept conflict before the page was opened again
+    statuses(t, [[A, ready(A, { mergeable: false })]]);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    // the list again with the same kept state: the device's answer stays
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'device'));
+    // the list again with a newer kept state: merged in the meantime
+    watch = { ...kept, state: 'merged', checked_at: '2026-11-25T09:00:00.000Z' };
+    cleanup();
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    await waitFor(() => expect(item(A)).toHaveAttribute('data-source', 'platform'));
+    expect(item(A)).toHaveAttribute('data-state', 'merged');
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
   });
 
   it('shows the migration check: not mergeable with what to rename, the numbers, the overlaps (HOT-54)', async () => {
@@ -822,6 +961,275 @@ describe('situation view line', () => {
     expect(entry).toHaveTextContent('Merged');
     expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
     expect(screen.queryByTestId('attention.fix-conflicts')).toBeNull();
+  });
+});
+
+describe('Who is responsible (PR-LIST-OPEN)', () => {
+  const SUB_SESSION = '0190f000-0000-7000-8000-0000000000e2';
+
+  it('answers the responsible task and person as the person submits, says when none is linked, flags no person', async () => {
+    const t = await taskWorld();
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const link = await sealedRow(t, { task: TASK, ref: A });
+    const row = (extra: Record<string, unknown>) => ({
+      task_id: TASK,
+      org_id: t.org,
+      wg_id: t.wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.me.id,
+      owner_kind: 'user',
+      person_id: t.me.id,
+      title: null,
+      opened: [],
+      ...extra,
+    });
+    const pushed = {
+      id: '0190f000-0000-7000-8000-0000000000e1',
+      task_id: OTHER,
+      session_id: SUB_SESSION,
+      user_id: null,
+      role: 'pushed',
+      at: '2026-12-12T10:00:00.000Z',
+      sealed: await sealPrLink(await prLinkBodyKey(wgKey(t)), {
+        wgId: t.wg,
+        epoch: 1,
+        tag: link.tag,
+        taskId: OTHER,
+        origin: `device:${SUB_SESSION}`,
+        repo: A.repo,
+        number: A.number,
+      }),
+    };
+    let answer: unknown = {
+      places: [
+        {
+          wg_id: t.wg,
+          org_id: t.org,
+          epoch: 1,
+          tag: link.tag,
+          answer: { link, involved: [pushed], truncated: false, tasks: [] },
+        },
+      ],
+      tasks: [row({ assignee_id: t.me.id }), row({ task_id: OTHER, number: 42, assignee_id: t.me.id })],
+      unread: [],
+    };
+    t.client.on('GET /v1/me/pr-involvement', () => answer);
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    // one form on the page: "Who worked on a pull request?" answers who is responsible first (calm pages C2)
+    expect(await screen.findAllByTestId('pulls.involved.lookup')).toHaveLength(1);
+    expect(screen.queryByTestId('pulls.responsible.input')).toBeNull();
+    const input = screen.getByTestId('pulls.involved.lookup.input');
+    const submit = () => fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    fireEvent.change(input, { target: { value: 'not an address' } });
+    submit();
+    expect(await screen.findByTestId('pulls.involved.lookup.invalid')).toBeInTheDocument();
+    fireEvent.change(input, { target: { value: 'https://github.com/Org/App/pull/7' } });
+    submit();
+    const task = await screen.findByTestId('pulls.responsible.task');
+    expect(task).toHaveAttribute('data-task', TASK);
+    expect(within(task).getByTestId('pulls.responsible.link')).toHaveAttribute('href', `/o/${t.org}/t/${TASK}`);
+    expect(within(task).getByTestId('pulls.responsible.link')).toHaveTextContent('#41');
+    const person = within(task).getByTestId('pulls.responsible.person');
+    expect([person.dataset.user, person.dataset.rule]).toEqual([t.me.id, 'assignee']);
+    // a person the directory names no name for: the catalog word, the ID only behind the copy control (C9)
+    expect(person).toHaveTextContent('Responsible: a member of the organization (assignee)');
+    expect(person).not.toHaveTextContent(t.me.id);
+    expect(within(person).getByTestId('pulls.responsible.copy-id')).toHaveAttribute(
+      'aria-label',
+      "Copy the person's ID",
+    );
+    // the responsible part comes first; the other task of this workgroup stands once, in the list of who worked on it
+    const lookup = screen.getByTestId('pulls.involved.lookup');
+    const order = [...lookup.querySelectorAll('[data-testid="pulls.responsible"], [data-testid="pulls.involved"]')];
+    expect(order.map((node) => node.getAttribute('data-testid'))).toEqual(['pulls.responsible', 'pulls.involved']);
+    expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
+    expect(
+      screen
+        .getAllByTestId('pulls.involved.task')
+        .map((node) => node.dataset.task)
+        .sort(),
+    ).toEqual([TASK, OTHER].sort());
+    // one read for both answers: no read per tag of the workgroup, no device
+    expect(t.client.of('GET /v1/me/pr-involvement')).toHaveLength(1);
+    expect(t.client.of(`GET /v1/workgroups/${t.wg}/pr-involvement/1/${link.tag}`)).toHaveLength(0);
+    expect(t.client.of('GET /v1/me/devices')).toHaveLength(0);
+    // a person that cannot be resolved is said in words with the request to report it - never as a code (C8)
+    for (const [extra, code, words] of [
+      [{ assignee_id: null }, 'opener_unresolved', 'Who opened the task could not be determined. Please report this.'],
+      [
+        { assignee_id: '0190f000-0000-7000-8000-0000000000ff' },
+        'assignee_unresolved',
+        "The task's assignee is not a member of the organization. Please report this.",
+      ],
+      [{ assignee_id: undefined, opened: undefined }, 'older_hub', 'an older version'],
+    ] as const) {
+      const shaped = row(extra);
+      for (const key of Object.keys(extra))
+        if ((extra as Record<string, unknown>)[key] === undefined) delete (shaped as Record<string, unknown>)[key];
+      answer = { ...(answer as object), tasks: [shaped] };
+      submit();
+      await waitFor(() =>
+        expect(
+          within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.unresolved'),
+        ).toHaveAttribute('data-code', code),
+      );
+      const flagged = within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.unresolved');
+      expect(flagged).toHaveTextContent(words);
+      expect(flagged).not.toHaveTextContent(code);
+    }
+    // no linked task
+    answer = { places: [], tasks: [], unread: [] };
+    submit();
+    expect(await screen.findByTestId('pulls.responsible.none')).toHaveTextContent('No task of the workgroups you read');
+    // a failed read
+    t.client.on('GET /v1/me/pr-involvement', () => {
+      throw new HubError('unavailable', 503);
+    });
+    submit();
+    expect(await screen.findByTestId('pulls.involved.error')).toHaveAttribute('data-code', 'unavailable');
+  });
+
+  it('names a person with a name by that name, and the tasks of another workgroup below the responsible one', async () => {
+    const t = await taskWorld({ member: true });
+    const other = await idOf('other wg');
+    await t.world.batch(t.ada, [
+      { type: 'wg_create', wg: other, epoch: 1 },
+      { type: 'grant', subject: t.me.id, wg: other, access: 'read' },
+    ]);
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const here = await sealedRow(t, { task: TASK, ref: A });
+    const there = await sealedRow(t, { task: OTHER, ref: A, wg: other, linkedBy: t.ada.id });
+    const row = (task: string, wg: string) => ({
+      task_id: task,
+      org_id: t.org,
+      wg_id: wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.ada.id,
+      owner_kind: 'user',
+      person_id: t.ada.id,
+      title: null,
+      opened: [],
+      assignee_id: t.ada.id,
+    });
+    const place = (wg: string, link: Record<string, unknown>) => ({
+      wg_id: wg,
+      org_id: t.org,
+      epoch: 1,
+      tag: link.tag,
+      answer: { link, involved: [], truncated: false, tasks: [] },
+    });
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places: [place(t.wg, here), place(other, there)],
+      tasks: [row(TASK, t.wg), row(OTHER, other)],
+      unread: [],
+    }));
+    act(() => names(t as never, { [t.ada.id]: 'Ada' }, {}));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    const lead = await screen.findByTestId('pulls.responsible.task');
+    expect(lead).toHaveAttribute('data-task', TASK); // a device's link before a person's
+    expect(within(lead).getByTestId('pulls.responsible.person')).toHaveTextContent('Responsible: Ada (assignee)');
+    expect(within(lead).queryByTestId('pulls.responsible.copy-id')).toBeNull();
+    expect(screen.getAllByTestId('pulls.responsible.other').map((node) => node.dataset.task)).toEqual([OTHER]);
+    // a task without number and title is named by the catalog's untitled word; a row that does not verify is counted
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places: [
+        {
+          ...place(t.wg, here),
+          answer: {
+            link: here,
+            involved: [
+              {
+                id: '0190f000-0000-7000-8000-0000000000e9',
+                task_id: TASK,
+                session_id: TASK,
+                user_id: null,
+                role: 'pushed',
+                sealed: 'AAAA',
+                at: '2026-12-12T10:00:00.000Z',
+              },
+            ],
+            truncated: false,
+            tasks: [],
+          },
+        },
+      ],
+      tasks: [{ ...row(TASK, t.wg), number: null }],
+      unread: [],
+    }));
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    await waitFor(() => expect(screen.queryByTestId('pulls.responsible.unverified')).not.toBeNull());
+    expect(
+      within(screen.getByTestId('pulls.responsible.task')).getByTestId('pulls.responsible.link'),
+    ).toHaveTextContent(/^Untitled task$/);
+    expect(screen.queryAllByTestId('pulls.responsible.other')).toEqual([]);
+  });
+
+  it('names at most ten tasks of other workgroups and counts the rest in one line', async () => {
+    const t = await taskWorld({ member: true });
+    // eleven other workgroups, each with one linked task: one more than the answer names
+    const others: string[] = [];
+    for (let i = 0; i < 11; i += 1) others.push(await idOf(`other wg ${i}`));
+    await t.world.batch(
+      t.ada,
+      others.flatMap((wg) => [
+        { type: 'wg_create', wg, epoch: 1 },
+        { type: 'grant', subject: t.me.id, wg, access: 'read' },
+      ]),
+    );
+    setLog(t.store, t.org, t.world.log!);
+    addKeys(t.store, t.org, t.world.held.get(t.me.id)!);
+    base(t, [taskRow(t, { task_id: TASK }) as TaskRow]);
+    t.client.on(`GET /v1/workgroups/${t.wg}/pr-links`, () => ({ items: [], next_cursor: null }));
+    const row = (task: string, wg: string) => ({
+      task_id: task,
+      org_id: t.org,
+      wg_id: wg,
+      number: 41,
+      state: 'working',
+      owner_id: t.ada.id,
+      owner_kind: 'user',
+      person_id: t.ada.id,
+      title: null,
+      opened: [],
+      assignee_id: t.ada.id,
+    });
+    const place = (wg: string, link: Record<string, unknown>) => ({
+      wg_id: wg,
+      org_id: t.org,
+      epoch: 1,
+      tag: link.tag,
+      answer: { link, involved: [], truncated: false, tasks: [] },
+    });
+    const tasks = Array.from(
+      { length: 11 },
+      (_, i) => `0190f000-0000-7000-8000-0000000001${String(i).padStart(2, '0')}`,
+    );
+    const places = [place(t.wg, await sealedRow(t, { task: TASK, ref: A }))];
+    for (const [i, task] of tasks.entries()) {
+      const other = others[i]!;
+      places.push(place(other, await sealedRow(t, { task, ref: A, wg: other, linkedBy: t.ada.id })));
+    }
+    t.client.on('GET /v1/me/pr-involvement', () => ({
+      places,
+      tasks: [row(TASK, t.wg), ...tasks.map((task, i) => row(task, others[i]!))],
+      unread: [],
+    }));
+    mount(t, SCREEN, `/o/${t.org}/pulls`);
+    fireEvent.change(await screen.findByTestId('pulls.involved.lookup.input'), { target: { value: 'Org/App#7' } });
+    fireEvent.click(screen.getByTestId('pulls.involved.lookup.submit'));
+    expect(await screen.findByTestId('pulls.responsible.task')).toHaveAttribute('data-task', TASK);
+    expect(screen.getAllByTestId('pulls.responsible.other')).toHaveLength(10);
+    expect(screen.getByTestId('pulls.responsible.others.more')).toHaveTextContent(
+      'Further tasks of other workgroups that took part: 1. Their workgroups show them.',
+    );
   });
 });
 

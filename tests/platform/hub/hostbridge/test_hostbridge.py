@@ -526,6 +526,80 @@ def test_the_rows_stay(scene: Scene) -> None:
     assert timedelta(seconds=service.MAX_WAIT_SECONDS) > service.TAKE
 
 
+def test_polls_of_two_agents_write_no_history_and_a_switch_keeps_one_row(
+    scene: Scene, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Review 2 of #998 at 4652180, defect 2: a poll marks the bridge seen with the polling agent; two agents of one
+    owner polling in turn must not write a history row per look (the append-only history would grow without end),
+    while a real switch is still kept."""
+    monkeypatch.setattr(routes, "HOLD", 0.0)
+    _ready(scene)
+    scene.desk.fleet.execute("UPDATE hub.device SET features = array_append(features, 'log.agents_alongside')")
+    second = own_agent(scene.desk.hub, scene.owner, [scene.draft], gen=2)
+    count = "SELECT count(*) FROM hub.row_history WHERE table_name = 'host_bridge'"
+    [(before,)] = scene.desk.world.rows(count)
+    agents = [scene.bridge, cast(Any, second.actor.client)]
+    for turn in range(20):
+        response = agents[turn % 2].post("/v1/me/host/poll", json={})
+        assert (response.status_code, response.json()) == (200, {"enabled": True, "request": None}), response.text
+    assert scene.desk.world.rows("SELECT agent_id::text FROM hub.host_bridge") == [(second.actor.id,)]
+    assert scene.desk.world.rows(count) == [(before,)]
+    scene.switch(False)
+    [(after,)] = scene.desk.world.rows(count)
+    assert after == before + 1
+    [(old,)] = scene.desk.world.rows(
+        "SELECT old_values FROM hub.row_history WHERE table_name = 'host_bridge' ORDER BY changed_at DESC LIMIT 1"
+    )
+    assert old["enabled"] is True
+
+
+def test_the_operation_must_have_run_on_an_own_device_of_the_tasks_organization(scene: Scene) -> None:
+    """`OPERATION`'s `d.owner_org = o.org_id`: an own device of another organization (of the same owner) is no own
+    device of the task's organization (decision 5)."""
+    _ready(scene)
+    other_org = scene.desk.world.private_org(scene.desk.world.user())
+    foreign = scene.desk.fleet.org_device(other_org)
+    # the operation's session runs on the own device of the other organization
+    session = _session(scene.desk, scene.task, foreign.id)
+    operation = scene.operation(session)
+    found = scene.ask(operation, session=session, device=foreign)
+    if found.status_code != 200:
+        # the device route admits only a device of the session's organization: refused before the hub's own check
+        assert found.status_code in (403, 404), found.text
+    else:
+        assert found.json() == {"outcome": "failed", "code": "rights_denied", "message": service.NOT_OWN_DEVICE}
+    assert scene.requests() == []
+    # the hub's own check on its own: the same operation, asked for by the service directly
+    with (
+        scene.desk.hub.pool.connection() as connection,
+        connection.transaction(),
+        pytest.raises(service.Refused) as refused,
+    ):
+        service.admit(
+            connection,
+            cast(Any, foreign.id),
+            service.Request(cast(Any, operation), cast(Any, session), 1, 0),
+            scene.desk.hub.clock(),
+        )
+    assert (refused.value.code, refused.value.message) == ("rights_denied", service.NOT_OWN_DEVICE)
+
+
+def test_only_the_owners_agent_records_an_answer(scene: Scene) -> None:
+    """`answer` reads the request with `owner = user`: an agent of another user never answers it (`404`)."""
+    _ready(scene)
+    operation = scene.operation()
+    scene.answered(operation)
+    scene.poll()
+    stranger = scene.desk.world.user()
+    stranger_org = scene.desk.world.private_org(stranger)
+    foreign = own_agent(scene.desk.hub, stranger, [stranger_org])
+    response = cast(Any, foreign.actor.client).post(
+        "/v1/me/host/answer", json={"operation_id": operation, "attempt": 1, "reason": "denied"}
+    )
+    assert (response.status_code, response.json()) == (404, {"error": "not_found"}), response.text
+    assert scene.requests() == [(operation, 1, "taken", None, False)]
+
+
 @pytest.mark.parametrize("change", ["operation_failed", "session_ended", "task_closed"])
 def test_the_bridge_never_takes_a_request_whose_operation_closed(scene: Scene, change: str) -> None:
     """Review 1 of #998, defect 2: the hub checks again at the poll that the operation is open, its session running and

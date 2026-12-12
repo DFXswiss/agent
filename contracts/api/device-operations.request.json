@@ -121,6 +121,41 @@
         "child_model": {
           "$ref": "../common.json#/$defs/model_id",
           "description": "for subagent.request: the model the request asked for (its parameter model_id, which the runner allowed; plaintext, the ID only), only to a hub with subscriptions.api >= 6: the hub decides the access of the child for that model as a required model (ADR-818 section 5); absent: the task's or the owner's model"
+        },
+        "label_ci": {
+          "type": "object",
+          "description": "for the types that can set labels (github.create_issue, github.update_issue, github.update_pull_request, web.request), only to a hub with limits.api >= 2 (ADR-983): the facts the device's pre-check read at GitHub, in plaintext because the hub never sees the parameters - requested: the labels the operation leaves contain ci (any case, trimmed), for web.request: the request would put ci on an issue or pull request (review1 then false); present: the target carries ci now (null: not read); review1: a defect-free Review 1 comment names the pull request's current head (null: not read). The hub refuses the operation with label_forbidden when requested is not false, present is not true and review1 is not true, and refuses such a type without label_ci (fail closed)",
+          "properties": {
+            "requested": {
+              "type": "boolean"
+            },
+            "present": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "review1": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "requested",
+            "present",
+            "review1"
+          ],
+          "additionalProperties": false
         }
       },
       "required": [

@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.wake.json",
+  "title": "audit detail monitor.wake",
+  "description": "detail of audit rows with action monitor.wake: the hub ordered a wake of a monitor's session (target the task; ADR-940 section 4): the wake, the run it names, its kind (hits, degraded) and how many waking hits were new, changed and cleared. Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "wake_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "run_id": {
+      "$ref": "../common.json#/$defs/uuid"
+    },
+    "kind": {
+      "type": "string",
+      "enum": [
+        "hits",
+        "degraded"
+      ]
+    },
+    "new": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "changed": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    },
+    "cleared": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 50
+    }
+  },
+  "required": [
+    "wake_id",
+    "run_id",
+    "kind",
+    "new",
+    "changed",
+    "cleared"
+  ],
+  "additionalProperties": false
+}

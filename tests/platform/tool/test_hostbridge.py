@@ -171,13 +171,49 @@ def test_the_parameters_come_only_from_the_session_devices_sealed_event(
     with pytest.raises(Refusal):
         hostbridge.params_of(account, REQUEST)
 
-    def unreadable(*args: Any, **kwargs: Any) -> Any:
-        raise PlatformError("hub_unreachable")
+    # a hub that cannot be asked is no verdict on the parameters (Review 2 of #998 at 4652180, defect 3): `hub_error`
+    for error in (
+        PlatformError("hub_unreachable"),
+        PlatformError("hub_refused", status=503),
+        PlatformError("hub_refused", status=429, hub_error="rate_limited"),
+    ):
 
-    monkeypatch.setattr(eventio, "pull", unreadable)
-    with pytest.raises(Refusal) as refused:
-        hostbridge.params_of(account, REQUEST)
-    assert refused.value.reason == "unverified"
+        def unreadable(*args: Any, error: PlatformError = error, **kwargs: Any) -> Any:
+            raise error
+
+        monkeypatch.setattr(eventio, "pull", unreadable)
+        with pytest.raises(Refusal) as refused:
+            hostbridge.params_of(account, REQUEST)
+        assert refused.value.reason == "hub_error", error.code
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        PlatformError("hub_unreachable"),
+        PlatformError("hub_refused", status=502),
+        PlatformError("hub_refused", status=429, hub_error="rate_limited"),
+    ],
+)
+def test_a_hub_that_cannot_be_asked_while_opening_the_parameters_is_answered_at_once(
+    home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch, error: PlatformError
+) -> None:
+    """Review 2 of #998 at 4652180, defect 3: opening the sealed event asks the hub for keys and logs; when that fails
+    the bridge answers `hub_error` at once (the hub's `upstream_error`), never `unverified` and never nothing - the
+    session would wait for the hub's `ANSWER` of 900 s."""
+    account: Any = FakeAccount(home)
+
+    def pull(*args: Any, **kwargs: Any) -> tuple[list[Any], int]:
+        return ["a"], 1
+
+    def open_item(*args: Any, **kwargs: Any) -> Any:
+        raise error
+
+    monkeypatch.setattr(eventio, "pull", pull)
+    monkeypatch.setattr(eventio, "open_item", open_item)
+    request = fresh()
+    assert hostbridge.handle(account, {}, request, user_home) == "hub_error"
+    assert _answers(account) == [{"operation_id": request["operation_id"], "attempt": 1, "reason": "hub_error"}]
 
 
 def test_paths_are_absolute_or_below_the_home(user_home: Path) -> None:
@@ -506,6 +542,60 @@ def test_the_bridge_serves_until_it_is_switched_off(
     assert slept == [5.0]
     assert handled == [OP, OP]
     assert account.calls[0] == ("PUT", "/v1/me/host", {"enabled": True})
+
+
+def test_the_launch_agents_start_stays_off_while_the_hub_holds_the_bridge_off(home: Home, user_home: Path) -> None:
+    """Review 2 of #998 at 4652180, defect 1: `host off` with the agent tool on another computer while this bridge did
+    not run leaves no marker here; the LaunchAgent's start (`--respect-off`) reads the hub's switch, finds it off,
+    writes the marker and switches nothing on."""
+    account: Any = FakeAccount(home, {("GET", "/v1/me/host"): view(False), ("PUT", "/v1/me/host"): view()})
+    assert not hostgate.is_off(home)
+    found = hostbridge.serve(account, {}, once=True, respect_off=True, user_home=user_home)
+    assert found == {"enabled": False, "stopped": "off", "handled": {}}
+    assert account.calls == [("GET", "/v1/me/host", None)]  # no PUT, no poll
+    assert hostgate.is_off(home)
+    # also later starts stay off without asking (the marker), until the owner's own `host on`
+    assert hostbridge.serve(account, {}, respect_off=True, user_home=user_home)["stopped"] == "off"
+    assert len(account.calls) == 1
+
+
+def test_the_launch_agents_start_serves_while_the_hub_holds_the_bridge_on(home: Home, user_home: Path) -> None:
+    """With the hub's switch on, the LaunchAgent's start serves without switching anything (no PUT)."""
+    polls = {"enabled": True, "request": None}
+    account: Any = FakeAccount(home, {("PUT", "/v1/me/host"): view(), ("POST", "/v1/me/host/poll"): polls})
+    found = hostbridge.serve(account, {}, once=True, respect_off=True, user_home=user_home)
+    assert found == {"enabled": True, "stopped": "once", "handled": {}}
+    assert [(method, path) for method, path, _body in account.calls] == [
+        ("GET", "/v1/me/host"),
+        ("POST", "/v1/me/host/poll"),
+    ]
+
+
+def test_the_launch_agents_start_never_switches_on_while_the_hub_cannot_be_asked(home: Home, user_home: Path) -> None:
+    """Fail closed: a hub out of reach is asked again after a pause and nothing is switched on or served meanwhile;
+    with `--once` it is the command's failure; a refusal writes the marker and ends."""
+    looks: list[Any] = [
+        PlatformError("hub_unreachable"),
+        PlatformError("hub_refused", hub_error="unavailable", status=503),
+        view(False),
+    ]
+    account: Any = FakeAccount(home, {("GET", "/v1/me/host"): looks, ("PUT", "/v1/me/host"): view()})
+    slept: list[float] = []
+    found = hostbridge.serve(account, {}, respect_off=True, user_home=user_home, sleep=slept.append)
+    assert found["stopped"] == "off"
+    assert slept == [5.0, 5.0]
+    assert {path for _method, path, _body in account.calls} == {"/v1/me/host"}
+    assert {method for method, _path, _body in account.calls} == {"GET"}
+    hostgate.off_marker(home).unlink()
+    account.answers[("GET", "/v1/me/host")] = PlatformError("hub_unreachable")
+    with pytest.raises(PlatformError):
+        hostbridge.serve(account, {}, once=True, respect_off=True, user_home=user_home)
+    assert not hostgate.is_off(home)
+    account.answers[("GET", "/v1/me/host")] = PlatformError("hub_refused", hub_error="forbidden", status=403)
+    with pytest.raises(PlatformError):
+        hostbridge.serve(account, {}, respect_off=True, user_home=user_home, sleep=slept.append)
+    assert hostgate.is_off(home)
+    assert "PUT" not in {method for method, _path, _body in account.calls}
 
 
 def test_one_poll_and_its_failures(home: Home, user_home: Path, monkeypatch: pytest.MonkeyPatch) -> None:

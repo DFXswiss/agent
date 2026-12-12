@@ -93,6 +93,7 @@ SPEC_OPERATION_ERRORS = (
     " mode_not_instructed mode_needs"  # ADR-098 section 3 (contracts/changes/KOR-75.md)
     " device_short"  # ADR-631 section 6 (contracts/changes/ADR-631.md)
     " host_offline"  # ADR-904 section 4, stage S4a (contracts/changes/ADR-904.md)
+    " label_forbidden"  # ADR-983 (contracts/changes/ADR-983.md)
 )
 SPEC_SESSION_FAILURES = (
     "model_access_unavailable vm_start_failed guest_unreachable sandbox_failed agent_start_failed agent_exited"
@@ -134,6 +135,7 @@ SPEC_OUTBOX_KINDS = (
     " access_observation"  # ADR-818 section 6 (contracts/changes/ADR-818.md)
     " access_refused"  # ADR-818 section 5 (contracts/changes/ADR-818.md)
     " job_memory"  # 08-monitoring.md section 4.1 (contracts/changes/JOB-TIMELINE.md)
+    " orchestrator_claim"  # ADR-320 section 4, 05-runner.md section 17.7
 )
 SPEC_OUTBOX_AUDIT = (
     "hook.denied read.session.<tool> ping.delivered session.prompt_refused session.prompt_withdrawn"
@@ -257,11 +259,21 @@ ADR538_AUDIT = "platform_central.put"
 KOR77_AUDIT = "task.fields"
 # ADR-455 section 4 (contracts/changes/TICKETS.md): a link between two tasks created or deleted, a row on each task
 TICKETS_AUDIT = "task.link task.unlink"
+# ADR-906 section 1 (contracts/changes/WM-02.md): an admin wrote, archived or restored a workflow or a resolution, or
+# gave a topic another workflow; the reads come from INDEX.json.
+WM02_AUDIT = (
+    "workflow.put workflow.archive workflow.unarchive resolution.put resolution.archive resolution.unarchive"
+    " topic.workflow"
+)
 # ADR-715 (contracts/changes/ADR-715.md): a person pinned a task to the top of "Who started whom", or removed the pin.
 ADR715_AUDIT = "task.pin task.unpin"
+# ADR-906 section 9 (contracts/changes/WM-16a.md): a watch of a task opened or ended, a person named as mentioned in
+# an event of a task; the read comes from INDEX.json.
+WM16A_AUDIT = "task.watch task.unwatch task.mention"
 # ADR-099 section 7 (contracts/changes/KOR-74.md): a session read a mailbox; the reads come from INDEX.json.
 KOR74_AUDIT = "mail.read"
 KOR75_AUDIT = "task.mode_on task.mode_off task.mode_driver"  # ADR-098 sections 3 and 4
+MONITOR_AUDIT = "monitor.update monitor.state monitor.wake monitor.run monitor.delivered"  # ADR-940 section 9
 # ADR-110 section 6 (contracts/changes/DBG-01.md): a session queried the DFX debug endpoint.
 DBG01_AUDIT = "dfx.read"
 # ADR-524 section 6 (contracts/changes/CFP-01.md): a session deployed to Cloudflare Pages or rolled production back.
@@ -361,6 +373,9 @@ SPEC_EVENT_MATRIX = [
     ("label.profile", "org", "user", "org_member"),
     ("view.profile", "org", "user", "org_member"),
     ("filter.profile", "org", "user", "org_member"),  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    # ADR-906 section 1 (contracts/changes/WM-02.md)
+    ("workflow.profile", "org", "user", "org_admin"),
+    ("resolution.profile", "org", "user", "org_admin"),
     ("device.profile", "org", "user", "org_admin"),
     ("whiteboard.entry", "org", "user", "org_admin"),
     ("whiteboard.edit", "org", "user", "org_admin"),
@@ -420,6 +435,7 @@ SPEC_EVENT_KINDS = (
     " topic.fields label.profile view.profile task.fields"  # ADR-455 (contracts/changes/TICKETS.md)
     " ci.check"  # ADR-691
     " filter.profile"  # ADR-906 section 6 (contracts/changes/WM-10.md)
+    " workflow.profile resolution.profile"  # ADR-906 section 1 (contracts/changes/WM-02.md)
 )
 
 

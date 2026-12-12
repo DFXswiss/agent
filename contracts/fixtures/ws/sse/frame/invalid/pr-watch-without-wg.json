@@ -1,0 +1,14 @@
+{
+  "event": "pr_watch",
+  "data": {
+    "epoch": 1,
+    "tag": "AbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbAbA",
+    "watch": {
+      "state": "conflict",
+      "checked_at": "2026-12-12T10:00:00.000Z",
+      "conflict_since": "2026-12-12T10:00:00.000Z",
+      "told_at": null,
+      "current": true
+    }
+  }
+}

@@ -1,0 +1,16 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/api/org-topic-work.response.json",
+  "title": "GET /v1/orgs/{org}/topics/{topic}/work response",
+  "description": "What the hub holds about the topic: the workflow it uses, null for the built-in default workflow.",
+  "type": "object",
+  "properties": {
+    "topic": {
+      "$ref": "objects.json#/$defs/topic_work"
+    }
+  },
+  "required": [
+    "topic"
+  ],
+  "additionalProperties": false
+}

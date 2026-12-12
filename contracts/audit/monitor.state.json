@@ -1,0 +1,68 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://agent.dfx.swiss/contracts/audit/monitor.state.json",
+  "title": "audit detail monitor.state",
+  "description": "detail of audit rows with action monitor.state: the state of a monitor changed (target the task; ADR-940 section 6): the new state and reason and the state and reason it replaced (rule E-66). Actor: the person who paused or resumed, the device whose report changed it, or the hub (sweep, wake cap, cost cap). Metadata only; every value is flat.",
+  "type": "object",
+  "properties": {
+    "state": {
+      "type": "string",
+      "enum": [
+        "running",
+        "degraded",
+        "stale",
+        "paused"
+      ]
+    },
+    "reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "person",
+            "wake_cap",
+            "cost_cap",
+            "error",
+            "timeout"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "from_state": {
+      "type": "string",
+      "enum": [
+        "running",
+        "degraded",
+        "stale",
+        "paused"
+      ]
+    },
+    "from_reason": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "person",
+            "wake_cap",
+            "cost_cap",
+            "error",
+            "timeout"
+          ]
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "state",
+    "reason",
+    "from_state",
+    "from_reason"
+  ],
+  "additionalProperties": false
+}

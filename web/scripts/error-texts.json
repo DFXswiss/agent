@@ -1895,6 +1895,18 @@
       "action": "Nichts zu tun – die Aufgabe geht von selbst weiter."
     }
   },
+  "label_forbidden": {
+    "en": {
+      "title": "The label ci is set only after Review 1",
+      "body": "The platform adds the label ci to a pull request only once a defect-free Review 1 comment names its current head, and never to an issue. Removing ci, or keeping a ci that is already there, is allowed.",
+      "action": "Leave ci out of the labels; a person sets it on GitHub when needed."
+    },
+    "de": {
+      "title": "Das Label ci erst nach Review 1",
+      "body": "Die Plattform setzt das Label ci auf einen Pull Request erst, wenn ein mängelfreier Review-1-Kommentar seinen aktuellen Head nennt, und nie auf ein Issue. ci zu entfernen oder ein schon gesetztes ci zu behalten ist erlaubt.",
+      "action": "Lass ci aus den Labels weg; eine Person setzt es bei Bedarf auf GitHub."
+    }
+  },
   "mode_needs": {
     "en": {
       "title": "This working mode needs another one",

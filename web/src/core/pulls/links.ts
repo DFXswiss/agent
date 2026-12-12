@@ -2,7 +2,9 @@
 //
 // - `loadLinks`: `GET /v1/workgroups/{wg}/pr-links?task=&cursor=&limit=` (newest first, `LIST_LIMIT` per page, the
 //   next page with the answer's `next_cursor`) into the `pulls` slice; failures are recorded in the list, never
-//   thrown. Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
+//   thrown. The workgroup's list asks only for the open links (`state=open`, contracts/changes/PR-LIST-OPEN.md); a
+//   task's list holds all of its links. Every row carries the merge state the platform keeps (`watch`, ADR-608),
+//   which the row shows at once (`core/pulls/view.ts`). Which tasks have links, and how many, the hub says on the task row (`pr_links`, `pr_open`,
 //   contracts/changes/PR-LINKS.md): the situation view loads a task's own list only when its row names links and never
 //   reads the links of the whole workgroup to filter them per task. A hub must not slip another task's link into a
 //   task's list: rows of other tasks are left out.
@@ -33,7 +35,7 @@ import { isRecord } from '../registry';
 import { requestErrorCode } from '../requests/client';
 import { orgEntry } from '../store/slices/orgs';
 import { addLink, listFailed, listKey, listLoading, listPage, type PullLink, removeLink } from './state';
-import type { PullOutcome } from '../store/slices/pulls';
+import type { PullOutcome, PullWatch } from '../store/slices/pulls';
 import type { Store } from '../store/store';
 import type { TasksContext } from '../tasks/pull';
 import { sendErrorCode } from '../tasks/send';
@@ -71,6 +73,30 @@ interface LinkRow {
   readonly outcome_at: string | null;
   /** The link's auto-merge (ADR-695); absent from a hub before it. */
   readonly auto_merge?: unknown;
+  /** The merge state the platform keeps (ADR-608, `pr_watch`); null before the first report, absent from some forms. */
+  readonly watch?: unknown;
+}
+
+const WATCH_STATES: readonly string[] = ['clean', 'conflict', 'checking', 'merged', 'closed'];
+
+/** `watch` of a row: absent, null, or a `pr_watch` (its state, the time of the read and the hub's `current`). */
+export const isWatchField = (value: unknown): boolean =>
+  value === undefined ||
+  value === null ||
+  (isRecord(value) &&
+    typeof value.state === 'string' &&
+    WATCH_STATES.includes(value.state) &&
+    typeof value.checked_at === 'string' &&
+    typeof value.current === 'boolean');
+
+/** The kept state of a row that carries one (`isWatchField` checked it). */
+function watchOf(value: unknown): PullWatch | null {
+  if (!isRecord(value)) return null;
+  return {
+    state: value.state as PullWatch['state'],
+    checkedAt: value.checked_at as string,
+    current: value.current as boolean,
+  };
 }
 
 const nullableUuid = (value: unknown): boolean => value === null || value === undefined || isUuid7(value);
@@ -93,7 +119,8 @@ export function isLinkRow(value: unknown): value is LinkRow {
     ((value.session_id ?? null) !== null) !== ((value.linked_by ?? null) !== null) &&
     typeof value.created_at === 'string' &&
     isOutcome(value.outcome, value.outcome_at) &&
-    isAutoMergeField(value.auto_merge)
+    isAutoMergeField(value.auto_merge) &&
+    isWatchField(value.watch)
   );
 }
 
@@ -118,6 +145,7 @@ export async function openLink(
   const sessionId = row.session_id ?? null;
   const linkedBy = row.linked_by ?? null;
   const autoMerge = parseAutoMerge(row.auto_merge);
+  const watch = watchOf(row.watch);
   const base = {
     wg,
     epoch,
@@ -129,6 +157,7 @@ export async function openLink(
     outcome: row.outcome,
     outcomeAt: row.outcome_at,
     ...(autoMerge === null ? {} : { autoMerge }),
+    ...(watch === null ? {} : { watch }),
   };
   const sealed = row.sealed ?? null;
   if (sealed === null) return { ...base, pull: null, code: 'legacy' };
@@ -154,9 +183,13 @@ export async function openLink(
   }
 }
 
+/** The query of a list page: a task's own links (all of them), or the workgroup's open links (`state=open`,
+ *  PR-LIST-OPEN: the hub lists only those it keeps as open, so the view reads one page instead of every link the
+ *  workgroup ever had). */
 function listQuery(task: string | null, cursor: string | null, limit: number): string {
   const params = new URLSearchParams();
   if (task !== null) params.set('task', task);
+  else params.set('state', 'open');
   if (cursor !== null) params.set('cursor', cursor);
   params.set('limit', String(limit));
   return params.toString();

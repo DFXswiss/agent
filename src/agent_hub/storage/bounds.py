@@ -146,6 +146,7 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "task_counter": ("latest", "one row per org: the next task number"),
         "task_attention": ("latest", "one row per task: its attention state"),
         "task_mode": ("latest", "one row per task and mode ever chosen: its newest state (ADR-098)"),
+        "monitor": ("latest", "one row per task that had the mode monitor: its newest state and settings (ADR-940)"),
         "quota_snapshot": ("latest", "the newest quota reading per owner"),
         "quota_unreadable": ("latest", "the newest unreadable quota per owner"),
         "quota_limit": ("latest", "the limit per owner"),
@@ -223,7 +224,20 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "key_wrap": ("entity", "one per wrapped key of a member and epoch"),
         "task": ("entity", "one per task"),
         "task_link": ("entity", "one per link between two tasks; goes with its tasks (ADR-455)"),
+        "workflow": ("entity", "one per workflow of an organization, archived ones kept (ADR-906 section 1)"),
+        "workflow_status": ("entity", "one per status of a workflow, at most 100 per workflow (ADR-906 section 1)"),
+        "workflow_transition": (
+            "entity",
+            "one per transition of a workflow, at most 400 per workflow (ADR-906 section 1)",
+        ),
+        "resolution": ("entity", "one per resolution of an organization, at most 100 (ADR-906 section 1)"),
+        "topic_workflow": ("entity", "one per topic that was given a workflow (ADR-906 section 1)"),
         "task_pin": ("entity", "one per pin of a task by a person, an ended pin kept (E-66, ADR-715)"),
+        "task_watcher": (
+            "entity",
+            "one per watch of a task by a person, an ended watch kept (E-66); at most 200 open per task (ADR-906)",
+        ),
+        "task_mention": ("entity", "one per person mentioned in an event of a task (ADR-906 section 9)"),
         "session": ("entity", "one per session of a task"),
         "vm": ("entity", "one per VM, removed when deleted"),
         "operation": ("entity", "one per operation of a session"),
@@ -334,6 +348,19 @@ BOUNDS: Mapping[str, tuple[str, str]] = MappingProxyType(
         "host_request": (
             "record",
             "one per attempt of a host operation the hub admitted for a session (ADR-904 stage S4a), never deleted",
+        ),
+        "monitor_check": ("record", "one per published version of a monitor's sealed check (ADR-940), append-only"),
+        "monitor_run": (
+            "record",
+            "one per run the hub ordered for a monitor (ADR-940), at most one per interval of at least 60 s and"
+            " monitor, never deleted; readers load the newest of one task only",
+        ),
+        "monitor_hit": ("record", "one per opening of a hit of a monitor by its digest (ADR-940), never deleted"),
+        "monitor_wake": ("record", "one per wake of a monitor's session, at most its wake cap per hour (ADR-940)"),
+        "monitor_tell": (
+            "record",
+            "one per hit a wake of a monitor told, at most 50 open hits and their clears per wake (ADR-940),"
+            " append-only",
         ),
         "ci_handover": (
             "record",

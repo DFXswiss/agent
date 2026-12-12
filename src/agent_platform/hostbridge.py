@@ -13,7 +13,9 @@ running on an own device of that organization, ADR-904 decisions 5 and 13). What
   covers it, carry it out in the owner's account and answer with the result sealed under the workgroup key (kind
   `host.answer`, the hub relays it to the session's device) or with a reason of a closed list (no laptop text passes
   the hub). It runs until `host off` (or the hub reports the bridge off); `--once` serves one poll (for a check).
-  Requests are carried out one after another. A LaunchAgent in the owner's login session runs it (the guide).
+  Requests are carried out one after another. A LaunchAgent in the owner's login session runs it with
+  `--respect-off` (the guide), which never switches the bridge on: it serves only while the hub holds it on and no
+  `host off` stopped it, and stays off while the hub cannot be asked (`hub_holds_on`).
 - `host off`: switch the bridge off at the hub and stop a running bridge at once (the marker `host.off`).
 - `host status`: the hub's view (switch, last seen, connected, releases) and the laptop's gate.
 - `host release --wg <id> [--off]`: release the bridge to a workgroup or take it back.
@@ -116,16 +118,21 @@ def params_of(account: Account, request: Mapping[str, Any], now: datetime | None
     """The parameters of the request's operation from its sealed `operation.params` event, verified as the session
     device's (`unverified` when there is none, it does not verify, it names another operation or type, or the device
     signed it more than `MAX_PARAMS_AGE` ago or more than `MAX_SKEW` ahead of this computer's clock: an old operation
-    handed over again is never run)."""
+    handed over again is never run). A failure to ask the hub - out of reach, a server error, the rate limit, a refusal
+    or an answer that does not verify, while reading the events or the keys and logs that open them - is no verdict on
+    the parameters: `hub_error` (Review 2 of #998 at 4652180, defect 3), and the session learns it at once."""
     moment = _now() if now is None else now
     org, wg = str(request["org_id"]), str(request["wg_id"])
     query = {"kinds": "operation.params", "session": str(request["session_id"]), "ref": str(request["operation_id"])}
     try:
         items, _last = eventio.pull(account, wg, query)
     except PlatformError:
-        raise Refusal("unverified") from None
+        raise Refusal("hub_error") from None
     for item in items:
-        opened = eventio.open_item(account, org, ("wg", wg), item, str(request["device_id"]))
+        try:
+            opened = eventio.open_item(account, org, ("wg", wg), item, str(request["device_id"]))
+        except PlatformError:
+            raise Refusal("hub_error") from None
         if opened is None:
             continue
         body = opened.get("body")
@@ -638,6 +645,31 @@ def _view(answer: Mapping[str, Any]) -> dict[str, Any]:
     return dict(answer)
 
 
+def hub_holds_on(account: Account, *, once: bool = False, sleep: Callable[[float], None] = time.sleep) -> bool:
+    """The start of `host on --respect-off` (Review 2 of #998 at 4652180, defect 1), which never switches the bridge
+    on: the off marker of this computer keeps it off; else the hub's switch decides (`GET /v1/me/host`) - off there,
+    for example the owner's `host off` with the agent tool on another computer while this bridge did not run, writes
+    the marker and keeps it off. It fails closed: while the hub is out of reach (`unreachable`) nothing is served and
+    the hub is asked again after a pause (with `once` that is the command's failure); a refusal or an answer that does
+    not verify writes the marker as well and is the command's failure."""
+    home = account.home
+    while not hostgate.is_off(home):
+        try:
+            enabled = _view(account.call("GET", "/v1/me/host"))["enabled"] is True
+        except PlatformError as error:
+            if not unreachable(error):
+                hostgate.off_marker(home).touch(mode=0o600)
+                raise
+            if once:
+                raise
+            sleep(5.0)
+            continue
+        if not enabled:
+            hostgate.off_marker(home).touch(mode=0o600)
+        return enabled
+    return False
+
+
 def serve(
     account: Account,
     environ: Mapping[str, str],
@@ -648,17 +680,21 @@ def serve(
     sleep: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
     """`host on` (module docstring): until the bridge is switched off; with `once` one poll. A person's `host on`
-    ends an earlier `host off`; with `respect_off` (the LaunchAgent, which starts it again by itself) the bridge stays
-    off while the owner switched it off and nothing is switched on. A poll the hub cannot answer (`unreachable`), or
-    one that fails on this computer with an error that is no answer of the hub, is asked again after a pause; a poll
-    the hub refuses switches the bridge off on this computer and ends it. No error of one request ends the bridge."""
+    ends an earlier `host off` and switches the bridge on at the hub; with `respect_off` (the LaunchAgent, which starts
+    it again by itself) nothing is ever switched on: the bridge serves only while the hub holds it on (`hub_holds_on`)
+    and stays off while the owner switched it off - here or at the hub with the agent tool on another computer. A poll
+    the hub cannot answer (`unreachable`), or one that fails on this computer with an error that is no answer of the
+    hub, is asked again after a pause; a poll the hub refuses switches the bridge off on this computer and ends it. No
+    error of one request ends the bridge."""
     home = account.home
     home.ensure_dir()
-    if respect_off and hostgate.is_off(home):
-        return {"enabled": False, "stopped": "off", "handled": {}}
-    with contextlib.suppress(FileNotFoundError):
-        hostgate.off_marker(home).unlink()
-    switch(account, True)
+    if respect_off:
+        if not hub_holds_on(account, once=once, sleep=sleep):
+            return {"enabled": False, "stopped": "off", "handled": {}}
+    else:
+        with contextlib.suppress(FileNotFoundError):
+            hostgate.off_marker(home).unlink()
+        switch(account, True)
     handled: dict[str, int] = {}
     reason = "once"
     while True:
@@ -670,8 +706,8 @@ def serve(
             sleep(5.0)  # out of reach (the client waited out a rate limit already): ask again
             continue
         if found.get("enabled") is not True:
-            # switched off at the hub (another computer's `host off`, a browser): off here as well, so a LaunchAgent's
-            # restart with `--respect-off` does not switch it on again
+            # switched off at the hub (`host off` with the agent tool on another computer): off here as well, so a
+            # LaunchAgent's restart with `--respect-off` does not serve again
             hostgate.off_marker(home).touch(mode=0o600)
             reason = "switched_off"
             break
@@ -780,7 +816,9 @@ def register(tree: Tree) -> None:
     )
     sub.add_argument("--once", action="store_true", help="serve one poll of the hub and return")
     sub.add_argument(
-        "--respect-off", action="store_true", help="stay off while `host off` stopped the bridge (for a LaunchAgent)"
+        "--respect-off",
+        action="store_true",
+        help="never switch on; serve only while the hub holds it on and no `host off` stopped it (LaunchAgent)",
     )
     tree.command(
         group,

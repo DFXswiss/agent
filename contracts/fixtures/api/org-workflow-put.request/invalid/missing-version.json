@@ -1,0 +1,32 @@
+{
+  "statuses": [
+    {
+      "status_id": "0193a000-0000-7000-8000-000000000011",
+      "category": "todo",
+      "category_default": true
+    },
+    {
+      "status_id": "0193a000-0000-7000-8000-000000000012",
+      "category": "inProgress",
+      "category_default": true
+    },
+    {
+      "status_id": "0193a000-0000-7000-8000-000000000013",
+      "category": "completed",
+      "category_default": true
+    },
+    {
+      "status_id": "0193a000-0000-7000-8000-000000000014",
+      "category": "inProgress"
+    }
+  ],
+  "transitions": [
+    {
+      "transition_id": "0193a000-0000-7000-8000-000000000015",
+      "to_status_id": "0193a000-0000-7000-8000-000000000014",
+      "conditions": [
+        "assignee_required"
+      ]
+    }
+  ]
+}

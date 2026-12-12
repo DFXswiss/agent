@@ -139,11 +139,26 @@ REASONS: Mapping[str, tuple[str, str]] = {
         "upstream_error",
         "The laptop bridge could not carry out the operation (the program or the file could not be opened).",
     ),
+    "hub_error": (
+        "upstream_error",
+        "The laptop bridge could not read the operation's parameters from the hub (no connection, a server error, the"
+        " rate limit or a refused answer); nothing ran. Ask again.",
+    ),
 }
 """The bridge's and the hub's reasons of a request that ended without a result: the operation's code and sentence. The
 bridge names only the reason (`BRIDGE_REASONS`), so no text of the laptop passes the hub."""
 BRIDGE_REASONS = frozenset(
-    {"denied", "refused_tool", "unverified", "invalid", "not_found", "no_permission", "too_large", "failed"}
+    {
+        "denied",
+        "refused_tool",
+        "unverified",
+        "invalid",
+        "not_found",
+        "no_permission",
+        "too_large",
+        "failed",
+        "hub_error",
+    }
 )
 LOCK = "SELECT pg_advisory_xact_lock(hashtext('hub.host.' || %s::text))"
 

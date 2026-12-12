@@ -1158,6 +1158,22 @@
       "group": "task"
     },
     {
+      "action": "task.watch",
+      "group": "task"
+    },
+    {
+      "action": "task.unwatch",
+      "group": "task"
+    },
+    {
+      "action": "task.mention",
+      "group": "task"
+    },
+    {
+      "action": "read.task.watchers",
+      "group": "read"
+    },
+    {
       "action": "read.me.github_identities",
       "group": "read"
     },
@@ -1278,11 +1294,39 @@
       "group": "task"
     },
     {
+      "action": "monitor.update",
+      "group": "task"
+    },
+    {
+      "action": "monitor.state",
+      "group": "task"
+    },
+    {
+      "action": "monitor.wake",
+      "group": "task"
+    },
+    {
+      "action": "monitor.run",
+      "group": "task"
+    },
+    {
+      "action": "monitor.delivered",
+      "group": "task"
+    },
+    {
       "action": "task.mode_driver",
       "group": "task"
     },
     {
       "action": "read.modes",
+      "group": "read"
+    },
+    {
+      "action": "read.task.monitor",
+      "group": "read"
+    },
+    {
+      "action": "read.monitors",
       "group": "read"
     },
     {
@@ -1479,6 +1523,58 @@
     },
     {
       "action": "read.me.host",
+      "group": "read"
+    },
+    {
+      "action": "workflow.put",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.archive",
+      "group": "settings"
+    },
+    {
+      "action": "workflow.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.put",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.archive",
+      "group": "settings"
+    },
+    {
+      "action": "resolution.unarchive",
+      "group": "settings"
+    },
+    {
+      "action": "topic.workflow",
+      "group": "settings"
+    },
+    {
+      "action": "read.org.workflows",
+      "group": "read"
+    },
+    {
+      "action": "read.org.workflow",
+      "group": "read"
+    },
+    {
+      "action": "read.org.resolutions",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topics.work",
+      "group": "read"
+    },
+    {
+      "action": "read.org.topic.work",
+      "group": "read"
+    },
+    {
+      "action": "read.task.transitions",
       "group": "read"
     }
   ]
