@@ -140,8 +140,11 @@ async def ready(env: Any, session_id: str, placeholder_body: Mapping[str, Any], 
         await asyncio.sleep(POLL_S)
 
 
-async def answered(env: Any, session_id: str, answer: Mapping[str, Any]) -> bool:
-    """Whether the guest took the grant; a stale one reports the guest's current boot key (module docstring)."""
+async def answered(env: Any, session_id: str, answer: Mapping[str, Any] | None) -> bool:
+    """Whether the guest took the grant; a stale one reports the guest's current boot key (module docstring). An
+    answer that is no object is an older guest's: nothing was opened."""
+    if not isinstance(answer, Mapping):
+        answer = {}
     if answer.get("grant") == "opened":
         return True
     key = answer.get("boot_key")

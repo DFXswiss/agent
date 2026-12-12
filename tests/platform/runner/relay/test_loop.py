@@ -183,6 +183,26 @@ def test_a_grant_the_hub_refuses_ends_at_once(store_dsn: str) -> None:
     asyncio.run(main())
 
 
+def test_a_grant_the_hub_did_not_get_is_issued_again(store_dsn: str) -> None:
+    rig = make(store_dsn)
+
+    async def failing(method: str, target: str, body: Mapping[str, Any]) -> Any:
+        raise OSError("hub unreachable")
+
+    rig.hub.request = failing  # type: ignore[method-assign]
+
+    async def main() -> None:
+        await rig.relay.run_pass(desired(entry()))
+        assert await live(store_dsn) == []
+        assert rig.relay.book.sessions() == []
+        rig.hub.request = Hub.request.__get__(rig.hub)  # type: ignore[method-assign]
+        await rig.relay.run_pass(desired(entry()))
+        assert len(await live(store_dsn)) == 1
+        assert len(rig.hub.posted) == 1
+
+    asyncio.run(main())
+
+
 def test_a_grant_issued_earlier_and_not_listed_is_not_served(store_dsn: str) -> None:
     rig = make(store_dsn)
 

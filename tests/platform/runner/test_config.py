@@ -87,6 +87,22 @@ def test_defaults(base: dict[str, str], runner_home: Path, root_key: str) -> Non
     assert cfg.tmp_dir == runner_home / "tmp"
 
 
+def test_the_relay_settings_of_a_central_executor(base: dict[str, str]) -> None:
+    assert (load(base).relay_url, load(base).relay_listen) == (None, None)
+    relay = {**base, PREFIX + "RELAY_URL": "https://relay.example/relay/v1/", PREFIX + "RELAY_LISTEN": "127.0.0.1:7443"}
+    cfg = load(relay, device_kind="platform")
+    assert (cfg.relay_url, cfg.relay_listen) == ("https://relay.example/relay/v1", ("127.0.0.1", 7443))
+    assert load(relay).relay_listen == ("127.0.0.1", 7443)  # before enrollment the kind is not known yet
+    env = environment(cfg)
+    assert (env[PREFIX + "RELAY_URL"], env[PREFIX + "RELAY_LISTEN"]) == ("https://relay.example/relay/v1", "127.0.0.1:7443")
+    assert PREFIX + "RELAY_URL" not in environment(load(base))
+    refused(relay, "RELAY_URL", device_kind="org")
+    refused({**base, PREFIX + "RELAY_LISTEN": "127.0.0.1:7443"}, "RELAY_URL")
+    for listen in ("7443", "host:", "host:0", "host:70000", "host:x"):
+        refused({**relay, PREFIX + "RELAY_LISTEN": listen}, "RELAY_LISTEN")
+    refused({**relay, PREFIX + "RELAY_URL": "ftp://x"}, "RELAY_URL")
+
+
 def test_default_home_expands_user(base: dict[str, str]) -> None:
     del base["AGENT_RUNNER_HOME"]
     cfg = load(base, expand_user=lambda text: text.replace("~", "/nonexistent-test-root"))
@@ -94,7 +110,8 @@ def test_default_home_expands_user(base: dict[str, str]) -> None:
 
 
 def test_every_name_is_listed_once() -> None:
-    assert len(NAMES) == len(set(NAMES)) == 69
+    assert len(NAMES) == len(set(NAMES)) == 71
+    assert {"RELAY_URL", "RELAY_LISTEN"} <= set(NAMES)  # the central model relay (ADR-538 section 3a)
     assert {"DFX_KEY_MAX_KEYS", "DFX_KEY_MAX_USD_PER_DAY"} <= set(NAMES)  # the issuer's own bounds (ADR-081 section 7)
     assert not REMOVED_CAPACITY_SETTINGS & set(NAMES)
     assert not set(RETIRED_NAMES) & set(NAMES)

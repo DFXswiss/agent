@@ -177,7 +177,7 @@ async def target(
     (`read_order`)."""
     kind, owner = session.model_access, session.owner_id or ""
     wanted, order = read
-    if await relay.applies(env, session.vm_id):
+    if relay.central(env.desired) and await relay.applies(env, session.vm_id):
         return await relay_target(env, session, order)
     if order is not None:
         found = await ordered_target(env, session, wanted, order)

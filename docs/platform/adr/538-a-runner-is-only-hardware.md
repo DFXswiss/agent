@@ -650,7 +650,14 @@ path is removed only after every running session moved over by itself.
    KM-37 and its import-boundary test) come with this step. The operator's secrets are imported as records sealed to the
    central executor (section 1, never to the platform key of ADR-470); the pool serves from records only. The DFX key issuer and its management key move to the central executor (section 2,
    [model-access.md](../runbooks/model-access.md)); the runner devices stop issuing keys when the desired state says
-   so.
+   so. Part 2 (pull request #1030) builds the relay of section 3a: the grants (`agent_runner.relay.grants`, 04-crypto.md
+   §4.15c), the relay with its families and wires (`agent_runner.relay`, settings `RELAY_URL` and `RELAY_LISTEN` of the
+   central executor), the hub's list, grant store and reports (`agent_hub.central.relay`, hub migration
+   `20261212124012_relay_grants`), the runner's relay form (`agent_runner.model.relay`, runner migration
+   `20261212124013_relay_grant`), the guest's opening of the grant (`agent_guest.relay_grant`, guest change
+   `ADR-538-P3-relay`) and the raised minimum guest stand. Until the import of the operator's secrets as records, the
+   relay serves the operator's token files and the platform key from the central executor's own `OPERATOR_SUBSCRIPTION_DIR`
+   and `OPENROUTER_KEY_FILE` - settings of the central executor's host, never of a runner device.
 5. **P4 operations**: `github.*`, `mail.find`, `dfx.debug`, `github.connect`, the MDM calls of the Mac controllers,
    the CI controller itself with its GitHub calls (E-78) and the key conversion and installation reads of `agent-ci setup`, the
    registry calls (reads and pushes) of the CI controller's image builds with their token (section 6), the

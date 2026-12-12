@@ -539,13 +539,14 @@ class _RelaySettings(TypedDict):
     relay_listen: tuple[str, int] | None
 
 
-def _relay(raw: Callable[[str], str], device_kind: str, test_mode: bool) -> _RelaySettings:
-    """`RELAY_URL` and `RELAY_LISTEN` (ADR-538 section 3a): both or neither, only on a platform installation (the
-    central executor is one), the URL a base URL of the form `_url` accepts, the listen address `host:port`."""
+def _relay(raw: Callable[[str], str], device_kind: str | None, test_mode: bool) -> _RelaySettings:
+    """`RELAY_URL` and `RELAY_LISTEN` (ADR-538 section 3a): both or neither, never on a device of an organization (the
+    central executor is a platform device; before enrollment the kind is not known yet), the URL a base URL of the
+    form `_url` accepts, the listen address `host:port`."""
     url, listen = raw("RELAY_URL"), raw("RELAY_LISTEN")
     if not url and not listen:
         return {"relay_url": None, "relay_listen": None}
-    if not url or device_kind != "platform":
+    if not url or device_kind == "org":
         raise RunnerError("config_invalid", "RELAY_URL")
     host, _, port = listen.rpartition(":")
     if not host or not port.isdigit() or not 1 <= int(port) <= 65535:

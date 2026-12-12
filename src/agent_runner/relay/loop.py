@@ -190,7 +190,12 @@ class Relay:
         async with self.store.transaction() as conn:
             for grant in issued:
                 await grants.store(conn, grant, now)
-        answer = await self.hub.request("POST", TARGET, {"items": [grant.item() for grant in issued]})
+        try:
+            answer = await self.hub.request("POST", TARGET, {"items": [grant.item() for grant in issued]})
+        except Exception:
+            # not posted: ended here, so the next pass issues anew instead of holding a grant the hub never got
+            answer = None
+            self.log(f"relay.grants_unposted count={len(issued)}")
         listed_stored = answer.get("stored") if isinstance(answer, Mapping) else None
         stored = {str(entry) for entry in listed_stored} if isinstance(listed_stored, list) else set()
         async with self.store.transaction() as conn:

@@ -201,7 +201,10 @@ async def entry(env: Any, desired: Desired, order: Order) -> tuple[str, str, ope
 
 
 async def _relayed(env: Any, desired: Desired) -> bool:
-    """The session's VM takes the relay form (`model.relay.applies`, ADR-538 section 3a)."""
+    """The session's VM takes the relay form (`model.relay.applies`, ADR-538 section 3a); the store is read only on a
+    platform device whose hub names the relay."""
+    if getattr(env, "device_kind", None) != "platform" or not relay.central(getattr(env, "desired", None)):
+        return False
     async with env.transaction() as conn:
         row = await session_records.get(conn, desired.session_id)
     return await relay.applies(env, None if row is None else row.vm_id)
