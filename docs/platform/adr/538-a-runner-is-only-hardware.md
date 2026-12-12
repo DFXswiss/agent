@@ -701,12 +701,6 @@ path is removed only after every running session moved over by itself.
   requirement stays: the host must run the login VMs - hardware virtualization for Lima, the work image with its
   updates, and room for the parallel logins of ADR-100. The two further questions the text of D-538-2 named are not
   part of this decision and stay open as D-538-4 and D-538-5.
-- **D-538-4** Whether Claude Code of both login ways - `claude setup-token` of the relay and `claude auth login` of
-  the full login - runs as a process of the central executor's host, as section 2 says, or in a login VM like the
-  login's browser (section 8). Recommendation: in a login VM, so that no foreign program runs on the host that holds
-  the keys.
-- **D-538-5** Where hosted orchestrator sessions run, whose guest holds the agent's key pair (section 8): on any
-  runner device as today, or only on hosts the operator hardens.
 - **D-538-3** Sealed session content (P7, section 4a): (a) the central executor is the session's executing principal
   towards the readers - it checks each prompt's author signature (B2) before it seals the prompt to the session key,
   seals and signs the session's events under the workgroup key (E3/E5 of 04-crypto.md §6.4 extended to central
@@ -738,6 +732,12 @@ path is removed only after every running session moved over by itself.
   its own. Recommendation: (a), because it
   needs no new key in the guest beyond the session key and keeps every reader's verification rules as they are apart
   from one new author kind.
+- **D-538-4** Whether Claude Code of both login ways - `claude setup-token` of the relay and `claude auth login` of
+  the full login - runs as a process of the central executor's host, as section 2 says, or in a login VM like the
+  login's browser (section 8). Recommendation: in a login VM, so that no foreign program runs on the host that holds
+  the keys.
+- **D-538-5** Where hosted orchestrator sessions run, whose guest holds the agent's key pair (section 8): on any
+  runner device as today, or only on hosts the operator hardens.
 
 ### 10. Superseded parts
 
