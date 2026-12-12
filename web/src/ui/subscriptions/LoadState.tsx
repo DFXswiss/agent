@@ -1,7 +1,8 @@
 // The load state of the user's subscriptions (`useSubscriptions`) on the page "My subscriptions" and its sub-page "Who
 // used how much": while they are read "Loading the subscriptions…", a failed read with its reason and "Reload", nothing
-// once they are there.
-import type { SubscriptionRow } from '../../core/subscriptions/subscriptions';
+// once they are there - but a hidden mark while the records of the list are still opened (`opening`: the rows stand,
+// their names follow).
+import { opening, type SubscriptionRow } from '../../core/subscriptions/subscriptions';
 import { useReason } from '../settings/sections/github/reason';
 import { useTexts } from './texts';
 
@@ -26,5 +27,6 @@ export function SubscriptionsLoadState({
       </p>
     );
   if (rows === null) return <p data-testid="subscriptions.loading">{t('subscriptions.loading')}</p>;
+  if (rows.some(opening)) return <span hidden data-testid="subscriptions.opening" />;
   return null;
 }

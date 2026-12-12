@@ -109,6 +109,12 @@ async function manyWorld(): Promise<CredWorld> {
   return t;
 }
 
+/** Waits until the records of the list are opened: the page stands before (owner rule 2026-12-12: within 100 ms), the
+ *  names follow (`subscriptions.opening`). */
+async function opened(): Promise<void> {
+  await waitFor(() => expect(screen.queryByTestId('subscriptions.opening')).toBeNull());
+}
+
 const figureOf = (name: string) => screen.getByTestId(`subscriptions.overview.figure.${name}`);
 const keys = (list = 'subscriptions.list') =>
   [...screen.getByTestId(list).children].map((node) => (node as HTMLElement).dataset.key);
@@ -182,6 +188,7 @@ describe('My subscriptions: the landing page', () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
+    await opened();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('My subscriptions');
     // the summary first
     expect(screen.getByTestId('subscriptions.overview.figures').children).toHaveLength(6);
@@ -261,6 +268,7 @@ describe('My subscriptions: the landing page', () => {
     const t = await manyWorld();
     const { router } = mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
+    await opened();
     const fable = screen.getByTestId('subscriptions.fable');
     expect(fable).not.toBeChecked();
     fireEvent.click(fable);
@@ -344,6 +352,7 @@ describe('My subscriptions: the landing page', () => {
     // the ones that ask their owner for a login or a check (the figure "Action needed") stand in the open, below the
     // charts, each once; the others closed
     const acting = await screen.findByTestId('subscriptions.acting');
+    await opened();
     expect(within(acting).getByRole('heading', { level: 2 })).toHaveTextContent('Waiting for your login or check');
     expect(within(acting).getByRole('list', { name: 'Waiting for your login or check' })).toBe(
       screen.getByTestId('subscriptions.acting.list'),
@@ -440,6 +449,7 @@ describe('My subscriptions: the landing page', () => {
     t.client.on(SUMMARY, () => answer(NOW, variant(NOW, [sub(id(1), { category: 'view' })])));
     mount(t, PAGES, '/subscriptions?list=1');
     await screen.findByTestId('subscriptions.list');
+    await opened();
     expect(figureOf('usable')).toHaveTextContent(/^Usable now–$/);
     expect(within(figureOf('usable')).getByText('–')).toHaveAttribute('data-tone', 'neutral');
     expect(figureOf('free')).toHaveTextContent(/–$/);
@@ -459,6 +469,7 @@ describe('My subscriptions: the landing page', () => {
     expect(screen.getByTestId('subscriptions.rows.toggle')).toHaveTextContent('Abos anzeigen (13)');
     fireEvent.click(screen.getByTestId('subscriptions.rows.toggle'));
     await screen.findByTestId('subscriptions.list');
+    await opened();
     expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Meine Abos');
     expect(figureOf('free')).toHaveTextContent('Netto frei (DFX Workspace)48,8 %');
     expect(figureOf('usable')).toHaveTextContent('Jetzt nutzbar12 von 13');
